@@ -8,7 +8,7 @@ import unittest
 from api.combat.combat_commons.bas_anim_data import DEFAULT_BAS, resolve_bas
 from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.combat.combat_scripts.combat_nvp import _player_block_anim
+from api.combat.combat_commons.defend_anim_data import player_block_anim
 from net.player_info import PlayerInfoState
 from tools.import_tsps_weapon_stances import check_animation_coverage
 from tests.fixtures import item_definitions
@@ -94,7 +94,7 @@ class ItemGameplayTests(unittest.TestCase):
             (27550, 424), (10826, 424), (max(self.objs) + 1, 424),
         ):
             session.worn[5] = None if shield is None else (shield, 1)
-            self.assertEqual(_player_block_anim(self.equipment, session), expected, shield)
+            self.assertEqual(player_block_anim(session), expected, shield)
 
     def test_registered_ammunition_and_unknown_items(self):
         # Bronze thrownaxe and adamant javelin resolve through RangedData.

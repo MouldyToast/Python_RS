@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 
 from api.bosses.spec.damage_expr import (
-    Accuracy, DamageExpr, Fixed, Max, Min, PercentOfTargetHp, Roll,
+    Accuracy, Custom, DamageExpr, Fixed, Max, Min, PercentOfTargetHp, Roll,
 )
 from api.bosses.spec.effect import (
     Anim, Delay, Freeze, Hit, HitType, NoOp, Poison, Projectile, Run, Scripted,
@@ -13,6 +13,7 @@ from api.bosses.spec.effect import (
 )
 from api.bosses.spec.boss_spec import ProjectileConfig
 from api.combat.combat_commons import combat_effects, dragonfire_protection
+from api.combat.combat_commons import defend_anim_data
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND,
     HitType as EngineHitType, IncomingHit, SYNTH_SPELLFAIL,
@@ -160,12 +161,10 @@ class EffectInterpreter:
                 logger.warning("Unsupported effect %s in %s", name, self.entry.source)
 
     def _apply_hit(self, hit):
-        """Plain (non-projectile) Hit — the melee-shaped path: defend
-        anim at swing time, hit queued at max(1, delay) ticks."""
         damage, log = self._evaluate_damage(hit.damage, hit.type)
         damage, log = self._dragonfire_cap(damage, log, hit)
         delay = max(1, hit.delay + self._cdelay // 30)
-        self._queue_hit(damage, delay, hit.type, defend_delay=self._cdelay)
+        self._queue_hit(damage, delay, hit, defend_delay=self._cdelay)
         self._log_swing(hit.type, damage, log, f"hits (delay {delay}t)")
 
     def _fire_projectile(self, proj):
@@ -197,7 +196,7 @@ class EffectInterpreter:
         hit_delay = proj.hit_delay
         if hit_delay is None:
             hit_delay = proj_hit_delay(end_time)
-        queued_hit = self._queue_hit(damage, hit_delay, hit.type, defend_delay=end_time)
+        queued_hit = self._queue_hit(damage, hit_delay, hit, defend_delay=end_time)
         if proj.on_hit_queued is not None:
             proj.on_hit_queued(self, queued_hit)
         if damage > 0:
@@ -241,7 +240,7 @@ class EffectInterpreter:
         damage, _ = self._evaluate_damage(expr, HitType.TYPELESS)
         return damage
 
-    def _queue_hit(self, damage, hit_delay, spec_type, defend_delay):
+    def _queue_hit(self, damage, hit_delay, spec, defend_delay):
         session, st, npc = self.session, self.st, self.npc
         npc.last_attack = self.tick
         npc.attacking_player = session.player_index
@@ -250,11 +249,12 @@ class EffectInterpreter:
         st.queue_retaliation(npc, self.tick)
         hit = IncomingHit(
             npc, damage=damage, land_tick=self.tick + hit_delay,
-            hit_type=_ENGINE_HIT_TYPE[spec_type])
+            hit_type=_ENGINE_HIT_TYPE[spec.type], impact=spec.impact)
         st.incoming_hits.append(hit)
-        _play_player_anim(session, st,
-                          combat_nvp._player_block_anim(self.equipment, session),
-                          ANIM_PRIO_DEFEND, delay=defend_delay)
+        if spec.impact is None:
+            _play_player_anim(session, st,
+                              defend_anim_data.player_block_anim(session),
+                              ANIM_PRIO_DEFEND, delay=defend_delay)
         return hit
 
     def _evaluate_damage(self, expr, spec_type):
@@ -268,6 +268,8 @@ class EffectInterpreter:
                 return damage, f"acc(p={chance:.3f}) {detail}"
             damage = roll_npc_damage(self.npc, self.st, self.tick, chance, max_hit)
             return damage, f"atk={attack} def={defence} p={chance:.3f} baseMax={max_hit}"
+        if isinstance(expr, Custom):
+            return expr.roll(self.npc, self.session, self.tick), "custom"
         if isinstance(expr, Fixed):
             return expr.value, "fixed"
         if isinstance(expr, Roll):

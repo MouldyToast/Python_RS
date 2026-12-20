@@ -6,8 +6,9 @@ __all__ = [
 import random
 
 from api.combat.combat_commons.combat_effects import replace_active_prayers
+from api.combat.combat_commons import defend_anim_data
 from api.combat.combat_commons import (
-    HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
+    ANIM_PRIO_DEFEND, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE, HitType, PLAYER_HIT_SOUND_DELAY,
     SYNTH_HUMAN_BLOCK_1, SYNTH_HUMAN_HITS,
 )
@@ -17,7 +18,7 @@ from api.combat.combat_formulas.prayer_bonuses import (
 from api.combat.death.player_death import player_death
 from api.combat.hit.npc_hit_processor import land_hit
 from api.config.refs import varbits
-from api.player_output.output import _msg, _synth_sound
+from api.player_output.output import _msg, _play_player_anim, _synth_sound
 from api.stats.stats import STAT_HITPOINTS, STAT_PRAYER, base_level, heal_hitpoints, set_current_level
 from api.combat.combat_weapon.special_attack_registry import registry_for
 from api.combat.combat_weapon.combat_equipment import WEARPOS_LEFTHAND
@@ -64,14 +65,27 @@ def apply_incoming_hits(server, session, st, tick):
         protection = _PROTECT_VARBIT.get(hit.hit_type)
         damage = hit.damage
         protected = protection is not None and session.varps.get_varbit(protection)
-        if protected or getattr(session, "god_mode", False):
+        if hit.impact is not None:
+            if (not same_life or npc.level != session.cur_level
+                    or (npc.targeting is not None and not npc.targeting.contains(npc, session))):
+                continue
+            if protected:
+                damage = damage * hit.impact.penetration // 100
+        elif protected:
             damage = 0
-        elif damage > 0:
+        if getattr(session, "god_mode", False):
+            damage = 0
+        if damage > 0:
             shield = session.worn[WEARPOS_LEFTHAND]
             modifier = registry_for(server).effects(shield[0]).incoming_damage if shield else None
             if modifier:
                 damage = modifier(session, damage)
             damage = min(damage, session.hp)
+        if hit.impact is not None:
+            block = defend_anim_data.player_block_anim(session)
+            _play_player_anim(session, st, block, ANIM_PRIO_DEFEND)
+            if hit.damage > 0 and hit.impact.on_hit is not None:
+                hit.impact.on_hit(session, tick)
         _synth_sound(session,
                      random.choice(SYNTH_HUMAN_HITS) if damage > 0
                      else SYNTH_HUMAN_BLOCK_1,

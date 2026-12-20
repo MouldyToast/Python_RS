@@ -1,7 +1,14 @@
 from dataclasses import dataclass, field
 from random import choice, randint
 
+from api.bosses.dsl.boss_dsl import ability
 from api.bosses.runtime.boss_fx import suppress_attacks
+from api.bosses.spec.damage_expr import Accuracy, Custom
+from api.bosses.spec.effect import Hit, Sound
+from api.combat.combat_commons.combat_effects import stat_drain
+from api.combat.combat_commons.types import HitImpact
+from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MELEE
+from api.stats.stats import STAT_PRAYER
 from api.combat.combat_position import edge_distance
 from api.combat.npc_targeting import EncounterTargeting
 from api.npc.approach import NpcApproach
@@ -25,6 +32,25 @@ ATTACK_ANIM = 9804
 ATTACK_SOUND = 386
 
 
+def _bite_landed(player, tick):
+    if player.varps.get_varbit(VARBIT_PROTECT_MELEE):
+        stat_drain(player, (STAT_PRAYER,), 12)
+    crondis_container.bite(player)
+
+
+def bite_attack(hazards):
+    impact = HitImpact(penetration=100, on_hit=_bite_landed)
+
+    def roll(npc, player, tick):
+        damage = min(36, 18 + 3 * hazards.recent_hits(player, tick))
+        if player.varps.get_varbit(VARBIT_PROTECT_MELEE):
+            damage //= 3
+        return min(player.hp, damage)
+
+    return ability(anim=ATTACK_ANIM, sound=Sound(ATTACK_SOUND),
+                   hit=Hit(Accuracy(Custom(roll)), "melee", delay=1, impact=impact))
+
+
 @dataclass
 class Crocodile:
     wake_at: int
@@ -32,7 +58,8 @@ class Crocodile:
 
 
 class CrondisCrocodiles:
-    def __init__(self, instance, manager, locs, engage_npc):
+    def __init__(self, instance, manager, locs, engage_npc, hazards):
+        self.bite = bite_attack(hazards)
         self.engage_npc = engage_npc
         self.elapsed = 0
         self.instance = instance
@@ -85,6 +112,7 @@ class CrondisCrocodiles:
             if palm is not None:
                 croc.face_tile(palm.cur_x + palm.size // 2, palm.cur_z + palm.size // 2)
             self.actors[croc.life_id] = Crocodile(elapsed + WAKE_TICKS)
+            croc.attack_effect = self.bite
             croc.targeting = EncounterTargeting(
                 self._candidates, priority=self._carrying_water, retaliate=self._retaliate,
             )

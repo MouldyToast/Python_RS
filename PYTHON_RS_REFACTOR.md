@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, resolve encounter hits and Crondis bite effects on impact.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, support repeatable room supplies and confirmed container emptying.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,22 +69,24 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Encounter impacts and Crondis player bites
+## Active batch · Room supplies and container confirmation
 
-Start with the registered crocodile melee template in tests/test_food.py
-and the live actor from active_crocodile. Compare CrondisCrocodileCombat,
-CrondisCrocodiles.biteDamage, CrondisPuzzleEncounter.biteWater and
-EffectInterpreter.applyHit with the boss interpreter and player hit queue.
-Keep the ordinary 11705 template. Roll accuracy and protected damage at
-swing, then apply the delayed hit once with current prayer and water.
-Verify misses, player and NPC life, prayer switches, water boundaries,
-shared palm cooldown and accepted hazard hits in a rolling 50-cycle window.
-Check spear cooldown and history expiry independently.
+Start at tests/test_food.py with the two ground objects spawned by
+ToaInstanceScript._spawn_crondis_containers. Compare CrondisPuzzleScript
+takeContainer and emptyContainer against obj_take.take_ground_obj and
+crondis_container.empty. Keep visibility, space, metadata and inventory
+updates shared. Only a live room source can supply multiple players.
+Check duplicates, full inventory, stale objects, ordinary pickup, wine
+and Telegrab. Confirm emptying through the registered held option and
+reply packet. Do not empty a replacement item.
 
-Check repeatable ground container pickup, empty confirmation, waterfall
-depletion and item-on-target registration separately. Keep Wardens charging,
-obelisk attacks, phase progression, HP scaling and reward access separate
-from 11690 startup.
+Then compare CrondisCrocodiles.spawnWave and NpcMovementProcessor:
+NpcApproach.crawl_to limits palm routes but combat chase and step-away
+bypass the previous-step check. Test switching targets between steps.
+Compare waterfall depletion and item-on-target registration separately.
+Trace on_op_npc_u_specific through the dispatcher before using it for palms.
+Keep Wardens charging, obelisk attacks, phase progression, HP scaling
+and reward access separate from 11690 startup.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

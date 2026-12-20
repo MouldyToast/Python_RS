@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from api.bosses.spec.boss_spec import ProjectileConfig, TelegraphSpec
     from api.bosses.spec.condition import Condition
     from api.bosses.spec.selector import Selector
-    from api.combat.combat_commons.types import IncomingHit
+    from api.combat.combat_commons.types import HitImpact, IncomingHit
     from engine.game.npc_world import Npc
     from net.player_session import PlayerSession
 
@@ -165,6 +165,7 @@ class Hit(Effect):
     type: Union[HitType, str]
     target: TargetExpr = CurrentTarget
     delay: int = 0
+    impact: HitImpact | None = None
 
     def __post_init__(self) -> None:
         _coerce_hit_type(self)

@@ -58,6 +58,13 @@ def spill(player):
     _synth_sound(player, SPILL_SOUND)
 
 
+def bite(player):
+    slot = held_slot(player)
+    amount = water(player, slot)
+    if amount > 0:
+        set_water(player, slot, max(0, amount - 10) if amount < 15 else (amount + 1) // 2)
+
+
 def remove_all(player):
     inv = _get_inv(player)
     count = inv_count(inv, CONTAINER)

@@ -3,7 +3,6 @@ __all__ = [
     "_npc_escape_step",
     "_npc_swing",
     "_npc_swing_projectile",
-    "_player_block_anim",
     "process_player_retaliate",
     "npc_combat_tick",
     "npc_style_rolls",
@@ -19,6 +18,7 @@ from api.bosses.runtime.boss_fx import send_npc_projectile
 from api.combat.combat_position import edge_distance
 from api.bosses.runtime.encounter_registry import encounter_registry
 
+from api.combat.combat_commons import defend_anim_data
 from api.combat.combat_commons import (
     ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY,
     HitType, IncomingHit,
@@ -27,7 +27,7 @@ from api.combat.combat_commons import (
 )
 from api.combat.combat_weapon.combat_equipment import (
     PARAM_DEFENCE_CRUSH, PARAM_DEFENCE_MAGIC, PARAM_DEFENCE_RANGED,
-    PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB, WEARPOS_LEFTHAND,
+    PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB,
     WEARPOS_RIGHTHAND, worn_bonuses,
 )
 from api.combat.npc_targeting import disengage, outside_leash, start_escape
@@ -292,7 +292,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     st.incoming_hits.append(IncomingHit(
         npc, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
-    _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND)
+    _play_player_anim(session, st, defend_anim_data.player_block_anim(session), ANIM_PRIO_DEFEND)
     logger.info(f"[{session.username}] {npc.name} swings ({defs.attack_type}) "
                 f"atk={atk_roll} def={def_roll} "
                 f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
@@ -330,7 +330,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
         npc, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))
 
-    _play_player_anim(session, st, _player_block_anim(equipment, session), ANIM_PRIO_DEFEND, delay=end_time)
+    _play_player_anim(session, st, defend_anim_data.player_block_anim(session), ANIM_PRIO_DEFEND, delay=end_time)
     if magic:
         if damage > 0:
             _send_player_spotanim(session, SPOT_WINDSTRIKE_IMPACT,
@@ -348,13 +348,3 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
                 f"endTime={end_time}cc hitDelay={hit_delay}t: "
                 f"atk={atk_roll} def={def_roll} "
                 f"p={chance:.3f} baseMax={max_hit} dmg={damage}")
-
-
-def _player_block_anim(equipment, session):
-    """Resolve the equipped defender or weapon's block animation."""
-    from api.combat.combat_commons.defend_anim_data import resolve_defend_anim
-    weapon = session.worn[WEARPOS_RIGHTHAND]
-    shield = session.worn[WEARPOS_LEFTHAND]
-    wid = weapon[0] if weapon is not None else None
-    sid = shield[0] if shield is not None else None
-    return resolve_defend_anim(wid, sid)

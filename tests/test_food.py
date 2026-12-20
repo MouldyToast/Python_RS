@@ -1994,6 +1994,115 @@ class FoodTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = croc.cur_x + 1, croc.cur_z
         return instance, state, croc
 
+    def bite_setup(self):
+        from api.bosses.runtime.encounter_registry import EncounterRegistry
+        from api.npc.npc_content_loader import _build_melee_specs
+        from content.npcs import crocodile_lvl71
+
+        instance, state, croc = self.active_crocodile()
+        combat = self.server.combat_system
+        defs = combat.npc_combat
+        combat.npc_combat = SimpleNamespace(get=defs.get, file_cards={})
+        registry = EncounterRegistry()
+        for npc_id, spec in _build_melee_specs(
+                crocodile_lvl71.__name__, crocodile_lvl71, crocodile_lvl71.npc_ids, defs):
+            registry.register(npc_id, spec, {}, crocodile_lvl71.__name__)
+        for module in ("api.combat.combat_scripts.combat_nvp", "api.bosses.runtime.boss_combat"):
+            self.enterContext(patch(module + ".encounter_registry", registry))
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        self.advance_death(4)
+        self.player.hp = self.player.max_hp = 99
+        self.player.stats[STAT_PRAYER][0] = 30
+        return instance, state, croc
+
+    def swing(self, tick, *, miss=False):
+        from api.combat.combat_scripts.combat_nvp import npc_combat_tick
+
+        combat = self.server.combat_system
+        with patch("api.combat.combat_scripts.combat_nvp.npc_style_rolls", return_value=(100, 0, 99)), \
+                patch("api.bosses.runtime.effect_interpreter.random.random", return_value=1 if miss else 0):
+            npc_combat_tick(self.server, combat.equipment, combat.npc_combat,
+                            self.player, self.player.combat, tick)
+
+    def land_bite(self, tick):
+        from api.combat.hit.player_hit_processor import apply_incoming_hits
+
+        apply_incoming_hits(self.server, self.player, self.player.combat, tick)
+
+    def test_crondis_bite_checks_prayer_at_swing_and_again_on_impact(self):
+        from content.bosses.toa import crondis_container as container
+
+        _, state, croc = self.bite_setup()
+        tick = self.server.tick
+        self.swing(tick)
+        self.assertEqual(croc.action_delay, tick + 7)
+        self.assertEqual(croc.anim_id, 9804)
+        self.land_bite(tick)
+        self.assertEqual((self.player.hp, container.water(self.player, 0)), (99, 100))
+        self.player.varps.set_varbit(4118, 1)
+        container.set_water(self.player, 0, 15)
+        self.land_bite(tick + 1)
+        self.land_bite(tick + 1)
+        self.assertEqual((self.player.hp, container.water(self.player, 0)), (81, 8))
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 18)
+        self.swing(tick + 6)
+        self.assertFalse(self.player.combat.incoming_hits)
+        self.swing(tick + 7)
+        self.player.varps.set_varbit(4118, 0)
+        container.set_water(self.player, 0, 14)
+        self.land_bite(tick + 8)
+        self.assertEqual((self.player.hp, container.water(self.player, 0)), (75, 4))
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 18)
+        self.swing(tick + 14, miss=True)
+        self.player.varps.set_varbit(4118, 1)
+        self.land_bite(tick + 15)
+        self.assertEqual((self.player.hp, container.water(self.player, 0)), (75, 4))
+        self.assertEqual(self.player.stats[STAT_PRAYER][0], 18)
+        self.swing(tick + 21)
+        self.land_bite(tick + 22)
+        self.assertEqual(container.water(self.player, 0), 0)
+        state["palm"].absorb(state["palm"].npc, 30)
+        self.advance_death(1)
+        self.assertEqual(croc.action_delay, tick + 28)
+
+    def test_crondis_bite_uses_only_accepted_recent_hazards(self):
+        from content.bosses.toa import crondis_container as container
+
+        _, state, croc = self.bite_setup()
+        hazards = state["hazards"]
+        tick = self.server.tick
+        with patch("random.randint", return_value=4):
+            for offset in range(14):
+                hazards.hit(self.player, tick + offset, base=4, cooldown=2)
+        self.assertEqual(hazards.recent_hits(self.player, tick + 13), 7)
+        container.set_water(self.player, 0, 100)
+        self.swing(tick + 13)
+        self.assertEqual(self.player.combat.incoming_hits[0].damage, 36)
+        self.land_bite(tick + 14)
+        self.assertEqual(hazards.recent_hits(self.player, tick + 49), 7)
+        self.assertEqual(hazards.recent_hits(self.player, tick + 50), 6)
+        self.swing(tick + 60)
+        self.assertEqual(self.player.combat.incoming_hits[0].damage, 21)
+        self.land_bite(tick + 61)
+        self.assertEqual(hazards.recent_hits(self.player, tick + 62), 0)
+        self.player.hp = 5
+        self.swing(tick + 67)
+        self.assertEqual(self.player.combat.incoming_hits[0].damage, 5)
+        croc.spawn_generation += 1
+        self.land_bite(tick + 68)
+        self.assertEqual(self.player.hp, 5)
+
+    def test_crondis_bite_rejects_ghost_at_impact(self):
+        from content.bosses.toa import crondis_container as container
+
+        instance, _, _ = self.bite_setup()
+        self.swing(self.server.tick)
+        self.assertEqual(len(self.player.combat.incoming_hits), 1)
+        instance.toa_raid.get_player("tester").is_ghost = True
+        self.land_bite(self.server.tick + 1)
+        self.assertEqual((self.player.hp, container.water(self.player, 0)), (99, 100))
+
     def test_crondis_targets_live_water_carrier_then_palm_and_rejects_ghost(self):
         instance, state, croc = self.active_crocodile()
         self.inv[0] = (27295, 1)
@@ -2127,10 +2236,12 @@ class FoodTests(unittest.TestCase):
         self.inv[0] = (27295, 1)
         self.raid_door(45398)
         self.advance_death(4)
-        self.assertIn("tester", state["hazards"].ready_at)
+        self.assertIn(self.player.combat.identity, state["hazards"].ready_at)
+        self.assertEqual(state["hazards"].recent_hits(self.player, self.server.tick), 1)
         saved = []
 
         def snapshot(player):
+            self.assertFalse(state["hazards"].history)
             saved.append((self.inv[0], dict(state["hazards"].ready_at)))
 
         logout = PlayerLogoutProcess(self.server._players, Mock(), Mock(save=snapshot), self.server.bus)
@@ -2177,6 +2288,7 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(self.manager.npcs.instance_id(croc))
         self.assertEqual(state["palm"].water, 0)
         self.assertFalse(state["hazards"].ready_at)
+        self.assertFalse(state["hazards"].history)
         self.assertEqual(state["palm"].npc.type_id, 11700)
         self.assertNotIn((27295, 1), self.inv)
         self.advance_death(35)

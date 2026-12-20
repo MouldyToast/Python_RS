@@ -683,11 +683,12 @@ class ToaInstanceScript(InstanceScript):
     # ------------------------------------------------------------------
     def _enter_crondis(self, session):
         raid = session.toa_raid
+        hazards = CrondisHazards(raid.raid_level)
         rs = raid.game_state["crondis"] = {
             "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world),
-            "hazards": CrondisHazards(raid.raid_level),
+            "hazards": hazards,
             "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world,
-                                          self.server.combat_system.engage_npc),
+                                          self.server.combat_system.engage_npc, hazards),
             "containers": [],
         }
         rs["spears"] = CrondisSpears(self.manager, session, rs)

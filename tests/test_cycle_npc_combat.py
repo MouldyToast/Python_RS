@@ -67,7 +67,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.cycle.tick = 100
         for name, kwargs in (
             ("worn_bonuses", {"return_value": defaultdict(int)}),
-            ("_player_block_anim", {"return_value": 602}),
+            ("defend_anim_data.player_block_anim", {"return_value": 602}),
             ("random.random", {"return_value": 0}),
             ("random.randint", {"return_value": 3}),
         ):

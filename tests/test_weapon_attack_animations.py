@@ -5,7 +5,7 @@ from unittest.mock import Mock, call, patch
 from api.combat.combat_commons import AttackStyle, AttackType, CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_attack_resolver import get_attack_style, get_attack_type
-from api.combat.combat_scripts.combat_nvp import _player_block_anim
+from api.combat.combat_commons.defend_anim_data import player_block_anim
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, _swing, handle_attack_click, swing_ranged
 from api.combat.combat_formulas.pvn_formulas import RangedAccuracyOperations, RangedMaxHitOperations
 from api.combat.combat_weapon.combat_equipment import (
@@ -811,12 +811,12 @@ class WeaponAttackAnimationTests(WeaponTestCase):
     def test_live_block_resolves_imported_weapon_and_shield_sequences(self):
         session = SimpleNamespace(worn=[None] * 14)
         session.worn[3] = (27021, 1)
-        self.assertEqual(_player_block_anim(self.equipment, session), 410)
+        self.assertEqual(player_block_anim(session), 410)
         session.worn[3] = (4151, 1)
         session.worn[5] = (12954, 1)
-        self.assertEqual(_player_block_anim(self.equipment, session), 4177)
+        self.assertEqual(player_block_anim(session), 4177)
         session.worn[5] = (1187, 1)
-        self.assertEqual(_player_block_anim(self.equipment, session), 424)
+        self.assertEqual(player_block_anim(session), 424)
 
     def test_dark_bow_and_ballista_use_profile_flights_and_pay_after_hits(self):
         path = "api.combat.combat_scripts.combat_pvn."

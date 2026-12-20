@@ -365,7 +365,7 @@ def npc_swing_spec(equipment, session, st, npc, defs, tick, entry):
     ability_name = encounter.select_ability(phase.selector, tick, session)
     if ability_name is None:
         return
-    effect = spec.abilities.get(ability_name)
+    effect = npc.attack_effect or spec.abilities.get(ability_name)
     if effect is None:
         return
     encounter.last_ability_name = ability_name

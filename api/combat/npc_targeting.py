@@ -18,6 +18,9 @@ class EncounterTargeting:
         return tuple(p for p in self.candidates(npc) if p.cur_level == npc.level
                      and p.logged_in and p.hp > 0 and p.combat.dying_ticks < 0)
 
+    def contains(self, npc, player):
+        return any(candidate is player for candidate in self._players(npc))
+
     def may_retaliate(self, npc, player):
         players = self._players(npc)
         return (self.retaliate is not None and any(candidate is player for candidate in players)

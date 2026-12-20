@@ -39,6 +39,7 @@ __all__ = [
     "FACE_RESET",
     "CombatState",
     "HitType",
+    "HitImpact",
     "IncomingHit",
     "PendingHit",
     "cancel",
@@ -186,12 +187,25 @@ class PendingHit:
         return target is npc and generation == getattr(npc, "spawn_generation", 0)
 
 
+@dataclass(frozen=True)
+class HitImpact:
+    """Defer defence to landing. A positive roll triggers on_hit before HP loss."""
+
+    penetration: int = 0
+    on_hit: Callable[[object, int], None] | None = None
+
+    def __post_init__(self):
+        if not 0 <= self.penetration <= 100:
+            raise ValueError("Prayer penetration must be between 0 and 100")
+
+
 @dataclass
 class IncomingHit:
     source: object
     damage: int
     land_tick: int
     hit_type: int = HitType.MELEE
+    impact: HitImpact | None = None
     generation: int = field(init=False)
 
     def __post_init__(self):

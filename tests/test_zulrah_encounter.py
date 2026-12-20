@@ -98,7 +98,7 @@ class Shrine:
                                     side_effect=lambda st, npc, seq, *_, **kw:
                                     setattr(npc, "anim_id", seq)))
         patches.enter_context(patch(f"{EffectInterpreter.__module__}._play_player_anim"))
-        patches.enter_context(patch("api.combat.combat_scripts.combat_nvp._player_block_anim"))
+        patches.enter_context(patch("api.combat.combat_commons.defend_anim_data.player_block_anim"))
         patches.enter_context(patch.object(EffectInterpreter, "_evaluate_damage",
                                           side_effect=lambda _, style: (23, "fixed test roll")))
         picks = iter((rotation, (rotation + 1) % 4))
