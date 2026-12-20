@@ -130,10 +130,8 @@ class ThievingStallsPlugin(SkillPlugin):
         st = session.combat
         tick = self.server.tick
 
-        # Stale-node guard — someone emptied this stall under us (or
-        # the click raced the revert). Same idiom as gathering_loc.
-        shape, _angle = self._placed(
-            info["x"], info["z"], session.cur_level, entry)
+        world = self.server.loc_world
+        shape, _ = world.live_loc_is(info["x"], info["z"], session.cur_level, entry.loc_id)
         if shape is None:
             mes(session, self.EMPTY_MSG)
             return
@@ -177,10 +175,8 @@ class ThievingStallsPlugin(SkillPlugin):
             mes(session, f"You steal {self._obj_name(picked[0])}.")
             inv_send(session, inv)
         self._check_guards(session, st, tick)
-        self._deplete(session, info, entry)
-        # No keep_alive: the stall is now empty; the interaction ends.
-
-    # ── mechanics ───────────────────────────────────────────────
+        world.swap_temporarily(info["x"], info["z"], session.cur_level,
+                               entry.loc_id, entry.empty_id, entry.respawn)
 
     def _roll_loot(self, entry):
         """One (obj_id, amount), or None for an empty table.
@@ -227,43 +223,6 @@ class ThievingStallsPlugin(SkillPlugin):
             npc.say_text = (GUARD_SHOUT_DOG if "dog" in name
                             else GUARD_SHOUT)
             return
-
-    def _deplete(self, session, info, entry):
-        """Swap to the empty stall, world-visible, timed revert.
-        Verbatim gathering_loc._deplete minus the tuple-respawn case.
-        IDEMPOTENT: a same-tick second thief finds the loc already
-        swapped and no-ops."""
-        x, z = info["x"], info["z"]
-        level = session.cur_level
-        lworld = self.server.loc_world
-
-        shape, angle = self._placed(x, z, level, entry)
-        if shape is None:
-            return
-
-        lworld.swap_loc(x, z, level, entry.loc_id, shape, angle,
-                        entry.empty_id)
-        layer = lworld._shape_to_layer(shape)
-        key = (x, z, level, layer, entry.empty_id, angle)
-
-        def _revert(_all_sessions):
-            e = lworld._changes.get((x, z, level, layer))
-            if (e is None or e.get("deleted")
-                    or e.get("id") != entry.empty_id):
-                return              # changed since — validator no-op
-            lworld.swap_loc(x, z, level, entry.empty_id, shape,
-                            angle, entry.loc_id)
-
-        lworld.schedule_revert(key, _revert, ticks=entry.respawn)
-
-    # ── helpers ─────────────────────────────────────────────────
-
-    def _placed(self, x, z, level, entry):
-        """(shape, angle) if the LIVE loc here is still our stall,
-        else (None, None). live_loc_is, never _lookup_loc — see the
-        gathering_loc docstring for the trap."""
-        return self.server.loc_world.live_loc_is(
-            x, z, level, entry.loc_id)
 
     def _obj_name(self, obj_id):
         d = self.server.entity_defs.objs.get(obj_id)

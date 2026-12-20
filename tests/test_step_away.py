@@ -5,9 +5,11 @@ from unittest.mock import Mock, patch
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+from api.instances.instance_region import InstanceRegionManager
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.skills import production_task
 from api.stats.stats import STAT_FIREMAKING, STAT_HUNTER, init_stats
+from content.skills.firemaking.campfire import CampfirePlugin
 from content.skills.firemaking.firemaking import FiremakingPlugin
 from content.skills.hunter.hunter import HunterPlugin, _Trap
 from engine.events.event_bus import EventBus
@@ -82,7 +84,7 @@ class StepAwayTest(BankTestCase):
         player._fm_last_light_tick = 99
         self.send(player, client_encoders.if_buttont(149 << 16, 0, 1, 1511, 590))
         self.assertIsNone(_get_inv(player)[0])
-        self.assertIsNotNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+        self.assertIsNotNone(self.ground.find(1511, player.cur_x, player.cur_z, receiver=player.username))
 
     def test_fire_tries_north_before_south_and_still_lights_when_blocked(self):
         for blocked, dest in (((), WEST), ((WEST,), EAST), ((WEST, EAST), NORTH),
@@ -95,6 +97,121 @@ class StepAwayTest(BankTestCase):
                 self.assertEqual(self.server.loc_world.live_loc_is(3204, 3204, 0, 5249)[0], 10)
                 self.assertGreater(player.stats[STAT_FIREMAKING][1], 0)
                 self.assertIsNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+
+    def test_fire_expiry_does_not_follow_a_reused_instance_slot(self):
+        player = self.setup_tile()
+        world = self.server.loc_world
+        loader = Mock(static_locs=world.static_locs, loc_angles=world.loc_angles, collision=world.collision)
+        regions = InstanceRegionManager(loader)
+        regions.loc_world = world
+        region = regions.allocate([12850])
+        tile = region.to_instance(3204, 3204)
+        player.cur_x, player.cur_z = tile
+        self.light_logs(player)
+        self.bus.publish_unbound("player_tick", session=player, tick=101)
+        self.assertEqual(world.live_loc_is(*tile, 0, 5249)[0], 10)
+        regions.free(region)
+        replacement = regions.allocate([12850])
+        self.assertEqual(replacement.to_instance(3204, 3204), tile)
+        world.place_loc(*tile, 0, 5249, 10, 1)
+        world.process_reverts(500, {})
+        self.assertIsNone(self.ground.find(592, *tile))
+        self.assertEqual(world.live_loc_is(*tile, 0, 5249), (10, 1))
+        regions.free(replacement)
+
+    def test_fire_expires_once_and_leaves_ashes(self):
+        player = self.setup_tile()
+        world = self.server.loc_world
+        world.begin_cycle(101)
+        self.light_logs(player)
+        self.bus.publish_unbound("player_tick", session=player, tick=101)
+        world.process_reverts(300, {})
+        self.assertIsNone(self.ground.find(592, 3204, 3204))
+        world.process_reverts(301, {})
+        self.assertEqual(world.live_loc_is(3204, 3204, 0, 5249), (None, None))
+        self.assertIsNotNone(self.ground.find(592, 3204, 3204))
+        world.process_reverts(302, {})
+        self.assertEqual(self.ground.find(592, 3204, 3204).count, 1)
+
+    def test_converting_and_extending_a_fire_only_expires_the_last_placement(self):
+        player = self.setup_tile()
+        world = self.server.loc_world
+        world.begin_cycle(101)
+        self.light_logs(player)
+        self.bus.publish_unbound("player_tick", session=player, tick=101)
+        self.server.dumps_loader = self.loader
+        camp = CampfirePlugin()
+        camp.startup(self.bus, self.server)
+        _get_inv(player)[0] = (1511, 1)
+        tile = 3204, 3204, 0
+        self.bus.publish("loc_u_obj", 1511, session=player, info=dict(id=5249, x=3204, z=3204, obj=1511))
+        loc = camp._fire_to_campfire_id[5249]
+        self.assertEqual(world.live_loc_is(*tile, loc), (10, 1))
+        self.assertEqual(camp._campfire_remaining(*tile), 102)
+        world.begin_cycle(201)
+        camp._extend_campfire(*tile, loc, 10, 1, 110)
+        self.assertEqual(camp._campfire_remaining(*tile), 112)
+        world.process_reverts(301, {})
+        self.assertIsNone(self.ground.find(592, *tile))
+        self.assertEqual(world.live_loc_is(*tile, loc), (10, 1))
+        world.process_reverts(313, {})
+        self.assertEqual(self.ground.find(592, *tile).count, 1)
+        self.assertIsNone(world.remaining_ticks(*tile, 10))
+
+    def test_registered_gathering_and_stalls_restore_the_original_placement(self):
+        from api.skills.skill_registry import SkillRegistry
+        from content.skills.thieving.thieving import ThievingStallsPlugin
+        from content.skills.woodcutting.woodcutting import WoodcuttingPlugin
+
+        for plugin, event, verb in ((WoodcuttingPlugin(), "loc_op1_text", "chop down"),
+                                    (ThievingStallsPlugin(), "loc_op2_text", "steal-from")):
+            with self.subTest(action=verb):
+                player = self.setup_tile()
+                server = self.server
+                server.skill_registry = SkillRegistry()
+                server.npc_world = NpcWorld()
+                server.tick = 100
+                with patch.object(plugin, "_register_bonuses"):
+                    plugin.startup(self.bus, server)
+                player.stats[plugin.STAT][0] = 99
+                if isinstance(plugin, WoodcuttingPlugin):
+                    entry = next(e for e in plugin._nodes.values() if e.node.deplete_chance == 0)
+                    _get_inv(player)[0] = (1351, 1)
+                    empty = entry.depleted_id
+                else:
+                    entry = next(iter(plugin._nodes.values()))
+                    empty = entry.empty_id
+                world = server.loc_world
+                tile = 3205, 3204, 0
+                world.loc_angles[*tile, entry.loc_id] = (10, 3)
+                info = dict(id=entry.loc_id, x=3205, z=3204)
+                self.bus.publish(event, hash(verb), session=player, info=info)
+                self.assertGreater(player.combat.action_delay, server.tick)
+                server.tick = player.combat.action_delay
+                world.begin_cycle(server.tick)
+                with patch("api.skills.gathering_loc.stat_random", return_value=True), patch(
+                        "content.pets.pet.try_skilling_pet"):
+                    self.bus.publish(event, hash(verb), session=player, info=info)
+                self.assertEqual(world.live_loc_is(*tile, empty), (10, 3))
+                due = server.tick + world.remaining_ticks(*tile, 10)
+                world.process_reverts(due - 1, {})
+                self.assertEqual(world.live_loc_is(*tile, empty), (10, 3))
+                world.process_reverts(due, {})
+                self.assertEqual(world.live_loc_is(*tile, entry.loc_id), (10, 3))
+
+    def test_temporary_swap_is_idempotent_and_cannot_restore_over_replacement(self):
+        self.setup_tile()
+        world = self.server.loc_world
+        tile = 3204, 3204, 0
+        world.loc_angles[*tile, 1276] = (10, 3)
+        self.assertTrue(world.swap_temporarily(*tile, 1276, 1342, 5))
+        self.assertFalse(world.swap_temporarily(*tile, 1276, 1342, 10))
+        world.process_reverts(5, {})
+        self.assertEqual(world.live_loc_is(*tile, 1276), (10, 3))
+        self.assertTrue(world.swap_temporarily(*tile, 1276, 1342, 5))
+        world.place_loc(*tile, 1342, 10, 3)
+        world.process_reverts(10, {})
+        self.assertEqual(world.live_loc_is(*tile, 1342), (10, 3))
 
     def test_changing_floor_during_ignition_leaves_logs_on_original_tile(self):
         player = self.setup_tile()

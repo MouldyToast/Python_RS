@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind timed scenery changes to their region lifetime.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give Crondis one owner for crocodile waves and retries.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,25 +69,20 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Timed scenery and region reuse
+## Active batch · Crondis crocodile waves
 
-Start at StepAwayTest.light_logs in [test_step_away](tests/test_step_away.py).
-Free a region after lighting a fire, reuse its slot and process expiry.
-Verify the new scenery remains intact and the previous fire cannot drop ashes.
-Compare BurnLogEvents, CampfireEvents and LocRepository.processDurations
-and isValid with LocWorld.schedule_revert, clear_rect and InstanceRegionManager._release.
-Keep normal expiry, replacement, extension and cancellation distinct.
+Start at the registered barrier and wipe in tests/test_food.py. Compare
+CrondisPuzzleEncounter.onBuilt, onStart and onReset with _enter_crondis
+and _crondis_tick. Move the side, ordered spawns, countdown and live NPC
+tracking into crondis_crocodiles.py alongside the existing behaviour.
+Check CrondisCoords.CROC_SIDES and cache 2796 for wall shapes and angles.
+Choose once per room and preserve the side on retry. Verify first and
+repeat waves, reduced retry delay, team scaling, the pre-wave cap, wake
+delay, duplicate entry, death, completion and release.
 
-Check gathering, thieving, single and paired doors and the Al Kharid gate.
-Revert keys have different shapes and are used for cancellation. Ensure
-external door state and campfire timers cannot outlive their locations.
-Next compare Crondis spawning with the pin. Keep Wardens charging, obelisk
-attacks, phase progression, HP scaling and reward access separate from
-11690 startup.
-
-**Crondis follow-up** · Check randomized crocodile sides, side walls,
-wave sizes and cooldowns from CrondisCoords and CrondisCrocodiles before
-changing the 27-tick cadence.
+Next compare palm targeting and hazard history with CrondisCrocodiles.ai
+and onHazardHit. Keep Wardens charging, obelisk attacks, phase progression,
+HP scaling and reward access separate from 11690 startup.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

@@ -50,13 +50,18 @@ class DoorState:
                 sound = self._default_sound(closed_id, False)
                 self.world.play_loc_sound(sample.x, sample.z, sample.level, sound, viewers)
 
-        self.world.schedule_revert(state.closed, revert, ticks)
+        tiles = ((loc.x, loc.z) for loc in state.closed + state.opened)
+        self.world.schedule_revert(state.closed, revert, ticks, tiles=tiles,
+                                   discard=lambda: self._forget(state))
 
-    def _restore(self, state):
-        self.world.cancel_revert(state.closed)
+    def _forget(self, state):
         for loc in state.opened:
             if self.open_doors.get(loc) is state:
                 self.open_doors.pop(loc)
+
+    def _restore(self, state):
+        self.world.cancel_revert(state.closed)
+        self._forget(state)
         if any(self._live_loc(loc.id, loc.x, loc.z, loc.level) != loc for loc in state.opened):
             return False
         self._swap(state.opened, state.closed)

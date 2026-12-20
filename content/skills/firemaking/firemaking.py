@@ -9,6 +9,7 @@ from engine.game.ground_obj import GroundObj, get_ground_objs
 from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
 from engine.game.movement import step_away
+from content.skills.firemaking.fires import place_fire
 from api.script.script_dsl import on_op_held_u
 
 logger = logging.getLogger("rsprox.firemaking")
@@ -298,34 +299,11 @@ class FiremakingPlugin(PluginScript):
         if not registry.remove_and_send(session, task.gobj):
             return
 
-        lworld = self.server.loc_world
-        fire_loc_id = task.log.fire_loc_id
-        shape = FIRE_LOC_TYPE       # 10
-        angle = FIRE_LOC_ROTATION   # 1
-        lworld.place_loc(x, z, level, fire_loc_id, shape, angle)
-
-        # Schedule fire → ashes revert
-        revert_key = f"fire_{x}_{z}_{level}"
-
-        ashes_id = self._ashes_id
-        server = self.server
-
-        def _fire_expire(all_sessions):
-            # Remove the fire LOC
-            lworld.remove_loc(x, z, level, fire_loc_id, shape, angle)
-            # Spawn ashes ground item (public, standard despawn)
-            registry.spawn_and_send(
-                list(all_sessions.values()) if all_sessions else None,
-                ashes_id, 1, x, z, level=level,
-                despawn_ticks=200,
-                tick=server.tick,
-            )
-
-        lworld.schedule_revert(revert_key, _fire_expire,
-                               ticks=FIRE_DURATION_TICKS)
+        place_fire(self.server, x, z, level, task.log.fire_loc_id, FIRE_LOC_TYPE,
+                   FIRE_LOC_ROTATION, FIRE_DURATION_TICKS, self._ashes_id)
 
         if not is_frozen(session.combat, tick):
-            step_away(session, lworld.collision, directions=((-1, 0), (1, 0), (0, 1), (0, -1)))
+            step_away(session, self.server.loc_world.collision, directions=((-1, 0), (1, 0), (0, 1), (0, -1)))
         session.player_info_state.set_face_square(x, z)
 
         # Award XP

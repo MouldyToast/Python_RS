@@ -347,6 +347,16 @@ class DoorAndGateTests(MapTestCase):
         other.assert_live(*METAL_GATE)
         self.assertFalse(other.doors.open_doors)
 
+    def test_releasing_a_gate_forgets_both_leaves_without_restoring_them(self):
+        self.place_cached(*METAL_GATE)
+        gate = METAL_GATE[0]
+        self.click(self.player(gate.x, gate.z), gate)
+        self.assertEqual(len(self.doors.open_doors), 2)
+        self.world.clear_rect(gate.x - 2, gate.z - 2, gate.x + 3, gate.z + 3)
+        self.assertFalse(self.doors.open_doors)
+        self.world.process_reverts(510, [])
+        self.assertFalse(self.world._changes)
+
     def test_manual_gate_sound_reaches_only_observers_in_its_world(self):
         self.place_cached(*WOODEN_GATE)
         gate = WOODEN_GATE[0]

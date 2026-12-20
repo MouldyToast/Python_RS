@@ -88,7 +88,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         loc_world.schedule_revert(
             (x, z, 0), lambda players: loc_world._changes.update({
                 (x, z, 0, 2): {"id": 42, "shape": 10, "angle": 0},
-            }), ticks=1,
+            }), ticks=1, tiles=((x, z),),
         )
         zone_updates = PlayerZoneUpdateProcessor(loc_world)
         registry = Mock()

@@ -6,6 +6,7 @@ from api.parsers.sym_resolve import load_sym_names, resolve_sym
 from api.player_output.ui_api import mes
 from api.skills import production_task
 from engine.events.event_bus import PluginScript
+from content.skills.firemaking.fires import place_fire
 from engine.game.inv import _get_inv, inv_has, inv_remove, inv_send
 from api.script.script_dsl import (
     on_op_loc_u_obj, on_op_loc,
@@ -28,9 +29,6 @@ class CampfirePlugin(PluginScript):
         self._rest_anim_id = None
         self._tinderbox_id = None
         self._ashes_id = None
-
-        # {(x, z, level): expiry_tick} — tracked per tile
-        self._campfire_expiry = {}
 
     def startup(self, bus, server):
         self.server = server
@@ -174,13 +172,9 @@ class CampfirePlugin(PluginScript):
         return best
 
     def _campfire_remaining(self, x, z, level):
-        from content.skills.firemaking.campfire_defs import (
-            CAMPFIRE_MAX_TICKS,
-        )
-        expiry = self._campfire_expiry.get((x, z, level))
-        if expiry is None:
-            return CAMPFIRE_MAX_TICKS
-        return max(0, expiry - self.server.tick)
+        from content.skills.firemaking.campfire_defs import CAMPFIRE_LOC_SHAPE, CAMPFIRE_MAX_TICKS
+        remaining = self.server.loc_world.remaining_ticks(x, z, level, CAMPFIRE_LOC_SHAPE)
+        return CAMPFIRE_MAX_TICKS if remaining is None else remaining
 
     def _campfire_nearby(self, x, z, level, min_dist):
         """True if any campfire loc exists within min_dist tiles."""
@@ -246,8 +240,6 @@ class CampfirePlugin(PluginScript):
         lworld.remove_loc(fire_x, fire_z, fire_level,
                           info["id"], shape, angle)
 
-        lworld.cancel_revert(f"fire_{fire_x}_{fire_z}_{fire_level}")
-
         inv = _get_inv(session)
         inv_remove(inv, clog.obj_id, 1)
         inv_send(session, inv)
@@ -263,29 +255,7 @@ class CampfirePlugin(PluginScript):
             CAMPFIRE_MAX_TICKS,
         )
         duration = max(1, min(duration, CAMPFIRE_MAX_TICKS))
-        lworld = self.server.loc_world
-        lworld.place_loc(x, z, level, loc_id, shape, angle)
-
-        self._campfire_expiry[(x, z, level)] = (
-            self.server.tick + duration)
-
-        revert_key = f"campfire_{x}_{z}_{level}"
-        ashes_id = self._ashes_id
-        server = self.server
-        cf_expiry = self._campfire_expiry
-
-        def _expire(all_sessions):
-            lworld.remove_loc(x, z, level, loc_id, shape, angle)
-            cf_expiry.pop((x, z, level), None)
-            from engine.game.ground_obj import get_ground_objs
-            get_ground_objs().spawn_and_send(
-                list(all_sessions.values()) if all_sessions
-                else None,
-                ashes_id, 1, x, z, level=level,
-                despawn_ticks=200, tick=server.tick,
-            )
-
-        lworld.schedule_revert(revert_key, _expire, ticks=duration)
+        place_fire(self.server, x, z, level, loc_id, shape, angle, duration, self._ashes_id)
 
     def _extend_campfire(self, x, z, level, loc_id, shape, angle,
                          add_ticks):

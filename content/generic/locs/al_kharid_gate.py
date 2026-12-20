@@ -107,7 +107,11 @@ class AlKharidGate(PluginScript):
             world.end_loc_overlay(CLOSED, self.displayed)
             self.displayed = ()
 
-        world.schedule_revert(("al-kharid-gate", CLOSED), close, CLOSE_DELAY)
+        def discard():
+            self.displayed = ()
+
+        tiles = ((loc.x, loc.z) for loc in CLOSED + self.displayed)
+        world.schedule_revert(("al-kharid-gate", CLOSED), close, CLOSE_DELAY, tiles=tiles, discard=discard)
         _send_synth_sound(session, GATE_SOUND)
 
         start = (session.cur_x, session.cur_z, session.cur_level)

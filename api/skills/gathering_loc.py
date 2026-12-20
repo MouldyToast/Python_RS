@@ -1,54 +1,3 @@
-"""
-api/skills/gathering_loc.py — Driver A: gather-from-loc.
-
-Covers Woodcutting, Mining, Thieving (stalls) and Farming's harvest step.
-Content supplies a table; this supplies the loop.
-
-Port of rsmod content/skills/woodcutting/scripts/Woodcutting.kt
-(`attempt` / `cut`), retargeted onto rsprox-py's actual mechanisms.
-
-════════════════════════════════════════════════════════════════════
-THE LOOP: InteractionState.keep_alive()
-════════════════════════════════════════════════════════════════════
-Loc clicks construct an InteractionState (kind="loc") in
-interaction_dispatcher._handle_locobj. The interaction processor
-fires this handler on the first non-moving tick within ReachStrategy
-range, then RE-FIRES it every tick while the handler calls
-interaction.keep_alive() — rsmod's continueCombat pattern applied to
-skilling. keep_alive leaves `interacted` set, so the processor skips
-re-routing and re-fires post-movement next cycle: the chop loop.
-
-Ending the loop = returning WITHOUT keep_alive: the interaction
-completes and the processor clears it. Every early-out (level gate,
-tool gate, full inv, stale node) ends the loop that way. A fresh
-click replaces session.interaction; a walk click, telejump, alch
-cast, and death all clear it — no re-arm bookkeeping lives here.
-
-Node validity is checked at the top of _gather (_placed), which is
-why no engine change to interaction_processor._validate was needed.
-Reach is owned by the processor's _in_op_range (ReachStrategy,
-wall-aware) — the old copied adjacency clamp is gone.
-════════════════════════════════════════════════════════════════════
-
-Tick shape, 1:1 with rsmod:
-
-    action_delay < tick    -> start a cycle (action_delay = tick + 3),
-                              no roll this tick
-    action_delay == tick   -> cycle complete, roll for the product
-    action_delay > tick    -> mid-cycle, keep alive and wait
-
-    skill_anim_delay <= tick -> replay the tool animation, +4
-
-3 and 4 differ on purpose: the animation loops smoothly across gather
-cycles instead of restarting every swing.
-
-OP SLOTS: register op1 only. Trees and rocks carry op3=hidden, which is
-a placeholder TEXT — and on_op_loc_generic keys on hash(op_text), so
-registering op3 would bind the literal string "hidden", which trees AND
-rocks share. rsmod can use onOpLoc3 because it keys on the loc TYPE.
-The keep_alive loop makes op3 unnecessary here anyway.
-"""
-
 __all__ = ["GatherNode", "GatherTool", "GatheringLocPlugin"]
 
 import logging
@@ -300,12 +249,8 @@ class GatheringLocPlugin(SkillPlugin):
         st = session.combat
         tick = self.server.tick
 
-        # Stale-node guard — the loc at these coords is no longer our
-        # node (someone else depleted it out from under us, or the
-        # click raced a swap). Return without keep_alive: the
-        # interaction completes and the processor clears it.
-        shape, _angle = self._placed(
-            info["x"], info["z"], session.cur_level, entry)
+        world = self.server.loc_world
+        shape, _ = world.live_loc_is(info["x"], info["z"], session.cur_level, entry.loc_id)
         if shape is None:
             return
 
@@ -420,97 +365,17 @@ class GatheringLocPlugin(SkillPlugin):
         if interaction is not None:
             interaction.keep_alive()
 
-    # ── depletion ───────────────────────────────────────────────
-
     def _deplete(self, session, info, entry, node):
-        """Swap the node for its depleted form, world-visible, with a
-        timed revert.
-
-        World-visible is correct and is what loc_world already does:
-        _changes is keyed by coords, not session, and
-        player_zone_update_processor handles late-joiner replay and
-        rebuild. Everyone sees the stump, including players who arrive
-        afterwards, and it reverts for all of them on the same tick.
-
-        IDEMPOTENT: two players succeeding on the same tick both reach
-        here. The first swaps; the second finds the loc is no longer the
-        node id and returns. Both keep their product, which is correct.
-        """
-        x, z = info["x"], info["z"]
-        level = session.cur_level
-        lworld = self.server.loc_world
-
-        # _placed, not _lookup_loc: the latter falls through to
-        # loc_angles (static placement) and answers for a node that has
-        # already been swapped, which is exactly the case under test.
-        shape, angle = self._placed(x, z, level, entry)
-        if shape is None:
-            return                      # someone else depleted it first
-
         ticks = node.respawn
         if isinstance(ticks, (tuple, list)):
-            ticks = self.rng.randint(ticks[0], ticks[1])
-
-        # In-place swap: to_* default to the from-side values.
-        lworld.swap_loc(x, z, level, entry.loc_id, shape, angle,
-                        entry.depleted_id)
-
-        layer = lworld._shape_to_layer(shape)
-        key = (x, z, level, layer, entry.depleted_id, angle)
-
-        def _revert(_all_sessions):
-            e = lworld._changes.get((x, z, level, layer))
-            if (e is None or e.get("deleted")
-                    or e.get("id") != entry.depleted_id):
-                return                  # changed since — validator no-op
-            lworld.swap_loc(x, z, level, entry.depleted_id, shape,
-                            angle, entry.loc_id)
-
-        lworld.schedule_revert(key, _revert, ticks=ticks)
-
-        # rsmod Woodcutting.kt:156-157 — resetAnim() then the fall
-        # sound, in that order. Without the reset the player keeps
-        # swinging at bare ground: the last anim was triggered up to
-        # GATHER_CYCLE ticks ago and runs for ANIM_CYCLE.
-        st = session.combat
-        _play_player_anim(session, st, -1, prio=0)
-        # skill_anim_delay outlives the node here (CombatState is
-        # per-player, not per-node), so clear it too or the next node
-        # clicked inside the window inherits a stale re-trigger tick.
-        st.skill_anim_delay = 0
+            ticks = self.rng.randint(*ticks)
+        if not self.server.loc_world.swap_temporarily(
+                info["x"], info["z"], session.cur_level, entry.loc_id, entry.depleted_id, ticks):
+            return
+        _play_player_anim(session, session.combat, -1, prio=0)
+        session.combat.skill_anim_delay = 0
         if self.DEPLETE_SOUND is not None:
-            # rsmod parity. Woodcutting.kt:157 is
-            # soundSynth(synths.tree_fall_sound) — PLAYER-TARGETED
-            # (SYNTH_SOUND, opcode 77), not an area sound. Only the
-            # cutter hears the tree fall, which is what the live game
-            # does too.
-            #
-            # SOLVED — see sound_area_enclosed_patch_v1. The payload was
-            # byte-for-byte correct all along. "Client error: 32,9,33,7"
-            # is the client's unhandled-prot reporter: current opcode
-            # 32, previous 9, before that 33, length 7. Opcode 32 is in
-            # the rev-239 size table but has NO handler, so it framed
-            # cleanly, matched no dispatch branch, and hit the
-            # fallthrough that closes the socket. SOUND_AREA now ships
-            # inside UPDATE_ZONE_PARTIAL_ENCLOSED and works. Keeping
-            # _synth_sound here anyway on rsmod parity grounds.
             _synth_sound(session, self.DEPLETE_SOUND)
-
-    # ── helpers ─────────────────────────────────────────────────
-
-    def _placed(self, x, z, level, entry):
-        """(shape, angle) if entry.loc_id is STILL the live loc on this
-        tile, else (None, None).
-
-        Thin delegate to LocWorld.live_loc_is (move #19 — the body
-        this method donated). Do NOT substitute
-        loc_world._lookup_loc: its static fall-through answers for a
-        node that has already been swapped, which turned both
-        idempotency guards into no-ops once. See the
-        cross-referencing docstrings on live_loc_is / _lookup_loc.
-        """
-        return self.server.loc_world.live_loc_is(
-            x, z, level, entry.loc_id)
 
     def _best_tool(self, session, level):
         """Highest-tier usable tool, worn or carried (rsmod findAxe).
