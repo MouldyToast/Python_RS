@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with metadata preservation during storage compaction.**
+**Improve the shared gameplay API and engine first. Start with stale replies to storage removal confirmations.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,27 +23,27 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Preserve item metadata during storage compaction
+## Active batch · Validate storage removal confirmations
 
-**First change** · Extend [the storage packet tests](tests/test_storage_input.py).
-Use open_grid((724, 10)) and put None followed by two item_stack(4151, 1,
-{"serial": n}) entries with serials 1 and 2 in group storage slots 0–2.
-Send button((724, 14), 1). Compress produces serials 1 and 1, losing
-the second item’s state. Inspect item_meta explicitly because tuple
-equality checks only ID and count.
+**First change** · Extend the retrieval discard packet tests in
+[tests/test_food.py](tests/test_food.py). Put item_stack(4151, 1, {"charges": 3})
+in locked chest 525, claim it and click 602:10. Change the same item's
+charges to 1 through item_meta, then reply Yes on 219:1, slot 1. This
+clears the changed chest and releases the lock. ToaRetrieval.confirm_discard
+keeps live references, so its identity check misses in-place changes.
 
-1. Trace _on_group_compress through [compress](api/bank/group_storage.py).
-The comparison before assignment skips a replacement with the same ID
-and count. Compare Inv.__setitem__, Inv.reorder and bank trim_tab with
-the pinned BankInvScript.compressBank and inventory movement operations.
-Keep metadata-aware writes with the existing inventory owner.
-2. Check [the group backpack mirror](content/interfaces/bank/group_storage.py)
-for the same comparison and trace other live storage packing and reorder
-callers. Preserve slot order, tab sizes, dirty slots and refresh order.
-3. Verify gaps, adjacent copies with distinct charges, a second Compress,
-withdrawal of each copy, the displayed backpack after a swap, and close
-and reopen. Check valid quantity prompts and cancellation on reorder.
-Keep group membership, unlocks and shared-account persistence separate.
+1. Compare the pinned ToaRetrievalScript.discardAll and its dialogue
+lifecycle with [retrieval](content/bosses/toa/instance.py). Trace existing
+inventory selection checks for quantity replies before choosing an owner
+for any shared snapshot logic.
+2. Check [confirm_bank_removal](content/interfaces/bank/bank_controls.py)
+and other bulk confirmations. Its target mapping compares tuples by ID
+and count. Establish which targets require the same copy and metadata
+and which are defined by a matching set, including fillers and placeholders.
+3. Verify valid Yes and No, changed metadata, equal replacement, reordered
+slots, chest replacement, death, modal interruption, logout and repeated
+replies. A stale reply must leave current items and lock state intact.
+Keep fee rules and client captures separate.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

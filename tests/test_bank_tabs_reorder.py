@@ -110,6 +110,34 @@ class BankTabsReorderTests(BankGridTestCase):
         self.assertEqual(self.output, [encode_varp(parent, self.player.varps.get_varp(parent), "")[:2]])
         self.assert_layout([COINS, SHARK], [1, 1])
 
+    def test_bank_open_and_tab_moves_preserve_independent_equal_charge_copies(self):
+        first, second, third = [item_stack(4151, 1, {"charges": 5}) for _ in range(3)]
+        self.seed([None, first, second, None, third, SHARK], [3, 2])
+        self.assert_layout([first, second, third, SHARK], [2, 1])
+        self.assertIs(self.bank[0], first)
+        self.assertIs(self.bank[1], second)
+        self.assertIs(self.bank[2], third)
+        self.drag(TABS, TABS, 12, 11)
+        self.assertIs(self.bank[0], third)
+        self.assertIs(self.bank[1], first)
+        self.assertIs(self.bank[2], second)
+        self.click(TABS, op=6, sub=11)
+        self.assert_layout([first, second, SHARK, third], [2])
+        self.assertIs(self.bank[3], third)
+        item_meta(third)["charges"] = 1
+        self.assertEqual([item_meta(self.bank[i])["charges"] for i in (0, 1, 3)], [5, 5, 1])
+
+    def test_insert_between_equal_charge_copies_keeps_each_instance(self):
+        first, second = [item_stack(4151, 1, {"charges": 5}) for _ in range(2)]
+        self.seed([SHARK, first, second], [3])
+        self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
+        self.flush()
+        self.drag(GRID, GRID, 0, 2)
+        self.assertIs(self.bank[0], first)
+        self.assertIs(self.bank[1], second)
+        self.assertEqual(self.bank[2], SHARK)
+        self.assert_bank_update([0, 2])
+
     def test_collapse_tab_moves_its_block_into_main_and_resets_invalid_selection(self):
         self.seed([COINS, SHARK, SWORD, LOBSTER, (1277, 1)], [2, 1, 1], selected=3)
         self.click(TABS, op=6, sub=12)

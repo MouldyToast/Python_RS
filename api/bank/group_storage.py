@@ -141,18 +141,3 @@ def deposit(session, server, slot, count):
         return GroupTransferResult()
     storage[target] = (banked_id, have + moved)
     return GroupTransferResult(refresh=True)
-
-
-def compress(storage):
-    """Pack occupied slots in their original order; return whether changed."""
-    packed = [storage[i] for i in range(GROUP_STORAGE_SLOTS)
-              if storage[i] is not None]
-    # Already packed exactly when the first len(packed) slots are all
-    # occupied — no holes to shuffle out of, so no transmit.
-    if all(storage[i] is not None for i in range(len(packed))):
-        return False
-    for i in range(GROUP_STORAGE_SLOTS):
-        want = packed[i] if i < len(packed) else None
-        if storage[i] != want:
-            storage[i] = want
-    return True

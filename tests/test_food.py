@@ -2383,6 +2383,26 @@ class FoodTests(unittest.TestCase):
                 self.assertEqual(chest[0], (995, 100_000))
                 self.assertTrue(self.player.toa_retrieval_locked)
 
+    def test_retrieval_packs_only_remaining_copies_and_updates_changed_slots(self):
+        self.enter_toa()
+        self.toa.default_leave_flow(self.player)
+        chest = get_inv(self.player, 525)
+        first, second = [item_stack(4151, 1, {"charges": value}) for value in (3, 7)]
+        chest[:4] = [(385, 1), first, second, (379, 1)]
+        self.claim()
+        packets = self.retrieval_click(3, 2, 0, 385)
+        self.assertIs(chest[0], first)
+        self.assertIs(chest[1], second)
+        self.assertEqual(chest[2], (379, 1))
+        self.assertIsNone(chest[3])
+        self.assertEqual(packets[1], encode_inv_partial(525, chest, [0, 1, 2, 3])[:2])
+        self.inv[1:27] = [(379, 1)] * 26
+        self.retrieval_click()
+        self.assertEqual(item_meta(self.inv[27]), {"charges": 3})
+        self.assertIs(chest[0], second)
+        self.assertEqual(chest[1], (379, 1))
+        self.assertEqual(chest.occupied_space(), 2)
+
     def test_retrieval_survives_logout_and_collects_only_what_fits(self):
         self.enter_toa()
         self.toa.default_leave_flow(self.player)

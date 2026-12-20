@@ -162,53 +162,20 @@ def insert_gap(bank, index):
 
 
 def trim_tab(session, bank, tab):
-    """Compact one tab's range and close the gap it leaves behind.
-    [rsmod trimGapsAndReturnTrailingGaps(tab)]
-
-    rsmod runs BankSlots.shiftLeadingGapsToTail over the tab's range,
-    counts the trailing gaps that opened, decreases the tab by that
-    many, then leftShifts the whole remainder of the bank down by the
-    same amount.  Against a dense Python list that is one pass:
-    rewrite the range from its own non-empty entries, then pull
-    everything above the range down over the shortfall.
-
-    Correct for any number of gaps anywhere in the range — which the
-    3A version was not, and which clearing a tab's placeholders needs.
-
-    Returns the number of gaps closed.
-    """
     start, end = tab_range(session, bank, tab)
-    items = [bank[i] for i in range(start, end) if bank[i] is not None]
-    gaps = (end - start) - len(items)
-    if gaps <= 0:
+    gaps = bank[start:end].count(None)
+    if not gaps:
         return 0
-
-    write = start
-    for entry in items:
-        bank[write] = entry
-        write += 1
-    for i in range(end, bank.size):
-        bank[write] = bank[i]
-        write += 1
-    for i in range(write, bank.size):
-        bank[i] = None
-
+    bank.compact(start, end)
     if tab != TAB_ALL:
-        set_tab_size(session, tab, tab_size(session, tab) - gaps)
-        if tab_size(session, tab) == 0:
+        remaining = end - start - gaps
+        set_tab_size(session, tab, remaining)
+        if not remaining:
             compact_empty_tabs(session, tab)
     return gaps
 
 
 def bank_slot_freed(session, bank, slot):
-    """A slot went empty — close the gap and shrink its tab.
-    [rsmod notifySlotUpdate(slot)]
-
-    Called only when the slot really is None.  Leaving a placeholder
-    keeps the slot occupied, so neither the tab size nor the packing
-    changes — which is why withdraw calls this on the else branch
-    only.
-    """
     trim_tab(session, bank, tab_of_slot(session, bank, slot))
 
 
@@ -342,19 +309,6 @@ def reorder_tabs(session, bank, from_tab, into_tab):
 
 
 def compress_bank(session, bank):
-    """Repair pass over every tab.  [rsmod BankInvScript.compressBank,
-    queued from BankOpenScript.kt:82 as queue(bank_compress, 1)]
-
-    A no-op while the packing invariant holds; it exists so a bank
-    saved before tabs existed, or left inconsistent by a bug, is
-    corrected on the next open rather than compounding.
-
-    The index is only advanced when a tab came back unchanged: a tab
-    that shrinks to nothing makes compact_empty_tabs pull the next
-    one into its place, so that index has to be re-examined.  Total
-    tab size strictly decreases whenever the index holds, which is
-    what terminates the loop.
-    """
     n = 1
     while n <= TAB_LAST:
         before = tab_size(session, n)

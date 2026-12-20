@@ -118,6 +118,15 @@ class BankStorageTests(unittest.TestCase):
         self.assertIs(self.bank[1], charged)
         self.assertEqual(self.player.varps.get_varbit(bank_storage.VARBIT_CURRENT_TAB), 0)
 
+    def test_tab_trim_does_not_dirty_an_equal_copy_moving_across_the_boundary(self):
+        first, second = [item_stack(4151, 1, {"charges": 3}) for _ in range(2)]
+        self.fill([None, first, second], [2, 1])
+        bank_storage.trim_tab(self.player, self.bank, 1)
+        self.assertIs(self.bank[0], first)
+        self.assertIs(self.bank[1], second)
+        self.assertEqual(self.bank.modified, {0, 2})
+        self.assert_packed([first, second], [1, 1])
+
     def test_remove_placeholders_from_one_tab_does_not_remove_other_tabs(self):
         self.fill([(PLACEHOLDER, 0), (SHARK, 4), (PLACEHOLDER, 0), (COINS, 5)], [2, 1])
         self.assertTrue(bank_storage.remove_tab_placeholders(self.player, self.server, self.bank, 1))

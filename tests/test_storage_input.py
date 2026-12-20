@@ -13,6 +13,7 @@ from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders, interface_output, script_codecs
 from net.protocol import encode_if_open_sub, encode_if_set_events
 from net.protocol_defs_r243 import ClientProt
+from net.state_codecs import encode_inv_full, encode_inv_partial
 from tests.bank_fixture import BankPacketTestCase
 
 
@@ -227,6 +228,71 @@ class StorageInputTests(BankPacketTestCase):
         backpack = get_inv(self.player, INV_INVENTORY)
         container = get_inv(self.player, storage)
         return (container, backpack) if component[0] in (12, 724) else (backpack, container)
+
+    def test_group_compress_keeps_both_copies_through_reopen_and_withdrawal(self):
+        storage, backpack = self.open_grid((724, 10))
+        first = item_stack(4151, 1, {"serial": 1})
+        second = item_stack(4151, 1, {"serial": 2})
+        storage[:3] = [None, first, second]
+        storage.clear_modified()
+        staged = get_inv(self.player, INV_PLAYER_TEMP)
+        self.output.clear()
+        self.button((724, 14), 1)
+        self.assertEqual([item_meta(item) for item in storage[:3]], [{"serial": 1}, {"serial": 2}, None])
+        self.assertEqual(self.output[:2], [
+            encode_inv_partial(INV_GROUP_STORAGE, storage, [0, 1, 2])[:2],
+            encode_inv_full(INV_PLAYER_TEMP, staged)[:2],
+        ])
+        self.output.clear()
+        self.button((724, 14), 1)
+        self.assertFalse(self.output)
+        self.packet(client_encoders.close_modal())
+        self.open()
+        self.button((12, group_storage.COMP_GIM_STORAGE), 1)
+        self.assertIs(storage[0], first)
+        self.assertIs(storage[1], second)
+        for slot in (0, 1):
+            self.button((724, 10), 6, slot, 4151)
+            self.assertIsNotNone(self.player.pending_input)
+            self.reply(1)
+            self.assertEqual(item_meta(backpack[slot]), {"serial": slot + 1})
+            self.assertEqual(item_meta(staged[slot]), item_meta(backpack[slot]))
+        self.assertTrue(storage.is_empty())
+
+    def test_group_swap_updates_mirror_and_cancels_pending_deposit(self):
+        backpack, storage = self.open_grid((725, 0))
+        first = item_stack(4151, 1, {"charges": 2})
+        second = item_stack(4151, 1, {"charges": 7})
+        backpack[:2] = [first, second]
+        self.open()
+        self.button((12, group_storage.COMP_GIM_STORAGE), 1)
+        staged = get_inv(self.player, INV_PLAYER_TEMP)
+        self.assertIs(staged[0], first)
+        self.button((725, 0), 6, 0, 4151)
+        self.assertIsNotNone(self.player.pending_input)
+        self.output.clear()
+        self.packet(client_encoders.if_buttond(725 << 16, 0, 1, 4151, 4151))
+        self.assertIsNone(self.player.pending_input)
+        self.reply(1)
+        self.assertTrue(storage.is_empty())
+        for inv in (backpack, staged):
+            self.assertIs(inv[0], second)
+            self.assertIs(inv[1], first)
+        self.assertEqual(self.output[:2], [
+            encode_inv_full(INV_GROUP_STORAGE, storage)[:2],
+            encode_inv_partial(INV_PLAYER_TEMP, staged, [0, 1])[:2],
+        ])
+
+    def test_group_compress_cancels_withdrawal_before_old_slot_can_be_reused(self):
+        storage, backpack = self.open_grid((724, 10))
+        storage[:3] = [None, item_stack(4151, 1, {"serial": 1}), item_stack(4151, 1, {"serial": 2})]
+        self.button((724, 10), 6, 1, 4151)
+        self.assertIsNotNone(self.player.pending_input)
+        self.button((724, 14), 1)
+        self.assertIsNone(self.player.pending_input)
+        self.reply(1)
+        self.assertTrue(backpack.is_empty())
+        self.assertEqual(item_meta(storage[1]), {"serial": 2})
 
     def test_quantity_replies_require_the_selected_copy_and_metadata(self):
         for component, op in (((15, 3), 7), ((12, 12), 6), ((192, 24), 5), ((725, 0), 6), ((724, 10), 6)):

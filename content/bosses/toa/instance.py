@@ -29,7 +29,7 @@ from engine.game.inv import (
     INV_BANK, INV_GRAVESTONE, Inv, _get_inv, get_inv, inv_add, inv_count, inv_has, inv_remove,
     inv_send,
 )
-from engine.game.item import item_meta, item_stack
+from engine.game.item import item_meta
 from engine.game.teleport import register_teleport_validator
 from net.interface_codecs import pack_combined
 
@@ -614,22 +614,19 @@ class ToaRetrieval(PersistenceSegment):
 
     def collect(self, session, chest, selected=None):
         inv = _get_inv(session)
-        remaining = []
-        for item in chest:
-            if not item:
+        for slot, item in enumerate(chest):
+            if item is None:
                 continue
             obj_id, count = item
             if ((selected is not None and obj_id != selected)
                     or inv_count(inv, obj_id) + count > MAX_STACK_SIZE):
-                remaining.append(item)
                 continue
-            meta = item_meta(item)
-            moved = inv_add(inv, self.server, obj_id, count, meta=meta)
-            if moved < count:
-                remaining.append(item_stack(obj_id, count - moved, meta))
-        chest[:] = remaining + [None] * (len(chest) - len(remaining))
+            moved = inv_add(inv, self.server, obj_id, count, meta=item_meta(item))
+            if moved:
+                inv_remove(chest, obj_id, moved, slot=slot)
+        chest.compact()
         inv_send(session, inv)
-        if remaining:
+        if not chest.is_empty():
             inv_send(session, chest)
             if selected is None:
                 mes(session, "Not enough space in your inventory to reclaim all of the items.")

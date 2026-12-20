@@ -156,7 +156,6 @@ class Inv:
 
     def __setitem__(self, i, value):
         if isinstance(i, slice):
-            # alchemy.py commits its shadow copy with `inv[:] = work`.
             self.slots[i] = value
             if len(self.slots) != self.size:
                 raise ValueError(
@@ -165,8 +164,8 @@ class Inv:
             self.modified.update(range(*i.indices(self.size)))
             return
         if self.slots[i] != value or item_meta(self.slots[i]) != item_meta(value):
-            self.slots[i] = value
             self.modified.add(i)
+        self.slots[i] = value
 
     def __repr__(self):
         return (f"Inv(id={self.inv_id}, size={self.size}, "
@@ -212,6 +211,27 @@ class Inv:
         for slot in range(source, target, step):
             self[slot] = self[slot + step]
         self[target] = moved
+
+    def compact(self, start=0, end=None):
+        """Close gaps in [start, end), shifting later slots as a block."""
+        if end is None:
+            end = self.size
+        if not 0 <= start <= end <= self.size:
+            raise ValueError("Invalid inventory range")
+        last = self.size
+        while last > start and self[last - 1] is None:
+            last -= 1
+        write = start
+        for read in range(start, last):
+            item = self[read]
+            if item is None and read < end:
+                continue
+            if read != write:
+                self[write] = item
+            write += 1
+        for slot in range(write, last):
+            self[slot] = None
+        return write != last
 
     def is_empty(self):
         return all(s is None for s in self.slots)

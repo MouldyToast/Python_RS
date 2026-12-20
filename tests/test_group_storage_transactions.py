@@ -219,12 +219,12 @@ class GroupStorageTests(unittest.TestCase):
         self.effects.reset_mock()
         self.storage[5], self.storage[2] = self.storage[2], None
         self.storage.modified.clear()
-        banking._on_group_compress(self.player, self.server, 1)
+        self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_COMPRESS, op=1)
         self.assertEqual(list(self.storage)[:6], [(379, 2), charged, (SHARK, 1), (COINS, 3), None, None])
         self.assertEqual(self.storage.modified, {2, 3, 5})
         self.assert_refreshed()
         self.effects.reset_mock()
-        banking._on_group_compress(self.player, self.server, 1)
+        self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_COMPRESS, op=1)
         self.assertEqual(self.effects.mock_calls, [])
 
     def start_bus(self):

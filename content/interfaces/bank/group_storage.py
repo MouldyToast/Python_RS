@@ -82,9 +82,7 @@ def _group_display(session):
     backpack = _get_inv(session)
     staged = get_inv(session, INV_PLAYER_TEMP)
     for i in range(staged.size):
-        want = backpack[i] if i < backpack.size else None
-        if staged[i] != want:
-            staged[i] = want
+        staged[i] = backpack[i] if i < backpack.size else None
     session.varps.set_varp(VARP_GROUP_COUNT, storage.occupied_space())
     return storage, staged
 
@@ -144,13 +142,9 @@ def _reorder_group(session, items, source, target, *, insert):
     _group_send(session)
 
 
-def _on_group_compress(session, server, op):
-    if op != 1:
-        return
-    storage = get_inv(session, INV_GROUP_STORAGE)
-    if not transactions.compress(storage):
-        return
-    _group_send(session)
+def _on_group_compress(session, op):
+    if get_inv(session, INV_GROUP_STORAGE).compact():
+        _group_send(session)
 
 
 def open_group_storage(session, server):
@@ -215,8 +209,7 @@ def register_handlers(bus, server, open_bank):
                     lambda session, op: _on_note_toggle(session))
     on_modal_button(bus, (IFACE_SHARED_BANK, COMP_GROUP_SWAP_INSERT), GROUP_MODAL, _on_swap_insert_toggle)
     register_quantities(bus, GROUP_MODAL, {31: 0, 33: 1, 35: 2, 37: 3, 39: 4})
-    on_modal_button(bus, (IFACE_SHARED_BANK, COMP_GROUP_COMPRESS), GROUP_MODAL,
-                    lambda session, op: _on_group_compress(session, server, op))
+    on_modal_button(bus, (IFACE_SHARED_BANK, COMP_GROUP_COMPRESS), GROUP_MODAL, _on_group_compress)
     on_if_button_id(bus, IFACE_SHARED_BANK, COMP_GROUP_SEARCH, lambda session, **_: None)
 
     resync = partial(_group_send, resync=True)
