@@ -61,7 +61,7 @@ __all__ = [
     # Interface events
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
     "modal_open", "on_modal_button", "on_overlay_button", "on_if_script_trigger", "on_inventory_button",
-    "on_if_open", "on_if_close",
+    "on_if_open",
     "on_if_button_t", "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
     # Player lifecycle
     "on_player_login", "on_player_logout", "on_player_init",
@@ -544,21 +544,6 @@ def on_if_open(bus, interface_name, handler):
 
 def on_if_open_id(bus, interface_id, handler):
     bus.subscribe("if_open", interface_id, handler)
-
-
-def on_if_close(bus, interface_name, handler):
-    """Interface closed.
-    OpenRune: onIfClose(type: String, action)
-
-    NOT WIRED: nothing publishes "if_close".
-    """
-    _check_resolver()
-    iface_id = _resolver.interface(interface_name)
-    bus.subscribe("if_close", iface_id, handler)
-
-
-def on_if_close_id(bus, interface_id, handler):
-    bus.subscribe("if_close", interface_id, handler)
 
 
 def on_if_button_t(bus, sel_comp, tgt_comp, handler):

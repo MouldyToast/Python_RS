@@ -634,13 +634,13 @@ class ToaRetrieval(PersistenceSegment):
             if selected is None:
                 mes(session, "Not enough space in your inventory to reclaim all of the items.")
         else:
-            if_close_modals(session, self.server.bus)
+            if_close_modals(session)
             mes(session, "You reclaim all of your items from the retrieval service.")
 
     def confirm_discard(self, session, chest, op):
         if chest.is_empty():
             return
-        if_close_modals(session, self.server.bus)
+        if_close_modals(session)
 
         contents = list(chest)
 

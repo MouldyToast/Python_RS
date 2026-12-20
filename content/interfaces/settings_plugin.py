@@ -8,14 +8,14 @@ from api.music.music_system import select_mode
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
-    current_toplevel, if_close_modals, if_open_floating_modal, if_open_main,
+    current_toplevel, if_close_modals, if_open_floater, if_open_main,
     if_set_events, run_client_script,
 )
 from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
 from engine.game.movement import toggle_run
 from api.script.script_dsl import (
-    on_if_close_id, on_if_open_id, on_if_script_trigger, on_modal_button, on_overlay_button, on_player_login,
+    on_if_open_id, on_if_script_trigger, on_modal_button, on_overlay_button, on_player_login,
 )
 
 logger = logging.getLogger("rsprox.tabs")
@@ -228,7 +228,7 @@ def resolve(session, sub):
     if sub < 0:
         return None
     categories, all_rows = catalog(session)
-    if getattr(session, "settings_searching", False):
+    if session.varps.get_varbit(varbits.floater_is_searching):
         if sub >= len(all_rows):
             return None
         cat_index, local_sub = all_rows[sub]
@@ -244,9 +244,9 @@ def resolve(session, sub):
 def open_all_settings(session):
     if current_toplevel(session) in (interfaces.toplevel_osrs_stretch, interfaces.toplevel_osrs_modern):
         # Script 3831 sizes Settings from the host, so use the viewport-sized floater.
-        if_open_floating_modal(session, IFACE)
+        if_open_floater(session, IFACE, modal=True, on_close=end_settings_search)
     else:
-        if_open_main(session, IFACE)
+        if_open_main(session, IFACE, on_close=end_settings_search)
     if_set_events(session, components.settings_categories_clickzone, 0, 15, IfEvent.Op1)
     _, rows = catalog(session)
     if rows:
@@ -256,16 +256,14 @@ def open_all_settings(session):
     session.settings_category = session.varps.get_varbit(varbits.settings_category)
 
 
-def clear_search_vars(session):
-    session.settings_searching = False
+def end_settings_search(session):
+    if not session.varps.get_varbit(varbits.floater_is_searching):
+        return
     session.varps.set_varbit(varbits.floater_is_searching, 0)
     session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 0)
-
-
-def end_settings_search(session, **_):
-    clear_search_vars(session)
-    _flush_varps(session)
-    run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
+    if getattr(session, "logged_in", True):
+        _flush_varps(session)
+        run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
 
 
 def select_setting(session, setting_id):
@@ -375,17 +373,17 @@ class SettingsPlugin(PluginScript):
             on_overlay_button(bus, button, toggle_run)
 
         def close_all_settings(session, op, sub=-1, **_):
-            if_close_modals(session, bus)
+            if_close_modals(session)
 
         on_overlay_button(bus, components.settings_side_settings_open, open_all_settings)
         on_modal_button(bus, components.settings_close, (IFACE,), close_all_settings, ops=(1, 2))
-        on_if_close_id(bus, IFACE, end_settings_search)
         self.register_all_settings(bus, server)
         self.register_settings_side(bus)
 
         def settings_login(session, send):
             session.settings_category = 0
-            session.settings_searching = False
+            session.varps.set_varbit(varbits.floater_is_searching, 0)
+            session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 0)
             session.varps.set_varbit(varbits.chatbox_scrollbarside, 1)
             session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
             for control in AUDIO.values():
@@ -438,22 +436,15 @@ class SettingsPlugin(PluginScript):
         def show_category(session, op, sub=-1, **_):
             if sub not in CATEGORY_ROWS:
                 return
-            searching = session.settings_searching
-            if searching:
-                clear_search_vars(session)
             session.settings_category = sub
             session.varps.set_varbit(varbits.settings_category, sub)
             select_setting(session, 0)
-            if searching:
-                _flush_varps(session)
-                run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
+            end_settings_search(session)
         on_modal_button(bus, components.settings_categories_clickzone, (IFACE,), show_category, dynamic=True)
 
-        # 134:11 — searchbar_op sets %floater_is_searching = 1. The op is
-        # only bound while not already searching. As in TSPS, mirror the
-        # two cache varbits and let CS2 release the chat keyboard.
-        def start_settings_search(session, op, sub=-1, **_):
-            session.settings_searching = True
+        def start_settings_search(session, op):
+            if session.varps.get_varbit(varbits.floater_is_searching):
+                return
             session.varps.set_varbit(varbits.floater_is_searching, 1)
             session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 1)
             _flush_varps(session)
@@ -467,11 +458,11 @@ class SettingsPlugin(PluginScript):
                 logger.debug(f"[{session.username}] settings row sub={sub} "
                              f"did not resolve "
                              f"(cat={getattr(session, 'settings_category', 0)} "
-                             f"search={getattr(session, 'settings_searching', False)})")
+                             f"search={session.varps.get_varbit(varbits.floater_is_searching)})")
                 return
             key, wtype, label = entry
             select_setting(session, key)
-            if session.settings_searching:
+            if session.varps.get_varbit(varbits.floater_is_searching):
                 _, rows = catalog(session)
                 category, _ = rows[sub]
                 session.settings_category = category

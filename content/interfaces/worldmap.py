@@ -4,10 +4,10 @@ from functools import partial
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
-from api.script.script_dsl import on_if_close_id, on_overlay_button, on_player_login
+from api.script.script_dsl import on_overlay_button, on_player_login
 from api.config.refs import components, interfaces, varbits as refs_varbits
 from api.player_output.ui_api import (
-    if_open_overlay, if_close_overlay, run_client_script, mes,
+    if_open_floater, if_open_overlay, if_close_overlay, run_client_script, mes,
 )
 from content.interfaces.gameframe import move_gameframe
 from api.player_output.output import _synth_sound
@@ -70,7 +70,7 @@ def is_open(session):
 def open_floating(session):
     if not is_open(session):
         _send_map_markers(session)
-        if_open_overlay(session, interfaces.worldmap)
+        if_open_floater(session, interfaces.worldmap, on_close=_map_closed)
 
 
 def open_fullscreen(session):
@@ -87,7 +87,8 @@ def _map_closed(session):
     previous = getattr(session, "_worldmap_prev_toplevel", None)
     if previous is not None:
         session._worldmap_prev_toplevel = None
-        move_gameframe(session, previous)
+        if getattr(session, "logged_in", True):
+            move_gameframe(session, previous)
 
 
 class WorldMapPlugin(PluginScript):
@@ -118,7 +119,6 @@ class WorldMapPlugin(PluginScript):
         on_overlay_button(bus, components.worldmap_close, close_click)
         on_overlay_button(bus, components.worldmap_esckey, close_click)
         on_overlay_button(bus, components.worldmap_key_toggle, key_toggle)
-        on_if_close_id(bus, interfaces.worldmap, _map_closed)
 
         register_world_map_handler(server.packet_registry, "CLICKWORLDMAP", _handle_click_worldmap)
         register_world_map_handler(server.packet_registry, "TELEPORT", _handle_teleport)

@@ -374,6 +374,36 @@ class FairyRingPackets(BankPacketTestCase):
         self.assertTrue(self.bus.publish("loc_op2", hub, session=self.player, tick=1))
         self.assertEqual(self.player.open_modal_ifaces, [398, 381])
 
+    def test_either_panel_ends_search_once_and_invalidates_both_panels(self):
+        for target, remaining in ((ui_api.SIDEMODAL, [398]), (ui_api.MAINMODAL, [])):
+            with self.subTest(target=target):
+                self.configure()
+                self.output.clear()
+                ui_api.if_close_sub(self.player, target)
+                self.assertEqual(self.player.open_modal_ifaces, remaining)
+                self.assertEqual(self.output.count(run_client_script(101, 28)), 1)
+                self.button((398, 19), 1)
+                self.button((381, 14), 1)
+                self.button((381, 15), 1)
+                self.button((398, 26), 1)
+                self.assertEqual(fairy_ring._current_code(self.player), "AIP")
+                self.assertEqual(self.player.varps.get_varbit(20240), 0)
+                self.assertFalse(is_delayed(self.player))
+                self.packet(client_encoders.close_modal())
+                self.assertEqual(self.output.count(run_client_script(101, 28)), 1)
+
+    def test_replacement_without_bus_and_logout(self):
+        self.configure()
+        self.player.ui.bus = None
+        self.output.clear()
+        ui_api.if_open_main(self.player, 100)
+        self.assertEqual(self.output.count(run_client_script(101, 28)), 1)
+        self.configure()
+        self.output.clear()
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        self.assertFalse(self.output)
+        self.assertFalse(self.player.open_modal_ifaces)
+
     def test_closed_dial_and_log_cannot_change_the_selection(self):
         self.button((398, 19), 2, 0)
         self.button((398, 19), 1)
@@ -451,6 +481,7 @@ class FairyRingPackets(BankPacketTestCase):
         self.button((398, 26), 1)
         self.assertFalse(self.player.open_modal_ifaces)
         self.assertTrue(is_delayed(self.player))
+        self.assertEqual(self.output.count(run_client_script(101, 28)), 1)
         self.button((398, 26), 1)
         self.bus.publish("loc_op1", 29495, session=self.player)
         self.assertEqual(len(self.player._action_queue), 1)
@@ -753,7 +784,6 @@ class MusicPackets(BankPacketTestCase):
         player = self.player
         self.server.dumps_loader = self.loader
         SettingsPlugin().startup(self.bus, self.server)
-        player.settings_searching = False
         ui_api.if_open_overlay(player, 116, (161, 87))
         self.button((116, 32), 1)
         self.button((134, 24), 1, 1)
@@ -819,6 +849,68 @@ class SettingsSidePackets(BankPacketTestCase):
         ui_api.if_open_overlay(player, 116, (161, 87))
         self.output.clear()
 
+    def open_search(self, frame):
+        self.player.ui.bus = None
+        move_gameframe(self.player, frame)
+        self.button((116, 32), 1)
+        self.output.clear()
+        self.button((134, 11), 1)
+        self.button((134, 11), 1)
+        self.assertEqual(self.output.count(run_client_script(2157)), 1)
+        self.check_search(1)
+        self.output.clear()
+
+    def check_search(self, expected):
+        for bit in (16073, 16074):
+            self.assertEqual(self.player.varps.get_varbit(bit), expected)
+
+    def test_search_ends_once_on_close_replacement_and_escape(self):
+        for frame, target in ((548, ui_api.MAINMODAL), (161, ui_api.FLOATER)):
+            for action in ("direct", "replace", "escape", "reopen", "category"):
+                with self.subTest(frame=frame, action=action):
+                    self.open_search(frame)
+                    if action == "direct":
+                        ui_api.if_close_sub(self.player, target)
+                    elif action == "replace":
+                        if frame == 548:
+                            ui_api.if_open_main(self.player, 100)
+                        else:
+                            ui_api.if_open_overlay(self.player, 860)
+                    elif action == "escape":
+                        self.packet(client_encoders.close_modal())
+                    elif action == "reopen":
+                        self.button((116, 32), 1)
+                    else:
+                        self.button((134, 24), 1, 3)
+                    self.check_search(0)
+                    self.packet(client_encoders.close_modal())
+                    self.button((134, 11), 1)
+                    self.check_search(0)
+                    self.assertEqual(self.output.count(run_client_script(2158)), 1)
+                    self.assertNotIn(134, self.player.ui.events)
+
+    def test_reopen_after_frame_change_leaves_only_one_settings_panel(self):
+        self.open_search(548)
+        self.button((116, 40), 1, 2)
+        self.assertEqual(self.player.current_toplevel, 161)
+        self.button((116, 32), 1)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.assertTrue(self.player.ui.contains_modal(134))
+        self.check_search(0)
+        self.assertEqual(self.output.count(run_client_script(2158)), 1)
+
+    def test_floating_search_logout_clears_flags_silently(self):
+        self.open_search(161)
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        self.check_search(0)
+        self.assertFalse(self.output)
+
+    def test_fixed_search_logout_clears_flags_silently(self):
+        self.open_search(548)
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        self.check_search(0)
+        self.assertFalse(self.output)
+
     def test_panel_tabs_require_a_mounted_static_action(self):
         player = self.player
         for op, slot in ((2, -1), (1, 0), (2, 0)):
@@ -877,14 +969,13 @@ class SettingsSidePackets(BankPacketTestCase):
 
     def test_all_settings_slider_must_match_the_current_row(self):
         player = self.player
-        player.settings_searching = False
         self.button((116, 32), 1)
         self.button((134, 24), 1, 1)
         uid = 134 << 16 | 20
         self.packet(client_encoders.if_script_trigger(uid, 1, 3416078959, [319, 71]))
         self.assertEqual(player.varps.get_varp(3796), 71)
         self.packet(client_encoders.if_script_trigger(uid, 2, 3416078959, [319, 35]))
-        ui_api.if_close_modals(player, self.bus)
+        ui_api.if_close_modals(player)
         self.packet(client_encoders.if_script_trigger(uid, 1, 3416078959, [319, 10]))
         self.assertEqual(player.varps.get_varp(3796), 71)
 
@@ -939,7 +1030,6 @@ class SettingsSidePackets(BankPacketTestCase):
             self.assertEqual(self.player.varps.get_varbit(bit), 1)
 
     def test_all_settings_uses_the_same_priority_limits(self):
-        self.player.settings_searching = False
         self.button((116, 32), 1)
         self.button((134, 24), 1, 3)
         for row, varp, count in ((3, 1107, 5), (4, 1306, 4)):
@@ -1535,7 +1625,6 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         session.ui.open_overlay(116, 161, 87)
         session.username = "Settings"
         session.varps = PlayerVarps(store)
-        session.settings_searching = False
         session.varps.set_varbit(varbits.desktop_shiftclickdrop_enabled, 1)
 
         ui = BrowserWidgetActions()
@@ -1577,12 +1666,12 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.packets[-1][0], ServerProt.RUNCLIENTSCRIPT)
         await click(134, 4)
         self.assertFalse(ui.is_open(134))
-        self.assertFalse(session.settings_searching)
+        self.assertFalse(session.varps.get_varbit(16073))
         self.assertEqual(session.varps.get_varbit(varbits.floater_search_listen_for_keyboard), 0)
         await click(116, 32)
         self.assertTrue(ui.has_event(134, 24, 3, IfEvent.Op1))
         self.packets.clear()
-        ui_api.if_close_modals(session, bus)  # Escape and world interaction use this path.
+        ui_api.if_close_modals(session)  # Escape and world interaction use this path.
         self.assertIn(interface_output.close_sub(161, 18), self.packets)
         self.assertFalse(session.ui.contains_modal(134))
         ui_api.if_open_overlay(session, 595)
@@ -1738,25 +1827,22 @@ assert.deepEqual(decoded, [
         self.assertEqual(session.open_modal_ifaces, [12])
         ui_api.close_modals(session)
         ui_api.if_open_side(session, 69)
-        bus = Mock()
-        ui_api.if_close_modals(session, bus)
-        bus.publish.assert_called_once_with("if_close", 69, session=session)
+        ui_api.if_close_modals(session)
         self.assertEqual(session.open_modal_ifaces, [])
 
     def test_modal_tracking_and_close_order(self):
         session = self.session
-        bus = Mock()
-        ui_api.if_open_main_side_pair(session, 0x1234, 0x5678)
+        cleanup = Mock()
+        ui_api.if_open_main_side_pair(session, 0x1234, 0x5678, on_close=cleanup)
         self.assertEqual(session.open_modal_ifaces, [0x1234, 0x5678])
         self.assertEqual(self.packets[0][0], ServerProt.RUNCLIENTSCRIPT)
         self.assertEqual(self.packets[1:], [
             ((1, 7), bytes.fromhex("12 34 00 a1 00 10 80")),
             ((1, 7), bytes.fromhex("56 78 00 a1 00 4a 80")),
         ])
-        ui_api.if_close_modals(session, bus)
+        ui_api.if_close_modals(session)
         self.assertEqual(session.open_modal_ifaces, [])
-        self.assertEqual([call.args for call in bus.publish.call_args_list],
-                         [("if_close", 0x1234), ("if_close", 0x5678)])
+        cleanup.assert_called_once_with(session)
         self.assertEqual(self.packets[-2:], [
             (ServerProt.IF_CLOSESUB, bytes.fromhex("00 a1 00 10")),
             (ServerProt.IF_CLOSESUB, bytes.fromhex("00 a1 00 4a")),

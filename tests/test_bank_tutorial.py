@@ -30,7 +30,7 @@ PAUSE = (664, 9)
 PAGE_COUNT = 13
 SELECTED_HINT = 3
 STOP = encode_inv_stop(INV_BANK)[:2]
-SEARCH_CLOSE = script_codecs.run_client_script(bank_controls.CS2_MESLAYER_CLOSE, bank_controls.MESLAYER_MODE_OBJSEARCH)
+SEARCH_CLOSE = script_codecs.run_client_script(101, 11)
 
 
 class BankDisplayTests(BankPacketTestCase):
@@ -301,8 +301,7 @@ class BankTutorialTests(BankTestCase):
         self.assertFalse(self.player.ui.contains_overlay(664))
         self.assertEqual(self.player.open_modal_ifaces, [])
         self.assertNotIn(encode_if_open_sub(12, 161, 16, 0), self.output)
-        self.assertIn(script_codecs.run_client_script(
-            bank_controls.CS2_MESLAYER_CLOSE, bank_controls.MESLAYER_MODE_OBJSEARCH), self.output)
+        self.assertIn(SEARCH_CLOSE, self.output)
         self.output.clear()
         self.resume()
         self.click(NEXT, sub=9)

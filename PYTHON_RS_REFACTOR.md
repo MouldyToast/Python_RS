@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with search cleanup on interface close.**
+**Improve the shared gameplay API and engine first. Start with binary confirmation replies.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,31 +23,30 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Interface search cleanup
+## Active batch · Binary confirmation replies
 
-**First change** · Extend FairyRingPackets in
-[test_protocol_interfaces.py](tests/test_protocol_interfaces.py).
-Call configure() through object 29495, clear output and close SIDEMODAL
-directly. The pair becomes [398] and no meslayer_close(28) is sent.
-A normal if_close sends one. [FairyRingScript](content/transports/fairy_ring.py)
-listens for if_close on 398 even though search belongs to the displayed
-dial and travel log together.
+**First change** · Extend CaptainsLogTests.test_confirmation_replacement_and_stale_reply
+in [test_sailing_charting_tables.py](tests/test_sailing_charting_tables.py).
+Use a fresh filled bucket 22997 with six uses for each 149:0 op7 click.
+Through RESUME_P_COUNTDIALOG, reply(0) keeps the bucket and reply(1)
+empties it. Both reply(2) and reply(-1) also discard all six uses.
+CS2 4212 and 5196 bind only 0 and 1. Follow 4208, 4209 and 614.
 
-1. Trace the pinned FairyRingScript, PlayerInterfaceExtensions.closeModal
-   and the revision 243 search scripts. Bind cleanup to the pair. Verify
-   normal close, direct close of either panel, replacement with and without
-   a bus, walking, teleport, reopen and logout. Reject stale rotor, log and
-   favourite clicks. Preserve destination validation and arrival timing.
-2. Compare the remaining interface close subscribers in
-   [settings_plugin.py](content/interfaces/settings_plugin.py) and
-   [worldmap.py](content/interfaces/worldmap.py). Check the main, floating
-   and overlay targets separately. Verify search flags, input restoration,
-   replacement and Escape for settings. Preserve world map marker cleanup
-   and gameframe restoration when closing the floating overlay. Check all
-   subscribers before removing events.
-3. Compare bank object search mode 11 with ring mode 28 and the settings
-   keyboard listener before sharing a close operation. Keep independent
-   search rules and avoid sending cleanup packets after logout.
+1. Trace BankInvScript and the pinned confirmOverlay suspension through
+   protected access and dismissal. The pin also checks nonzero. Compare
+   its count decoder with PlayerInputProcess._handle_resume_countdialog,
+   which applies abs before [confirm_overlay](api/player_output/ui_api.py)
+   tests count != 0. Preserve the signed value until the input owner can
+   validate it. Only an explicit 1 should authorise a binary confirmation.
+   Preserve ordinary quantity behaviour and nonbinary overlay replies.
+2. Cover bank filler removal, placeholder release and the bucket through
+   registered clicks. Check cancellation, malformed and duplicate replies,
+   source changes, parent replacement, walking and logout. Verify the
+   target closes once and a stale reply cannot mutate inventory.
+3. Review the bucket's direct IF_SETHIDE for 289:2 after CS2 4212.
+   Compare full-screen and bank hosts before moving presentation into
+   the shared operation. Keep bank side locks and sailing task selection
+   distinct from binary prompts.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

@@ -15,10 +15,10 @@ logger = logging.getLogger("rsprox.ui")
 __all__ = [
     "InputDialog", "cancel_input_dialog", "resume_input",
     "clear_main_input", "count_dialog", "open_input_overlay", "confirm_overlay",
-    "mes", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
+    "mes", "meslayer_close", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
     "display_modal_inventories", "hide_modal_inventory",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
-    "if_open_side", "if_open_overlay", "if_open_floating_modal",
+    "if_open_side", "if_open_overlay", "if_open_floater", "clear_floater",
     "overlay_at", "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
     "if_close", "if_close_modals", "clear_chat_dialog", "has_chat_dialog", "has_modal", "clear_pending_action", "clear_interaction", "stop_action",
     "if_set_text", "if_set_events", "if_set_hide",
@@ -179,13 +179,14 @@ def _close_sub(session, dest_if, dest_child, ctx):
         _clear_chat_input(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     ui = getattr(session, "ui", None)
-    group = ui.close_at_target(pack_combined(dest_if, dest_child)) if ui is not None else None
+    if ui is not None:
+        ui.close_at_target(pack_combined(dest_if, dest_child))
     _cancel_overlay_reply(session, target)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
 
-    if target == FLOATER and group is not None and ui.bus is not None:
-        ui.bus.publish("if_close", group, session=session)
+    if target == FLOATER:
+        clear_floater(session)
 
 
 def _set_text(session, comp, text):
@@ -193,24 +194,14 @@ def _set_text(session, comp, text):
               f"IF_SETTEXT({comp[0]}:{comp[1]})")
 
 
-def close_modals(session, bus=None):
+def close_modals(session):
     if_close_floater(session, modal_only=True)
-    _close_main_side(session, bus)
+    _close_main_side(session)
 
 
-def _close_main_side(session, bus):
-    closed = getattr(session, "open_modal_ifaces", ()) or ()
+def _close_main_side(session):
     _close_sub(session, *MAINMODAL, "mainmodal")
     _close_sub(session, *SIDEMODAL, "sidemodal")
-
-    if bus is not None:
-        for interface in closed:
-            if interface is None:
-                continue
-            try:
-                bus.publish("if_close", interface, session=session)
-            except Exception:
-                logger.exception("if_close handler failed for interface %s", interface)
 
 
 def mes(session, text):
@@ -219,6 +210,11 @@ def mes(session, text):
 
 def run_client_script(session, script_id, *args):
     _runclientscript(session, script_id, *args)
+
+
+def meslayer_close(session, mode):
+    if getattr(session, "logged_in", True):
+        run_client_script(session, client_scripts.meslayer_close, mode)
 
 
 def interface_inv_init(session, component, inventory_id, *, columns, rows, options, drag_type=0):
@@ -265,7 +261,7 @@ def _open_modals(session, main, side=None, *, data=None, on_close=None, inventor
     mounted = [main] if side is None else [main, side]
     previous = getattr(session, "open_modal_ifaces", None)
     if previous and previous != mounted:
-        _close_main_side(session, session.ui.bus)
+        _close_main_side(session)
     else:
         clear_main_input(session)
     session.open_modal_ifaces = mounted
@@ -312,8 +308,8 @@ def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
     queue_action(session, 2, setup, key=MAIN_MODAL_SETUP)
 
 
-def if_open_main(session, interface_id, *, data=None):
-    _open_modals(session, interface_id, data=data)
+def if_open_main(session, interface_id, *, data=None, on_close=None):
+    _open_modals(session, interface_id, data=data, on_close=on_close)
 
 
 def if_close_floater(session, *, modal_only=False):
@@ -323,10 +319,23 @@ def if_close_floater(session, *, modal_only=False):
         if_close_sub(session, FLOATER)
 
 
-def if_open_floating_modal(session, interface_id):
+def clear_floater(session):
+    cleanup = getattr(session, "floater_cleanup", None)
+    if cleanup is not None:
+        session.floater_cleanup = None
+        cleanup(session)
+
+
+def if_open_floater(session, interface_id, *, modal=False, on_close=None, data=None, send=None):
     if_close_floater(session)
-    session.ui.open_modal(interface_id, *translate_target(session, *FLOATER))
-    _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
+    if modal and getattr(session, "open_modal_ifaces", None) == [interface_id]:
+        if_close_sub(session, MAINMODAL)
+    session.floater_cleanup = on_close
+    if modal:
+        session.ui.open_modal(interface_id, *translate_target(session, *FLOATER))
+        _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
+    else:
+        _open_overlay(session, interface_id, FLOATER, data, send)
 
 
 def if_open_side(session, interface_id):
@@ -341,9 +350,12 @@ def _cancel_overlay_reply(session, target):
 
 def if_open_overlay(session, interface_id, target=FLOATER, *, data=None, send=None):
     if target == FLOATER:
-        if_close_floater(session)
-    else:
-        _cancel_overlay_reply(session, target)
+        return if_open_floater(session, interface_id, data=data, send=send)
+    _cancel_overlay_reply(session, target)
+    _open_overlay(session, interface_id, target, data, send)
+
+
+def _open_overlay(session, interface_id, target, data, send):
     session.ui.open_overlay(interface_id, *translate_target(session, *target), data=data)
     _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}", send=send)
     if session.ui.bus is not None:
@@ -532,9 +544,9 @@ def has_modal(session):
             or has_chat_dialog(session))
 
 
-def if_close_modals(session, bus=None):
+def if_close_modals(session):
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")
-    close_modals(session, bus)
+    close_modals(session)
 
 
 def if_close(session, bus=None, *, from_overlay=False):
@@ -550,7 +562,7 @@ def if_close(session, bus=None, *, from_overlay=False):
         cancel_others(session)
     if getattr(session, "alchemy_pending", None) is not None:
         session.alchemy_pending = None
-    if_close_modals(session, bus)
+    if_close_modals(session)
 
 
 def clear_pending_action(session, bus=None):

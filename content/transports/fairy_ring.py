@@ -3,8 +3,8 @@ from functools import partial
 from api.config import refs
 from api.player_output.interfaces import pack_combined
 from api.player_output.output import _synth_sound
-from api.player_output.ui_api import if_open_main_side_pair, if_set_text, mes, run_client_script, stop_action
-from api.script.script_dsl import on_if_close_id, on_modal_button, on_op_loc
+from api.player_output.ui_api import if_open_main_side_pair, if_set_text, mes, meslayer_close, run_client_script, stop_action
+from api.script.script_dsl import on_modal_button, on_op_loc
 from engine.events.event_bus import PluginScript
 from engine.game.player_queue import is_delayed
 from engine.game.teleport import TeleportType, can_teleport, standard_teleport
@@ -178,7 +178,6 @@ class FairyRingScript(PluginScript):
             button((DIAL, 19 + 2 * i), handler=partial(_rotate, rotor=rotor, step=1))
             button((DIAL, 20 + 2 * i), handler=partial(_rotate, rotor=rotor, step=-1))
         button(refs.components.fairyrings_confirm, handler=self.confirm)
-        on_if_close_id(bus, DIAL, self.close)
         for code in _BY_CODE:
             child = _log_child(code)
             button((LOG, child), handler=partial(_log_entry, code=code), ops=(1, 2))
@@ -198,13 +197,10 @@ class FairyRingScript(PluginScript):
         for code, dest in _BY_CODE.items():
             if_set_text(session, (LOG, _log_child(code)), "<br>" + dest[5])
         _show_favourites(session, _favourites(session))
-        if_open_main_side_pair(session, DIAL, LOG, colour=4212288, transparency=50)
+        if_open_main_side_pair(session, DIAL, LOG, colour=4212288, transparency=50,
+                               on_close=partial(meslayer_close, mode=SEARCH_LAYER))
         _confirm_text(session)
         if_set_text(session, (LOG, 6), "Travel log")
-
-    @staticmethod
-    def close(session):
-        run_client_script(session, refs.client_scripts.meslayer_close, SEARCH_LAYER)
 
     def confirm(self, session, op):
         self.travel(session, _current_code(session))

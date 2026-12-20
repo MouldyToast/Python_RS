@@ -245,7 +245,7 @@ class ConstructionPackets(MapTestCase):
 
     def test_delayed_selection_leaves_floating_modal_and_chat_open(self):
         self.click(15305)
-        ui_api.if_open_floating_modal(self.player, interfaces.all_settings)
+        ui_api.if_open_floater(self.player, interfaces.all_settings, modal=True)
         callback = Mock()
         dialogs.mesbox(self.player, "Still here", callback)
         delay(self.player, 2)

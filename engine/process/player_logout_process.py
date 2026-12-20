@@ -28,14 +28,16 @@ class PlayerLogoutProcess:
         self.queue_logout(session, reason="logout")
 
     def queue_logout(self, session, reason="queued"):
-        from api.player_output.ui_api import clear_chat_dialog, clear_main_input
+        from api.player_output.ui_api import clear_chat_dialog, clear_floater, clear_main_input
         from api.skills.production_task import cancel_tasks
 
         if getattr(session, "_logout_reason", None) is not None:
             return
         session._logout_reason = reason
         session.logged_in = False
+        clear_floater(session)
         clear_main_input(session)
+        session.open_modal_ifaces = []
         clear_chat_dialog(session)
         if getattr(session, "ui", None) is not None:
             session.ui.clear()

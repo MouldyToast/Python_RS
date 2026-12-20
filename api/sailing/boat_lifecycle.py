@@ -32,7 +32,7 @@ class _Selection:
 
 def open_boat_selection(session, dock, server, on_select, *, purpose, on_board_friend=None):
     if getattr(session, "open_modal_ifaces", None):
-        close_modals(session, session.ui.bus)
+        close_modals(session)
     session.varps.set_varbit(varbits.sailing_boat_selection_type, _SELECTION_TYPE[purpose])
     session.varps.set_varp(varps.sailing_boat_selection_current_dock, dock.dbrow)
     _flush_varps(session)
