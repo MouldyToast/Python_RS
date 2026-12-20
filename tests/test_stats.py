@@ -162,20 +162,15 @@ class PlayerStatsTests(unittest.TestCase):
                          player_codecs.update_stat(STAT_HITPOINTS, 0, 1154))
 
     def test_trap_death_resends_all_stats_once_including_restored_health(self):
-        from content.bosses.toa.instance import ToaInstanceScript
+        from content.bosses.toa.crondis_spears import hit_players
 
         player = self.player
         player.combat = CombatState()
         player.hp = 2
         player.varps = Mock()
         player.stats[STAT_PRAYER] = [2, xp_for_level(45) * 100 + 90]
-        raid = Mock(id=1)
-        traps = ToaInstanceScript()
-        traps.manager = Mock(sessions={1: raid})
-        traps.manager._players_in.return_value = [player]
-        strip = (0, 0, 0, 0, [(player.cur_x, player.cur_z)])
         with patch("random.randint", return_value=10):
-            traps._trap_damage(raid, strip)
+            hit_players([player], [(player.cur_x, player.cur_z)])
         self.assertEqual(player.player_info_state.pending_hitsplats, [(16, 2, 0)])
         self.assertEqual(player.combat.dying_ticks, 0)
         player.packet_writer.reset_mock()

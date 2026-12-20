@@ -37,6 +37,18 @@ def in_challenge(instance, room, player):
     return inside_challenge_area(room.room_key, x, z, player.cur_level)
 
 
+def challenge_targets(manager, session):
+    raid = session.toa_raid
+    room = raid.room_states[raid.current_room]
+    if room.stage != EncounterStage.STARTED:
+        return
+    for player in manager._players_in(session):
+        state = raid.player_states.get(player.username.lower())
+        if (state and not state.is_ghost and player.logged_in and player.combat.dying_ticks < 0
+                and in_challenge(session, room, player)):
+            yield player
+
+
 # ======================================================================
 # ChallengeResult — timing record per room completion
 # ======================================================================

@@ -2251,6 +2251,88 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(instance.toa_raid.room_states["zebak"].stage,
                          toa_scaling.EncounterStage.STARTED)
 
+    def start_spears(self):
+        instance = self.enter_toa()
+        regions = self.manager._regions_backend
+        self.server.map_loader = Mock()
+        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+
+        def layout(mx, mz, levels, x, z, region):
+            regions._map_loader.loc_angles[x + 35, z + 40, 0, 45415] = (10, 0)
+            regions._map_loader.loc_angles[x + 36, z + 40, 0, 45416] = (10, 0)
+
+        with patch.object(regions, "_copy_square", side_effect=layout):
+            self.raid_door(46161, 2)
+        raid = instance.toa_raid
+        room = raid.room_states["crondis"]
+        toa_mechanics.start_room(room, raid, self.server.tick)
+        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3940, 5288)
+        loop = self.enterContext(patch("asyncio.get_event_loop")).return_value
+        self.advance_death(3)
+        return instance, room, loop
+
+    def test_room_swap_cancels_spear_windup(self):
+        instance, _, loop = self.start_spears()
+        self.toa._go_to_room(instance, "nexus")
+        with patch("engine.game.loc_world._send_loc_add_to") as add:
+            self.advance_death(3)
+            add.assert_not_called()
+        loop.call_later.assert_not_called()
+
+    def test_spear_rechecks_ghost_at_impact(self):
+        instance, _, _ = self.start_spears()
+        self.advance_death(3)
+        hp = self.player.hp
+        instance.toa_raid.get_player("tester").is_ghost = True
+        self.advance_death(1)
+        self.assertEqual(self.player.hp, hp)
+
+    def test_spear_hits_then_retracts_between_ticks(self):
+        instance, room, loop = self.start_spears()
+        with patch("engine.game.loc_world._send_loc_add_to") as add:
+            self.advance_death(3)
+            add.assert_called_once_with(self.player, 45416, self.player.cur_x, self.player.cur_z, 0, 10, 0)
+        hp = self.player.hp
+        with patch("random.randint", return_value=5):
+            self.advance_death(1)
+        self.assertEqual(self.player.hp, hp - 5)
+        room.stage = toa_scaling.EncounterStage.COMPLETED
+        delay, retract = loop.call_later.call_args.args
+        self.assertAlmostEqual(delay, 1.68)
+        with patch("engine.game.loc_world._send_loc_del_to") as delete:
+            retract()
+            delete.assert_called_once()
+        with patch("engine.game.loc_world._send_loc_anim_to") as anim:
+            self.advance_death(2)
+            self.assertEqual(anim.call_args.args[-1], 9562)
+
+    def test_wipe_invalidates_spear_damage_and_replacement_cancels_cleanup(self):
+        instance, room, loop = self.start_spears()
+        self.advance_death(3)
+        hp = self.player.hp
+        raid = instance.toa_raid
+        raid.record_wipe()
+        room.stage = toa_scaling.EncounterStage.NOT_STARTED
+        toa_mechanics.start_room(room, raid, self.server.tick)
+        self.advance_death(1)
+        self.assertEqual(self.player.hp, hp)
+        self.toa._go_to_room(instance, "nexus")
+        with patch("engine.game.loc_world._send_loc_del_to") as delete, patch(
+                "engine.game.loc_world._send_loc_anim_to") as anim:
+            loop.call_later.call_args.args[1]()
+            self.advance_death(2)
+            delete.assert_not_called()
+            anim.assert_not_called()
+
+    def test_zebak_death_pose_only_updates_remaining_lives(self):
+        instance, hazards, _ = self.start_zebak()
+        body, tail = self.toa._zebak_npc(instance, hazards)
+        self.server.bus.publish_unbound("npc_death", npc=body)
+        self.manager.npcs.remove(instance, tail)
+        self.advance_death(4)
+        self.assertEqual(body.anim_id, 9636)
+        self.assertEqual(tail.anim_id, 9635)
+
     def test_crondis_callbacks_stop_after_room_replacement(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
@@ -2258,8 +2340,8 @@ class FoodTests(unittest.TestCase):
         states = instance.toa_raid.game_state
         previous = states["crondis"]
         states["crondis"] = previous.copy()
-        with patch.object(self.toa, "_trap_tick") as traps, patch.object(
-                self.toa, "_hide_trap_spears") as hide:
+        with patch.object(previous["spears"], "tick") as traps, patch.object(
+                previous["spears"], "hide") as hide:
             self.toa._croc_tick(instance, previous, 0)
             self.toa._spawn_crondis_containers(instance, previous)
             traps.assert_not_called()

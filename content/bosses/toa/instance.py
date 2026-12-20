@@ -24,6 +24,7 @@ from api.player_output.ui_api import (
     mes, run_client_script, translate_target,
 )
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
+from content.bosses.toa.crondis_spears import CrondisSpears
 from content.bosses.toa.toa_travel import RaidTravel
 from content.consumables.consumable_defs import POTIONS
 from engine.game.inv import (
@@ -110,85 +111,6 @@ CROC_SPAWN_INTERVAL = 27            # ticks between spawn attempts
 CROC_MAX_ALIVE = 2
 CROC_EAT_INTERVAL = 3               # ticks between bites when adjacent
 CROC_EAT_AMOUNT = 8                 # water drained per bite
-
-# --- Spear traps (dump.loc + seq.sym) ---
-LOC_ROW_TRAP        = 45415         # statue, width=2, blockwalk
-LOC_ROW_TRAP_FIRE   = 45416         # spear hit strip, width=3, walkable
-LOC_COLUMN_TRAP     = 45414         # column statue, length=2
-ANIM_TRAP_ACTIVATE  = 9563          # crondis_spear_trap_activate
-ANIM_TRAP_SPEAR     = 9565          # crondis_spear_trap_spear02 —
-                                    # 12 frames: fluid glide out +
-                                    # rapid 8-frame retract (9564 is
-                                    # the 3-frame teleport version)
-ANIM_TRAP_IDLE      = 9562          # crondis_spear_trap_idle (mouth
-                                    # shut) — used to snap-close the
-                                    # statue after the retract
-ANIM_COLUMN_TRAP    = 9547          # crondis_column_trap_anim
-# ── Trap firing patterns (transcribed from live video) ─────────────
-# Per corridor: a repeating timeline anchored to room entry.
-#   cycle: pattern length in ticks (1 tick = 0.6s of video)
-#   steps: (tick_offset, [statue indices]) — the offset is when the
-#          statue BEGINS its fire animation (wind-up start).  Same
-#          offset = simultaneous; the spear/damage choreography
-#          follows automatically.
-# Statue indices come from the "trap map" log lines printed on room
-# entry (ordered entrance→waterfall).  Corridors without an entry use
-# "default".  All four corridors evaluate concurrently.
-# Indices 0-4 = left wall entrance→waterfall,
-# 5-9 = right wall entrance→waterfall (side-major ordering).
-
-# NE/NW: pairs ripple entrance→waterfall together.
-_RIPPLE = {"cycle": 9, "steps": [
-    (0, [0, 5]),        # entrance pair fires together
-    (1, [1, 6]),
-    (2, [2, 7]),
-    (3, [3, 8]),
-    (4, [4, 9]),        # waterfall pair; 4 quiet ticks then repeat
-]}
-
-# SW: burst pattern — 3 groups, thicker middle band.
-_SW_BURST = {"cycle": 9, "steps": [
-    (0, [0, 5, 6]),
-    (1, [1, 2, 7, 8]),
-    (2, [3, 4, 9]),
-]}
-
-# SE: converging — left ripples entrance→waterfall,
-# right ripples waterfall→entrance, meeting in the middle.
-# TODO: confirm from video — adjust if the pairing is off.
-_SE_CONVERGE = {"cycle": 9, "steps": [
-    (0, [0, 9]),        # L entrance + R waterfall
-    (1, [1, 8]),
-    (2, [2, 7]),        # middle pair
-    (3, [3, 6]),
-    (4, [4, 5]),        # L waterfall + R entrance
-]}
-
-CRONDIS_TRAP_PATTERNS = {
-    "default": _RIPPLE,
-    "sw": _SW_BURST,
-    "se": _SE_CONVERGE,
-    "nw": _RIPPLE,
-    "ne": _RIPPLE,
-}
-
-# Phase offset per corridor (ticks ahead of the global clock).
-# All four run the same _RIPPLE pattern but start at different
-# points in the cycle.  Offset 0 = no shift; higher = fires earlier.
-# ── Fill these in from video.  NW looks ~2 ticks ahead of NE. ──
-CRONDIS_TRAP_PHASES = {
-    "ne": 0,            # reference corner
-    "nw": 2,            # fires 2 ticks earlier than NE
-    "se": 0,            # TODO: measure from video
-    "sw": 2,            # TODO: measure from video
-}
-TRAP_WINDUP_TICKS   = 3             # anim 9563 frames 1-12 = 90 cs of
-                                    # wind-up before the strike pose
-TRAP_HIT_DELAY      = 1             # spear thrust → damage
-SPEAR_VISIBLE_TICKS = 3             # anim 9564 = 90 client-ticks (1.8s)
-TRAP_DAMAGE_MIN     = 4             # tune — detector has no numbers
-TRAP_DAMAGE_MAX     = 9
-
 
 # ======================================================================
 # Zebak constants (ZebakDetector.java + toa_npc_definitions.txt)
@@ -799,10 +721,8 @@ class ToaInstanceScript(InstanceScript):
                              + CRONDIS_WATER_PER_EXTRA * (occupants - 1)),
             "fills": {},                # username -> container fill 0-100
             "crocs": set(),
-            "trap_statues": [],         # (x, z, shape, angle, anim)
-            "trap_strips": [],          # (x, z, shape, angle, [tiles])
         }
-        self._discover_crondis_traps(session, rs)
+        rs["spears"] = CrondisSpears(self.manager, session, rs)
         npc = self.manager.npcs.spawn(
             session, PALM_STAGES[0], *PALM_SPAWN)
         if npc is not None:
@@ -843,21 +763,7 @@ class ToaInstanceScript(InstanceScript):
             get_ground_objs().spawn_and_send(
                 players, CRONDIS_CONTAINER, 1, ix, iz,
                 despawn_ticks=-1, tick=self._tick())
-        # Retract the spears: 45416's model is the EXTENDED spear and
-        # it's a static map loc — DEL them here, ADD+anim per volley.
-        self._hide_trap_spears(session, rs)
-        logger.info(f"toa: crondis containers spawned "
-                    f"({len(CRONDIS_CONTAINER_SPAWNS)}), "
-                    f"{len(rs['trap_strips'])} spears retracted, "
-                    f"session={session.id}")
-
-    def _hide_trap_spears(self, session, rs):
-        """LOC_DEL every spear strip loc for every occupant."""
-        from engine.game.loc_world import _send_loc_del_to
-        players = self.manager._players_in(session)
-        for x, z, shape, angle, _tiles in rs["trap_strips"]:
-            for p in players:
-                _send_loc_del_to(p, x, z, 0, shape, angle)
+        rs["spears"].hide()
 
     def _crondis_state(self, session):
         """(inst_session, raid, rs) for a player in Crondis, else
@@ -968,200 +874,6 @@ class ToaInstanceScript(InstanceScript):
     # ------------------------------------------------------------------
     # Crondis crocodiles — walk to the palm and drain its water
     # ------------------------------------------------------------------
-    def _discover_crondis_traps(self, session, rs):
-        """Scan the instance's loc_angles copy for trap locs.
-        allocate() rewrote the keys into instance coords, so the
-        region rect filter is the whole job.  45416 is width=3 x
-        length=1 — rotation 1/3 swaps the axis for the hit strip."""
-        region = self.manager.regions.get(session.id)
-        loader = getattr(self.manager._regions_backend, "_map_loader",
-                         None)
-        if region is None or loader is None:
-            return
-        for (x, z, level, loc_id), (shape, angle) in \
-                loader.loc_angles.items():
-            if level != 0 or not region.contains(x, z):
-                continue
-            if loc_id in (LOC_ROW_TRAP, LOC_COLUMN_TRAP):
-                anim = (ANIM_TRAP_ACTIVATE if loc_id == LOC_ROW_TRAP
-                        else ANIM_COLUMN_TRAP)
-                rs["trap_statues"].append((x, z, shape, angle, anim))
-            elif loc_id == LOC_ROW_TRAP_FIRE:
-                if angle in (1, 3):     # rotated: strip runs north-south
-                    tiles = [(x, z + i) for i in range(3)]
-                else:                   # strip runs east-west
-                    tiles = [(x + i, z) for i in range(3)]
-                rs["trap_strips"].append((x, z, shape, angle, tiles))
-        # Pair each strip with its nearest statue (1:1 in the map).
-        unpaired_strips = list(rs["trap_strips"])
-        pairs = []                          # (statue, strip-or-None)
-        for statue in rs["trap_statues"]:
-            strip = min(
-                unpaired_strips,
-                key=lambda s: max(abs(s[0] - statue[0]),
-                                  abs(s[1] - statue[1])),
-                default=None)
-            if strip is not None:
-                unpaired_strips.remove(strip)
-            pairs.append((statue, strip))
-
-        # Classify into the 4 corridors by region-local quadrant and
-        # order each list entrance→waterfall (waterfalls sit at local
-        # z=7 south / z=57 north; the room centre is ~local 32,32).
-        region = self.manager.regions.get(session.id)
-        bx, bz = region.base_x, region.base_z
-
-        def _local(p):
-            return p[0] - bx, p[1] - bz
-
-        corridors = {"sw": [], "se": [], "nw": [], "ne": []}
-        for statue, strip in pairs:
-            lx, lz = _local(statue)
-            key = (("s" if lz < 32 else "n")
-                   + ("w" if lx < 32 else "e"))
-            corridors[key].append((statue, strip))
-        for key, lst in corridors.items():
-            # Side-major ordering: indices 0-4 = LEFT wall
-            # entrance→waterfall, 5-9 = RIGHT wall.  The corridor's
-            # two walls DON'T straddle local x=32 (measured: west
-            # corridors x=21/28, east x=35/42), so side is judged
-            # against this corridor's own x midpoint.  "Left/right" =
-            # facing the waterfall: south corridors face south
-            # (left = higher x), north face north (left = lower x).
-            if not lst:
-                continue
-            xs = [_local(st)[0] for st, _sp in lst]
-            mid = (min(xs) + max(xs)) / 2.0
-            south = key.startswith("s")
-
-            def _side_left(pair, _mid=mid, _south=south):
-                lx = _local(pair[0])[0]
-                return (lx > _mid) if _south else (lx < _mid)
-
-            def _along(pair, _south=south):
-                lz = _local(pair[0])[1]
-                return -lz if _south else lz    # entrance→waterfall
-
-            lst.sort(key=lambda pair: (not _side_left(pair),
-                                       _along(pair)))
-            # Stash the side flags so the log matches the sort exactly.
-            corridors[key] = [(st, sp, _side_left((st, sp)))
-                              for st, sp in lst]
-
-        rs["trap_corridors"] = {
-            k: [(st, sp) for st, sp, _l in v]
-            for k, v in corridors.items()}
-        for key, lst in corridors.items():
-            lines = ", ".join(
-                f"{key}[{i}] {'L' if left else 'R'} local={_local(st)}"
-                for i, (st, _sp, left) in enumerate(lst))
-            logger.info(f"toa: trap map — corridor {key} "
-                        f"({len(lst)} statues, L=0-4 R=5-9, "
-                        f"entrance→waterfall): {lines}")
-        logger.info(f"toa: crondis traps discovered — "
-                    f"{len(rs['trap_statues'])} statues, "
-                    f"{len(rs['trap_strips'])} strips, "
-                    f"session={session.id}")
-
-    def _trap_tick(self, session, rs, tick_no):
-        """Pattern evaluator: every corridor's timeline runs
-        concurrently against ticks-since-room-entry.  A firing step
-        starts each listed statue's wind-up; the spear strike follows
-        TRAP_WINDUP_TICKS later via the normal choreography."""
-        corridors = rs.get("trap_corridors")
-        if not corridors:
-            return
-        from engine.game.loc_world import _send_loc_anim_to
-        players = None
-        for key, lst in corridors.items():
-            pattern = CRONDIS_TRAP_PATTERNS.get(
-                key, CRONDIS_TRAP_PATTERNS["default"])
-            phase = CRONDIS_TRAP_PHASES.get(key, 0)
-            pos = (tick_no + phase) % max(1, pattern["cycle"])
-            for offset, indices in pattern["steps"]:
-                if pos != offset:
-                    continue
-                if indices == "all":
-                    indices = range(len(lst))
-                for i in indices:
-                    if not (0 <= i < len(lst)):
-                        continue
-                    statue, strip = lst[i]
-                    if players is None:
-                        players = self.manager._players_in(session)
-                    x, z, shape, angle, anim = statue
-                    for p in players:
-                        _send_loc_anim_to(p, x, z, 0, shape, angle,
-                                          anim)
-                    if strip is not None:
-                        self.manager.schedule(
-                            TRAP_WINDUP_TICKS,
-                            lambda st=statue, s=strip:
-                                self._trap_strike(session, rs, st, s))
-
-    def _trap_strike(self, session, rs, statue, strip):
-        """Stage 2 for ONE trap: spear appears + thrusts; damage
-        TRAP_HIT_DELAY later.  Strip DEL via call_later (sends the
-        packet between ticks so it arrives before the looping anim
-        restarts); statue snap on the regular tick schedule."""
-        if session.id not in self.manager.sessions:
-            return
-        import asyncio
-        from engine.game.loc_world import (_send_loc_anim_to,
-                                           _send_loc_add_to)
-        players = self.manager._players_in(session)
-        x, z, shape, angle, _tiles = strip
-        for p in players:
-            _send_loc_add_to(p, LOC_ROW_TRAP_FIRE, x, z, 0,
-                             shape, angle)
-            _send_loc_anim_to(p, x, z, 0, shape, angle,
-                              ANIM_TRAP_SPEAR)
-        self.manager.schedule(
-            TRAP_HIT_DELAY,
-            lambda: self._trap_damage(session, strip))
-        # Strip DEL: call_later sends the packet between ticks,
-        # arriving before the 90ct looping animation restarts.
-        # inst_mgr.schedule batches with tick data — too late.
-        asyncio.get_event_loop().call_later(
-            SPEAR_VISIBLE_TICKS * 0.6 - 0.12,
-            lambda: self._strip_del(session, strip))
-        self.manager.schedule(
-            SPEAR_VISIBLE_TICKS,
-            lambda: self._trap_reset(session, statue, strip))
-
-    def _strip_del(self, session, strip):
-        """DEL the spear strip — called via asyncio.call_later so the
-        packet is sent between ticks, arriving at the client before
-        the looping animation (9565, no loops field) restarts."""
-        if session.id not in self.manager.sessions:
-            return
-        from engine.game.loc_world import _send_loc_del_to
-        x, z, shape, angle, _tiles = strip
-        for p in self.manager._players_in(session):
-            _send_loc_del_to(p, x, z, 0, shape, angle)
-
-    def _trap_reset(self, session, statue, strip):
-        """Snap the statue shut.  Strip was already DEL'd by
-        _strip_del (via call_later, between ticks)."""
-        if session.id not in self.manager.sessions:
-            return
-        if statue is None:
-            return
-        from engine.game.loc_world import _send_loc_anim_to
-        sx, sz, sshape, sangle, _anim = statue
-        for p in self.manager._players_in(session):
-            _send_loc_anim_to(p, sx, sz, 0, sshape, sangle,
-                              ANIM_TRAP_IDLE)
-
-    def _trap_damage(self, session, strip):
-        if session.id not in self.manager.sessions:
-            return
-        strip_tiles = set(strip[4])
-        for p in self.manager._players_in(session):
-            if (p.cur_x, p.cur_z) in strip_tiles:
-                apply_typeless_hit(
-                    p, random.randint(TRAP_DAMAGE_MIN, TRAP_DAMAGE_MAX))
-
     def _croc_tick(self, session, rs, tick_no):
         if not self._crondis_active(session, rs):
             return
@@ -1190,7 +902,7 @@ class ToaInstanceScript(InstanceScript):
                 for croc in alive:
                     self._croc_step_or_eat(session, rs, croc, palm,
                                            tick_no)
-            self._trap_tick(session, rs, tick_no)
+            rs["spears"].tick(tick_no)
         except Exception:
             logger.exception("toa: crondis tick actor failed")
 
@@ -1359,7 +1071,7 @@ class ToaInstanceScript(InstanceScript):
 
         if zebak is None or getattr(zebak, "hp", 0) <= 0:
             if zebak is not None and zebak.hp <= 0:
-                self._zebak_death_cleanup(session, rs, tail)
+                self._zebak_death_cleanup(session, rs)
             return
 
         try:
@@ -1639,22 +1351,11 @@ class ToaInstanceScript(InstanceScript):
                         PROJ_VOMIT, npc.cur_x, npc.cur_z)
         logger.info(f"toa: {len(rs['jugs'])} jugs spawned")
 
-    def _challenge_targets(self, session):
-        raid = session.toa_raid
-        room = raid.room_states[raid.current_room]
-        if room.stage != toa_scaling.EncounterStage.STARTED:
-            return
-        for player in self.manager._players_in(session):
-            state = raid.player_states.get(player.username.lower())
-            if (state and not state.is_ghost and player.logged_in and player.combat.dying_ticks < 0
-                    and toa_mechanics.in_challenge(session, room, player)):
-                yield player
-
     def _queue_zebak_hit(self, session, player, damage, *, acid=False):
         fight = session.toa_raid.game_state["zebak"]
 
         def land():
-            if not self._zebak_active(session, fight) or player not in self._challenge_targets(session):
+            if not self._zebak_active(session, fight) or player not in toa_mechanics.challenge_targets(self.manager, session):
                 return
             if acid:
                 try_poison(player, tick=self._tick(), severity=ACID_POISON_SEVERITY)
@@ -1666,7 +1367,7 @@ class ToaInstanceScript(InstanceScript):
 
     def _roar_damage_check(self, session, rs):
         boulders = self.manager.npcs.members(session.id, lives=rs["boulders"])
-        for player in self._challenge_targets(session):
+        for player in toa_mechanics.challenge_targets(self.manager, session):
             if any(player.cur_z == rock.cur_z and 0 <= player.cur_x - rock.cur_x <= ROAR_SAFE_DIST
                    for rock in boulders):
                 continue
@@ -1683,7 +1384,7 @@ class ToaInstanceScript(InstanceScript):
 
     def _acid_damage(self, session, rs):
         tiles = set(rs["acid_tiles"])
-        for player in self._challenge_targets(session):
+        for player in toa_mechanics.challenge_targets(self.manager, session):
             if (player.cur_x, player.cur_z) in tiles:
                 damage = toa_scaling.get_max_hit(random.randint(6, 10), rs["damage_factor"])
                 self._queue_zebak_hit(session, player, damage, acid=True)
@@ -1835,7 +1536,7 @@ class ToaInstanceScript(InstanceScript):
 
     def _wave_step(self, session, rs):
         direction = -rs["wave_direction"]
-        targets = list(self._challenge_targets(session))
+        targets = list(toa_mechanics.challenge_targets(self.manager, session))
         minimum = toa_scaling.get_max_hit(WAVE_DAMAGE_MIN, rs["damage_factor"])
         maximum = toa_scaling.get_max_hit(WAVE_DAMAGE_MAX, rs["damage_factor"])
         for wave in self.manager.npcs.members(session.id, lives=rs["waves"]):
@@ -1858,29 +1559,26 @@ class ToaInstanceScript(InstanceScript):
     # Zebak death cleanup
     # ------------------------------------------------------------------
 
-    def _zebak_death_cleanup(self, session, rs, tail):
-        """On Zebak death: body + tail death anims, despawn all
-        sub-NPCs, clear acid pools."""
-        # Body death anim (9634) → dead pose (9636) after 4 ticks
-        zebak, _ = self._zebak_npc(session, rs)
-        if zebak is not None:
-            zebak.anim_id = ZEBAK_ANIM_DEATH
-            zebak.anim_delay = 0
-            def _body_dead():
-                if zebak is not None:
-                    zebak.anim_id = ZEBAK_ANIM_DEAD
-                    zebak.anim_delay = 0
-            self.manager.schedule(4, _body_dead)
+    def _zebak_death_cleanup(self, session, rs):
+        if rs.get("death_started"):
+            return
+        rs["death_started"] = True
 
-        if tail is not None:
-            tail.anim_id = ZEBAK_TAIL_ANIM_DEATH
-            tail.anim_delay = 0
-            def _tail_dead():
-                if tail is not None:
-                    tail.anim_id = ZEBAK_TAIL_ANIM_DEAD
-                    tail.anim_delay = 0
-            self.manager.schedule(4, _tail_dead)
+        def animate(body_anim, tail_anim):
+            body, tail = self._zebak_npc(session, rs)
+            for npc, animation in ((body, body_anim), (tail, tail_anim)):
+                if npc is not None:
+                    npc.anim_id = animation
+                    npc.anim_delay = 0
 
+        def settle():
+            raid = session.toa_raid
+            if (self.manager.session_for_id(session.id) is session and raid.current_room == "zebak"
+                    and raid.game_state.get("zebak") is rs):
+                animate(ZEBAK_ANIM_DEAD, ZEBAK_TAIL_ANIM_DEAD)
+
+        animate(ZEBAK_ANIM_DEATH, ZEBAK_TAIL_ANIM_DEATH)
+        self.manager.schedule(4, settle)
         self._clear_zebak_hazards(session, rs)
 
     def _clear_zebak_hazards(self, session, rs):
@@ -1943,8 +1641,7 @@ class ToaInstanceScript(InstanceScript):
             rs = raid.game_state.get("zebak")
             if rs is None or npc.life_id != rs["zebak"] or not self._zebak_active(session, rs):
                 return
-            _, tail = self._zebak_npc(session, rs)
-            self._zebak_death_cleanup(session, rs, tail)
+            self._zebak_death_cleanup(session, rs)
             self._do_complete_room(session, raid, raid.room_states["zebak"])
             return
 
@@ -2058,7 +1755,7 @@ class ToaInstanceScript(InstanceScript):
         total = f"Total deaths: <col=ff0000>{raid.total_deaths}</col>."
         self.manager._mes(player, f"You have died. {total}")
         others = [p for p in self.manager._players_in(session) if p is not player]
-        if any(other is not player for other in self._challenge_targets(session)):
+        if any(other is not player for other in toa_mechanics.challenge_targets(self.manager, session)):
             outcome = "completes or fails" if raid.can_retry(extra_wipes=1) else "completes"
             self.manager._mes(player, f"You will respawn when your party {outcome} the challenge.")
         self.manager._telejump(player, *session.region.to_instance(x, z), level)
