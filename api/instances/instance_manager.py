@@ -2,9 +2,10 @@ from net.session_output import send as send_packet
 import logging
 
 from api.instances.instance_npcs import InstanceNpcs
+from api.instances.instance_region import InstanceSpaceExhausted
 from api.instances.instance_session import InstanceSession, ACTIVE, RECLAIM, GRACE
 from api.instances.instance_settings import (
-    get_settings, SERVER_OWNER_ID,
+    InstanceRoom, get_settings, SERVER_OWNER_ID,
     INSTANCE_TICKS_PER_MINUTE, INSTANCE_KILL_TIMER_MAX_PLAYERS,
     INSTANCE_KILL_TIMER_MAX_TICKS, INSTANCE_ARENA_EXPIRED_MESSAGE,
 )
@@ -330,46 +331,36 @@ class InstanceManager:
     # ------------------------------------------------------------------
     # Room swap (multi-room raids)
     # ------------------------------------------------------------------
-    def swap_region(self, session, new_region_ids, new_enter_coord,
-                    src_level=0, src_levels=None):
-        """Swap a live session to a different region copy.
+    def swap_region(self, session, room: InstanceRoom, *, src_levels=(0,)) -> bool:
+        old_region = session.region
+        if (self.sessions.get(session.id) is not session or session.state != ACTIVE
+                or self.regions.get(session.id) is not old_region
+                or self.region_to_instance.get(old_region.uid) != session.id
+                or not self._regions_backend.is_active(old_region)):
+            return False
 
-        Used by multi-room controllers (ToA, CoX, ToB): the controller
-        patches session.spec.boss_npcs / npc_spawns itself before or
-        after calling this.  Session state (occupants, damage, timers,
-        controller raid state) persists untouched.
-        """
-        # 1 - allocate the new region (raises on failure)
-        new_region = self._regions_backend.allocate(
-            new_region_ids, src_level=src_level, src_levels=src_levels)
+        try:
+            region = self._regions_backend.allocate(room.region_ids, src_levels=src_levels)
+        except (InstanceSpaceExhausted, OSError) as error:
+            logger.warning("Cannot allocate %s for instance %s: %s", room.region_ids, session.id, error)
+            return False
 
-        # 2 - despawn old NPCs
         self.npcs.clear(session)
+        self.region_to_instance.pop(old_region.uid)
+        self._regions_backend.free(old_region)
+        self.regions[session.id] = region
+        self.region_to_instance[region.uid] = session.id
+        session.region = region
+        session.spec.enter_coord = room.enter_coord
+        session.spec.region_ids = list(room.region_ids)
+        session.spec.src_level = region.src_level
+        session.spec.boss_npcs = list(room.boss_npcs)
+        session.spec.npc_spawns = []
 
-        # 3 - free old region + clean up indexes
-        old_region = self.regions.pop(session.id, None)
-        if old_region is not None:
-            self.region_to_instance.pop(old_region.uid, None)
-            self._regions_backend.free(old_region)
-
-        # 4 - store new region
-        self.regions[session.id] = new_region
-        self.region_to_instance[new_region.uid] = session.id
-
-        # 5 - patch session handle + spec
-        session.region = new_region
-        session.spec.enter_coord = new_enter_coord
-        session.spec.region_ids = list(new_region_ids)
-        session.spec.src_level = src_level
-
-        # 6 - telejump all occupants to the new enter coord
-        ix, iz = new_region.to_instance(*new_enter_coord)
+        destination = self._enter_coord(session)
         for player in self._players_in(session):
-            self._telejump(player, ix, iz, 0)
-
-        logger.info(
-            f"swap_region: session={session.id} key={session.key} "
-            f"regions={new_region_ids} enter={new_enter_coord}")
+            self._telejump(player, *destination)
+        return True
 
     # ------------------------------------------------------------------
     # Boss kill → grace

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, preserve the active instance when a room cannot be allocated.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, bind delayed encounter actions to the room that scheduled them.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,16 +69,21 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Instance room replacement
+## Active batch · Encounter callback lifetime
 
-Start in [FoodTests](tests/test_food.py) with a completed puzzle. Fail
-allocation on Quick-Enter and check the existing NPCs, boss configuration,
-indexes, region, party positions and encounter. [The controller](content/bosses/toa/instance.py)
-writes the next room's boss and spawn lists before InstanceManager.swap_region
-allocates it. Compare OpenRune ToaRaid.advanceTo, ToaTravel.proceed and
-resolveTarget with InstanceRegionManager._reserve_region. Keep successful
-swaps party-wide. Verify failed Nexus entry leaves the timer alone and
-retries move the party once. Cover stale sessions and partial copies.
+Start with Crondis trap windup in [the controller](content/bosses/toa/instance.py).
+Queue a strike, replace the room in the same session and prove no old strip
+or damage reaches the new room. Compare ToaEncounter.schedule, reset and
+destroy with _trap_strike, _trap_damage, _strip_del and _trap_reset. Check
+wipe and completion separately from replacement. Preserve visible spear
+cleanup and the existing between-tick removal timing. Check the real
+caller in [FoodTests](tests/test_food.py) and the trap death coverage
+in [test_stats](tests/test_stats.py).
+
+Then trace ToaBossEncounter.playDeath against _zebak_death_cleanup.
+The delayed pose callbacks capture the old actors. Verify instance and
+life ownership on removal, slot reuse and travel. Review other instance
+schedules for shared ownership before extending the scheduling API.
 
 **Tombs follow-up** · Compare MainHallEncounter with cache 2796 Nexus
 14160. Closed Wardens 46167 lacks operations, open 46168 has both. Check

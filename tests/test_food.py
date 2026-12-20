@@ -23,7 +23,7 @@ from api.combat.combat_weapon.special_attack_energy import adjusted_cost
 from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typeless_hit
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.instances.instance_manager import InstanceManager
-from api.instances.instance_region import InstanceRegionManager
+from api.instances.instance_region import InstanceRegionManager, InstanceSpaceExhausted
 from api.npc.npc_info import NpcInfoState
 from api.player_output.dialogs import register_dialog_packets
 from api.player_output.interfaces import InterfaceState
@@ -1965,6 +1965,71 @@ class FoodTests(unittest.TestCase):
         self.assertFalse(raid.paths_cleared)
         self.raid_door(45397, 2)
         self.assertEqual(raid.current_room, "zebak")
+
+    def test_failed_puzzle_swap_preserves_instance_and_retries_once(self):
+        instance, room, member = self.start_het()
+        room.stage = toa_scaling.EncounterStage.COMPLETED
+        old = instance.region
+        npc = self.manager.npcs.spawn(instance, 11689, 3680, 5280)
+        region_manager = self.manager._regions_backend
+        positions = [(p.cur_x, p.cur_z) for p in (self.player, member)]
+        bosses = instance.spec.boss_npcs
+        spawns = instance.spec.npc_spawns
+        with patch.object(region_manager, "_take_slot", side_effect=InstanceSpaceExhausted):
+            self.raid_door(45131, 2)
+        self.assertIs(instance.spec.boss_npcs, bosses)
+        self.assertIs(instance.spec.npc_spawns, spawns)
+        self.assertIs(instance.region, old)
+        self.assertIs(self.manager.regions[instance.id], old)
+        self.assertEqual(self.manager.region_to_instance[old.uid], instance.id)
+        self.assertEqual(positions, [(p.cur_x, p.cur_z) for p in (self.player, member)])
+        self.assertEqual(self.manager.npcs.instance_id(npc), instance.id)
+        self.assertEqual(instance.toa_raid.current_room, "het")
+        self.assertNotIn("akkha", instance.toa_raid.room_states)
+        self.raid_door(45131, 2)
+        self.assertEqual(instance.toa_raid.current_room, "akkha")
+        self.assertEqual(instance.spec.boss_npcs, [11789, 11790, 11791, 11792])
+        self.assertEqual(instance.spec.region_ids, [14676])
+        self.assertIsNone(self.manager.npcs.instance_id(npc))
+        self.assertFalse(region_manager.is_active(old))
+        self.assertNotIn(old.uid, self.manager.region_to_instance)
+        self.assertEqual(region_manager.region_count, 1)
+
+    def test_second_square_failure_preserves_completed_crondis_and_palm(self):
+        instance = self.enter_toa()
+        self.server.map_loader = Mock()
+        self.raid_door(46161, 2)
+        raid = instance.toa_raid
+        raid.room_states["crondis"].stage = toa_scaling.EncounterStage.COMPLETED
+        palm = self.manager.npcs.find(instance.id, raid.game_state["crondis"]["palm"])
+        regions = self.manager._regions_backend
+        with patch.object(regions, "_copy_square", side_effect=[None, OSError("second square")]) as copy:
+            self.raid_door(45397, 2)
+        self.assertEqual(copy.call_count, 2)
+        self.assertEqual(regions.region_count, 1)
+        self.assertEqual(raid.current_room, "crondis")
+        self.assertEqual(self.manager.npcs.instance_id(palm), instance.id)
+        self.raid_door(45397, 2)
+        self.assertEqual(raid.current_room, "zebak")
+        self.assertIsNone(self.manager.npcs.instance_id(palm))
+
+    def test_nexus_copy_failure_keeps_timer_stopped_and_releases_slot(self):
+        instance = self.enter_toa()
+        regions = self.manager._regions_backend
+        with patch.object(regions, "_copy_square", side_effect=OSError("map unavailable")):
+            self.raid_door(46164, 2)
+        self.assertEqual(regions.region_count, 1)
+        self.assertEqual(instance.toa_raid.current_room, "nexus")
+        self.assertEqual(instance.toa_raid.start_tick, 0)
+        self.player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
+            "The Tombs of Amascut are unavailable at the moment. Please try again shortly."),
+            context="INSTANCE_MES")
+        self.raid_door(46164, 2)
+        self.assertEqual(instance.region.slot, 1)
+        self.assertEqual(instance.toa_raid.start_tick, self.server.tick)
+        self.manager.destroy(instance)
+        self.assertFalse(self.toa._go_to_room(instance, "akkha"))
+        self.assertEqual(regions.region_count, 0)
 
     def test_nexus_selection_checks_leader_room_and_path_before_moving_party(self):
         self.raid_dialogs()

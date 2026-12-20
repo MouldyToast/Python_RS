@@ -132,7 +132,8 @@ class RaidTravel:
             question = f"Do you wish to walk the Path of {PATH_NAMES[path]}?"
 
         def proceed():
-            self.advance(instance, room)
+            if not self.advance(instance, room):
+                return
             if raid.start_tick == 0 and room != "wardens1":
                 raid.start_tick = self.manager._tick()
                 if raid.time_limit_minutes != -1:

@@ -31,6 +31,13 @@ INSTANCE_ARENA_EXPIRED_MESSAGE = \
 SERVER_OWNER_ID = "@server"         # OpenRune SERVER_OWNER_ID = 0L
 
 
+@dataclass(frozen=True, slots=True)
+class InstanceRoom:
+    region_ids: tuple[int, ...]
+    enter_coord: tuple[int, int]
+    boss_npcs: tuple[int, ...] = ()
+
+
 @dataclass
 class InstanceSettings:
     """One row of the instance settings table (Layer 4)."""

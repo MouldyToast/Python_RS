@@ -8,7 +8,7 @@ from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.config import refs
 from api.grand_exchange.ge_price_manager import get_guide_price
 from api.instances.instance_script import InstanceScript
-from api.instances.instance_settings import InstanceSettings, register_settings
+from api.instances.instance_settings import InstanceRoom, InstanceSettings, register_settings
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
@@ -37,29 +37,19 @@ from net.interface_codecs import pack_combined
 logger = logging.getLogger("rsprox.content.bosses.toa")
 
 
-class Room:
-    __slots__ = ("region", "enter", "bosses", "src_levels")
-
-    def __init__(self, region, enter, bosses=None, src_levels=None):
-        self.region = region
-        self.enter = enter
-        self.bosses = bosses or []
-        self.src_levels = src_levels or [0, 1]
-
-
 ROOMS = {
-    "nexus":    Room(14160, (3552, 5152), src_levels=[0, 1]),
-    "crondis":  Room(15698, (3955, 5280)),
-    "zebak":    Room([15444, 15700], (3960, 5408), bosses=[11730, 11732]),
-    "scabaras": Room(14162, (3522, 5280)),
-    "kephri":   Room(14164, (3534, 5408), bosses=[11719, 11720, 11721]),
-    "apmeken":  Room(15186, (3792, 5280)),
-    "baba":     Room(15188, (3808, 5408), bosses=[11778]),
-    "het":      Room(14674, (3698, 5280)),
-    "akkha":    Room(14676, (3680, 5408), bosses=[11789, 11790, 11791, 11792]),
-    "wardens1": Room(15184, (3808, 5152), bosses=[11751, 11752]),
-    "wardens2": Room(15696, (3936, 5152)),
-    "tomb":     Room(14672, (3680, 5152)),
+    "nexus":    InstanceRoom((14160,), (3552, 5152)),
+    "crondis":  InstanceRoom((15698,), (3955, 5280)),
+    "zebak":    InstanceRoom((15444, 15700), (3960, 5408), (11730, 11732)),
+    "scabaras": InstanceRoom((14162,), (3522, 5280)),
+    "kephri":   InstanceRoom((14164,), (3534, 5408), (11719, 11720, 11721)),
+    "apmeken":  InstanceRoom((15186,), (3792, 5280)),
+    "baba":     InstanceRoom((15188,), (3808, 5408), (11778,)),
+    "het":      InstanceRoom((14674,), (3698, 5280)),
+    "akkha":    InstanceRoom((14676,), (3680, 5408), (11789, 11790, 11791, 11792)),
+    "wardens1": InstanceRoom((15184,), (3808, 5152), (11751, 11752)),
+    "wardens2": InstanceRoom((15696,), (3936, 5152)),
+    "tomb":     InstanceRoom((14672,), (3680, 5152)),
 }
 
 # ======================================================================
@@ -776,20 +766,21 @@ class ToaInstanceScript(InstanceScript):
 
     def _go_to_room(self, session, room_key):
         room = ROOMS[room_key]
-        session.spec.boss_npcs = list(room.bosses)
-        session.spec.npc_spawns = []
-        regions = room.region if isinstance(room.region, list) else [room.region]
-        self.manager.swap_region(session, regions, room.enter, src_levels=room.src_levels)
+        if not self.manager.swap_region(session, room, src_levels=(0, 1)):
+            if self.manager.session_for_id(session.id) is session:
+                self.manager._message_occupants(
+                    session, "The Tombs of Amascut are unavailable at the moment. Please try again shortly.")
+            return False
         raid = session.toa_raid
         for state in raid.player_states.values():
             self._clear_locust_drops(state)
         raid.current_room = room_key
         raid.get_or_create_room(room_key)
-        logger.info(f"toa: session={session.id} -> {room_key} (region {room.region})")
         if room_key == "crondis":
             self._enter_crondis(session)
         elif room_key == "tomb":
             self.travel.spawn_osmumten(session)
+        return True
 
     # ------------------------------------------------------------------
     # Crondis puzzle
