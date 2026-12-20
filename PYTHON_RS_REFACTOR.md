@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with exact bank debits.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with player action interruption.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -11,7 +11,7 @@ gameplay needs only a content script, definitions and tests.
 1. Run `git status -sb` and `git fetch origin rev243_refactor`. Compare
    local and remote heads. Preserve concurrent work. Review changes since
    `git log -1 --format=%H -- PYTHON_RS_REFACTOR.md`.
-2. Verify [OpenRune bdf9e551](https://github.com/OpenRune/OpenRune-Server/tree/bdf9e5514d7e318223038d85ce466e652d4e9ac5).
+2. Verify [OpenRune revision 243 · 8151c2e9](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338).
    Compare callers and implementations for behaviour, ownership, order,
    validation, cancellation and cleanup. Keep Python idiomatic.
    For gaps, follow [When behaviour is missing](AGENTS.md#when-behaviour-is-missing).
@@ -23,7 +23,107 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Consolidate exact bank debits
+## Direction and scope
+
+Use OpenRune to identify the small, reusable operations that make gameplay
+easy to write. Content owns rules, choices, rewards and feedback. The API
+gives authors discoverable operations. The engine owns state, validation,
+execution order, suspension, cancellation and cleanup.
+
+Keep Python_RS standalone. Retain the revision 243 protocol and both
+transports, cache 2796 readers, definitions, JSON saves, configuration,
+automatic discovery, launch commands and existing tick loop. Exclude
+OpenRune’s dependency injection, Gradle layout, or-cache, YAML, database
+services and code generation. If a useful operation depends on those
+systems, identify the behaviour and use existing Python facilities.
+Matching revisions do not guarantee matching cache data or gameplay rules.
+Recheck older observations against the new pin before acting on them.
+
+### How to compare each responsibility
+
+1. **OpenRune to Python_RS.** Start at a working content call. Trace its
+   public API into the engine, including ticks, validation, failure,
+   replacement, disconnect and cleanup. Find the Python equivalent by
+   behaviour, including responsibilities hidden inside larger modules.
+2. **Python_RS to OpenRune.** Look for repeated checks, callback chains,
+   private state writes and manual cleanup in production scripts. Trace
+   indirect users through discovery, input handlers and event dispatch.
+   Identify the smallest shared operation that would remove that work.
+3. Choose **Retain** for an adequate owner, **Refactor** for an existing
+   operation needing improvement, **Extract** for a misplaced responsibility,
+   **Implement** for a missing capability with real callers, or **Exclude**
+   for unnecessary infrastructure. Document the evidence and author benefit.
+   Base decisions on behaviour and ownership regardless of file size.
+4. Reuse the natural owner. Extract a named module inside an existing
+   package only when no suitable owner exists. Keep one implementation.
+   Obtain explicit approval before adding a subsystem or top-level package.
+5. For each implementation batch, change the shared operation and **all
+   affected content and other callers together**. Remove superseded paths.
+   Demonstrate the simpler script and verify it through normal gameplay,
+   including interruption and cleanup, before advancing to another area.
+
+### Comparison priorities
+
+These are working decisions to validate through live callers. Revisit a
+decision when the caller or its lifecycle provides new evidence. Resolve
+only prerequisites of the active responsibility. Keep detailed comparisons
+and completed work in commits and reports.
+
+| Responsibility | OpenRune entry points and owners | Python_RS evidence and proposed direction |
+| --- | --- | --- |
+| Player actions | EquipmentStats, MoveGameClickHandler, ProtectedAccess.stopAction, Player.clearPendingAction, PathingEntity.clearInteraction | **Extract** player action orchestration from ui_api. Movement and world interactions separately cancel combat. Preserve differences between replacing an action and stopping movement. |
+| Queues and timers | WineEvents, PlayerQueueProcessor, PlayerTimerProcessor, PlayerQueueList, PlayerTimerMap | **Refactor** player_queue. A key currently controls replacement and moves execution from before player_tick to after it. Wine fermentation and delayed modal setup both use keys. Verify their different cancellation rules before changing scheduling. |
+| Dialogue and suspension | AlKharidTollGate.askToll, Dialogue, ProtectedAccessLauncher, GameCoroutine, resume handlers | **Refactor** the nested gate conversation and trace pending input across dialogs, ui_api and player_input_process. Evaluate sequential dialogue against existing continuations. Require evidence from multiple scripts before proposing a general coroutine subsystem. |
+| Interaction and movement | PlayerInteractionProcessor, PlayerMovementProcessor, engine/interact and routefinder | **Retain** the existing interaction state, processor and routefinding owners. Compare approach, target liveness, route replacement and pre/post-movement dispatch before moving any checks from scripts. |
+| Inventory transactions | ToaRetrievalScript.unlock, Player.invDel, engine/objtx Transaction | **Refactor** exact bank debits. Compare inv_plan_exchange and bank_storage with the fee and bow callers below. Keep tab repair in the bank API. |
+| Script discovery and events | ScriptContext, PlayerScriptEventExtensions, EventBus | **Retain** PluginScan and EventBus. Consider extracting symbol resolution from script_dsl independently of button validation and registration. Verify startup and named bindings before moving code. |
+
+For the next scheduling comparison, start with WineEvents’ two soft timers.
+Trace wine_creation._schedule_fermentation and ui_api.MAIN_MODAL_SETUP
+through PlayerMainProcess. Check [recipe tests](tests/test_recipe_exchanges.py)
+and [catalogue tests](tests/test_item_catalogues.py) for first decrement,
+same-key restart, independent keys, modal replacement, walking and logout.
+Keep NPC and world scheduling separate unless a shared caller requires it.
+
+Review remaining shared interactions, dialogues and interfaces through live
+content. Extend the comparison to skill production and gathering, animation and
+effects, temporary attributes and persistence, combat and hit timing,
+death, NPC behaviour, world objects and instances. For each area, select a
+live script and identify its API and engine owners before classifying it.
+Prioritise repeated author work and shared lifecycle risks over parity gaps.
+
+## Active batch · Player action interruption
+
+**First change** · Extend the equipment panel packet test in
+[tests/test_bank_worn.py](tests/test_bank_worn.py) to check follow state
+before and after a valid 387:1 click and a rejected operation. Pair it with
+[ground item interactions](tests/test_ground_obj_interaction.py). A missing
+targeted ground item currently clears the pending interaction and route
+without cancelling combat. A valid pickup replaces combat and clears
+retaliation. Test these boundaries before moving the handlers.
+
+1. Trace EquipmentStats and ItemsKeptOnDeathScript through stopAction.
+   Compare MoveGameClickHandler, OpLocHandler, OpNpcHandler, OpObjTHandler
+   and HeldUOpScript. Distinguish closing interfaces, clearing an interaction,
+   replacing an action and fully stopping movement.
+2. Inspect [ui_api](api/player_output/ui_api.py), interaction_state,
+   interaction_ops, interaction_dispatcher and player_input_process.
+   Keep modal teardown with the UI and interaction state with the engine.
+   Evaluate a named player action owner under api/player for the repeated
+   coordination of UI closure, combat cancellation, facing and route cleanup.
+   Preserve the new route when a click has already installed it.
+3. Migrate equipment panels, fairy rings, held and worn operations,
+   movement, follow and NPC, player, scenery and ground item handlers.
+   Check direct state writes in magic for equivalent semantics before
+   treating them as callers. Keep narrower spell-specific resets separate.
+4. Verify delayed and invalid clicks, stale targets, follow replacement,
+   item use, queued hits, retaliation, animation reset, map flags, prompt
+   cancellation, travel and close callbacks. Exercise real cleanup in tests
+   that currently mock clear_pending_action. Remove obsolete UI exports.
+
+## Outstanding shared work
+
+### Consolidate exact bank debits
 
 **First change** · Extend [bank storage tests](tests/test_bank_storage.py)
 beside test_service_fee_debits_one_container_and_compacts_multiple_stacks.
@@ -46,6 +146,8 @@ the callers' distinct payment rules.
 3. Check add_banked_item on the bow refund path for the same failure
    boundaries, including a full bank, overflow and placeholder reuse.
    Keep price and fee calculation separate.
+
+## Outstanding client and interface checks
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.
@@ -159,12 +261,6 @@ components for Pack. Python currently packs the listed unnoted components.
 Verify the intended input preference before extending it. BrowserWidgetActions
 does not currently list 430/451 among its supported widget actions. Verify
 the browser item ID and slot path separately before adding support.
-
-Then review remaining shared interactions, followed by dialogues and
-interfaces. Choose each improvement from repeated work in live scripts.
-Verify the API through those scripts and address engine dependencies as
-they arise. A missing encounter or item feature can wait until its shared
-operations are ready.
 
 ## Deferred gameplay
 
