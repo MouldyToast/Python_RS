@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give Crondis one owner for crocodile waves and retries.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, route Crondis crocodiles to a watered palm.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,20 +69,20 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Crondis crocodile waves
+## Active batch · Crondis palm targeting
 
-Start at the registered barrier and wipe in tests/test_food.py. Compare
-CrondisPuzzleEncounter.onBuilt, onStart and onReset with _enter_crondis
-and _crondis_tick. Move the side, ordered spawns, countdown and live NPC
-tracking into crondis_crocodiles.py alongside the existing behaviour.
-Check CrondisCoords.CROC_SIDES and cache 2796 for wall shapes and angles.
-Choose once per room and preserve the side on retry. Verify first and
-repeat waves, reduced retry delay, team scaling, the pre-wave cap, wake
-delay, duplicate entry, death, completion and release.
+Start with the barrier and first wave in tests/test_food.py. Compare
+CrondisCrocodiles.ai, palmApproach, isBesidePalm and approachPalm with
+the direct step and rectangle in crondis_crocodiles.py. Use existing
+NPC routing and melee reach for actual footprints. Verify a dry palm,
+blocked or frozen movement, corner contact, independent seven-tick bites,
+clamped water loss, stage shrink, target changes and reset.
 
-Next compare palm targeting and hazard history with CrondisCrocodiles.ai
-and onHazardHit. Keep Wardens charging, obelisk attacks, phase progression,
-HP scaling and reward access separate from 11690 startup.
+Next trace player targeting and hazard history through CrondisPuzzleScript,
+CrondisCrocodileCombat and onHazardHit. Check retaliation and impact
+ownership before recording hit history. Keep Wardens charging, obelisk
+attacks, phase progression, HP scaling and reward access separate from
+11690 startup.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

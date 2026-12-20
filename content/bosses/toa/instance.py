@@ -23,7 +23,8 @@ from api.player_output.ui_api import (
     if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
     mes, run_client_script, translate_target,
 )
-from content.bosses.toa import crondis_crocodiles, toa_mechanics, toa_party, toa_scaling, wardens
+from content.bosses.toa import toa_mechanics, toa_party, toa_scaling, wardens
+from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
 from content.bosses.toa.crondis_spears import CrondisSpears
 from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
@@ -720,7 +721,7 @@ class ToaInstanceScript(InstanceScript):
             "water_needed": (CRONDIS_WATER_BASE
                              + CRONDIS_WATER_PER_EXTRA * (occupants - 1)),
             "fills": {},                # username -> container fill 0-100
-            "crocs": set(),
+            "crocs": CrondisCrocodiles(session, self.manager.npcs, self.server.loc_world),
             "containers": [],
         }
         rs["spears"] = CrondisSpears(self.manager, session, rs)
@@ -896,7 +897,7 @@ class ToaInstanceScript(InstanceScript):
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid
         self._do_complete_room(inst_session, raid, raid.room_states["crondis"])
-        crondis_crocodiles.clear(self.manager.npcs, inst_session, rs)
+        rs["crocs"].clear()
         self._remove_containers(inst_session, rs, notify=True)
         self.manager._message_occupants(
             inst_session,
@@ -912,8 +913,7 @@ class ToaInstanceScript(InstanceScript):
             return
         try:
             rs["spears"].tick(tick_no)
-            crondis_crocodiles.tick(self.manager.npcs, self.server.npc_world, session, rs,
-                                    tick_no + 1, self._sync_palm_stage)
+            rs["crocs"].tick(self.server.npc_world, rs, tick_no + 1, self._sync_palm_stage)
         finally:
             self.manager.schedule(1, lambda: self._crondis_tick(session, rs, attempt, tick_no + 1))
 
@@ -1589,11 +1589,10 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: npc death type={npc.type_id} "
                      f"session={inst_id} room={raid.current_room}")
 
-        # Crondis croc kill → drop it from the room's tracking set
-        if npc.type_id == crondis_crocodiles.CROCODILE:
+        if npc.type_id == CROCODILE:
             rs = raid.game_state.get("crondis")
             if rs is not None:
-                rs["crocs"].discard(npc.life_id)
+                rs["crocs"].forget(npc)
             return
 
         # Zebak kill → lifecycle completion + death cleanup
@@ -1753,7 +1752,7 @@ class ToaInstanceScript(InstanceScript):
 
         if room.room_key == "crondis":
             state = raid.game_state["crondis"]
-            crondis_crocodiles.clear(self.manager.npcs, session, state)
+            state["crocs"].reset()
             state["fills"].clear()
             state["water"] = 0
             self._sync_palm_stage(session, state)

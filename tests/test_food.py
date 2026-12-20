@@ -1978,11 +1978,12 @@ class FoodTests(unittest.TestCase):
         self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
 
     def test_crondis_waits_for_barrier_and_restarts_after_wipe(self):
+        self.enterContext(patch("content.bosses.toa.crondis_crocodiles.randint", return_value=46))
         self.raid_dialogs()
         instance, state = self.enter_crondis()
         room = instance.toa_raid.room_states["crondis"]
         self.advance_death(35)
-        self.assertFalse(state["crocs"])
+        self.assertFalse(state["crocs"].wake_at)
         self.assertIsNotNone(self.manager.npcs.find(instance.id, state["palm"]))
         self.pass_crondis_barrier(instance, 1)
         self.raid_reply(2)
@@ -1993,18 +1994,22 @@ class FoodTests(unittest.TestCase):
         for x in (3950, 3949):
             process_movement(self.player, self.manager._regions_backend._map_loader)
             self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (x, 5280))
-        self.advance_death(26)
-        self.assertFalse(state["crocs"])
+        self.advance_death(45)
+        self.assertFalse(state["crocs"].wake_at)
         self.advance_death(1)
-        self.assertEqual(len(state["crocs"]), 1)
-        croc = self.manager.npcs.find(instance.id, next(iter(state["crocs"])))
+        self.assertEqual(len(state["crocs"].wake_at), 1)
+        croc = self.manager.npcs.find(instance.id, next(iter(state["crocs"].wake_at)))
         self.assertTrue(instance.region.contains(croc.cur_x, croc.cur_z))
+        first_spawn = croc.cur_x, croc.cur_z
         self.inv[0] = (27295, 1)
         self.raid_door(45398)
         palm = self.manager.npcs.find(instance.id, state["palm"])
         self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
         self.assertGreater(state["water"], 0)
         self.raid_door(45398)
+        croc.dead = True
+        croc.hp = 0
+        self.advance_death(1)
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(12)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
@@ -2014,13 +2019,77 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.manager.npcs.find(instance.id, state["palm"]).type_id, 11700)
         self.assertNotIn((27295, 1), self.inv)
         self.advance_death(35)
-        self.assertFalse(state["crocs"])
+        self.assertFalse(state["crocs"].wake_at)
         with patch.object(state["spears"], "tick") as tick:
             self.pass_crondis_barrier(instance)
             self.pass_crondis_barrier(instance)
-            self.advance_death(27)
-            self.assertEqual([c.args[0] for c in tick.call_args_list], list(range(27)))
-        self.assertEqual(len(state["crocs"]), 1)
+            self.advance_death(35)
+            self.assertFalse(state["crocs"].wake_at)
+            self.advance_death(1)
+            self.assertEqual([c.args[0] for c in tick.call_args_list], list(range(36)))
+        self.assertEqual(len(state["crocs"].wake_at), 1)
+        retry, = self.manager.npcs.members(instance.id, lives=state["crocs"].wake_at)
+        self.assertEqual((retry.cur_x, retry.cur_z), first_spawn)
+        self.assertNotEqual(retry.life_id, croc.life_id)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_crondis_walls_follow_room_side_and_release(self):
+        from content.bosses.toa import crondis_crocodiles as crocs
+
+        instance = self.enter_toa(cached=True)
+        self.server.map_loader = self.manager._regions_backend._map_loader
+        world = self.server.loc_world
+        for spawns, walls in crocs.SIDES:
+            with self.subTest(side=spawns[0]), patch.object(crocs, "choice", return_value=(spawns, walls)):
+                self.toa._go_to_room(instance, "crondis")
+                waves = instance.toa_raid.game_state["crondis"]["crocs"]
+                self.assertEqual(waves.spawns, spawns)
+                tiles = [(*instance.region.to_instance(x, z), angle) for x, z, angle in walls]
+                for x, z, angle in tiles:
+                    self.assertEqual(world.loc_angles[x, z, 0, 45432], (10, angle))
+                    self.assertEqual(world.live_loc_is(x, z, 0, 45432), (None, None))
+                    self.assertEqual(world.live_loc_is(x, z, 0, 45434), (10, angle))
+                self.toa._go_to_room(instance, "nexus")
+                for x, z, _ in tiles:
+                    self.assertIsNone(world.live_loc_is(x, z, 0, 45434)[0])
+
+    def test_crondis_party_waves_wake_cap_and_partial_allocation(self):
+        from content.bosses.toa import crondis_crocodiles as crocs
+
+        self.enterContext(patch.object(crocs, "randint", return_value=50))
+        with patch.object(crocs, "choice", return_value=crocs.SIDES[1]):
+            instance, state = self.enter_crondis()
+        for name in ("two", "three", "four", "five"):
+            instance.toa_raid.original_players.append(name)
+            instance.toa_raid.get_player(name)
+        self.pass_crondis_barrier(instance)
+        npcs = self.manager.npcs
+        waves = state["crocs"]
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", 2):
+            self.advance_death(50)
+        self.assertFalse(waves.wake_at)
+        self.assertEqual(len(npcs.members(instance.id)), 1)
+        self.advance_death(49)
+        self.assertFalse(waves.wake_at)
+        self.advance_death(1)
+        group = npcs.members(instance.id, lives=waves.wake_at)
+        self.assertEqual([instance.region.to_source(n.cur_x, n.cur_z) for n in group],
+                         [(3925, 5274), (3946, 5285), (3925, 5285)])
+        state["water"] = 100
+        with patch.object(self.server.npc_world, "step_npc") as step:
+            self.advance_death(3)
+            step.assert_not_called()
+            self.advance_death(1)
+            self.assertEqual(step.call_count, 3)
+            self.advance_death(96)
+            self.assertEqual(len(waves.wake_at), 9)
+            self.advance_death(50)
+            self.assertEqual(len(waves.wake_at), 9)
+            for npc in group:
+                self.server.bus.publish_unbound("npc_death", npc=npc)
+            self.assertEqual(len(waves.wake_at), 6)
+            self.advance_death(50)
+            self.assertEqual(len(waves.wake_at), 9)
 
     def test_crondis_floor_containers_release_on_room_swap_or_teardown(self):
         instance, state = self.enter_crondis()
@@ -2055,13 +2124,13 @@ class FoodTests(unittest.TestCase):
         water()
         self.assertEqual(state["water"], 0)
         self.pass_crondis_barrier(instance)
-        self.advance_death(27)
-        self.assertTrue(state["crocs"])
+        self.advance_death(50)
+        self.assertTrue(state["crocs"].wake_at)
         self.assertEqual(len(state["containers"]), 2)
         for _ in range(2):
             water()
         self.assertFalse(state["containers"])
-        self.assertFalse(state["crocs"])
+        self.assertFalse(state["crocs"].wake_at)
         self.assertNotIn((27295, 1), self.inv)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.COMPLETED)
         self.assertFalse(raid.paths_cleared)
