@@ -31,6 +31,7 @@ from engine.events.event_bus import EventBus, PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_WORN, _get_inv, get_inv
+from engine.game.item import item_stack
 from engine.game.movement import telejump
 from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -621,6 +622,20 @@ class TeleportTests(unittest.TestCase):
                         387 << 16 | 16, op, -1, 13280 if reason == "stale" else -1, row))
                 self.assertTrue(_get_inv(player).is_empty())
                 self.assertEqual(player.varps.get_varbit(varbits.spellbook), 0)
+
+    def test_held_cape_choice_rejects_an_identical_replacement(self):
+        for cape, stat in ((9762, STAT_MAGIC), (9789, STAT_CONSTRUCTION)):
+            with self.subTest(cape=cape):
+                player = self.player()
+                player.stats[stat] = [99, xp_for_level(99) * 100]
+                inv = _get_inv(player)
+                inv[0] = item_stack(cape, 1, {"serial": 1})
+                self.send(player, client_encoders.if_buttonx(149 << 16, 4, 0, cape))
+                inv[0] = None
+                inv[0] = item_stack(cape, 1, {"serial": 1})
+                self.choose(player, 1)
+                self.assertEqual(player.varps.get_varbit(varbits.spellbook), 0)
+                self.assertEqual(player.combat.action_delay, 0)
 
     def test_held_spellbook_choices_and_worn_portals_do_not_share_operations(self):
         player = self.player()

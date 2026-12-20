@@ -170,7 +170,8 @@ class Inv:
         return (f"Inv(id={self.inv_id}, size={self.size}, "
                 f"used={self.occupied_space()})")
 
-    # ── rsmod Inventory helpers ─────────────────────────────────────
+    def is_current(self, session):
+        return session.invs.get(self.inv_id) is self
 
     def slot_of(self, item):
         if item is None:

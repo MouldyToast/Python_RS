@@ -105,7 +105,7 @@ class ScytheOfViturTests(WeaponTestCase):
         module = "content.items.scythe_of_vitur."
         with (patch(module + "mesbox") as box, patch(module + "count_dialog") as prompt,
               patch("api.player_output.ui_api.count_dialog") as charge,
-              patch(module + "item_statement") as item_box, patch(module + "choice_dialog") as choices,
+              patch(module + "item_statement") as item_box, patch("api.player_output.dialogs.choice_dialog") as choices,
               patch(module + "inv_send"), patch(module + "_flush_varps"),
               patch("engine.game.inv._stackable_ids", return_value={565, 22447})):
             self.assertTrue(self.bus.publish("loc_op2", 32985, session=self.player))

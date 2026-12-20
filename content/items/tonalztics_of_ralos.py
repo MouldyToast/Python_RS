@@ -1,7 +1,5 @@
-"""Item operations and charge ownership from TSPS TonalzticsOfRalos.plugin.js."""
-
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _msg
 from api.player_output.ui_api import held_count_dialog
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
@@ -117,8 +115,8 @@ class TonalzticsOfRalosPlugin(PluginScript):
             return
         suffix = "" if amount == 1 else "s"
 
-        def confirm(choice):
-            if choice != 1 or inv[slot] is not item:
+        def confirm(slot, choice):
+            if choice != 1:
                 return
             if not inv_add_all(inv, self.server, [(SPLINTERS, amount)]):
                 _msg(session, "You don't have enough inventory space to uncharge your Tonalztics of Ralos.")
@@ -127,8 +125,8 @@ class TonalzticsOfRalosPlugin(PluginScript):
             inv_send(session, inv)
             _msg(session, f"You uncharge your Tonalztics of Ralos, regaining {amount:,} sunfire splinter{suffix} in the process.")
 
-        choice_dialog(session, f"Uncharge your tonalztics? You'll regain {amount:,} sunfire splinter{suffix}.",
-                      ["Proceed.", "Cancel."], confirm)
+        title = f"Uncharge your tonalztics? You'll regain {amount:,} sunfire splinter{suffix}."
+        held_choice_dialog(session, item, title, ("Proceed.", "Cancel."), confirm, slot=slot)
 
 
 

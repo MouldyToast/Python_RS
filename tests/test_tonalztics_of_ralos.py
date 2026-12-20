@@ -113,7 +113,7 @@ class TonalzticsTest(WeaponTestCase):
         with (
             patch.object(self.player, "invs", {INV_INVENTORY: inv}, create=True),
             patch("api.player_output.ui_api.count_dialog") as count,
-            patch(root + "choice_dialog") as choice,
+            patch("api.player_output.dialogs.choice_dialog") as choice,
             patch(root + "inv_send"),
             patch(root + "_msg"),
         ):

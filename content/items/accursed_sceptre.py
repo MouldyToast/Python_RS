@@ -6,7 +6,7 @@ from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.inv_plugin.combat_equipment_ops import after_equipment_change, confirm_item_action
 from api.player_output.dialogs import item_statement
 from api.player_output.output import _synth_sound
-from api.player_output.ui_api import held_count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, held_item_reply, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import PRESET_TEXT, PoweredStaff, restricted
@@ -221,14 +221,15 @@ class AccursedSceptre(PoweredStaff):
             mes(session, "Your sceptre was never activated with ether, so it cannot be dismantled.")
             return
 
-        def confirm():
+        def confirm(_slot):
             confirm_item_action(session, item, title,
                                 "Your weapon will be broken down for <col=ef1020>7500 Revenant ether</col>.",
                                 self.dismantle_thammarons_now)
 
         suffix = "au" if item[0] == THAMMARONS_AU else "u"
         item_statement(session, item[0], f"Thammaron's sceptre ({suffix}) will be dismantled for "
-                       "<col=ef1020>7500<br><col=ef1020>Revenant ether</col>.", confirm, announce=False)
+                       "<col=ef1020>7500<br><col=ef1020>Revenant ether</col>.",
+                       held_item_reply(session, item, confirm), announce=False)
 
     def split_now(self, session, inv, slot, item):
         if not inv.has_free_space():

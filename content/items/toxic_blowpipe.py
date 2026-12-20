@@ -1,12 +1,10 @@
-"""Inventory and equipment actions from TSPS ToxicBlowpipe.plugin.js."""
-
 from dataclasses import replace
 
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.ranged.blowpipe import (
     BlowpipeState, DARTS, LIMIT, PIPES, REJECTED_POISONED_DARTS, SCALES,
 )
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _msg
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
@@ -101,8 +99,8 @@ class ToxicBlowpipePlugin(PluginScript):
         if not returns:
             return
 
-        def confirm(choice):
-            if choice != 1 or inv[slot] is not item:
+        def confirm(slot, choice):
+            if choice != 1:
                 return
             if not inv_add_all(inv, self.server, returns):
                 _msg(session, "You don't have enough free inventory space to do that.")
@@ -110,4 +108,4 @@ class ToxicBlowpipePlugin(PluginScript):
             inv[slot] = BlowpipeState(scales=0 if both else state.scales).write(item)
             inv_send(session, inv)
 
-        choice_dialog(session, "Are you sure you want to uncharge it?", ["Yes", "No"], confirm)
+        held_choice_dialog(session, item, "Are you sure you want to uncharge it?", ["Yes", "No"], confirm, slot=slot)

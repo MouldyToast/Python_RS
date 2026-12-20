@@ -299,7 +299,7 @@ class PoweredStaffTests(WeaponTestCase):
         inv[:4] = [(eye.UNCHARGED, 1), (eye.DEMON_TEAR, 5), (560, 10), (562, 5)]
         module = "content.items.eye_of_ayak."
         with (patch("api.player_output.ui_api.count_dialog") as prompt,
-              patch(module + "choice_dialog") as choice,
+              patch("api.player_output.dialogs.choice_dialog") as choice,
               patch(module + "mes") as message,
               patch(module + "inv_send"),
               patch("engine.game.inv._stackable_ids", return_value={eye.DEMON_TEAR, 560, 562})):

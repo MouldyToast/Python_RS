@@ -1,10 +1,8 @@
-"""Eye of Ayak casting and charge lifecycle from TSPS EyeOfAyak.plugin.js."""
-
 from random import randint
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _flush_varps, _observers_of
 from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
@@ -167,9 +165,8 @@ class EyeOfAyak(PoweredStaff):
             return
         material = self.material_of(item) or "runes"
 
-        def confirm(option):
-            owned_slot = inv.slot_of(item)
-            if option != 1 or owned_slot is None:
+        def confirm(owned_slot, option):
+            if option != 1:
                 return
             refunds = [(obj, count * quantity) for obj, quantity in RECIPES[material]]
             if not inv_add_all(inv, self.server, refunds):
@@ -179,15 +176,14 @@ class EyeOfAyak(PoweredStaff):
             inv_send(session, inv)
             mes(session, "You uncharge the Eye of Ayak.")
 
-        choice_dialog(session, "Fully uncharge the Eye of Ayak?", ("Yes.", "No."), confirm)
+        held_choice_dialog(session, item, "Fully uncharge the Eye of Ayak?", ("Yes.", "No."), confirm)
 
     def dismantle(self, session, slot, **_):
         inv = _get_inv(session)
         item = inv[slot]
 
-        def confirm(option):
-            owned_slot = inv.slot_of(item)
-            if option != 1 or owned_slot is None:
+        def confirm(owned_slot, option):
+            if option != 1:
                 return
             inv[owned_slot] = None
             if not inv_add_all(inv, self.server, [(DEMON_TEAR, DISMANTLE_TEARS)]):
@@ -197,8 +193,8 @@ class EyeOfAyak(PoweredStaff):
             inv_send(session, inv)
             mes(session, f"You dismantle the Eye of Ayak into {DISMANTLE_TEARS:,} demon tears.")
 
-        choice_dialog(session, f"Dismantle the Eye of Ayak into {DISMANTLE_TEARS:,} demon tears?",
-                      ("Yes.", "No."), confirm)
+        title = f"Dismantle the Eye of Ayak into {DISMANTLE_TEARS:,} demon tears?"
+        held_choice_dialog(session, item, title, ("Yes.", "No."), confirm)
 
 
 class EyeOfAyakPlugin(PluginScript):

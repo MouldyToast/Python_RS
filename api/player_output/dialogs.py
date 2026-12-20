@@ -172,6 +172,14 @@ def choice_dialog(session, title, options, callback, *, busy=False, on_close=Non
                     lambda player: player.pending_choice_input is pending and deferred_busy_if(player))
 
 
+def held_choice_dialog(session, item, title, options, callback, *, slot=None, busy=False):
+    from api.player_output.ui_api import held_item_reply
+
+    submit = held_item_reply(session, item, callback, slot=slot)
+    if submit is not None:
+        choice_dialog(session, title, options, submit, busy=busy)
+
+
 def _chatmenu_continue(session, child, sub):
     pending = getattr(session, "pending_choice_input", None)
     if pending is None or child != CHATMENU_OPTIONS[1]:

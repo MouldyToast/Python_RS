@@ -2,7 +2,7 @@ from random import randint
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.player_output.dialogs import choice_dialog, item_statement
+from api.player_output.dialogs import held_choice_dialog, item_statement
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
@@ -131,9 +131,8 @@ class WarpedSceptre(PoweredStaff):
             self.refund_space_message(session)
             return
 
-        def confirm(option):
-            owned_slot = inv.slot_of(staff) if _get_inv(session) is inv else None
-            if option != 1 or owned_slot is None:
+        def confirm(owned_slot, option):
+            if option != 1:
                 return
             if not inv_add_all(inv, self.server, refunds):
                 self.refund_space_message(session)
@@ -145,7 +144,7 @@ class WarpedSceptre(PoweredStaff):
                     f"and {amount * 5:,} earth runes in the process.")
             item_statement(session, updated[0], text, announce=False, busy=True)
 
-        choice_dialog(session, "Fully uncharge your warped sceptre?", ("Yes.", "No."), confirm, busy=True)
+        held_choice_dialog(session, staff, "Fully uncharge your warped sceptre?", ("Yes.", "No."), confirm, busy=True)
 
     @staticmethod
     def refund_space_message(session):

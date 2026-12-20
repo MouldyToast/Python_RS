@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Improve the shared gameplay API and engine first. Start with held-item choice replies.**
+**Improve the shared gameplay API and engine first. Start with inventory grid quantity replies.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -23,27 +23,29 @@ gameplay needs only a content script, definitions and tests.
 Set `PYTHON_RS_TEST_CACHE` and `OSRS_CACHE_2796` to the extracted 2796
 directory. Set `PYTHON_RS_CHROMIUM` if using a system Chromium.
 
-## Active batch · Held-item choice replies
+## Active batch · Inventory grid quantity replies
 
-**First change** · Extend [the charging tests](tests/test_accursed_sceptre.py)
-using setup_charging and EyeOfAyakPlugin. Open Uncharge on 31113 through
-held_op4 with three rune charges. Change the same item's charge metadata
-to one before replying Yes through CHATMENU_OPTIONS. The handler refunds
-six death and three chaos runes and replaces the item with 31115. It
-checks identity but retains the old refund amount.
+**First change** · Extend [the bank item tests](tests/test_bank_item_ops.py)
+beside test_pending_prompt_rejects_slot_changes_and_close. Put item_stack(4151,
+1, {"serial": 1}) in backpack slot 0, open the bank, click SIDE (15:3) op 7,
+replace it with 4151 carrying serial 2 and resume with 1. This deposits
+serial 2 and sets REQUESTED to 1. Existing tests replace the object ID.
 
-1. Compare choice_dialog, _chatmenu_continue and [Eye of Ayak](content/items/eye_of_ayak.py)
-with the pinned ProtectedAccess choice lifecycle and TSPS EyeOfAyak.plugin.js.
-Use the existing held_item_reply guard where appropriate. Verify the actual
-149:0 action and resume packet. A stale choice must close without changing
-the item, paying a refund or writing to a detached inventory.
-2. Check Eye dismantle, Warped sceptre, Tonalztics, scythe well choices
-and other live held-item choices for the same repeated validation. Preserve
-exact-slot versus moved-item rules, capacity checks, busy ownership and
-multi-step dialogue order. Keep recipes and refund rules in content.
-3. Cover changed metadata, replacements, movement, inventory replacement,
-No, duplicate replies, walking, delay and logout. Check the displayed
-charge state again after any intervening item statement.
+1. Trace [on_inventory_button and _dispatch_modal](api/script/script_dsl.py)
+and [InputDialog](api/player_output/ui_api.py). The prompt stores the inventory,
+slot and object ID. Inv.matches accepts a different copy of the same type.
+Compare the pinned OpenRune bank transfer and protected count-dialogue
+paths. Check the existing held_item_reply validation before sharing any
+logic. Preserve click validation, slot offsets and redraw handling.
+2. Verify Deposit-X and Withdraw-X through registered packets, then check
+deposit boxes, group storage, bank bow configuration and other grid
+callers that open quantity prompts. Distinguish a selected copy from a
+quantity of stackable goods. Check legitimate stack count changes against
+the reference and existing callers before tightening those rules.
+3. A stale reply must consume the prompt without transferring items,
+changing remembered quantities or touching a detached inventory. Cover
+same-ID replacement, in-place metadata changes, movement, delay, closing,
+logout and duplicate replies. Preserve valid transfers and refresh order.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

@@ -13,6 +13,7 @@ from api.player_output.interfaces import InterfaceState
 from api.stats.stats import STAT_MAGIC, xp_for_level
 from content.combat.spec_attacks import try_spec_attack
 from content.items import accursed_sceptre as sceptre
+from content.items import eye_of_ayak as eye
 from content.items import warped_sceptre as warped
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
@@ -43,6 +44,7 @@ class AccursedSceptreTests(WeaponTestCase):
         )
         self.bus = EventBus()
         sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
+        self.server.combat_system.equip_ctx.server.bus = self.bus
         HeldOpScript().startup(self.bus, self.server)
         self.varps = {43: 3, 300: 1000, 301: 0}
         self.player = SimpleNamespace(
@@ -160,15 +162,17 @@ class AccursedSceptreTests(WeaponTestCase):
         player.writer = player.packet_writer = Mock()
         inv = _get_inv(player)
         with patch("engine.game.inv._stackable_ids", return_value={sceptre.ETHER}):
-            for replace in ("statement", "confirmation", None):
+            for replace in ("statement", "metadata", "confirmation", None):
                 with self.subTest(replace=replace):
                     inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 1})
                     self.bus.publish("held_op3", sceptre.THAMMARONS_U, session=player, slot=0)
                     self.assertTrue(player.ui.contains_modal(193))
                     if replace == "statement":
                         inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 2})
+                    elif replace == "metadata":
+                        item_meta(inv[0])["serial"] = 2
                     dialogs.handle_resume_pausebutton(player, (193, 0, 0), {})
-                    self.assertEqual(player.ui.contains_modal(584), replace != "statement")
+                    self.assertEqual(player.ui.contains_modal(584), replace in ("confirmation", None))
                     if replace == "confirmation":
                         inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 2})
                     for _ in range(2):
@@ -179,7 +183,7 @@ class AccursedSceptreTests(WeaponTestCase):
                         self.assertEqual(inv[0], (sceptre.ETHER, sceptre.DISMANTLE_ETHER))
                     self.assertIsNone(inv[1])
 
-    def setup_charging(self):
+    def setup_charging(self, *stackable):
         player = self.player = SimpleNamespace(
             username="test", combat=CombatState(), invs={}, hp=80, varps=Mock(flush_changed=lambda: ()),
             cur_x=3100, cur_z=3600, cur_level=0, logged_in=True, ui=InterfaceState(self.bus),
@@ -197,23 +201,164 @@ class AccursedSceptreTests(WeaponTestCase):
         dialogs.register_dialog_packets(self.server)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None,
                                          Mock(), packet_registry=self.server.packet_registry)
-        self.enterContext(patch("engine.game.inv._stackable_ids", return_value={sceptre.ETHER, 562, 557}))
+        stacks = {sceptre.ETHER, 562, 557, 560, eye.DEMON_TEAR, *stackable}
+        self.enterContext(patch("engine.game.inv._stackable_ids", return_value=stacks))
         return _get_inv(player)
+
+    def send(self, *packets):
+        for prot, payload in packets:
+            self.player.incoming_packets.append((prot[0], payload))
+        self.inputs.process(self.player)
+        self.inputs.logout_process.queue_logout.assert_not_called()
+
+    def choose(self, option):
+        interface, child = dialogs.CHATMENU_OPTIONS
+        packet = client_encoders.resume_pause_button(interface << 16 | child, option)
+        self.send(packet, packet)
+        self.assertIsNone(self.player.pending_choice_input)
+        self.assertFalse(self.player.ui.contains_modal(interface))
+
+    def test_eye_choices_recheck_the_original_item_and_inventory(self):
+        eye.EyeOfAyakPlugin().startup(self.bus, self.server)
+        for obj in (eye.CHARGED, eye.UNCHARGED):
+            for change in ("metadata", "replace", "inventory", "no", "walk", "delay", "logout", "move", "valid"):
+                with self.subTest(obj=obj, change=change):
+                    inv = self.setup_charging()
+                    player = self.player
+                    key = eye.EyeOfAyak.charges_key
+                    meta = {key: 3, eye.MATERIAL_KEY: "runes"} if obj == eye.CHARGED else {"serial": 1}
+                    inv[0] = item = item_stack(obj, 1, meta)
+                    self.send(client_encoders.if_buttonx(149 << 16, 6, 0, obj))
+                    self.assertIsNotNone(player.pending_choice_input)
+                    if change == "metadata":
+                        item_meta(item)[key] = 1
+                    elif change == "replace":
+                        inv[0] = None
+                        inv[0] = item_stack(obj, 1, meta)
+                    elif change == "inventory":
+                        player.invs = {}
+                        _get_inv(player)[0] = item
+                    elif change == "walk":
+                        self.send(encode_game_click(MoveGameClick(3101, 3600, 0)))
+                    elif change == "delay":
+                        player._delay_ticks = 1
+                    elif change == "logout":
+                        PlayerLogoutProcess({}, Mock()).queue_logout(player)
+                    elif change == "move":
+                        inv[4], inv[0] = item, None
+                    before = list(inv)
+                    self.choose(2 if change == "no" else 1)
+                    if change not in ("valid", "move"):
+                        self.assertEqual(list(inv), before)
+                        self.assertEqual(list(_get_inv(player)), before)
+                    elif obj == eye.CHARGED:
+                        self.assertEqual(inv[4 if change == "move" else 0], (eye.UNCHARGED, 1))
+                        self.assertIn((560, 6), inv)
+                        self.assertIn((562, 3), inv)
+                    else:
+                        self.assertEqual([entry for entry in inv if entry], [(eye.DEMON_TEAR, 10_000)])
+
+    def test_well_rechecks_each_scythe_dialogue_step(self):
+        from content.items import scythe_of_vitur as scythe
+
+        scythe.ScytheOfViturPlugin().startup(self.bus, self.server)
+        for step in ("select", "lower", "deposit", "proceed", "capacity", "move"):
+            with self.subTest(step=step):
+                inv = self.setup_charging()
+                player = self.player
+                self.bits[scythe.WELL_VARBIT] = 1
+                inv[0] = item = scythe.with_charges((22486, 1), 300)
+                self.bus.publish("loc_op1", 32654, session=player)
+                if step == "select":
+                    item_meta(item)[scythe.CHARGES_KEY] = 100
+                self.choose(1 if step == "lower" else 2)
+                self.assertEqual(player.ui.contains_modal(193), step != "select")
+                if step in ("lower", "deposit"):
+                    item_meta(item)[scythe.CHARGES_KEY] = 100
+                self.send(client_encoders.resume_pause_button(193 << 16, 0))
+                self.assertIsNone(getattr(player, "pending_input", None))
+                proceed = step in ("proceed", "capacity", "move")
+                self.assertEqual(player.ui.contains_modal(219), proceed)
+                if step == "proceed":
+                    item_meta(item)[scythe.CHARGES_KEY] = 100
+                elif step == "capacity":
+                    self.bits[scythe.WELL_VARBIT] = scythe.WELL_MAX_SETS
+                elif step == "move":
+                    inv[4], inv[0] = item, None
+                before = scythe.well_sets(player)
+                if proceed:
+                    self.choose(1)
+                if step == "move":
+                    self.assertEqual(inv[4], (22486, 1))
+                    self.assertEqual(scythe.well_sets(player), 4)
+                else:
+                    self.assertIs(inv[0], item)
+                    self.assertEqual(scythe.well_sets(player), before)
+
+    def test_blowpipe_choices_require_the_same_slot_and_nested_state(self):
+        from api.combat.ranged.blowpipe import BlowpipeState, SCALES, STATE_KEY
+        from content.items.toxic_blowpipe import ToxicBlowpipePlugin
+
+        ToxicBlowpipePlugin().startup(self.bus, self.server)
+        for button in (6, 7):
+            for change in ("move", "metadata", "full", "valid"):
+                with self.subTest(button=button, change=change):
+                    inv = self.setup_charging(11230, SCALES)
+                    inv[0] = item = BlowpipeState(10, 11230, 3).write((12924, 1))
+                    self.send(client_encoders.if_buttonx(149 << 16, button, 0, item[0]))
+                    self.assertIsNotNone(self.player.pending_choice_input)
+                    if change == "move":
+                        inv[2], inv[0] = item, None
+                    elif change == "metadata":
+                        item_meta(item)[STATE_KEY]["dartAmount"] = 1
+                    elif change == "full":
+                        inv[1:] = [(4151, 1)] * (len(inv) - 1)
+                    before = list(inv)
+                    self.choose(1)
+                    if change == "valid":
+                        self.assertEqual(inv[1], (11230, 3))
+                        self.assertEqual(inv[2], (SCALES, 10) if button == 7 else None)
+                        self.assertEqual(BlowpipeState.read(inv[0]), BlowpipeState(0 if button == 7 else 10))
+                    else:
+                        self.assertEqual(list(inv), before)
+
+    def test_shards_require_the_same_backpack_but_allow_stack_changes(self):
+        from content.items import venator_bow as bow
+
+        bow.VenatorBowPlugin().startup(self.bus, self.server)
+        for change in ("warning", "choice", "stack"):
+            with self.subTest(change=change):
+                inv = self.setup_charging(bow.SHARD)
+                inv[0] = (bow.SHARD, 6)
+                self.send(client_encoders.if_buttonx(149 << 16, 2, 0, bow.SHARD))
+                self.assertTrue(self.player.ui.contains_modal(229))
+                if change == "warning":
+                    self.player.invs = {}
+                self.send(client_encoders.resume_pause_button(229 << 16 | 4, -1))
+                if change == "warning":
+                    self.assertFalse(self.player.ui.contains_modal(219))
+                else:
+                    self.assertTrue(self.player.ui.contains_modal(219))
+                    if change == "choice":
+                        self.player.invs = {}
+                        _get_inv(self.player)[0] = inv[0]
+                    else:
+                        inv[0] = (bow.SHARD, 5)
+                    self.choose(1)
+                if change == "stack":
+                    self.assertEqual(inv[0], (bow.VENATOR_BOW_UNCHARGED, 1))
+                else:
+                    self.assertEqual(inv[0], (bow.SHARD, 6))
 
     def start_activation(self):
         inv = self.setup_charging()
         inv[:2] = [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)]
-        prot, payload = client_encoders.if_buttont(149 << 16, 1, 0, sceptre.ETHER, sceptre.ACCURSED_U)
-        self.player.incoming_packets.append((prot[0], payload))
-        self.inputs.process(self.player)
-        self.inputs.logout_process.queue_logout.assert_not_called()
+        self.send(client_encoders.if_buttont(149 << 16, 1, 0, sceptre.ETHER, sceptre.ACCURSED_U))
         self.assertEqual(self.bits[varbits.busy], 1)
         return inv
 
     def resume(self, amount):
-        self.player.incoming_packets.append((ClientProt.RESUME_P_COUNTDIALOG[0], amount.to_bytes(4)))
-        self.inputs.process(self.player)
-        self.inputs.logout_process.queue_logout.assert_not_called()
+        self.send((ClientProt.RESUME_P_COUNTDIALOG, amount.to_bytes(4)))
 
     def aborts(self):
         return sum(call.args[0] == ServerProt.TRIGGER_ONDIALOGABORT
@@ -311,6 +456,37 @@ class AccursedSceptreTests(WeaponTestCase):
                 self.assertEqual(self.aborts(), int(reason in ("main", "walk")))
                 self.assertEqual(inv[1], (sceptre.ETHER, 1000))
                 self.assertIsNone(player.pending_input)
+
+    def test_warped_and_ralos_refund_choices_preserve_slot_and_busy_rules(self):
+        from content.items import tonalztics_of_ralos as ralos
+
+        warped.WarpedSceptrePlugin().startup(self.bus, self.server)
+        ralos.TonalzticsOfRalosPlugin().startup(self.bus, self.server)
+        for obj, key in ((warped.CHARGED, warped.WarpedSceptre.charges_key), (ralos.CHARGED, ralos.CHARGES_KEY)):
+            for change in ("metadata", "move", "valid"):
+                with self.subTest(obj=obj, change=change):
+                    inv = self.setup_charging(ralos.SPLINTERS)
+                    inv[0] = item = item_stack(obj, 1, {key: 2})
+                    self.send(client_encoders.if_buttonx(149 << 16, 7, 0, obj))
+                    self.assertIsNotNone(self.player.pending_choice_input)
+                    self.assertEqual(self.bits.get(varbits.busy, 0), int(obj == warped.CHARGED))
+                    if change == "metadata":
+                        item_meta(item)[key] = 1
+                    elif change == "move":
+                        inv[4], inv[0] = item, None
+                    before = list(inv)
+                    self.choose(1)
+                    if change == "metadata" or (change == "move" and obj == ralos.CHARGED):
+                        self.assertEqual(list(inv), before)
+                    elif obj == warped.CHARGED:
+                        self.assertEqual(inv[4 if change == "move" else 0], (warped.UNCHARGED, 1))
+                        self.assertIn((562, 4), inv)
+                        self.assertIn((557, 10), inv)
+                        self.assertEqual(self.bits[varbits.busy], 1)
+                        self.send(client_encoders.resume_pause_button(193 << 16, 0))
+                    else:
+                        self.assertEqual(inv[:2], [(ralos.UNCHARGED, 1), (ralos.SPLINTERS, 2)])
+                    self.assertEqual(self.bits.get(varbits.busy, 0), 0)
 
     def test_warped_charge_and_refund_transfer_busy_to_item_statement(self):
         inv = self.setup_charging()

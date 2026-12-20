@@ -446,7 +446,7 @@ class InputDialog:
             return
         if self.source is not None:
             inventory, slot, obj = self.source
-            if session.invs.get(inventory.inv_id) is not inventory or not inventory.matches(slot, obj):
+            if not inventory.is_current(session) or not inventory.matches(slot, obj):
                 return
         if self.callback is not None:
             self.callback(value)
@@ -489,7 +489,7 @@ def held_item_reply(session, item, callback, *, slot=None):
     metadata = deepcopy(item_meta(item))
 
     def submit(*args):
-        if session.invs.get(inv.inv_id) is not inv:
+        if not inv.is_current(session):
             return
         current = inv.slot_of(item) if slot is None else slot
         if current is None or inv[current] is not item or item_meta(item) != metadata:

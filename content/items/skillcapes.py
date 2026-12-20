@@ -6,7 +6,7 @@ from api.areas import KOUREND_VISITED
 from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
 from api.inv_plugin.inventory_api import inv_grant
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES, WORN_FORMS
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_op_worn_subop
@@ -227,23 +227,20 @@ class SkillcapePlugin(PluginScript):
     def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
         options = list(destinations)
 
-        def choose(pick):
+        def choose(slot, pick):
             self._cape_teleport(destinations[options[pick - 1]], session, obj_id, slot=slot)
 
-        choice_dialog(session, title, options, choose)
+        held_choice_dialog(session, _get_inv(session)[slot], title, options, choose, slot=slot)
 
     def _magic_spellbook(self, session, slot, **_):
-        inv = _get_inv(session)
-        cape = inv[slot]
         current = active_spellbook(session)
         books = [index for index in range(len(SPELLBOOK_NAMES)) if index != current]
         options = [SPELLBOOK_NAMES[index] for index in books]
 
-        def choose(pick):
-            if inv[slot] is cape:
-                self._switch_spellbook(session, books[pick - 1])
+        def choose(_slot, pick):
+            self._switch_spellbook(session, books[pick - 1])
 
-        choice_dialog(session, "Switch to which spellbook?", options, choose)
+        held_choice_dialog(session, _get_inv(session)[slot], "Switch to which spellbook?", options, choose, slot=slot)
 
     def _switch_spellbook(self, session, book):
         if not set_spellbook(session, book, getattr(self.server, "autocast_weapons", None)):

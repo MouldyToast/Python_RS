@@ -1,5 +1,3 @@
-"""Venator bow charge state and ricochets from TSPS VenatorBow.plugin.js."""
-
 from random import choice
 
 from api.areas.multiway import npc_in_multiway
@@ -264,12 +262,15 @@ class VenatorBowPlugin(PluginScript):
             return
 
         def confirm(choice):
-            if choice == 1:
+            if choice == 1 and inv.is_current(session):
                 self.create_bow(session, inv)
 
+        def prompt():
+            if inv.is_current(session):
+                choice_dialog(session, "Do you wish to create a venator bow?", ("Yes.", "No."), confirm)
+
         mesbox(session, "Do you wish to use five venator shards to create a venator bow?"
-                        "<br>This process is non-reversible.",
-               lambda: choice_dialog(session, "Do you wish to create a venator bow?", ("Yes.", "No."), confirm))
+                        "<br>This process is non-reversible.", prompt)
 
     def create_bow(self, session, inv):
         if inv_count(inv, SHARD) < SHARDS_PER_BOW:
