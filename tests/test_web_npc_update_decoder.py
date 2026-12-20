@@ -146,7 +146,7 @@ assert.deepEqual(render(actor,340),[]);
 
     def test_native_face_angle_reaches_client_turn_state(self):
         world = NpcWorld(npc_types={14014: NpcTypeData(14014, turn_speed=0)})
-        world._spawn(14014, 3200, 3200, 0, stationary=True, face_direction=512)
+        world.spawn(14014, 3200, 3200, 0, stationary=True, face_direction=512)
         npc = world.get(1)
         state = NpcInfoState(64)
         packets = []
@@ -200,7 +200,7 @@ for (const [tick, packet] of JSON.parse(process.argv[1]).entries()) {
 
     def test_face_tile_from_prepared_packets_turns_two_observers_once(self):
         world = NpcWorld()
-        world._spawn(14707, 3202, 3202, 0)
+        world.spawn(14707, 3202, 3202, 0)
         npc = world.get(1)
         observers = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
@@ -253,7 +253,7 @@ for (let i = 0; i < 2; i++) {
 
     def test_exact_move_readd_and_glide_for_two_observers(self):
         world = NpcWorld()
-        world._spawn(14709, 3204, 3196, 0)
+        world.spawn(14709, 3204, 3196, 0)
         npc = world.get(1)
         states = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
@@ -319,15 +319,17 @@ for (let i = 0; i < 2; i++) {
 
     def test_combat_lock_late_observer_and_release_follow_native_packets(self):
         from api.combat.combat_commons.types import CombatState
-        from api.combat.combat_scripts.combat_nvp import npc_force_engage, clear_npc_player_combat
+        from api.combat.combat import CombatSystem
+        from api.combat.combat_scripts.combat_nvp import clear_npc_player_combat
 
         world = NpcWorld()
-        world._spawn(2790, 3200, 3200, 0)
+        world.spawn(2790, 3200, 3200, 0)
         npc = world.get(1)
         npc.hp = npc.max_hp = 10
         session = SimpleNamespace(player_index=2, username="target", combat=CombatState())
         defs = SimpleNamespace(get=lambda _: SimpleNamespace(attackrate=4))
-        self.assertTrue(npc_force_engage(defs, session, npc, 0))
+        combat = SimpleNamespace(npc_combat=defs, server=SimpleNamespace(npc_world=world))
+        self.assertTrue(CombatSystem.engage_npc(combat, npc, session))
         observers = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
         for tick in range(4):
@@ -378,7 +380,7 @@ for (const observer of [0,1]) {
 
     def test_ordinary_teleport_readd_for_two_observers(self):
         world = NpcWorld()
-        world._spawn(2790, 3200, 3200, 0)
+        world.spawn(2790, 3200, 3200, 0)
         npc = world.get(1)
         observers = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
@@ -449,7 +451,7 @@ for (const observer of [0,1]) {
         import base64
 
         world = NpcWorld()
-        world._spawn(14709, 3200, 3200, 0)
+        world.spawn(14709, 3200, 3200, 0)
         npc = world.get(1)
         observer = NpcInfoState(64)
         packets = []

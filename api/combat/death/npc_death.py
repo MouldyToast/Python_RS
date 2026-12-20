@@ -44,9 +44,18 @@ def process_deaths(server, npc_combat, sessions, finished_deaths):
                 server.npc_death_hooks.on_kill(context)
         except Exception:
             logger.exception("NPC kill hook failed for %s", npc.index)
+        if server.npc_world.get(npc.index) is not npc:
+            continue
+        manager = getattr(server, "instance_manager", None)
+        instance = manager.session_for_id(manager.npcs.instance_id(npc)) if manager else None
         server.npc_world.despawn(npc, defs.respawn_ticks)
-        if server.bus is not None:
-            try:
+        try:
+            if instance is not None:
+                manager.handle_boss_kill(instance, npc, server.tick)
+            if server.bus is not None:
                 server.bus.publish_unbound("npc_death", npc=npc, killer_session=killer)
-            except Exception:
-                logger.exception("NPC death event failed for %s", npc.index)
+        except Exception:
+            logger.exception("NPC death event failed for %s", npc.index)
+        finally:
+            if instance is not None and not instance.spec.respawn_npcs:
+                manager.npcs.remove(instance, npc)

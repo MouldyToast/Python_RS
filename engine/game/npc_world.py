@@ -404,7 +404,7 @@ class NpcWorld:
         for square_key, npc_id, x, z, level in pending:
             if square_key in self._spawned_squares:
                 continue
-            added += self._spawn(npc_id, x, z, level)
+            added += self.spawn(npc_id, x, z, level) is not None
         for square_key, *_ in pending:
             self._spawned_squares.add(square_key)
         pending.clear()
@@ -413,20 +413,16 @@ class NpcWorld:
                         f"({len(self.npcs)} total)")
         return added
 
-    def _spawn(self, npc_id, x, z, level, *,
-               stationary=None, face_direction=None):
+    def spawn(self, npc_id, x, z, level, *,
+              stationary=None, face_direction=None) -> Npc | None:
         if self._next_index >= 0xFFFF:
             logger.warning("NPC index space exhausted")
-            return 0
+            return None
         defn = self.entity_defs.npcs.get(npc_id) if self.entity_defs else None
         npc = Npc(index=self._next_index, type_id=npc_id, defn=defn,
                   spawn_x=x, spawn_z=z, level=level)
-        # Apply binary-cache-derived movement data
         npc_type = self.npc_types.get(npc_id)
-        if npc_type is not None and npc_type.stationary:
-            npc.wander_radius = 0
-        # JSON-captured overrides (from npc_spawns plugin)
-        if stationary is True:
+        if stationary is True or (npc_type is not None and npc_type.stationary):
             npc.wander_radius = 0
         if face_direction is not None:
             npc.last_direction = _ANGLE_TO_DIR.get(face_direction,
@@ -436,7 +432,7 @@ class NpcWorld:
         self._next_index += 1
         self.npcs[npc.index] = npc
         self._zone_add(npc)
-        return 1
+        return npc
 
     def load_spawn_json(self, path):
         """Load spawns from extract_rsmod_spawns.py output.
@@ -453,10 +449,10 @@ class NpcWorld:
         entries = json.loads(p.read_text(encoding="utf-8", errors="replace"))
         added = 0
         for e in entries:
-            added += self._spawn(e["npc_id"], e["x"], e["z"],
-                                 e.get("level", 0),
-                                 stationary=e.get("stationary"),
-                                 face_direction=e.get("face_direction"))
+            npc = self.spawn(e["npc_id"], e["x"], e["z"], e.get("level", 0),
+                             stationary=e.get("stationary"),
+                             face_direction=e.get("face_direction"))
+            added += npc is not None
         logger.info(f"NpcWorld: loaded {added} spawns from {p.name} "
                     f"({len(self.npcs)} total)")
         return added
@@ -491,33 +487,26 @@ class NpcWorld:
     def get(self, index):
         return self.npcs.get(index)
 
-    # ------------------------------------------------------------------
-    # Death / respawn (combat.py) - the Npc object and its world index
-    # persist across the cycle. While absent from self.npcs, NPC_INFO
-    # naturally encodes a removal for observers; on respawn the NPC
-    # re-enters as a fresh low-res add at its spawn tile.
-    # ------------------------------------------------------------------
+    def _unregister(self, npc):
+        if self.get(npc.index) is not npc:
+            return False
+        zone = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
+        self._zone_index.get(zone, set()).discard(npc.index)
+        del self.npcs[npc.index]
+        return True
+
     def despawn(self, npc, respawn_ticks):
-        self._zone_index.get(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.index)
-        self.npcs.pop(npc.index, None)
-        self._respawn_queue.append((npc, self.tick + respawn_ticks))
+        if self._unregister(npc):
+            self._respawn_queue.append((npc, self.tick + respawn_ticks))
 
     def delete(self, npc):
-        """Permanently remove an NPC - no respawn.  Also purges any
-        pending respawn-queue entry (an instance NPC that died is
-        sitting in the queue; deleting the instance must not let it
-        respawn into freed coordinate space).  Used by instance
-        teardown (Wave 3+)."""
         from api.bosses.runtime.encounter_registry import encounter_registry
-        encounter_registry.remove(npc.index)
-        self._zone_index.get(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.index)
-        self.npcs.pop(npc.index, None)
-        self._respawn_queue = [e for e in self._respawn_queue
-                               if e[0].index != npc.index]
+
+        self._respawn_queue = [entry for entry in self._respawn_queue if entry[0] is not npc]
+        encounter = encounter_registry.current(npc)
+        if encounter is not None:
+            encounter_registry.remove_current(encounter)
+        self._unregister(npc)
 
     def _process_respawns(self):
         if not self._respawn_queue:
@@ -693,7 +682,7 @@ if __name__ == "__main__":
 
     # Wander stays in radius + directions encode correctly
     w = NpcWorld()
-    w._spawn(3105, 3222, 3218, 0)
+    w.spawn(3105, 3222, 3218, 0)
     npc = w.get(1)
     for _ in range(2000):
         w.process_tick()

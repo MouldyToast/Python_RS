@@ -49,7 +49,7 @@ class InstanceEncounter:
             self.manager.session_for_id(self.instance.id) is self.instance
             and self.instance.region is self.region
             and self.manager.session_for_player(player) is self.instance
-            and self.manager.instance_for_npc(npc) == self.instance.id
+            and self.manager.npcs.instance_id(npc) == self.instance.id
             and self.server.npc_world.get(npc.index) is npc
             and encounter_registry.current(npc) is self.encounter
             and player.hp > 0 and npc.hp > 0 and not npc.dead

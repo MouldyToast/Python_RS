@@ -143,7 +143,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
     async def test_observers_share_prepared_npc_updates_for_one_cycle(self):
         x, z = 3200, 3200
         world = NpcWorld()
-        world._spawn(42, x, z, 0, stationary=True)
+        world.spawn(42, x, z, 0, stationary=True)
         npc = world.get(1)
         world.step_npc(npc, 1, 0)
         npc.visible_ops = 31

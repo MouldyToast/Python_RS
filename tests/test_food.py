@@ -1883,14 +1883,10 @@ class FoodTests(unittest.TestCase):
         for player in (self.player, member):
             player.npc_info_state = NpcInfoState()
             player.cur_x, player.cur_z = instance.region.to_instance(3934, 5408)
-        self.server.npc_world = NpcWorld()
-
-        def spawn(type_id, x, z):
-            npc = Npc(len(self.manager.npcs_for_instance(instance.id)) + 1, type_id, None, x, z, 0)
-            npc.hp = npc.max_hp = 100
-            return npc
-
-        self.manager.npc_spawn_one = spawn
+        combat = self.server.combat_system
+        combat.server = self.server
+        combat.npc_combat.get.return_value = SimpleNamespace(hitpoints=100, attackrate=4)
+        combat.engage_npc.side_effect = lambda npc, player: CombatSystem.engage_npc(combat, npc, player)
         self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
         self.player.cur_x, self.player.cur_z = member.cur_x, member.cur_z
         return instance, raid.game_state["zebak"], member
@@ -1914,7 +1910,7 @@ class FoodTests(unittest.TestCase):
 
     def test_zebak_wave_hits_stacked_players_before_moving(self):
         instance, hazards, member = self.start_zebak()
-        wave = self.manager.spawn_in_instance(instance, 11738, 3934, 5408)
+        wave = self.manager.npcs.spawn(instance, 11738, 3934, 5408)
         hazards["wave_indices"].append(wave.index)
         self.advance_death(3)
         for player in (self.player, member):
@@ -1926,7 +1922,7 @@ class FoodTests(unittest.TestCase):
     def test_zebak_roar_shelters_only_the_strip_east_of_a_boulder(self):
         instance, hazards, member = self.start_zebak()
         member.cur_z += 1
-        boulder = self.manager.spawn_in_instance(instance, 11737, 3931, 5408)
+        boulder = self.manager.npcs.spawn(instance, 11737, 3931, 5408)
         hazards["boulder_indices"].append(boulder.index)
         hazards.update(special_active=True, special_kind=0, special_tick=-11)
         member.hp = 60
@@ -1957,12 +1953,12 @@ class FoodTests(unittest.TestCase):
             self.advance_death(2)
             queue.queue_loc_del.assert_called_once()
         self.assertNotIn("zebak", raid.game_state)
-        self.assertFalse(self.manager.npcs_for_instance(instance.id))
+        self.assertFalse(self.manager.npcs.members(instance.id))
         self.advance_death(3)
         toa_mechanics.start_room(room, raid, self.server.tick, "Zebak")
         self.server.bus.publish("loc_op1", 45506, session=self.player, info={"id": 45506})
         self.advance_death(2)
-        self.assertEqual(len(self.manager.npcs_for_instance(instance.id)), 2)
+        self.assertEqual(len(self.manager.npcs.members(instance.id)), 2)
         self.assertFalse(raid.game_state["zebak"]["acid_tiles"])
         self.assertEqual(raid.team_deaths, 1)
 
@@ -2252,7 +2248,6 @@ class FoodTests(unittest.TestCase):
     def test_crondis_retry_gives_eight_locusts(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
-        self.manager.npc_spawn_one = lambda type_id, x, z: Npc(1, type_id, None, x, z, 0)
         self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
         self.toa._go_to_room(instance, "crondis")
         raid = instance.toa_raid

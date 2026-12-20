@@ -186,7 +186,7 @@ class StepAwayTest(BankTestCase):
                 player = self.setup_tile(blocked)
                 PvNCombatScript().startup(self.bus, self.server)
                 world = self.server.npc_world = NpcWorld(self.server.loc_world.collision)
-                world._spawn(42, 3204, 3204, 0, stationary=True)
+                world.spawn(42, 3204, 3204, 0, stationary=True)
                 npc = world.get(1)
                 player.combat.target_index = npc.index
                 self.assertTrue(self.bus.publish("npc_op2_text", hash("attack"), session=player,

@@ -86,7 +86,7 @@ class VorkathSpecial:
 
     def active(self):
         return (self.manager.session_for_player(self.player) is self.instance
-                and self.manager.instance_for_npc(self.boss) == self.instance.id
+                and self.manager.npcs.instance_id(self.boss) == self.instance.id
                 and self.player.hp > 0 and not self.boss.dead)
 
     def candidate_tiles(self):
@@ -195,7 +195,7 @@ class VorkathSpecial:
 
             def finish(add=None, explode=False):
                 if add is not None:
-                    self.manager.remove_instance_npc(self.instance, add)
+                    self.manager.npcs.remove(self.instance, add)
                 if combat.frozen_until == freeze_until:
                     combat_effects.unfreeze(self.player, self._tick())
                 self.encounter.invulnerable = False
@@ -209,7 +209,7 @@ class VorkathSpecial:
                 if not self.active():
                     finish()
                     return
-                add = self.manager.spawn_npc_raw(self.instance, ZOMBIFIED_SPAWN, *tile)
+                add = self.manager.npcs.spawn_at(self.instance, ZOMBIFIED_SPAWN, *tile)
                 if add is None:
                     finish()
                     return
@@ -224,8 +224,6 @@ class VorkathSpecial:
 
                 def chase():
                     if add.dead:
-                        # Let the NPC death animation finish and let the
-                        # instance death listener detach the defeated add.
                         finish()
                         return
                     if not self.active() or npc_world.get(add.index) is not add:
@@ -259,7 +257,7 @@ def _instance_special(effect):
         return
     instance = manager.session_for_player(effect.session)
     if (instance is None or instance.key != "vorkath"
-            or manager.instance_for_npc(effect.npc) != instance.id):
+            or manager.npcs.instance_id(effect.npc) != instance.id):
         return
     return VorkathSpecial(effect, manager, instance)
 

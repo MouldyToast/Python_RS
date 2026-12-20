@@ -17,7 +17,7 @@ caught, logged, and reported generically.
 What works fully (verified against rsprot/rsmod wire formats):
   teleporting (via engine.game.movement.telejump - GPI teleport block
   + the tick loop's automatic REBUILD_NORMAL), NPC spawning
-  (NpcWorld._spawn is picked up by NPC_INFO's per-tick range scan),
+  (NpcWorld.spawn is picked up by NPC_INFO's per-tick range scan),
   inventory item spawning (UPDATE_INV_FULL inv 93, rsmod's
   -(1234+invId) combinedId convention), ground items
   (OBJ_ADD_SPECIFIC), stats (UPDATE_STAT_V2), anims/gfx/overhead
@@ -588,7 +588,7 @@ def cmd_npc(session, server, args):
         raise CommandError("NPC world not loaded")
     spawned = 0
     for _ in range(count):
-        spawned += world._spawn(npc_id, session.cur_x, session.cur_z, 0)
+        spawned += world.spawn(npc_id, session.cur_x, session.cur_z, 0) is not None
     _, by_id = _sym(server, "npc.sym")
     _msg(session, f"Spawned {spawned}x {by_id.get(npc_id, npc_id)} "
                   f"(picked up by NPC_INFO next tick).")

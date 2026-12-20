@@ -80,7 +80,7 @@ class ZulrahFight:
                 self.server.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
         self.clouds.clear()
         for npc in self.snakelings:
-            self._remove_snakeling(npc)
+            self.manager.npcs.remove(self.instance, npc)
         self.snakelings.clear()
 
     @staticmethod
@@ -221,23 +221,18 @@ class ZulrahFight:
             self.run.schedule(1, lambda: self.tick_cloud(key))
 
     def snakeling(self, x, z):
-        npc = self.manager.spawn_npc_raw(self.instance, 2045 + randrange(2), x, z)
+        npc = self.manager.npcs.spawn_at(self.instance, 2045 + randrange(2), x, z)
         if npc is None:
             return
         npc.drops_loot = False
         npc.anim_id = 2413
         self.snakelings.append(npc)
         _synth_sound(self.player, 797)
-        self.manager.npc_force_aggro(self.player, npc)
+        self.server.combat_system.engage_npc(npc, self.player)
 
         def expire():
             if npc in self.snakelings:
                 self.snakelings.remove(npc)
-                self._remove_snakeling(npc)
+                self.manager.npcs.remove(self.instance, npc)
 
         self.run.schedule(67, expire)
-
-    def _remove_snakeling(self, npc):
-        members = self.manager.npcs_for_instance(self.instance.id)
-        if any(member is npc for member in members):
-            self.manager.remove_instance_npc(self.instance, npc)

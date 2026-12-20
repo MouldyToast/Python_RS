@@ -1,32 +1,7 @@
-"""
-api/instances/instance_manager.py - central instance coordinator.
-
-Port of OpenRune's InstanceManager.kt (Layer 3) + the internal
-InstanceTiming.kt / InstanceKillTimer.kt helpers (Layer 7), adapted to
-rsprox-py:
-
-  - Region backend is the Wave 1 InstanceRegionManager (their
-    RegionRepository).  create() allocates a copy; destroy() frees it.
-  - Player identity is the lowercase username; the "player list" is
-    server._players.values().
-  - NPC spawn/despawn are INJECTABLE hooks (npc_spawner /
-    npc_despawner), left as no-ops until Wave 4 wires NpcWorld in.  All
-    the indexes and boss-kill plumbing are live now so Wave 4 is wiring
-    only.
-  - Eviction teleports use engine.game.movement.telejump; chat lines
-    use MESSAGE_GAME.  Both are injectable for unit tests.
-  - Kill-time personal bests live in an in-memory dict keyed
-    (username, instance_key); persistence joins the player-save work.
-  - Creation fees are checked but not charged (coin removal is Wave 5).
-
-Events published on server.bus (unbound):
-  instance_started / instance_ended / instance_player_join /
-  instance_player_leave / instance_time_tick
-  (OpenRune InstanceEvents.kt - kwargs mirror their fields.)
-"""
 from net.session_output import send as send_packet
 import logging
 
+from api.instances.instance_npcs import InstanceNpcs
 from api.instances.instance_session import InstanceSession, ACTIVE, RECLAIM, GRACE
 from api.instances.instance_settings import (
     get_settings, SERVER_OWNER_ID,
@@ -138,7 +113,6 @@ def _default_give_coins(player, amount):
 class InstanceManager:
     def __init__(self, region_manager, server,
                  mes=_default_mes, do_telejump=_default_telejump,
-                 npc_spawner=None, npc_despawner=None,
                  take_fee=_default_take_fee,
                  give_coins=_default_give_coins):
         self._take_fee = take_fee
@@ -147,17 +121,6 @@ class InstanceManager:
         self._server = server
         self._mes = mes
         self._telejump = do_telejump
-        # Wave 4 hooks: npc_spawner(session, region, current_tick) ->
-        # list of spawned Npc; npc_despawner(npc) -> None
-        self.npc_spawner = npc_spawner
-        self.npc_despawner = npc_despawner
-        # Single-spawn primitive for wave controllers (Jad):
-        # npc_spawn_one(type_id, ix, iz) -> Npc | None
-        self.npc_spawn_one = None
-        # Proactive aggression: npc_force_aggro(player_session, npc)
-        # engages a spawned NPC on the player immediately (Fight
-        # Caves behavior - the engine has no ambient aggro scan)
-        self.npc_force_aggro = None
 
         self._next_id = 1
         self.sessions = {}              # inst_id -> InstanceSession
@@ -165,8 +128,8 @@ class InstanceManager:
         self.region_to_instance = {}    # region.uid -> inst_id
         self.owner_index = {}           # username -> inst_id
         self.player_index = {}          # username -> inst_id
-        self.spawned_npcs = {}          # inst_id -> [Npc]
-        self.npc_instance_index = {}    # npc.index -> inst_id
+        self.npcs = InstanceNpcs(server.npc_world, self.sessions, self._tick,
+                                 self._start_boss_kill_timer)
         self.kill_bests = {}            # (username, key) -> ticks
         self._scheduled = []            # [(due_tick, fn)] - schedule()
 
@@ -188,8 +151,6 @@ class InstanceManager:
         # corrupt the shared template for future create() calls.
         import copy
         spec = copy.copy(_template)
-        # Fee (Wave 5) - OpenRune order: charge, then resolve/allocate,
-        # refund if the region can't be created.
         if spec.fee > 0 and not self._take_fee(owner, spec.fee):
             return ("failed", f"You need {spec.fee:,} coins to create "
                               f"this instance.")
@@ -215,10 +176,11 @@ class InstanceManager:
 
         self._start_session(session, current_tick)
 
-        spawned = []
-        if not spec.spawn_on_first_join:
-            self._spawn_session_npcs(session, region, spawned, current_tick)
-        self.spawned_npcs[inst_id] = spawned
+        if not spec.spawn_on_first_join and not self.npcs.spawn_configured(session, current_tick):
+            self.destroy(session)
+            if spec.fee > 0:
+                self._give_coins(owner, spec.fee)
+            return ("failed", "No NPC space available, try again shortly.")
 
         logger.info(f"instance created: id={inst_id} key={key} "
                     f"owner={owner_id} region_uid={region.uid}")
@@ -243,7 +205,6 @@ class InstanceManager:
         self.sessions[inst_id] = session
         self.regions[inst_id] = region
         self.region_to_instance[region.uid] = inst_id
-        self.spawned_npcs[inst_id] = []
         logger.info(f"server-owned instance created: id={inst_id} key={key}")
         return session
 
@@ -285,42 +246,9 @@ class InstanceManager:
                 return session
         return None
 
-    def instance_for_npc(self, npc):
-        return self.npc_instance_index.get(npc.index)
-
-    def npcs_for_instance(self, inst_id):
-        return self.spawned_npcs.get(inst_id, [])
-
     def contributions_for(self, inst_id):
         session = self.sessions.get(inst_id)
         return session.damage_contributions if session else None
-
-    def attach_npc(self, inst_id, npc):
-        """Register an externally-spawned NPC (e.g. boss adds) as
-        belonging to an instance."""
-        self.spawned_npcs.setdefault(inst_id, []).append(npc)
-        self.npc_instance_index[npc.index] = inst_id
-
-    def remove_instance_npc(self, session, npc):
-        """Permanently remove a tracked NPC from its instance."""
-        if self.instance_for_npc(npc) != session.id:
-            return
-        self.spawned_npcs[session.id].remove(npc)
-        self.npc_instance_index.pop(npc.index)
-        if self.npc_despawner is not None:
-            self.npc_despawner(npc)
-
-    def register_session_npc(self, player, npc):
-        """Attach an NPC spawned on a player's behalf to their instance;
-        starts the boss kill timer if it qualifies."""
-        inst_id = self.player_index.get(self._pid(player))
-        if inst_id is None:
-            return False
-        self.attach_npc(inst_id, npc)
-        session = self.sessions.get(inst_id)
-        if session is not None:
-            self._start_boss_kill_timer(session, npc, self._tick())
-        return True
 
     def can_spawn_bosses(self, player):
         session = self.session_for_player(player)
@@ -347,10 +275,11 @@ class InstanceManager:
             self.destroy(session)
             return ("failed", "That instance is no longer available. "
                               "Please create a new instance.")
-        self._abandon_owned_session_if_empty(player, session, current_tick)
         if not session.occupants and not session.arena_expired:
-            self._reset_npcs(session, region, current_tick)
+            if not self.npcs.spawn_configured(session, current_tick, replace=True):
+                return ("failed", "No NPC space available, try again shortly.")
             self._start_session(session, current_tick)
+        self._abandon_owned_session_if_empty(player, session, current_tick)
         return ("joined", session, self._enter_coord(session))
 
     def finalize_entry(self, player, session):
@@ -415,7 +344,7 @@ class InstanceManager:
             new_region_ids, src_level=src_level, src_levels=src_levels)
 
         # 2 - despawn old NPCs
-        self._despawn_session_npcs(session)
+        self.npcs.clear(session)
 
         # 3 - free old region + clean up indexes
         old_region = self.regions.pop(session.id, None)
@@ -445,14 +374,9 @@ class InstanceManager:
     # ------------------------------------------------------------------
     # Boss kill → grace
     # ------------------------------------------------------------------
-    def handle_boss_kill(self, npc, current_tick):
-        inst_id = self.instance_for_npc(npc)
-        if inst_id is None:
+    def handle_boss_kill(self, session, npc, current_tick):
+        if not self._counts_as_boss(session, npc):
             return
-        session = self.sessions.get(inst_id)
-        if session is None or not self._counts_as_boss(session, npc):
-            return
-
         self._complete_boss_kill_timer(session, current_tick)
 
         if session.state != ACTIVE or not session.grace_pending:
@@ -544,7 +468,7 @@ class InstanceManager:
     def _begin_grace(self, session, current_tick):
         if session.state == GRACE:
             return
-        self._despawn_session_npcs(session)
+        self.npcs.clear(session)
         session.enter_grace(current_tick)
         label = format_remaining(session.spec.grace_ticks)
         self._message_occupants(
@@ -576,7 +500,7 @@ class InstanceManager:
         except Exception:
             logger.exception(f"instance_ended handler failed "
                              f"for {session.key} id={session.id}")
-        self._despawn_session_npcs(session)
+        self.npcs.clear(session)
         region = self.regions.pop(session.id, None)
         if region is not None:
             self.region_to_instance.pop(region.uid, None)
@@ -599,10 +523,7 @@ class InstanceManager:
         region = self.regions.get(session.id)
         if region is None:
             return
-        self._despawn_session_npcs(session)
-        spawned = []
-        self._spawn_session_npcs(session, region, spawned, current_tick)
-        self.spawned_npcs[session.id] = spawned
+        self.npcs.spawn_configured(session, current_tick, replace=True)
 
     def _notify_leave(self, player, session, *, logout=False):
         try:
@@ -652,29 +573,6 @@ class InstanceManager:
         return False
 
     # ------------------------------------------------------------------
-    # NPC hooks (filled by Wave 4)
-    # ------------------------------------------------------------------
-    def _spawn_session_npcs(self, session, region, out, current_tick):
-        if session.arena_expired or self.npc_spawner is None:
-            return
-        for npc in self.npc_spawner(session, region, current_tick):
-            npc.wander_radius = 0       # leash-free (see spawn_npc_raw)
-            self.npc_instance_index[npc.index] = session.id
-            out.append(npc)
-            self._start_boss_kill_timer(session, npc, current_tick)
-
-    def _reset_npcs(self, session, region, current_tick):
-        self._despawn_session_npcs(session)
-        spawned = []
-        self._spawn_session_npcs(session, region, spawned, current_tick)
-        self.spawned_npcs[session.id] = spawned
-
-    def _despawn_session_npcs(self, session):
-        for npc in self.spawned_npcs.pop(session.id, []):
-            self.npc_instance_index.pop(npc.index, None)
-            if self.npc_despawner is not None:
-                self.npc_despawner(npc)
-
     def _counts_as_boss(self, session, npc):
         boss_types = session.spec.boss_npcs
         return bool(boss_types) and npc.type_id in boss_types
@@ -684,7 +582,7 @@ class InstanceManager:
         spawn_types = {t for (t, _x, _z) in session.spec.npc_spawns}
         if not boss_types and not spawn_types:
             return False
-        for npc in self.spawned_npcs.get(session.id, []):
+        for npc in self.npcs.members(session.id):
             if getattr(npc, "hp", 0) > 0 and \
                     (npc.type_id in boss_types or npc.type_id in spawn_types):
                 return True
@@ -787,7 +685,7 @@ class InstanceManager:
         against the NPC's instance session for kill-time (and future
         loot) attribution.  No-op for non-instance NPCs - a single dict
         miss per hit."""
-        inst_id = self.npc_instance_index.get(npc.index)
+        inst_id = self.npcs.instance_id(npc)
         if inst_id is None:
             return
         session = self.sessions.get(inst_id)
@@ -801,41 +699,7 @@ class InstanceManager:
         transitions (minimap reset, overlay close)."""
         self._scheduled.append((self._tick() + delay_ticks, fn))
 
-    def spawn_in_instance(self, session, type_id, static_x, static_z):
-        """Spawn one NPC into a session's region copy at a STATIC-map
-        coord (translated via the region).  Attaches it to the session
-        (despawned on teardown, counted by _is_boss_alive, indexed for
-        instance_for_npc).  Returns the Npc or None."""
-        region = self.regions.get(session.id)
-        if region is None:
-            return None
-        ix, iz = region.to_instance(static_x, static_z)
-        return self.spawn_npc_raw(session, type_id, ix, iz)
 
-    def spawn_npc_raw(self, session, type_id, ix, iz):
-        """Spawn one NPC at coords already in INSTANCE space (e.g. a
-        death tile).  Same attach semantics as spawn_in_instance."""
-        if self.npc_spawn_one is None:
-            logger.warning("spawn_npc_raw: no npc_spawn_one wired")
-            return None
-        npc = self.npc_spawn_one(type_id, ix, iz)
-        if npc is not None:
-            # Leash-free: wander_radius=0 disables both the combat
-            # leash-escape (combat_nvp: engaged NPC beyond
-            # NPC_MAX_RANGE+attack_range of its SPAWN tile retreats
-            # and drops target) and random wandering. Instance
-            # monsters chase across the whole arena.
-            npc.wander_radius = 0
-            self.attach_npc(session.id, npc)
-            self._start_boss_kill_timer(session, npc, self._tick())
-        return npc
-
-
-# ----------------------------------------------------------------------
-# Module-level singleton - created by GameServer.__init__, read by
-# InstanceScript content and the GameCycle tick hook (same pattern as
-# instance_region.init_region_manager).
-# ----------------------------------------------------------------------
 _manager = None
 
 

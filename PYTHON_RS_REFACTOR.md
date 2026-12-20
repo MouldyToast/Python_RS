@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Start with shared deck allocation and entry for boarding and login.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, separate player state from connection state in game_server.py.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -16,7 +16,7 @@ gameplay needs only a content script, definitions and tests.
    validation, cancellation and cleanup. Keep Python idiomatic.
    For gaps, follow [When behaviour is missing](AGENTS.md#when-behaviour-is-missing).
 3. Start each change with one shared API or engine responsibility. Trace
-   real callers in both repositories, refactor the shared owner in place,
+   real callers in both repositories, select or extract a focused owner,
    migrate every affected content caller and remove obsolete paths in the
    same change. Run focused gameplay tests, then repeat for related work.
 
@@ -69,7 +69,38 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Shared deck allocation and entry
+## Active batch · Player and connection ownership
+
+**First change** · Extend [CycleLoginTest](tests/test_cycle_login.py) with
+real [PlayerSession](game_server.py) objects for the reconnect and failed
+rebuild path. Verify that the departing player saves once before reload,
+that replacement sessions share no mutable gameplay state and that a
+partially admitted connection cannot overwrite the character.
+
+1. Trace OpenRune Player, Client, PlayerLoginProcess, PlayerRegistry and
+   SessionStateEvent through admission and removal. Compare Python_RS
+   [login](engine/process/player_login_process.py), [logout](engine/process/player_logout_process.py),
+   [Player](api/player/player.py) and [saving](api/account/saver/account_saving_service.py).
+   PlayerSession currently mirrors Player fields in ENTITY_ATTRS and
+   lazily redirects reads and writes. Check every forwarded field and
+   dynamic attribute against real content, persistence and packet callers.
+2. Evaluate a focused session module within net and a single source of
+   gameplay state. Keep streams, ciphers, admission flags and packet
+   state with the connection. Preserve simple content access, identity,
+   hash behaviour, JSON format and login order. Migrate imports and
+   remove redundant forwarding where the evidence supports it.
+3. Check movement, inventory and combat through save and reconnect.
+   Exercise simultaneous disconnects, rebuild failure, first output,
+   observer registration and cleanup. Run full verification including
+   [live browser login](tests/test_web_welcome_login.py) and native packets.
+
+Continue the server review through login ownership, protocol handlers and
+definition loading. Keep service construction, startup and shutdown in
+the server. Review NPC slot reuse separately against OpenRune NpcList
+before changing the monotonic allocator. Check stale targets, delayed
+hits, observer removal and queued respawns before reassigning a slot.
+
+## Queued · Shared deck allocation and entry
 
 **First change** · Extend test_board_tick_reuses_live_moored_deck_or_stages_fresh_embark
 in [SailingBoardingTests](tests/test_sailing_boarding.py). Fail scene resolution

@@ -71,7 +71,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
     async def test_input_schedules_npc_respawn_from_current_cycle(self):
         player = SimpleNamespace(logged_in=True, fully_ready=True)
         world = NpcWorld()
-        world._spawn(42, 3200, 3200, 0, stationary=True)
+        world.spawn(42, 3200, 3200, 0, stationary=True)
         npc = world.get(1)
         input_process = Mock()
         cycle = GameCycle(

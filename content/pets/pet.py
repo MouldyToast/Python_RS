@@ -5,9 +5,8 @@ call-follower (equipment tab button), metamorphosis, follower NPC
 movement, login restore, and death cleanup.
 
 Lifecycle:
-    Drop pet item → server intercepts held_op5 → remove item, spawn
-    follower NPC at player tile, set varp 447 (follower_npc) to the
-    NPC world slot index → follower chases player each tick.
+    Drop pet item → spawn the follower beside the player, remove one
+    item and set varp 447 to the new NPC's world slot index.
 
     Pick-up (OPNPC3 or 4 per pet) → despawn follower, add item back
     to inventory, clear varp 447.
@@ -154,37 +153,30 @@ def _face_toward_owner(npc, session):
     npc.last_direction = DIR_OPCODE.get((dx, dz), DEFAULT_ADD_DIRECTION)
 
 
-# ── Shared spawn / state / clear ─────────────────────────────────────
-
 def _spawn_follower(npc_world, session, npc_id, x, z, level):
-    """Spawn a follower NPC and face it toward the player.
-    Does NOT change the player's own facing.
-    Returns the Npc or None on failure."""
-    npc_world._spawn(npc_id, x, z, level)
-    npc = None
-    for n in reversed(list(npc_world.npcs.values())):
-        if n.type_id == npc_id:
-            npc = n
-            break
+    npc = npc_world.spawn(npc_id, x, z, level, stationary=True)
     if npc is None:
         return None
-
-    npc.wander_radius = 0
-    npc.movement_locked = False
     npc.face_index = getattr(session, "player_index", 0)
     _face_toward_owner(npc, session)
     return npc
 
 
-def _apply_pet_state(session, pet_def, npc):
-    """Write all PetState fields + follower varp for a newly spawned pet."""
+def _spawn_beside_owner(world, session, npc_id, *, behind=True):
+    x, z = _adjacent_spawn_tile(session, world.collision, behind=behind)
+    return _spawn_follower(world, session, npc_id, x, z, getattr(session, "cur_level", 0))
+
+
+def _apply_pet_state(session, pet_def, npc_index, *, defer_varp=False):
     st = _pet(session)
     st.active_item_sym = pet_def.item
     st.active_item_id = pet_def.item_id
     st.active_npc_id = pet_def.npc_id
-    st.npc_index = npc.index
     st.metamorph_group = pet_def.metamorph_group
-    _set_follower_varp(session, npc.index)
+    st.npc_index = npc_index
+    st.varp_pending = defer_varp
+    if not defer_varp:
+        _set_follower_varp(session, npc_index)
 
 
 def _clear_pet_state(st):
@@ -194,40 +186,33 @@ def _clear_pet_state(st):
     st.active_npc_id = 0
     st.npc_index = -1
     st.metamorph_group = None
+    st.varp_pending = False
 
 
 def _replace_follower(session, server, old_npc, new_def, msg="Your pet transforms!"):
-    """Delete old_npc, spawn the new_def variant at the same tile,
-    update PetState + varp, and send a chat message.
-    Returns True on success."""
     from api.player_output.ui_api import mes
 
-    old_x, old_z = old_npc.cur_x, old_npc.cur_z
-    server.npc_world.delete(old_npc)
-
-    pi = getattr(session, "player_info_state", None)
-    if pi is not None:
-        pi.set_face_entity(-1)
-
     new_npc = _spawn_follower(
-        server.npc_world, session, new_def.npc_id, old_x, old_z, 0)
+        server.npc_world, session, new_def.npc_id,
+        old_npc.cur_x, old_npc.cur_z, old_npc.level)
     if new_npc is None:
         logger.error(f"[{session.username}] pet replace spawn failed "
                      f"for npc {new_def.npc_id}")
         return False
 
-    _apply_pet_state(session, new_def, new_npc)
+    server.npc_world.delete(old_npc)
+    pi = getattr(session, "player_info_state", None)
+    if pi is not None:
+        pi.set_face_entity(-1)
+    _apply_pet_state(session, new_def, new_npc.index)
     mes(session, msg)
     logger.info(f"[{session.username}] pet → "
                 f"{new_def.display_name} (npc {new_def.npc_id})")
     return True
 
 
-# ── Core operations ───────────────────────────────────────────────────
-
 def summon_pet(session, server, pet_def, slot: int):
-    """Remove item from inventory, spawn follower NPC, set varp."""
-    from engine.game.inv import _get_inv, inv_send, INV_INVENTORY
+    from engine.game.inv import _get_inv, inv_remove, inv_send
     from api.player_output.ui_api import mes
 
     if _has_pet_out(session):
@@ -235,35 +220,16 @@ def summon_pet(session, server, pet_def, slot: int):
         return
 
     inv = _get_inv(session)
-    if slot < 0 or slot >= len(inv) or inv[slot] is None:
-        return
-    obj_id, count = inv[slot]
-    if obj_id != pet_def.item_id:
+    if not inv.matches(slot, pet_def.item_id):
         return
 
-    # Remove one item from the slot
-    if count <= 1:
-        inv[slot] = None
-    else:
-        inv[slot] = (obj_id, count - 1)
-    inv_send(session, inv)
-
-    # Spawn the follower NPC in front of the player
-    npc_world = server.npc_world
-    spawn_x, spawn_z = _adjacent_spawn_tile(
-        session, npc_world.collision, behind=False)
-    pet_level = getattr(session, "cur_level", 0)
-    npc = _spawn_follower(
-        npc_world, session, pet_def.npc_id, spawn_x, spawn_z, pet_level)
+    npc = _spawn_beside_owner(server.npc_world, session, pet_def.npc_id, behind=False)
     if npc is None:
-        logger.error(f"[{session.username}] pet spawn failed for "
-                     f"npc {pet_def.npc_id}")
-        # Put item back
-        inv[slot] = (obj_id, 1)
-        inv_send(session, inv)
         return
 
-    _apply_pet_state(session, pet_def, npc)
+    inv_remove(inv, pet_def.item_id, slot=slot)
+    inv_send(session, inv)
+    _apply_pet_state(session, pet_def, npc.index)
     mes(session, "You drop your pet and it begins to follow you.")
     logger.info(f"[{session.username}] summoned pet "
                 f"{pet_def.display_name} (npc {pet_def.npc_id}, "
@@ -312,7 +278,7 @@ def call_follower(session, server):
         mes(session, "You do not have a follower.")
         return
 
-    npc = server.npc_world.npcs.get(st.npc_index)
+    npc = server.npc_world.get(st.npc_index)
     if npc is None:
         # NPC was lost somehow — clean up state
         _clear_pet_state(st)
@@ -320,22 +286,16 @@ def call_follower(session, server):
         mes(session, "You do not have a follower.")
         return
 
-    npc_id = npc.type_id
-    server.npc_world.delete(npc)
+    _recall_follower(session, server.npc_world, npc)
 
-    tx, tz = _adjacent_spawn_tile(
-        session, server.npc_world.collision, behind=True)
-    new_npc = _spawn_follower(
-        server.npc_world, session, npc_id, tx, tz,
-        getattr(session, "cur_level", 0))
-    if new_npc is None:
-        logger.error(f"[{session.username}] call_follower re-spawn failed")
+
+def _recall_follower(session, world, npc):
+    replacement = _spawn_beside_owner(world, session, npc.type_id)
+    if replacement is None:
         return
-
-    st.npc_index = new_npc.index
-    _set_follower_varp(session, new_npc.index)
-    logger.info(f"[{session.username}] called follower to "
-                f"({session.cur_x}, {session.cur_z})")
+    world.delete(npc)
+    _pet(session).npc_index = replacement.index
+    _set_follower_varp(session, replacement.index)
 
 
 def metamorphose(session, server, npc):
@@ -366,14 +326,12 @@ def dismiss_pet(session, server):
     st = _pet(session)
     if st.npc_index < 0:
         return
-    npc = server.npc_world.npcs.get(st.npc_index)
+    npc = server.npc_world.get(st.npc_index)
     if npc is not None:
         server.npc_world.delete(npc)
     st.npc_index = -1
     _set_follower_varp(session, 0)
 
-
-# ── Tick processing — follower movement ────────────────────────────────
 
 def process_follower(session, server):
     """Called once per tick for sessions with an active pet.
@@ -382,7 +340,7 @@ def process_follower(session, server):
     if st.npc_index < 0:
         return
 
-    npc = server.npc_world.npcs.get(st.npc_index)
+    npc = server.npc_world.get(st.npc_index)
     if npc is None:
         # NPC vanished (region unload, etc.) — clean up
         st.npc_index = -1
@@ -397,17 +355,7 @@ def process_follower(session, server):
         return  # Already adjacent or on same tile, no movement needed
 
     if dist > TELEPORT_DISTANCE:
-        # Too far away — despawn and respawn behind the player
-        npc_id = npc.type_id
-        server.npc_world.delete(npc)
-        tx, tz = _adjacent_spawn_tile(
-            session, server.npc_world.collision, behind=True)
-        new_npc = _spawn_follower(
-            server.npc_world, session, npc_id, tx, tz,
-            getattr(session, "cur_level", 0))
-        if new_npc is not None:
-            st.npc_index = new_npc.index
-            _set_follower_varp(session, new_npc.index)
+        _recall_follower(session, server.npc_world, npc)
         return
 
     # One validated step toward owner
@@ -424,8 +372,6 @@ def process_follower(session, server):
         server.npc_world.step_npc(
             npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
 
-
-# ── Persistence ────────────────────────────────────────────────────────
 
 def save_pet_state(session) -> dict:
     """Return the pet segment for the save dict."""
@@ -446,29 +392,11 @@ def load_pet_state(session, server, data: dict):
         logger.warning(f"[{session.username}] saved pet item "
                        f"'{item_sym}' not found in pet_defs")
         return
-    # Spawn the follower behind the player on login
-    npc_world = server.npc_world
-    spawn_x, spawn_z = _adjacent_spawn_tile(
-        session, npc_world.collision, behind=True)
-    pet_level = getattr(session, "cur_level", 0)
-    npc = _spawn_follower(
-        npc_world, session, pet_def.npc_id, spawn_x, spawn_z, pet_level)
+    npc = _spawn_beside_owner(server.npc_world, session, pet_def.npc_id)
+    # Saved varps are restored after player_login, so publish the slot on the first tick.
+    _apply_pet_state(session, pet_def, npc.index if npc is not None else -1, defer_varp=True)
     if npc is None:
         return
-
-    st = _pet(session)
-    st.active_item_sym = pet_def.item
-    st.active_item_id = pet_def.item_id
-    st.active_npc_id = pet_def.npc_id
-    st.npc_index = npc.index
-    st.metamorph_group = pet_def.metamorph_group
-
-    # Defer the varp send to the first game tick. send_login_packets
-    # fires player_login (us) first, but apply_varps (persistence
-    # hook 2) runs AFTER and overwrites varp 447 with the stale saved
-    # value of 0 from dismiss_pet on the previous logout. The first
-    # _on_tick fires after the entire login sequence is done.
-    st.varp_pending = True
     logger.info(f"[{session.username}] restored pet "
                 f"{pet_def.display_name} from save (varp deferred)")
 
@@ -615,7 +543,7 @@ def _do_resource_transform(session, server, target_sym):
     if st.active_item_sym == target_sym:
         return False
 
-    npc = server.npc_world.npcs.get(st.npc_index)
+    npc = server.npc_world.get(st.npc_index)
     if npc is None:
         return False
 
@@ -689,14 +617,9 @@ def award_pet_item(session, server, pet_item_id: int) -> str | None:
 
     # ── No follower out → spawn as follower ─────────────────────
     if not _has_pet_out(session):
-        npc_world = server.npc_world
-        sx, sz = _adjacent_spawn_tile(
-            session, npc_world.collision, behind=True)
-        npc = _spawn_follower(
-            npc_world, session, pet_def.npc_id, sx, sz,
-            getattr(session, "cur_level", 0))
+        npc = _spawn_beside_owner(server.npc_world, session, pet_def.npc_id)
         if npc is not None:
-            _apply_pet_state(session, pet_def, npc)
+            _apply_pet_state(session, pet_def, npc.index)
             mes(session, "You have a funny feeling like you're "
                          "being followed.")
             return "spawned"
@@ -870,12 +793,13 @@ class PetScript(PluginScript):
         if session is None:
             return
         st = getattr(session, "_pet", None)
-        if st is None or st.npc_index < 0:
+        if st is None:
             return
         if st.varp_pending:
-            _set_follower_varp(session, st.npc_index)
+            _set_follower_varp(session, max(0, st.npc_index))
             st.varp_pending = False
-        process_follower(session, self.server)
+        if st.npc_index >= 0:
+            process_follower(session, self.server)
 
     def _on_death(self, session=None, **_):
         """Player died — dismiss the pet. Insurance check is deferred

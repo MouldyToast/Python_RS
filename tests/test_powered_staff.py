@@ -249,7 +249,11 @@ class PoweredStaffTests(WeaponTestCase):
         player = self.player
         player.worn[3] = item_stack(eye.CHARGED, 1, {"eye-of-ayak-charges": 1})
         player.varps.get_varp = lambda key: {43: 3, 300: 1000, 301: 1}.get(key, 0)
-        target = Npc(7, 17, None, 3201, 3200, 0, hp=15, max_hp=15, spawn_generation=4)
+        world = NpcWorld()
+        world._next_index = 7
+        target = world.spawn(17, 3201, 3200, 0)
+        target.hp = target.max_hp = 15
+        target.spawn_generation = 4
         target.defence_bonus_overrides = {"slash": 9, "magic": 5}
         defs = SimpleNamespace(def_magic=20)
         npc_combat = Mock(get=Mock(return_value=defs))
@@ -283,7 +287,6 @@ class PoweredStaffTests(WeaponTestCase):
         impact.assert_called_once_with(player, 7, 3365)
         self.assertEqual(player.worn[3], (eye.UNCHARGED, 1))
 
-        world = NpcWorld()
         world.despawn(target, 1)
         world.tick = 1
         world._process_respawns()

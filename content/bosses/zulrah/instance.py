@@ -94,7 +94,7 @@ class ZulrahInstanceScript(InstanceScript):
             if (player.cur_x, player.cur_z) == instance.region.to_instance(*LANDING):
                 self.manager.schedule(1, await_movement)
                 return
-            npc = self.manager.spawn_in_instance(instance, FORMS["green"], *POSITIONS["middle"])
+            npc = self.manager.npcs.spawn(instance, FORMS["green"], *POSITIONS["middle"])
             if npc is None:
                 self.default_leave_flow(player)
                 return
@@ -122,13 +122,12 @@ class ZulrahInstanceScript(InstanceScript):
     def _death(self, npc=None, killer_session=None, **_):
         if npc is None:
             return
-        instance_id = self.manager.instance_for_npc(npc)
+        instance_id = self.manager.npcs.instance_id(npc)
         fight = self.fights.get(instance_id)
         if fight is None or npc is not fight.npc:
             return
         self.fights.pop(instance_id)
         fight.close()
-        self.manager.schedule(1, lambda: self.manager.remove_instance_npc(fight.instance, npc))
 
         player = fight.player
         if (killer_session is not player

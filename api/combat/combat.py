@@ -130,11 +130,19 @@ class CombatSystem:
 
         self._install_data()
 
-    # ------------------------------------------------------------------
-    # install-time resolution
-    # ------------------------------------------------------------------
-    # _load_sym moved to api/parsers/sym_resolve.load_sym_names
-    # (batch 1, move #8).
+    def engage_npc(self, npc, player):
+        world = self.server.npc_world
+        state = getattr(player, "combat", None)
+        if state is None or state.dying_ticks >= 0 or not getattr(player, "logged_in", True):
+            return False
+        if npc is None or npc.dead or world.get(npc.index) is not npc:
+            return False
+        defs = self.npc_combat.get(npc.type_id)
+        if defs is None:
+            logger.warning("No combat definitions for NPC %s", npc.type_id)
+            return False
+        _npc_engage(self.npc_combat, player, state, npc, defs, world.tick)
+        return True
 
     def _resolve_slot_comps(self, enum_id, iface, fallback):
         """wearpos -> (iface, child) from a cache wearpos->component

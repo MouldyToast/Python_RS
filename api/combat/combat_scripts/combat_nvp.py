@@ -150,19 +150,6 @@ def _npc_engage(npc_combat, session, st, npc, defs, tick, *, escape=False):
                 f"rate {defs.attackrate}")
 
 
-def npc_force_engage(npc_combat, session, npc, tick):
-    st = getattr(session, "combat", None)
-    if st is None or npc is None or npc.dead:
-        return False
-    defs = npc_combat.get(npc.type_id)
-    if defs is None:
-        logger.warning(f"npc_force_engage: no combat defs for "
-                       f"npc {npc.type_id} — cannot aggro")
-        return False
-    _npc_engage(npc_combat, session, st, npc, defs, tick)
-    return True
-
-
 def _npc_disengage(st, npc, face_reset=True):
     """Drop an NPC out of combat/escape. face_reset=False when the
     avatar is about to despawn anyway (death removal clears the

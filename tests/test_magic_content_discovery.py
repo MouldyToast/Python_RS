@@ -2481,8 +2481,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         world.collision = CollisionFlagMap()
         player.cur_x, player.cur_z = 3200, 3200
         world.collision.set(3200, 3200, 0, 0)
-        world._spawn(3106, 3204, 3200, 0, stationary=True)
-        npc = world.get(world._next_index - 1)
+        npc = world.spawn(3106, 3204, 3200, 0, stationary=True)
         npc.hp = npc.max_hp = 7
         return player, npc
 
@@ -2903,7 +2902,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, target, world = self.prepare_ancient_area(87)
         player.worn[3] = (28262, 1)
         for npc_id in (3106, 3106, 3106, 8062, 3106):
-            world._spawn(npc_id, 3102, 3144, 0)
+            world.spawn(npc_id, 3102, 3144, 0)
         damage, zero, splash, resistant, replaced = (world.get(i) for i in range(1, 6))
         defs = self.server.combat_system.npc_combat
         defs[8062].hitpoints = 30
@@ -2935,11 +2934,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, target, world = self.prepare_ancient_area(86)
         world.collision = CollisionFlagMap()
         world.collision.set(3100, 3144, 0, WALL_EAST_PROJ_BLOCKER)
-        world._spawn(3106, 3100, 3144, 0)
-        world._spawn(3106, 3101, 3143, 0)
-        world._spawn(0, 3102, 3144, 0)
-        world._spawn(3106, 3103, 3144, 0)
-        world._spawn(3106, 3102, 3144, 0)
+        world.spawn(3106, 3100, 3144, 0)
+        world.spawn(3106, 3101, 3143, 0)
+        world.spawn(0, 3102, 3144, 0)
+        world.spawn(3106, 3103, 3144, 0)
+        world.spawn(3106, 3102, 3144, 0)
         self.cast_hold(player, target, 86)
         self.assertEqual([h.target_index for h in player.combat.pending_hits], [target.index, 5])
         self.land_hold(player)
@@ -2950,7 +2949,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, target, world = self.prepare_ancient_area(86)
         world._next_index = target.index + 1
         for _ in range(10):
-            world._spawn(3106, 3102, 3144, 0)
+            world.spawn(3106, 3102, 3144, 0)
         self.cast_hold(player, target, 86)
         self.land_hold(player)
         self.assertEqual([npc.frozen_until for npc in world.npcs.values()], [118] * 9 + [0, 0])
@@ -2981,7 +2980,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, primary, world = self.prepare_ancient_area(95)
         player.worn[3] = (27624, 1)
         for npc_id in (3106, 3106, 3106, 8062, 3106):
-            world._spawn(npc_id, 3102, 3144, 0)
+            world.spawn(npc_id, 3102, 3144, 0)
         missed, splash, zero, immune, stale = (world.get(i) for i in range(1, 6))
         combat = self.server.combat_system
         combat.npc_combat[8062].hitpoints = 30
@@ -3035,7 +3034,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def test_smoke_preserves_venom_and_stronger_poison_and_upgrades_without_restarting(self):
         player, primary, world = self.prepare_ancient_area(94)
         for _ in range(2):
-            world._spawn(3106, 3102, 3144, 0)
+            world.spawn(3106, 3102, 3144, 0)
         stronger, venomed = world.get(1), world.get(2)
         combat = self.server.combat_system
         toxins = combat.npc_toxins
@@ -3081,7 +3080,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, primary, world = self.prepare_ancient_area(99)
         player.worn[3] = (27624, 1)
         for _ in range(4):
-            world._spawn(3106, 3102, 3144, 0)
+            world.spawn(3106, 3102, 3144, 0)
         zero, splash, drained, stale = (world.get(i) for i in range(1, 5))
         defs = self.server.combat_system.npc_combat
         defs[2005].attack = 100
@@ -3218,7 +3217,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.hp = 5
         player.worn[3] = (27624, 1)
         for _ in range(5):
-            world._spawn(3106, 3102, 3144, 0)
+            world.spawn(3106, 3102, 3144, 0)
         second, small, zero, splash, stale = (world.get(i) for i in range(1, 6))
         inv = _get_inv(player)
         inv[:3] = [(560, 8), (565, 8), (566, 2)]

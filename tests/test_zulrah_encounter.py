@@ -27,7 +27,7 @@ class Shrine:
         self.tick = 0
         self.trace = []
         self.world = NpcWorld()
-        self.world._spawn(2042, 2266, 3073, 0, stationary=True)
+        self.world.spawn(2042, 2266, 3073, 0, stationary=True)
         self.npc = self.world.get(1)
         self.npc.hp = self.npc.max_hp = 500
         self.player = SimpleNamespace(
@@ -40,6 +40,7 @@ class Shrine:
         )
         self.instance = SimpleNamespace(id=1, region=self.region)
         self.manager = Mock(spec=InstanceManager)
+        self.manager.npcs = Mock()
         self.manager._scheduled = []
         self.manager._tick.side_effect = lambda: self.tick
         self.manager.schedule.side_effect = lambda ticks, fn: InstanceManager.schedule(
@@ -49,21 +50,20 @@ class Shrine:
             self.instance if instance_id == self.instance.id else None
         )
         self.manager.session_for_player.return_value = self.instance
-        self.manager.instance_for_npc.return_value = 1
-        self.manager.npcs_for_instance.return_value = [self.npc]
-        self.manager.spawn_npc_raw.side_effect = self.spawn
-        self.manager.remove_instance_npc.side_effect = self.remove
+        self.manager.npcs.instance_id.return_value = 1
+        self.manager.npcs.members.return_value = [self.npc]
+        self.manager.npcs.spawn_at.side_effect = self.spawn
+        self.manager.npcs.remove.side_effect = self.remove
         self.manager._reconcile_occupants = Mock()
         self.manager._tick_timed = Mock()
         self.manager.sessions = {}
-        self.manager.npc_force_aggro = Mock()
         self.manager.regions = {self.instance.id: self.region}
         loc_world = SimpleNamespace(
             place_loc=lambda *args: self.record("cloud", *args),
             remove_loc=lambda *args: self.record("remove_cloud", *args),
         )
         combat = SimpleNamespace(
-            equipment=None, npc_combat=dict.fromkeys(zulrah_mechanics.FORMS.values(), object()),
+            equipment=None, engage_npc=Mock(), npc_combat=dict.fromkeys(zulrah_mechanics.FORMS.values(), object()),
         )
         self.server = SimpleNamespace(
             npc_world=self.world, loc_world=loc_world, combat_system=combat,
@@ -136,15 +136,13 @@ class Shrine:
         return end
 
     def spawn(self, instance, type_id, x, z):
-        index = self.world._next_index
-        self.world._spawn(type_id, x, z, 0, stationary=True)
-        npc = self.world.get(index)
+        npc = self.world.spawn(type_id, x, z, 0, stationary=True)
         self.record("snakeling", type_id, x, z)
-        self.manager.npcs_for_instance.return_value.append(npc)
+        self.manager.npcs.members.return_value.append(npc)
         return npc
 
     def remove(self, instance, npc):
-        self.manager.npcs_for_instance.return_value.remove(npc)
+        self.manager.npcs.members.return_value.remove(npc)
         self.world.delete(npc)
         self.record("remove_npc", npc.type_id)
 
@@ -227,7 +225,7 @@ class ZulrahRotationTest(unittest.TestCase):
             manager = shrine.manager
             manager.session_for_player.return_value = None
             manager.create.return_value = ("created", shrine.instance, (*LANDING, 0))
-            manager.spawn_in_instance.return_value = shrine.npc
+            manager.npcs.spawn.return_value = shrine.npc
             manager.finalize_entry = Mock(side_effect=lambda *_: setattr(
                 manager.session_for_player, "return_value", shrine.instance
             ))
@@ -242,11 +240,11 @@ class ZulrahRotationTest(unittest.TestCase):
             script.configure(Mock(), shrine.server)
             script.on_enter_object(shrine.player)
             shrine.step()
-            manager.spawn_in_instance.assert_not_called()
+            manager.npcs.spawn.assert_not_called()
 
             shrine.player.cur_z += 1
             shrine.step()
-            manager.spawn_in_instance.assert_called_once_with(
+            manager.npcs.spawn.assert_called_once_with(
                 shrine.instance, 2042, 2266, 3073
             )
             self.assertEqual(shrine.npc.anim_id, 5071)
@@ -292,7 +290,7 @@ class ZulrahRotationTest(unittest.TestCase):
                 for _ in range(80):
                     shrine.step()
                 self.assertTrue(fight.closed)
-                self.assertEqual(shrine.manager.npcs_for_instance(1), [shrine.npc])
+                self.assertEqual(shrine.manager.npcs.members(1), [shrine.npc])
                 events = [row[1] for row in shrine.trace[count:] if row[1] != "npc"]
                 self.assertCountEqual(events, ["remove_cloud", "remove_npc", "remove_npc"])
                 count = len(shrine.trace)

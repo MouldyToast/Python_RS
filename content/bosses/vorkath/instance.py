@@ -6,7 +6,6 @@ import random
 from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from .mechanics import ZOMBIFIED_SPAWN
 from engine.game.movement import exact_move, run_movement
 
 
@@ -114,17 +113,17 @@ class VorkathInstanceScript(InstanceScript):
         instance = manager.session_for_player(session)
         if (npc is None or instance is None or instance.key != self.key
                 or instance.owner != manager._pid(session)
-                or manager.instance_for_npc(npc) != instance.id
+                or manager.npcs.instance_id(npc) != instance.id
                 or npc.type_id != SLEEPING_VORKATH):
             return
 
-        rising = manager.spawn_in_instance(
+        rising = manager.npcs.spawn(
             instance, RISING_VORKATH, *SPAWN_TILE)
         if rising is None:
             manager._mes(session, "Vorkath could not wake up. Try poking him again.")
             return
 
-        manager.remove_instance_npc(instance, npc)
+        manager.npcs.remove(instance, npc)
         session.player_info_state.set_face_entity(-1)
         session.player_info_state.set_face_square(
             rising.cur_x, rising.cur_z, rising.size, rising.size,
@@ -136,31 +135,26 @@ class VorkathInstanceScript(InstanceScript):
     def _wake(self, player, instance, rising):
         manager = self.manager
         if (manager.session_for_player(player) is not instance
-                or manager.instance_for_npc(rising) != instance.id):
+                or manager.npcs.instance_id(rising) != instance.id):
             return
-        awake = manager.spawn_in_instance(instance, AWAKE_VORKATH, *SPAWN_TILE)
-        manager.remove_instance_npc(instance, rising)
+        awake = manager.npcs.spawn(instance, AWAKE_VORKATH, *SPAWN_TILE)
+        manager.npcs.remove(instance, rising)
         if awake is None:
-            manager.spawn_in_instance(instance, SLEEPING_VORKATH, *SPAWN_TILE)
+            manager.npcs.spawn(instance, SLEEPING_VORKATH, *SPAWN_TILE)
             return
         awake.movement_locked = True
-        if manager.npc_force_aggro is not None:
-            manager.npc_force_aggro(player, awake)
+        self.server.combat_system.engage_npc(awake, player)
 
     def _on_death(self, npc=None, killer_session=None, **_):
-        if npc is None or npc.type_id not in (AWAKE_VORKATH, ZOMBIFIED_SPAWN):
+        if npc is None or npc.type_id != AWAKE_VORKATH:
             return
         manager = self.manager
-        instance = manager.session_for_id(manager.instance_for_npc(npc))
+        instance = manager.session_for_id(manager.npcs.instance_id(npc))
         if instance is None or instance.key != self.key:
             return
 
-        # Let the shared death hook finish kill timing before detaching
-        # the defeated NPC and restoring the sleeping form.
-        if npc.type_id == ZOMBIFIED_SPAWN:
-            manager.schedule(1, lambda: manager.remove_instance_npc(instance, npc))
-            return
-        manager.schedule(1, lambda: self._reset_after_kill(instance, npc))
+        region = instance.region
+        manager.schedule(1, lambda: self._reset_after_kill(instance, region))
         if (killer_session is not None
                 and manager.session_for_player(killer_session) is instance):
             self._award_head(killer_session, npc)
@@ -173,14 +167,16 @@ class VorkathInstanceScript(InstanceScript):
                 level=npc.level, receiver=player.username.lower(),
                 despawn_ticks=200, tick=self._tick())
 
-    def _reset_after_kill(self, instance, npc):
+    def _reset_after_kill(self, instance, region):
         manager = self.manager
-        if manager.instance_for_npc(npc) != instance.id:
+        if manager.session_for_id(instance.id) is not instance or instance.region is not region:
             return
-        manager.remove_instance_npc(instance, npc)
+        if any(n.type_id in (SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH)
+               for n in manager.npcs.members(instance.id)):
+            return
         instance.damage_contributions.clear()
         if instance.state == "active" and instance.occupants:
-            manager.spawn_in_instance(instance, SLEEPING_VORKATH, *SPAWN_TILE)
+            manager.npcs.spawn(instance, SLEEPING_VORKATH, *SPAWN_TILE)
 
     def _on_player_death(self, session, **_):
         instance = self.manager.session_for_player(session)

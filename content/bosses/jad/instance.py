@@ -179,7 +179,7 @@ class JadInstanceScript(InstanceScript):
         session = self.manager.session_for_id(instance_id)
         if session is None:
             return
-        self._state[instance_id] = {
+        state = self._state[instance_id] = {
             "wave": 0,
             "rotation": random.randint(0, 14),
             "healers_spawned": False,
@@ -192,15 +192,14 @@ class JadInstanceScript(InstanceScript):
         logger.info(f"jad: session {instance_id} rotation="
                     f"{self._state[instance_id]['rotation']}")
         self.manager.schedule(WAVE_START_DELAY_TICKS,
-                              lambda: self._next_wave(session))
+                              lambda: self._next_wave(session, state))
 
     def _on_ended(self, instance_id=None, key=None, **_):
         if key == self.key:
             self._state.pop(instance_id, None)
 
-    def _next_wave(self, session):
-        state = self._state.get(session.id)
-        if state is None or session.id not in self.manager.sessions:
+    def _next_wave(self, session, state):
+        if self._state.get(session.id) is not state or session.id not in self.manager.sessions:
             return
         if session.state != "active" or not session.occupants:
             return                  # reclaim/grace/empty — don't spawn
@@ -216,7 +215,7 @@ class JadInstanceScript(InstanceScript):
 
         for type_id in wave_monsters(wave):
             x, z = spawn_tile(state["rotation"])
-            npc = self.manager.spawn_in_instance(session, type_id, x, z)
+            npc = self.manager.npcs.spawn(session, type_id, x, z)
             if npc is None:
                 logger.warning(f"jad: spawn failed type={type_id} wave={wave}")
             else:
@@ -227,12 +226,12 @@ class JadInstanceScript(InstanceScript):
                 state["rotation"] += 1
         if wave == FINAL_WAVE:
             state["healers_spawned"] = False
-            self.manager.schedule(1, lambda: self._poll_jad(session))
+            self.manager.schedule(1, lambda: self._poll_jad(session, state))
 
     def _on_npc_death(self, npc=None, **_):
         if npc is None:
             return
-        inst_id = self.manager.instance_for_npc(npc)
+        inst_id = self.manager.npcs.instance_id(npc)
         state = self._state.get(inst_id)
         if state is None:
             return
@@ -246,7 +245,7 @@ class JadInstanceScript(InstanceScript):
         # (death tile is already in instance coords — raw spawn path)
         if npc.type_id in TZ_KEK:
             for dx in (0, 1):
-                half = self._spawn_at_instance_tile(
+                half = self.manager.npcs.spawn_at(
                     session, TZ_KEK_SPAWN, npc.cur_x + dx, npc.cur_z)
                 if half is not None:
                     state["alive"].add(half.index)
@@ -260,31 +259,23 @@ class JadInstanceScript(InstanceScript):
             if state["wave"] < FINAL_WAVE:
                 state["advancing"] = True
                 self.manager.schedule(WAVE_START_DELAY_TICKS,
-                                      lambda: self._next_wave(session))
+                                      lambda: self._next_wave(session, state))
 
     def _aggro(self, session, npc):
         """Engage a spawn on the (solo) occupant — real Fight Caves
         monsters path to the player immediately.  Healers are
         deliberately NOT aggro'd (they run to Jad, not the player)."""
-        if self.manager.npc_force_aggro is None:
-            return
         players = self.manager._players_in(session)
         if players:
-            self.manager.npc_force_aggro(players[0], npc)
+            self.server.combat_system.engage_npc(npc, players[0])
 
-    def _spawn_at_instance_tile(self, session, type_id, ix, iz):
-        """Spawn at coords ALREADY in instance space (death tiles)."""
-        npc = self.manager.spawn_npc_raw(session, type_id, ix, iz)
-        return npc
-
-    def _poll_jad(self, session):
+    def _poll_jad(self, session, state):
         """Per-tick while Jad lives: spawn 4 healers at <= 150 HP.
         Trigger re-arms if they heal him back to full (wiki), so
         polling continues until he dies."""
-        state = self._state.get(session.id)
-        if state is None or session.id not in self.manager.sessions:
+        if self._state.get(session.id) is not state or session.id not in self.manager.sessions:
             return
-        jad = next((n for n in self.manager.npcs_for_instance(session.id)
+        jad = next((n for n in self.manager.npcs.members(session.id)
                     if n.type_id == TZTOK_JAD), None)
         if jad is None:
             return
@@ -297,11 +288,11 @@ class JadInstanceScript(InstanceScript):
                 and jad.hp < JAD_HEALER_TRIGGER_HP):
             state["healers_spawned"] = True
             for dx, dz in ((-2, 0), (2, 0), (0, -2), (0, 2)):
-                self._spawn_at_instance_tile(
+                self.manager.npcs.spawn_at(
                     session, YT_HURKOT, jad.cur_x + dx, jad.cur_z + dz)
             self.manager._message_occupants(
                 session, "TzTok-Jad calls for his healers!")
-        self.manager.schedule(1, lambda: self._poll_jad(session))
+        self.manager.schedule(1, lambda: self._poll_jad(session, state))
 
     @staticmethod
     def _jad_max_hp(jad):

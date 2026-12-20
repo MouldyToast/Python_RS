@@ -648,23 +648,24 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.keyboard.press("Escape")
         await page.mouse.click(*points["385"])
         await page.keyboard.up("Shift")
+        drop = {"uid": 149 << 16, "op": 7, "slot": 3, "itemId": 385, "type": "widget_action"}
         for _ in range(30):
-            if session.debug_inv[3] is None:
+            if session.debug_inv[3] is None and drop in trace["widgetPackets"]:
                 break
             await asyncio.sleep(0.1)
         self.assertIsNone(session.debug_inv[3], trace)
-        self.assertIn({"uid": 149 << 16, "op": 7, "slot": 3, "itemId": 385, "type": "widget_action"},
-                      trace["widgetPackets"])
+        self.assertIn(drop, trace["widgetPackets"])
 
         flipped = await self.click_submenu(page, points["13280"], "Features", "Search")
         self.assertTrue(flipped)
+        search = {"uid": 149 << 16, "op": 6, "slot": 4, "itemId": 13280, "subOpId": 1,
+                  "type": "widget_action"}
         for _ in range(30):
-            if any(item and item[0] == 9174 for item in session.debug_inv):
+            if search in trace["widgetPackets"] and any(item and item[0] == 9174 for item in session.debug_inv):
                 break
             await asyncio.sleep(0.1)
         self.assertTrue(any(item and item[0] == 9174 for item in session.debug_inv), trace)
-        self.assertIn({"uid": 149 << 16, "op": 6, "slot": 4, "itemId": 13280, "subOpId": 1,
-                       "type": "widget_action"}, trace["widgetPackets"])
+        self.assertIn(search, trace["widgetPackets"])
 
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)

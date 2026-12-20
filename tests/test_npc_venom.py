@@ -12,7 +12,7 @@ from engine.game.npc_world import NpcWorld
 class NpcVenomTests(unittest.TestCase):
     def setUp(self):
         self.world = NpcWorld()
-        self.world._spawn(2854, 3200, 3200, 0, stationary=True)
+        self.world.spawn(2854, 3200, 3200, 0, stationary=True)
         self.npc = self.world.get(1)
         self.npc.hp = self.npc.max_hp = 100
         self.npc.drops_loot = False

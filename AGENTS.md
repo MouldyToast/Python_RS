@@ -54,10 +54,14 @@ Start with the active task in the plan. Batch related changes that share
 callers, lifecycle or regression coverage. Resolve only necessary
 prerequisites. Fix confirmed bugs within scope and defer unrelated gaps.
 
-Reuse existing owners. When a distinct responsibility has live callers
-and no suitable owner, create a clearly named module in an existing
-package and explain its purpose. File and line counts are reporting
-metrics. Keep one authoritative implementation per responsibility.
+Inspect large modules and startup callbacks for independent API and engine
+responsibilities. Compare each with OpenRune's focused owners and explain
+where it belongs in Python_RS. Existing file boundaries carry no preference.
+Create a clearly named module within an existing package when live callers
+benefit from clearer ownership, discovery or reuse. Extend an existing owner
+when the responsibility fits it. Avoid mechanical splits and one-to-one
+ports. Keep one implementation per responsibility. File and line counts
+are reporting metrics only.
 Leave `__init__.py` empty unless genuine package initialisation is required.
 Obtain explicit user approval before adding a subsystem or top-level package.
 

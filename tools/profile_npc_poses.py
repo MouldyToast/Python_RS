@@ -278,8 +278,8 @@ async def profile(args):
         nonlocal world, command
         world = current
         if command == "idle":
-            assert current._next_index == slot
-            current._spawn(npc_type, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
+            npc = current.spawn(npc_type, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
+            assert npc is not None and npc.index == slot
         elif command == "walk":
             current.step_npc(current.get(slot), 1, 0)
         elif command == "pair":

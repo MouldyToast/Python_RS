@@ -12,6 +12,7 @@ from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from content.bosses.kbd.instance import KbdInstanceScript
 from engine.events.event_bus import EventBus
+from engine.game.npc_world import NpcWorld
 from engine.game.inv import _get_inv
 from engine.game.movement import telejump
 from engine.game.player_queue import delay, is_delayed, process_queues
@@ -30,11 +31,12 @@ from tests.fixtures import entity_definitions
 class InstanceMenus(TestCase):
     def setUp(self):
         self.bus = EventBus()
-        self.server = SimpleNamespace(bus=self.bus, packet_registry=PacketHandlerRegistry(), tick=100, _players={})
+        self.server = SimpleNamespace(npc_world=NpcWorld(), bus=self.bus, packet_registry=PacketHandlerRegistry(), tick=100, _players={})
         self.regions = Mock()
         self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2240, 4672, 0, 64, 64)
         self.jump = Mock()
         self.manager = InstanceManager(self.regions, self.server, do_telejump=self.jump)
+        self.server.instance_manager = self.manager
         self.enterContext(patch.object(instance_manager, "_manager", self.manager))
         self.script = KbdInstanceScript()
         self.script.startup(self.bus, self.server)
@@ -77,6 +79,145 @@ class InstanceMenus(TestCase):
         result, session, _ = self.manager.create(owner, "kbd", 100, access=access, code=code)
         self.assertEqual(result, "created")
         return session
+
+    def finish_death(self, npc):
+        from api.combat.death.npc_death import process_deaths
+
+        npc.dead = True
+        npc.hp = 0
+        defs = {npc.type_id: SimpleNamespace(respawn_ticks=2)}
+        process_deaths(self.server, defs, (), [npc])
+
+    def test_lair_respawns_until_destroy_cancels_pending_return(self):
+        instance = self.create(self.player)
+        world, npcs = self.server.npc_world, self.manager.npcs
+        boss, = npcs.members(instance.id)
+        self.assertEqual((boss.cur_x, boss.cur_z), instance.region.to_instance(2271, 4694))
+        self.assertEqual(boss.wander_radius, 0)
+        self.assertEqual(instance.boss_fight_start_tick, 100)
+        self.finish_death(boss)
+        self.assertIsNone(world.get(boss.index))
+        self.assertEqual(npcs.instance_id(boss), instance.id)
+        self.assertIsNone(instance.boss_fight_start_tick)
+        world.pre_tick(2)
+        world.process_tick()
+        self.assertIs(world.get(boss.index), boss)
+        self.finish_death(boss)
+        self.manager.destroy(instance)
+        world.pre_tick(4)
+        world.process_tick()
+        self.assertIsNone(world.get(boss.index))
+        self.assertIsNone(npcs.instance_id(boss))
+        self.assertIsNone(npcs.spawn_at(instance, 239, 6401, 6401))
+        self.regions.free.assert_called_once_with(instance.region)
+
+    def test_failed_allocation_and_stale_removal_leave_live_slot_untouched(self):
+        from copy import copy
+
+        instance = self.create(self.player)
+        world, npcs = self.server.npc_world, self.manager.npcs
+        boss, = npcs.members(instance.id)
+        stale = copy(boss)
+        self.assertIsNone(npcs.instance_id(stale))
+        npcs.remove(instance, stale)
+        world.despawn(stale, 1)
+        self.assertFalse(world._respawn_queue)
+        world.delete(stale)
+        world._next_index = 0xFFFF
+        with self.assertLogs("rsprox.npcworld", level="WARNING"):
+            self.assertIsNone(npcs.spawn(instance, 239, 2271, 4694))
+        self.assertEqual(npcs.members(instance.id), (boss,))
+        self.assertEqual(world.npcs_in_range(boss.cur_x, boss.cur_z, 0), [boss])
+        npcs.remove(instance, boss)
+        npcs.remove(instance, boss)
+        self.assertFalse(npcs.members(instance.id))
+        self.assertFalse(world.npcs_in_range(boss.cur_x, boss.cur_z, 0))
+
+    def test_jad_split_sees_owner_and_failed_listener_cannot_leak_parent(self):
+        from content.bosses.jad.instance import JadInstanceScript, TZ_KEK, TZ_KEK_SPAWN
+
+        JadInstanceScript().startup(self.bus, self.server)
+        result, instance, _ = self.manager.create(self.player, "jad", 100)
+        self.assertEqual(result, "created")
+        npcs = self.manager.npcs
+        parent = npcs.spawn_at(instance, TZ_KEK[0], 6411, 6412)
+        self.bus.subscribe_unbound("npc_death", Mock(side_effect=RuntimeError("listener")))
+        with self.assertLogs("rsprox.combat", level="ERROR"):
+            self.finish_death(parent)
+        self.assertIsNone(npcs.instance_id(parent))
+        self.assertEqual([(n.type_id, n.cur_x, n.cur_z) for n in npcs.members(instance.id)],
+                         [(TZ_KEK_SPAWN, 6411, 6412), (TZ_KEK_SPAWN, 6412, 6412)])
+        self.assertFalse(self.server.npc_world._respawn_queue)
+        self.manager.destroy(instance)
+        self.assertFalse(self.server.npc_world.npcs)
+
+    def test_vorkath_poke_wakes_after_six_ticks_and_death_resets_next_tick(self):
+        from content.bosses.vorkath.instance import SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH
+
+        self.server._players[1] = self.player
+        self.server.combat_system = Mock()
+        self.climb_ice()
+        process_queues(self.player)
+        instance = self.manager.session_for_player(self.player)
+        npcs = self.manager.npcs
+        sleeping, = npcs.members(instance.id)
+        self.bus.publish("npc_op1", SLEEPING_VORKATH, session=self.player, npc=sleeping)
+        self.manager.tick_reclaim(105)
+        rising, = npcs.members(instance.id)
+        self.assertEqual(rising.type_id, RISING_VORKATH)
+        self.server.tick = 106
+        self.manager.tick_reclaim(106)
+        awake, = npcs.members(instance.id)
+        self.assertEqual(awake.type_id, AWAKE_VORKATH)
+        self.server.combat_system.engage_npc.assert_called_once_with(awake, self.player)
+        self.finish_death(awake)
+        self.assertFalse(npcs.members(instance.id))
+        self.manager.tick_reclaim(107)
+        reset, = npcs.members(instance.id)
+        self.assertEqual(reset.type_id, SLEEPING_VORKATH)
+
+    def test_partial_lair_spawn_refunds_and_releases_region(self):
+        world = self.server.npc_world
+        world._next_index = 0xFFFE
+        spec = instance_settings.get_settings("kbd")
+        with patch.object(spec, "npc_spawns", spec.npc_spawns * 2):
+            self.open()
+            with self.assertLogs("rsprox.npcworld", level="WARNING"):
+                self.pick(1, 1, 1)
+        self.assertEqual(self.inv[0], (995, 100000))
+        self.assertFalse(world.npcs)
+        self.assertFalse(self.manager.sessions)
+        self.assertFalse(self.manager.owner_index)
+        self.regions.free.assert_called_once()
+        self.jump.assert_not_called()
+
+    def test_failed_rejoin_preserves_previous_roster(self):
+        instance = self.create(self.player)
+        boss, = self.manager.npcs.members(instance.id)
+        self.server.npc_world._next_index = 0xFFFF
+        with self.assertLogs("rsprox.npcworld", level="WARNING"):
+            result = self.manager.join(self.player, instance, 101)
+        self.assertEqual(result[0], "failed")
+        self.assertIs(self.server.npc_world.get(boss.index), boss)
+        self.assertEqual(self.manager.npcs.instance_id(boss), instance.id)
+        self.assertEqual(instance.boss_fight_start_tick, 100)
+
+    def test_jad_rejoin_cancels_previous_wave_start(self):
+        from content.bosses.jad.instance import JadInstanceScript
+
+        JadInstanceScript().startup(self.bus, self.server)
+        self.server._players[1] = self.player
+        self.server.combat_system = Mock()
+        _, instance, _ = self.manager.create(self.player, "jad", 100)
+        self.server.tick = 101
+        result, _, tile = self.manager.join(self.player, instance, 101)
+        self.assertEqual(result, "joined")
+        self.player.cur_x, self.player.cur_z, self.player.cur_level = tile
+        self.manager.finalize_entry(self.player, instance)
+        self.manager.tick_reclaim(105)
+        self.assertFalse(self.manager.npcs.members(instance.id))
+        self.manager.tick_reclaim(106)
+        self.assertEqual(len(self.manager.npcs.members(instance.id)), 1)
 
     def climb_ice(self):
         from content.bosses.vorkath.instance import VorkathInstanceScript

@@ -32,7 +32,7 @@ from game_server import PlayerSession
 class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.npc_world = NpcWorld()
-        self.npc_world._spawn(42, 3200, 3200, 0, stationary=True)
+        self.npc_world.spawn(42, 3200, 3200, 0, stationary=True)
         self.npc = self.npc_world.get(1)
         self.npc.movement_locked = True
         self.npc.hp = self.npc.max_hp = 10
@@ -99,6 +99,24 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
             flush_changed=lambda: (),
         )
         return player
+
+    def test_forced_engagement_requires_live_actors_and_uses_world_clock(self):
+        npc = self.npc_world.spawn(42, 3201, 3201, 0)
+        self.npc_world.pre_tick(70)
+        self.player.logged_in = False
+        self.assertFalse(self.combat.engage_npc(npc, self.player))
+        self.player.logged_in = True
+        self.player.combat.dying_ticks = 2
+        self.assertFalse(self.combat.engage_npc(npc, self.player))
+        self.player.combat.dying_ticks = -1
+        self.assertIsNone(npc.target_index)
+        self.assertNotIn(npc.index, self.player.combat.engaged_npcs)
+        self.defs.hitpoints = 50
+        self.assertTrue(self.combat.engage_npc(npc, self.player))
+        self.assertEqual((npc.hp, npc.action_delay), (50, 75))
+        self.assertIn(npc.index, self.player.combat.engaged_npcs)
+        self.npc_world.delete(npc)
+        self.assertFalse(self.combat.engage_npc(npc, self.player))
 
     async def test_melee_swing_precedes_controllers_and_lands_next_tick(self):
         events = []
@@ -317,7 +335,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.npc_world.get(1))
 
     async def test_failed_death_listener_does_not_strand_another_npc(self):
-        self.npc_world._spawn(42, 3200, 3201, 0, stationary=True)
+        self.npc_world.spawn(42, 3200, 3201, 0, stationary=True)
         second = self.npc_world.get(2)
         second.hp = second.max_hp = 10
         self.player.combat.pending_hits = [PendingHit(1, 10, 1), PendingHit(2, 10, 1)]
