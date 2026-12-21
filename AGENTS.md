@@ -6,47 +6,48 @@ does not start a review.
 
 ## Eight objectives
 
-1. **Map the entire target before implementation.** Inspect every module
-   in scope. Trace each responsibility from production callers through API
-   and engine to state changes, failure, interruption and cleanup. Include
-   indirect callers, registrations and tests outside the package. Record
-   coverage and unresolved paths. Finish the map, comparison and ordered
-   plan before changing production code or tests.
-2. **Use OpenRune selectively.** Compare real scripts, API owners and engine
-   behaviour in both directions against the pinned revision. Adopt useful
-   ideas about ownership, order and lifecycle only where Python_RS benefits.
-   OpenRune features and module layouts create no parity requirement.
-3. **Search before adding an API.** Look across the repository by behaviour
-   and state access as well as name. Check callbacks, inheritance, wiring
-   and partial implementations. Require a live caller and a demonstrated
-   gap. A text search alone cannot prove an operation is unused.
-4. **Give each responsibility a clear owner.** Content defines gameplay,
-   the API exposes reusable operations and the engine owns shared execution
-   and lifecycle. Retain, refactor, consolidate, extract, implement, remove
-   or exclude based on evidence. Preserve distinct failure guarantees.
-5. **Keep Python_RS lightweight and standalone.** Prefer existing Python
+1. **Map the target before editing.** For a targeted refactor, read the
+   named file in full. Account for every function, class and module-level
+   responsibility. For a wider target, do this for every module in scope.
+   Trace callers, dependencies, state changes, failure, interruption,
+   cleanup and tests. Finish the map, comparison and ordered plan before
+   changing production code or tests.
+2. **Search the whole repository.** Find existing capabilities, duplicate
+   handling and misplaced responsibilities by behaviour, state access and
+   name. Check indirect callers, discovery, registrations, callbacks,
+   inheritance and partial implementations before declaring code unused.
+3. **Compare with the pinned OpenRune revision.** Follow real scripts through
+   API and engine in both directions. Adopt useful ownership and lifecycle
+   ideas selectively in idiomatic Python. Skip unrelated features and layouts.
+4. **Give each responsibility one owner.** Reuse existing operations.
+   Content defines gameplay, the API exposes reusable operations and the
+   engine owns shared execution and lifecycle. Move misplaced logic and
+   consolidate duplicates while preserving distinct failure guarantees.
+   Require a live caller and a demonstrated gap before adding an API.
+5. **Simplify the code.** Improve names, control flow and function boundaries.
+   Remove proven dead code, redundant abstractions, pass-through wrappers,
+   historical notes and comments that restate the code. Keep explanations
+   of intent, constraints and non-obvious behaviour.
+6. **Keep Python_RS lightweight and standalone.** Prefer existing Python
    facilities and focused modules. Exclude OpenRune's dependency injection,
    Kotlin module hierarchy, Gradle, code generation, database services,
-   `or-cache` and YAML. Avoid new frameworks, parallel queues, pass-through
-   wrappers and synthetic production actors. Obtain approval for a new
-   subsystem or top-level package.
-6. **Limit content changes to migration.** Update all affected callers and
-   remove superseded paths in the same verified batch. Preserve gameplay.
-   Use real content to test the shared operation, then return to the plan.
-7. **Stay in the assigned area.** Follow dependencies to understand them.
-   Record unrelated gaps briefly and move on. Never turn a caller's missing
-   feature into the next task. Work through the authorised queue without
-   routine approval stops.
-8. **Verify, publish and preserve continuity.** Follow the checks below.
-   Update the checkpoint with evidence, unfinished checks and one next
-   action. Preserve other work and verify the published files.
+   `or-cache` and YAML. Avoid new frameworks, parallel queues and synthetic
+   production actors. Obtain approval for a new subsystem or top-level package.
+7. **Follow the responsibility across files.** A single file is the starting
+   point. Include other files as needed to consolidate the same operation,
+   correct ownership, migrate all callers and verify behaviour. Remove
+   superseded paths in the same batch. Preserve gameplay and limit incidental
+   content edits to migration. Record unrelated findings briefly and stop
+   tracing them. Stay within scope without routine approval stops.
+8. **Verify and publish.** Choose checks by actual impact, regardless of
+   file count. Preserve other work, keep the checkpoint current and verify
+   the published files. Follow the completion and reset rules below.
 
 ## Project constraints
 
 - Keep revision 243, cache 2796, automatic discovery, JSON saves, both
   clients, tick order, existing readers, configuration and launch commands.
-  Use clear names and focused functions. Remove stale commentary in touched
-  code. Preserve licences, attribution, directives and runtime documentation.
+  Preserve licences, attribution, directives and runtime documentation.
 - Keep renderer and data work separate. For cache-backed changes trace
   definitions from `data/osrs-dumps` to runtime consumers. Verify missing or
   ambiguous data and decoder changes against the packed cache.
