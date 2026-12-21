@@ -183,26 +183,23 @@ class JadInstanceScript(InstanceScript):
             "wave": 0,
             "rotation": random.randint(0, 14),
             "healers_spawned": False,
-            # Explicit alive roster. NEVER infer wave
-            # completion from hp — Npc.hp is 0 until first engagement
-            # (lazy init), so unattacked monsters read as dead.
             "alive": set(),
             "advancing": False,
         }
         logger.info(f"jad: session {instance_id} rotation="
                     f"{self._state[instance_id]['rotation']}")
-        self.manager.schedule(WAVE_START_DELAY_TICKS,
-                              lambda: self._next_wave(session, state))
+        self.manager.schedule_in_region(
+            session, WAVE_START_DELAY_TICKS, lambda: self._next_wave(session, state))
 
     def _on_ended(self, instance_id=None, key=None, **_):
         if key == self.key:
             self._state.pop(instance_id, None)
 
     def _next_wave(self, session, state):
-        if self._state.get(session.id) is not state or session.id not in self.manager.sessions:
+        if self._state.get(session.id) is not state:
             return
         if session.state != "active" or not session.occupants:
-            return                  # reclaim/grace/empty — don't spawn
+            return
         state["advancing"] = False
         state["wave"] += 1
         wave = state["wave"]
@@ -226,7 +223,7 @@ class JadInstanceScript(InstanceScript):
                 state["rotation"] += 1
         if wave == FINAL_WAVE:
             state["healers_spawned"] = False
-            self.manager.schedule(1, lambda: self._poll_jad(session, state))
+            self.manager.schedule_in_region(session, 1, lambda: self._poll_jad(session, state))
 
     def _on_npc_death(self, npc=None, **_):
         if npc is None:
@@ -258,8 +255,8 @@ class JadInstanceScript(InstanceScript):
         if not state["alive"] and not state["advancing"]:
             if state["wave"] < FINAL_WAVE:
                 state["advancing"] = True
-                self.manager.schedule(WAVE_START_DELAY_TICKS,
-                                      lambda: self._next_wave(session, state))
+                self.manager.schedule_in_region(
+                    session, WAVE_START_DELAY_TICKS, lambda: self._next_wave(session, state))
 
     def _aggro(self, session, npc):
         """Engage a spawn on the (solo) occupant — real Fight Caves
@@ -273,7 +270,7 @@ class JadInstanceScript(InstanceScript):
         """Per-tick while Jad lives: spawn 4 healers at <= 150 HP.
         Trigger re-arms if they heal him back to full (wiki), so
         polling continues until he dies."""
-        if self._state.get(session.id) is not state or session.id not in self.manager.sessions:
+        if self._state.get(session.id) is not state:
             return
         jad = next((n for n in self.manager.npcs.members(session.id)
                     if n.type_id == TZTOK_JAD), None)
@@ -292,7 +289,7 @@ class JadInstanceScript(InstanceScript):
                     session, YT_HURKOT, jad.cur_x + dx, jad.cur_z + dz)
             self.manager._message_occupants(
                 session, "TzTok-Jad calls for his healers!")
-        self.manager.schedule(1, lambda: self._poll_jad(session, state))
+        self.manager.schedule_in_region(session, 1, lambda: self._poll_jad(session, state))
 
     @staticmethod
     def _jad_max_hp(jad):

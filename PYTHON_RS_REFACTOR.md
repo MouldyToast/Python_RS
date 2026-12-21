@@ -27,27 +27,24 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**Scheduling, queues, cancellation and stale callbacks** — Start with
-[InstanceManager.schedule_in_region](api/instances/instance_manager.py).
-Trace Jad wave starts and healer polls, Vorkath wake and reset, Zulrah
-entry and delayed room actions. Compare WorldQueueListProcess,
-ControllerQueueProcessor, PlayerQueueProcessor, ToaEncounter.schedule and
-stopTasks with the existing player and instance queues. Separate work
-that ends on region swap from raid-wide work and cleanup that must still
-run after cancellation. Reuse the existing queue and preserve tick order.
+**Scenery placement, replacement and restoration** — Start with
+[LocWorld and LocPlacement](engine/game/loc_world.py). Compare pinned
+LocRepository, LocRegistry and RegionRegistry with live fire, gathering,
+door and encounter callers. Trace temporary changes, collision, observer
+replay, manual removal, expiry, replacement and disposal of a copied region.
 
-Exercise replacement before dispatch, rejoin in the same session, logout,
-reused slots and interruption in tests/test_instance_menus.py,
-tests/test_zulrah_encounter.py, tests/test_food.py and tests/test_player_queue.py.
-Return to scenery ownership afterwards. Keep raid features paused.
+Inspect raw writes in VorkathSpecial.acid_barrage and the existing visual
+overlay operations before adding any API. Check whether stale cleanup can
+delete an identical replacement. Preserve nonblocking effects. Check
+tests/test_instance_region.py, tests/test_food.py and the affected zone
+and location tests. Keep raid content paused, including the Het backlog.
 
 ### Framework review order
 
 Continue in this order.
 
-1. Scheduling, queues, cancellation and stale callbacks.
-2. Scenery placement, replacement and restoration, including LocPlacement.
-3. Encounter lifecycle and participant management, including the existing
+1. Scenery placement, replacement and restoration, including LocPlacement.
+2. Encounter lifecycle and participant management, including the existing
    ToA Encounter and shared boss runtime.
 
 Keep raid features paused throughout this review. Reconsider the deferred

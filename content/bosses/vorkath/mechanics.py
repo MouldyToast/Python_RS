@@ -163,7 +163,7 @@ class VorkathSpecial:
 
             step(0)
 
-        self.manager.schedule(3, start)
+        self.manager.schedule_in_region(self.instance, 3, start)
 
     def ice_and_spawn(self):
         self.boss.anim_id = 7952
@@ -243,7 +243,7 @@ class VorkathSpecial:
             )
             self.manager.schedule(delay, summon)
 
-        self.manager.schedule(proj_hit_delay(end_time), freeze_and_launch)
+        self.manager.schedule_in_region(self.instance, proj_hit_delay(end_time), freeze_and_launch)
 
     def _tick(self):
         return self.manager._tick()
@@ -306,7 +306,7 @@ def dragon_breath(
         if special.active():
             on_land(player, special._tick())
 
-    special.manager.schedule(delay, land)
+    special.manager.schedule_in_region(special.instance, delay, land)
 
 
 def dragonfire_bomb(effect):
@@ -335,7 +335,7 @@ def dragonfire_bomb(effect):
         elif distance == 1:
             _hit(player, boss, random.randint(50, 60), special._tick())
 
-    special.manager.schedule(delay, land)
+    special.manager.schedule_in_region(special.instance, delay, land)
 
 
 def envenom(player, tick):

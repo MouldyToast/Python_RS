@@ -130,7 +130,7 @@ class VorkathInstanceScript(InstanceScript):
         )
         session.player_info_state.set_sequence(POKE_ANIM, 0)
         rising.anim_id = WAKE_ANIM
-        manager.schedule(6, lambda: self._wake(session, instance, rising))
+        manager.schedule_in_region(instance, 6, lambda: self._wake(session, instance, rising))
 
     def _wake(self, player, instance, rising):
         manager = self.manager
@@ -152,8 +152,7 @@ class VorkathInstanceScript(InstanceScript):
         if instance is None or instance.key != self.key:
             return
 
-        region = instance.region
-        manager.schedule(1, lambda: self._reset_after_kill(instance, region))
+        manager.schedule_in_region(instance, 1, lambda: self._reset_after_kill(instance))
         if (killer_session is not None
                 and manager.session_for_player(killer_session) is instance):
             self._award_head(killer_session, npc)
@@ -166,10 +165,8 @@ class VorkathInstanceScript(InstanceScript):
                 level=npc.level, receiver=player.username.lower(),
                 despawn_ticks=200, tick=self._tick())
 
-    def _reset_after_kill(self, instance, region):
+    def _reset_after_kill(self, instance):
         manager = self.manager
-        if manager.session_for_id(instance.id) is not instance or instance.region is not region:
-            return
         if any(n.type_id in (SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH)
                for n in manager.npcs.members(instance.id)):
             return

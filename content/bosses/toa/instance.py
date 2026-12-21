@@ -696,12 +696,8 @@ class ToaInstanceScript(InstanceScript):
         rs["spears"] = CrondisSpears(rs["encounter"])
         rs["palm"].ensure()
 
-        # Ground water containers: DEFERRED 2 ticks.  OBJ_ADD is a
-        # one-shot packet with no rebuild/zone-entry resend, and the
-        # players' REBUILD from the swap_region telejump lands this
-        # same tick — anything sent now is wiped client-side.
-        self.manager.schedule(
-            2, lambda: self._spawn_crondis_containers(session, rs))
+        self.manager.schedule_in_region(
+            session, 2, lambda: self._spawn_crondis_containers(session, rs))
 
     def _start_challenge(self, instance, room, enter=None):
         raid = instance.toa_raid
@@ -748,9 +744,7 @@ class ToaInstanceScript(InstanceScript):
         encounter = rs["encounter"]
         if not encounter.current() or encounter.room.stage == toa_scaling.EncounterStage.COMPLETED:
             return
-        region = self.manager.regions.get(session.id)
-        if region is None:
-            return
+        region = encounter.region
         players = self.manager._players_in(session)
         for sx, sz in crondis_container.SUPPLIES:
             ix, iz = region.to_instance(sx, sz)

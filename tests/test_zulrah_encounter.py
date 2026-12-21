@@ -226,6 +226,9 @@ class ZulrahRotationTest(unittest.TestCase):
             shrine = Shrine(patches, 0)
             manager = shrine.manager
             manager.session_for_player.return_value = None
+            shrine.instance.is_expired = lambda tick: False
+            manager.sessions[shrine.instance.id] = shrine.instance
+            manager.schedule_in_region.side_effect = InstanceManager.schedule_in_region.__get__(manager)
             manager.create.return_value = ("created", shrine.instance, (*LANDING, 0))
             manager.npcs.spawn.return_value = shrine.npc
             manager.finalize_entry = Mock(side_effect=lambda *_: setattr(

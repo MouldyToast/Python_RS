@@ -92,7 +92,7 @@ class ZulrahInstanceScript(InstanceScript):
                     or self.manager.session_for_player(player) is not instance):
                 return
             if (player.cur_x, player.cur_z) == instance.region.to_instance(*LANDING):
-                self.manager.schedule(1, await_movement)
+                self.manager.schedule_in_region(instance, 1, await_movement)
                 return
             npc = self.manager.npcs.spawn(instance, FORMS["green"], *POSITIONS["middle"])
             if npc is None:
@@ -105,7 +105,7 @@ class ZulrahInstanceScript(InstanceScript):
             self.fights[instance.id] = fight
             fight.start()
 
-        self.manager.schedule(1, await_movement)
+        self.manager.schedule_in_region(instance, 1, await_movement)
 
     def _ended(self, key, instance_id, **_):
         if key != self.key:

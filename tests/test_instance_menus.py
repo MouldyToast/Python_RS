@@ -260,6 +260,24 @@ class InstanceMenus(TestCase):
         self.manager.tick_reclaim(106)
         self.assertEqual(len(self.manager.npcs.members(instance.id)), 1)
 
+    def test_jad_wave_cannot_start_after_region_swap_in_same_session(self):
+        from content.bosses.jad.instance import JadInstanceScript, LOC_CAVE_ENTRANCE
+
+        JadInstanceScript().startup(self.bus, self.server)
+        self.server._players[1] = self.player
+        self.server.combat_system = Mock()
+        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2368, 5056, 0, 64, 64)
+        self.jump.side_effect = telejump
+        self.bus.publish("loc_op1", LOC_CAVE_ENTRANCE, session=self.player, info={})
+        session = self.manager.session_for_player(self.player)
+        self.regions.allocate.return_value = replace(session.region, uid=2, slot=1, base_x=6600)
+        room = instance_settings.InstanceRoom((9551,), (2412, 5114, 0))
+        self.assertTrue(self.manager.swap_region(session, room))
+        self.manager.tick_reclaim(105)
+        self.assertIs(self.manager.session_for_player(self.player), session)
+        self.assertFalse(self.manager.npcs.members(session.id))
+        self.server.combat_system.engage_npc.assert_not_called()
+
     def climb_ice(self):
         from content.bosses.vorkath.instance import VorkathInstanceScript
 
