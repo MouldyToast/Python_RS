@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give Crondis waterfalls a live depletion and refill cycle.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, route held items to live NPCs through the shared approach processor.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,20 +69,20 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Crondis waterfalls and item targeting
+## Active batch · Held item on NPC
 
-Start with cache 2796 in tests/test_food.py and the registered
-_on_fill_container. Compare CrondisPuzzleScript.fill, fillFromEmpty,
-drink and CrondisPuzzleEncounter.drainWaterfall with LocWorld
-swap_temporarily and process_reverts. Only 45398 has water. Verify
-the four placements, ordinary Fill and item use, stale and empty
-targets, 128 ticks minus 18 per extra player, wipe, completion, region
-release and energy. Move waterfall handling out of the instance script.
+Start at InteractionDispatcher._dispatch for OPNPCT. Compare OpenRune
+CrondisPuzzleScript.onOpNpcU, waterPalm and NPC interaction approach
+with on_op_npc_u_specific and start_npc_op. The registration is currently
+unreachable through the component-only dispatch. Route registered item
+uses through existing NPC movement and validation. Check held-slot and
+actor identity on arrival, invalid forms, replacement, delay, walking,
+pet morphs, spell targets and ordinary NPC options. Exercise the native
+packet against a live Crondis palm. Give direct and held-item watering
+one content owner.
 
-Then trace on_op_npc_u_specific through InteractionDispatcher and
-start_npc_op. The component handler currently bypasses that registration.
-Test held-slot validation, NPC identity and approach at dispatch and
-arrival before using it for palms. Preserve pet and spell handlers.
+Next compare CrondisAcid and the shared hazard cooldown, checking
+whether the existing instance effect and targeting owners suffice.
 Keep Wardens charging, obelisk attacks, phase progression, HP scaling
 and reward access separate from 11690 startup.
 

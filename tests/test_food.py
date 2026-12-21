@@ -1972,6 +1972,87 @@ class FoodTests(unittest.TestCase):
         self.raid_door(46161, 2)
         return instance, instance.toa_raid.game_state["crondis"]
 
+    def fill_container(self):
+        world = self.server.loc_world
+        instance = self.manager.session_for_player(self.player)
+        for sx, sz in ((3926, 5250), (3940, 5250), (3926, 5306), (3940, 5306)):
+            x, z = instance.region.to_instance(sx, sz)
+            if not world.loc_types:
+                world.loc_angles.setdefault((x, z, 0, 45398), (10, 0 if sz == 5250 else 2))
+            if world.live_loc_is(x, z, 0, 45398)[0] is not None:
+                self.server.bus.publish("loc_op1", 45398, session=self.player,
+                                        info={"id": 45398, "x": x, "z": z})
+                process_queues(self.player)
+                return
+        self.fail("No live Crondis waterfall")
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_crondis_waterfalls_use_live_placement_and_party_refill(self):
+        from content.bosses.toa import crondis_container as container
+
+        member = self.new_player("Member", 2)
+        instance = self.enter_toa(member=member, cached=True)
+        loader = self.server.map_loader = self.manager._regions_backend._map_loader
+        self.raid_door(46161, 2)
+        world = self.server.loc_world
+        dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
+        dispatcher.bus = self.server.bus
+        dispatcher.loc_world = world
+        player = self.player
+        player._collision_ref = world.collision
+        for sx, sz, angle in ((3926, 5250, 0), (3940, 5250, 0), (3926, 5306, 2), (3940, 5306, 2)):
+            pos = instance.region.to_instance(sx, sz)
+            self.assertEqual(world.live_loc_is(*pos, 0, 45398), (10, angle))
+        self.pass_crondis_barrier(instance)
+        for _ in range(2):
+            process_movement(player, loader)
+        x, z = instance.region.to_instance(3926, 5250)
+        player.cur_x = player.prev_x = x + 3
+        player.cur_z = player.prev_z = z + 5
+        world.begin_cycle(100)
+
+        def use(packet):
+            op, payload = packet
+            self.assertTrue(dispatcher.handle(player, op[0], payload))
+            process_interaction(player, loader, self.server.bus, self.server.tick)
+
+        fill = client_encoders.oploc(1, 45398, x, z)
+        use(fill)
+        self.assertEqual(world.live_loc_is(x, z, 0, 45398), (10, 0))
+        self.inv[0] = (27295, 1)
+        player.run_energy = 49
+        packet, payload = client_encoders.oploct(149 << 16, 0, 27295, 45398, x, z)
+        self.assertTrue(dispatcher.handle(player, packet[0], payload))
+        self.inv[1], self.inv[0] = self.inv[0], None
+        process_interaction(player, loader, self.server.bus, self.server.tick)
+        self.assertEqual(container.water(player, 1), 0)
+        self.inv[0], self.inv[1] = self.inv[1], None
+        use(client_encoders.oploct(149 << 16, 0, 27295, 45398, x, z))
+        self.assertEqual(container.water(player, 0), 100)
+        self.assertEqual(player.run_energy, 69)
+        self.assertTrue(is_delayed(player))
+        process_queues(player)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(world.live_loc_is(x, z, 0, 45399), (10, 0))
+        self.assertEqual(world.remaining_ticks(x, z, 0, 10), 110)
+        container.set_water(player, 0, 0)
+        use(fill)
+        self.assertEqual(container.water(player, 0), 0)
+        use(client_encoders.oploct(149 << 16, 0, 27295, 45399, x, z))
+        self.assertEqual(container.water(player, 0), 0)
+        world.process_reverts(209, ())
+        self.assertIsNone(world.live_loc_is(x, z, 0, 45398)[0])
+        world.process_reverts(210, ())
+        self.assertEqual(world.live_loc_is(x, z, 0, 45398), (10, 0))
+        player.run_energy = 50
+        use(fill)
+        self.assertEqual(container.water(player, 0), 100)
+        self.assertEqual(player.run_energy, 50)
+        self.toa._go_to_room(instance, "nexus")
+        self.assertIsNone(world.remaining_ticks(x, z, 0, 10))
+        world.process_reverts(320, ())
+        self.assertIsNone(world.live_loc_is(x, z, 0, 45398)[0])
+
     def pass_crondis_barrier(self, instance, op=2):
         x, z = instance.region.to_instance(3950, 5280)
         self.player.cur_x, self.player.cur_z = x + 1, z
@@ -2010,7 +2091,7 @@ class FoodTests(unittest.TestCase):
         for module in ("api.combat.combat_scripts.combat_nvp", "api.bosses.runtime.boss_combat"):
             self.enterContext(patch(module + ".encounter_registry", registry))
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         self.advance_death(4)
         self.player.hp = self.player.max_hp = 99
         self.player.stats[STAT_PRAYER][0] = 30
@@ -2117,7 +2198,7 @@ class FoodTests(unittest.TestCase):
         palm.absorb(palm.npc, 30)
         self.player.cur_x = croc.cur_x + 3
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         self.advance_death(3)
 
         def advance():
@@ -2143,14 +2224,14 @@ class FoodTests(unittest.TestCase):
         # Turn back west so the east spawn stays inside the challenge.
         self.player.cur_x, self.player.cur_z = third[0] - 3, third[1]
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         self.assertEqual(advance(), third)
         self.assertEqual(advance(), (third[0] - 1, third[1]))
 
     def test_crondis_targets_live_water_carrier_then_palm_and_rejects_ghost(self):
         instance, state, croc = self.active_crocodile()
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         state["palm"].absorb(state["palm"].npc, 30)
         self.advance_death(3)
         self.assertIsNone(croc.target_index)
@@ -2216,7 +2297,7 @@ class FoodTests(unittest.TestCase):
             process_movement(self.player, self.manager._regions_backend._map_loader)
         palm = state["palm"]
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         filled = self.inv[0]
         self.inv[0] = None
 
@@ -2236,12 +2317,12 @@ class FoodTests(unittest.TestCase):
         self.inv[0] = None
         pour()
         self.assertEqual(palm.water, 100)
-        self.raid_door(45398)
+        self.fill_container()
         self.send_inputs(self.player, client_encoders.if_buttonx(149 << 16, 3, 2, 27295))
         self.raid_reply(1)
         pour()
         self.assertEqual(palm.water, 100)
-        self.raid_door(45398)
+        self.fill_container()
         pour()
         self.assertEqual(palm.water, 175)
         self.assertIsNone(self.inv[2])
@@ -2251,7 +2332,7 @@ class FoodTests(unittest.TestCase):
 
         instance, _, _ = self.start_spears()
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         raid = instance.toa_raid
         spears = raid.game_state["crondis"]["spears"]
         tiles = [(self.player.cur_x, self.player.cur_z)]
@@ -2280,7 +2361,7 @@ class FoodTests(unittest.TestCase):
         instance, _, _ = self.start_spears()
         state = instance.toa_raid.game_state["crondis"]
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         self.advance_death(4)
         self.assertIn(self.player.combat.identity, state["hazards"].ready_at)
         self.assertEqual(state["hazards"].recent_hits(self.player, self.server.tick), 1)
@@ -2320,11 +2401,14 @@ class FoodTests(unittest.TestCase):
         self.assertTrue(instance.region.contains(croc.cur_x, croc.cur_z))
         first_spawn = croc.cur_x, croc.cur_z
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         palm = state["palm"].npc
         self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
         self.assertGreater(state["palm"].water, 0)
-        self.raid_door(45398)
+        self.fill_container()
+        world = self.server.loc_world
+        tile = instance.region.to_instance(3926, 5250)
+        self.assertEqual(world.remaining_ticks(*tile, 0, 10), 128)
         croc.dead = True
         croc.hp = 0
         self.advance_death(1)
@@ -2335,6 +2419,8 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(state["palm"].water, 0)
         self.assertFalse(state["hazards"].ready_at)
         self.assertFalse(state["hazards"].history)
+        self.assertIsNone(world.remaining_ticks(*tile, 0, 10))
+        self.assertEqual(world.live_loc_is(*tile, 0, 45398), (10, 0))
         self.assertEqual(state["palm"].npc.type_id, 11700)
         self.assertNotIn((27295, 1), self.inv)
         self.advance_death(35)
@@ -2405,7 +2491,7 @@ class FoodTests(unittest.TestCase):
         self.advance_death(3)
         self.assertEqual(advance(), start)
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
         self.assertEqual(state["palm"].water, 100)
         croc.frozen_until = self.server.tick + 2
@@ -2433,7 +2519,7 @@ class FoodTests(unittest.TestCase):
         self.assertIsNotNone(croc.route_destination)
         croc.cur_z += 1
         self.player.cur_x, self.player.cur_z = croc.cur_x - 1, croc.cur_z
-        self.raid_door(45398)
+        self.fill_container()
         self.advance_death(1)
         self.assertEqual(state["palm"].water, 90)
         self.assertIsNone(croc.route_destination)
@@ -2562,7 +2648,7 @@ class FoodTests(unittest.TestCase):
         def empty():
             self.server.bus.publish("held_op2", 27295, session=self.player, slot=0)
 
-        self.raid_door(45398)
+        self.fill_container()
         empty()
         self.raid_reply(2)
         self.assertEqual(container.water(self.player, 0), 100)
@@ -2601,7 +2687,7 @@ class FoodTests(unittest.TestCase):
         self.inv[0] = (27295, 1)
 
         def water():
-            self.raid_door(45398)
+            self.fill_container()
             palm = state["palm"].npc
             self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
 
@@ -2614,6 +2700,9 @@ class FoodTests(unittest.TestCase):
         for _ in range(2):
             water()
         self.assertFalse(state["containers"])
+        tile = instance.region.to_instance(3926, 5250)
+        self.assertIsNone(self.server.loc_world.remaining_ticks(*tile, 0, 10))
+        self.assertEqual(self.server.loc_world.live_loc_is(*tile, 0, 45398), (10, 0))
         self.assertFalse(state["crocs"].actors)
         self.assertNotIn((27295, 1), self.inv)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.COMPLETED)
@@ -2999,7 +3088,7 @@ class FoodTests(unittest.TestCase):
         palm = state["palm"].npc
         self.assertIsNotNone(palm)
         self.inv[0] = (27295, 1)
-        self.raid_door(45398)
+        self.fill_container()
         with patch.object(self.server.npc_world, "spawn", return_value=None) as spawn:
             self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
             spawn.assert_not_called()

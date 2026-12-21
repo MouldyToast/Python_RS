@@ -23,7 +23,7 @@ from api.player_output.ui_api import (
     if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
     mes, run_client_script, translate_target,
 )
-from content.bosses.toa import crondis_container, toa_mechanics, toa_party, toa_scaling, wardens
+from content.bosses.toa import crondis_container, crondis_waterfalls, toa_mechanics, toa_party, toa_scaling, wardens
 from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
 from content.bosses.toa.crondis_hazards import CrondisHazards
 from content.bosses.toa.crondis_palm import CrondisPalm, STAGES as PALM_STAGES
@@ -74,8 +74,6 @@ LOC_GROUPING_OBELISK = 46068        # toa_grouping_board
 NEXUS_ENTER = (3552, 5152)          # Nexus center tile
 LOBBY_EXIT  = (3359, 9113, 0)       # overworld, near lobby entry loc
 
-
-CRONDIS_WATERFALLS = (45398, 45399)
 
 # ======================================================================
 # Zebak constants (ZebakDetector.java + toa_npc_definitions.txt)
@@ -473,8 +471,7 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("npc_op2", ZEBAK_JUG,
                                 self._on_jug_hit)
 
-        for loc_id in CRONDIS_WATERFALLS:
-            bus.subscribe_if_absent("loc_op1", loc_id, self._on_fill_container)
+        crondis_waterfalls.register(bus, server.loc_world, self.travel.instance_for)
         crondis_container.register(bus, server, self.travel.instance_for)
 
         bus.subscribe_unbound("instance_started", self._on_started)
@@ -754,24 +751,6 @@ class ToaInstanceScript(InstanceScript):
             rs["containers"].append(obj)
         rs["spears"].hide()
 
-    def _on_fill_container(self, session, info, **_):
-        instance = self.travel.instance_for(session)
-        if instance is None or instance.toa_raid.current_room != "crondis":
-            return
-        state = instance.toa_raid.game_state["crondis"]
-        if not self._crondis_active(instance, state):
-            return
-        slot = crondis_container.held_slot(session)
-        if slot is None:
-            self.manager._mes(session, "You need a water container to fill.")
-            return
-        if crondis_container.water(session, slot) >= crondis_container.CAPACITY:
-            self.manager._mes(session, "Your container is full.")
-            return
-        crondis_container.set_water(session, slot, crondis_container.CAPACITY)
-        session.player_info_state.set_sequence(crondis_container.PICKUP)
-        self.manager._mes(session, "You fill the water container.")
-
     def _on_water_palm(self, session, npc, info, **_):
         inst_session = self.travel.instance_for(session)
         if inst_session is None or inst_session.toa_raid.current_room != "crondis":
@@ -804,6 +783,7 @@ class ToaInstanceScript(InstanceScript):
         raid = inst_session.toa_raid
         self._do_complete_room(inst_session, raid, raid.room_states["crondis"])
         rs["crocs"].clear()
+        crondis_waterfalls.restore(self.server.loc_world, inst_session)
         self._clear_crondis_supplies_and_hazards(inst_session, rs, notify=True)
         self.manager._message_occupants(
             inst_session,
@@ -1661,6 +1641,7 @@ class ToaInstanceScript(InstanceScript):
             state["crocs"].reset()
             state["hazards"].clear()
             state["palm"].reset()
+            crondis_waterfalls.restore(self.server.loc_world, session)
             for player, _ in players:
                 crondis_container.remove_all(player)
         elif room.room_key == "wardens1" and not raid.tombs_failure:
