@@ -1,332 +1,70 @@
 # Python_RS refactor
 
-Build a lightweight revision 243 gameplay framework with clear ownership and
-simple content scripts. This is the sole roadmap and handover. [AGENTS.md](AGENTS.md)
-defines the [review process](AGENTS.md#source-driven-architecture-review)
-and engineering constraints. Source and tests determine current behaviour.
-
-## Starting prompt
-
-Reuse this prompt at the start of each session. Choose the area and mode
-on first use. The example is inactive until the user sends it.
-
-> Continue MouldyToast/Python_RS on `rev243_refactor`. Read AGENTS.md and
-> PYTHON_RS_REFACTOR.md in full. Resume the saved checkpoint. Only if
-> idle, start a review only of `api/instances/`. Follow the workflow and
-> push verified work to the same branch.
-
-For autonomous implementation after mapping and planning, replace
-“start a review only of” with “start a full refactor of” on first use.
-After starting, **continue** resumes the saved mode. A completed area
-stays **complete**, distinct from **idle**. Repeating the prompt cannot
-restart it or expand a review into implementation. Name a new area or
-explicitly change the mode to proceed beyond that boundary.
+[AGENTS.md](AGENTS.md#eight-objectives) defines the eight objectives.
+This file holds the scope, reference pin and next action.
 
 ## Current checkpoint
 
 | Field | Saved state |
 | --- | --- |
-| Area and scope limits | Unset. Raid features remain paused. |
-| Mode and phase | Idle. No review or implementation in progress. |
-| Reviewed source baseline | None |
-| Evidence, decisions and ordered items | None |
-| Unfinished checks or blockers | None |
+| Area and mode | Idle. No area selected. Raid features paused. |
+| Phase and reviewed revision | None |
+| Map coverage, decisions and ordered work | None |
+| Open checks or blockers | None |
 | Next action | Wait for a starting prompt. |
 
-## How to maintain this plan
+## Start or continue
 
-Follow the [workflow](AGENTS.md#source-driven-architecture-review). Replace
-the checkpoint in place. During an active review keep a compact list under
-it, grouped by responsibility. Record the existing owner and caller,
-OpenRune counterpart, overlap or gap, decision and reason. For proposed
-changes include the intended owner, callers to migrate, path to retire and
-acceptance checks. Distinguish untraced paths from confirmed gaps.
+Reusable prompt, active only when sent by the user. Choose the area and
+mode on first use.
 
-Save the actual source revision reviewed. On resume compare it to HEAD and
-local edits, then recheck affected callers across the repository. Rebuild
-inventories from source. Keep only decisions still needed for the work.
-Remove completed detail once Git preserves it. Deferred leads never select
-the next item. Keep this document as the only handover.
+> Continue MouldyToast/Python_RS on `rev243_refactor`. Read AGENTS.md and
+> PYTHON_RS_REFACTOR.md in full. Resume the checkpoint. Only if idle,
+> start a review only of `api/instances/`. Push verified work to this branch.
 
-## Reference and environment
+**Review only** is the default. Map the entire area, compare it with
+OpenRune and plan the work. Stop before implementation. **Full refactor**
+adds implementation and verification, one responsibility at a time.
+**Continue** preserves the saved mode and scope. Mark finished work complete.
+Repeating the prompt cannot restart it or expand a review into implementation.
 
-Use [OpenRune revision 243](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
-at `8151c2e9709c64511d3fbdf4f476b2b48786c338`. Before comparison run
-`sh /workspace/references/sync-reference.sh openrune` when available.
-Otherwise verify the pin directly against upstream. Check the full HEAD
-and keep reference sources stable during comparison. For browser changes
-refresh TSPS with the same helper using `tsps` or verify upstream main
-directly. Record the full revision used.
+Update the checkpoint in place. Track modules reviewed and outstanding.
+For each responsibility note the current owner, caller, reference, overlap
+or gap and decision. For changes name the intended owner, migrations,
+retired path and acceptance checks. Recheck affected evidence against
+HEAD, local edits and new callers on resume. Rebuild inventories from
+source. Keep history in Git and unrelated discoveries out of the queue.
+
+## Setup and reference
+
+Reuse the checkout, dependencies and references. Prefer `/workspace/Python_RS`,
+then search the workspace. Clone the target branch from
+[Python_RS](https://github.com/MouldyToast/Python_RS) only if missing.
+Check origin, branch and working tree. Fetch `origin rev243_refactor`,
+compare heads and fast-forward when safe. Preserve concurrent work.
+Do not add worktrees or rewrite history.
+
+Verify [OpenRune](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
+at `8151c2e9709c64511d3fbdf4f476b2b48786c338` before comparison.
+Use `sh /workspace/references/sync-reference.sh openrune` when available
+or verify directly upstream. Check the full HEAD and keep references
+read-only during comparison. Use the same helper with `tsps` for browser work.
 
 ## Verification commands
 
-Follow [AGENTS.md](AGENTS.md#verification-and-delivery) for the required
-coverage. Run from the checkout with Python 3.12+, Node and the existing
-test dependencies. When needed, locate the existing OpenRS2 cache 2796.
-Check project files and attachments before downloading or requesting it.
-Point `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the same extracted
-cache directory in the current environment. Set
-`PYTHON_RS_CHROMIUM` when using system Chromium. For focused development
-use `python -m unittest` with a dotted case or method. For grouped checks
-and the final pass use [tools.verify](tools/verify.py). It validates
-the cache for Python runs, prints a short summary and saves detailed
-logs and timings under a unique temporary directory. Set `TMPDIR` to an
-existing scratch directory to choose its parent. Check the exit status
-and counts. Empty selection, skips and failures require investigation.
+Follow [the impact rules](AGENTS.md#verification-and-delivery). Reuse Python
+3.12+, Node and cache 2796. Check project files and attachments before
+requesting or downloading a missing cache. Set `OSRS_CACHE_2796` and
+`PYTHON_RS_TEST_CACHE` to its extracted directory. Set `PYTHON_RS_CHROMIUM`
+for system Chromium.
 
-## Delivery and handover
+- Focused checks use `python -m unittest` with a dotted test name.
+- Grouped checks use `python -m tools.verify` with test names or Node files.
+- Full coverage uses `python -m tools.verify --full`. Keep Playwright
+  isolated from CPU-heavy work.
 
-Use [verification and delivery](AGENTS.md#verification-and-delivery).
-For reviews, report the baseline, findings, unknowns and document checks.
-For implementation, compare starting and fetched commits with
-`git diff --name-status -M` and `git diff --numstat -M`. Explain ownership,
-caller migrations and removals. Separate production line totals (+/−/net)
-from tests, documentation and data. Report failures, skips, automated and
-manual coverage and remaining gaps. Update the active phase, decisions
-and next authorised item. Preserve unrelated work and verify remote files.
+## Deferred work
 
-## Deferred notes
-
-<details>
-<summary>Historical client and gameplay leads — inactive, recheck before use</summary>
-
-Recheck these leads against source before use. They do not select work.
-Add only a brief pointer for new unrelated discoveries.
-
-## Outstanding client and interface checks
-
-**Bank client follow-up** · Verify live revision 243 bank tutorial entry,
-Escape and Finish, looting-bag dismissal and the group-storage round trip.
-Check CS2 294, 3406–3413 and the bank grid after stop and full retransmit.
-Keep unsupported container views and individual looting-bag withdrawals
-separate from display ownership.
-
-**Retrieval client follow-up** · Capture live native and browser 243 clicks
-on 602:3, 6 and 10. Check the item ID and slot from CS2 1985/1992, fee
-display from 3478 and discard replies against the registered packet tests.
-
-**Exchange client follow-up** · Capture native 243 clicks on 465:26,
-465:24, 467:0 and 402:5–12 and compare them with the registered packet
-tests. Check browser market slot updates, CS2 750, 773, 778 and 779,
-object and count replies and BrowserWidgetActions before enabling the
-exchange windows. Verify the price display with varp 5753. Keep high-value
-trading, platinum, mixed-currency display IDs, third-slot payouts, Modify,
-repeat offers and custom percentages separate from modal input. The current
-transaction and stockmarket packet paths use signed 32-bit prices and
-coin totals. A native object reply has no prompt ID to distinguish two
-consecutive searches.
-
-**Shipwright client follow-up** · Capture native and browser 243 list
-selection and redraw on 819:38. Check CS2 7144, 9768, 9771 and 9772
-including deselection and resizing. Verify whether an independent
-819:5 request is needed after redraw. Check the browser producer's
-item IDs, slots and grants before enabling 819/806 in BrowserWidgetActions.
-Keep a single transaction per click when checking local buy triggers.
-
-**Browser input follow-up** · The gameframe script list includes 109
-(name) but lacks 108 (count) and 110 (string). Check the browser relay
-and widget listeners for TRIGGER_ONDIALOGABORT (84), CS2 138 and
-meslayer_close before enabling other inputs. Verify keyboard submit,
-Escape, replacement and walking with cache 2796 and the TSPS client.
-Native count replies contain only the amount, so a late packet after a
-second count opens cannot be distinguished by a prompt ID.
-
-**Chat reply limitation** · Native pause replies carry a component and
-row. Two successive identical prompts cannot be distinguished by a token.
-Verify the visible menu and reply order on both clients.
-
-**Browser chat follow-up** · Thammaron's dismantle starts with objectbox
-193 before the confirmation. Check CS2 2868 and 2869, IF_SETOBJECT and
-IF_SETTEXT, the rendered Continue button and Space. BrowserWidgetActions
-does not yet relay 193:0. Check double item statements, message and
-chathead continuations and skillmulti 270 separately against cache 2796.
-
-**POH client follow-up** · Check native room and furniture selection with
-mouse and number shortcuts. BrowserWidgetActions currently restricts
-non-chat resume input to sailing. Verify browser CS2 652, 1405 and 1632
-and the emitted components and slots before enabling 212 and 458.
-
-**Nexus follow-up** · Capture native 243 IF_BUTTOND targets for empty
-panels, occupied rows, reorder and left-click. Check CS2 2360 and 2361
-against the runtime component and sub IDs. BrowserWidgetActions lacks
-19 and the browser relay currently handles inventory moves only. Verify
-the browser producer and release path before enabling configuration.
-Keep rune payment, quest and stat checks (CS2 2664), alternate radio
-selection (2650) and house access rules separate from modal ownership.
-
-**Fairy ring follow-up** · POH furniture 29228 and 29229 has definitions
-in superior_garden.py but no ring travel handlers. Keep POH access,
-quest, staff and visited-destination rules separate from modal actions.
-Investigate the unrelated XP drops listener on 122:0 separately. Script
-999 reports unsupported opcode 8022 on browser login.
-
-**Equipment follow-up** · Check the browser player preview on 84 against
-the cache model and TSPS widget renderer. The character was absent from
-the centre of the panel in Chromium. Keep price calculation and follower
-gameplay separate from panel ownership.
-
-**World switcher follow-up** · World hopping remains separate. Before
-enabling world entries or favourites, verify the world list source,
-CS2 747, dynamic row operations and the transfer and save lifecycle.
-
-**Music follow-up** · Browser gameplay MIDI playback remains separate.
-The relay in net/browser_server.py lacks MIDI_SONG_V2 and MIDI_SONG_STOP.
-Trace TSPS playback and cancellation before extending the title synth.
-Keep playlist editing separate. Validate the source indices in
-data/music_regions.json before changing regional track assignments.
-Fourteen regions have indices beyond the 893 music records in cache 2796.
-Keep area indices distinct from the 868 visible jukebox slots.
-Before unifying scripted playback, verify boarding and shipyard fades,
-repeat sends and exit timing. Their _play_music calls bypass MusicSystem
-and the gangplank writes varp 3883 directly.
-
-**Orb follow-up** · CS2 2792 also uses the special orb for Wind Mote
-Release when 9482 selects sailing wind. Verify the charge source, locked-in
-facility and sailing owner before implementing that action. XP setup Save
-and Discard close the modal. Editing and persisting tracker goals is a
-separate gameplay feature.
-
-**Browser frame limitation** · The browser currently renders gameplay
-root 161. IF_MOVESUB is absent from net/browser_server.py's relay map,
-BrowserWidgetActions clears mounts on IF_OPENTOP and OsrsClient clears
-unsupported roots. Verify the complete root and subinterface move path
-before enabling other browser layouts. Test native frame moves separately
-from browser replacements on 161.
-
-**Native drag verification** · When a live revision 243 RuneLite session
-is available, compare IF_BUTTOND item IDs after CS2 6013, 285, 298 and
-705 with the packet cases in tests/test_web_inventory.py and
-tests/test_storage_input.py. Check an empty drop, an occupied swap and
-a non-adjacent bank insert in both directions. Confirm the new positions
-after reopening the interfaces. The browser snapshots backpack IDs before
-the listener. Keep its replay checks separate from native widget redraws.
-
-**Browser follow-up** · BrowserWidgetActions does not currently list
-100 or 300 among its supported widget actions. Verify the browser's
-actual item IDs, sub indices and operation grants before expanding it.
-Keep the paired shipyard shop distinct from the standalone picker.
-
-**Set interface follow-up** · CS2 8023 also recognises a full set of noted
-components for Pack. Python currently packs the listed unnoted components.
-Verify the intended input preference before extending it. BrowserWidgetActions
-does not currently list 430/451 among its supported widget actions. Verify
-the browser item ID and slot path separately before adding support.
-
-## Deferred gameplay
-
-These are open questions for later work. Recheck them against the branch
-before acting on them.
-
-### Paused raid content
-
-Retain these notes for later. Resume Het only when raid work is active again.
-
-Start with a cached 46164 route and barrier 45135 in tests/test_food.py.
-Two loose mirror spawns (3689, 5285) and (3675, 5289) cover nonblocking
-45325 on layer 2 in cache 2796. The third (3675, 5271) is empty on that
-layer. Test both cases first. Extend LocWorld's placement ownership to
-restore the original shape, angle, collision and observer output on
-removal. Avoid scanning all world locations per piece. Do not restore
-over a newer placement or leave a deleted marker hiding static scenery.
-Compare HetBoard.build, solidify, refresh and clear with LocPlacement
-and Encounter.schedule. Verify a second draft in one attempt, a wipe
-during the two-tick rise and a reused region. Keep 11706 protected and
-damage, XP and exit 45131 locked until the beam can weaken the seal.
-
-Use pinned HetPuzzleTables.kt for four layouts and team health.
-Its 64104 and 64105 are server-only and absent from cache 2796.
-Check all four layouts against the copied map, including shape 11
-mirrors and shape 10 barriers, both blocking one tile.
-Trace HetPuzzleScript pickup, place, rotate, push and clean for 27296
-and 45455–45457. Test full inventory, failed transfer rollback, dirty
-and fixed restrictions, two observers, removal on departure and reset.
-Then compare mineSeal and damageSeal, 11707, ToaPickaxeStorage tier order,
-headbar 10, hitmark 43, glow and interruption before enabling progress.
-Keep Wardens charging, obelisk attacks, phase progression, HP scaling
-and reward access separate from 11690 startup.
-
-**Encounter HUD** · Keep interface 303 separate from NPC headbars.
-Trace ToaHpBar and BossHpBarScript against CS2 2099 and 2376 before
-adding a player HUD. Verify 1682/1683, 6099/6100 and 12401, ownership
-against sailing and settings, point one tick after a form change and
-cancel on leave, wipe or replacement. Check fade at +5 and clear at +9.
-The pin's script numbers and argument counts diverge from 243. Verify
-browser mounting on 161:2 and script and colour relay before enabling.
-
-**Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
-producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter
-and ApmekenBaboons with registered content before enabling progress. Only
-Zebak has a path boss completion caller. Wardens and the reward crystal lack
-a verified completion route to the tomb. Keep the individual reward exit
-separate from granting access or loot.
-
-**Related checks** · Check wipe fade, minimap and music separately. Verify pit-fall callers
-and the movement, swimming and hazard scheduling rules for GreatRoar,
-TidalWaves and ZebakPoison before extending encounter mechanics.
-Keep content-specific movement and damage separate from shared death timing.
-
-### Other deferred gameplay
-
-**PvP overhealing** · OpenRune disables food overheal during active PvP.
-Python_RS has a Death Charge reader for `last_combat_pvp` but no verified
-production writer. Check the player combat path before adding this
-restriction. Wilderness location or NPC combat alone is insufficient.
-
-**Unverified Boost actions** · Param 451 exposes Boost on Prayer
-9759–9760 and Hitpoints 9768–9769. The pin only scripts Crafting.
-[Stat recovery](api/stats/player_regen.py) treats these resources
-separately. Establish whether drained points can be restored, any
-reuse limits and the overboost rules before enabling either pair in
-[SkillcapePlugin](content/items/skillcapes.py). Verify worn Agility
-13340–13341 button 3 separately against the held stamina action.
-
-There are no existing players. Keep the JSON save format and use
-recorded visits for Farming cape access without a backfill.
-
-**Unverified cape rules** · Preserve current spellbook access and
-stamina behaviour until limits and unlocks are established. Keep Max
-Features rows 2–3 (Ring of Life and Commune), boat actions and rename
-separate until their rules are known. Leave held Teleports row 20 and
-worn Skilling Areas rows 5–6 disabled pending Boat and Last Boat rules.
-
-**Personal Home remains unresolved.** Held Construction button 6
-(Tele to POH) returns "Nothing interesting happens." Held Construction
-Home row 1, held Max row 10 and both worn portal menus' row 1 do
-nothing with an owned house. Also check worn Construction button 4
-and Max button 2. The pin lists named portals only. CS2 1077 and
-1079 control preference 4744, and 14670 controls building mode.
-Verify whether those preferences and the same access checks apply to
-each cape option before enabling Home. Keep entry and exit with
-[ConstructionPlugin.resolve_house_teleport](content/skills/construction/construction.py)
-and preserve spell and tablet timing and payment.
-
-**Boat spells remain refusal-only.** Before enabling travel on 218:82
-or 218:83, verify when selection type 6 versus 7 applies, eligible docks
-and the landing or boarding rule for type 8. Compare DB rows 7314–7316,
-CS2 8997 and 9081, `SailingState`, `previous_boat_slot` and
-`open_boat_selection`. A saved dock or pose alone does not establish
-eligibility. The pin supplies no successful boat spell. Preserve the
-two menu choices and avoid payment until the destination is valid.
-
-Diary-dependent alternate tablet destinations and toggles remain
-deferred. The pin lacks those unlocks. Keep the Varrock diary refusal
-separate and preserve the server's completed-quest defaults.
-
-- **God spell drains remain unresolved.** Components 54–56 land damage
-  without a stat effect in [direct spells](content/skills/magic/elemental_spells.py).
-  The pin's `MagicSpellChecks.isGodSpell` feeds Charge damage. It lacks a
-  drain handler, and objects 3309–3311 do not establish target eligibility,
-  amount, stacking or accurate-zero behaviour. Do not infer those rules
-  from Ancient Shadow. Keep arena unlocks separate.
-- **Deferred Magic gaps** include browser spell targeting of NPCs and
-  players and missing Corruption hit consumers. Keep player-target Grasp
-  with the PvP spell path.
-- **Boss gap** · OpenRune's `WildernessBear.resetFight` grants a one-use
-  guaranteed Ice freeze on spawn and respawn for Callisto (6609) and
-  Artio (11992). NPC 6503 is the Clan Cup variant. Python_RS has combat
-  cards but no matching reset. Keep the grant with boss content. When
-  available, claim before splash and bypass resistance and immunity once.
-- **Other open issues** include cave 3650's entry warning and the missing
-  playtime source for Account Summary (currently zero).
-
-</details>
+[Client checks](https://github.com/MouldyToast/Python_RS/blob/a40a1ddc3ec9d9e3dfe29c1628e702fc5cd7eda6/PYTHON_RS_REFACTOR.md#outstanding-client-and-interface-checks)
+and [gameplay notes](https://github.com/MouldyToast/Python_RS/blob/a40a1ddc3ec9d9e3dfe29c1628e702fc5cd7eda6/PYTHON_RS_REFACTOR.md#deferred-gameplay)
+are preserved in Git. Revalidate only when explicitly in scope.
