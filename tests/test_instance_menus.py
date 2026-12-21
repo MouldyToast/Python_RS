@@ -176,6 +176,35 @@ class InstanceMenus(TestCase):
         reset, = npcs.members(instance.id)
         self.assertEqual(reset.type_id, SLEEPING_VORKATH)
 
+    def test_vorkath_acid_cleanup_preserves_a_new_pool_on_the_same_tile(self):
+        from content.bosses.vorkath import mechanics
+        from engine.game.loc_world import LocWorld, _zone_queue
+        from engine.routefinder.collision_map import CollisionFlagMap
+
+        self.addCleanup(_zone_queue.clear_pending)
+        self.server._players[1] = self.player
+        self.climb_ice()
+        process_queues(self.player)
+        instance = self.manager.session_for_player(self.player)
+        boss, = self.manager.npcs.members(instance.id)
+        self.player.hp = 50
+        effect = SimpleNamespace(session=self.player, npc=boss, tick=100, encounter=Mock())
+        special = mechanics.VorkathSpecial(effect, self.manager, instance)
+        world = self.server.loc_world = LocWorld(CollisionFlagMap(), {})
+        x, z = self.player.cur_x + 2, self.player.cur_z
+        with patch.object(special, "candidate_tiles", return_value=[(x, z)]), patch.object(
+                mechanics, "_ground_projectile"):
+            special.acid_barrage()
+            self.server.tick = 103
+            self.manager.tick_reclaim(103)
+        self.assertEqual(world.live_loc_is(x, z, 0, 32000), (10, 0))
+        current = world.place_loc(x, z, 0, 32000, 10, 0, duration=8)
+        self.manager.npcs.remove(instance, boss)
+        self.manager.tick_reclaim(104)
+        self.assertEqual(effect.encounter.damage_scale, 1.0)
+        self.assertEqual(world.remaining_ticks(x, z, 0, 10), 8)
+        self.assertTrue(current.remove())
+
     def test_vorkath_spawn_chases_without_automatic_combat(self):
         from api.combat.npc_targeting import process_aggression, process_retaliates
         from content.bosses.vorkath import mechanics

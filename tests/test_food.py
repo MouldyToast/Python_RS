@@ -3432,10 +3432,53 @@ class FoodTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = member.cur_x, member.cur_z
         return instance, raid.game_state["zebak"], member
 
+    def land_acid(self, instance, hazards, *tiles):
+        hazards["pending_acid"] = [(*tile, 45570) for tile in tiles]
+        with patch.object(self.toa, "_spawn_boulders"), patch.object(self.toa, "_spawn_jugs"):
+            self.toa._vomit_landing(instance, hazards)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_zebak_acid_owns_only_its_layer_and_current_placement(self):
+        instance, hazards, _ = self.start_zebak(cached=True)
+        world = self.server.loc_world
+        x, z = self.player.cur_x, self.player.cur_z
+        collision = world.collision.get(x, z, 0)
+        self.land_acid(instance, hazards, (x, z), (x + 1, z))
+        self.assertEqual(dict(world.visual_changes())[x, z, 0, 2]["id"], 45570)
+        self.assertEqual(world.collision.get(x, z, 0), collision)
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+        with patch("engine.game.loc_world._send_loc_add_to") as replay:
+            PlayerZoneUpdateProcessor(world)._send_zone_persistent(self.player, (x >> 3, z >> 3, 0))
+            replay.assert_any_call(self.player, 45570, x, z, 0, 10, 0)
+        current = world.place_loc(x, z, 0, 45570, 10, 0, duration=7)
+        with patch.object(self.toa, "_queue_zebak_hit") as hit:
+            self.toa._acid_damage(instance, hazards)
+            hit.assert_not_called()
+        with patch("engine.game.loc_world._zone_queue") as queue:
+            self.toa._clear_zebak_hazards(instance, hazards)
+            queue.queue_loc_del.assert_called_once_with(x=x + 1, z=z, level=0, shape=10, angle=0)
+        self.assertEqual(world.remaining_ticks(x, z, 0, 10), 7)
+        self.assertTrue(current.remove())
+
+    def test_jug_clears_owned_pools_only_within_two_tiles(self):
+        instance, hazards, _ = self.start_zebak()
+        x, z = self.player.cur_x, self.player.cur_z
+        self.land_acid(instance, hazards, (x, z), (x + 2, z - 2), (x + 3, z))
+        world = self.server.loc_world
+        replacement = world.place_loc(x, z, 0, 45570, 10, 0)
+        jug = self.manager.npcs.spawn_at(instance, 11735, x, z)
+        hazards["jugs"].add(jug.life_id)
+        self.server.bus.publish("npc_op4", 11735, session=self.player, npc=jug, info={})
+        self.assertFalse(hazards["jugs"])
+        self.assertEqual(set(hazards["acid_tiles"]), {(x + 3, z)})
+        self.assertEqual(world.live_loc_is(x + 2, z - 2, 0, 45570), (None, None))
+        self.assertTrue(replacement.active)
+        self.assertTrue(hazards["acid_tiles"][x + 3, z].active)
+
     def test_zebak_acid_lands_after_one_tick_and_kills_through_combat(self):
         instance, hazards, member = self.start_zebak()
         player = self.player
-        hazards["acid_tiles"].append((player.cur_x, player.cur_z))
+        self.land_acid(instance, hazards, (player.cur_x, player.cur_z))
         player.hp = 5
         player.combat.poison_immune_until = 200
         instance.toa_raid.get_player("member").is_ghost = True
@@ -3793,7 +3836,7 @@ class FoodTests(unittest.TestCase):
 
     def test_zebak_hit_is_cancelled_on_exit(self):
         instance, hazards, member = self.start_zebak()
-        hazards["acid_tiles"].append((self.player.cur_x, self.player.cur_z))
+        self.land_acid(instance, hazards, (self.player.cur_x, self.player.cur_z))
         self.advance_death(2)
         self.toa.default_leave_flow(self.player)
         self.advance_death(1)
@@ -3807,7 +3850,7 @@ class FoodTests(unittest.TestCase):
         raid = instance.toa_raid
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
-        hazards["acid_tiles"].append((self.player.cur_x, self.player.cur_z))
+        self.land_acid(instance, hazards, (self.player.cur_x, self.player.cur_z))
         hazards["encounter"].schedule(3, self.toa._spawn_waves, instance, hazards)
         with patch("engine.game.loc_world._zone_queue") as queue:
             self.advance_death(2)

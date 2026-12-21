@@ -21,7 +21,6 @@ from api.player_output.output import (
     _send_player_spotanim, _send_proj_anim,
 )
 from api.player_output.ui_api import mes
-from engine.game.loc_world import _zone_queue
 from engine.game.proj_types import proj_end_time, proj_hit_delay
 
 VORKATH_SHIELDS = ANTIFIRE_SHIELDS | {8282, 11710}
@@ -126,30 +125,24 @@ class VorkathSpecial:
             self.encounter.damage_scale = 0.5
             level = self.boss.level
             loc_world = self.server.loc_world
-            for x, z in pools:
-                loc_world._changes[(x, z, level, 2)] = {
-                    "id": ACID_POOL, "shape": ACID_POOL_SHAPE, "angle": 0,
-                }
-                _zone_queue.queue_loc_add(
-                    loc_id=ACID_POOL, x=x, z=z, level=level,
-                    shape=ACID_POOL_SHAPE, angle=0)
+            placements = {
+                (x, z): loc_world.place_loc(x, z, level, ACID_POOL, ACID_POOL_SHAPE, 0)
+                for x, z in pools
+            }
 
             def step(elapsed, previous_tile=None):
                 if not self.active() or elapsed >= ACID_DURATION:
                     self.encounter.damage_scale = 1.0
-                    if self.manager.session_for_id(self.instance.id) is self.instance:
-                        for x, z in pools:
-                            loc_world._changes.pop((x, z, level, 2), None)
-                            _zone_queue.queue_loc_del(
-                                x=x, z=z, level=level,
-                                shape=ACID_POOL_SHAPE, angle=0)
+                    for pool in placements.values():
+                        pool.remove()
                     return
                 tile = _tile(self.player)
                 if previous_tile is not None:
                     spotanim_map(self.player, 131, *previous_tile)
                     if tile == previous_tile:
                         _hit(self.player, self.boss, random.randint(30, 40), self._tick())
-                if tile in pools:
+                pool = placements.get(tile)
+                if pool is not None and pool.active:
                     damage = random.randint(1, 10)
                     _hit(self.player, self.boss, damage, self._tick())
                     if not getattr(self.player, "god_mode", False):

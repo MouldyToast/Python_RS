@@ -27,29 +27,21 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**Scenery placement, replacement and restoration** — Start with
-[LocWorld and LocPlacement](engine/game/loc_world.py). Compare pinned
-LocRepository, LocRegistry and RegionRegistry with live fire, gathering,
-door and encounter callers. Trace temporary changes, collision, observer
-replay, manual removal, expiry, replacement and disposal of a copied region.
+**Encounter lifecycle and participant management** — Compare the pinned
+EncounterRegistry, BossEncounter, ToaEncounter.targets and ToaRaid with
+[EncounterRegistry](api/bosses/runtime/encounter_registry.py),
+[InstanceEncounter](api/bosses/runtime/instance_encounter.py) and the
+[room encounter](content/bosses/toa/encounter.py). Begin with an active
+boss removed via NpcWorld.despawn and returned in the same slot. Check
+whether modifiers, encounter callbacks or targets survive a life change.
+Compare direct deletion, combat death and replacement before changing
+ownership. Check guest departure, dead and disconnected targets, area
+bounds, wipe and room changes through the live callers.
 
-Inspect raw writes in VorkathSpecial.acid_barrage and the existing visual
-overlay operations before adding any API. Check whether stale cleanup can
-delete an identical replacement. Preserve nonblocking effects. Check
-tests/test_instance_region.py, tests/test_food.py and the affected zone
-and location tests. Keep raid content paused, including the Het backlog.
-
-### Framework review order
-
-Continue in this order.
-
-1. Scenery placement, replacement and restoration, including LocPlacement.
-2. Encounter lifecycle and participant management, including the existing
-   ToA Encounter and shared boss runtime.
-
-Keep raid features paused throughout this review. Reconsider the deferred
-raid backlog only after the framework review and caller migrations are
-complete. A passing caller test does not activate that caller's backlog.
+Use tests/test_npc_lifetime.py, tests/test_zulrah_encounter.py,
+tests/test_cycle_npc_combat.py and tests/test_food.py. Keep raid features
+paused. When this review finishes, select the next shared responsibility
+from the comparison priorities using production evidence.
 
 ## Verification commands
 

@@ -114,7 +114,7 @@ ZEBAK_WAVE         = 11738      # tidal wave NPC, size=1
 
 # --- Acid pool locs (dynamic LOC_ADD during vomit phase) ---
 ZEBAK_VOMIT_LOCS = [45570, 45571, 45572, 45573, 45574, 45575, 45576]
-VOMIT_SHAPE = 10                # ground_decor
+VOMIT_SHAPE = 10
 VOMIT_ANGLE = 0
 
 # --- Anims (toa_seq_symbols.txt) ---
@@ -802,8 +802,7 @@ class ToaInstanceScript(InstanceScript):
             "special_cooldown": 0,
             # Vomit targets (stored between fire and landing)
             "pending_acid": [],
-            # Acid pools: [(instance_x, instance_z), ...]
-            "acid_tiles": [],
+            "acid_tiles": {},
             "boulders": set(),
             "jugs": set(),
             "waves": set(),
@@ -1004,7 +1003,7 @@ class ToaInstanceScript(InstanceScript):
                 boss_tiles.add((zebak.cur_x + dx, zebak.cur_z + dz))
 
         targets = []
-        existing = set(rs["acid_tiles"])
+        existing = {tile for tile, pool in rs["acid_tiles"].items() if pool.active}
         attempts = 0
         while len(targets) < ROAR_ACID_COUNT and attempts < 80:
             attempts += 1
@@ -1036,29 +1035,10 @@ class ToaInstanceScript(InstanceScript):
             self._end_special(rs, zebak)
 
     def _vomit_landing(self, session, rs):
-        """Everything lands simultaneously: acid locs appear, boulders
-        drop, jugs spawn."""
-        from engine.game.loc_world import _zone_queue
-
-        loc_world = getattr(self.manager._server, 'loc_world', None)
-
-        # Place acid tiles
-        for ix, iz, loc_id in rs.pop("pending_acid", []):
-            _zone_queue.queue_loc_add(
-                loc_id=loc_id, x=ix, z=iz, level=0,
-                shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-            # Persist so acid survives zone re-entry
-            if loc_world is not None:
-                loc_world._changes[(ix, iz, 0, 3)] = {
-                    "id": loc_id, "shape": VOMIT_SHAPE,
-                    "angle": VOMIT_ANGLE,
-                }
-            rs["acid_tiles"].append((ix, iz))
-
-        # Boulders
+        for x, z, loc_id in rs.pop("pending_acid", ()):
+            rs["acid_tiles"][x, z] = self.server.loc_world.place_loc(
+                x, z, 0, loc_id, VOMIT_SHAPE, VOMIT_ANGLE)
         self._spawn_boulders(session, rs)
-
-        # Jugs
         self._spawn_jugs(session, rs)
 
         self.manager._message_occupants(
@@ -1177,33 +1157,18 @@ class ToaInstanceScript(InstanceScript):
         rs["boulders"].clear()
 
     def _acid_damage(self, session, rs):
-        tiles = set(rs["acid_tiles"])
         for player in toa_mechanics.challenge_targets(self.manager, session):
-            if (player.cur_x, player.cur_z) in tiles:
+            pool = rs["acid_tiles"].get((player.cur_x, player.cur_z))
+            if pool is not None and pool.active:
                 damage = toa_scaling.get_max_hit(random.randint(6, 10), rs["damage_factor"])
                 self._queue_zebak_hit(session, player, damage, acid=True)
 
-    def _clear_acid_area(self, session, rs, center_x, center_z):
-        """Remove acid tiles within JUG_CLEAR_RADIUS of center (5×5)."""
-        from engine.game.loc_world import _zone_queue
-        loc_world = getattr(self.manager._server, 'loc_world', None)
-        to_remove = []
-        for ax, az in rs["acid_tiles"]:
-            if (abs(ax - center_x) <= JUG_CLEAR_RADIUS
-                    and abs(az - center_z) <= JUG_CLEAR_RADIUS):
-                _zone_queue.queue_loc_del(
-                    x=ax, z=az, level=0,
-                    shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-                if loc_world is not None:
-                    loc_world._changes.pop((ax, az, 0, 3), None)
-                to_remove.append((ax, az))
-        for pos in to_remove:
-            rs["acid_tiles"].remove(pos)
-        return len(to_remove)
-
-    # ------------------------------------------------------------------
-    # Jug push / pull / hit (break)
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _clear_acid_area(rs, center_x, center_z):
+        pools = rs["acid_tiles"]
+        nearby = [(x, z) for x, z in pools
+                  if max(abs(x - center_x), abs(z - center_z)) <= JUG_CLEAR_RADIUS]
+        return sum(pools.pop(tile).remove() for tile in nearby)
 
     def _zebak_state_for_player(self, session):
         """(inst_session, raid, rs) if the player is in the Zebak
@@ -1249,7 +1214,8 @@ class ToaInstanceScript(InstanceScript):
         new_x = npc.cur_x + dx
         new_z = npc.cur_z + dz
         self.manager._server.npc_world.step_npc(npc, dx, dz)
-        if (new_x, new_z) in set(rs["acid_tiles"]):
+        pool = rs["acid_tiles"].get((new_x, new_z))
+        if pool is not None and pool.active:
             self._jug_break(session, rs, npc)
 
     def _jug_break(self, session, rs, npc):
@@ -1258,8 +1224,7 @@ class ToaInstanceScript(InstanceScript):
         viewers = self.manager._players_in(session)
         for spot in (SPOT_JUG_BREAK, SPOT_JUG_SPLASH):
             spotanim_map_for(viewers, spot, npc.cur_x, npc.cur_z, npc.level)
-        cleared = self._clear_acid_area(
-            session, rs, npc.cur_x, npc.cur_z)
+        cleared = self._clear_acid_area(rs, npc.cur_x, npc.cur_z)
         self.manager.npcs.remove(session, npc)
         rs["jugs"].discard(npc.life_id)
         logger.info(f"toa: jug broke at ({npc.cur_x},{npc.cur_z}), "
@@ -1364,15 +1329,9 @@ class ToaInstanceScript(InstanceScript):
         self._clear_zebak_hazards(session, rs)
 
     def _clear_zebak_hazards(self, session, rs):
-        from engine.game.loc_world import _zone_queue
-        loc_world = getattr(self.manager._server, 'loc_world', None)
-        for ax, az in rs.get("acid_tiles", []):
-            _zone_queue.queue_loc_del(
-                x=ax, z=az, level=0,
-                shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-            if loc_world is not None:
-                loc_world._changes.pop((ax, az, 0, 3), None)
-        rs["acid_tiles"] = []
+        for pool in rs["acid_tiles"].values():
+            pool.remove()
+        rs["acid_tiles"].clear()
         rs["pending_acid"] = []
 
         self._cleanup_boulders(session, rs)

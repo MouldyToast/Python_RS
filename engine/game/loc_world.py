@@ -242,8 +242,12 @@ class LocPlacement:
     _key: tuple[int, int, int, int]
     _entry: dict
 
+    @property
+    def active(self):
+        return self._world._changes.get(self._key) is self._entry
+
     def remove(self):
-        if self._world._changes.get(self._key) is not self._entry:
+        if not self.active:
             return False
         x, z, level, _ = self._key
         loc = self._entry
@@ -369,22 +373,6 @@ class LocWorld:
             if viewer.cur_level == level and max(abs(viewer.cur_x - x),
                                                 abs(viewer.cur_z - z)) <= broadcast_radius:
                 _send_sound_area_to(viewer, sound_id, x, z, level, range_tiles=radius, drop_off=0)
-
-    # ------------------------------------------------------------------
-    # Pattern 2 delivery moved to engine/process/
-    # player_zone_update_processor.py (OpenRune
-    # PlayerZoneUpdateProcessor.kt). LocWorld keeps only state
-    # (_changes) and the module-level transient queue (_zone_queue);
-    # the processor owns all per-player delivery: transient flush,
-    # zone resets, persistent replay, and end-of-tick queue clear.
-
-    # ------------------------------------------------------------------
-    # World-visible swap primitives (move #19). Content callers use
-    # these instead of the loc_del/loc_add + _send_zone_* module
-    # privates. Deliberately OUTSIDE this API: toa_instance (raw
-    # _changes writes + per-session _send_*_to senders —
-    # instance-party-scoped delivery), commands.py debug senders
-    # (test wire, not state), training_dummy (read-only).
 
     def remove_loc(self, x, z, level, loc_id, shape, angle):
         """Remove a loc world-visibly: collision toggle + _changes
