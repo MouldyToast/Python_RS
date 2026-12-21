@@ -11,7 +11,6 @@ __all__ = [
 import logging
 import random
 
-from engine.game.step_factory import validated_step
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
 from api.areas.multiway import npc_in_multiway
@@ -171,16 +170,8 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
 def _npc_chase_step(server, session, npc, tick):
     if npc.moved or is_npc_frozen(npc, tick):
         return
-    collision = server.npc_world.collision
-    if collision is None:
-        return
-    step = validated_step(collision, npc.level, npc.cur_x, npc.cur_z,
-                          session.cur_x, session.cur_z,
-                          size=npc.size,
-                          avoid=(session.cur_x, session.cur_z, 1, 1))
-    if step is not None:
-        server.npc_world.step_npc(
-            npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+    server.npc_world.step_toward(npc, session.cur_x, session.cur_z,
+                                 avoid=(session.cur_x, session.cur_z, 1, 1))
 
 
 def _npc_step_away(server, npc, tick):
@@ -188,12 +179,7 @@ def _npc_step_away(server, npc, tick):
         return
     dirs = [(0, -1), (0, 1), (-1, 0), (1, 0)]  # S, N, W, E
     dx, dz = random.choice(dirs)
-    collision = server.npc_world.collision
-    if collision is None:
-        return
-    from engine.game.step_validator import can_travel
-    if can_travel(collision, npc.level, npc.cur_x, npc.cur_z,
-                  dx, dz, size=npc.size):
+    if server.npc_world.collision is not None and server.npc_world.can_step(npc, dx, dz):
         server.npc_world.step_npc(npc, dx, dz)
 
 
@@ -214,14 +200,7 @@ def _npc_escape_step(server, session, st, npc, tick):
                  npc.spawn_z + NPC_MAX_RANGE)
     if (dest_x, dest_z) == (npc.cur_x, npc.cur_z):
         return                          # at the leash boundary — stand
-    collision = server.npc_world.collision
-    step = (validated_step(collision, npc.level, npc.cur_x, npc.cur_z,
-                           dest_x, dest_z, size=npc.size,
-                           avoid=(px, pz, 1, 1))
-            if collision is not None else None)
-    if step is not None:
-        server.npc_world.step_npc(
-            npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+    if server.npc_world.step_toward(npc, dest_x, dest_z, avoid=(px, pz, 1, 1)):
         npc.blocked_ticks = 0
     else:
         npc.blocked_ticks += 1

@@ -1,7 +1,7 @@
 """
 Zone-based collision flag storage — ported from rsmod CollisionFlagMap.kt.
 """
-from engine.routefinder.collision_flags import DEFAULT_COLLISION_FLAG
+from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS, DEFAULT_COLLISION_FLAG
 
 
 class CollisionFlagMap:
@@ -13,6 +13,7 @@ class CollisionFlagMap:
     ZONE_TILE_COUNT = 64  # 8x8
 
     def __init__(self):
+        self._occupants = {}  # (x, z, level) -> [NPC blockers, player blockers]
         self._zones = {}  # {zone_index: [int] * 64}
 
     @staticmethod
@@ -23,7 +24,30 @@ class CollisionFlagMap:
     def _tile_index(x, z):
         return (x & 7) | ((z & 7) << 3)
 
+    def change_occupancy(self, x, z, level, size, flags, delta):
+        """Keep overlapping actors independent of map loading and scenery edits."""
+        for tx in range(x, x + size):
+            for tz in range(z, z + size):
+                key = tx, tz, level
+                counts = self._occupants.setdefault(key, [0, 0])
+                if flags & BLOCK_NPCS:
+                    counts[0] += delta
+                if flags & BLOCK_PLAYERS:
+                    counts[1] += delta
+                if not any(counts):
+                    del self._occupants[key]
+
     def get(self, x, z, level):
+        mask = self.get_static(x, z, level)
+        counts = self._occupants.get((x, z, level))
+        if counts:
+            if counts[0]:
+                mask |= BLOCK_NPCS
+            if counts[1]:
+                mask |= BLOCK_PLAYERS
+        return mask
+
+    def get_static(self, x, z, level):
         zi = self._zone_index(x, z, level)
         zone = self._zones.get(zi)
         if zone is None:
@@ -48,7 +72,7 @@ class CollisionFlagMap:
         zone[ti] = zone[ti] | mask
 
     def remove(self, x, z, level, mask):
-        current = self.get(x, z, level)
+        current = self.get_static(x, z, level)
         self.set(x, z, level, current & ~mask)
 
     def is_zone_allocated(self, x, z, level):

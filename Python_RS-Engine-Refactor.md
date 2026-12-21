@@ -8,15 +8,26 @@
 
 ## Current checkpoint
 
-**Next action — Item 5, movement and collision.** No implementation started.
-Read [step_factory.py](engine/game/step_factory.py) in full and compare
-`validated_step` with the pinned [OpenRune StepFactory][step]. Trace
-`move_restrict` and `block_walk` from NPC decoding through movement and
-occupancy, including player and NPC callers that bypass the shared step.
+**Item 5 in progress — NPC occupancy.** Reproduced the [overlap check](#npc-occupancy-check)
+at `5ece59f`. Cache 2796 omits both server flags on all 17,005 types. Followed
+[OpenRune][or] NpcServerType defaults (Normal, block NPCs), NpcRegistry,
+NpcMovementProcessor and [StepFactory][step]. PassThru is explicit in
+MossLizardTrap. No per-species overrides inferred.
 
-Repeat the [NPC occupancy check](#npc-occupancy-check) on the current branch.
-Distinguish general occupancy from combat's target avoidance and the
-observer zones used for NPC updates.
+NpcWorld now tracks overlapping footprints through registration, steps,
+relocation, form changes and removal separately from terrain and observer
+zones. Routes, wandering, combat, pets and Hunter share NPC step rules.
+Removed both Hunter fallback loops. Forced pit and raid steps still bypass
+validation. Combat keeps its target rectangle until player coverage is proven.
+All 28,623 world spawns released cleanly, including 227 shared tiles.
+All 1,958 Python tests passed across runs (one map fixture fixed and rerun)
+and 323 Node tests passed, including live login coverage in Python.
+
+**Next action — player occupancy.** Read [movement.py](engine/game/movement.py)
+and trace login, steps, teleports, sailing and logout against OpenRune
+PlayerRegistry and PlayerMovementProcessor. Players check BLOCK_PLAYERS
+but do not publish BLOCK_NPCS. Test shared tiles, bystanders and combat
+before reconsidering target avoidance.
 
 ## Roadmap
 

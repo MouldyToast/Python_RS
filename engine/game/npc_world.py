@@ -8,7 +8,8 @@ from engine.game.npc_activity import active_indices, has_pending_work, mark_pend
 from engine.game.npc_display import clear_combat_display
 from engine.game.player_queue import process_queues
 from engine.game.step_factory import validated_step
-from engine.game.step_validator import can_travel
+from engine.game.step_validator import MoveRestrict, can_travel
+from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
 
 logger = logging.getLogger("rsprox.npcworld")
 
@@ -322,7 +323,7 @@ class NpcWorld:
         self.npc_types = npc_types or {}
         self.npc_combat = None
         self.entity_defs = entity_defs      # EntityDefs or None
-        self.collision = collision          # CollisionFlagMap (shared)
+        self._collision = collision          # CollisionFlagMap (shared)
         self.npcs = {}                      # {index: Npc}
         self._next_index = 1
         self._zone_index = {}               # {(zx, zz, level): set(index)}
@@ -333,6 +334,27 @@ class NpcWorld:
         self._turn = 0                      # NPC turns, independent of map clock
         self.tick = 0                       # map clock for the current cycle
         self._respawn_queue: dict[int, tuple[Npc, int]] = {}
+
+    @property
+    def collision(self):
+        return self._collision
+
+    @collision.setter
+    def collision(self, collision):
+        for npc in self.npcs.values():
+            self._occupy(npc, (npc.cur_x, npc.cur_z, npc.level), -1)
+        self._collision = collision
+        for npc in self.npcs.values():
+            self._occupy(npc, (npc.cur_x, npc.cur_z, npc.level), 1)
+
+    def _occupy(self, npc, position, delta):
+        if self.collision is None:
+            return
+        block = getattr(self.npc_types.get(npc.type_id), "block_walk", -1)
+        if block != 0:
+            # Server-only fields are absent from the client cache.
+            flags = BLOCK_NPCS | BLOCK_PLAYERS if block == 2 else BLOCK_NPCS
+            self.collision.change_occupancy(*position, npc.size, flags, delta)
 
     def _free_slot(self):
         if len(self.npcs) + len(self._respawn_queue) >= MAX_NPC_INDEX:
@@ -370,14 +392,19 @@ class NpcWorld:
         npc._world = self
         npc._regen_turn = self._turn
         self.npcs[npc.index] = npc
-        self._change_position(npc.index, None, (npc.cur_x, npc.cur_z, npc.level))
+        self._change_position(npc, None, (npc.cur_x, npc.cur_z, npc.level))
         # A new actor can be configured immediately after spawn. The live
         # zone already includes late additions for this cycle's snapshot.
         mark_pending(npc)
         mark_update(npc)
 
-    def _change_position(self, index, previous, current):
+    def _change_position(self, npc, previous, current):
         """Registration and removal are moves from or to no position."""
+        index = npc.index
+        if previous:
+            self._occupy(npc, previous, -1)
+        if current:
+            self._occupy(npc, current, 1)
         for buckets, shift in ((self._zone_index, 3), (self._region_index, 6)):
             old = (previous[0] >> shift, previous[1] >> shift, previous[2]) if previous else None
             new = (current[0] >> shift, current[1] >> shift, current[2]) if current else None
@@ -416,8 +443,12 @@ class NpcWorld:
     def change_type(self, npc, type_id):
         if self.get(npc.index) is not npc:
             return False
+        defn = self.entity_defs.npcs.get(type_id) if self.entity_defs else None
+        position = npc.cur_x, npc.cur_z, npc.level
+        self._occupy(npc, position, -1)
         npc.type_id = type_id
-        npc.defn = self.entity_defs.npcs.get(type_id) if self.entity_defs else None
+        npc.defn = defn
+        self._occupy(npc, position, 1)
         return True
 
     def _unregister(self, npc, respawn_ticks=None):
@@ -425,7 +456,7 @@ class NpcWorld:
 
         if self.get(npc.index) is not npc:
             return
-        self._change_position(npc.index, (npc.cur_x, npc.cur_z, npc.level), None)
+        self._change_position(npc, (npc.cur_x, npc.cur_z, npc.level), None)
         self._active_npcs.pop(npc.index, None)
         self._pending_npcs.pop(npc.index, None)
         self._changed_npcs.pop(npc.index, None)
@@ -486,10 +517,38 @@ class NpcWorld:
         npc.pending_exact_move = None
         npc.cur_x, npc.cur_z = x, z
         npc.moved = MOVE_NONE
-        self._change_position(npc.index, previous, (npc.cur_x, npc.cur_z, npc.level))
+        self._change_position(npc, previous, (npc.cur_x, npc.cur_z, npc.level))
         mark_update(npc)
 
+    def _step_rules(self, npc):
+        restrict = getattr(self.npc_types.get(npc.type_id), "move_restrict", -1)
+        if restrict < 0:
+            restrict = MoveRestrict.NORMAL
+        ignore = restrict in (MoveRestrict.BLOCKED, MoveRestrict.PASS_THRU, MoveRestrict.NO_CLIP)
+        return restrict, 0 if ignore else BLOCK_NPCS
+
+    def can_step(self, npc, dx, dz):
+        """Check one exact direction without sliding along an obstacle."""
+        restrict, flags = self._step_rules(npc)
+        if self.collision is None:
+            return restrict != MoveRestrict.NO_MOVE
+        return can_travel(self.collision, npc.level, npc.cur_x, npc.cur_z, dx, dz,
+                          size=npc.size, extra_flag=flags, restrict=restrict)
+
+    def step_toward(self, npc, x, z, *, avoid=None):
+        """Return whether a route step was available, even on a crawl delay."""
+        if self.collision is None or self.get(npc.index) is not npc:
+            return False
+        restrict, flags = self._step_rules(npc)
+        step = validated_step(self.collision, npc.level, npc.cur_x, npc.cur_z, x, z,
+                              size=npc.size, extra_flag=flags, restrict=restrict, avoid=avoid)
+        if step is None:
+            return False
+        self.step_npc(npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+        return True
+
     def step_npc(self, npc, dx, dz):
+        """Commit a previously validated or explicitly forced step."""
         if self.get(npc.index) is not npc or npc.teleport_jump is not None:
             return
         if npc.crawling and self.tick <= npc.last_step_tick + 1:
@@ -502,7 +561,7 @@ class NpcWorld:
         npc.moved = MOVE_WALK
         npc.move_dir = direction
         npc.last_direction = npc.move_dir
-        self._change_position(npc.index, previous, (npc.cur_x, npc.cur_z, npc.level))
+        self._change_position(npc, previous, (npc.cur_x, npc.cur_z, npc.level))
         mark_update(npc)
 
     def pre_tick(self, tick):
@@ -589,12 +648,9 @@ class NpcWorld:
                 or (npc.cur_x, npc.cur_z) == npc.route_destination):
             npc.route_destination = None
             return
-        step = validated_step(self.collision, npc.level, npc.cur_x, npc.cur_z,
-                              *npc.route_destination, size=npc.size)
-        if step is None:
+        if not self.step_toward(npc, *npc.route_destination):
             self._process_wander(npc)
             return
-        self.step_npc(npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
         if (npc.cur_x, npc.cur_z) == npc.route_destination:
             npc.route_destination = None
 
@@ -610,7 +666,6 @@ class NpcWorld:
         if (abs(npc.cur_x + dx - npc.spawn_x) > npc.wander_radius
                 or abs(npc.cur_z + dz - npc.spawn_z) > npc.wander_radius):
             return
-        if self.collision is None or can_travel(self.collision, npc.level, npc.cur_x, npc.cur_z,
-                                                dx, dz, size=npc.size):
+        if self.can_step(npc, dx, dz):
             npc.route_destination = None
             self.step_npc(npc, dx, dz)

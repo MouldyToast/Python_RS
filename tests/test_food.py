@@ -2718,8 +2718,12 @@ class FoodTests(unittest.TestCase):
         croc.frozen_until = self.server.tick + 2
         self.assertEqual(advance(), start)
         from engine.routefinder.collision_map import CollisionFlagMap
-        with patch.object(world, "collision", CollisionFlagMap()):
+        loaded = world.collision
+        world.collision = CollisionFlagMap()
+        try:
             self.assertEqual(advance(), start)
+        finally:
+            world.collision = loaded
         first = advance()
         self.assertNotEqual(first, start)
         self.assertEqual(advance(), first)

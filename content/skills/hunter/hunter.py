@@ -930,7 +930,7 @@ class HunterPlugin(PluginScript):
             if self._at_target(npc, trap):
                 self._dive(trap, npc, eng)
                 return
-            if not self._step_toward(npc, trap):
+            if not nw.step_toward(npc, *trap.scan_tile):
                 eng["blocked"] += 1
                 if eng["blocked"] >= hd.ENGAGE_BLOCK_LIMIT:
                     self._clear_engagement(trap)
@@ -1064,23 +1064,6 @@ class HunterPlugin(PluginScript):
         if rot == 1:
             return ids[0] if npc.cur_x > trap.x else ids[1]
         return ids[0] if npc.cur_x < trap.x else ids[1]
-
-    def _step_toward(self, npc, trap):
-        """One greedy validated step toward the scan tile."""
-        from engine.game.step_validator import can_travel
-        collision = self.server.loc_world.collision
-        nw = self.server.npc_world
-        tx, tz = trap.scan_tile
-        dx = (tx > npc.cur_x) - (tx < npc.cur_x)
-        dz = (tz > npc.cur_z) - (tz < npc.cur_z)
-        for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
-            if sx == 0 and sz == 0:
-                continue
-            if can_travel(collision, npc.level, npc.cur_x, npc.cur_z,
-                          sx, sz, size=npc.size):
-                nw.step_npc(npc, sx, sz)
-                return True
-        return False
 
     def _capture(self, trap, npc):
         from content.skills.hunter.hunter_defs import PREY_RESPAWN_TICKS
@@ -1396,18 +1379,7 @@ class HunterPlugin(PluginScript):
                     pur["phase"] = "leaping"
                     self._beast_leap_start(session, npc, rp, d)
                 return
-            # greedy validated walk toward the edge
-            dx = (ex > npc.cur_x) - (ex < npc.cur_x)
-            dz = (ez > npc.cur_z) - (ez < npc.cur_z)
-            from engine.game.step_validator import can_travel
-            collision = self.server.loc_world.collision
-            for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
-                if sx == 0 and sz == 0:
-                    continue
-                if can_travel(collision, npc.level, npc.cur_x,
-                              npc.cur_z, sx, sz, size=npc.size):
-                    nw.step_npc(npc, sx, sz)
-                    return
+            nw.step_toward(npc, ex, ez)
             return
 
         if phase == "falling":

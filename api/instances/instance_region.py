@@ -292,7 +292,7 @@ class InstanceRegionManager:
                     if collision.is_zone_allocated(x, z, level):
                         for tx in range(8):
                             for tz in range(8):
-                                flags = collision.get(x + tx, z + tz, level)
+                                flags = collision.get_static(x + tx, z + tz, level)
                                 collision.set(dest_x + dx + tx, dest_z + dz + tz, level, flags)
 
         for index in (loader.loc_angles, loader.static_locs):

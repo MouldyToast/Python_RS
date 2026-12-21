@@ -281,19 +281,7 @@ def process_follower(session, server):
         _recall_follower(session, server.npc_world, npc)
         return
 
-    # One validated step toward owner
-    collision = server.npc_world.collision
-    if collision is None:
-        return
-    from engine.game.step_factory import validated_step
-    step = validated_step(
-        collision, npc.level, npc.cur_x, npc.cur_z,
-        session.cur_x, session.cur_z,
-        size=npc.size,
-    )
-    if step is not None:
-        server.npc_world.step_npc(
-            npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+    server.npc_world.step_toward(npc, session.cur_x, session.cur_z)
 
 
 def save_pet_state(session) -> dict:
