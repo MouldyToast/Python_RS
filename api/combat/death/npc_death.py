@@ -6,6 +6,7 @@ __all__ = [
 import logging
 from weakref import ref
 
+from engine.game.npc_activity import mark_pending
 from api.combat.combat_commons import ANIM_PRIO_DEATH
 from api.player.actions import cancel_npc_target
 from api.combat.npc_targeting import disengage
@@ -18,6 +19,7 @@ logger = logging.getLogger("rsprox.combat")
 def start_death(seq_durations, session, st, npc, defs):
     from api.bosses.runtime.encounter_registry import encounter_registry
 
+    mark_pending(npc)
     npc.dead = True
     npc.death_ticks = seq_durations.get(defs.death_anim)
     npc.killer_ref = ref(session) if session is not None else None

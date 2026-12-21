@@ -67,6 +67,8 @@ from dataclasses import InitVar, dataclass, field
 from enum import Enum, IntEnum
 from typing import Callable, Optional
 
+from engine.game.npc_activity import mark_pending
+
 
 # ===========================================================================
 # combat_core — shared constants
@@ -249,6 +251,7 @@ class CombatState:
     damage_taken: int = 0
 
     def engage(self, npc):
+        mark_pending(npc)
         self.engaged_npcs[npc.index] = (npc, getattr(npc, "spawn_generation", 0))
 
     def release_npc(self, npc):

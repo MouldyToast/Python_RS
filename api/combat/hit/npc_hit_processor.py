@@ -5,6 +5,7 @@ __all__ = [
 
 import logging
 
+from engine.game.npc_activity import mark_pending
 from engine.game.npc_display import show_headbar, show_hitmark
 
 from api.bosses.runtime.encounter_registry import encounter_registry
@@ -71,6 +72,7 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitma
 
 def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hitmark=None):
     """Apply every splat of one PendingHit before running its after-hit effects."""
+    mark_pending(npc)
     _ensure_npc_hp(npc_combat, npc)
     encounter = encounter_registry.current(npc)
     applied = []

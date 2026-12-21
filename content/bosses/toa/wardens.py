@@ -1,3 +1,4 @@
+from engine.game.npc_display import show_sequence
 from content.bosses.toa import toa_mechanics
 from content.bosses.toa.toa_scaling import EncounterStage
 
@@ -57,5 +58,5 @@ def activate(manager, instance, world):
     ghost, *combatants = instance.toa_raid.game_state["wardens1"]
     for actor, form in zip(combatants, ACTIVE_FORMS, strict=True):
         world.change_type(actor, form)
-    ghost.anim_id = 5546
+    show_sequence(ghost, 5546)
     manager.schedule_in_region(instance, 2, lambda: manager.npcs.remove(instance, ghost))

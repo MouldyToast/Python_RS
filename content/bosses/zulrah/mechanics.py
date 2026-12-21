@@ -2,6 +2,7 @@
 
 from random import randrange, random, randint
 
+from engine.game.npc_display import face_entity, show_sequence
 from api.bosses.runtime.instance_encounter import start_instance_encounter
 from api.combat.combat_commons import HitType, IncomingHit
 from api.mechanics.toxins.player_poison import try_venom
@@ -61,7 +62,7 @@ class ZulrahFight:
             self.rotation = self.pick()
 
     def begin(self, run):
-        self.npc.anim_id = 5071
+        show_sequence(self.npc, 5071)
         run.encounter.invulnerable = True
         run.schedule(4, lambda: self._clear_invulnerability(run))
 
@@ -88,8 +89,8 @@ class ZulrahFight:
         run.encounter.invulnerable = False
 
     def dive(self):
-        self.npc.anim_id = 5072
-        self.npc.face_index = -1
+        show_sequence(self.npc, 5072)
+        face_entity(self.npc, -1)
         self.run.encounter.invulnerable = True
         for hit in self.player.combat.pending_hits:
             if hit.targets(self.npc):
@@ -102,8 +103,8 @@ class ZulrahFight:
             return
         tile = self.region.to_instance(*POSITIONS[next_phase.place])
         self.server.npc_world.telejump(npc, *tile)
-        npc.anim_id = 5073
-        npc.face_index = self.player.player_index
+        show_sequence(npc, 5073)
+        face_entity(npc, self.player.player_index)
         _synth_sound(self.player, 2496)
         self.run.schedule(3, lambda: self._clear_invulnerability(self.run))
 
@@ -115,7 +116,7 @@ class ZulrahFight:
         return style
 
     def face_player(self):
-        self.npc.face_index = self.player.player_index
+        face_entity(self.npc, self.player.player_index)
 
     def venom_on_arrival(self, hit):
         if hit.damage > 0:
@@ -144,7 +145,7 @@ class ZulrahFight:
         elif z != 3078:
             anim = 5806 if x >= 2268 else 5807
         if anim is not None:
-            npc.anim_id = anim
+            show_sequence(npc, anim)
         self.tail_animation = anim or 5807
 
     def strike_tail(self, second=False):
@@ -182,7 +183,7 @@ class ZulrahFight:
 
     def spit(self, kind, coords):
         npc = self.npc
-        npc.anim_id = 5069
+        show_sequence(npc, 5069)
         _synth_sound(self.player, 790 if kind == "clouds" else 788)
         for index in range(0, len(coords), 2):
             sx, sz = coords[index:index + 2]
@@ -228,7 +229,7 @@ class ZulrahFight:
         if npc is None:
             return
         npc.drops_loot = False
-        npc.anim_id = 2413
+        show_sequence(npc, 2413)
         self.snakelings.append(npc)
         _synth_sound(self.player, 797)
         self.server.combat_system.engage_npc(npc, self.player)

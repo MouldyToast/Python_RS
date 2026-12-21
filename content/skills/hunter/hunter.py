@@ -5,6 +5,8 @@ __all__ = ["HunterPlugin"]
 import logging
 import random
 
+from engine.game.npc_activity import mark_pending
+from engine.game.npc_display import show_sequence
 from api.skills import production_task
 from api.skills.skill_plugin import waiting_for_action
 from api.parsers.sym_resolve import resolve_sym
@@ -917,6 +919,7 @@ class HunterPlugin(PluginScript):
                 self._clear_engagement(trap)
                 trap.state = "active"
                 return
+            mark_pending(npc)
             npc.last_targeted_tick = tick
 
         if eng["phase"] == "walk":
@@ -969,17 +972,14 @@ class HunterPlugin(PluginScript):
             if eng["success"]:
                 self._capture(trap, npc)
         elif trap.style == "deadfall":
-            npc.anim_id = (hd.ANIM_KEBBIT_DIVE if eng["success"]
-                           else hd.ANIM_KEBBIT_RETREAT)
-            npc.anim_delay = 0
+            show_sequence(npc, hd.ANIM_KEBBIT_DIVE if eng["success"] else hd.ANIM_KEBBIT_RETREAT, 0)
         else:                       # portable
             if trap.kind.d.box_style:
                 anim = (prey.d.success_anim if eng["success"]
                         else prey.d.fail_anim)
             else:
                 anim = hd.ANIM_BIRD_LAND
-            npc.anim_id = anim
-            npc.anim_delay = 0
+            show_sequence(npc, anim, 0)
         eng["phase"] = "animated"
 
     def _resolve_dive(self, session, trap, npc, eng):
@@ -1103,8 +1103,7 @@ class HunterPlugin(PluginScript):
         if flee and trap.style == "portable" and not trap.kind.d.box_style:
             npc = target.resolve(self.server.npc_world)
             if npc is not None:
-                npc.anim_id = ANIM_BIRD_RISE
-                npc.anim_delay = 0
+                show_sequence(npc, ANIM_BIRD_RISE, 0)
 
     # ── pitfalls (Phase 3) ───────────────────────────────────────
 
@@ -1284,11 +1283,11 @@ class HunterPlugin(PluginScript):
                                               _synth_sound)
         _play_player_anim(session, session.combat,
                           hd.ANIM_PLAYER_TEASE, prio=0)
-        npc.anim_id = hd.ANIM_BEAST_TEASE
-        npc.anim_delay = 0
+        show_sequence(npc, hd.ANIM_BEAST_TEASE, 0)
         _synth_sound(session, hd.PIT_TEASE_SYNTH)
         session._hunter_teased = NpcTarget(npc)
         npc.target_combat = session.combat.identity
+        mark_pending(npc)
         npc.target_index = session.player_index
         session.combat.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
 
@@ -1364,11 +1363,13 @@ class HunterPlugin(PluginScript):
 
         def _abort():
             session._hunter_pursuit = None
+            mark_pending(npc)
             npc.target_index = session.player_index
 
         if trap.state == "removed" and pur["phase"] in ("approach",):
             _abort()
             return
+        mark_pending(npc)
         npc.last_targeted_tick = tick
 
         phase = pur["phase"]
@@ -1419,8 +1420,7 @@ class HunterPlugin(PluginScript):
                 return
             if dt == 2:
                 _synth_sound(session, hd.PIT_CATCH_SYNTH)
-                npc.anim_id = hd.ANIM_BEAST_DIE
-                npc.anim_delay = 0
+                show_sequence(npc, hd.ANIM_BEAST_DIE, 0)
                 return
             if dt >= 4:
                 _synth_sound(session, hd.PIT_GROWL_SYNTH)
@@ -1456,6 +1456,7 @@ class HunterPlugin(PluginScript):
                 session._hunter_pursuit = None
                 if trap.state == "processing":
                     trap.state = "active"
+                mark_pending(npc)
                 npc.target_index = session.player_index
             return
 
@@ -1470,8 +1471,7 @@ class HunterPlugin(PluginScript):
                   "E": (n, 0), "W": (-n, 0)}[d]
         sx, sz = npc.cur_x, npc.cur_z
         ex, ez = sx + dx, sz + dz
-        npc.anim_id = hd.ANIM_BEAST_LEAP
-        npc.anim_delay = 0
+        show_sequence(npc, hd.ANIM_BEAST_LEAP, 0)
         first = rp.d.proj_right if d in ("E", "N") else rp.d.proj_left
         second = rp.d.proj_left if d in ("E", "N") else rp.d.proj_right
         y1 = 1 if d in ("E", "W") else 0    # main offset (Zenyte)

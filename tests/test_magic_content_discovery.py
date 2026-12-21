@@ -2266,8 +2266,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def demon(self, player):
         definition = self.defs.npcs[2005]
         self.enterContext(patch.dict(definition.params, {"param_65432": "1"}))
+        world = self.server.npc_world
+        if previous := world.get(7):
+            world.delete(previous)
         npc = Npc(7, 2005, definition, player.cur_x + 1, player.cur_z, 0, hp=79, max_hp=79)
-        self.server.npc_world.npcs[npc.index] = npc
+        world._register(npc)
         return npc
 
     def target_spell(self, player, child, npc):
@@ -2664,7 +2667,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif case == "despawned":
                     world.delete(npc)
                 elif case == "replaced":
-                    world.npcs[npc.index] = Npc(npc.index, 3106, npc.defn, 3204, 3200, 0, hp=7)
+                    world.delete(npc)
+                    world._register(Npc(npc.index, 3106, npc.defn, 3204, 3200, 0, hp=7))
                 elif case == "respawned":
                     world.despawn(npc, 1)
                 elif case == "logout":
@@ -2961,7 +2965,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, target = self.prepare_hold(child)
         player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
         player.cur_x, player.cur_z = 3101, 3143
-        target.cur_x, target.cur_z = 3101, 3144
+        self.server.npc_world.teleport_in_view(target, 3101, 3144)
         self.server.combat_system.npc_combat[3106].hitpoints = 40
         return player, target, self.server.npc_world
 

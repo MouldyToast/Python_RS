@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Union
 
+from engine.game.npc_display import face_entity
 from api.config.refs import components
 from api.script.script_dsl import on_overlay_button
 from content.pets.pet_defs import PetDef
@@ -112,7 +113,7 @@ def _spawn_follower(npc_world, session, npc_id, x, z, level):
     npc = npc_world.spawn(npc_id, x, z, level, stationary=True)
     if npc is None:
         return None
-    npc.face_index = getattr(session, "player_index", 0)
+    face_entity(npc, getattr(session, "player_index", 0))
     _face_toward_owner(npc, session)
     return npc
 

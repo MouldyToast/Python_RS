@@ -1,3 +1,4 @@
+from engine.game.npc_activity import mark_pending
 from engine.routefinder.reach_strategy import melee_reached
 
 
@@ -19,5 +20,6 @@ def approach_edge(npc, target):
     if melee_reached(None, npc.level, npc.cur_x, npc.cur_z, npc.size,
                      target.cur_x, target.cur_z, target.size):
         return True
+    mark_pending(npc)
     npc.route_destination = _edge_tile(npc, target)
     return False

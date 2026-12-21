@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from playwright.async_api import async_playwright
 
+from engine.game.npc_display import show_sequence
 from api.account.loader.account_loader import AccountLoader
 from engine.game.npc_world import NpcWorld
 from net.browser_server import CacheScenes
@@ -285,10 +286,9 @@ async def profile(args):
         elif command == "pair":
             for index, delay in ((first_slot, 0), (slot, 8)):
                 actor = current.get(index)
-                actor.anim_id = attack_sequence
-                actor.anim_delay = delay
+                show_sequence(actor, attack_sequence, delay)
         elif command == "combat":
-            current.get(slot).anim_id = attack_sequence
+            show_sequence(current.get(slot), attack_sequence)
         command = None
         return prepare(current, views)
 

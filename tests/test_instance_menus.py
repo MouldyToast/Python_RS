@@ -110,6 +110,11 @@ class InstanceMenus(TestCase):
         world.process_tick()
         self.assertIsNone(world.get(boss.index))
         self.assertIsNone(npcs.instance_id(boss))
+        self.assertFalse(world._region_index)
+        self.assertFalse(world._zone_index)
+        self.assertFalse(world._active_npcs)
+        self.assertFalse(world._pending_npcs)
+        self.assertFalse(world._changed_npcs)
         self.assertIsNone(npcs.spawn_at(instance, 239, 6401, 6401))
         self.regions.free.assert_called_once_with(instance.region)
 

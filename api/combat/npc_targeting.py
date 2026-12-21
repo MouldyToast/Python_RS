@@ -1,3 +1,4 @@
+from engine.game.npc_display import face_entity
 from api.combat.combat_commons import (
     COMBAT_ACTIVECOMBAT_DELAY, FACE_RESET, NPC_AGGRESSION_RANGE, NPC_MAX_RANGE,
 )
@@ -78,7 +79,7 @@ def engage(npc_combat, session, st, npc, defs, tick, *, escape=False, explicit=F
     npc.escape_target_index = None
     npc.blocked_ticks = 0
     if not npc.no_face_target:
-        npc.face_index = session.player_index
+        face_entity(npc, session.player_index)
     st.engage(npc)
 
 
@@ -89,7 +90,7 @@ def disengage(st, npc, face_reset=True):
     npc.escape_target_index = None
     npc.blocked_ticks = 0
     if face_reset:
-        npc.face_index = FACE_RESET
+        face_entity(npc, FACE_RESET)
     if st is not None:
         st.release_npc(npc)
 
@@ -126,5 +127,5 @@ def start_escape(session, st, npc):
     npc.escaping = True
     npc.escape_target_index = session.player_index
     npc.blocked_ticks = 0
-    npc.face_index = FACE_RESET
+    face_entity(npc, FACE_RESET)
     st.engage(npc)

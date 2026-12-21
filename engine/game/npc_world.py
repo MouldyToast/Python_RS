@@ -4,6 +4,7 @@ import random
 from time import monotonic
 from dataclasses import dataclass, field
 
+from engine.game.npc_activity import active_indices, has_pending_work, mark_pending, mark_update
 from engine.game.npc_display import clear_combat_display
 from engine.game.player_queue import process_queues
 from engine.game.step_factory import validated_step
@@ -83,6 +84,8 @@ class Npc:
     spawn_generation: int = 0
     respawn_tick: int | None = field(default=None, init=False)
     _identity: object = field(default_factory=object, init=False, repr=False, compare=False)
+    _world: "NpcWorld | None" = field(default=None, init=False, repr=False, compare=False)
+    _regen_turn: int = field(default=0, init=False, repr=False, compare=False)
     drops_loot: bool = True
     hitsplats: list = field(default_factory=list)
         # one-shot [(hitmark_type, value, delay), ...] - encoded by the
@@ -145,6 +148,7 @@ class Npc:
         return self.defn.size if self.defn is not None else 1
 
     def route_to_player(self, player):
+        mark_pending(self)
         x, z = player.cur_x, player.cur_z
         dx, dz = self.cur_x - x, self.cur_z - z
         size = self.size
@@ -167,6 +171,7 @@ class Npc:
         """Turn once towards an absolute world tile."""
         if not (0 <= x <= 16383 and 0 <= z <= 16383):
             raise ValueError("NPC face-tile coordinates must be in 0..16383")
+        mark_update(self)
         self.pending_face_tile = (x, z)
 
     def set_face_angle(self, angle, instant=True):
@@ -256,6 +261,7 @@ def drain_npc_level(npc, defs, stat, amount):
     actual = min(current, amount)
     if npc.levels is None:
         npc.levels = {}
+    mark_pending(npc)
     npc.levels[stat] = current - actual
     return actual
 
@@ -276,6 +282,7 @@ def is_npc_freeze_immune(npc, tick):
 def freeze_npc(npc, ticks, tick):
     if is_npc_freeze_immune(npc, tick):
         return False
+    mark_pending(npc)
     npc.frozen_until = tick + ticks
     npc.route_destination = None
     return True
@@ -304,7 +311,7 @@ def npcs_in_range(npcs, zone_index, x, z, level, distance):
 
 
 class NpcWorld:
-    """All live NPCs, indexed by world slot and by zone for range queries."""
+    """Live slots, simulation regions and independent observer/query zones."""
 
     # Wander tuning (rsmod defaults are similar: infrequent single steps)
     WANDER_CHANCE = 0.08        # per NPC per tick
@@ -318,6 +325,11 @@ class NpcWorld:
         self.npcs = {}                      # {index: Npc}
         self._next_index = 1
         self._zone_index = {}               # {(zx, zz, level): set(index)}
+        self._region_index = {}             # 64-tile simulation buckets
+        self._active_npcs = {}              # slot -> life_id, in mechanics order
+        self._pending_npcs = {}             # work initiated outside the collection
+        self._changed_npcs = {}             # offscreen updates and late additions
+        self._turn = 0                      # NPC turns, independent of map clock
         self.tick = 0                       # map clock for the current cycle
         self._respawn_queue: dict[int, tuple[Npc, int]] = {}
 
@@ -348,25 +360,34 @@ class NpcWorld:
                                                    DEFAULT_ADD_DIRECTION)
             if npc_type is not None and npc_type.turn_speed == 0 and npc.wander_radius == 0:
                 npc.set_face_angle(face_direction)
-        self.npcs[npc.index] = npc
-        self._zone_add(npc)
+        self._register(npc)
         return npc
 
-    @staticmethod
-    def _zone_key(x, z, level):
-        return (x >> 3, z >> 3, level)
+    def _register(self, npc):
+        if npc._world is not None or npc.index in self.npcs or npc.index in self._respawn_queue:
+            raise ValueError("NPC or slot is already registered")
+        npc._world = self
+        npc._regen_turn = self._turn
+        self.npcs[npc.index] = npc
+        self._change_position(npc.index, None, (npc.cur_x, npc.cur_z, npc.level))
+        # A new actor can be configured immediately after spawn. The live
+        # zone already includes late additions for this cycle's snapshot.
+        mark_pending(npc)
+        mark_update(npc)
 
-    def _zone_add(self, npc):
-        self._zone_index.setdefault(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).add(npc.index)
-
-    def _zone_move(self, npc, old_x, old_z):
-        old_key = self._zone_key(old_x, old_z, npc.level)
-        new_key = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
-        if old_key != new_key:
-            self._zone_index.get(old_key, set()).discard(npc.index)
-            self._zone_index.setdefault(new_key, set()).add(npc.index)
+    def _change_position(self, index, previous, current):
+        """Registration and removal are moves from or to no position."""
+        for buckets, shift in ((self._zone_index, 3), (self._region_index, 6)):
+            old = (previous[0] >> shift, previous[1] >> shift, previous[2]) if previous else None
+            new = (current[0] >> shift, current[1] >> shift, current[2]) if current else None
+            if old == new:
+                continue
+            if old in buckets:
+                buckets[old].discard(index)
+                if not buckets[old]:
+                    del buckets[old]
+            if new is not None:
+                buckets.setdefault(new, set()).add(index)
 
     def npcs_in_range(self, x, z, level, distance=15):
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
@@ -376,12 +397,16 @@ class NpcWorld:
         """Capture one protocol view shared by all NPC observers this cycle."""
         from engine.game.npc_updates import NpcUpdateSnapshot
 
-        # Freeze each occupied zone once, before global post-tick cleanup.
+        # Freeze each occupied zone once, before post-tick cleanup.
         # Each observer still applies its own exact distance and tracking rules.
         keys = {key for view in views for key in _zones_in_range(*view)}
         zones = {key: indices for key in keys if (indices := self._zone_index.get(key))}
         npcs = {idx: self.npcs[idx] for indices in zones.values() for idx in indices
                 if idx in self.npcs}
+        # An observer can enter a new area after NPC main.
+        for idx, npc in npcs.items():
+            if idx not in self._active_npcs:
+                mark_update(npc)
         return NpcUpdateSnapshot(npcs, zones)
 
     def get(self, index):
@@ -399,9 +424,12 @@ class NpcWorld:
 
         if self.get(npc.index) is not npc:
             return False
-        zone = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
-        self._zone_index.get(zone, set()).discard(npc.index)
         encounter_registry.end(npc)
+        self._change_position(npc.index, (npc.cur_x, npc.cur_z, npc.level), None)
+        self._active_npcs.pop(npc.index, None)
+        self._pending_npcs.pop(npc.index, None)
+        self._changed_npcs.pop(npc.index, None)
+        npc._world = None
         _clear_encounter(npc)
         del self.npcs[npc.index]
         return True
@@ -422,8 +450,7 @@ class NpcWorld:
             del self._respawn_queue[npc.index]
             npc.respawn()
             npc.respawn_tick = self.tick
-            self.npcs[npc.index] = npc
-            self._zone_add(npc)
+            self._register(npc)
 
     def exact_move(self, npc, x, z, *, start_cycles=0, end_cycles=30, angle=None):
         """Relocate the NPC and send its glide relative to the new tile."""
@@ -440,65 +467,100 @@ class NpcWorld:
         self.telejump(npc, x, z)
         npc.pending_exact_move = (dx, dz, start_cycles, end_cycles, angle & 2047)
 
-    def telejump(self, npc, x, z):
-        self._relocate(npc, x, z, jump=True)
+    def telejump(self, npc, x, z, *, level=None):
+        self._relocate(npc, x, z, jump=True, level=level)
 
     def teleport_in_view(self, npc, x, z):
         self._relocate(npc, x, z, jump=False)
 
-    def _relocate(self, npc, x, z, *, jump):
+    def _relocate(self, npc, x, z, *, jump, level=None):
         if self.get(npc.index) is not npc:
             return
-        old_x, old_z = npc.cur_x, npc.cur_z
+        previous = npc.cur_x, npc.cur_z, npc.level
+        if level is not None:
+            npc.level = level
         npc.route_destination = None
         npc.teleport_jump = jump
         npc.pending_exact_move = None
         npc.cur_x, npc.cur_z = x, z
         npc.moved = MOVE_NONE
-        self._zone_move(npc, old_x, old_z)
+        self._change_position(npc.index, previous, (npc.cur_x, npc.cur_z, npc.level))
+        mark_update(npc)
 
     def step_npc(self, npc, dx, dz):
         if self.get(npc.index) is not npc or npc.teleport_jump is not None:
             return
         if npc.crawling and self.tick <= npc.last_step_tick + 1:
             return
-        old_x, old_z = npc.cur_x, npc.cur_z
+        direction = DIR_OPCODE[(dx, dz)]
+        previous = npc.cur_x, npc.cur_z, npc.level
         npc.last_step_tick = self.tick
         npc.cur_x += dx
         npc.cur_z += dz
         npc.moved = MOVE_WALK
-        npc.move_dir = DIR_OPCODE[(dx, dz)]
+        npc.move_dir = direction
         npc.last_direction = npc.move_dir
-        self._zone_move(npc, old_x, old_z)
+        self._change_position(npc.index, previous, (npc.cur_x, npc.cur_z, npc.level))
+        mark_update(npc)
 
     def pre_tick(self, tick):
         self.tick = tick
         process_queues(self)
 
-    def process_tick(self):
-        """Advance NPC world state while retaining pending updates for post-tick."""
+    def _collect_active_npcs(self, players, combat_work):
+        indices = active_indices(self, players)
+        for npc, generation in combat_work:
+            if self.get(npc.index) is npc and npc.spawn_generation == generation:
+                indices.add(npc.index)
+        for candidates in (self._active_npcs, self._pending_npcs):
+            for idx, life in candidates.items():
+                if idx in indices:
+                    continue
+                npc = self.get(idx)
+                if npc is not None and npc.life_id == life and has_pending_work(npc, self.tick):
+                    indices.add(idx)
+        self._pending_npcs.clear()
+        self._active_npcs = {idx: self.npcs[idx].life_id for idx in sorted(indices)}
+
+    def process_tick(self, players=(), combat_work=()):
+        """Publish the turn before mechanics. Combat can run again without a sync."""
         self._process_respawns()
+        self._collect_active_npcs(players, combat_work)
         finished_deaths = []
-        for npc in self.npcs.values():
+        for idx, life in self._active_npcs.items():
+            npc = self.get(idx)
+            if npc is None or npc.life_id != life:
+                continue
             if npc.dead:
                 npc.death_ticks -= 1
                 if npc.death_ticks == 0:
                     finished_deaths.append(npc)
                 continue
+            # Only healthy, undrained lives can sleep. Zero resets to 100
+            # on its own turn, so the cycle has 101 states. Never replay AI.
+            missed = self._turn - npc._regen_turn
+            if missed:
+                npc.regen_clock = (npc.regen_clock - missed) % (NPC_REGEN_RATE + 1)
+            npc._regen_turn = self._turn + 1
             self._process_regen(npc)
             if npc.teleport_jump is None:
                 if npc.route_destination is not None:
                     self._process_route(npc)
                 else:
                     self._process_wander(npc)
+        self._turn += 1
         return finished_deaths
 
     def post_tick(self):
         """NpcPostTickProcess - clear per-tick encode state (moved,
         move_dir, say/anim/hitsplats/headbar/face) after preparing
         the shared NPC update snapshot."""
-        for npc in self.npcs.values():
-            npc.clear_tick_state()
+        self._changed_npcs.update(self._active_npcs)
+        for idx, life in self._changed_npcs.items():
+            npc = self.get(idx)
+            if npc is not None and npc.life_id == life:
+                npc.clear_tick_state()
+        self._changed_npcs.clear()
 
     def _process_regen(self, npc):
         if npc.regen_clock:
@@ -550,17 +612,3 @@ class NpcWorld:
                                                 dx, dz, size=npc.size):
             npc.route_destination = None
             self.step_npc(npc, dx, dz)
-
-
-if __name__ == "__main__":
-    # Wander stays in radius + directions encode correctly
-    w = NpcWorld()
-    w.spawn(3105, 3222, 3218, 0)
-    npc = w.get(1)
-    for _ in range(2000):
-        w.process_tick()
-    assert abs(npc.cur_x - 3222) <= 5 and abs(npc.cur_z - 3218) <= 5
-    print(f"wander OK: ended at ({npc.cur_x},{npc.cur_z}), "
-          f"dir sample={npc.move_dir}")
-    assert DIR_OPCODE[(0, 1)] == 1 and DIR_OPCODE[(1, -1)] == 7
-    print("all npc_world self-tests passed")

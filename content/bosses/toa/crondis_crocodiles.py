@@ -1,5 +1,6 @@
 from random import choice, randint
 
+from engine.game.npc_display import show_sequence
 from api.bosses.dsl.boss_dsl import ability
 from api.bosses.runtime.boss_fx import suppress_attacks
 from api.bosses.spec.damage_expr import Accuracy, Custom
@@ -132,7 +133,7 @@ class CrondisCrocodiles:
             if tick < croc.action_delay:
                 continue
             suppress_attacks(croc, tick, ATTACK_RATE)
-            croc.anim_id = ATTACK_ANIM
+            show_sequence(croc, ATTACK_ANIM)
             self.locs.play_loc_sound(croc.cur_x, croc.cur_z, croc.level, ATTACK_SOUND,
                                      self.manager._players_in(self.instance), radius=4)
             palm.drain(randint(2, 5))

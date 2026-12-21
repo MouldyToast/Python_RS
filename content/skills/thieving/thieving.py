@@ -3,6 +3,7 @@ __all__ = ["ThievingPickpocketPlugin", "ThievingStallsPlugin"]
 import logging
 from dataclasses import dataclass
 
+from engine.game.npc_display import face_entity, say
 from api.parsers.sym_resolve import resolve_sym
 from api.combat.combat_commons import (ANIM_PRIO_ATTACK, HitType,
                                        IncomingHit)
@@ -214,8 +215,7 @@ class ThievingStallsPlugin(SkillPlugin):
                     npc.size, npc.size, 1, 1):
                 continue
             st.queue_npc_retaliation(npc, session.player_index, tick, combat=False)
-            npc.say_text = (GUARD_SHOUT_DOG if "dog" in name
-                            else GUARD_SHOUT)
+            say(npc, GUARD_SHOUT_DOG if "dog" in name else GUARD_SHOUT)
             return
 
     def _obj_name(self, obj_id):
@@ -403,8 +403,8 @@ class ThievingPickpocketPlugin(SkillPlugin):
 
         combat = session.combat
         _play_npc_anim(combat, npc, ANIM_NPC_PUNCH, ANIM_PRIO_ATTACK)
-        npc.face_index = session.player_index
-        npc.say_text = self.rng.choice(pocket.say)
+        face_entity(npc, session.player_index)
+        say(npc, self.rng.choice(pocket.say))
         _play_player_anim(session, combat, ANIM_PLAYER_BLOCK, prio=0)
         _send_player_spotanim(session, SPOT_STUNNED,
                               height=SPOT_STUNNED_HEIGHT)

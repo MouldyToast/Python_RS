@@ -13,6 +13,7 @@ __all__ = [
 import logging
 import random
 
+from engine.game.npc_activity import mark_pending
 from engine.interact.interaction_ops import start_npc_attack
 
 from api.areas.multiway import in_multiway
@@ -107,6 +108,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     if st.target_index != npc.index and not _select_target(npc_combat, session, npc, tick):
         return
 
+    mark_pending(npc)
     npc.last_targeted_tick = tick  # freezes wander
     weapon = session.worn[WEARPOS_RIGHTHAND]
     normalize = equipped_effects(equipment, session).normalize

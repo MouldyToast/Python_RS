@@ -24,6 +24,7 @@ from api.stats.stats import (
 from content.skills.slayer.slayer import SlayerScript, SlayerState
 from content.skills.slayer.slayer_defs import BLOCK_COST, CANCEL_COST, MASTERS
 from engine.events.event_bus import EventBus, PluginScan
+from engine.game.npc_world import NpcWorld
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -266,8 +267,11 @@ class PlayerStatsTests(unittest.TestCase):
         self.player.varps.set_varbit(4103, 1)
         self.player.regen_clock = 1
         server = Mock()
-        npc = Mock(index=1, dead=False, hp=10, max_hp=10, hitsplats=[])
-        server.npc_world.get.return_value = npc
+        server.npc_world = NpcWorld()
+        npc = server.npc_world.spawn(3031, 3222, 3218, 0, stationary=True)
+        npc.hp = npc.max_hp = 10
+        server.npc_world.process_tick()
+        server.npc_world.post_tick()
         server.combat_system.npc_combat.file_cards = {}
         server.combat_system.npc_combat.get.return_value.defend_sound = None
         self.player.varps.set_varbit(2450, 1)
@@ -275,6 +279,10 @@ class PlayerStatsTests(unittest.TestCase):
         apply_incoming_hits(server, self.player, state, 10)
         self.assertEqual(npc.hp, 7)
         self.assertEqual(npc.hitsplats, [(16, 3, 0)])
+        server.npc_world.post_tick()
+        self.assertFalse(npc.hitsplats)
+        server.npc_world.process_tick()
+        self.assertIn(npc.index, server.npc_world._active_npcs)
         self.assertEqual(self.player.varps.get_varbit(2450), 0)
         self.assertEqual([c.args for c in self.player.packet_writer.send_raw.call_args_list[1:]], [
             player_codecs.update_stat(STAT_HITPOINTS, 6, 1154),

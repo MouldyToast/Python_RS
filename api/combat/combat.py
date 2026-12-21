@@ -199,6 +199,19 @@ class CombatSystem:
             _spec_energy_regen(session)
         process_poison(session, state, tick)
 
+    def pending_npcs(self, sessions):
+        """Project the existing queues without advancing or copying their clocks."""
+        from api.cheat.bot import pending_bot_hits
+
+        yield from self.burns.pending_npcs()
+        yield from self.npc_toxins.pending_npcs()
+        if any(session.logged_in for session in sessions):
+            yield from pending_bot_hits()
+        for session in sessions:
+            if session.logged_in and session.combat is not None:
+                for hit in session.combat.pending_hits:
+                    yield hit.target_life
+
     def process_npc_main(self, sessions, tick, finished_deaths):
         """Finish due NPC queues before any NPC can chase or swing."""
         process_deaths(self.server, self.npc_combat, sessions, finished_deaths)

@@ -171,6 +171,7 @@ def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
     b = Player(username=name, player_index=idx, cur_x=x, cur_z=z,
                cur_level=level, spawn_x=x, spawn_z=z, spawn_level=level,
                running=True)
+    b.logged_in = True
     b.writer = _NULL
     b.packet_writer = _NULL
     # Same CollisionFlagMap real sessions get at login
@@ -321,6 +322,13 @@ def _tick_bot(b, server, bus, tick):
     pis.prepare_tick()
 
 
+def pending_bot_hits():
+    # Bots have no network view. Only their queued targets need a turn.
+    for bot in _BOTS:
+        for hit in bot.combat.pending_hits:
+            yield hit.target_life
+
+
 class BotScript(PluginScript):
     def startup(self, bus, server):
         global _EMOTE_SEQS
@@ -377,6 +385,7 @@ def cmd_botclear(session, server, args):
     from api.combat.npc_targeting import disengage_on_logout
 
     for b in _BOTS:
+        b.logged_in = False
         disengage_on_logout(server.npc_world, b)
         server.player_registry.unregister(b.player_index)
     n = len(_BOTS)

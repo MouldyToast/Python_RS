@@ -3,6 +3,7 @@
 import random
 from math import floor, hypot
 
+from engine.game.npc_display import face_entity, show_sequence
 from api.bosses.runtime.boss_fx import send_npc_projectile, suppress_attacks
 from api.combat.combat_position import tile_distance
 from api.combat.encounter_targeting import EncounterTargeting
@@ -100,7 +101,7 @@ class VorkathSpecial:
                     yield tile
 
     def acid_barrage(self):
-        self.boss.anim_id = 7957
+        show_sequence(self.boss, 7957)
         boss_centre = (
             self.boss.cur_x + self.boss.size // 2,
             self.boss.cur_z + self.boss.size // 2,
@@ -159,7 +160,7 @@ class VorkathSpecial:
         self.manager.schedule_in_region(self.instance, 3, start)
 
     def ice_and_spawn(self):
-        self.boss.anim_id = 7952
+        show_sequence(self.boss, 7952)
         end_time = send_npc_projectile(
             self.player, self.boss, 395, BREATH_TRAVEL,
             source_tile=vorkath_mouth_tile(self.boss, self.player),
@@ -178,7 +179,7 @@ class VorkathSpecial:
                 self.boss.action_delay = self._tick() + 3
                 return
             tile = random.choice(candidates)
-            self.boss.anim_id = 7960
+            show_sequence(self.boss, 7960)
             _send_player_spotanim(self.player, 369)
             combat = self.player.combat
             combat.frozen_until = 0
@@ -211,7 +212,7 @@ class VorkathSpecial:
                 _ensure_npc_hp(self.server.combat_system.npc_combat, add)
                 add.drops_loot = False
                 add.targeting = EncounterTargeting()
-                add.face_index = self.player.player_index
+                face_entity(add, self.player.player_index)
 
                 def chase():
                     if add.dead:
@@ -224,7 +225,7 @@ class VorkathSpecial:
                             or self._tick() >= freeze_until):
                         finish(add, explode=True)
                         return
-                    add.face_index = self.player.player_index
+                    face_entity(add, self.player.player_index)
                     _npc_chase_step(self.server, self.player, add, self._tick())
                     self.manager.schedule(1, chase)
 

@@ -1,6 +1,7 @@
 import logging
 import random
 
+from engine.game.npc_display import face_entity, show_sequence
 from api.account.character.persistence_registry import PersistenceSegment
 from api.bank.bank_storage import MAX_STACK_SIZE
 from api.combat.combat_commons.combat_effects import replace_active_prayers
@@ -871,8 +872,7 @@ class ToaInstanceScript(InstanceScript):
             # 1) Tail anim sync (tail anim = main body anim + 1)
             if tail is not None and zebak.anim_id is not None:
                 if zebak.anim_id != rs.get("last_anim"):
-                    tail.anim_id = zebak.anim_id + 1
-                    tail.anim_delay = zebak.anim_delay
+                    show_sequence(tail, zebak.anim_id + 1, zebak.anim_delay)
             rs["last_anim"] = zebak.anim_id
 
             # 2) Lock facing — Zebak never turns to track players.
@@ -880,7 +880,7 @@ class ToaInstanceScript(InstanceScript):
             #    each tick), but the client-side lock persists.  Sending
             #    FACE_RESET every tick is the safety net in case anything
             #    (retaliates, re-engage) slipped past no_face_target.
-            zebak.face_index = -1
+            face_entity(zebak, -1)
 
             # 2) HP-threshold specials
             if not rs["special_active"]:
@@ -976,11 +976,9 @@ class ToaInstanceScript(InstanceScript):
         projectiles (2194) to ground tiles."""
         # Vomit attack animation (same body motion as magic,
         # projectile is vomit instead of magic orb)
-        zebak.anim_id = VOMIT_ANIM
-        zebak.anim_delay = 0
+        show_sequence(zebak, VOMIT_ANIM, 0)
         if tail is not None:
-            tail.anim_id = VOMIT_TAIL_ANIM
-            tail.anim_delay = 0
+            show_sequence(tail, VOMIT_TAIL_ANIM, 0)
 
         # Fire visual projectiles + store targets for landing
         self._fire_vomit_projectiles(session, rs, zebak)
@@ -1049,11 +1047,9 @@ class ToaInstanceScript(InstanceScript):
             return
 
         # Roar animation on body + tail
-        zebak.anim_id = ZEBAK_ANIM_ROAR
-        zebak.anim_delay = 0
+        show_sequence(zebak, ZEBAK_ANIM_ROAR, 0)
         if tail is not None:
-            tail.anim_id = ZEBAK_ANIM_ROAR + 1
-            tail.anim_delay = 0
+            show_sequence(tail, ZEBAK_ANIM_ROAR + 1, 0)
 
         # Earthquake dust — every walkable tile in the arena.
         # Anchor on Zebak's SW corner (already instance coords) and
@@ -1239,11 +1235,9 @@ class ToaInstanceScript(InstanceScript):
         """Tail slam anim → line of wave NPCs from one side."""
         rs["special_kind"] = SPECIAL_TIDAL_WAVE
 
-        zebak.anim_id = ZEBAK_ANIM_TAIL_SLAM
-        zebak.anim_delay = 0
+        show_sequence(zebak, ZEBAK_ANIM_TAIL_SLAM, 0)
         if tail is not None:
-            tail.anim_id = ZEBAK_ANIM_TAIL_SLAM + 1
-            tail.anim_delay = 0
+            show_sequence(tail, ZEBAK_ANIM_TAIL_SLAM + 1, 0)
 
         self.manager._message_occupants(
             session,
@@ -1317,8 +1311,7 @@ class ToaInstanceScript(InstanceScript):
             body, tail = self._zebak_npc(session, rs)
             for npc, animation in ((body, body_anim), (tail, tail_anim)):
                 if npc is not None:
-                    npc.anim_id = animation
-                    npc.anim_delay = 0
+                    show_sequence(npc, animation, 0)
 
         animate(ZEBAK_ANIM_DEATH, ZEBAK_TAIL_ANIM_DEATH)
         rs["encounter"].schedule(4, animate, ZEBAK_ANIM_DEAD, ZEBAK_TAIL_ANIM_DEAD, cleanup=True)

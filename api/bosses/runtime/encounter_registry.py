@@ -53,6 +53,9 @@ class EncounterRegistry:
             self._encounters[npc.index] = enc
         return enc
 
+    def active_npcs(self):
+        return (encounter.npc for encounter in self._encounters.values())
+
     def current(self, npc):
         encounter = self._encounters.get(npc.index)
         if encounter is not None and encounter.npc is npc:

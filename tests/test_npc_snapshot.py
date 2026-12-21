@@ -15,7 +15,7 @@ class NpcSnapshotTests(unittest.TestCase):
         self.enterContext(patch("engine.process.world_post_tick_process.get_ground_objs",
                                 return_value=None))
 
-    def test_empty_world_view_keeps_global_simulation_and_cleanup(self):
+    def test_empty_world_view_keeps_injury_recovery_and_cleanup(self):
         npc = self.world.spawn(42, 3200, 3200, 0, stationary=True)
         npc.hp, npc.max_hp = 5, 10
         npc.anim_id = 123

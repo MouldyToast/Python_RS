@@ -52,6 +52,9 @@ class NpcBurns:
         return sum(max(0, (expiry - burn.next_tick) // INTERVAL + 1)
                    for _, expiry in burn.stacks)
 
+    def pending_npcs(self):
+        return ((effect.npc, effect.generation) for effect in self._active.values())
+
     def process(self, server, npc_combat, seq_durations, sessions, tick):
         if not self._active:
             return

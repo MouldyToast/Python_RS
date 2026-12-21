@@ -18,6 +18,7 @@ __all__ = [
 ]
 
 import logging
+from engine.game.npc_display import show_sequence
 from net.session_output import send as _send
 
 from net import player_codecs as player_packets
@@ -229,5 +230,4 @@ def _play_npc_anim(st, npc, seq_id, prio, delay=0):
     """Apply sequence priority on the NPC so all players share it."""
     if prio >= npc.anim_priority:
         npc.anim_priority = prio
-        npc.anim_id = seq_id
-        npc.anim_delay = delay
+        show_sequence(npc, seq_id, delay)

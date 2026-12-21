@@ -48,7 +48,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.ctrl_run)
 
         cycle = GameCycle(
-            npc_world=Mock(process_tick=lambda: calls.append("npc")),
+            npc_world=Mock(process_tick=lambda players, pending: calls.append("npc")),
             loc_world=Mock(), logout_process=logout,
             input_process=Mock(process=read_input),
             main_process=SimpleNamespace(

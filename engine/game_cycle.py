@@ -87,7 +87,8 @@ class GameCycle:
                 self.input_process.process(session)
 
         self.route_request_process.process(active)
-        finished_deaths = self.npc_world.process_tick()
+        pending = self.combat_system.pending_npcs(active) if self.combat_system is not None else ()
+        finished_deaths = self.npc_world.process_tick(self._players.values(), pending)
         if self.combat_system is not None:
             combatants = [session for session in active if session.logged_in]
             if combatants and self.bus is not None:
