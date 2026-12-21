@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.combat import npc_targeting
+from api.combat.encounter_targeting import EncounterTargeting
 from api.combat.combat import CombatSystem
 from api.combat.combat_commons.types import CombatState, FACE_RESET
 from api.combat.combat_scripts import combat_nvp
@@ -52,7 +53,7 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         for player in players:
             player.hp = 30
             player.logged_in = True
-        npc.targeting = npc_targeting.EncounterTargeting(
+        npc.targeting = EncounterTargeting(
             lambda npc: players, priority=lambda npc, player: player is players[0],
             retaliate=lambda npc, player: True,
         )
@@ -118,6 +119,34 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.assertIn(self.npc.index, self.first.combat.engaged_npcs)
         self.assertEqual(self.npc.target_index, self.second.player_index)
         self.assertEqual(self.npc.retaliate_queue, [(self.first.combat.identity, 103)])
+
+    def test_losing_current_target_preserves_second_in_flight_retaliation(self):
+        player, npc = self.first, self.npc
+        npc.target_index = player.player_index
+        npc.target_combat = player.combat.identity
+        player.combat.queue_npc_retaliation(npc, player.player_index, 100, delay=3)
+        player.cur_level = 1
+        self.advance_attack(player, 101)
+        self.assertIsNone(npc.target_index)
+        self.assertIn(npc.index, player.combat.engaged_npcs)
+        player.cur_level = 0
+        self.advance_retaliation(player, 102)
+        self.assertIsNone(npc.target_index)
+        self.advance_retaliation(player, 103)
+        self.assertIs(npc.target_combat, player.combat.identity)
+        self.assertEqual(npc.action_delay, 105)
+        self.assertFalse(npc.retaliate_queue)
+
+    def test_late_disengagement_cannot_drop_replacement_in_same_slot(self):
+        player = self.first
+        fresh = Npc(self.npc.index, 42, None, 3200, 3200, 0)
+        fresh.hp = fresh.max_hp = 10
+        self.npc_world.npcs[fresh.index] = fresh
+        player.combat.queue_npc_retaliation(fresh, player.player_index, 100)
+        npc_targeting.disengage(player.combat, self.npc)
+        self.advance_retaliation(player, 101)
+        self.assertIs(fresh.target_combat, player.combat.identity)
+        self.assertFalse(fresh.retaliate_queue)
 
     def test_dark_lure_routes_large_npc_to_an_adjacent_edge_from_each_diagonal(self):
         self.npc.defn = SimpleNamespace(size=3)

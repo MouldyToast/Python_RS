@@ -9,7 +9,7 @@ from api.combat.combat_commons.types import HitImpact
 from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MELEE
 from api.stats.stats import STAT_PRAYER
 from api.combat.combat_position import edge_distance
-from api.combat.npc_targeting import EncounterTargeting
+from api.combat.encounter_targeting import EncounterTargeting
 from api.npc.approach import approach_edge
 from content.bosses.toa import crondis_container
 from content.bosses.toa.toa_mechanics import challenge_targets

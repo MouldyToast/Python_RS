@@ -251,6 +251,14 @@ class CombatState:
     def engage(self, npc):
         self.engaged_npcs[npc.index] = (npc, getattr(npc, "spawn_generation", 0))
 
+    def release_npc(self, npc):
+        current = self.engaged_npcs.get(npc.index)
+        if current is None or current[0] is not npc or current[1] != npc.spawn_generation:
+            return
+        if not npc.dead and any(owner is self.identity for owner, _ in npc.retaliate_queue):
+            return
+        del self.engaged_npcs[npc.index]
+
     def live_engagements(self, world):
         for index, (npc, generation) in list(self.engaged_npcs.items()):
             if world.get(index) is not npc or npc.dead or npc.spawn_generation != generation:

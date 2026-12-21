@@ -5,57 +5,6 @@ from api.combat.combat_formulas.combat_formulas import combat_level
 from api.npc.combat_npc_defs import _ensure_npc_hp
 
 
-class EncounterTargeting:
-    def __init__(self, candidates=None, *, priority=None, retaliate=None):
-        self.candidates = candidates
-        self.priority = priority
-        self.retaliate = retaliate
-        self.attackers = set()
-
-    def _players(self, npc):
-        if self.candidates is None:
-            return ()
-        return tuple(p for p in self.candidates(npc) if p.cur_level == npc.level
-                     and p.logged_in and p.hp > 0 and p.combat.dying_ticks < 0)
-
-    def contains(self, npc, player):
-        return any(candidate is player for candidate in self._players(npc))
-
-    def may_retaliate(self, npc, player):
-        players = self._players(npc)
-        return (self.retaliate is not None and any(candidate is player for candidate in players)
-                and self._choose(npc, players) is None and self.retaliate(npc, player))
-
-    def _choose(self, npc, players):
-        if self.priority is None:
-            return None
-        return next((player for player in players if self.priority(npc, player)), None)
-
-    def _confirmed(self, npc, player):
-        return (self.retaliate is not None and player.combat.identity in self.attackers
-                and self.retaliate(npc, player))
-
-    def allows(self, npc, player):
-        players = self._players(npc)
-        chosen = self._choose(npc, players)
-        if chosen is not None:
-            return chosen is player
-        return any(candidate is player for candidate in players) and self._confirmed(npc, player)
-
-    def update(self, npc, engage_npc):
-        players = self._players(npc)
-        chosen = self._choose(npc, players)
-        if chosen is not None:
-            return engage_npc(npc, chosen)
-        if npc.target_index is not None:
-            current = next((p for p in players if p.combat.identity is npc.target_combat), None)
-            if current is not None and self._confirmed(npc, current):
-                return True
-            disengage(current.combat if current is not None else None, npc)
-            npc.attacking_player = -1
-        return False
-
-
 def process_aggression(server, npc_combat, session, st, tick):
     from api.areas.multiway import in_multiway
 
@@ -142,27 +91,25 @@ def disengage(st, npc, face_reset=True):
     if face_reset:
         npc.face_index = FACE_RESET
     if st is not None:
-        pending = any(owner is st.identity for owner, _ in npc.retaliate_queue)
-        if npc.targeting is None or npc.dead or not pending:
-            st.engaged_npcs.pop(npc.index, None)
+        st.release_npc(npc)
 
 
 def clear_npc_player_combat(npc, st, player_index):
     identity = st.identity if st else None
     if npc.targeting is not None:
         npc.targeting.attackers.discard(identity)
+    if npc.retaliate_queue:
+        npc.retaliate_queue = [entry for entry in npc.retaliate_queue if entry[0] is not identity]
     owns_target = npc.target_combat is None or npc.target_combat is identity
     if owns_target and (npc.target_index == player_index or npc.escape_target_index == player_index):
         disengage(st, npc)
-    if st is not None:
-        st.engaged_npcs.pop(npc.index, None)
+    elif st is not None:
+        st.release_npc(npc)
     if owns_target and npc.attacking_player == player_index:
         npc.attacking_player = -1
     if npc.aggressive_player == player_index and (npc.aggressive_combat is None or npc.aggressive_combat is identity):
         npc.aggressive_player = -1
         npc.aggressive_combat = None
-    if npc.retaliate_queue:
-        npc.retaliate_queue = [entry for entry in npc.retaliate_queue if entry[0] is not identity]
 
 
 def disengage_on_logout(npc_world, session):

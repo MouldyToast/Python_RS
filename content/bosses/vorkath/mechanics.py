@@ -5,7 +5,7 @@ from math import floor, hypot
 
 from api.bosses.runtime.boss_fx import send_npc_projectile, suppress_attacks
 from api.combat.combat_position import tile_distance
-from api.combat.npc_targeting import EncounterTargeting
+from api.combat.encounter_targeting import EncounterTargeting
 from api.bosses.spec.damage_expr import Fixed
 from api.bosses.spec.effect import Hit, Projectile
 from api.combat.combat_commons import HitType, IncomingHit, combat_effects

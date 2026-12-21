@@ -27,27 +27,27 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**NPC combat, targeting and retaliation** — Start in
-[tests/test_cycle_npc_combat.py](tests/test_cycle_npc_combat.py).
-Trace a regular attack, forced engagement and an encounter with a target
-policy through CombatSystem, CombatState, npc_targeting, combat_nvp and
-the NPC hit processor. Compare NpcRetaliateScript, NpcExtensions,
-AiPlayerInteractions and a working encounter in the pinned server.
+**Scheduling, queues, cancellation and stale callbacks** — Start with
+[InstanceManager.schedule_in_region](api/instances/instance_manager.py).
+Trace Jad wave starts and healer polls, Vorkath wake and reset, Zulrah
+entry and delayed room actions. Compare WorldQueueListProcess,
+ControllerQueueProcessor, PlayerQueueProcessor, ToaEncounter.schedule and
+stopTasks with the existing player and instance queues. Separate work
+that ends on region swap from raid-wide work and cleanup that must still
+run after cancellation. Reuse the existing queue and preserve tick order.
 
-Check who owns target selection, attacker identity and pending retaliation.
-Trace a second hit in flight across disengagement, rejected targets,
-escape, death, logout, slot reuse and respawn. Preserve the existing
-NPC and player phases, attack delays and incoming damage. Keep raid
-features paused. Continue with scheduled work after combat.
+Exercise replacement before dispatch, rejoin in the same session, logout,
+reused slots and interruption in tests/test_instance_menus.py,
+tests/test_zulrah_encounter.py, tests/test_food.py and tests/test_player_queue.py.
+Return to scenery ownership afterwards. Keep raid features paused.
 
 ### Framework review order
 
 Continue in this order.
 
-1. NPC combat, targeting and retaliation.
-2. Scheduling, queues, cancellation and stale callbacks.
-3. Scenery placement, replacement and restoration, including LocPlacement.
-4. Encounter lifecycle and participant management, including the existing
+1. Scheduling, queues, cancellation and stale callbacks.
+2. Scenery placement, replacement and restoration, including LocPlacement.
+3. Encounter lifecycle and participant management, including the existing
    ToA Encounter and shared boss runtime.
 
 Keep raid features paused throughout this review. Reconsider the deferred
@@ -104,13 +104,6 @@ live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
 ## Outstanding client and interface checks
-
-**Browser verification environment** · In Work Mode with local Chromium
-152 and SwiftShader, test_web_welcome_login timed out at the first
-session visibility check. Both 5fd4a695 and the Nexus changes reached
-state 25 with root 161 and DAT2 range ERR_EMPTY_RESPONSE in isolation.
-Check cache request latency and server responsiveness on a machine with
-working Chromium before drawing conclusions about later welcome steps.
 
 **Bank client follow-up** · Verify live revision 243 bank tutorial entry,
 Escape and Finish, looting-bag dismissal and the group-storage round trip.

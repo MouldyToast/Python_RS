@@ -112,11 +112,9 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
             _npc_escape_step(server, session, st, npc, tick)
             continue
         if not owns_target or npc.target_index != session.player_index:
-            # Keep scanning while this player's projectile is in flight.
-            if any(owner is st.identity for owner, _ in npc.retaliate_queue):
+            st.release_npc(npc)
+            if npc.index in st.engaged_npcs:
                 npc.last_targeted_tick = tick
-            else:
-                st.engaged_npcs.pop(npc.index, None)
             continue
         npc.last_targeted_tick = tick
         if npc.targeting is not None and not npc.targeting.allows(npc, session):
