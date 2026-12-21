@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, restore covered static scenery when Het mirrors move.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Raid content is paused. Start with NPC lifecycle and instance management.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -15,10 +15,60 @@ gameplay needs only a content script, definitions and tests.
    Compare callers and implementations for behaviour, ownership, order,
    validation, cancellation and cleanup. Keep Python idiomatic.
    For gaps, follow [When behaviour is missing](AGENTS.md#when-behaviour-is-missing).
-3. Start each change with one shared API or engine responsibility. Trace
-   real callers in both repositories, select or extract a focused owner,
-   migrate every affected content caller and remove obsolete paths in the
-   same change. Run focused gameplay tests, then repeat for related work.
+3. Resume the [active framework batch](#active-framework-batch). Before
+   adding an API, compare existing operations and their callers in both
+   projects. Record what already works, what overlaps and what is missing.
+   A comparison can conclude that the existing design should stay.
+4. Change content only to migrate affected callers, preserve existing
+   behaviour and verify the shared operation. Remove superseded paths in
+   the same batch. Record unrelated discoveries under deferred gameplay.
+   Once callers pass, return immediately to the next framework question,
+   including when the session has time left.
+
+## Active framework batch
+
+**First task** — Trace one ordinary NPC, one instanced boss and one
+stationary puzzle NPC from spawn to removal. Start in
+[tests/test_npc_lifetime.py](tests/test_npc_lifetime.py) and
+[InstanceNpcs](api/instances/instance_npcs.py). Compare the following
+paths before designing or implementing any new API.
+
+| Review in order | Python_RS | Pinned OpenRune | Decision to make |
+| --- | --- | --- | --- |
+| 1. NPC lifecycle | [NpcWorld](engine/game/npc_world.py), InstanceNpcs, [RoomNpc](api/instances/room_npc.py), Zulrah, Zebak, Crondis palm and Het seal | NpcRepository.add and despawn, NpcRegistry, ToaEncounter.spawn, release and despawn | Which owner creates, identifies, validates, replaces and removes each NPC? Which checks are repeated in callers? |
+| 2. Instance management | [InstanceManager](api/instances/instance_manager.py), [InstanceRegionManager](api/instances/instance_region.py), InstanceNpcs and room transitions | RegionRepository, RegionRegistry, ToaRaid and ToaEncounter.destroy | Who owns membership, region allocation, coordinate translation, rollback and cleanup when rooms change or the last player leaves? |
+
+For each operation, identify the existing owner, live callers, OpenRune
+equivalent, observed gap or overlap, and regression coverage. Classify it
+as retain, refactor, extract, implement or exclude. Put the evidence in
+the change report. Reuse or extend the existing owner wherever it fits.
+A new API needs a demonstrated gap that existing operations cannot cover.
+
+Start by comparing RoomNpc.ensure with spawn, spawn_group, find,
+live_group, remove and clear. Separate shared lifetime checks from
+movement locking and encounter-specific reset rules. Determine whether
+RoomNpc adds distinct behaviour or can be consolidated. Boss status alone
+does not justify a separate spawn path.
+
+Verify normal spawn and removal, duplicate requests, partial group failure,
+death and replacement, stale life IDs, wipe, logout with players remaining,
+last departure, region swap and slot reuse. Use tests/test_instance_region.py,
+tests/test_zulrah_encounter.py and tests/test_food.py alongside lifetime
+coverage. Check that stale work cannot affect the next occupant.
+
+### Framework review order
+
+After NPC lifecycle and instance management, continue in this order.
+
+1. NPC combat, targeting and retaliation.
+2. Scheduling, queues, cancellation and stale callbacks.
+3. Scenery placement, replacement and restoration, including LocPlacement.
+4. Encounter lifecycle and participant management, including the existing
+   ToA Encounter and shared boss runtime.
+
+Keep raid features paused throughout this review. Reconsider the deferred
+raid backlog only after the framework review and caller migrations are
+complete. A passing caller test does not activate that caller's backlog.
 
 ## Verification commands
 
@@ -68,47 +118,6 @@ effects, temporary attributes and persistence, combat and hit timing,
 death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
-
-## Active batch · Het scenery restoration and mirror transactions
-
-Start with a cached 46164 route and barrier 45135 in tests/test_food.py.
-Two loose mirror spawns (3689, 5285) and (3675, 5289) cover nonblocking
-45325 on layer 2 in cache 2796. The third (3675, 5271) is empty on that
-layer. Test both cases first. Extend LocWorld's placement ownership to
-restore the original shape, angle, collision and observer output on
-removal. Avoid scanning all world locations per piece. Do not restore
-over a newer placement or leave a deleted marker hiding static scenery.
-Compare HetBoard.build, solidify, refresh and clear with LocPlacement
-and Encounter.schedule. Verify a second draft in one attempt, a wipe
-during the two-tick rise and a reused region. Keep 11706 protected and
-damage, XP and exit 45131 locked until the beam can weaken the seal.
-
-Use pinned HetPuzzleTables.kt for four layouts and team health.
-Its 64104 and 64105 are server-only and absent from cache 2796.
-Check all four layouts against the copied map, including shape 11
-mirrors and shape 10 barriers, both blocking one tile.
-Trace HetPuzzleScript pickup, place, rotate, push and clean for 27296
-and 45455–45457. Test full inventory, failed transfer rollback, dirty
-and fixed restrictions, two observers, removal on departure and reset.
-Then compare mineSeal and damageSeal, 11707, ToaPickaxeStorage tier order,
-headbar 10, hitmark 43, glow and interruption before enabling progress.
-Keep Wardens charging, obelisk attacks, phase progression, HP scaling
-and reward access separate from 11690 startup.
-
-**Encounter HUD** · Keep interface 303 separate from NPC headbars.
-Trace ToaHpBar and BossHpBarScript against CS2 2099 and 2376 before
-adding a player HUD. Verify 1682/1683, 6099/6100 and 12401, ownership
-against sailing and settings, point one tick after a form change and
-cancel on leave, wipe or replacement. Check fade at +5 and clear at +9.
-The pin's script numbers and argument counts diverge from 243. Verify
-browser mounting on 161:2 and script and colour relay before enabling.
-
-**Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
-producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter
-and ApmekenBaboons with registered content before enabling progress. Only
-Zebak has a path boss completion caller. Wardens and the reward crystal lack
-a verified completion route to the tomb. Keep the individual reward exit
-separate from granting access or loot.
 
 ## Outstanding client and interface checks
 
@@ -241,10 +250,55 @@ the browser item ID and slot path separately before adding support.
 These are open questions for later work. Recheck them against the branch
 before acting on them.
 
+### Paused raid content
+
+Retain these notes for later. Resume Het only when raid work is active again.
+
+Start with a cached 46164 route and barrier 45135 in tests/test_food.py.
+Two loose mirror spawns (3689, 5285) and (3675, 5289) cover nonblocking
+45325 on layer 2 in cache 2796. The third (3675, 5271) is empty on that
+layer. Test both cases first. Extend LocWorld's placement ownership to
+restore the original shape, angle, collision and observer output on
+removal. Avoid scanning all world locations per piece. Do not restore
+over a newer placement or leave a deleted marker hiding static scenery.
+Compare HetBoard.build, solidify, refresh and clear with LocPlacement
+and Encounter.schedule. Verify a second draft in one attempt, a wipe
+during the two-tick rise and a reused region. Keep 11706 protected and
+damage, XP and exit 45131 locked until the beam can weaken the seal.
+
+Use pinned HetPuzzleTables.kt for four layouts and team health.
+Its 64104 and 64105 are server-only and absent from cache 2796.
+Check all four layouts against the copied map, including shape 11
+mirrors and shape 10 barriers, both blocking one tile.
+Trace HetPuzzleScript pickup, place, rotate, push and clean for 27296
+and 45455–45457. Test full inventory, failed transfer rollback, dirty
+and fixed restrictions, two observers, removal on departure and reset.
+Then compare mineSeal and damageSeal, 11707, ToaPickaxeStorage tier order,
+headbar 10, hitmark 43, glow and interruption before enabling progress.
+Keep Wardens charging, obelisk attacks, phase progression, HP scaling
+and reward access separate from 11690 startup.
+
+**Encounter HUD** · Keep interface 303 separate from NPC headbars.
+Trace ToaHpBar and BossHpBarScript against CS2 2099 and 2376 before
+adding a player HUD. Verify 1682/1683, 6099/6100 and 12401, ownership
+against sailing and settings, point one tick after a form change and
+cancel on leave, wipe or replacement. Check fade at +5 and clear at +9.
+The pin's script numbers and argument counts diverge from 243. Verify
+browser mounting on 161:2 and script and colour relay before enabling.
+
+**Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
+producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter
+and ApmekenBaboons with registered content before enabling progress. Only
+Zebak has a path boss completion caller. Wardens and the reward crystal lack
+a verified completion route to the tomb. Keep the individual reward exit
+separate from granting access or loot.
+
 **Related checks** · Check wipe fade, minimap and music separately. Verify pit-fall callers
 and the movement, swimming and hazard scheduling rules for GreatRoar,
 TidalWaves and ZebakPoison before extending encounter mechanics.
 Keep content-specific movement and damage separate from shared death timing.
+
+### Other deferred gameplay
 
 **PvP overhealing** · OpenRune disables food overheal during active PvP.
 Python_RS has a Death Charge reader for `last_combat_pvp` but no verified
@@ -318,10 +372,11 @@ separate and preserve the server's completed-quest defaults.
   (+/−/net) from tests, docs and data. Explain new files, ownership,
   migrated callers, removals, author benefits, checks, failures, skips,
   automated versus manual client coverage and remaining gaps.
-- **Replace the active batch on handover.** Give the next batch a concrete
-  first change, its evidence and acceptance checks. Identify related
-  candidates to verify next. For unfinished work, name the owner, migrated
-  and remaining callers, removed paths, last verified result and exact
-  resume point. Remove resolved issues. Keep completed
-  work, reference comparisons and test logs in commits and change reports.
-  Never append a completed-task section or create another handover.
+- **Keep the handover focused on the framework.** Update the active
+  framework batch with the next shared responsibility, owner, evidence
+  and acceptance checks. If a migration is unfinished, list remaining
+  callers, removed paths, last verified result and where to resume the
+  framework review after migration. Never promote a caller's next feature
+  into the active batch. Keep deferred content in its backlog.
+  Remove resolved issues. Keep completed work, comparisons and test logs
+  in commits and change reports. Do not create a second handover.
