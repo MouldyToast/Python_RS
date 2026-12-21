@@ -267,14 +267,12 @@ class JadInstanceScript(InstanceScript):
             self.server.combat_system.engage_npc(npc, players[0])
 
     def _poll_jad(self, session, state):
-        """Per-tick while Jad lives: spawn 4 healers at <= 150 HP.
-        Trigger re-arms if they heal him back to full (wiki), so
-        polling continues until he dies."""
+        """Poll the final wave's Jad until death, rearming at full health."""
         if self._state.get(session.id) is not state:
             return
-        jad = next((n for n in self.manager.npcs.members(session.id)
-                    if n.type_id == TZTOK_JAD), None)
-        if jad is None:
+        wave = self.manager.npcs.members(session.id, lives=state["alive"])
+        jad = next((n for n in wave if n.type_id == TZTOK_JAD), None)
+        if not self.manager.npcs.is_live(session, jad):
             return
         engaged = jad.max_hp > 0        # hp is lazy: 0 until first hit
         if engaged and jad.hp <= 0:
@@ -290,7 +288,3 @@ class JadInstanceScript(InstanceScript):
             self.manager._message_occupants(
                 session, "TzTok-Jad calls for his healers!")
         self.manager.schedule_in_region(session, 1, lambda: self._poll_jad(session, state))
-
-    @staticmethod
-    def _jad_max_hp(jad):
-        return getattr(jad, "max_hp", None) or 250   # Jad HP (osrs)

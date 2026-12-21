@@ -27,9 +27,56 @@
   verdict. The complete shared-account sequence then passed in 458 s
   (first 178 s, Play 156 s, Escape 58 s, mobile 43 s). All 1,919 Python
   tests accounted for across stages, zero skips. No manual playtest.
-  Resume item 4 as described below.
 
 ## Current checkpoint
+
+### Item 4 — Encounter teardown
+
+- **Trace at `76c73078`** — Death start ends the encounter before animation
+  and disengagement. Death finish and Hunter despawn with a deadline.
+  Pets and instance removal delete permanently. Group rollback, replacement,
+  grace, region swap and destruction clear members through InstanceNpcs.
+  It drops ownership before world deletion. Zulrah also closes directly on
+  death and instance end. A throwing close callback left the slot, zone and
+  region occupied, lost the respawn and stranded the next member and region
+  allocation on destruction.
+- **Reference** — At [OpenRune][or] `8151c2e9709c64511d3fbdf4f476b2b48786c338`,
+  NpcRegistry.del releases the slot before delete handlers. NpcMainProcess
+  isolates NPC failures. NpcDeathScript, NpcDeath and NpcRepository separate
+  deletion from timed respawn. WardensEncounter schedules Osmumten's own
+  despawn. No matching Jad healer or Zulrah script found at the pin.
+- **Plan** — First reproduce callback failure, re-entry and stale group
+  work in tests. Commit world removal and any reservation before callbacks,
+  isolate close errors and finish independent hazard cleanup. Bind Jad's
+  poll and the two-tick ghost removal to the original lives. Preserve KBD
+  membership across respawn, wave timing and region cancellation. Recheck
+  callers and run full verification.
+- **Changes** — NpcWorld now releases both spatial indexes, active and
+  pending work, changed state and the live slot before closing the encounter.
+  Timed despawn reserves the slot first so a nested delete can cancel the
+  return. No outer writes can clobber a replacement. InstanceEncounter
+  logs callback exceptions after retiring its timeline and registry entry.
+  Closing twice remains harmless. Death animation, disengagement and group
+  cleanup continue. Zulrah attempts all owned cloud removals before the
+  snakelings even if an earlier removal fails. A failed effect is logged
+  without retrying against a potentially reused region.
+- **Callers** — Jad now polls only a live member of the wave's recorded
+  lives. Removed its unused HP fallback. Wardens checks the ghost's life
+  and live membership at the same two-tick deadline. No raid feature changes.
+  Vorkath, Zebak and Crondis already use life tokens. InstanceNpcs retains
+  ownership across KBD respawns and drops it on permanent removal. Its
+  snapshot traversal and the existing region guards still apply. No second
+  cleanup queue or per-caller exception handlers were needed.
+- **Verification** — All six new regressions failed before the fix. All 55
+  focused tests passed afterwards. Separate fault injection with active and
+  pending work verified repeated deletion, replacement, region swap, grace
+  through expiry and destruction, including a queued return. Full checks
+  with cache 2796 passed all 1,952 Python tests including the four-login
+  Chromium sequence (146.5 s) and 323 Node tests. Zero skips. Boss failures
+  used isolated fixtures. No manual playtest.
+
+**Next action** — Start item 5 at `engine/game/step_factory.py` and trace
+movement restrictions and occupancy for overlapping and pass-through actors.
 
 ### Item 4 — NPC combat ownership
 
@@ -88,14 +135,6 @@
   and reused slot 1 for a different account. Verified cleanup and no inherited
   combat or damage through tick 22. Automated coverage only. Boss edge cases
   used isolated fixtures. No manual playtest.
-
-**Next action** — Keep item 4 open. Start at `NpcWorld._unregister` and
-trace failure during encounter teardown through `InstanceNpcs.remove` and
-`clear`. In an isolated check a throwing `InstanceEncounter` close callback
-removed the encounter but left the NPC registered in the world and zone.
-Verify slot, region, respawn and remaining group cleanup on failure.
-Include the Jad healer poll and Wardens ghost removal when checking stale
-group callbacks. Keep raid features paused.
 
 ### Earlier item 4 work
 
@@ -269,7 +308,10 @@ for setup, constraints and verification.
   walk routing, footprint reach and cancellation. Kept unbound clicks
   walk-only and NPC chase separate. All 1,915 Python and 323 Node tests
   passed across runs.
-- [ ] **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.
+- [x] **4. NPC lifecycle** — Scoped activity, combat and delayed work to
+  NPC lives. Made teardown safe across callback failures and slot reuse.
+  Preserved KBD membership across respawns and separate observer zones.
+  All 1,952 Python and 323 Node tests passed.
 - [ ] **5. Movement and collision** — `engine/game/step_factory.py`. Trace movement restrictions and occupancy through spawn, steps, teleport and deletion. Check overlapping footprints and actors allowed to pass through.
 - [ ] **6. Controllers** — `engine/process/controller_main_process.py`. Compare instance and encounter scheduling. Check room replacement, teardown and cancellation before sharing execution.
 - [ ] **7. Area transitions** — `engine/process/player_main_process.py`. Trace existing area checks and coordinate conversion. Test entry, exit, instance swaps, stationary ticks and logout.

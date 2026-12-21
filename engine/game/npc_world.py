@@ -420,12 +420,11 @@ class NpcWorld:
         npc.defn = self.entity_defs.npcs.get(type_id) if self.entity_defs else None
         return True
 
-    def _unregister(self, npc):
+    def _unregister(self, npc, respawn_ticks=None):
         from api.bosses.runtime.encounter_registry import encounter_registry
 
         if self.get(npc.index) is not npc:
-            return False
-        encounter_registry.end(npc)
+            return
         self._change_position(npc.index, (npc.cur_x, npc.cur_z, npc.level), None)
         self._active_npcs.pop(npc.index, None)
         self._pending_npcs.pop(npc.index, None)
@@ -433,11 +432,13 @@ class NpcWorld:
         npc._world = None
         _clear_encounter(npc)
         del self.npcs[npc.index]
-        return True
+        # Close handlers can cancel a return or reuse a released slot.
+        if respawn_ticks is not None:
+            self._respawn_queue[npc.index] = npc, self.tick + respawn_ticks
+        encounter_registry.end(npc)
 
     def despawn(self, npc, respawn_ticks):
-        if self._unregister(npc):
-            self._respawn_queue[npc.index] = npc, self.tick + respawn_ticks
+        self._unregister(npc, respawn_ticks)
 
     def delete(self, npc):
         pending = self._respawn_queue.get(npc.index)

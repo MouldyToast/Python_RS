@@ -88,6 +88,36 @@ class InstanceMenus(TestCase):
         defs = {npc.type_id: SimpleNamespace(respawn_ticks=2)}
         process_deaths(self.server, defs, (), [npc])
 
+    def test_destroy_survives_failed_encounter_close(self):
+        from api.bosses.runtime.encounter_registry import EncounterRegistry
+        from api.bosses.runtime.instance_encounter import InstanceEncounter
+
+        registry = EncounterRegistry()
+        for module in ("encounter_registry", "instance_encounter"):
+            self.enterContext(patch(f"api.bosses.runtime.{module}.encounter_registry", registry))
+        instance = self.create(self.player)
+        world, npcs = self.server.npc_world, self.manager.npcs
+        boss, = npcs.members(instance.id)
+        other = npcs.spawn_at(instance, 239, 6401, 6401)
+        encounter = registry.of(boss, SimpleNamespace(spec=SimpleNamespace(phases={})))
+        close = Mock(side_effect=RuntimeError("broken teardown"))
+        encounter.instance_run = InstanceEncounter(
+            self.manager, self.server, instance, self.player, encounter, None, None, close)
+        with self.assertLogs("rsprox", level="ERROR") as logs:
+            self.manager.destroy(instance)
+        self.assertIn("broken teardown", logs.output[0])
+        close.assert_called_once_with()
+        self.assertIsNone(registry.current(boss))
+        self.assertFalse(npcs.members(instance.id))
+        for npc in (boss, other):
+            self.assertIsNone(npcs.instance_id(npc))
+            self.assertIsNone(npc._world)
+        self.assertFalse(world.npcs or world._zone_index or world._region_index)
+        self.assertFalse(world._active_npcs or world._pending_npcs or world._changed_npcs)
+        self.assertFalse(world._respawn_queue)
+        self.regions.free.assert_called_once_with(instance.region)
+        self.assertIsNone(self.manager.session_for_player(self.player))
+
     def test_lair_respawns_until_destroy_cancels_pending_return(self):
         instance = self.create(self.player)
         world, npcs = self.server.npc_world, self.manager.npcs
@@ -519,6 +549,40 @@ class InstanceMenus(TestCase):
         self.assertIs(self.server.npc_world.get(boss.index), boss)
         self.assertEqual(self.manager.npcs.instance_id(boss), instance.id)
         self.assertEqual(instance.boss_fight_start_tick, 100)
+
+    def test_jad_healer_poll_stops_on_respawn(self):
+        from content.bosses.jad.instance import FINAL_WAVE, JadInstanceScript, LOC_CAVE_ENTRANCE, YT_HURKOT
+
+        script = JadInstanceScript()
+        script.startup(self.bus, self.server)
+        self.server._players[1] = self.player
+        self.server.combat_system = Mock()
+        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2368, 5056, 0, 64, 64)
+        self.jump.side_effect = telejump
+        self.bus.publish("loc_op1", LOC_CAVE_ENTRANCE, session=self.player, info={})
+        instance = self.manager.session_for_player(self.player)
+        script._state[instance.id]["wave"] = FINAL_WAVE - 1
+
+        def tick(now):
+            self.server.tick = now
+            self.manager.tick_reclaim(now)
+
+        tick(105)
+        jad, = self.manager.npcs.members(instance.id)
+        jad.max_hp, jad.hp = 250, 100
+        tick(106)
+        self.assertEqual([n.type_id for n in self.manager.npcs.members(instance.id)[1:]], [YT_HURKOT] * 4)
+        jad.hp = jad.max_hp
+        tick(107)
+        self.assertFalse(script._state[instance.id]["healers_spawned"])
+        world = self.server.npc_world
+        world.despawn(jad, 1)
+        world.pre_tick(world.tick + 1)
+        world.process_tick()
+        jad.max_hp, jad.hp = 250, 100
+        tick(108)
+        self.assertEqual(len(self.manager.npcs.members(instance.id)), 5)
+        self.assertFalse(self.manager._scheduled)
 
     def test_jad_rejoin_cancels_previous_wave_start(self):
         from content.bosses.jad.instance import JadInstanceScript

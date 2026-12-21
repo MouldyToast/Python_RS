@@ -282,6 +282,71 @@ class ZulrahRotationTest(unittest.TestCase):
             shrine.fight.close()
             self.assertIs(shrine.world.get(add.index), add)
 
+    def test_cloud_failure_does_not_strand_hazards_or_respawn(self):
+        with ExitStack() as patches:
+            shrine = Shrine(patches, 0)
+            fight, npc, world = shrine.fight, shrine.npc, shrine.world
+            fight.start()
+            fight.cloud(2266, 3074)
+            fight.cloud(2268, 3074)
+            fight.snakeling(2266, 3074)
+            (_, broken), (_, other) = fight.clouds.values()
+            broken.remove = Mock(side_effect=RuntimeError("cloud failure"))
+            other.remove = Mock()
+            life = npc.life_id
+            with self.assertLogs("rsprox", level="ERROR") as logs:
+                world.despawn(npc, 2)
+            self.assertIn("cloud failure", logs.output[0])
+            other.remove.assert_called_once_with()
+            self.assertFalse(fight.clouds or fight.snakelings or world.npcs)
+            self.assertIsNone(shrine.registry.current(npc))
+            self.assertFalse(world._zone_index or world._region_index)
+            world.pre_tick(1)
+            world.process_tick()
+            self.assertFalse(world.npcs)
+            world.pre_tick(2)
+            world.process_tick()
+            self.assertIs(world.get(npc.index), npc)
+            self.assertNotEqual(npc.life_id, life)
+            self.assertFalse(world._respawn_queue)
+
+    def test_close_can_cancel_respawn_and_reuse_slot(self):
+        with ExitStack() as patches:
+            shrine = Shrine(patches, 0)
+            shrine.fight.start()
+            npc, world = shrine.npc, shrine.world
+
+            def replace():
+                world.delete(npc)
+                world._next_index = npc.index
+                world.spawn(239, 6400, 6400, 0)
+
+            shrine.fight.run._on_close = replace
+            world.despawn(npc, 1)
+            world.pre_tick(1)
+            world.process_tick()
+            replacement = world.get(npc.index)
+            self.assertEqual(replacement.type_id, 239)
+            self.assertEqual(list(world.npcs_in_range(6400, 6400, 0)), [replacement])
+            self.assertFalse(world._respawn_queue)
+
+    def test_close_failure_does_not_interrupt_death(self):
+        from api.combat.death.npc_death import start_death
+
+        with ExitStack() as patches:
+            shrine = Shrine(patches, 0)
+            shrine.fight.start()
+            npc = shrine.npc
+            npc.target_index = 1
+            shrine.fight.run._on_close = Mock(side_effect=RuntimeError("close failed"))
+            with self.assertLogs("rsprox", level="ERROR"):
+                start_death({42: 3}, None, None, npc, SimpleNamespace(death_anim=42))
+            self.assertIsNone(shrine.registry.current(npc))
+            self.assertIsNone(npc.target_index)
+            self.assertEqual((npc.anim_id, npc.death_ticks), (42, 3))
+            shrine.world.delete(npc)
+            shrine.fight.run._on_close.assert_called_once_with()
+
     def test_world_removal_closes_the_run_before_slot_reuse(self):
         for action in ("despawn", "delete"):
             with self.subTest(action=action), ExitStack() as patches:

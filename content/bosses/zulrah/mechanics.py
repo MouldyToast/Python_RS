@@ -1,5 +1,6 @@
 """Zulrah's movement, tail strikes, venom clouds, and snakelings."""
 
+from contextlib import ExitStack
 from random import randrange, random, randint
 
 from engine.game.npc_display import face_entity, show_sequence
@@ -76,12 +77,14 @@ class ZulrahFight:
         if self.closed:
             return
         self.closed = True
-        if self.instance.region is self.region:
-            for _, placement in self.clouds.values():
-                placement.remove()
-        self.clouds.clear()
-        for life in tuple(self.snakelings):
-            self._remove_snakeling(life)
+        # Release clouds first, then adds, even if one removal fails.
+        with ExitStack() as cleanup:
+            for life in reversed(self.snakelings):
+                cleanup.callback(self._remove_snakeling, life)
+            if self.instance.region is self.region:
+                for _, placement in reversed(self.clouds.values()):
+                    cleanup.callback(placement.remove)
+            self.clouds.clear()
 
     @staticmethod
     def _clear_invulnerability(run):

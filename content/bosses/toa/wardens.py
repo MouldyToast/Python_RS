@@ -59,4 +59,10 @@ def activate(manager, instance, world):
     for actor, form in zip(combatants, ACTIVE_FORMS, strict=True):
         world.change_type(actor, form)
     show_sequence(ghost, 5546)
-    manager.schedule_in_region(instance, 2, lambda: manager.npcs.remove(instance, ghost))
+    life = ghost.life_id
+
+    def remove_ghost():
+        if ghost.life_id == life and manager.npcs.is_live(instance, ghost):
+            manager.npcs.remove(instance, ghost)
+
+    manager.schedule_in_region(instance, 2, remove_ghost)

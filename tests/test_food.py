@@ -3179,6 +3179,20 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.player.cur_level, 1)
         self.assertEqual(raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
 
+    def test_wardens_ghost_removal_cannot_delete_a_respawn(self):
+        from content.bosses.toa import wardens
+
+        instance = self.enter_toa()
+        self.toa._go_to_room(instance, "wardens1")
+        ghost = self.manager.npcs.members(instance.id)[0]
+        world = self.server.npc_world
+        wardens.activate(self.manager, instance, world)
+        world.despawn(ghost, 1)
+        world.pre_tick(world.tick + 1)
+        world.process_tick()
+        self.advance_death(2)
+        self.assertTrue(self.manager.npcs.is_live(instance, ghost))
+
     def test_wardens_begin_requires_live_room_and_resets_after_wipe(self):
         instance = self.enter_toa()
         self.toa._go_to_room(instance, "wardens1")

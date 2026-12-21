@@ -1,10 +1,13 @@
 """Drive a BossSpec's phase abilities on the instance tick queue."""
 
+import logging
 from functools import partial
 
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.runtime.encounter_registry import encounter_registry
 from api.combat.encounter_targeting import can_target_player
+
+logger = logging.getLogger("rsprox.bosses")
 
 
 def start_instance_encounter(manager, server, instance, player, npc, phases,
@@ -83,7 +86,11 @@ class InstanceEncounter:
         if encounter_registry.current(npc) is self.encounter:
             npc.movement_locked = self._initial_lock
             encounter_registry.remove_current(self.encounter)
-        self._on_close()
+        try:
+            self._on_close()
+        except Exception:
+            logger.exception("Encounter cleanup failed for NPC %s in slot %s, instance %s",
+                             npc.type_id, npc.index, self.instance.id)
 
     def _resume(self):
         engine = self._interpreter
