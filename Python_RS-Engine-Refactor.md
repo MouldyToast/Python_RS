@@ -31,23 +31,29 @@
 
 ## Current checkpoint
 
-- **Active item** — None. Item 3 reviewed at `44c08af9dabfbc0fc54437e317dc094ffdd39532`.
-- **Map and comparison** — Input selects routes before NPC main. After
-  combat queues, the interaction processor validates follow and handles
-  early and late dispatch around movement. See item 3 below for the
-  [OpenRune][or] comparison, migrations and retained paths.
-- **Changes** — Shared player validation, route and reach decisions and
-  spell cancellation. Fixed stale follows and repeated idle map clears.
-  No remaining dispatcher walk helpers or direct magic interaction resets.
-- **Checks** — 211 baseline tests passed. Reproduced stale slot, readiness,
-  death, teleport and idle map flag failures. Two follow tests needed the
-  live registry wired into their magic fixture. Original assertions passed.
-  Full verification passed 323 Node and 1,874 Python before the Python
-  process was killed during live login. All remaining 41 passed unchanged
-  in a fresh process. Matched all 1,915 passing IDs to discovery. Native
-  and WebGL integrations ran with cache 2796 and Chromium 149. No skips or
-  manual playtest.
-- **Next action** — Start item 4 in `engine/game/npc_world.py`. Trace NPC
+- **Active item** — None. Completed NPC snapshot optimisation only at
+  base `3fb40491`. Item 4 remains open for the broader lifecycle review.
+- **Map and comparison** — [OpenRune][or] NpcPostTickProcess visits all
+  NPCs. [RSProt 243](https://github.com/blurite/rsprot/blob/e780c51395c4ef7dc648662b57507f72c87124d7/protocol/osrs-243/osrs-243-model/src/main/kotlin/net/rsprot/protocol/game/outgoing/info/npcinfo/NpcInfoProtocol.kt#L142-L186)
+  limits encoding work by observer presence. Python keeps global NPC main,
+  combat and cleanup. World post-tick now supplies each observer's root
+  position (including boat anchors) and NPC render distance. NpcWorld
+  freezes the union of occupied zones once before clearing one-shot effects.
+  Player output retains exact distance, identity and write-before-commit rules.
+- **Callers** — Removed unconditional world copying from prepare_updates.
+  Migrated the pose profiler and direct test callers. No gameplay migrations.
+  Hunter, thieving and ancient spells query live NPCs independently of output.
+  Extended encounter distances still come from each player's tracking state.
+- **Checks** — Two new tests reproduced unnecessary copies before the fix.
+  Cache 2796 verification passed 323 Node and 1,922 Python tests across runs.
+  The only regular-suite error was a respawn fixture missing observer state.
+  Added tracking and snapshot lifetime assertions, then all six focused tests
+  passed. Native integration and the complete Chromium 149 WebGL first, Play,
+  Escape and mobile sequence passed (249 s). No skips or manual playtest.
+  Two moving WebGL socket clients on 3.15t matched 24/24 NPC packets against
+  full snapshots. Median snapshot time was 0.44 ms versus 142.91 ms with
+  28,623 NPCs. Existing `__firstlineno__` symbol warnings remain out of scope.
+- **Next action** — Resume item 4 in `engine/game/npc_world.py`. Trace NPC
   registration through removal and check delayed work against slot reuse.
 
 Update this section in place. If work spans sessions, keep the item unchecked.

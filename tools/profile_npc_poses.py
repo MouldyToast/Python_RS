@@ -274,7 +274,7 @@ async def profile(args):
 
     spawn_x, spawn_z = (3199, 3235) if args.cross_square else (3223, 3218)
 
-    def prepare_updates(current):
+    def prepare_updates(current, views):
         nonlocal world, command
         world = current
         if command == "idle":
@@ -290,7 +290,7 @@ async def profile(args):
         elif command == "combat":
             current.get(slot).anim_id = attack_sequence
         command = None
-        return prepare(current)
+        return prepare(current, views)
 
     username = "Pose" + uuid4().hex[:7]
     load_account = AccountLoader.load

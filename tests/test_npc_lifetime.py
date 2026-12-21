@@ -23,14 +23,15 @@ class NpcLifetimeTests(unittest.TestCase):
         target = NpcTarget(npc)
         observer = NpcInfoState()
         observer.browser_replacements = {}
-        observer.encode_tick(3200, 3200, 0, self.world.prepare_updates(), browser_tick=1)
+        views = [(3200, 3200, 0, observer.render_distance)]
+        observer.encode_tick(3200, 3200, 0, self.world.prepare_updates(views), browser_tick=1)
         self.assertTrue(observer.tracks(npc))
         self.assertTrue(self.world.change_type(npc, 11702))
         self.assertIs(npc.defn, definition)
         self.assertEqual(npc.life_id, life)
         self.assertIsNone(target.resolve(self.world))
         self.assertFalse(observer.tracks(npc))
-        observer.encode_tick(3200, 3200, 0, self.world.prepare_updates(), browser_tick=2)
+        observer.encode_tick(3200, 3200, 0, self.world.prepare_updates(views), browser_tick=2)
         self.assertEqual(observer.browser_replacements, {2: [npc.index]})
         self.assertTrue(observer.tracks(npc))
 
@@ -116,12 +117,13 @@ class NpcLifetimeTests(unittest.TestCase):
         dispatcher.bus.subscribe("npc_op1", 2790, Mock())
         cast = Mock()
         dispatcher.bus.subscribe("npc_t", 218 << 16, cast)
-        state.encode_tick(3201, 3200, 0, world.prepare_updates())
+        views = [(3201, 3200, 0, state.render_distance)]
+        state.encode_tick(3201, 3200, 0, world.prepare_updates(views))
         world.delete(npc)
         world._next_index = npc.index
         other = self.spawn(3200)
         pending = []
-        state.encode_tick(3201, 3200, 0, world.prepare_updates(), pending=pending)
+        state.encode_tick(3201, 3200, 0, world.prepare_updates(views), pending=pending)
 
         def click():
             for packet, payload in (opnpc(1, 1), opnpct(218 << 16, 0, 0, 1)):

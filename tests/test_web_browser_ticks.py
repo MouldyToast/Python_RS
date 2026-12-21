@@ -499,7 +499,8 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
 
         def stage():
             pending = []
-            payload, prot = encode_npc_info_for(player, world.prepare_updates(), pending=pending)
+            snapshot = world.prepare_updates([(3200, 3200, 0, state.render_distance)])
+            payload, prot = encode_npc_info_for(player, snapshot, pending=pending)
             return pending, (prot[0], payload)
 
         def send():

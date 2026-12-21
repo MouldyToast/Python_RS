@@ -29,7 +29,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         player.packet_writer = Mock()
         player.writer.transport.get_write_buffer_size.return_value = 0
         npc_world = Mock(
-            prepare_updates=lambda: calls.append("prepare_npcs"),
+            prepare_updates=lambda views: calls.append("prepare_npcs"),
             post_tick=lambda: calls.append("npc_cleanup"),
         )
         zone_updates = Mock(

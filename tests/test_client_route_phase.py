@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from api.npc.npc_info import NpcInfoState
 from api.player_output.interfaces import InterfaceState
 from engine.game.movement import clear_route, set_route
 from engine.game.npc_world import NpcWorld
@@ -69,7 +70,8 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(player.client_route_requested)
 
     async def test_input_schedules_npc_respawn_from_current_cycle(self):
-        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        player = SimpleNamespace(logged_in=True, fully_ready=True, npc_info_state=NpcInfoState(),
+                                 cur_x=3200, cur_z=3200, cur_level=0)
         world = NpcWorld()
         world.spawn(42, 3200, 3200, 0, stationary=True)
         npc = world.get(1)
@@ -83,7 +85,10 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
 
         await cycle.run_cycle()
         self.assertIsNone(world.get(1))
+        self.assertIsNone(cycle.post_tick_process.process.await_args.args[2].get(1))
 
         input_process.process.side_effect = None
         await cycle.run_cycle()
         self.assertIs(world.get(1), npc)
+        snapshot = cycle.post_tick_process.process.await_args.args[2]
+        self.assertEqual(snapshot.get(1).life_id, npc.life_id)

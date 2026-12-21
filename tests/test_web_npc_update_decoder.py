@@ -274,10 +274,13 @@ for (let i = 0; i < 2; i++) {
                 world.exact_move(npc, 3200, 3200)
                 npc.say_text = "go"
                 npc.anim_id = 123
-            snapshot = world.prepare_updates()
+            origins = [3200, 3240]
+            snapshot = world.prepare_updates(
+                (x, 3200, 0, state.render_distance) for state, x in zip(states, origins)
+            )
             world.post_tick()
             row = []
-            for state, origin in zip(states, [3200, 3240]):
+            for state, origin in zip(states, origins):
                 payload, prot = state.encode_tick(origin, 3200, 0, snapshot)
                 if tick == 1:
                     self.assertTrue(payload.endswith(bytes.fromhex(
@@ -347,10 +350,13 @@ for (let i = 0; i < 2; i++) {
         for tick in range(4):
             if tick == 2:
                 clear_npc_player_combat(npc, session.combat, 2)
-            snapshot = world.prepare_updates()
+            origins = [3201, 3300 if tick == 0 else 3240]
+            snapshot = world.prepare_updates(
+                (x, 3200, 0, state.render_distance) for state, x in zip(observers, origins)
+            )
             world.post_tick()
             row = []
-            for observer, x in zip(observers, [3201, 3300 if tick == 0 else 3240]):
+            for observer, x in zip(observers, origins):
                 payload, prot = observer.encode_tick(x, 3200, 0, snapshot)
                 if tick == 2:
                     self.assertTrue(payload.endswith(bytes.fromhex("08 98")))
@@ -411,10 +417,13 @@ for (const observer of [0,1]) {
                 world.telejump(npc, 3270, 3200)  # outside the western observer's view
             elif tick == 6:
                 world.teleport_in_view(npc, 3201, 3200)
-            snapshot = world.prepare_updates()
+            origins = [3200, 3248]
+            snapshot = world.prepare_updates(
+                (x, 3200, 0, state.render_distance) for state, x in zip(observers, origins)
+            )
             world.post_tick()
             row = []
-            for observer, origin in zip(observers, [3200, 3248]):
+            for observer, origin in zip(observers, origins):
                 payload, prot = observer.encode_tick(origin, 3200, 0, snapshot)
                 row.append(dict(hex=payload.hex(), large=prot == ServerProt.NPC_INFO_LARGE_V6,
                                 localTileX=origin, localTileY=3200, level=0))
@@ -469,7 +478,7 @@ for (const observer of [0,1]) {
         packets = []
 
         def capture():
-            snapshot = world.prepare_updates()
+            snapshot = world.prepare_updates([(3200, 3200, 0, observer.render_distance)])
             world.post_tick()
             payload, prot = observer.encode_tick(3200, 3200, 0, snapshot)
             packets.append(dict(bytes=base64.b64encode(payload).decode(),

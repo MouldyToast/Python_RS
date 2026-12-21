@@ -286,19 +286,19 @@ def unfreeze_npc(npc, tick):
     npc.freeze_immune_until = tick + NPC_FREEZE_IMMUNITY_TICKS
 
 
+def _zones_in_range(x, z, level, distance):
+    for zx in range((x - distance) >> 3, ((x + distance) >> 3) + 1):
+        for zz in range((z - distance) >> 3, ((z + distance) >> 3) + 1):
+            yield zx, zz, level
+
+
 def npcs_in_range(npcs, zone_index, x, z, level, distance):
     out = []
-    zmin_x, zmax_x = (x - distance) >> 3, (x + distance) >> 3
-    zmin_z, zmax_z = (z - distance) >> 3, (z + distance) >> 3
-    for zx in range(zmin_x, zmax_x + 1):
-        for zz in range(zmin_z, zmax_z + 1):
-            for idx in zone_index.get((zx, zz, level), ()):
-                npc = npcs.get(idx)
-                if npc is None:
-                    continue
-                if (abs(npc.cur_x - x) <= distance
-                        and abs(npc.cur_z - z) <= distance):
-                    out.append(npc)
+    for key in _zones_in_range(x, z, level, distance):
+        for idx in zone_index.get(key, ()):
+            npc = npcs.get(idx)
+            if npc is not None and abs(npc.cur_x - x) <= distance and abs(npc.cur_z - z) <= distance:
+                out.append(npc)
     out.sort(key=lambda n: n.index)
     return out
 
@@ -372,10 +372,17 @@ class NpcWorld:
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
         return npcs_in_range(self.npcs, self._zone_index, x, z, level, distance)
 
-    def prepare_updates(self):
+    def prepare_updates(self, views):
         """Capture one protocol view shared by all NPC observers this cycle."""
         from engine.game.npc_updates import NpcUpdateSnapshot
-        return NpcUpdateSnapshot(self.npcs, self._zone_index)
+
+        # Freeze each occupied zone once, before global post-tick cleanup.
+        # Each observer still applies its own exact distance and tracking rules.
+        keys = {key for view in views for key in _zones_in_range(*view)}
+        zones = {key: indices for key in keys if (indices := self._zone_index.get(key))}
+        npcs = {idx: self.npcs[idx] for indices in zones.values() for idx in indices
+                if idx in self.npcs}
+        return NpcUpdateSnapshot(npcs, zones)
 
     def get(self, index):
         return self.npcs.get(index)
