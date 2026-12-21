@@ -81,3 +81,9 @@ failures, skips and remaining gaps. For implementation include caller
 migrations, automated versus manual coverage and per-file changes from
 `git diff --name-status -M` and `git diff --numstat -M`. Separate production
 totals (+/−/net) from tests, documentation and data.
+
+After every completed refactor, publish and verify the completed checkpoint
+with the final changes so Git preserves the map, decisions and test results.
+Then reset only [Current checkpoint](PYTHON_RS_REFACTOR.md#current-checkpoint)
+to idle in a separate documentation commit. Preserve standing pauses and
+deferred work. Push and verify the reset. Keep unfinished work active.
