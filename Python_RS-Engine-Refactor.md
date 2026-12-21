@@ -14,12 +14,9 @@ Read [step_factory.py](engine/game/step_factory.py) in full and compare
 `move_restrict` and `block_walk` from NPC decoding through movement and
 occupancy, including player and NPC callers that bypass the shared step.
 
-Recheck the earlier isolated observation before drawing conclusions. With
-`block_walk=1`, an NPC moving from (100, 100) toward (102, 100) stepped onto
-another NPC at (101, 100). The occupied tile had no `BLOCK_NPCS` flag.
-Check larger footprints, pass-through actors and removing one of two
-overlapping actors. Distinguish general occupancy from combat's target
-avoidance and the observer zones used for NPC updates.
+Repeat the [NPC occupancy check](#npc-occupancy-check) on the current branch.
+Distinguish general occupancy from combat's target avoidance and the
+observer zones used for NPC updates.
 
 ## Roadmap
 
@@ -58,15 +55,219 @@ checks, remaining gaps and one next action. Revalidate on resume.
 Once verified, check the item and keep its short outcome in the roadmap,
 including what changed or was removed, deliberate exceptions, reasons and
 test results. Replace the finished checkpoint with the next starting point.
-Keep session logs, benchmark tables and detailed reviews in Git history.
+Keep completed work logs, benchmark tables and verification transcripts
+in Git history. Preserve the [engine comparison](#comparison-at-a-glance)
+and its source links when updating the checkpoint. Its section numbers
+identify topics. The roadmap checkboxes determine work order.
 
 ## Historical references
 
-[Previous reviews, measurements and comparison notes](https://github.com/MouldyToast/Python_RS/blob/4a47d9f593b1c4d3a546b5708f0c3f4cef154b08/Python_RS-Engine-Refactor.md)
+[Completed work logs and measurements](https://github.com/MouldyToast/Python_RS/blob/4a47d9f593b1c4d3a546b5708f0c3f4cef154b08/Python_RS-Engine-Refactor.md)
 remain available if a specific question comes up.
 
 [Client checks](https://github.com/MouldyToast/Python_RS/blob/a40a1ddc3ec9d9e3dfe29c1628e702fc5cd7eda6/PYTHON_RS_REFACTOR.md#outstanding-client-and-interface-checks)
 and [gameplay notes](https://github.com/MouldyToast/Python_RS/blob/a40a1ddc3ec9d9e3dfe29c1628e702fc5cd7eda6/PYTHON_RS_REFACTOR.md#deferred-gameplay)
 are preserved in Git. Revalidate only when explicitly in scope.
 
+---
+
+## Comparison at a glance
+
+These findings describe [Python_RS at 5e86a4c3][py] and the pinned
+[OpenRune revision][or]. The six sections below are reference material.
+Use the nine checkboxes above for work order. Recheck findings against
+current code before making changes.
+
+| Area | Existing Python_RS coverage | Main difference to investigate |
+|---|---|---|
+| Events | Keyed and unbound dispatch | Suspendable handlers and plugin ownership |
+| Interactions | Player interaction processing around movement | Shared decisions for players, NPCs and engine defaults |
+| Game | Most cycle phases and entity updates | World scheduling, player order, controllers and NPC behaviour |
+| Coroutine | Generators, callbacks, timers and cancellation | Consistent rules for waiting, resuming and interruption |
+| Map | Map loading, polygons, zone lookup and instance conversion | Area membership, parent relationships and transitions |
+| Routefinder | BFS, reach, line checks and multi-tile steps | Dynamic occupancy, movement strategies and multi-tile searches |
+
+A missing equivalent means the review found no shared implementation at the reviewed revision. It does not establish a gameplay bug or require a new framework.
+
+## 1. Events
+
+[OpenRune events][events] · [Python_RS event bus][bus]
+
+OpenRune separates `Event.kt`, `EventBus.kt`, `EventIdMap.kt` and `EventMap.kt`. The Python bus combines dispatch and plugin infrastructure in `event_bus.py`.
+
+| Capability | Python_RS |
+|---|---|
+| Unbound events with multiple listeners | Present |
+| Keyed events, composite keys and duplicate protection | Present |
+| Suspendable event with an execution context | No shared equivalent found |
+| Typed event contracts | Limited. Handlers generally receive keyword arguments |
+| Construct an event only when listeners exist | No equivalent to `publishIfHeard` found |
+| Plugin discovery | Present through `PluginScript`, `PluginModule` and `PluginScan` |
+| Remove handlers by plugin class loader | No equivalent found. Relevant only if unloading is needed |
+
+Trace `api/script/script_dsl.py` through registration and publication. Check whether discovery and dispatch can be separated without changing startup order. Investigate actual resumable callers before adding another event type.
+
+## 2. Interactions
+
+[OpenRune interaction decisions][interact] · [Python_RS interaction package][pyinteract] · [OpenRune player processor][playerinteract] · [OpenRune NPC processor][npcinteract]
+
+OpenRune's `InteractionTarget`, `Interactions` and `InteractionStep` supply shared decisions. Player and NPC processors execute them. Python_RS distributes these duties across `interaction_dispatcher.py`, `interaction_ops.py`, `interaction_processor.py`, `interaction_state.py` and `distanced_npcs.py`.
+
+| OpenRune decision | Python_RS at the reviewed revision |
+|---|---|
+| TriggerScriptAp | `fire_ap` invokes an approach handler |
+| TriggerScriptOp | `fire_op` invokes an operation handler |
+| TriggerEngineAp | No explicit equivalent in `_step`. OpenRune resets approach range |
+| TriggerEngineOp | No explicit equivalent in `_step`. OpenRune supplies a default response |
+| Continue | `continue`. Python also handles `unreachable` here |
+
+Python already checks target validity before and after movement, distinguishes moving and static targets, reroutes, checks approach distance and line of sight, and protects replacement interactions.
+
+The dispatcher walks adjacent for unhandled NPC options and uses walk-to handling for unhandled scenery. NPC combat approach lives in combat code. Following runs in player main and boat coordinates receive special handling inside the interaction processor. Compare each fallback before deciding which decisions can share one implementation.
+
+## 3. Game and tick order
+
+[OpenRune game entities][game] · [OpenRune cycle][cycle] · [Python_RS cycle][pycycle]
+
+| Order | OpenRune | Python_RS |
+|---|---|---|
+| 1 | StartCycle | Present |
+| 2 | WorldMainTickProcess | No dedicated equivalent |
+| 3 | NpcPreTickProcess | Partial |
+| 4 | PlayerIdShuffleProcess | No equivalent found |
+| 5 | PlayerInputProcess | Present |
+| 6 | PlayerRouteRequestProcess | Present |
+| 7 | NpcMainProcess | NPC world and combat |
+| 8 | ControllerMainProcess | Instance management |
+| 9 | PlayerMainProcess | Present, followed by the sailing boat update |
+| 10 | PlayerLogoutProcess | Present |
+| 11 | PlayerLoginProcess | Present |
+| 12 | MapClock advancement | Present |
+| 13 | LateCycle | Present |
+| 14 | WorldPostTickProcess | Present |
+| 15 | PlayerPostTickProcess | Present |
+| 16 | EndCycle | Present |
+
+### World and player order
+
+OpenRune processes database synchronisation, world queues and delayed actions during world main. Python_RS uses NPC world callbacks, instance scheduling, ground-item timers and cycle events. Compare when work becomes due and who owns cancellation. Database services fall outside this project's needs.
+
+OpenRune reshuffles player processing every 100–150 ticks. Input, route requests and player main use the shuffled list. Python_RS builds the active list from dictionary iteration order. Test two players competing for the same resource before deciding whether to change that order.
+
+### Controllers and NPCs
+
+OpenRune controllers resume paused work, process AI timers, queues and timers, and handle failures per controller. Python's controller phase calls `InstanceManager.tick_reclaim(tick)`. Trace the existing instance and encounter guards before considering a broader controller lifecycle.
+
+| OpenRune NPC main sequence | Python_RS |
+|---|---|
+| Resume paused execution | No general equivalent found |
+| Reveal | Partial through spawn and respawn |
+| Hunt | Distributed |
+| Regenerate | Present |
+| AI timers and AI queues | No shared equivalent found |
+| NPC queues and timers | Limited. The NPC world callback queue is shared across the world |
+| Behaviour modes and interactions | Distributed across NPC world, combat, boss runtime and content |
+
+OpenRune shares movement and execution state through `PathingEntity`. Python_RS uses separate player and NPC representations. Look for common functions that can own the same rule while preserving each entity's distinct lifecycle.
+
+## 4. Coroutines, queues and interruption
+
+[OpenRune coroutine package][coroutine] · [OpenRune player queues][queues] · [Python_RS player queues][pyqueues]
+
+OpenRune's `GameCoroutine` stores a suspension and advances it when a predicate succeeds or the expected input arrives. An owner can inspect the wait, resume with a value or cancel it. The engine also provides suspension, completion and predicate/deferred condition types.
+
+| Existing Python_RS owner | What it already does |
+|---|---|
+| `engine/game/player_queue.py` | Delays, callbacks and timers |
+| `engine/game/movement.py` | Movement generators that yield ticks and close on interruption |
+| `api/player_output/dialogs.py` | Dialogue generators resumed with `conversation.send(reply)` |
+| `api/skills/production_task.py` | Repeated production actions and guards |
+| `api/instances/instance_manager.py` | Scheduled callbacks scoped to regions |
+| `api/bosses/runtime/instance_encounter.py` | Encounter timelines and closure |
+| `api/player/actions.py` | Replacement, interruption and cancellation |
+
+### First investigation
+
+OpenRune distinguishes strong, soft, weak and logout-accelerated work. Queue categories affect modal closure and whether work can run under protected access. Python's general queue stores a delay and callback. Some callers apply their own guards.
+
+The earlier isolated Python check ran this sequence with a callback that recorded the remaining delay.
+
+```python
+delay(player, 3)
+queue_action(player, 1, callback)
+process_queues(player)
+```
+
+**Observed result** — The callback ran with two ticks of delay remaining. This establishes the current queue behaviour. It does not establish that every callback should wait.
+
+Start with `content/generic/locs/al_kharid_gate.py`, which pairs a delay with a queued walk. Compare it with sailing callbacks and the NPC world callback in `content/skills/magic/elemental_spells.py`. For each use, determine what starts it, whether it can run while delayed, what invalidates it and who cleans up. Preserve legitimate differences when consolidating.
+
+## 5. Map and area lifecycle
+
+[OpenRune map][map] · [OpenRune area processor][areas] · [Python_RS map][pymap]
+
+| OpenRune capability | Python_RS |
+|---|---|
+| CoordGrid, Bounds and Translation | Coordinates, rectangle checks and arithmetic spread across callers |
+| ZoneKey, ZoneGrid, MapSquareKey and MapSquareGrid | Tuples, packed integers and local conversions |
+| Coordinate neighbours | Distributed |
+| Polygon clipping and indexing | Present, specialised |
+| Area parents, inclusion and exclusion | No general equivalent found |
+
+Python's map package mainly contains `map_loader.py` and `terrain_water.py`. Also inspect `engine/game/multiway_areas.py`, `engine/routefinder/collision_map.py`, `api/areas/`, `api/instances/instance_region.py` and `engine/game/loc_world.py`.
+
+OpenRune detects changes, normalises instance coordinates, resolves areas and their parents, compares old and new membership, queues exits and entries, and forces exits on logout. Barrows and Gemstone Crab use these callbacks.
+
+Python already normalises coordinates and checks polygons. Player main calls `record_kourend_visit(session)` and `update_multiway_indicator(session)` separately. Trace their timing and side effects before deciding whether a shared area transition would help.
+
+## 6. Routefinding and collision
+
+[OpenRune routefinder][route] · [Python_RS routefinder][pyroute] · [OpenRune step factory][step]
+
+Python_RS already has breadth-first search (BFS), alternative destinations, collision flags, directional walls, scenery collision, reach strategies, line-of-sight and line-of-walk checks, and multi-tile step validation.
+
+| Difference | Evidence |
+|---|---|
+| Source footprint | Python's `find_route()` accepts destination dimensions but assumes a one-tile source. OpenRune searches separately for sizes 1, 2 and N |
+| Collision strategy | Python's shared step validator uses normal collision with extra flags. OpenRune also supports NoClip, Blocked, Indoors, Outdoors and LineOfSight movement |
+| Raycast output | Python returns visibility or walkability. OpenRune can also return traversed coordinates |
+| Actor occupancy | Python combat can avoid a target rectangle. OpenRune updates shared occupancy flags through entity registration, movement and removal |
+
+### NPC occupancy check
+
+Python_RS decodes `move_restrict` and `block_walk` in `engine/game/npc_type_decoder.py`. The review found no connection from those assignments to general NPC movement and occupancy.
+
+An isolated Python check spawned two NPCs using a definition with `block_walk=1`. One started at (100, 100) and routed toward (102, 100). The other occupied (101, 100).
+
+| Observation | Result |
+|---|---|
+| BLOCK_NPCS on the occupied tile after spawn | 0 |
+| Moving NPC after one step | (101, 100) |
+| Other NPC | (101, 100) |
+
+Both NPCs occupied the same tile in this check. The combat-specific `avoid=(session.cur_x, session.cur_z, 1, 1)` guards a particular target. Before replacing it, test other players, multiple NPCs, larger footprints, movement exceptions and removal of one actor from a shared tile.
+
+---
+
+**Evidence limits** — This handover records source inspection and two isolated Python checks from the earlier comparison. OpenRune was inspected at the pinned revision. The checks were not live gameplay comparisons. Use the repository's current verification rules for any future edits.
+
+[py]: https://github.com/MouldyToast/Python_RS/tree/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26
+[or]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338
+[bus]: https://github.com/MouldyToast/Python_RS/blob/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26/engine/events/event_bus.py
+[pyinteract]: https://github.com/MouldyToast/Python_RS/tree/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26/engine/interact
+[pycycle]: https://github.com/MouldyToast/Python_RS/blob/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26/engine/game_cycle.py
+[pyqueues]: https://github.com/MouldyToast/Python_RS/blob/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26/engine/game/player_queue.py
+[pymap]: https://github.com/MouldyToast/Python_RS/tree/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26/engine/map
+[pyroute]: https://github.com/MouldyToast/Python_RS/tree/5e86a4c3c0e34c1284dad2eb8ed832f40a1efc26/engine/routefinder
 [step]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/route/src/main/kotlin/org/rsmod/api/route/StepFactory.kt
+[events]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/events
+[game]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/game
+[coroutine]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/coroutine
+[interact]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/interact
+[map]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/map
+[route]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/routefinder
+[cycle]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/GameCycle.kt
+[playerinteract]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerInteractionProcessor.kt
+[npcinteract]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/npc/NpcInteractionProcessor.kt
+[areas]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerAreaProcessor.kt
+[queues]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerQueueProcessor.kt
