@@ -5,154 +5,67 @@ simple content scripts. This is the sole roadmap and handover. [AGENTS.md](AGENT
 defines the [review process](AGENTS.md#source-driven-architecture-review)
 and engineering constraints. Source and tests determine current behaviour.
 
-## Start here
+## Starting prompt
 
-**Active area** [api/instances](api/instances)
+Reuse this prompt at the start of each session. Choose the area and mode
+on first use. The example is inactive until the user sends it.
 
-**Phase** Plan, awaiting review.
+> Continue MouldyToast/Python_RS on `rev243_refactor`. Read AGENTS.md and
+> PYTHON_RS_REFACTOR.md in full. Resume the saved checkpoint. Only if
+> idle, start a review only of `api/instances/`. Follow the workflow and
+> push verified work to the same branch.
 
-No production, test, tooling or gameplay changes are authorised in this
-phase. Raid features remain paused. The earlier dialogue investigation is parked.
+For autonomous implementation after mapping and planning, replace
+“start a review only of” with “start a full refactor of” on first use.
+After starting, **continue** resumes the saved mode. A completed area
+stays **complete**, distinct from **idle**. Repeating the prompt cannot
+restart it or expand a review into implementation. Name a new area or
+explicitly change the mode to proceed beyond that boundary.
 
-1. Check the working tree, fetch `origin rev243_refactor` and compare heads.
-   Verify the full OpenRune pin below. Use the existing checkouts read-only
-   for investigation. No generated inventory is required.
-2. Revalidate only affected findings. Run `git diff --name-status e625f4de HEAD`
-   for this baseline, inspect local changes and search for new callers across
-   the repository. Include hooks, tests, inherited methods and changes outside
-   the package. If the baseline is unavailable, trace the area afresh.
-3. Review **INS-01** first. The decision is whether to give the existing
-   session queries sole ownership of remaining time. Until implementation
-   is requested, refine evidence and proposals only. Do not advance into a
-   caller's features, the parked dialogue work or another area automatically.
+## Current checkpoint
 
-## Instances pilot
+| Field | Saved state |
+| --- | --- |
+| Area and scope limits | Unset. Raid features remain paused. |
+| Mode and phase | Idle. No review or implementation in progress. |
+| Reviewed source baseline | None |
+| Evidence, decisions and ordered items | None |
+| Unfinished checks or blockers | None |
+| Next action | Wait for a starting prompt. |
 
-Reviewed Python_RS [e625f4de](https://github.com/MouldyToast/Python_RS/tree/e625f4dee3f2bd574aa232744760d4e90fbe6d98)
-against [OpenRune revision 243](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
-at `8151c2e9709c64511d3fbdf4f476b2b48786c338`. These are static observations.
-The listed tests are verification targets. No runtime defect is established by
-this review alone. Keep this baseline until the relevant paths are reviewed
-again. Record decisions and evidence here, reconstruct inventories from source.
+## How to maintain this plan
 
-### Responsibility map
+Follow the [workflow](AGENTS.md#source-driven-architecture-review). Replace
+the checkpoint in place. During an active review keep a compact list under
+it, grouped by responsibility. Record the existing owner and caller,
+OpenRune counterpart, overlap or gap, decision and reason. For proposed
+changes include the intended owner, callers to migrate, path to retire and
+acceptance checks. Distinguish untraced paths from confirmed gaps.
 
-Start at [server wiring](game_server.py). The region manager owns copied
-space. The instance manager uses it for gameplay sessions. Construction and
-sailing also allocate space without creating a boss session. This distinction
-sets the boundary for the review.
+Save the actual source revision reviewed. On resume compare it to HEAD and
+local edits, then recheck affected callers across the repository. Rebuild
+inventories from source. Keep only decisions still needed for the work.
+Remove completed detail once Git preserves it. Deferred leads never select
+the next item. Keep this document as the only handover.
 
-| Responsibility | Python_RS ownership and caller evidence | Pinned OpenRune comparison and decision |
-| --- | --- | --- |
-| Definitions and registration | `instance_settings.py` supplies settings and room descriptions. `InstanceScript.startup` binds entry and exit operations and calls plugin configuration. | `BossInstanceRegistry`, `InstanceSettingsDb`, `InstanceScript` and `InstanceObjectHookRegistry` separate data and hooks. **Retain** Python settings and automatic discovery. Exclude a second registry and DB layer. |
-| Entry and access | KBD uses `instance_script.py` for public entry and `instance_menus.py` for private choices. `InstanceManager.join` enforces access. | `KingBlackDragonInstance.configure` and `InstanceScript.defaultInstanceEntry` follow the same split between script and manager. **Refactor candidate INS-02** for access editing. |
-| Allocation and payment | `instance_manager.py` creates, indexes and destroys sessions. Creation checks coins, allocates, starts, spawns when configured and charges through `service_payment.py`. | `InstanceManager.create` charges after region allocation, before spawning. **Retain** the later Python debit to avoid a refund on partial spawn. Public creation uses the same allocator without owner indexing. |
-| Session lifecycle | `instance_session.py` owns occupant and deadline transitions. The manager maintains player and region indexes, emits events and reconciles departures. | `InstanceSession`, `InstanceLifecycleScript` and `InstanceManager.reconcileOccupants` are the counterparts. **Retain** removal of missing players and protection for guests when the owner cancels entry. Check death separately in INS-03. |
-| Region storage and copying | `instance_region.py` reserves slots, translates coordinates, copies squares or rotated zones and rolls back collision, scenery and indexes. `swap_region` moves an existing session. The build-area processor reads `zone_copy_at`. | `InstanceAreaResolver`, `RegionRepository` and `RegionRegistry` split placement, allocation and storage. **Retain** the shared reservation and release path. Keep session policy outside the copier. |
-| NPC membership and lifetime | `instance_npcs.py` indexes members and translates source coordinates. `NpcWorld` owns slots, removal and natural respawn. NPC death resolves the instance before despawn and conditionally detaches afterwards. | `InstanceManager.attachNpc/detachNpc`, `NpcRepository` and `InstanceBossDeathHook` distinguish membership from world lifetime. **Retain** one path for ordinary actors and bosses. |
-| Fixed actors and groups | `room_npc.py` resolves a particular region and NPC life through `InstanceNpcs`. The seal holds a reference and `CrondisPalm` subclasses it. Jad uses live coordinates directly. | `ToaEncounter.spawn/adopt/despawn`, `spawnPalm` and `spawnSeal` separate encounter references from repository operations. **Retain** the reference guard. Investigate replacement guarantees in INS-04. |
-| Delayed work | [process_controllers](engine/process/controller_main_process.py) calls `tick_reclaim`. Due callbacks run before reconciliation, timers and reclaim. Jad uses `schedule_in_region`. The raid encounter also checks room, stage and attempt. | `InstanceTickScript` calls reclaim in LateCycle. `ToaEncounter` scopes tasks to its lifetime. **Retain** distinct cancellation scopes. A region check alone cannot detect a wipe in the same room. |
-| Countdown and grace | `instance_timing.py` generates warning labels. The manager sends them and performs expiry. Session and manager both calculate remaining time. | `InstanceTiming`, `InstanceSession` and `InstanceManager` contain the same division and arithmetic overlap. **Consolidate candidate INS-01**. |
-| Damage and kill times | Hit processing and burns feed `record_damage` and `damage_contributions.py`. `instance_kill_timer.py` reports private fight times. KBD can respawn naturally, Vorkath spawns awake and Zulrah opts out. | `InstanceNpcDamageContributor`, `DamageContributions` and `InstanceKillTimer` inform the split. **Retain** attribution and reporting separately. Keep current in-memory records and messages. |
-| Deck and preview scenes | `world_entity_scene.py` validates scene identity and delegates encoding. `zone_snapshot.py` groups location packets for live decks and previews. `placement_edit.py` guards queued shipyard edits against stale inputs. | `RegionRegistry.registerWorldEntity` and `WorldEntityProvider` cover adjacent storage and network concerns. No direct edit or snapshot equivalent established. **Retain provisionally**. Revisit placement only with sailing and network callers in scope. |
+## Reference and environment
 
-### Lifecycle evidence
-
-- **KBD entry.** Compare [KBD](content/bosses/kbd/instance.py) with
-  `KingBlackDragonInstance`. Operation 1 enters the public lair, 2 peeks
-  and 5 opens private options. Creation and joining converge in
-  `complete_instance_entry`. The session and region must still match before
-  telejump and `finalize_entry`. [Vorkath](content/bosses/vorkath/instance.py)
-  adds an interruptible climb before completion. OpenRune's
-  `completeInstanceEntry` also finalises after telejump.
-- **Leaving and death.** [Logout](engine/process/player_logout_process.py)
-  calls `handle_logout`. [Player death](api/combat/death/player_death.py)
-  publishes `player_death_finish` before the override or normal teleport.
-  Vorkath calls `handle_death` from a listener. Ordinary out-of-bounds
-  departures can instead reach `_remove_occupant` on reconciliation.
-  OpenRune provides `InstanceDeathCleanupHook`. Verify order before moving
-  any cleanup. A death override can deliberately keep the player inside.
-- **Room reuse.** [NPC death](api/combat/death/npc_death.py) can leave
-  KBD attached while awaiting respawn. Room teardown must also cancel a
-  pending return. [TOA](content/bosses/toa/instance.py) replaces the region
-  within a session. [Construction](content/skills/construction/construction.py)
-  and [decks](api/sailing/boat_scene.py) use `allocate_zoned` directly.
-  Never infer gameplay membership from a copied coordinate alone.
-
-### Proposed queue
-
-These items have no implementation approval. Resolve each question before
-moving to its successor. A retain decision closes the item without a code change.
-
-1. **INS-01 · Consolidate deadline arithmetic.** In
-   [InstanceManager](api/instances/instance_manager.py), `_tick_active_timer`
-   computes limit minus elapsed and `_tick_grace_timer` subtracts the tick
-   from the deadline. [InstanceSession](api/instances/instance_session.py)
-   already exposes `remaining_ticks` and `grace_remaining_ticks`. Prefer
-   those queries and retire the duplicate calculations if the event and
-   warning semantics match. Keep transitions and notifications in the
-   manager. Check unlimited and empty rooms, exact expiry, overdue ticks,
-   warning deduplication, live bosses, guest departure and public reset in
-   [instance tests](tests/test_instance_menus.py). No new timer API.
-2. **INS-02 · Consolidate access selection.** In
-   [instance menus](api/instances/instance_menus.py), `_create` and
-   `_edit_access` both translate a row and generate a code. Editing writes
-   two fields directly. OpenRune's `showCreateDialogue` and
-   `editInstanceSettings` produce one `InstanceAccess` value. Evaluate
-   one local selection rule and a consistent session update. Keep join
-   enforcement in the manager. Verify cancellation, code rotation, stale
-   prompts, owner changes and fee confirmation through KBD operations.
-   Do not expand into a dialogue redesign.
-3. **INS-03 · Investigate death ownership.** Trace KBD, Jad, Vorkath and
-   an in-room override through the death and controller phases. Compare
-   hook timing, event recipients, player index, exit position and remaining
-   guests. Use [instance tests](tests/test_instance_menus.py) and
-   [raid regressions](tests/test_food.py). Propose shared cleanup only
-   if the traces demonstrate missing or repeated work. Preserve overrides.
-4. **INS-04 · Compare replacement contracts.** In
-   [InstanceNpcs](api/instances/instance_npcs.py), `spawn_configured`
-   constructs a replacement before removing the old roster. `ensure_group`
-   removes the old group first when replacing. `spawn_group` rolls back
-   partial creation. Check slot exhaustion, delayed retries, stale lives,
-   one-time setup and region reuse against KBD rejoin, Wardens and the
-   palm and seal tests. Keep the policies distinct if their callers need
-   different failure guarantees. No encounter feature work.
-
-For region changes include [copy and rollback tests](tests/test_instance_region.py).
-For scene boundaries inspect [placement](tests/test_placement_edit.py),
-[scene](tests/test_world_entity_scene.py) and [snapshot](tests/test_zone_snapshot.py)
-tests. Recompute affected coverage when the scope changes.
-
-### Unresolved evidence
-
-A repository search found definitions but no direct Python callers for
-`InstanceManager.contributions_for` or `can_spawn_bosses`. The pin exposes
-`contributionsFor` and `canSpawnBosses`. Check dynamic references and
-external consumers before deciding whether to retain either operation.
-Their existence alone does not justify building new content.
-
-## Parked work
-
-Dialogue choices remain a separate comparison of OpenRune `Dialogue` and
-`ProtectedAccess` with [Python dialogues](api/player_output/dialogs.py).
-Check semantic choices, cancellation, invalid rows and stale prompts in two
-live scripts before considering an API. Earlier retain decisions for
-interaction validation, movement, discovery and event dispatch need fresh
-evidence before reuse. Other framework areas remain unreviewed by this pilot.
+Use [OpenRune revision 243](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
+at `8151c2e9709c64511d3fbdf4f476b2b48786c338`. Before comparison run
+`sh /workspace/references/sync-reference.sh openrune` when available.
+Otherwise verify the pin directly against upstream. Check the full HEAD
+and keep reference sources stable during comparison. For browser changes
+refresh TSPS with the same helper using `tsps` or verify upstream main
+directly. Record the full revision used.
 
 ## Verification commands
 
 Follow [AGENTS.md](AGENTS.md#verification-and-delivery) for the required
 coverage. Run from the checkout with Python 3.12+, Node and the existing
-test dependencies. In the prepared cloud environment use
-
-```sh
-export OSRS_CACHE_2796=/workspace/openrs2-2796/cache
-export PYTHON_RS_TEST_CACHE="$OSRS_CACHE_2796"
-export HOME=/workspace
-```
-
-Elsewhere point both variables to the same extracted cache. Set
+test dependencies. When needed, locate the existing OpenRS2 cache 2796.
+Check project files and attachments before downloading or requesting it.
+Point `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the same extracted
+cache directory in the current environment. Set
 `PYTHON_RS_CHROMIUM` when using system Chromium. For focused development
 use `python -m unittest` with a dotted case or method. For grouped checks
 and the final pass use [tools.verify](tools/verify.py). It validates
@@ -175,7 +88,7 @@ and next authorised item. Preserve unrelated work and verify remote files.
 ## Deferred notes
 
 <details>
-<summary>Historical client and gameplay leads — inactive and unverified by this pilot</summary>
+<summary>Historical client and gameplay leads — inactive, recheck before use</summary>
 
 Recheck these leads against source before use. They do not select work.
 Add only a brief pointer for new unrelated discoveries.

@@ -1,7 +1,7 @@
 # Python_RS agent instructions
 
 Read this file and [the refactor plan](PYTHON_RS_REFACTOR.md) before work.
-This file governs **how** to work. The plan alone selects the active area,
+This file governs **how** to work. The plan records the user’s scope, active area,
 phase, review baseline, reference revision and ordered work. Use Git for
 history. Keep these two documents as the only maintained refactor guides.
 
@@ -13,12 +13,28 @@ concurrent work. Publish only to that branch. Leave `main` and
 `rev243_testing` untouched. The latter may supply individual ideas and
 regression cases. Its restoration and parity requirements do not apply.
 
+## Starting and resuming
+
+- A request to edit this process changes the guides only. An example,
+  suggested area or quoted prompt does not start a review.
+- Read the live plan on every start. A starting prompt sets the area and
+  mode. Record them once. **Continue** resumes the recorded scope, mode
+  and next action, including across sessions. Honour any stricter user
+  limit. Never infer permission to implement from a review or a backlog.
+- **Review only** covers Map, Compare and Plan. **Full refactor** also
+  covers Implement and Verify. In either mode work through the permitted
+  phases without routine approval stops. Stop at the scope boundary, an
+  explicit pause or a genuine blocker. When asked to start without an area, ask for the missing scope. If no mode is given for a new area, default to review only.
+- Reuse the checkout, dependencies and references. Prefer
+  `/workspace/Python_RS`, then locate the checkout in the workspace.
+  If absent clone `https://github.com/MouldyToast/Python_RS.git` on the target
+  branch. Do not create extra worktrees or rewrite history. Read both
+  guides from the synchronised checkout before proceeding.
+
 ## Source-driven architecture review
 
-Start with a bounded API or engine area. Read the active phase and its
-exit condition. Stay within the authorised phases. A request to map,
-compare or plan permits documentation changes only. A proposed change
-does not authorise implementation.
+Complete the area's map and comparison before selecting changes. Phase
+boundaries do not require a session break or a separate commit.
 
 | Phase | Work and exit condition |
 | --- | --- |
@@ -27,6 +43,12 @@ does not authorise implementation.
 | Plan | Record the smallest useful decisions in the plan. For each proposed change identify evidence, intended owner, affected callers, superseded path and acceptance checks. Order by risk and dependencies. Stop here for a review-only request. |
 | Implement | Take one authorised item. Reproduce the issue or characterise existing behaviour. Change the shared owner, migrate all affected callers and remove superseded paths in the same batch. |
 | Verify | Check behaviour, ownership and remaining call sites. Refresh affected decisions and report results. Continue only within the authorised queue. |
+
+After verifying an item, return to the next planned responsibility in the
+same area. Skip resolved retain or exclude decisions. If new evidence
+invalidates a proposal, revisit its map and comparison before proceeding.
+Never let a caller become the next project. When the queue is exhausted,
+mark the area complete and stop unless another area was explicitly queued.
 
 ### Keep evidence current
 
@@ -209,8 +231,10 @@ for it or when the change needs a repeatable CI capture or benchmark that local
 verification cannot provide. Select the scenario for the changed path and link
 the run when used. Routine fixes can ship after the relevant local verification.
 
-Keep the plan current at each phase boundary. Identify the next authorised
-step or the review decision needed. Keep test logs in reports and Git.
+Refresh the single checkpoint as work advances. Save it with each
+verified batch and before handing off. Give the next session one precise
+action, any unfinished checks and the reason for a pause. Keep long logs
+in reports and Git. Never claim unverified work as complete.
 
 Fetch before publishing. Commit and push the
 verified batch together to `rev243_refactor` only. Never force-push,
