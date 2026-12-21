@@ -16,8 +16,9 @@ from api.combat.combat_scripts.combat_nvp import _npc_chase_step
 from api.instances.instance_manager import get_instance_manager
 from api.mechanics.toxins.player_poison import try_venom
 from api.npc.combat_npc_defs import _ensure_npc_hp
+from api.player_output.map_effects import spotanim_map
 from api.player_output.output import (
-    _send_map_anim, _send_player_spotanim, _send_proj_anim,
+    _send_player_spotanim, _send_proj_anim,
 )
 from api.player_output.ui_api import mes
 from engine.game.loc_world import _zone_queue
@@ -145,7 +146,7 @@ class VorkathSpecial:
                     return
                 tile = _tile(self.player)
                 if previous_tile is not None:
-                    _send_map_anim(self.player, 131, *previous_tile)
+                    spotanim_map(self.player, 131, *previous_tile)
                     if tile == previous_tile:
                         _hit(self.player, self.boss, random.randint(30, 40), self._tick())
                 if tile in pools:
@@ -201,7 +202,7 @@ class VorkathSpecial:
                 self.encounter.invulnerable = False
                 if self.active():
                     if explode:
-                        _send_map_anim(self.player, 163, add.cur_x, add.cur_z)
+                        spotanim_map(self.player, 163, add.cur_x, add.cur_z)
                         _hit(self.player, self.boss, round(add.hp * 1.579), self._tick())
                     self.boss.action_delay = self._tick() + 3
 
@@ -326,7 +327,7 @@ def dragonfire_bomb(effect):
         if not special.active():
             return
 
-        _send_map_anim(player, 157, target_x, target_z)
+        spotanim_map(player, 157, target_x, target_z)
         if player.cur_level != boss.level:
             return
         distance = max(abs(player.cur_x - target_x), abs(player.cur_z - target_z))

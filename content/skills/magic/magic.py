@@ -18,8 +18,9 @@ from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
 from api.player.actions import cancel_target
 from api.player_output.dialogs import register_modal_confirmation, SkillOption, skill_menu
+from api.player_output.map_effects import spotanim_map
 from api.player_output.output import (
-    _play_player_anim, _send_inv, _send_map_anim, _send_player_spotanim,
+    _play_player_anim, _send_inv, _send_player_spotanim,
     _send_proj_anim, _synth_sound,
 )
 from api.player_output.ui_api import (
@@ -913,7 +914,7 @@ class MagicPlugin(PluginScript):
         end_time = proj_end_time(tg.proj_cfg, distance)
         _send_proj_anim(session, tg.travel_spot, tg.proj_cfg, end_time,
                         -(session.player_index + 1), session.cur_x, session.cur_z, 0, *obj.coord_key)
-        _send_map_anim(session, tg.impact_spot, obj.x, obj.z, delay=end_time)
+        spotanim_map(session, tg.impact_spot, obj.x, obj.z, delay=end_time)
 
         def pickup(player):
             if not player.logged_in or self.server._players.get(player.player_index) is not player:

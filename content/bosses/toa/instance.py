@@ -15,6 +15,7 @@ from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_
 from api.player.worn.equipment_checks import held_item
 from api.player_output.dialogs import choice_dialog, mesbox
 from api.player_output.interfaces import IfEvent
+from api.player_output.map_effects import spotanim_map_for
 from api.player_output.output import _flush_varps, _send
 from api.script.script_dsl import on_inventory_button, on_modal_button, on_op_loc
 from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
@@ -24,6 +25,7 @@ from api.player_output.ui_api import (
     mes, run_client_script, translate_target,
 )
 from content.bosses.toa import crondis_container, crondis_palm, crondis_waterfalls, toa_mechanics, toa_party, toa_scaling, wardens
+from content.bosses.toa.crondis_acid import CrondisAcid
 from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
 from content.bosses.toa.crondis_hazards import CrondisHazards
 from content.bosses.toa.crondis_palm import CrondisPalm
@@ -677,6 +679,7 @@ class ToaInstanceScript(InstanceScript):
         rs = raid.game_state["crondis"] = {
             "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world),
             "hazards": hazards,
+            "acid": CrondisAcid(self.manager, session, self.server.loc_world, hazards),
             "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world,
                                           self.server.combat_system.engage_npc, hazards),
             "containers": [],
@@ -727,6 +730,8 @@ class ToaInstanceScript(InstanceScript):
         for player in players:
             crondis_container.remove_all(player)
         state["hazards"].clear()
+        if notify:
+            state["acid"].clear()
 
     def _crondis_active(self, session, rs):
         raid = session.toa_raid
@@ -768,6 +773,7 @@ class ToaInstanceScript(InstanceScript):
                 or raid.room_states["crondis"].stage != toa_scaling.EncounterStage.STARTED):
             return
         try:
+            rs["acid"].tick(tick_no)
             rs["spears"].tick(tick_no)
             rs["crocs"].tick(rs["palm"], tick_no + 1)
         finally:
@@ -840,21 +846,6 @@ class ToaInstanceScript(InstanceScript):
             dst_x, dst_z,
             npc.level)
         return end_time
-
-    def _send_ground_spotanim(self, session, spot_id, x, z,
-                              height=0, delay=0):
-        """MAP_ANIM_SPECIFIC to all players.  Coords are absolute
-        world/instance, converted to build-area-relative per player."""
-        from net.effect_codecs import map_anim
-        for player in self.manager._players_in(session):
-            ba_x = ((player.build_center_x >> 3) - 6) << 3
-            ba_z = ((player.build_center_z >> 3) - 6) << 3
-            rel_x = x - ba_x
-            rel_z = z - ba_z
-            if not (0 <= rel_x < 104 and 0 <= rel_z < 104):
-                continue
-            _send(player, *map_anim(spot_id, rel_x, rel_z, height, delay),
-                  f"MAP_ANIM({spot_id} @{x},{z})")
 
     def _send_npc_spotanim_all(self, session, npc, spot_id,
                                height=0, delay=0):
@@ -1111,12 +1102,12 @@ class ToaInstanceScript(InstanceScript):
         arena_h = ARENA_Z_MAX - ARENA_Z_MIN + 1   # 19
         x_off = ARENA_X_MIN - ZEBAK_SPAWN[0]       # 9
         z_off = ARENA_Z_MIN - ZEBAK_SPAWN[1]       # -5
+        viewers = self.manager._players_in(session)
         for dx in range(arena_w):
             for dz in range(arena_h):
                 ix = zebak.cur_x + x_off + dx
                 iz = zebak.cur_z + z_off + dz
-                self._send_ground_spotanim(
-                    session, SPOT_ROAR_DUST, ix, iz)
+                spotanim_map_for(viewers, SPOT_ROAR_DUST, ix, iz, zebak.level)
 
         self.manager._message_occupants(
             session,
@@ -1143,9 +1134,8 @@ class ToaInstanceScript(InstanceScript):
                         session, zebak, SPOT_BOULDER_TRAVEL,
                         PROJ_VOMIT, npc.cur_x, npc.cur_z)
                 # Dust cloud at landing site
-                self._send_ground_spotanim(
-                    session, SPOT_DUST_FALL,
-                    npc.cur_x, npc.cur_z)
+                spotanim_map_for(self.manager._players_in(session), SPOT_DUST_FALL,
+                                 npc.cur_x, npc.cur_z, npc.level)
         logger.info(f"toa: {len(rs['boulders'])} boulders "
                      f"spawned")
 
@@ -1277,10 +1267,9 @@ class ToaInstanceScript(InstanceScript):
     def _jug_break(self, session, rs, npc):
         """Break a jug: water splash spotanim (2192 break + 2193
         splash travel), clear acid in a 5×5 area, despawn the jug."""
-        self._send_ground_spotanim(
-            session, SPOT_JUG_BREAK, npc.cur_x, npc.cur_z)
-        self._send_ground_spotanim(
-            session, SPOT_JUG_SPLASH, npc.cur_x, npc.cur_z)
+        viewers = self.manager._players_in(session)
+        for spot in (SPOT_JUG_BREAK, SPOT_JUG_SPLASH):
+            spotanim_map_for(viewers, spot, npc.cur_x, npc.cur_z, npc.level)
         cleared = self._clear_acid_area(
             session, rs, npc.cur_x, npc.cur_z)
         self.manager.npcs.remove(session, npc)
@@ -1609,6 +1598,7 @@ class ToaInstanceScript(InstanceScript):
         if room.room_key == "crondis":
             state = raid.game_state["crondis"]
             state["crocs"].reset()
+            state["acid"].clear()
             state["hazards"].clear()
             state["palm"].reset()
             crondis_waterfalls.restore(self.server.loc_world, session)

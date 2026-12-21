@@ -12,7 +12,6 @@ __all__ = [
     "_send_inv_stop",
     "_send_npc_spotanim",
     "_send_player_spotanim",
-    "_send_map_anim",
     "_send_proj_anim",
     "_broadcast_proj_anim",
     "_synth_sound",
@@ -175,33 +174,6 @@ def _broadcast_proj_anim(session, projectile, *, target=None):
     for observer in recipients:
         _send(observer, packet, payload,
               f"PROJANIM(spot {projectile.spotanim})")
-
-
-def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
-    """MAP_ANIM_SPECIFIC (8B) - spotanim anchored on a TILE
-    (telegrab catch, splash-on-ground, ...). Broadcast to every
-    session whose build area contains the tile on the acting session's
-    plane. The coordinate is BUILD-AREA-relative and therefore
-    packed PER OBSERVER (CoordInBuildArea.packedMedium:
-    (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
-    origin is 6 zones back from build_center - the _observers_of
-    contract."""
-    from api.sailing.boat_manager import boat_at
-    deck = boat_at(x, z)
-    if deck is not None:
-        from net.zone_codecs import map_anim, partial_header
-        _send_deck_effect(session, deck, session.cur_level, [
-            (*partial_header(deck.region.base_x, deck.region.base_z, x, z, session.cur_level), "WE_ZONE_HDR(effect)"),
-            (*map_anim(x, z, spot_id, height, delay), f"MAP_ANIM(spot {spot_id})"),
-        ])
-        return
-    for s in (_observers_of(x, z, session.cur_level) or (session,)):
-        bx = x - ((((s.build_center_x >> 3) - 6) << 3))
-        bz = z - ((((s.build_center_z >> 3) - 6) << 3))
-        if not (0 <= bx < 104 and 0 <= bz < 104):
-            continue
-        _send(s, *effects.map_anim(spot_id, bx, bz, height, delay),
-              f"MAP_ANIM(spot {spot_id})")
 
 
 def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,

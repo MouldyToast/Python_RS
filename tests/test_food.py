@@ -2400,6 +2400,107 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(palm.water, 175)
         self.assertIsNone(self.inv[2])
 
+    def test_crondis_acid_shares_spear_cooldown_and_history(self):
+        from net.effect_codecs import map_anim
+
+        instance, state = self.enter_crondis()
+        self.pass_crondis_barrier(instance)
+        player = self.player
+        for _ in range(2):
+            process_movement(player, self.manager._regions_backend._map_loader)
+        x, z = instance.region.to_instance(3941, 5303)
+        player.cur_x, player.cur_z = x, z - 1
+        player.build_center_x, player.build_center_z = x, z
+        world = self.server.loc_world
+        self.enterContext(patch("content.bosses.toa.crondis_acid.sample",
+                                side_effect=lambda columns, n: list(columns)[:n]))
+        self.enterContext(patch("content.bosses.toa.crondis_acid.randint", return_value=2))
+
+        def step():
+            world.begin_cycle(self.server.tick + 1)
+            self.advance_death(1)
+            world.process_reverts(self.server.tick, (player,))
+
+        hp = player.hp
+        step()
+        self.assertEqual(len(state["acid"].trails), 8)
+        self.assertEqual(world.live_loc_is(x, z, 0, 45403), (10, 0))
+        step()
+        player.packet_writer.reset_mock()
+        step()
+        bx = 48 + (x & 7)
+        bz = 48 + (z & 7)
+        packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
+        self.assertIn(map_anim(2129, bx, bz - 1, 0, 10), packets)
+        self.assertIn(map_anim(2129, bx, bz - 10, 0, 100), packets)
+        self.assertEqual(player.hp, hp)
+        with patch("random.randint", return_value=4):
+            step()
+            self.assertEqual(world.live_loc_is(x, z, 0, 45403), (None, None))
+            self.assertEqual(player.hp, hp - 4)
+            state["spears"]._damage(0, [(x, z - 1)])
+            step()
+            self.assertEqual(player.hp, hp - 4)
+            player.cur_z = z - 7
+            step()
+            self.assertEqual(player.hp, hp - 8)
+            self.assertEqual(state["hazards"].recent_hits(player, self.server.tick), 2)
+            instance.toa_raid.get_player("tester").is_ghost = True
+            for _ in range(6):
+                step()
+            self.assertEqual(player.hp, hp - 8)
+
+    def test_crondis_acid_south_reaches_only_forward_tiles_in_order(self):
+        from content.bosses.toa.crondis_acid import Trail
+
+        trail = Trail(42, 100, 1, 10)
+        self.player.cur_x = 42
+        for distance, first in ((1, 11), (3, 11), (4, 12), (7, 13), (10, 14)):
+            with self.subTest(distance=distance):
+                self.player.cur_z = 100 + distance
+                self.assertFalse(trail.reaches(self.player, first - 1))
+                self.assertTrue(trail.reaches(self.player, first))
+                self.assertTrue(trail.reaches(self.player, first + 1))
+                self.assertFalse(trail.reaches(self.player, first + 2))
+        for distance in (-1, 0, 11):
+            self.player.cur_z = 100 + distance
+            self.assertFalse(any(trail.reaches(self.player, tick) for tick in range(10, 17)))
+
+    def test_map_spotanim_routes_deck_tiles_through_the_boat_world(self):
+        from api.player_output.map_effects import spotanim_map
+        from net.zone_codecs import map_anim, partial_header
+
+        deck = SimpleNamespace(region=SimpleNamespace(base_x=3200, base_z=3200))
+        self.player.cur_level = 1
+        with patch("api.sailing.boat_manager.boat_at", return_value=deck), patch(
+                "api.player_output.map_effects._send_deck_effect") as broadcast:
+            spotanim_map(self.player, 131, 3203, 3204, height=6, delay=10)
+        broadcast.assert_called_once()
+        player, target, level, packets = broadcast.call_args.args
+        self.assertIs(player, self.player)
+        self.assertIs(target, deck)
+        self.assertEqual(level, 1)
+        self.assertEqual([packet[:2] for packet in packets], [
+            partial_header(3200, 3200, 3203, 3204, 1), map_anim(3203, 3204, 131, 6, 10),
+        ])
+
+    def test_map_spotanim_uses_each_observers_build_area_and_plane(self):
+        from api.player_output.map_effects import spotanim_map_for
+        from net.effect_codecs import map_anim
+
+        players = [self.player] + [self.new_player(str(i), i) for i in range(2, 5)]
+        for player, center in zip(players, (3200, 3208, 3200, 3400)):
+            player.build_center_x, player.build_center_z = center, 3200
+            player.cur_level = 0
+            player.packet_writer.reset_mock()
+        players[2].cur_level = 1
+        spotanim_map_for(players, 2129, 3200, 3203, 0, height=3, delay=10)
+        for player, x in zip(players, (48, 40)):
+            player.packet_writer.send_raw.assert_called_once()
+            self.assertEqual(player.packet_writer.send_raw.call_args.args, map_anim(2129, x, 51, 3, 10))
+        for player in players[2:]:
+            player.packet_writer.send_raw.assert_not_called()
+
     def test_crondis_overlapping_spears_spill_and_drain_once_per_cooldown(self):
         from api.stats.stats import STAT_AGILITY, STAT_DEFENCE
 
@@ -2492,6 +2593,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(state["palm"].water, 0)
         self.assertFalse(state["hazards"].ready_at)
         self.assertFalse(state["hazards"].history)
+        self.assertFalse(state["acid"].trails)
         self.assertIsNone(world.remaining_ticks(*tile, 0, 10))
         self.assertEqual(world.live_loc_is(*tile, 0, 45398), (10, 0))
         self.assertEqual(state["palm"].npc.type_id, 11700)
@@ -2553,6 +2655,10 @@ class FoodTests(unittest.TestCase):
         palm = state["palm"].npc
         croc, = self.manager.npcs.members(instance.id, lives=state["crocs"].actors)
         self.assertEqual((croc.size, palm.size), (2, 5))
+        for sx in (3929, 3943):
+            for sz, angle in ((5255, 0), (5304, 2)):
+                tile = instance.region.to_instance(sx, sz)
+                self.assertEqual(self.server.loc_world.live_loc_is(*tile, 0, 45414), (10, angle))
 
         def advance():
             self.advance_death(1)
@@ -2773,6 +2879,7 @@ class FoodTests(unittest.TestCase):
         for _ in range(2):
             water()
         self.assertFalse(state["containers"])
+        self.assertFalse(state["acid"].trails)
         tile = instance.region.to_instance(3926, 5250)
         self.assertIsNone(self.server.loc_world.remaining_ticks(*tile, 0, 10))
         self.assertEqual(self.server.loc_world.live_loc_is(*tile, 0, 45398), (10, 0))
@@ -3468,6 +3575,7 @@ class FoodTests(unittest.TestCase):
             self.toa._spawn_crondis_containers(instance, previous)
             traps.assert_not_called()
             hide.assert_not_called()
+            self.assertFalse(previous["acid"].trails)
 
     def test_zebak_wave_never_moves_or_deletes_a_reused_slot(self):
         instance, hazards, member = self.start_zebak()
