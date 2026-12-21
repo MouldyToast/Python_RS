@@ -66,18 +66,28 @@ def tick(session, task_attr):
     if task.anchor != local_position(session):
         setattr(session, task_attr, None)
         return
+    try:
+        _advance(session, task_attr, task)
+    except Exception:
+        if getattr(session, task_attr, None) is task:
+            setattr(session, task_attr, None)
+        raise
+
+
+def _advance(session, task_attr, task):
     task.elapsed += 1
     if task.elapsed == 1:
         if callable(task.cycle):
             cycle = task.cycle(session, task.done)
+            if getattr(session, task_attr, None) is not task:
+                return
             if cycle is None:
                 setattr(session, task_attr, None)
                 return
             task.duration, task.anim = cycle
         else:
             task.duration = task.first_cycle if task.done == 0 and task.first_cycle else task.cycle
-        if not task.immediate and not _begin(session, task):
-            setattr(session, task_attr, None)
+        if not task.immediate and not _begin(session, task_attr, task):
             return
     for when, anim in task.animations:
         if task.elapsed == when:
@@ -87,11 +97,16 @@ def tick(session, task_attr):
         _finish(session, task_attr, task)
 
 
-def _begin(session, task):
+def _begin(session, attr, task):
     from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 
-    if task.guard is not None and not task.guard(session):
-        return False
+    if task.guard is not None:
+        allowed = task.guard(session)
+        if getattr(session, attr, None) is not task:
+            return False
+        if not allowed:
+            setattr(session, attr, None)
+            return False
     if task.anim and task.anim > 0:
         _play_player_anim(session, session.combat, task.anim, prio=0)
     if task.sound is not None:
@@ -103,7 +118,9 @@ def _begin(session, task):
 
 def _finish(session, attr, task):
     try:
-        ok = (not task.immediate or _begin(session, task)) and task.step(session)
+        if task.immediate and not _begin(session, attr, task):
+            return
+        ok = task.step(session)
     except Exception:
         _log.exception("[%s] production step failed", session.username)
         ok = False

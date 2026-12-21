@@ -143,6 +143,9 @@ def run_movement(player, duration, start, on_end=None, *, protected=True, positi
     """
     if previous := getattr(player, "_movement_script", None):
         previous.end(player, False)
+        # Cancellation may itself start a newer movement or hand off to a walk.
+        if player._movement_script is not None or getattr(player, "_forced_walk", None) is not None:
+            return
     script = player._movement_script = _MovementScript(duration, on_end, protected, position_of)
     try:
         script.run(player, start)

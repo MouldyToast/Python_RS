@@ -1,0 +1,132 @@
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from api.player_output.dialogs import Dialogue
+from api.skills import production_task
+from engine.events.event_bus import EventBus
+from engine.game.movement import clear_route, force_walk, run_movement
+from engine.game.player_queue import process_queues
+
+
+class ResumableActionTests(TestCase):
+    def setUp(self):
+        self.player = SimpleNamespace(logged_in=True, username="test")
+        self.events = []
+
+    def test_movement_started_by_cleanup_keeps_its_wait(self):
+        def original(player):
+            try:
+                yield 1
+            finally:
+                self.events.append("closed")
+
+        def interrupted(player, arrived):
+            self.events.append(arrived)
+            run_movement(player, 1, lambda p: None,
+                         lambda p, ok: self.events.append(("replacement", ok)))
+
+        run_movement(self.player, 1, original, interrupted)
+        run_movement(self.player, 1, lambda p: self.events.append("superseded"))
+        process_queues(self.player)
+        process_queues(self.player)
+        self.assertEqual(self.events, ["closed", False, ("replacement", True)])
+
+    def test_cleanup_can_hand_off_to_a_forced_walk(self):
+        self.player.cur_x, self.player.cur_z, self.player.cur_level = 1, 1, 0
+        finish = Mock()
+
+        def interrupted(player, arrived):
+            run_movement(player, 2, lambda p: force_walk(p, 2, 1), finish)
+
+        run_movement(self.player, 1, lambda p: None, interrupted)
+        superseded = Mock()
+        run_movement(self.player, 1, superseded)
+        superseded.assert_not_called()
+        self.assertTrue(self.player._forced_walk.protected)
+        clear_route(self.player)
+        process_queues(self.player)
+        finish.assert_called_once_with(self.player, False)
+
+    def test_old_reply_and_cancel_cannot_consume_next_prompt(self):
+        prompts = []
+
+        def prompt(reply):
+            pending = SimpleNamespace(reply=reply)
+            prompts.append(pending)
+            return pending
+
+        def script(chat):
+            try:
+                self.events.append((yield prompt))
+                self.events.append((yield prompt))
+            finally:
+                self.events.append("closed")
+
+        Dialogue(self.player).start(script)
+        first = prompts[0]
+        first.reply(1)
+        first.reply(2)
+        first.on_cancel()
+        self.assertEqual(self.events, [1])
+        prompts[1].reply(3)
+        self.assertEqual(self.events, [1, 3, "closed"])
+
+    def test_failed_prompt_closes_suspended_dialogue_immediately(self):
+        def script(chat):
+            try:
+                yield Mock(side_effect=ValueError("prompt failed"))
+            finally:
+                self.events.append("closed")
+
+        conversation = script(None)
+        with self.assertRaisesRegex(ValueError, "prompt failed"):
+            Dialogue(self.player).start(lambda chat: conversation)
+        self.assertEqual(self.events, ["closed"])
+
+    def test_replacement_during_cycle_or_guard_owns_next_step(self):
+        with patch.object(production_task, "_TASK_ATTRS", []):
+            bus = EventBus()
+            production_task.bind(bus, "task")
+            for stage in ("cycle", "guard", "immediate"):
+                with self.subTest(stage=stage):
+                    stale, current = Mock(), Mock()
+
+                    def replace(player, *args):
+                        production_task.start(player, "task", cycle=1, step=current, count=1)
+                        return None if stage == "cycle" else True
+
+                    production_task.start(self.player, "task", step=stale,
+                                          cycle=replace if stage == "cycle" else 1,
+                                          guard=replace, immediate=stage == "immediate")
+                    if stage != "immediate":
+                        bus.publish_unbound("player_tick", session=self.player)
+                    stale.assert_not_called()
+                    current.assert_not_called()
+                    bus.publish_unbound("player_tick", session=self.player)
+                    current.assert_called_once_with(self.player)
+                    self.assertIsNone(self.player.task)
+
+    def test_failed_guard_does_not_leave_a_runnable_step(self):
+        step = Mock()
+        production_task.start(self.player, "task", cycle=2, step=step,
+                              guard=Mock(side_effect=ValueError("invalid input")))
+        with self.assertRaisesRegex(ValueError, "invalid input"):
+            production_task.tick(self.player, "task")
+        production_task.tick(self.player, "task")
+        step.assert_not_called()
+        self.assertIsNone(self.player.task)
+
+    def test_failed_cycle_preserves_replacement(self):
+        current = Mock()
+
+        def replace(player, done):
+            production_task.start(player, "task", cycle=1, count=1, step=current)
+            raise ValueError("old cycle failed")
+
+        production_task.start(self.player, "task", cycle=replace, step=self.fail)
+        with self.assertRaisesRegex(ValueError, "old cycle failed"):
+            production_task.tick(self.player, "task")
+        production_task.tick(self.player, "task")
+        current.assert_called_once_with(self.player)
+        self.assertIsNone(self.player.task)

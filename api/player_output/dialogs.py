@@ -250,15 +250,30 @@ class Dialogue:
                 and (self.valid is None or self.valid()))
 
     def _advance(self, conversation, reply=None):
-        if not self._can_resume():
-            conversation.close()
-            return
+        def resume(value=None, *, cancel=False):
+            nonlocal conversation
+            # Both callbacks belong to this prompt alone, even after a new yield.
+            current, conversation = conversation, None
+            if current is None:
+                return
+            if cancel:
+                current.close()
+            else:
+                self._advance(current, value)
+
         try:
-            prompt = conversation.send(reply)
-        except StopIteration:
-            return
-        pending = prompt(partial(self._advance, conversation))
-        pending.on_cancel = conversation.close
+            if not self._can_resume():
+                resume(cancel=True)
+                return
+            try:
+                prompt = conversation.send(reply)
+            except StopIteration:
+                return
+            pending = prompt(resume)
+            pending.on_cancel = partial(resume, cancel=True)
+        except Exception:
+            resume(cancel=True)
+            raise
 
 
 def npc_dialogue(session, npc_id, name, text, callback=None, *, expression=567):

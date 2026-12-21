@@ -8,31 +8,30 @@
 
 ## Current checkpoint
 
-- **Active item** — None. Item 1 reviewed at `8e86ed9779e2b5c78497f4ea089694902fa53e2d`.
-- **Caller map** — Player main runs callbacks before `player_tick` and timers after it.
-  Protected walks and scripts need their own continuations. Gate walks, door replies,
-  teleports, tablet stages and telegrab use explicit ticks. Sailing restores decks,
-  advances helm, spyglass and trim, and commits cargo, charting and shipyard actions.
-  Keep their local identity, position, token and eligibility checks. UI claims recheck
-  the modal. Dark Lure runs on NPC world time and validates the impact separately.
-- **Decision** — At [the pinned revision][or], OpenRune's WorldMapScript uses a soft
-  queue during delay, while FletchingAction uses weak queues that wait for access.
-  Python already gates new actions and production separately. No traced continuation
-  needs a blanket wait, automatic modal close or logout acceleration. Preserve FIFO
-  and next-pass scheduling for nested callbacks.
-- **Changes** — Logout during dispatch stops the remaining due batch. The queue
-  rejects new callbacks and timers once logout is requested. PlayerLogoutProcess
-  cancels timers immediately and discards pending actions after saving and logout
-  handlers. This preserves unrelated actions during route teardown. Final removal
-  releases the busy bit normally cleared by tablet and sailing callbacks. No
-  remaining caller migrations. NPC world callbacks keep their independent clock.
-- **Checks** — The regression failed before the fix. Initial blanket cancellation
-  broke zipline interruption and four tablet cases. Revised full verification passed
-  323/323 Node and 1,883/1,884 Python with no skips. Live browser login missed a
-  scenery click on the first run and timed out in music on the second. It passed
-  unchanged in isolation. Native checks ran in the suite. No manual playtest.
-- **Next action** — Start item 2 in `engine/game/movement.py` by tracing replacement
-  and cleanup of a suspended movement script.
+- **Active item** — None. Item 2 reviewed at `f534b66316f748018bcedba3a495ae43b6ce17a7`.
+- **Caller map** — Agility, ladders, hunter, bosses and sailing use movement
+  generators, queue resumes and forced walks. Route changes, death and logout
+  interrupt suspended steps. NPC, location, item and instance dialogues resume
+  through chat prompts or input dialogs. Modal teardown closes the generator.
+  Skill bindings and direct construction and magic ticks advance production
+  through cycle, guard and step callbacks. Movement and UI cancellation drop tasks.
+- **Comparison** — At [the pinned revision][or], PlayerMainProcess advances paused
+  work outside delay. GameCoroutine consumes a wait before resuming. MisthalinManor
+  delays after exact movement, NPC dialogue awaits replies and FletchingAction
+  requeues weak work. Keep Python's separate clocks, position guards and input paths.
+- **Changes** — Movement replacement respects a script or walk started by cleanup.
+  Each prompt shares one continuation between reply and cancellation. A failed
+  prompt closes the generator. Production rechecks ownership after cycle and
+  guard callbacks and drops failed work only if it still owns the slot. Updated
+  both immediate and tick-driven paths. No gameplay caller migrations required.
+- **Checks** — Seven regression cases failed before the fixes. All seven final
+  test methods passed, including two added after full discovery. Full verification
+  passed 323/323 Node and 1,888/1,889 Python, no skips. Live browser login timed
+  out at the side panel, then music and the welcome overlay in isolation. It passed
+  unchanged with server on CPU 0 and Chromium on CPUs 1–8. Browser timing remains
+  variable. Native tests ran in the suite. No manual playtest.
+- **Next action** — Start item 3 in `engine/interact/interaction_processor.py`.
+  Trace approach and operation decisions on both sides of movement.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,
@@ -47,7 +46,7 @@ for setup, constraints and verification.
 ## Roadmap
 
 - [x] **1. Queue execution** — Preserved protected continuations, FIFO, next-pass nesting and caller-owned modal checks. Logout interrupts dispatch and removal clears pending work. All 1,884 Python and 323 Node tests passed across runs, including one isolated browser retry.
-- [ ] **2. Resumable actions** — `engine/game/movement.py`. Compare movement scripts, dialogues and production tasks. Check interruption, replacement, stale replies and cleanup exactly once.
+- [x] **2. Resumable actions** — Protected replacements from stale movement, dialogue and production callbacks. Kept separate timing and cancellation rules. All 1,891 Python and 323 Node tests passed across runs, including an isolated browser retry.
 - [ ] **3. Interaction decisions** — `engine/interact/interaction_processor.py`. Trace approach and operation before and after movement. Exercise moving targets, missing handlers and unreachable tiles.
 - [ ] **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.
 - [ ] **5. Movement and collision** — `engine/game/step_factory.py`. Trace movement restrictions and occupancy through spawn, steps, teleport and deletion. Check overlapping footprints and actors allowed to pass through.
