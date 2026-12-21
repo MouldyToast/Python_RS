@@ -1,5 +1,9 @@
 """Exercise welcome login through the real WebGL and native revision-243 servers."""
 import asyncio
+from collections import deque
+from contextlib import asynccontextmanager
+from time import monotonic
+from urllib.parse import urlsplit
 import base64
 from io import BytesIO
 import json
@@ -14,19 +18,50 @@ from unittest.mock import patch
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 
+@asynccontextmanager
+async def live_playwright():
+    """On Linux leave one available core for the server and test event loop."""
+    from playwright.async_api import async_playwright
+
+    cpus = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else set()
+    separate = len(cpus) >= 4
+    try:
+        if separate:
+            os.sched_setaffinity(0, cpus - {min(cpus)})
+        async with async_playwright() as playwright:
+            if separate:
+                os.sched_setaffinity(0, {min(cpus)})
+            yield playwright
+    finally:
+        if separate:
+            os.sched_setaffinity(0, cpus)
+
+
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class WelcomeLoginTests(unittest.TestCase):
     def test_live_login_play_escape_and_bypasses(self):
         asyncio.run(self.verify_login())
 
-    async def verify_login(self):
+    # Explicit unittest targets for diagnosis. Discovery runs the complete journey once.
+    def run_first(self):
+        asyncio.run(self.verify_login("first"))
+
+    def run_play(self):
+        asyncio.run(self.verify_login("play"))
+
+    def run_escape(self):
+        asyncio.run(self.verify_login("escape"))
+
+    def run_mobile(self):
+        asyncio.run(self.verify_login("mobile"))
+
+    async def verify_login(self, only=None):
         from PIL import Image
-        from playwright.async_api import async_playwright
 
         import config
         from api.grand_exchange import ge_price_manager
-        from engine.game.inv import INV_INVENTORY, get_inv
         from game_server import OsrsServer
+        from net import browser_server
         from net.browser_server import serve_browser
         from net.crypto import get_modulus_hex
 
@@ -40,38 +75,46 @@ class WelcomeLoginTests(unittest.TestCase):
                 ge_price_manager, "PRICE_FILE", str(temp / "ge_prices.json"),
             ):
                 server = OsrsServer(cache, host="127.0.0.1", port=0, rsa_key_path=temp / "rsa.pem")
+                self.tick_times = deque(maxlen=120)
+                server.game.bus.subscribe_unbound("start_cycle", self.record_tick)
                 await server.start()
                 try:
                     native_port = server._server.sockets[0].getsockname()[1]
                     browser_port = self.local_port()
+                    self.enterContext(patch.object(browser_server, "handle_http",
+                                                   instrument_http(browser_server.handle_http)))
                     async with serve_browser(
                         browser_port, native_port, int(get_modulus_hex(server.rsa_key), 16),
                         game=server.game, cache_dir=cache,
-                    ), async_playwright() as playwright:
+                    ), live_playwright() as playwright:
                         browser = await playwright.chromium.launch(
                             executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
                             args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
                         )
                         try:
-                            page, trace = await self.login(browser, browser_port)
-                            await page.locator("#session:not([hidden])").wait_for(timeout=60000)
-                            self.assertFalse(trace["welcome"])
-                            self.assertNotIn(378, trace["roots"])
-                            await self.verify_minimap(page, trace)
-                            await self.verify_xp_orb(page)
-                            await self.verify_world_map_open_and_escape(page, trace)
-                            session = next(iter(server.game._players.values()))
-                            await self.verify_side_frame(page, session)
-                            await self.verify_chatbox(page)
-                            backpack = get_inv(session, INV_INVENTORY)
-                            backpack[0:6] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1), (8008, 3)]
-                            await self.verify_equipment(page, session, trace)
-                            await self.verify_fairy_ring(page, server.game, session)
-                            await self.verify_logout(page, server, session, trace)
-                            await self.disconnect(page, server)
+                            if only in ("play", "escape", "mobile"):
+                                await self.seed_returning(server, native_port, int(get_modulus_hex(server.rsa_key), 16))
+                            else:
+                                page, trace = await self.login(browser, browser_port)
+                                await page.locator("#session:not([hidden])").wait_for(timeout=60000)
+                                self.assertFalse(trace["welcome"])
+                                self.assertNotIn(378, trace["roots"])
+                                await self.verify_minimap(page, trace)
+                                await self.verify_xp_orb(page)
+                                await self.verify_world_map_open_and_escape(page, trace)
+                                session = next(iter(server.game._players.values()))
+                                await self.verify_side_frame(page, session)
+                                await self.verify_chatbox(page)
+                                self.stock(session)
+                                await self.verify_equipment(page, session, trace)
+                                await self.verify_fairy_ring(page, server.game, session)
+                                await self.verify_logout(page, server, session, trace)
+                                await self.disconnect(page, server)
 
                             for action, child in (("play", 72), ("escape", 3)):
-                                page, trace = await self.login(browser, browser_port, hold_world=action == "play")
+                                if only and only != action:
+                                    continue
+                                page, trace = await self.login(browser, browser_port, hold_world=action == "play", scenario=action)
                                 overlay = page.locator("canvas.widget-overlay[data-root='378']:not([hidden])")
                                 if action == "play":
                                     await page.wait_for_function("""() => window.testReleaseWorld &&
@@ -136,15 +179,78 @@ class WelcomeLoginTests(unittest.TestCase):
                                     await self.verify_inventory_clicks(page, session, trace, server.game.loc_world)
                                 await self.disconnect(page, server)
 
-                            page, trace = await self.login(browser, browser_port, mobile=True)
-                            await page.locator("#session:not([hidden])").wait_for(timeout=60000)
-                            self.assertFalse(trace["welcome"])
-                            self.assertNotIn(378, trace["roots"])
-                            await self.disconnect(page, server)
+                            if only in (None, "mobile"):
+                                page, trace = await self.login(browser, browser_port, mobile=True, scenario="mobile")
+                                await page.locator("#session:not([hidden])").wait_for(timeout=60000)
+                                self.assertFalse(trace["welcome"])
+                                self.assertNotIn(378, trace["roots"])
+                                await self.disconnect(page, server)
+                        except Exception as error:
+                            if getattr(self, "page", None) and not self.page.is_closed():
+                                await self.report_failure(server, error)
+                            raise
                         finally:
                             await browser.close()
                 finally:
                     await server.stop()
+
+    @staticmethod
+    def stock(session):
+        from engine.game.inv import INV_INVENTORY, get_inv
+        backpack = get_inv(session, INV_INVENTORY)
+        backpack[0:6] = [(1323, 1), (946, 1), (1511, 1), (385, 1), (13280, 1), (8008, 3)]
+
+    async def seed_returning(self, server, port, modulus):
+        """Create an isolated save via the native server for a focused returning login."""
+        from net.native_client_r243 import NativeClientR243
+        native = await NativeClientR243.connect("127.0.0.1", port, modulus, "welcome test", "local-test-1234")
+        try:
+            await asyncio.wait_for(native.initial_position(), 10)
+            async with asyncio.timeout(10):
+                while not (session := server.game._players.get(native.player_index)) or not session.fully_ready:
+                    await asyncio.sleep(0.05)
+            self.stock(session)
+        finally:
+            await native.close()
+        await self.wait_disconnected(server)
+
+    def record_tick(self, tick, **_):
+        self.tick_times.append((tick, monotonic()))
+
+    async def report_failure(self, server, error):
+        """Collect bounded diagnostics without masking the test failure or logging credentials."""
+        from tempfile import mkdtemp
+        try:
+            path = Path(mkdtemp(prefix="welcome-", dir=os.environ.get("PYTHON_RS_TEST_LOGS")))
+            error.add_note(f"Welcome diagnostics: {path}")
+            state = dict(scenario=self.scenario, tick=server.game.tick, events=list(self.events),
+                         elapsed=round(monotonic() - self.started, 2), error=type(error).__name__)
+            state["tick_times"] = [(tick, round(t - self.started, 3))
+                                   for tick, t in self.tick_times if t >= self.started]
+            (path / "state.json").write_text(json.dumps(state, indent=2))
+            async with asyncio.timeout(5):
+                state["client"] = await self.page.evaluate("""() => {
+                    const overlay = window.testWidgetsOverlay?.();
+                    return {status: document.querySelector("#status")?.textContent,
+                        game: window.testGameState?.(), root: window.testWidgetRoot?.(),
+                        active: overlay?.canvas.dataset.activeGroup,
+                        menu: overlay?.menu?.entries.map(e => e.option),
+                        cape: overlay?.client.widgetManager.getWidgetByUid((387 << 16) | 16)?.actions};
+                }""")
+                (path / "state.json").write_text(json.dumps(state, indent=2))
+                await self.page.screenshot(path=path / "failure.png", timeout=3000,
+                                           mask=[self.page.locator("#password")])
+        except Exception as diagnostic:
+            error.add_note(f"Diagnostic capture incomplete: {diagnostic}")
+
+    @staticmethod
+    async def wait_state(predicate, label):
+        try:
+            async with asyncio.timeout(10):
+                while not predicate():
+                    await asyncio.sleep(0.05)
+        except TimeoutError as error:
+            raise AssertionError(f"Missing server or packet state: {label}") from error
 
     async def widget_point(self, page, group, child, slot=None):
         handle = await page.wait_for_function("""([group, child, slot]) => {
@@ -211,15 +317,18 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.mouse.click(*await self.widget_point(page, 398, 19))
         await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
             .getWidgetByUid((398 << 16) | 3)?.rotationZ === 1536""")
+        await self.wait_state(lambda: session.varps.get_varbit(3985) == 1, "varbit 3985 = 1")
         self.assertEqual(session.varps.get_varbit(3985), 1)
         await page.mouse.click(*await self.widget_point(page, 381, 15))
         await page.mouse.click(*await self.widget_point(page, 381, 141))
         await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
             .getWidgetByUid((398 << 16) | 26)?.text === "Mudskipper Point" """)
+        await self.wait_state(lambda: session.varps.get_varbit(20240) == 67, "varbit 20240 = 67")
         self.assertEqual(session.varps.get_varbit(20240), 67)
         await page.mouse.click(*await self.widget_point(page, 381, 161))
         await page.wait_for_function("""() => window.testWidgetsOverlay().client.widgetManager
             .getWidgetByUid((381 << 16) | 141)?.hidden""")
+        await self.wait_state(lambda: session.varps.get_varbit(20240) == 0, "varbit 20240 = 0")
         self.assertEqual(session.varps.get_varbit(20240), 0)
         await page.mouse.click(*await self.widget_point(page, 398, 27))
         await page.wait_for_function("""() => {
@@ -227,6 +336,7 @@ class WelcomeLoginTests(unittest.TestCase):
             return cs2Vm.varManager.getVarcInt(5) === 0 &&
                 !widgetManager.groups.has(381) && !widgetManager.groups.has(398);
         }""")
+        await self.wait_state(lambda: not session.open_modal_ifaces, "fairy ring closed")
         self.assertFalse(session.open_modal_ifaces)
 
     async def verify_logout(self, page, server, session, trace):
@@ -693,18 +803,7 @@ class WelcomeLoginTests(unittest.TestCase):
             }
         }""", [session.cur_x, session.cur_z], timeout=15)
         hit = loc["hit"]
-        with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*loc["point"])
-            for _ in range(30):
-                if logs.output:
-                    break
-                await asyncio.sleep(0.1)
-        self.assertTrue(any(f"(loc {hit['interactId']})" in line and
-                            f"@ ({hit['tileX']},{hit['tileY']})" in line for line in logs.output), logs.output)
-        self.assertIn({"type": "inventory_use_on", "payload": {
-            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": hit["interactId"],
-                "tile": {"x": hit["tileX"], "y": hit["tileY"]}, "ctrl": False},
-        }}, trace["itemUses"])
+        await self.use_knife(page, trace, loc["point"], hit["interactId"], hit["tileX"], hit["tileY"])
         await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
 
         from engine.game.loc_world import send_loc_anim
@@ -721,13 +820,7 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.mouse.click(*points["946"], button="right")
         await page.mouse.click(*use)
         await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*point)
-            for _ in range(30):
-                if logs.output:
-                    break
-                await asyncio.sleep(0.1)
-        self.assertTrue(any("(loc 1187)" in line and "@ (3208,3219)" in line for line in logs.output), logs.output)
+        await self.use_knife(page, trace, point, 1187, 3208, 3219)
         loc_world.remove_loc(3208, 3219, 0, 1187, 10, 2)
         await page.wait_for_function("""() => {
             const tile = window.testCurrentScene()?.testLocAnchors(3208, 3219);
@@ -759,18 +852,7 @@ class WelcomeLoginTests(unittest.TestCase):
         fireplace = await self.wait_for_scenery(page,
             "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
             [24970, 3205, 3221], timeout=30)
-        with self.assertLogs("rsprox.interact", level="INFO") as logs:
-            await page.mouse.click(*fireplace)
-            for _ in range(30):
-                if logs.output:
-                    break
-                await asyncio.sleep(0.1)
-        self.assertTrue(any("(loc 24970)" in line and "@ (3205,3221)" in line for line in logs.output), logs.output)
-        self.assertIn({"type": "inventory_use_on", "payload": {
-            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": 24970,
-                "tile": {"x": 3205, "y": 3221}, "ctrl": False},
-        }}, trace["itemUses"])
-
+        await self.use_knife(page, trace, fireplace, 24970, 3205, 3221)
         # The normal rebuild path can stop a default animation and restore it.
         shapes = await page.evaluate("() => window.testCurrentScene().testLocAnchors(3205, 3221).base")
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
@@ -807,18 +889,7 @@ class WelcomeLoginTests(unittest.TestCase):
             point = await self.wait_for_scenery(page,
                 "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
                 [loc_id, x, z], timeout=40)
-            with self.assertLogs("rsprox.interact", level="INFO") as logs:
-                await page.mouse.click(*point)
-                for _ in range(30):
-                    if logs.output:
-                        break
-                    await asyncio.sleep(0.1)
-            self.assertTrue(any(f"(loc {loc_id})" in line and f"@ ({x},{z})" in line for line in logs.output),
-                            logs.output)
-            self.assertIn({"type": "inventory_use_on", "payload": {
-                "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": loc_id,
-                    "tile": {"x": x, "y": z}, "ctrl": False},
-            }}, trace["itemUses"])
+            await self.use_knife(page, trace, point, loc_id, x, z)
         # Apply a looping sequence to the rotated destination slot in the instance.
         # Cache 2777's source rotation is rotated by the template, as in the pick index.
         x, z = region.base_x + 13, region.base_z + 2
@@ -845,11 +916,28 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertLessEqual(max(abs(session.cur_x - 3221), abs(session.cur_z - 3218)), 1)
         self.assertEqual(session.cur_level, 0)
 
-        await page.mouse.click(*points["13280"])
-        async with asyncio.timeout(10):
-            while session.worn[1] != (13342, 1):
-                await asyncio.sleep(0.1)
+        # The server can finish the tablet before the client leaves the instance.
+        cape_slot = await page.wait_for_function("""() => {
+            const {client, canvas, hitRects} = window.testWidgetsOverlay();
+            if (window.testGameState() !== 30 || window.testWorldImageMasked() ||
+                !window.testCurrentScene()?.testLocAnchors(3221, 3218) ||
+                client.cs2Vm.varManager.getVarbit(12393) ||
+                !hitRects.some(({widget}) => widget.groupId === 149 &&
+                    widget.itemId === 8008 && widget.itemQuantity === 2)) return;
+            const slot = hitRects.find(({widget}) => widget.groupId === 149 && widget.itemId === 13280);
+            if (!slot) return;
+            const {left, top} = canvas.getBoundingClientRect();
+            return [left + (slot.x0 + slot.x1) / 2, top + (slot.y0 + slot.y1) / 2];
+        }""", timeout=40000)
+        await page.mouse.click(*await cape_slot.json_value())
+        await self.wait_state(lambda: session.worn[1] == (13342, 1), "max cape equipped")
         await page.mouse.click(*await self.widget_point(page, 161, 63))
+        # The native worn slot can update before the equipment script installs the cape actions.
+        await page.wait_for_function("""() => {
+            const overlay = window.testWidgetsOverlay();
+            const cape = overlay.client.widgetManager.getWidgetByUid((387 << 16) | 16);
+            return cape?.actions?.includes("POH Portals") && overlay.hitRects.some(r => r.widget === cape);
+        }""", timeout=10000)
         cape = await self.widget_point(page, 387, 16)
         await self.click_submenu(page, cape, "POH Portals", "Rimmington")
         async with asyncio.timeout(10):
@@ -857,11 +945,31 @@ class WelcomeLoginTests(unittest.TestCase):
                 await asyncio.sleep(0.1)
         self.assertIn({"type": "widget_action", "uid": 387 << 16 | 16, "op": 6,
                        "slot": -1, "subOpId": 2}, trace["widgetPackets"])
-        await page.mouse.click(*cape)
+        await page.mouse.click(*await self.widget_point(page, 387, 16))
         async with asyncio.timeout(10):
             while session.worn[1] is not None:
                 await asyncio.sleep(0.1)
         self.assertIn((13280, 1), session.debug_inv)
+
+    async def use_knife(self, page, trace, point, loc_id, x, z):
+        # Server logging and Playwright's WebSocket events arrive independently.
+        expected = {"type": "inventory_use_on", "payload": {
+            "slot": 1, "itemId": 946, "target": {"kind": "loc", "id": loc_id,
+                "tile": {"x": x, "y": z}, "ctrl": False},
+        }}
+        start = len(trace["itemUses"])
+
+        def logged(lines):
+            return any(f"(loc {loc_id})" in line and f"@ ({x},{z})" in line for line in lines)
+
+        with self.assertLogs("rsprox.interact", level="INFO") as logs:
+            await page.mouse.click(*point)
+            for _ in range(30):
+                if logged(logs.output) and expected in trace["itemUses"][start:]:
+                    break
+                await asyncio.sleep(0.1)
+        self.assertTrue(logged(logs.output), logs.output)
+        self.assertIn(expected, trace["itemUses"][start:])
 
     async def click_submenu(self, page, point, parent, option):
         await page.mouse.click(*point, button="right")
@@ -897,19 +1005,35 @@ class WelcomeLoginTests(unittest.TestCase):
 
     async def disconnect(self, page, server):
         await page.close()
+        await self.wait_disconnected(server)
+        print(f"Welcome {self.scenario}: {monotonic() - self.started:.1f}s", flush=True)
+
+    async def wait_disconnected(self, server):
         for _ in range(40):
             if not server.game._players:
                 return
             await asyncio.sleep(0.2)
         self.fail("Browser account did not disconnect")
 
-    @staticmethod
-    async def login(browser, port, *, mobile=False, hold_world=False):
+    async def login(self, browser, port, *, mobile=False, hold_world=False, scenario="first"):
+        self.scenario = scenario
+        self.started = monotonic()
+        self.events = deque(maxlen=60)
+
+        def record(kind, value):
+            self.events.append((round(monotonic() - self.started, 3), kind, value))
+
         page = await browser.new_page(viewport={"width": 1000, "height": 640})
+        self.page = page
+        page.on("crash", lambda _: record("crash", "renderer"))
+        page.on("pageerror", lambda error: record("pageerror", str(error)[:300]))
+        page.on("console", lambda msg: record("console", msg.text[:300]) if msg.type == "error" else None)
+        page.on("requestfailed", lambda req: record("failed", urlsplit(req.url).path[:120]))
         trace = {"roots": [], "actions": [], "widgetPackets": [], "itemUses": [], "walks": []}
 
         def received(payload):
             message = json.loads(payload)
+            record("received", message["type"])
             if message["type"] == "login_ok":
                 trace["welcome"] = message["welcomeScreen"]
             elif message["type"] == "logout_response":
@@ -921,6 +1045,7 @@ class WelcomeLoginTests(unittest.TestCase):
 
         def sent(payload):
             message = json.loads(payload)
+            record("sent", [message["type"], message.get("uid"), message.get("itemId"), message.get("op")])
             if message["type"] == "widget_action":
                 trace["actions"].append(message["uid"] & 65535)
                 trace["widgetPackets"].append(message)
@@ -937,18 +1062,32 @@ class WelcomeLoginTests(unittest.TestCase):
 
         page.on("websocket", watch_connection)
 
-        async def expose_overlay(route):
-            response = await route.fetch()
-            body = await response.text() + "\nwindow.testWidgetsOverlay = () => widgetsOverlay;"
+        if hold_world:
+            await page.add_init_script("window.testHoldWorld = true")
+        await page.goto(f"http://127.0.0.1:{port}/" + ("?mobile=1" if mobile else ""))
+        await page.locator("#play").click(timeout=60000)
+        await page.locator("#username").fill("welcome test")
+        await page.locator("#password").fill("local-test-1234")
+        await page.locator("#login-form button[type=submit]").click()
+        return page, trace
+
+
+def instrument_http(handle):
+    """Expose test probes only in the two JS responses, without intercepting all cache requests."""
+    def respond(connection, request, *args):
+        response = handle(connection, request, *args)
+        path = urlsplit(request.path).path
+        if path not in ("/game/OsrsClientApp.js", "/scene.js") or response.status_code != 200:
+            return response
+        body = response.body.decode()
+        if path == "/game/OsrsClientApp.js":
+            body += "\nwindow.testWidgetsOverlay = () => widgetsOverlay;"
             body += "\nwindow.testCurrentScene = () => currentScene;"
             body += "\nwindow.testWidgetRoot = () => osrsClient.widgetManager?.rootInterface;"
             body += "\nwindow.testGameState = () => osrsClient.stateMachine.getState();"
             body += "\nwindow.testWorldImageMasked = () => renderer.worldImageMasked;"
-            await route.fulfill(response=response, body=body)
-
-        async def expose_loc_projection(route):
-            response = await route.fetch()
-            body = (await response.text()).replace("        tileAt(clientX, clientY) {", """
+        else:
+            body = body.replace("        tileAt(clientX, clientY) {", """
         testLocAnchors(worldX, worldZ) {
             const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
             if (!square) return;
@@ -1008,16 +1147,11 @@ class WelcomeLoginTests(unittest.TestCase):
         },
         tileAt(clientX, clientY) {
             """, 1)
-            if hold_world:
-                body = body.replace("async waitForInitialWorld() {", """async waitForInitialWorld() {
-                    await new Promise(resolve => { window.testReleaseWorld = resolve; });""", 1)
-            await route.fulfill(response=response, body=body)
+            body = body.replace("async waitForInitialWorld() {", """async waitForInitialWorld() {
+                if (window.testHoldWorld) await new Promise(resolve => { window.testReleaseWorld = resolve; });""", 1)
+        response.body = body.encode()
+        del response.headers["Content-Length"]
+        response.headers["Content-Length"] = str(len(response.body))
+        return response
 
-        await page.route("**/scene.js", expose_loc_projection)
-        await page.route("**/game/OsrsClientApp.js", expose_overlay)
-        await page.goto(f"http://127.0.0.1:{port}/" + ("?mobile=1" if mobile else ""))
-        await page.locator("#play").click(timeout=60000)
-        await page.locator("#username").fill("welcome test")
-        await page.locator("#password").fill("local-test-1234")
-        await page.locator("#login-form button[type=submit]").click()
-        return page, trace
+    return respond

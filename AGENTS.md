@@ -102,13 +102,37 @@ or when local checks cannot provide the required capture.
 
 Reuse Python 3.12+, Node and cache 2796. Check project files and attachments before
 requesting or downloading a missing cache. Set `OSRS_CACHE_2796` and
-`PYTHON_RS_TEST_CACHE` to its extracted directory. Set `PYTHON_RS_CHROMIUM`
-for system Chromium.
+`PYTHON_RS_TEST_CACHE` to its extracted directory. For a known working
+Chromium binary set `PYTHON_RS_CHROMIUM` to its path. Otherwise leave it unset.
+Full verification checks browser launch before running the suites. It tries
+Playwright, the local Python_RS browser cache and system Chromium in order.
+An explicit override takes precedence and must launch successfully.
+
+If Chromium is unavailable, use `python -m playwright install chromium`.
+On Linux x86-64 runners where that download is unavailable, the optional
+`python -m tools.browser_test_config` command installs and caches Chromium
+149.0.0 from the @sparticuz/chromium npm package. It needs Node and npm.
+Use `python -m tools.verify` to discover this cache. No custom launcher or
+CPU assignment is required.
 
 - Focused checks use `python -m unittest` with a dotted test name.
 - Grouped checks use `python -m tools.verify` with test names or Node files.
 - Full coverage uses `python -m tools.verify --full`. Keep Playwright
   isolated from CPU-heavy work.
+
+Full and targeted browser runs through tools.verify share a per-user lock on
+the same machine. Let waiting runs finish. Direct unittest runs bypass it.
+Full runs write separate node.log, python.log and welcome.log files.
+
+For a live login failure, inspect the verification log and the reported
+`welcome-*/state.json` and screenshot when available. Reproduce the failing
+scenario with `python -m tools.verify tests.test_web_welcome_login.WelcomeLoginTests.run_play`.
+Choose `run_first` for first login, equipment, fairy rings and logout,
+`run_play` for Play, inventory, scenery and cape menus, `run_escape` for Escape,
+or `run_mobile` for mobile bypass. Focused returning scenarios create an
+isolated account through the native server. Full discovery keeps the original
+four-login sequence and its saved account. A focused pass alone cannot
+establish that an end-to-end failure is resolved.
 
 Avoid redundant runs. Rerun invalidated checks and investigate failures,
 empty selections and skips. Preserve assertions, scenarios and timeouts.

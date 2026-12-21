@@ -6,6 +6,29 @@
 > Follow AGENTS.md and Python_RS-Engine-Refactor.md. Work on one responsibility,
 > update the roadmap, verify, push and stop.
 
+## Verification maintenance
+
+- **Scope** — Test infrastructure only. Reviewed at `44c08af9` and integrated
+  with `d0b172ee`. TSPS main checked at `0eacf46bd3cd348ff46cc6c105a904888464d47e`.
+  No gameplay migrations or client changes.
+- **Findings** — A broken Chromium launcher, overlapping runs, a renderer
+  crash and delayed server ticks complicated diagnosis. Client rotation,
+  cape actions, server state and WebSocket observations can arrive separately.
+- **Changes** — Preflight Chromium, serialize browser verification per user,
+  release discovery resources before live login and separate browser and
+  server CPU use on Linux where available. Wait for the expected state and
+  retain packet, tick and client diagnostics. Focused scenarios are in
+  AGENTS.md. Full verification still requires all four logins in order.
+- **Checks** — At `44c08af9`, 323 Node and 1,912 Python tests passed,
+  including the 500 s live sequence. Focused Play passed in 242 s.
+  At `d0b172ee`, 323 Node and 1,918 regular Python tests passed. The live
+  test exposed an early cape click. After waiting for the destination and
+  inventory, focused Play passed in 194 s. One interrupted rerun had no
+  verdict. The complete shared-account sequence then passed in 458 s
+  (first 178 s, Play 156 s, Escape 58 s, mobile 43 s). All 1,919 Python
+  tests accounted for across stages, zero skips. No manual playtest.
+  Resume item 4 as described below.
+
 ## Current checkpoint
 
 - **Active item** — None. Item 3 reviewed at `44c08af9dabfbc0fc54437e317dc094ffdd39532`.
