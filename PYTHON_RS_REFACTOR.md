@@ -27,23 +27,22 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**Instance management** — Trace [InstanceManager](api/instances/instance_manager.py)
-creation, membership, room swaps and last departure through
-[InstanceRegionManager](api/instances/instance_region.py) and
-[InstanceNpcs](api/instances/instance_npcs.py). Compare RegionRepository,
-RegionRegistry, InstanceManager, ToaRaid.releaseIfIdle and ToaEncounter.destroy.
+**NPC combat, targeting and retaliation** — Start in
+[tests/test_cycle_npc_combat.py](tests/test_cycle_npc_combat.py).
+Trace a regular attack, forced engagement and an encounter with a target
+policy through CombatSystem, CombatState, npc_targeting, combat_nvp and
+the NPC hit processor. Compare NpcRetaliateScript, NpcExtensions,
+AiPlayerInteractions and a working encounter in the pinned server.
 
-Reproduce a leader logging out after leaving guests inside, an unresolved
-last occupant during reconciliation, entry-radius versus copied bounds and
-a map read failure after charging a fee. Check player and public creation,
-membership indexes, region ownership, rollback, swap and slot reuse in
-tests/test_instance_menus.py, tests/test_instance_region.py and tests/test_food.py.
-Preserve NPC group cleanup and stale retry protection. Return to NPC combat
-after these shared responsibilities. Keep raid features paused.
+Check who owns target selection, attacker identity and pending retaliation.
+Trace a second hit in flight across disengagement, rejected targets,
+escape, death, logout, slot reuse and respawn. Preserve the existing
+NPC and player phases, attack delays and incoming damage. Keep raid
+features paused. Continue with scheduled work after combat.
 
 ### Framework review order
 
-After NPC lifecycle and instance management, continue in this order.
+Continue in this order.
 
 1. NPC combat, targeting and retaliation.
 2. Scheduling, queues, cancellation and stale callbacks.

@@ -97,20 +97,22 @@ class InstanceScript(PluginScript):
         mgr._telejump(player, x, z, level)
 
     def complete_instance_entry(self, player, result):
-        """Apply a create/join result: transition → telejump → finalize.
-        finalize_entry runs AFTER the jump (design decision #3)."""
         mgr = self.manager
         if result[0] == "failed":
             mgr._mes(player, result[1])
             return
         _, session, (x, z, level) = result
 
+        region = session.region
+
         def _enter():
+            if mgr.session_for_id(session.id) is not session or session.region is not region:
+                return
+            if mgr.session_for_player(player) is not None:
+                return
             mgr._telejump(player, x, z, level)
             mgr.finalize_entry(player, session)
 
-        # Rejoining your own instance skips the cinematic (OpenRune
-        # runPreludeWhen default).
         if result[0] == "joined" and session.owner == mgr._pid(player):
             _enter()
         else:

@@ -1871,10 +1871,25 @@ class FoodTests(unittest.TestCase):
         self.toa.default_leave_flow(self.player)
         self.assertEqual(instance.toa_raid.original_players, ["member"])
         self.assert_refused(27339)
+        logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.server.bus)
+        logout.queue_logout(self.player)
+        logout.process()
+        self.assertIs(self.manager.session_for_player(member), instance)
         inv = _get_inv(member)
         inv[3] = (27339, 1)
         self.send_inputs(member, client_encoders.if_buttonx(149 << 16, 2, 3, 27339))
         self.assertEqual(inv[3], (27341, 1))
+
+    def test_missing_last_occupant_releases_room_and_actors(self):
+        instance = self.enter_toa()
+        self.toa._go_to_room(instance, "tomb")
+        actor, = self.manager.npcs.members(instance.id)
+        self.server._players.clear()
+        self.manager.tick_reclaim(self.server.tick + 1)
+        self.assertIsNone(self.manager.session_for_id(instance.id))
+        self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertIsNone(self.server.npc_world.get(actor.index))
+        self.assertFalse(self.manager._regions_backend.is_active(instance.region))
 
     def start_het(self, *invocations):
         member = self.new_player("Member", 2)

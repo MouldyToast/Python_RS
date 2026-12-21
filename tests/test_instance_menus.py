@@ -246,6 +246,7 @@ class InstanceMenus(TestCase):
         from content.bosses.jad.instance import JadInstanceScript
 
         JadInstanceScript().startup(self.bus, self.server)
+        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2368, 5056, 0, 64, 64)
         self.server._players[1] = self.player
         self.server.combat_system = Mock()
         _, instance, _ = self.manager.create(self.player, "jad", 100)
@@ -360,6 +361,76 @@ class InstanceMenus(TestCase):
                 self.assertEqual(self.inv[0], (995, 100000))
                 self.regions.allocate.assert_not_called()
                 self.jump.assert_not_called()
+
+    def test_reconcile_uses_copied_bounds(self):
+        instance = self.create(self.player)
+        self.server._players[1] = self.player
+        self.manager.finalize_entry(self.player, instance)
+        region = instance.region
+        region.width_tiles = 128
+        self.player.cur_x = region.base_x + 127
+        self.player.cur_z = region.base_z
+        self.manager.tick_reclaim(101)
+        self.assertIs(self.manager.session_for_player(self.player), instance)
+        self.player.cur_x = region.base_x - 1
+        self.manager.tick_reclaim(102)
+        self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertFalse(instance.occupants)
+
+    def test_failed_map_read_refunds_private_and_refuses_public_creation(self):
+        self.regions.allocate.side_effect = OSError("map unavailable")
+        with self.assertLogs("rsprox.instances.manager", level="WARNING"):
+            self.open()
+            self.pick(1, 1, 1)
+            self.assertEqual(self.inv[0], (995, 100000))
+            self.assertIsNone(self.manager.create_server_owned("kbd"))
+        self.assertFalse(self.manager.sessions)
+        self.assertFalse(self.manager.owner_index)
+        self.jump.assert_not_called()
+
+    def test_public_room_resets_after_missing_last_guest_in_grace(self):
+        self.script.enter_public_room(self.player)
+        session = self.manager.session_for_player(self.player)
+        self.assertTrue(session.is_server_owned)
+        self.assertIsNot(session.spec, instance_settings.get_settings("kbd"))
+        first, = self.manager.npcs.members(session.id)
+        session.enter_grace(101)
+        self.manager.tick_reclaim(102)
+        self.assertIs(self.manager.session_for_id(session.id), session)
+        self.assertFalse(session.occupants)
+        self.assertEqual(session.state, instance_manager.ACTIVE)
+        second, = self.manager.npcs.members(session.id)
+        self.assertIsNot(first, second)
+        self.assertIsNone(self.manager.npcs.instance_id(first))
+
+    def test_delayed_entry_cannot_enter_a_recycled_slot(self):
+        result = self.manager.create(self.player, "kbd", 100)
+        pending = []
+        with patch.object(self.script, "enter_transition", lambda player, done: pending.append(done)):
+            self.script.complete_instance_entry(self.player, result)
+        self.manager.destroy(result[1])
+        self.regions.allocate.return_value = replace(result[1].region, uid=2)
+        replacement = self.create(self.player)
+        pending.pop()()
+        self.jump.assert_not_called()
+        self.assertFalse(result[1].occupants)
+        self.assertFalse(replacement.occupants)
+        self.assertNotIn("owner", self.manager.player_index)
+
+    def test_join_elsewhere_preserves_guests_and_stale_leave_preserves_membership(self):
+        owned = self.create(self.player)
+        self.manager.finalize_entry(self.player, owned)
+        guest = SimpleNamespace(username="Guest")
+        self.manager.finalize_entry(guest, owned)
+        self.manager.leave(self.player, owned, 101)
+        self.regions.allocate.return_value = replace(owned.region, uid=2, base_x=6600)
+        target = self.friend("friends")
+        result = self.manager.join(self.player, target, 102)
+        self.assertEqual(result[0], "joined")
+        self.script.complete_instance_entry(self.player, result)
+        self.assertIs(self.manager.session_for_player(guest), owned)
+        self.manager.leave(self.player, owned, 103)
+        self.assertIs(self.manager.session_for_player(self.player), target)
 
     def test_changed_fee_shortfall_and_allocation_refund(self):
         spec = replace(instance_settings.get_settings("kbd"))

@@ -1,5 +1,7 @@
-from net.session_output import send as send_packet
 import logging
+from dataclasses import replace
+
+from net.session_output import send as send_packet
 
 from api.instances.instance_npcs import InstanceNpcs
 from api.instances.instance_region import InstanceSpaceExhausted
@@ -11,8 +13,6 @@ from api.instances.instance_settings import (
 )
 
 logger = logging.getLogger("rsprox.instances.manager")
-
-REGION_RADIUS = 64                  # occupant reconciliation chebyshev
 
 
 # ======================================================================
@@ -134,84 +134,57 @@ class InstanceManager:
         self.kill_bests = {}            # (username, key) -> ticks
         self._scheduled = []            # [(due_tick, fn)] - schedule()
 
-    # ------------------------------------------------------------------
-    # Creation
-    # ------------------------------------------------------------------
+    def _allocate_session(self, owner_id, spec, access, code=None, *, server_owned=False):
+        try:
+            region = self._regions_backend.allocate(spec.region_ids, src_level=spec.src_level)
+        except (ValueError, RuntimeError, OSError) as error:
+            logger.warning("Instance allocation failed (%s): %s", spec.key, error)
+            return None
+
+        inst_id = self._next_id
+        self._next_id += 1
+        session = InstanceSession(
+            inst_id, owner_id, spec.key, replace(spec), region,
+            access=access, access_code=code, is_server_owned=server_owned)
+        self.sessions[inst_id] = session
+        self.regions[inst_id] = region
+        self.region_to_instance[region.uid] = inst_id
+        if not session.is_server_owned:
+            self.owner_index[owner_id] = inst_id
+        return session
+
     def create(self, owner, key, current_tick, access="private", code=None):
-        """Create a player-owned instance.  Returns
-        ("created", session, (x, z, level)) or ("failed", reason)."""
         owner_id = self._pid(owner)
         if owner_id in self.owner_index:
             return ("failed", "You already have an active instance.")
-
-        _template = get_settings(key)
-        if _template is None:
+        spec = get_settings(key)
+        if spec is None:
             return ("failed", f"Unknown instance type '{key}'.")
-        # Shallow-copy: each session gets its own mutable spec so
-        # room swaps (enter_coord, region_ids, boss_npcs) don't
-        # corrupt the shared template for future create() calls.
-        import copy
-        spec = copy.copy(_template)
         if spec.fee > 0 and not self._take_fee(owner, spec.fee):
-            return ("failed", f"You need {spec.fee:,} coins to create "
-                              f"this instance.")
+            return ("failed", f"You need {spec.fee:,} coins to create this instance.")
 
-        try:
-            region = self._regions_backend.allocate(
-                spec.region_ids, src_level=spec.src_level)
-        except (ValueError, RuntimeError) as e:
-            logger.warning(f"instance allocate failed ({key}): {e}")
-            if spec.fee > 0:
-                self._give_coins(owner, spec.fee)
-            return ("failed", "No instance space available, try again shortly.")
-
-        inst_id = self._next_id
-        self._next_id += 1
-        session = InstanceSession(
-            inst_id=inst_id, owner=owner_id, key=key, spec=spec,
-            region=region, access=access, access_code=code)
-        self.sessions[inst_id] = session
-        self.regions[inst_id] = region
-        self.region_to_instance[region.uid] = inst_id
-        self.owner_index[owner_id] = inst_id
-
-        self._start_session(session, current_tick)
-
-        if not spec.spawn_on_first_join and not self.npcs.spawn_configured(session, current_tick):
+        session = self._allocate_session(owner_id, spec, access, code)
+        if session is None:
+            failure = "No instance space available, try again shortly."
+        else:
+            self._start_session(session, current_tick)
+            if spec.spawn_on_first_join or self.npcs.spawn_configured(session, current_tick):
+                logger.info("Instance created: id=%s key=%s owner=%s region_uid=%s",
+                            session.id, key, owner_id, session.region.uid)
+                return ("created", session, self._enter_coord(session))
             self.destroy(session)
-            if spec.fee > 0:
-                self._give_coins(owner, spec.fee)
-            return ("failed", "No NPC space available, try again shortly.")
+            failure = "No NPC space available, try again shortly."
 
-        logger.info(f"instance created: id={inst_id} key={key} "
-                    f"owner={owner_id} region_uid={region.uid}")
-        return ("created", session, self._enter_coord(session))
+        if spec.fee > 0:
+            self._give_coins(owner, spec.fee)
+        return ("failed", failure)
 
     def create_server_owned(self, key, access="friends"):
-        """Create a persistent public room (never reclaimed/destroyed
-        when empty; resets after grace instead)."""
         spec = get_settings(key)
         if spec is None:
             return None
-        try:
-            region = self._regions_backend.allocate(
-                spec.region_ids, src_level=spec.src_level)
-        except (ValueError, RuntimeError):
-            return None
-        inst_id = self._next_id
-        self._next_id += 1
-        session = InstanceSession(
-            inst_id=inst_id, owner=SERVER_OWNER_ID, key=key, spec=spec,
-            region=region, access=access, is_server_owned=True)
-        self.sessions[inst_id] = session
-        self.regions[inst_id] = region
-        self.region_to_instance[region.uid] = inst_id
-        logger.info(f"server-owned instance created: id={inst_id} key={key}")
-        return session
+        return self._allocate_session(SERVER_OWNER_ID, spec, access, server_owned=True)
 
-    # ------------------------------------------------------------------
-    # Lookups
-    # ------------------------------------------------------------------
     def session_for_owner(self, owner_id):
         inst_id = self.owner_index.get(owner_id.lower())
         if inst_id is None:
@@ -295,30 +268,20 @@ class InstanceManager:
                       owner_id=session.owner)
 
     def cancel_pending_entry(self, player):
-        """Destroy an owned instance created but never entered
-        (e.g. logout during an enter fade)."""
-        player_id = self._pid(player)
-        inst_id = self.owner_index.get(player_id)
-        if inst_id is None:
-            return
-        session = self.sessions.get(inst_id)
-        if session is None:
-            self.owner_index.pop(player_id, None)
-            return
-        if player_id in session.occupants:
-            return
-        self.destroy(session)
+        session = self.session_for_owner(self._pid(player))
+        if session is not None and not session.occupants:
+            self.destroy(session)
 
     def leave(self, player, session, current_tick):
         """Remove the player; returns the (x, z, level) exit coord."""
-        self._remove_occupant(player, session, current_tick)
+        self._remove_occupant(session, self._pid(player), current_tick, player)
         return session.spec.exit_coord
 
     def handle_logout(self, player, current_tick):
         session = self.session_for_player(player)
         if session is not None:
             exit_coord = session.spec.exit_coord
-            self._remove_occupant(player, session, current_tick, logout=True)
+            self._remove_occupant(session, self._pid(player), current_tick, player, logout=True)
             player.cur_x, player.cur_z, player.cur_level = exit_coord
             return
         self.cancel_pending_entry(player)
@@ -326,7 +289,7 @@ class InstanceManager:
     def handle_death(self, player, current_tick):
         session = self.session_for_player(player)
         if session is not None:
-            self._remove_occupant(player, session, current_tick)
+            self._remove_occupant(session, self._pid(player), current_tick, player)
 
     # ------------------------------------------------------------------
     # Room swap (multi-room raids)
@@ -400,19 +363,11 @@ class InstanceManager:
             self.destroy(session)
 
     def _reconcile_occupants(self, current_tick):
-        """Auto-remove occupants who left the region (teleported out,
-        disconnected without logout processing, etc.)."""
-        for session in list(self.sessions.values()):
-            ex, ez, _ = self._enter_coord(session)
-            for username in list(session.occupants):
+        for session in tuple(self.sessions.values()):
+            for username in tuple(session.occupants):
                 player = self._resolve(username)
-                if player is None or \
-                        max(abs(player.cur_x - ex), abs(player.cur_z - ez)) > REGION_RADIUS:
-                    if player is not None:
-                        self._remove_occupant(player, session, current_tick)
-                    else:
-                        session.remove_occupant(username, current_tick)
-                        self.player_index.pop(username, None)
+                if player is None or not session.region.contains(player.cur_x, player.cur_z):
+                    self._remove_occupant(session, username, current_tick, player)
 
     def _tick_timed(self, current_tick):
         for session in list(self.sessions.values()):
@@ -473,12 +428,9 @@ class InstanceManager:
         ex, ez, elevel = session.spec.exit_coord
         for username in list(session.occupants):
             player = self._resolve(username)
-            if player is None:
-                session.remove_occupant(username, current_tick)
-                self.player_index.pop(username, None)
-                continue
-            self._remove_occupant(player, session, current_tick)
-            self._telejump(player, ex, ez, elevel)
+            self._remove_occupant(session, username, current_tick, player)
+            if player is not None:
+                self._telejump(player, ex, ez, elevel)
         if session.is_server_owned:
             if session.state == GRACE:
                 self._reset_server_owned(session, current_tick)
@@ -486,8 +438,9 @@ class InstanceManager:
             self.destroy(session)
 
     def destroy(self, session):
-        if self.sessions.pop(session.id, None) is None:
+        if self.sessions.get(session.id) is not session:
             return
+        del self.sessions[session.id]
         try:
             self._publish("instance_ended", key=session.key, instance=session,
                           instance_id=session.id, owner_id=session.owner)
@@ -499,7 +452,8 @@ class InstanceManager:
         if region is not None:
             self.region_to_instance.pop(region.uid, None)
             self._regions_backend.free(region)
-        self.owner_index.pop(session.owner, None)
+        if self.owner_index.get(session.owner) == session.id:
+            del self.owner_index[session.owner]
         for username in [u for u, i in self.player_index.items()
                          if i == session.id]:
             self.player_index.pop(username, None)
@@ -528,11 +482,14 @@ class InstanceManager:
             logger.exception(f"instance_player_leave handler failed "
                              f"for {player.username} in {session.key}")
 
-    def _remove_occupant(self, player, session, current_tick, *, logout=False):
-        player_id = self._pid(player)
+    def _remove_occupant(self, session, player_id, current_tick, player, *, logout=False):
+        if self.sessions.get(session.id) is not session or player_id not in session.occupants:
+            return
         session.remove_occupant(player_id, current_tick)
-        self.player_index.pop(player_id, None)
-        self._notify_leave(player, session, logout=logout)
+        if self.player_index.get(player_id) == session.id:
+            del self.player_index[player_id]
+            if player is not None:
+                self._notify_leave(player, session, logout=logout)
         if (session.spec.destroy_when_empty and not session.is_server_owned
                 and not session.occupants and session.state != GRACE):
             self.destroy(session)
@@ -542,18 +499,13 @@ class InstanceManager:
             self._reset_server_owned(session, current_tick)
 
     def _abandon_owned_session_if_empty(self, player, target, current_tick):
-        """One instance per owner: joining a different instance drops
-        the player's own (leave it if inside, destroy it if empty)."""
         player_id = self._pid(player)
-        owned_id = self.owner_index.get(player_id)
-        if owned_id is None or owned_id == target.id:
-            return
-        owned = self.sessions.get(owned_id)
-        if owned is None:
+        owned = self.session_for_owner(player_id)
+        if owned is None or owned is target:
             return
         if player_id in owned.occupants:
-            self._remove_occupant(player, owned, current_tick)
-        elif owned.owner == player_id:
+            self._remove_occupant(owned, player_id, current_tick, player)
+        elif not owned.occupants:
             self.destroy(owned)
 
     def _can_join(self, player_id, session, code):
