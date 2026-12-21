@@ -8,14 +8,22 @@
 
 ## Current checkpoint
 
-- **Active item** — None. Items 1–3 reopened for gameplay review at
-  `5db6566a6f50b0aef6d7fce515cfd03908e65077`. Earlier fixes remain in place.
-  The test counts below describe the original changes. Those commits changed
-  no gameplay scripts. The review notes below identify possible duplication.
-- **Next action** — Resume item 1 in `engine/game/player_queue.py`. Trace
-  logout from a due callback through `PlayerMainProcess.process` and capture
-  the observed behaviour in a regression test. Review the queue owners below
-  before deciding which callers to migrate.
+- **Active item** — None. Item 1 reviewed at `90b7a66143d4459781ff8b11706e1e2023f3a13a`.
+- **Map and comparison** — Player input precedes callbacks, player_tick,
+  timers, combat and interaction. [Pinned OpenRune][or] PlayerQueueProcessor
+  gates queue categories and PlayerMainProcess skips pending logout
+  interactions. Preserve Python's protected continuations and listener order.
+- **Changes** — Shared keyed scheduling replaced five local mechanisms.
+  Stopped player main after logout in a callback or timer. See the gameplay
+  decisions below for owners, exceptions and cleanup.
+- **Checks** — Both logout regressions reproduced before the fix. Full
+  verification passed 323/323 Node and 1,900/1,901 Python. Live login timed
+  out on the POH Portals submenu and passed unchanged in isolation with
+  temporary Chromium 149. Native and browser integration ran. All 89 affected
+  door and sailing checks passed after the last migrations, including one new
+  door test added after discovery. No skips or manual playtest.
+- **Next action** — Resume item 2 in `engine/game/movement.py`. Compare
+  fishing and firemaking interruption with production task cancellation.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,
@@ -30,8 +38,10 @@ for setup, constraints and verification.
 
 ## Roadmap
 
-- [ ] **1. Queue execution** — Reopened. Start in `engine/game/player_queue.py`.
-  Earlier work — Preserved protected continuations, FIFO, next-pass nesting and caller-owned modal checks. Logout interrupts the current callback batch and removal clears pending work. All 1,884 Python and 323 Node tests passed across runs, including one isolated browser retry.
+- [x] **1. Queue execution** — Migrated alchemy, locked doors, sail transitions,
+  chart completion and facility edits. Logout stops later player phases.
+  Preserved FIFO, protected callbacks, separate combat timing and dialogue
+  ownership. All 1,902 Python and 323 Node tests passed across runs.
 - [ ] **2. Resumable actions** — Reopened. Start in `engine/game/movement.py`.
   Earlier work — Protected replacements from stale movement, dialogue and production callbacks. Kept separate timing and cancellation rules. All 1,891 Python and 323 Node tests passed across runs, including an isolated browser retry.
 - [ ] **3. Interaction decisions** — Reopened. Start in `engine/interact/interaction_processor.py`.
@@ -50,22 +60,37 @@ Read the game cycle early to understand timing. Leave changes to global ordering
 Review these candidates in item order. Keep each item's findings here until
 its review is complete, even when the current checkpoint changes.
 
-### 1. Queue execution
+### 1. Queue execution — gameplay decisions
 
-- **Reproduced** — A due callback calling `PlayerLogoutProcess.queue_logout`
-  stopped subsequent queued callbacks, but `engine/process/player_main_process.py`
-  still published `player_tick` with `logged_in=False` in an isolated check.
-  Trace live logout paths and check which later phases can still run. The
-  check did not establish a live gameplay trigger or player-visible impact.
-- **Alchemy** — `content/skills/magic/alchemy.py` replaces a single
-  `alchemy_pending` entry and retries it from `player_tick`. Compare with
-  shared scheduling, preserving action delay, slot checks and cancellation
-  in `api/player_output/ui_api.py`.
-- **Combat and sailing** — Compare `process_player_combat_queue` in
-  `api/combat/combat.py` and its action delays with the player queue.
-  Sailing already calls `queue_action`. Review helm, cargo, shipyard and
-  login callbacks for repeated scheduling and cancellation logic. Preserve
-  ride identity, position checks and the order of effects.
+- **Shared scheduling** — The player queue owns replacement, cancellation
+  and consumption. Replacing a key moves it to the end. A stale entry already
+  due cannot consume its replacement. Unnamed callbacks remain independent.
+  Logout during action or timer dispatch now ends player main before the
+  next phase. Both paths failed in isolated tests before the fix. Current
+  logout requests normally originate outside these callbacks.
+- **Alchemy** — As in [OpenRune][or] AlchemyScript, low and high casts share
+  one replaceable key. Removed the player field, polling method and duplicate
+  spell lookup. The shared deadline handler runs at the original player_tick
+  listener position. Input precedes queue countdown, so a relative delay
+  could fire a tick early. UI close cancels the key. Casting still checks
+  the current delay, slot, costs and inventory space.
+- **Doors and sailing** — Locked-door replies, sail transitions, chart
+  completion and shipyard facility edits replaced local tokens or callback
+  identities with queue keys. Immediate replies supersede delayed ones.
+  Position, boat, allocation, busy state and material checks stay in content.
+  No matching sailing queue scripts were found at the pinned revision.
+- **Retained execution** — Cargo ownership continues through dialogue close,
+  spyglass sequences own camera restoration, trim uses boost state and login
+  restores a validated ride across nested passes. Movement, gate walks,
+  teleports, tablets and UI claims already use the queue and need protection,
+  payment or modal checks. Dark Lure uses NPC world time and spawn identity.
+  Prayer, wine, map and shop timers retain their post-listener phase.
+- **Combat** — OpenRune PlayerRetaliateScript queues a target UID and computes
+  flinch. Python selects the last due target, validates its lifetime and
+  applies incoming hits after timers and before interaction. Running these as
+  ordinary FIFO callbacks would change target selection and impact ordering.
+  NPC combat retains its earlier world phase. No remaining migrations identified
+  for item 1. Review multi-stage skill actions under item 2.
 
 ### 2. Resumable actions
 

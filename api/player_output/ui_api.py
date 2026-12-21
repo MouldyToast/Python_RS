@@ -3,7 +3,7 @@ from net import script_codecs as script_packets
 import logging
 from functools import partial
 
-from engine.game.player_queue import clear_timer, is_delayed, queue_action, set_timer
+from engine.game.player_queue import cancel_action, clear_timer, has_action, is_delayed, queue_action, set_timer
 
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
@@ -143,6 +143,7 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None,
          f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
+ALCHEMY_QUEUE = "alchemy"
 MAIN_MODAL_SETUP = "main_modal_setup"
 
 
@@ -566,7 +567,7 @@ def has_chat_dialog(session):
 
 def has_modal(session):
     return (bool(getattr(session, "open_modal_ifaces", None) or session.ui.modals)
-            or getattr(session, "alchemy_pending", None) is not None
+            or has_action(session, ALCHEMY_QUEUE)
             or has_chat_dialog(session))
 
 
@@ -586,6 +587,5 @@ def if_close(session, bus=None, *, from_overlay=False):
             return
     else:
         cancel_others(session)
-    if getattr(session, "alchemy_pending", None) is not None:
-        session.alchemy_pending = None
+    cancel_action(session, ALCHEMY_QUEUE)
     if_close_modals(session)

@@ -656,7 +656,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(shipyard, "set_sidepanel_events"),
             patch.object(shipyard, "inv_send"),
             patch("api.skills.skill_xp.stat_advance"),
-            patch.object(shipyard, "queue_action") as queue,
+            patch.object(shipyard, "queue_action", wraps=shipyard.queue_action) as queue,
             patch.object(shipyard, "run_client_script"),
             patch("api.player_output.ui_api.if_set_text"),
             patch("api.player_output.output._synth_sound"),
@@ -667,7 +667,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             edit = shipyard._capture_facility_edit(session, RAFT_TYPE, 2, 0, server)
             shipyard._open_customisation(session, server, edit)
             shipyard._handle_facility_build_trigger(session, 8434, server)
-            queue.call_args.args[2](session)
+            queue.assert_called()
+            process_queues(session)
             self.assertTrue(backpack.is_empty())
             self.assertEqual(values[hotspot_varbit(2, 0)], 8)
             self.assertEqual(values[hotspot_varbit(1, 0)], 15)
@@ -678,7 +679,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             shipyard._handle_facility_op5(session, {"id": 60483, "x": session.cur_x, "z": session.cur_z}, server)
             choice.call_args.args[3](1)
             choice.call_args.args[3](1)
-            queue.call_args.args[2](session)
+            queue.assert_called()
+            process_queues(session)
             self.assertEqual(values[hotspot_varbit(2, 0)], 0)
             self.assertEqual(values[boat_slot_varbit(2, _SLOT_FACILITIES_UNALT)], 0)
             self.assertEqual(values[hotspot_varbit(1, 0)], 15)
@@ -750,7 +752,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             patch.object(dispatcher, "_walk_to_loc"),
             patch("engine.interact.interaction_processor.process_movement"),
             patch.object(shipyard, "_open_customisation") as open_modal,
-            patch.object(shipyard, "queue_action") as queue,
+            patch.object(shipyard, "queue_action", wraps=shipyard.queue_action) as queue,
             patch.object(shipyard, "_flush_varps"),
             patch.object(shipyard, "set_sidepanel_events"),
             patch("api.player_output.dialogs.choice_dialog") as dialog,
@@ -778,7 +780,8 @@ class SailingPackedCacheTests(unittest.TestCase):
             click(5, facility.loc_id)
             dialog.call_args.args[3](1)
             dialog.call_args.args[3](1)
-            queue.call_args.args[2](session)
+            queue.assert_called()
+            process_queues(session)
             self.assertEqual(values[first_key], original[first_key])
             self.assertEqual(values[second_key], 0)
             self.assertEqual(values[hotspot_varbit(1, second.index)], original[hotspot_varbit(1, second.index)])

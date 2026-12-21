@@ -82,7 +82,7 @@ class PackedBuildLifecycle(unittest.TestCase):
                      "inv_send"):
             stack.enter_context(patch.object(yard, name))
         self.message = stack.enter_context(patch.object(yard, "mes"))
-        self.queue = stack.enter_context(patch.object(yard, "queue_action"))
+        self.queue = stack.enter_context(patch.object(yard, "queue_action", wraps=queue_action))
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         self.zones = stack.enter_context(patch("api.sailing.boat_scene.send_we_zone_block"))
         stack.enter_context(patch("api.sailing.boat_scene.toggle_facility_collision"))
@@ -152,7 +152,6 @@ class PackedBuildLifecycle(unittest.TestCase):
         hs, gale = self.select(8517)
         self.fill(gale)
         s.varps.set_varbit(gale.required_unlocks[0], 1)
-        self.queue.side_effect = queue_action
         self.build(8517, action=1)
         self.build(8517, slot=len(hs.options))
         s.ui.clear_events(939)
@@ -236,7 +235,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.fill(cannon)
         self.build(8427)
         PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.session)
-        self.queue.call_args.args[2](self.session)
+        process_queues(self.session)
         self.assertEqual(self.pack[0], cannon.materials[0])
         self.xp.assert_not_called()
         self.zones.assert_not_called()
@@ -255,7 +254,6 @@ class PackedBuildLifecycle(unittest.TestCase):
         s._shipyard_boat_type = self.parts[2].spec_for(SLOOP_TYPE, self.parts[2].fitted(s.varps, 2))
         s.we_exit_cleanup = yard._leave_preview
         s.worldentity_ride = (100, 200, 300, 0)
-        self.queue.side_effect = queue_action
         with (patch.object(yard, "get_region_manager"),
               patch("content.skills.sailing.sailing_gangplank._hint_arrow_reset")):
             self.bus.publish("loc_op1", yard.LOC_GANGPLANK_SHIPYARD_BOARD, session=s)
@@ -292,10 +290,10 @@ class PackedBuildLifecycle(unittest.TestCase):
         _, cannon = self.select(8427)
         self.fill(cannon)
         self.build(8427)
-        commit = self.queue.call_args.args[2]
+        self.queue.assert_called_once()
         with patch.object(yard, "get_region_manager") as manager:
             telejump(s, 3200, 3200, 0)
-            commit(s)
+            process_queues(s)
             yard.normalize_shipyard_save(s)
             manager.return_value.free.assert_called_once_with(region)
         self.assertEqual((s.cur_x, s.cur_z), (3200, 3200))
@@ -345,10 +343,10 @@ class PackedBuildLifecycle(unittest.TestCase):
         _, cannon = self.select(8427)
         self.fill(cannon)
         self.build(8427)
-        commit = self.queue.call_args.args[2]
+        self.queue.assert_called_once()
         with patch("api.sailing.sailing_ui_helpers._fade_to_black"):
             self.bus.publish("loc_op1", yard.LOC_SHIPYARD_PORTAL_EXIT, session=s)
-        commit(s)
+        process_queues(s)
         self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 1)
         clear_route(s)
         self.assertEqual(s.varps.get_varbit(yard.VB_BUSY), 0)
@@ -363,7 +361,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         self.assertTrue(self.session.ui.contains_modal(11))
         self.packet(client_encoders.resume_pause_button(11 << 16 | 4, -1))
         self.walk()
-        self.queue.call_args.args[2](self.session)
+        process_queues(self.session)
         self.assertFalse(self.session.open_modal_ifaces)
         self.assertEqual(self.context(), (-1, 0, 0, 0))
 
@@ -427,9 +425,9 @@ console.log(JSON.stringify(gates));'''
         self.queue.assert_not_called()
         self.session.varps.set_varbit(gale.required_unlocks[0], 1)
         self.submit(gale.dbrow_id)
-        commit = self.queue.call_args.args[2]
-        commit(self.session)
-        commit(self.session)
+        self.queue.assert_called_once()
+        process_queues(self.session)
+        process_queues(self.session)
         self.assertEqual([item for item in self.pack if item], [(31745, 1)])
         self.assertEqual(self.session.varps.get_varbit(hotspot_varbit(2, hs.index)), hs.options.index(gale.dbrow_id)+1)
         self.assertEqual(self.session.varps.get_varbit(hotspot_varbit(1, hs.index)), 0)
@@ -456,7 +454,7 @@ console.log(JSON.stringify(gates));'''
         self.queue.assert_not_called()
         self.assertTrue(self.session.ui.contains_modal(11))
         self.packet(client_encoders.resume_pause_button(11 << 16 | 4, -1))
-        self.queue.call_args.args[2](self.session)
+        process_queues(self.session)
         self.assertEqual(self.session.open_modal_ifaces, [939])
         self.xp.assert_not_called()
 
@@ -491,9 +489,9 @@ console.log(JSON.stringify(gates));'''
         self.queue.assert_not_called()
         self.session._shipyard_boat_slot = 2
         self.submit(8427)
-        commit = self.queue.call_args.args[2]
+        self.queue.assert_called_once()
         yard._cancel_pending_facility_build(self.session)
-        commit(self.session)
+        process_queues(self.session)
         self.assertEqual(self.session.varps.get_varbit(hotspot_varbit(2, hs.index)), 0)
         self.assertEqual(self.pack[0], cannon.materials[0])
         self.zones.assert_not_called()

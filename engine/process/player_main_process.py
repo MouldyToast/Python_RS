@@ -29,9 +29,13 @@ class PlayerMainProcess:
         )
 
         process_queues(session)
+        if not session.logged_in:
+            return
         session.varps.set_varp(varps.date_minutes, epoch_minute())
         self.bus.publish_unbound("player_tick", session=session, tick=tick)
         process_timers(session)
+        if not session.logged_in:
+            return
         _flush_varps(session)
 
         self.combat_system.process_player_combat_queue(session, tick)

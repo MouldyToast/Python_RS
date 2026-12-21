@@ -150,6 +150,56 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             key = EventBus.compose_key(spell.component, inv_component)
             self.assertTrue(self.bus.contains("if_button_t", key))
 
+    def queue_alchemy(self, player, sym, slot):
+        spell = self.spells.get_obj_spell(self.defs.objs_by_sym[sym].id)
+        inventory = components.inventory_items
+        key = EventBus.compose_key(spell.component, inventory[0] << 16 | inventory[1])
+        self.assertTrue(self.bus.publish("if_button_t", key, session=player,
+                                         tgt_sub=slot, tgt_obj=_get_inv(player)[slot][0]))
+
+    def test_alchemy_replaces_cast_and_rechecks_delay_at_player_tick(self):
+        player = self.lunar_player()
+        player.ui = InterfaceState()
+        player.varps.get_varbit = lambda _: 0
+        inv = _get_inv(player)
+        inv[:4] = [(946, 1), (1323, 1), (561, 2), (554, 10)]
+        player.combat.action_delay = 101
+        self.queue_alchemy(player, "21_low_alchemy", 0)
+        self.queue_alchemy(player, "55_high_alchemy", 1)
+        self.tick(player)
+        player.combat.action_delay = 102
+        self.tick(player)
+        self.assertTrue(ui_api.has_modal(player))
+        self.assertEqual(inv[1], (1323, 1))
+        self.tick(player)
+        self.assertFalse(ui_api.has_modal(player))
+        self.assertEqual(inv[0], (946, 1))
+        self.assertEqual(inv[1][0], 995)
+        self.assertEqual(inv[2], (561, 1))
+        self.assertEqual(player.combat.action_delay, 107)
+
+    def test_alchemy_close_or_changed_slot_prevents_payment(self):
+        player = self.lunar_player()
+        player.ui = InterfaceState()
+        inv = _get_inv(player)
+        inv[0] = (946, 1)
+        with patch("content.skills.magic.alchemy._send_inv") as resend:
+            player.combat.action_delay = 101
+            self.queue_alchemy(player, "21_low_alchemy", 0)
+            ui_api.if_close(player, self.bus, from_overlay=True)
+            self.assertFalse(ui_api.has_modal(player))
+            self.server.tick = 101
+            self.tick(player)
+            resend.assert_not_called()
+            player.combat.action_delay = 103
+            self.queue_alchemy(player, "55_high_alchemy", 0)
+            inv[0] = (1323, 1)
+            self.server.tick = 103
+            self.tick(player)
+            resend.assert_called_once()
+            self.assertFalse(ui_api.has_modal(player))
+            self.assertEqual(inv[0], (1323, 1))
+
     def lunar_player(self, hp=8, *, index=1):
         player = PlayerSession(f"player{index}", index, None, None, None, Mock(), fully_ready=True,
                                packet_writer=Mock(), player_info_state=PlayerInfoState(index))

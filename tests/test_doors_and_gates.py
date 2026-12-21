@@ -465,6 +465,33 @@ class DoorAndGateTests(MapTestCase):
         self.assert_live(*METAL_GATE)
         self.assertFalse(self.doors.open_doors)
 
+    def test_locked_door_reply_replaces_previous_request_and_checks_position(self):
+        from content.generic.locs.locked_doors import LockedDoors
+
+        doors = LockedDoors()
+        doors.startup(EventBus(), self.server)
+        player = self.player(LOCKED_DOOR.x, LOCKED_DOOR.z)
+
+        def click(loc_id):
+            doors.refuse(dict(handled=False, loc=SimpleNamespace(id=loc_id), session=player))
+
+        with patch("content.generic.locs.locked_doors._send_synth_sound") as sound, \
+                patch("content.generic.locs.locked_doors.npc_dialogue"):
+            click(11763)
+            click(LOCKED_DOOR.id)
+            sound.assert_called_once()
+            sound.reset_mock()
+            process_queues(player)
+            sound.assert_not_called()
+            click(11763)
+            player.cur_x += 1
+            process_queues(player)
+            sound.assert_not_called()
+            click(11763)
+            click(11763)
+            process_queues(player)
+            sound.assert_called_once_with(player, 2402)
+
     def test_varrock_palace_retains_id_and_op_and_locked_door_stays_shut(self):
         self.place_cached(PALACE_DOOR, LOCKED_DOOR)
         player = self.player(PALACE_DOOR.x, PALACE_DOOR.z)

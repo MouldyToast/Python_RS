@@ -1,13 +1,16 @@
+import asyncio
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
 from engine.game.movement import force_walk, run_movement
 from engine.game.player_queue import (
-    advance_recurring_timers, clear_timer, delay, is_delayed, process_queues,
-    process_timers, queue_action, set_timer,
+    advance_recurring_timers, cancel_action, clear_timer, delay, has_action, is_delayed, process_queues,
+    process_tick_action, process_timers, queue_action, queue_at_tick, set_timer,
 )
 from engine.process.player_logout_process import PlayerLogoutProcess
+from engine.process.player_main_process import PlayerMainProcess
+from net.player_session import PlayerSession
 
 
 class PlayerQueueTests(TestCase):
@@ -160,6 +163,76 @@ class PlayerQueueTests(TestCase):
                 set_timer(self.player, "test", ticks, self.record("invalid"))
         self.tick()
         self.assertEqual(self.events, ["player_tick", "original"])
+
+    def test_absolute_deadline_waits_for_listener_and_releases_on_failure(self):
+        def fail(player):
+            self.assertFalse(has_action(player, "cast"))
+            queue_at_tick(player, "cast", 12, self.record("retry"))
+            raise ValueError("failed cast")
+
+        queue_at_tick(self.player, "cast", 10, fail)
+        queue_action(self.player, 1, self.record("ordinary"))
+        process_queues(self.player)
+        process_tick_action(self.player, 9, key="cast")
+        with self.assertRaisesRegex(ValueError, "failed cast"):
+            process_tick_action(self.player, 10, key="cast")
+        process_tick_action(self.player, 10, key="cast")
+        self.assertEqual(self.events, ["ordinary"])
+        process_tick_action(self.player, 13, key="cast")
+        self.assertEqual(self.events, ["ordinary", "retry"])
+        self.assertFalse(has_action(self.player, "cast"))
+
+    def test_due_action_can_replace_and_cancel_later_ready_entries(self):
+        def first(player):
+            self.assertTrue(cancel_action(player, "build"))
+            queue_action(player, 1, self.record("latest"), key="sail")
+
+        queue_action(self.player, 1, first)
+        queue_action(self.player, 1, self.record("stale"), key="sail")
+        queue_action(self.player, 1, self.record("cancelled"), key="build")
+        queue_action(self.player, 1, self.record("other"))
+        self.tick()
+        self.assertEqual(self.events, ["other", "player_tick"])
+        self.assertTrue(has_action(self.player, "sail"))
+        self.tick()
+        self.assertEqual(self.events, ["other", "player_tick", "latest", "player_tick"])
+        self.assertFalse(has_action(self.player, "sail"))
+
+    def test_replacement_moves_to_tail_and_failure_releases_key(self):
+        def fail(player):
+            self.assertFalse(has_action(player, "edit"))
+            self.events.append("failed")
+            raise ValueError("edit failed")
+
+        queue_action(self.player, 2, self.record("old"), key="edit")
+        queue_action(self.player, 1, self.record("first"))
+        queue_action(self.player, 1, fail, key="edit")
+        queue_action(self.player, 1, self.record("last"))
+        with self.assertLogs("rsprox.player_queue", level="ERROR"):
+            self.tick()
+        self.tick()
+        self.assertEqual(self.events, ["first", "failed", "last", "player_tick", "player_tick"])
+
+    def test_logout_stops_player_main_after_queue_or_timer(self):
+        for phase in ("queue", "timer"):
+            with self.subTest(phase=phase):
+                player = PlayerSession("leaving", 1, None, None, None, Mock(), fully_ready=True)
+                player.varps = Mock(flush_changed=lambda: ())
+                logout = PlayerLogoutProcess({}, Mock())
+                bus, combat, music = Mock(), Mock(), Mock()
+                main = PlayerMainProcess(bus, combat, None, music)
+                if phase == "queue":
+                    queue_action(player, 1, logout.queue_logout)
+                else:
+                    set_timer(player, "leave", 1, logout.queue_logout)
+                asyncio.run(main.process(player, 10))
+                self.assertFalse(player.logged_in)
+                if phase == "queue":
+                    bus.publish_unbound.assert_not_called()
+                else:
+                    bus.publish_unbound.assert_called_once_with("player_tick", session=player, tick=10)
+                combat.process_player_combat_queue.assert_not_called()
+                music.tick.assert_not_called()
 
     def test_logout_stops_ready_callbacks_and_discards_pending_work(self):
         logout = PlayerLogoutProcess({}, Mock())

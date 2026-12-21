@@ -1,6 +1,7 @@
 __all__ = ["AlchemyPlugin"]
 
 import logging
+from functools import partial
 
 from api.player.actions import cancel_target
 from api.player_output.output import (
@@ -11,7 +12,8 @@ from engine.game.inv import INV_INVENTORY, _get_inv
 from api.player_output.output import _send_inv
 from engine.events.event_bus import EventBus, PluginScript
 from api.spells_runes.magic_runes import Source, Validation
-from api.player_output.ui_api import mes, run_client_script
+from engine.game.player_queue import process_tick_action, queue_at_tick
+from api.player_output.ui_api import ALCHEMY_QUEUE, mes, run_client_script
 
 logger = logging.getLogger("rsprox.magic")
 
@@ -34,12 +36,11 @@ _MSG_NO_RUNES = "You do not have enough runes to cast this spell."
 class _AlchemySpell:
     """AlchemyScript.kt enum AlchemySpell (Low / High)."""
 
-    __slots__ = ("key", "spell_obj", "high", "cast_delay",
+    __slots__ = ("spell_obj", "high", "cast_delay",
                  "casting_anim", "casting_spotanim", "sound")
 
-    def __init__(self, key, spell_obj, high, cast_delay,
+    def __init__(self, spell_obj, high, cast_delay,
                  casting_anim, casting_spotanim, sound):
-        self.key = key
         self.spell_obj = spell_obj
         self.high = high
         self.cast_delay = cast_delay
@@ -55,9 +56,9 @@ class _AlchemySpell:
 
 
 _ALCHEMY_SPELLS = (
-    _AlchemySpell("low", "21_low_alchemy", high=False, cast_delay=3,
+    _AlchemySpell("21_low_alchemy", high=False, cast_delay=3,
                   casting_anim=712, casting_spotanim=112, sound=98),
-    _AlchemySpell("high", "55_high_alchemy", high=True, cast_delay=5,
+    _AlchemySpell("55_high_alchemy", high=True, cast_delay=5,
                   casting_anim=713, casting_spotanim=113, sound=97),
 )
 
@@ -67,7 +68,6 @@ class AlchemyPlugin(PluginScript):
         self.server = None
         self.runes = None
         self.coins = None
-        self.resolved = {}   # {key: (_AlchemySpell, MagicSpell)}
 
     def startup(self, bus, server):
         registry = getattr(server, "magic_spell_registry", None)
@@ -95,6 +95,7 @@ class AlchemyPlugin(PluginScript):
         # AlchemyScript.startup: for each AlchemySpell, resolveSpell()
         # ?: continue, then onEvent<IfOverlayButtonT>(composeLongKey(
         # spell.component, InventoryItemsComponent)).
+        registered = 0
         for alch in _ALCHEMY_SPELLS:
             obj_def = by_sym.get(alch.spell_obj)
             spell = (registry.get_obj_spell(obj_def.id)
@@ -103,7 +104,7 @@ class AlchemyPlugin(PluginScript):
                 logger.warning(f"alchemy: no spell for "
                                f"{alch.spell_obj!r} — skipped")
                 continue
-            self.resolved[alch.key] = (alch, spell)
+            registered += 1
             key = EventBus.compose_key(spell.component, inv_items_packed)
 
             def handler(session, alch=alch, spell=spell, **kw):
@@ -111,9 +112,9 @@ class AlchemyPlugin(PluginScript):
 
             bus.subscribe("if_button_t", key, handler)
 
-        if self.resolved:
-            bus.subscribe_unbound("player_tick", self._process_queue)
-        logger.info(f"alchemy: {len(self.resolved)} spell(s) registered")
+        if registered:
+            bus.subscribe_unbound("player_tick", partial(process_tick_action, key=ALCHEMY_QUEUE))
+        logger.info(f"alchemy: {registered} spell(s) registered")
 
     def _op_alchemy(self, session, spell, alch, tgt_sub=-1, tgt_obj=-1,
                     **_):
@@ -130,8 +131,8 @@ class AlchemyPlugin(PluginScript):
         tick = self.server.tick
 
         if st.action_delay > tick:
-            self._queue_alchemy(session, alch, slot, obj_id, tick,
-                                st.action_delay)
+            queue_at_tick(session, ALCHEMY_QUEUE, st.action_delay,
+                          partial(self._cast_alchemy, spell=spell, alch=alch, slot=slot, obj_id=obj_id))
             return
 
         inv = _get_inv(session)
@@ -190,30 +191,6 @@ class AlchemyPlugin(PluginScript):
         run_client_script(session, _TOPLEVEL_SIDEBUTTON_SWITCH,
                           _SPELLBOOK_SIDE_TAB)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-
-    # ── queue (queueAlchemy / processQueuedAlchemy) ──────────────────
-
-    def _queue_alchemy(self, session, alch, slot, obj_id, tick,
-                       action_delay):
-        # delay = (actionDelay - mapClock).coerceAtLeast(1);
-        # clearQueue(AlchemyQueue) + queue(...) — one pending entry,
-        # a new click replaces it.
-        fire_tick = max(tick + 1, action_delay)
-        session.alchemy_pending = (fire_tick, alch.key, slot, obj_id)
-
-    def _process_queue(self, session, tick=0, **_):
-        pending = getattr(session, "alchemy_pending", None)
-        if pending is None:
-            return
-        fire_tick, key, slot, obj_id = pending
-        if tick < fire_tick:
-            return
-        session.alchemy_pending = None
-        resolved = self.resolved.get(key)
-        if resolved is None:
-            return
-        alch, spell = resolved
-        self._cast_alchemy(session, spell, alch, slot, obj_id)
 
     # ── coin transaction (ProtectedAccess.replaceWithCoins) ──────────
 

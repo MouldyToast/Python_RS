@@ -10,9 +10,11 @@ from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartingTables, ChartType, ChartToolSlot
 from api.script.script_dsl import on_overlay_button
 from api.stats.stats import STAT_SAILING
+from engine.game.player_queue import cancel_action, has_action, queue_action
 
 logger = logging.getLogger("rsprox.sailing.charting")
 
+_CHART_COMPLETION = "chart_completion"
 MIDI_JINGLE_SEA_COMPLETE = 830
 VP_SEA_COMPLETE = 5028
 VP_SEA_EVER_COMPLETE = 5029
@@ -316,7 +318,6 @@ def _on_chart_loc_click(session, dispatcher=None, info=None, *, tables: Charting
 def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
     from content.skills.sailing.sailing_defs import VB_BOAT_FACILITY_LOCKEDIN
     from content.skills.sailing.sailing_spyglass import release_helm_for_charting
-    from engine.game.player_queue import queue_action
 
     if session.varps.get_varbit(refs.varbits.busy):
         return
@@ -325,9 +326,8 @@ def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
         return
 
     context = RideContext.capture(session)
-    if context is None or getattr(session, "_chart_completion", None) is not None:
+    if context is None or has_action(session, _CHART_COMPLETION):
         return
-    session._chart_completion = token = object()
 
     if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN):
         release_helm_for_charting(session)
@@ -336,9 +336,6 @@ def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
         output._flush_varps(session)
 
     def complete(s):
-        if getattr(s, "_chart_completion", None) is not token:
-            return
-        s._chart_completion = None
         try:
             if context.matches(s):
                 _complete_chart_task(s, task_id, tables=tables, loc_x=px, loc_z=pz)
@@ -346,13 +343,12 @@ def _start_chart_completion(session, task_id, px, pz, tables: ChartingTables):
             s.varps.set_varbit(refs.varbits.busy, 0)
             output._flush_varps(s)
 
-    queue_action(session, 1, complete)
+    queue_action(session, 1, complete, key=_CHART_COMPLETION)
 
 
 def cancel_charting_for_save(session):
     """Discard an uncommitted one-tick action without persisting its busy flag."""
-    if getattr(session, "_chart_completion", None) is not None:
-        session._chart_completion = None
+    if cancel_action(session, _CHART_COMPLETION):
         session.varps.set_varbit(refs.varbits.busy, 0)
 
 

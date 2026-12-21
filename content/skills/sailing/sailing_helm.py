@@ -9,7 +9,7 @@ from api.sailing.boat_scene import (
     sail_block as _we_sail_block,
     play_sail_anims as _play_sail_anims,
 )
-from engine.game.player_queue import queue_action
+from engine.game.player_queue import cancel_action, queue_action
 from api.sailing.sailing_ui_helpers import (
     _pkt, _set_varbit, _flush_varps,
 )
@@ -30,6 +30,7 @@ from content.skills.sailing.sailing_defs import (
 )
 
 logger = logging.getLogger("rsprox.sailing.helm")
+_SAIL_SETTLE = "sail_settle"
 
 
 def _synth_sound(session, synth_id):
@@ -257,19 +258,16 @@ def set_sail_mode(session, boat, mode):
     state = sail_state(mode)
 
     def settle(rider):
-        if (getattr(rider, "_sail_settle", None) is not settle
-                or getattr(rider, "sailing_boat", None) is not boat
+        if (getattr(rider, "sailing_boat", None) is not boat
                 or getattr(rider, "sailing_region", None) is not region):
             return
-        rider._sail_settle = None
         if state == "down":
             _play_sail_anims(rider, region)
         else:
             sail = rider.sailing_boat_type.sail
             _we_sail_block(rider, region, _sail_anim_ops(sail, sail_loop(sail, mode)))
 
-    session._sail_settle = settle
-    queue_action(session, 1, settle)
+    queue_action(session, 1, settle, key=_SAIL_SETTLE)
 
 
 def raise_sail_for_heading(session, boat):
@@ -329,10 +327,9 @@ def _stop_navigating(session, info, *, transferring=False, charting=False):
                     and mode not in (MOVE_MODE_STOPPED, MOVE_MODE_HELM_IDLE)
                     and session.varps.get_varbit(VB_KEEP_SAILING_WHEN_LEAVING_HELM) == 1)
     had_gust = getattr(session, "_trim_gust_active", False)
-    had_transition = getattr(session, "_sail_settle", None) is not None
     from content.skills.sailing.sailing_trim import cancel_trim
     cancel_trim(session)
-    session._sail_settle = None
+    had_transition = cancel_action(session, _SAIL_SETTLE)
 
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None:

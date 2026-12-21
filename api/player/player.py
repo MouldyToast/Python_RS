@@ -38,7 +38,6 @@ class Player:
     _autocast_defensive: object = None
     _path: object = None
     _route: object = None
-    alchemy_pending: object = None
     pending_input: object = None
     regen_clock: int | None = None
     interaction: object = None

@@ -14,7 +14,7 @@ from api.player_output.ui_api import (
     if_open_main_side_pair, if_open_overlay, if_set_events, mes,
 )
 from api.player_output.interfaces import IfEvent
-from engine.game.player_queue import clear_timer, is_delayed, queue_action, set_timer
+from engine.game.player_queue import cancel_action, clear_timer, has_action, is_delayed, queue_action, set_timer
 from engine.game.movement import run_movement, telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import InstanceRegion, get_region_manager
@@ -83,6 +83,7 @@ from api.sailing.sailing_ui_helpers import (
 )
 
 logger = logging.getLogger("rsprox.sailing.shipyard")
+_FACILITY_EDIT = "shipyard_facility_edit"
 
 # ═══════════════════════════════════════════════════════════════════
 # CONSTANTS — from capture (boat_customise_teleport.txt)
@@ -437,7 +438,7 @@ def _open_customisation(session, server, edit=None, *, busy=False):
     model = getattr(session, "_shipyard_boat_type", None)
     slot = getattr(session, "_shipyard_boat_slot", None)
     region = getattr(session, "_shipyard_region", None)
-    if (model is None or region is None or getattr(session, "_shipyard_pending_build", None)
+    if (model is None or region is None or has_action(session, _FACILITY_EDIT)
             or not getattr(session, "logged_in", True) or is_delayed(session)):
         return
     view = BoatCustomisation(region, model, slot, edit)
@@ -575,8 +576,7 @@ def _build_requirement_refusal(session, requirements, inventory, material_messag
 
 
 def _cancel_pending_facility_build(session, **_):
-    if getattr(session, "_shipyard_pending_build", None) is not None:
-        session._shipyard_pending_build = None
+    if cancel_action(session, _FACILITY_EDIT):
         _set_varbit(session, VB_BUSY, 0)
         _flush_varps(session)
 
@@ -649,14 +649,10 @@ def _handle_facility_build_trigger(session, row, server):
 
 
 def _queue_facility_edit(session, edit, apply):
-    token = session._shipyard_pending_build = object()
     _set_varbit(session, VB_BUSY, 1)
     _flush_varps(session)
 
     def commit(player):
-        if getattr(player, "_shipyard_pending_build", None) is not token:
-            return
-        player._shipyard_pending_build = None
         _set_varbit(player, VB_BUSY, 0)
         if not getattr(player, "logged_in", True):
             return
@@ -664,7 +660,7 @@ def _queue_facility_edit(session, edit, apply):
             apply(player)
         _flush_varps(player)
 
-    queue_action(session, 1, commit)
+    queue_action(session, 1, commit, key=_FACILITY_EDIT)
 
 
 _PART_NAMES = {
@@ -1621,7 +1617,7 @@ def _release_shipyard_region(session):
 def _forget_shipyard_visit(session):
     if getattr(session, "we_exit_cleanup", None) is _leave_preview:
         session.we_exit_cleanup = None
-    session._shipyard_pending_build = None
+    cancel_action(session, _FACILITY_EDIT)
     session._shipyard_active = False
     session._shipyard_dock = None
     session._shipyard_return_coords = None
