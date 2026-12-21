@@ -612,13 +612,12 @@ class HunterPlugin(PluginScript):
     def _finish_deadfall(self, session, bt):
         df = bt.kind
         lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(bt.x, bt.z, bt.level,
-                                      df.boulder_id)
-        if shape is None or (bt.x, bt.z, bt.level) in self._at:
+        tile = bt.x, bt.z, bt.level
+        placement = None if tile in self._at else lw.swap_if_live(*tile, df.boulder_id, df.built_id)
+        if placement is None:
             inv_add_or_drop(session, self.server, bt.refund)
             return
-        lw.swap_loc(bt.x, bt.z, bt.level, df.boulder_id, shape,
-                    angle, df.built_id)
+        shape, angle = placement
         trap = _Trap(getattr(session, "username", ""), "deadfall",
                      df, bt.x, bt.z, bt.level, shape, angle,
                      placed=[(bt.x, bt.z, df.built_id)],

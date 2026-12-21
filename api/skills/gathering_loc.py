@@ -369,8 +369,8 @@ class GatheringLocPlugin(SkillPlugin):
         ticks = node.respawn
         if isinstance(ticks, (tuple, list)):
             ticks = self.rng.randint(*ticks)
-        if not self.server.loc_world.swap_temporarily(
-                info["x"], info["z"], session.cur_level, entry.loc_id, entry.depleted_id, ticks):
+        if not self.server.loc_world.swap_if_live(
+                info["x"], info["z"], session.cur_level, entry.loc_id, entry.depleted_id, duration=ticks):
             return
         _play_player_anim(session, session.combat, -1, prio=0)
         session.combat.skill_anim_delay = 0

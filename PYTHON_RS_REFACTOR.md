@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, open the Crondis exit through live scenery changes.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, separate encounter attempts from room lifetime.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,15 +69,17 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Live scenery and challenge completion
+## Active batch · Encounter attempt and room lifetime
 
-Start with tests/test_food.py on the cached Crondis route. Compare
-CrondisPuzzleEncounter.openEndBarrier, LocRepository.findExact/change
-and ToaEncounter.complete. After the final pour the message announces
-access, but 45135 still blocks (3922, 5279..5281). Replace only those
-live placements with 29733. Check collision, wall 27122, entrance,
-duplicate completion, wipe, region release and travel via 45397.
-Share live in-place changes with nexus doors and waterfall restoration.
+Start with tests/test_food.py start_spears and the Crondis and Zebak
+callbacks in instance.py. Compare ToaEncounter.schedule, stopTasks and
+destroy against InstanceManager.schedule_in_region, _crondis_active,
+CrondisSpears._active/_current and _zebak_active. Consolidate checks
+for live instance, region, room and attempt without adding a second queue.
+A wipe and immediate restart must invalidate old damage and windups.
+A late retraction or statue reset must never overwrite a newer activation.
+Keep required visual cleanup and the Zebak death pose after completion.
+Test replacement, departure, teardown and two attempts in the same room.
 Keep Wardens charging, obelisk attacks, phase progression, HP scaling
 and reward access separate from 11690 startup.
 

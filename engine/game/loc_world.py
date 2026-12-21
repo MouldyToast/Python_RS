@@ -396,17 +396,17 @@ class LocWorld:
 
         self.schedule_revert(key, expire, duration, tiles=((x, z),))
 
-    def swap_temporarily(self, x, z, level, original, replacement, ticks):
+    def swap_if_live(self, x, z, level, original, replacement, *, duration=None):
         shape, angle = self.live_loc_is(x, z, level, original)
         if shape is None:
-            return False
+            return None
 
         def restore(_):
             self.place_loc(x, z, level, original, shape, angle)
 
         self.remove_loc(x, z, level, original, shape, angle)
-        self.place_loc(x, z, level, replacement, shape, angle, duration=ticks, on_despawn=restore)
-        return True
+        self.place_loc(x, z, level, replacement, shape, angle, duration=duration, on_despawn=restore)
+        return shape, angle
 
     def clear_rect(self, x0, z0, x1, z1):
         for key, change in list(self._revert_queue.items()):

@@ -29,9 +29,7 @@ def build_nexus(instance, manager, world):
 
     def swap(tile, original, replacement):
         x, z = region.to_instance(*tile)
-        shape, angle = world.live_loc_is(x, z, 0, original)
-        if shape is not None:
-            world.swap_loc(x, z, 0, original, shape, angle, replacement)
+        world.swap_if_live(x, z, 0, original, replacement)
 
     for room, door in PATH_DOORS.items():
         if ROOM_TO_PATH[room] in raid.paths_cleared:

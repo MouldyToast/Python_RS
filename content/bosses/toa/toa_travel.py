@@ -21,6 +21,8 @@ OSMUMTEN_LOCATIONS = {
 
 NORTH, WEST, EAST = 1, 3, 4
 BARRIER = 45135
+OPEN_BARRIER = 29733
+CRONDIS_EXIT = ((3922, 5279), (3922, 5280), (3922, 5281))
 BARRIER_STEP = 2
 BOSS_CRYSTALS = {45506: "zebak", 45505: "kephri", 45754: "baba", 45866: "akkha"}
 WARDENS_CRYSTAL = 45579
@@ -151,6 +153,11 @@ class RaidTravel:
             proceed()
         else:
             self.confirm(session, instance, interaction, question, proceed)
+
+    def open_crondis_exit(self, instance):
+        world = self.manager._server.loc_world
+        for tile in CRONDIS_EXIT:
+            world.swap_if_live(*instance.region.to_instance(*tile), 0, BARRIER, OPEN_BARRIER)
 
     def puzzle_exit(self, session, *, puzzle, quick, interaction=None, **_):
         instance = self.instance_for(session)

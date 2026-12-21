@@ -2599,6 +2599,9 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(state["palm"].npc.type_id, 11700)
         self.assertIsNone(palm.headbar)
         self.assertFalse(palm.hitsplats)
+        with patch.object(self.toa.travel, "open_crondis_exit") as open_exit:
+            self.toa._complete_crondis(instance, state)
+            open_exit.assert_not_called()
         self.assertNotIn((27295, 1), self.inv)
         self.advance_death(35)
         self.assertFalse(state["crocs"].actors)
@@ -2885,6 +2888,41 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(sound.call_count, 2)
             self.assertEqual(npc.headbar, (11, 1))
             self.assertEqual((npc.life_id, npc.hp, npc.max_hp), original)
+
+    @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_crondis_completion_opens_only_the_exit_once_and_releases_it(self):
+        instance = self.enter_toa(cached=True)
+        loader = self.server.map_loader = self.manager._regions_backend._map_loader
+        world = self.server.loc_world
+        self.raid_door(46161, 2)
+        raid = instance.toa_raid
+        state = raid.game_state["crondis"]
+        tiles = [instance.region.to_instance(3922, z) for z in range(5279, 5282)]
+        entrance = instance.region.to_instance(3950, 5280)
+        self.pass_crondis_barrier(instance)
+        self.inv[0] = (27295, 1)
+        for x, z in tiles:
+            self.assertEqual(world.live_loc_is(x, z, 0, 45135), (10, 3))
+            self.assertFalse(loader.can_travel(0, x + 1, z, -1, 0))
+        self.raid_door(45397, 2)
+        self.assertEqual(raid.current_room, "crondis")
+        for _ in range(2):
+            self.fill_container()
+            palm = state["palm"].npc
+            self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
+        self.assertEqual(len(raid.challenge_results), 1)
+        for x, z in tiles:
+            self.assertEqual(world.live_loc_is(x, z, 0, 29733), (10, 3))
+            self.assertEqual(world.live_loc_is(x, z, 0, 27122), (0, 2))
+            self.assertTrue(loader.can_travel(0, x + 1, z, -1, 0))
+        self.assertEqual(world.live_loc_is(*entrance, 0, 45135)[0], 10)
+        with patch.object(self.manager, "_message_occupants") as message:
+            self.toa._complete_crondis(instance, state)
+            message.assert_not_called()
+        self.raid_door(45397, 2)
+        self.assertEqual(raid.current_room, "zebak")
+        for tile in tiles:
+            self.assertIsNone(world.live_loc_is(*tile, 0, 29733)[0])
 
     def test_crondis_palm_completes_only_during_challenge(self):
         instance = self.enter_toa()

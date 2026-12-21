@@ -25,9 +25,7 @@ def register(bus, server, instance_for):
 def restore(world, instance):
     for tile in TILES:
         x, z = instance.region.to_instance(*tile)
-        shape, angle = world.live_loc_is(x, z, 0, EMPTY)
-        if shape is not None:
-            world.swap_loc(x, z, 0, EMPTY, shape, angle, SOURCE)
+        world.swap_if_live(x, z, 0, EMPTY, SOURCE)
 
 
 def _fill(server, instance_for, session, info, **_):
@@ -61,7 +59,7 @@ def _fill(server, instance_for, session, info, **_):
         return
     extra_players = max(0, room.team_size - 1)
     ticks = max(1, 128 - 18 * extra_players)
-    if not world.swap_temporarily(x, z, 0, SOURCE, EMPTY, ticks):
+    if not world.swap_if_live(x, z, 0, SOURCE, EMPTY, duration=ticks):
         return
     container.set_water(session, slot, container.CAPACITY)
     session.player_info_state.set_sequence(container.PICKUP)

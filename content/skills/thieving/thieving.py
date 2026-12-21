@@ -175,8 +175,8 @@ class ThievingStallsPlugin(SkillPlugin):
             mes(session, f"You steal {self._obj_name(picked[0])}.")
             inv_send(session, inv)
         self._check_guards(session, st, tick)
-        world.swap_temporarily(info["x"], info["z"], session.cur_level,
-                               entry.loc_id, entry.empty_id, entry.respawn)
+        world.swap_if_live(info["x"], info["z"], session.cur_level,
+                           entry.loc_id, entry.empty_id, duration=entry.respawn)
 
     def _roll_loot(self, entry):
         """One (obj_id, amount), or None for an empty table.

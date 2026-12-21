@@ -756,7 +756,11 @@ class ToaInstanceScript(InstanceScript):
 
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid
-        self._do_complete_room(inst_session, raid, raid.room_states["crondis"])
+        if not self._crondis_active(inst_session, rs):
+            return
+        if not self._do_complete_room(inst_session, raid, raid.room_states["crondis"]):
+            return
+        self.travel.open_crondis_exit(inst_session)
         rs["crocs"].clear()
         crondis_waterfalls.restore(self.server.loc_world, inst_session)
         self._clear_crondis_supplies_and_hazards(inst_session, rs, notify=True)
@@ -1468,7 +1472,7 @@ class ToaInstanceScript(InstanceScript):
     def _do_complete_room(self, session, raid, room):
         info = toa_mechanics.complete_room(room, raid, self._tick())
         if info is None:
-            return
+            return False
         if room.room_key in toa_scaling.PATH_TO_BOSS.values():
             self.travel.spawn_osmumten(session)
 
@@ -1490,6 +1494,7 @@ class ToaInstanceScript(InstanceScript):
 
         logger.info(f"toa: room complete '{room.room_key}' "
                      f"duration={info.duration_str}")
+        return True
 
     @staticmethod
     def _restore_after_death(player):

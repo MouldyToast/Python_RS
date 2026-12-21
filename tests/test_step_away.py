@@ -204,11 +204,11 @@ class StepAwayTest(BankTestCase):
         world = self.server.loc_world
         tile = 3204, 3204, 0
         world.loc_angles[*tile, 1276] = (10, 3)
-        self.assertTrue(world.swap_temporarily(*tile, 1276, 1342, 5))
-        self.assertFalse(world.swap_temporarily(*tile, 1276, 1342, 10))
+        self.assertTrue(world.swap_if_live(*tile, 1276, 1342, duration=5))
+        self.assertFalse(world.swap_if_live(*tile, 1276, 1342, duration=10))
         world.process_reverts(5, {})
         self.assertEqual(world.live_loc_is(*tile, 1276), (10, 3))
-        self.assertTrue(world.swap_temporarily(*tile, 1276, 1342, 5))
+        self.assertTrue(world.swap_if_live(*tile, 1276, 1342, duration=5))
         world.place_loc(*tile, 1342, 10, 3)
         world.process_reverts(10, {})
         self.assertEqual(world.live_loc_is(*tile, 1342), (10, 3))
@@ -355,6 +355,31 @@ class StepAwayTest(BankTestCase):
         self.assertIsNotNone(self.ground.find(10006, 3204, 3204, receiver=player.username))
         self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
         self.assert_step(player, (-1, -1))
+
+    def test_deadfall_rechecks_live_boulder_and_refunds_a_lost_race(self):
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced):
+                player = self.setup_tile()
+                player.stats[STAT_HUNTER][0] = 23
+                HunterPlugin().startup(self.bus, self.server)
+                inv = _get_inv(player)
+                inv[:2] = [(946, 1), (1511, 1)]
+                world = self.server.loc_world
+                tile = (3204, 3203, 0)
+                world.loc_add(*tile, 19215, 10, 2)
+                self.bus.publish("loc_op1", 19215, session=player, tick=100,
+                                 info={"id": 19215, "x": tile[0], "z": tile[1]})
+                self.assertIsNone(_get_inv(player)[1])
+                if replaced:
+                    world.loc_add(*tile, 9341, 10, 0)
+                for tick in (101, 102):
+                    self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                if replaced:
+                    self.assertEqual(world.live_loc_is(*tile, 9341), (10, 0))
+                    self.assertEqual(_get_inv(player)[1], (1511, 1))
+                else:
+                    self.assertEqual(world.live_loc_is(*tile, 19217), (10, 2))
+                    self.assertIsNone(_get_inv(player)[1])
 
     def test_net_build_steps_only_a_player_standing_on_the_net(self):
         for start, dest in (((3204, 3204), WEST), ((3205, 3203), (-1, -1))):
