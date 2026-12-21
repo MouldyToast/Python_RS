@@ -1899,6 +1899,7 @@ class FoodTests(unittest.TestCase):
     def test_incomplete_puzzle_cannot_advance_without_game_state(self):
         instance, room, _ = self.start_het()
         raid = instance.toa_raid
+        self.assertIsNotNone(raid.game_state.pop("het")["seal"].npc)
         self.assertNotIn("het", raid.game_state)
         self.raid_door(45131)
         self.assertEqual(raid.current_room, "het")
@@ -3330,6 +3331,39 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.manager.npcs.members(instance.id), (body, tail))
         self.server.combat_system.engage_npc.assert_called_once_with(body, self.player)
 
+    def test_het_retries_the_protected_seal_and_rejects_stale_lives(self):
+        instance = self.enter_toa()
+        raid = instance.toa_raid
+
+        def cross():
+            x, z = instance.region.to_instance(3691, 5280)
+            self.player.cur_x, self.player.cur_z = x + 1, z
+            self.server.bus.publish("loc_op2", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
+
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", 0):
+            self.raid_door(46164, 2)
+            cross()
+            self.assertEqual(raid.room_states["het"].stage, toa_scaling.EncounterStage.NOT_STARTED)
+            self.assertFalse(is_delayed(self.player))
+        cross()
+        self.assertEqual(raid.room_states["het"].stage, toa_scaling.EncounterStage.STARTED)
+        goal = raid.game_state["het"]["seal"]
+        seal, = self.manager.npcs.members(instance.id)
+        self.assertEqual((seal.type_id, seal.last_direction), (11706, 6))
+        self.assertTrue(seal.movement_locked)
+        self.assertEqual(instance.region.to_source(seal.cur_x, seal.cur_z), (3679, 5279))
+        with patch("content.bosses.toa.het_seal.mes") as message:
+            self.server.bus.publish("npc_op1", 11706, session=self.player, npc=seal, info={})
+            message.assert_called_once_with(self.player, "The seal is protected.")
+            self.raid_door(45131, 2)
+            self.assertEqual(raid.current_room, "het")
+            self.assertFalse(raid.challenge_results)
+            self.toa._go_to_room(instance, "nexus")
+            self.assertIsNone(self.manager.npcs.instance_id(seal))
+            self.assertFalse(goal.ensure())
+            self.server.bus.publish("npc_op1", 11706, session=self.player, npc=seal, info={})
+            self.assertEqual(message.call_count, 1)
+
     def test_palm_allocation_retries_before_start_and_changes_form_in_place(self):
         with patch("engine.game.npc_world.MAX_NPC_INDEX", 0):
             instance, state = self.enter_crondis()
@@ -3940,6 +3974,7 @@ class FoodTests(unittest.TestCase):
 
     def test_solo_het_resets_after_two_ticks_then_revives_and_grants_locusts_three_ticks_later(self):
         instance, room, member = self.start_het()
+        previous, = self.manager.npcs.members(instance.id)
         self.toa.default_leave_flow(member)
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(8)
@@ -3948,6 +3983,13 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(raid.team_deaths, 0)
         self.advance_death(1)
         self.assertEqual(raid.team_deaths, 1)
+        seal, = self.manager.npcs.members(instance.id)
+        self.assertEqual(seal.type_id, 11706)
+        self.assertNotEqual(previous.life_id, seal.life_id)
+        self.assertIsNone(self.manager.npcs.instance_id(previous))
+        with patch("content.bosses.toa.het_seal.mes") as message:
+            self.server.bus.publish("npc_op1", 11706, session=self.player, npc=previous, info={})
+            message.assert_not_called()
         self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
         self.advance_death(2)
         self.assertTrue(raid.get_player("tester").is_ghost)

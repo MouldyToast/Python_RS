@@ -24,7 +24,10 @@ from api.player_output.ui_api import (
     if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
     mes, run_client_script, translate_target,
 )
-from content.bosses.toa import crondis_container, crondis_palm, crondis_waterfalls, toa_mechanics, toa_party, toa_scaling, wardens
+from content.bosses.toa import (
+    crondis_container, crondis_palm, crondis_waterfalls, het_seal,
+    toa_mechanics, toa_party, toa_scaling, wardens,
+)
 from content.bosses.toa.crondis_acid import CrondisAcid
 from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
 from content.bosses.toa.crondis_hazards import CrondisHazards
@@ -455,7 +458,7 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("loc_op1", LOC_GROUPING_OBELISK,
                                 self._on_obelisk_click)
 
-        # --- NPC interactions ---
+        het_seal.register(bus, self.travel.instance_for)
         crondis_palm.register(bus, self.travel.instance_for, self._complete_crondis)
 
         # --- Zebak jug interactions (op1=Push, op3=Pull, op4=Hit) ---
@@ -658,11 +661,14 @@ class ToaInstanceScript(InstanceScript):
             self._clear_crondis_supplies_and_hazards(session, raid.game_state.pop("crondis"), notify=False)
         for state in raid.player_states.values():
             self._clear_locust_drops(state)
+        raid.game_state.pop("het", None)
         raid.game_state.pop("wardens1", None)
         raid.current_room = room_key
         raid.get_or_create_room(room_key)
         if room_key == "nexus":
             build_nexus(session, self.manager, self.server.loc_world)
+        elif room_key == "het":
+            het_seal.build(session, self.manager.npcs)
         elif room_key == "crondis":
             self._enter_crondis(session)
         elif room_key == "wardens1":
@@ -678,7 +684,8 @@ class ToaInstanceScript(InstanceScript):
         raid = session.toa_raid
         hazards = CrondisHazards(raid.raid_level)
         rs = raid.game_state["crondis"] = {
-            "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world, self.manager._players_in),
+            "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world,
+                                self.manager._players_in, self._mark_npc_collision),
             "hazards": hazards,
             "acid": CrondisAcid(self.manager, session, self.server.loc_world, hazards),
             "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world,
@@ -687,7 +694,7 @@ class ToaInstanceScript(InstanceScript):
         }
         rs["encounter"] = Encounter(self.manager, session, rs)
         rs["spears"] = CrondisSpears(rs["encounter"])
-        rs["palm"].ensure(self._mark_npc_collision)
+        rs["palm"].ensure()
 
         # Ground water containers: DEFERRED 2 ticks.  OBJ_ADD is a
         # one-shot packet with no rebuild/zone-entry resend, and the
@@ -702,7 +709,10 @@ class ToaInstanceScript(InstanceScript):
             return False
         if room.room_key == "crondis":
             state = raid.game_state["crondis"]
-            if not state["palm"].ensure(self._mark_npc_collision):
+            if not state["palm"].ensure():
+                return False
+        elif room.room_key == "het":
+            if not raid.game_state["het"]["seal"].ensure():
                 return False
         elif room.room_key == "zebak":
             actors = self.manager.npcs.spawn_group(instance, (
@@ -1583,6 +1593,8 @@ class ToaInstanceScript(InstanceScript):
             crondis_waterfalls.restore(self.server.loc_world, session)
             for player, _ in players:
                 crondis_container.remove_all(player)
+        elif room.room_key == "het" and not raid.tombs_failure:
+            raid.game_state["het"]["seal"].ensure(replace=True)
         elif room.room_key == "wardens1" and not raid.tombs_failure:
             wardens.build(self.manager, session)
         elif room.room_key == "zebak":

@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, verify Het seal and board ownership.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, verify live scenery ownership for the Het board.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,20 +69,24 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Het seal and board ownership
+## Active batch · Het board and mirror transactions
 
-Start at tests/test_food.py start_het and the registered 46164 route.
-The helper calls start_room directly and no Het producer owns the seal.
-Trace HetPuzzleEncounter.onBuilt/onReset and HetPuzzleScript.mineSeal.
-Verify ToaHetSealRow and ToaHetLayoutsRow against revision 243 data
-before enabling damage. Check instance-owned 11706 at (3679,5279),
-allocation failure, stale lives, replacement, wipe and teardown.
-Keep 11707 vulnerability tied to a verified HetBoard and HetBeam hit.
-Compare the board's take/restore and place checks with live inventory
-and loc owners for 27296 and 45455–45457. Check refusal, partial failure,
-collision, reset and two observers. Verify ToaPickaxeStorage tier order
-separately from ordinary mining level order. Do not enable completion
-or travel via 45131 until the normal action can complete the puzzle.
+Start with the registered 46164 route and barrier 45135 in tests/test_food.py.
+Het's 11706 is protected only. Keep damage, XP and exit 45131 locked until
+HetBoard and HetBeam can actually weaken the seal. Compare HetBoard.build,
+solidify, refresh and clear with LocWorld and Encounter.schedule. Verify
+a board can replace only its own placements, including a second draft
+in one attempt, a wipe during rise and a reused region. Separate collision
+and zone updates from board rules. Preserve underlying static scenery.
+
+Use the pinned pack source HetPuzzleTables.kt for four layouts and team
+health. Its 64104 and 64105 are server-only and absent from cache 2796.
+Verify source coordinates, footprint and placements against the packed map.
+Trace HetPuzzleScript pickup, place, rotate, push and clean for 27296
+and 45455–45457. Test full inventory, failed transfer rollback, dirty
+and fixed restrictions, two observers, removal on departure and reset.
+Then compare mineSeal and damageSeal, 11707, ToaPickaxeStorage tier order,
+headbar 10, hitmark 43, glow and interruption before enabling progress.
 Keep Wardens charging, obelisk attacks, phase progression, HP scaling
 and reward access separate from 11690 startup.
 

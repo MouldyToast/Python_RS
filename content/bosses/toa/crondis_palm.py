@@ -2,6 +2,7 @@ from functools import partial
 
 from engine.game.npc_display import clear_combat_display, show_headbar, show_hitmark
 
+from api.instances.room_npc import RoomNpc
 from api.player_output.output import _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_npc, on_op_npc_u_specific
@@ -54,34 +55,17 @@ def _pour(instance_for, complete, session, npc, info, **_):
         mes(session, f"The palm absorbs the water. ({palm.water}/{palm.goal})")
 
 
-class CrondisPalm:
-    def __init__(self, instance, npcs, world, players_in):
+class CrondisPalm(RoomNpc):
+    def __init__(self, instance, npcs, world, players_in, mark_collision):
+        super().__init__(instance, npcs, STAGES[0], SPAWN, on_spawn=mark_collision)
         self.players_in = players_in
-        self.instance = instance
         self.room = instance.toa_raid.room_states["crondis"]
-        self.npcs = npcs
         self.world = world
-        self.life_id = None
         self.water = 0
-
-    @property
-    def npc(self):
-        return self.npcs.find(self.instance.id, self.life_id)
 
     @property
     def goal(self):
         return 175 + 125 * (max(1, self.room.team_size) - 1)
-
-    def ensure(self, mark_collision):
-        if self.npc is not None:
-            return True
-        npc = self.npcs.spawn(self.instance, STAGES[0], *SPAWN)
-        if npc is None:
-            return False
-        npc.movement_locked = True
-        self.life_id = npc.life_id
-        mark_collision(npc)
-        return True
 
     def reset(self):
         self.water = 0
