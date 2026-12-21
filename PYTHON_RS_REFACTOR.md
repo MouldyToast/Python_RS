@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, separate encounter attempts from room lifetime.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, share usable tool selection across skills.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,19 +69,21 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Encounter attempt and room lifetime
+## Active batch · Gathering tools and Het
 
-Start with tests/test_food.py start_spears and the Crondis and Zebak
-callbacks in instance.py. Compare ToaEncounter.schedule, stopTasks and
-destroy against InstanceManager.schedule_in_region, _crondis_active,
-CrondisSpears._active/_current and _zebak_active. Consolidate checks
-for live instance, region, room and attempt without adding a second queue.
-A wipe and immediate restart must invalidate old damage and windups.
-A late retraction or statue reset must never overwrite a newer activation.
-Keep required visual cleanup and the Zebak death pose after completion.
-Test replacement, departure, teardown and two attempts in the same room.
-Keep Wardens charging, obelisk attacks, phase progression, HP scaling
-and reward access separate from 11690 startup.
+Compare HetPickaxe.bestPickaxe, ToaPickaxeStorage and the production
+mining and woodcutting callers with GatheringLocPlugin._resolve_tools
+and _best_tool. Trace fishing's level requirement lookup. Extract the
+shared definition and usable-tool selection where live users benefit.
+Keep skill rates, action delays and raid tier ranking with their owners.
+Verify worn and carried tools, level gates, ties, removal during work,
+registration, interruption and rewards before connecting any Het action.
+
+Then trace HetPuzzleScript.mineSeal through HetPuzzleEncounter.damageSeal,
+HetBoard and HetBeam. Verify weak and protected forms, beam timing,
+tool storage, interruption, two observers, reset and exit before enabling
+progress. Keep Wardens charging, obelisk attacks, phase progression,
+HP scaling and reward access separate from 11690 startup.
 
 **Encounter HUD** · Keep interface 303 separate from NPC headbars.
 Trace ToaHpBar and BossHpBarScript against CS2 2099 and 2376 before

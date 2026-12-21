@@ -2438,7 +2438,7 @@ class FoodTests(unittest.TestCase):
             step()
             self.assertEqual(world.live_loc_is(x, z, 0, 45403), (None, None))
             self.assertEqual(player.hp, hp - 4)
-            state["spears"]._damage(0, [(x, z - 1)])
+            state["spears"]._damage([(x, z - 1)])
             step()
             self.assertEqual(player.hp, hp - 4)
             player.cur_z = z - 7
@@ -2515,9 +2515,9 @@ class FoodTests(unittest.TestCase):
         hp = self.player.hp
         with patch("random.randint", return_value=5), patch("random.randrange", return_value=1):
             self.advance_death(4)
-            spears._damage(raid.team_deaths, tiles)
+            spears._damage(tiles)
             self.advance_death(2)
-            spears._damage(raid.team_deaths, tiles)
+            spears._damage(tiles)
         self.assertEqual(self.player.hp, hp - 5)
         self.assertEqual(self.player.stats[STAT_DEFENCE][0], 14)
         self.assertEqual(self.player.stats[STAT_AGILITY][0], 17)
@@ -2526,7 +2526,7 @@ class FoodTests(unittest.TestCase):
             self.assertIn("50/100", message.call_args.args[1])
             self.advance_death(1)
             with patch("random.randint", return_value=5), patch("random.randrange", return_value=0):
-                spears._damage(raid.team_deaths, tiles)
+                spears._damage(tiles)
             self.server.bus.publish("held_op1", 27295, session=self.player, slot=0)
             self.assertIn("42/100", message.call_args.args[1])
         self.assertEqual(self.player.hp, hp - 10)
@@ -3574,6 +3574,27 @@ class FoodTests(unittest.TestCase):
         self.advance_death(1)
         return instance, room, loop
 
+    def test_spear_cleanup_from_a_wipe_cannot_hide_the_next_attempt(self):
+        instance, room, loop = self.start_spears()
+        self.advance_death(3)
+        retract = loop.call_later.call_args.args[1]
+        raid = instance.toa_raid
+        raid.record_wipe()
+        room.stage = toa_scaling.EncounterStage.NOT_STARTED
+        self.pass_crondis_barrier(instance)
+        self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
+        self.advance_death(1)
+        with patch("engine.game.loc_world._send_loc_anim_to") as anim:
+            self.advance_death(2)
+            anim.assert_not_called()
+        self.advance_death(1)
+        self.assertEqual(loop.call_later.call_count, 2)
+        with patch("engine.game.loc_world._send_loc_del_to") as delete:
+            retract()
+            delete.assert_not_called()
+            loop.call_later.call_args.args[1]()
+            delete.assert_called_once()
+
     def test_room_swap_cancels_spear_windup(self):
         instance, _, loop = self.start_spears()
         self.toa._go_to_room(instance, "nexus")
@@ -3642,10 +3663,11 @@ class FoodTests(unittest.TestCase):
         self.toa._go_to_room(instance, "crondis")
         states = instance.toa_raid.game_state
         previous = states["crondis"]
+        self.pass_crondis_barrier(instance)
         states["crondis"] = previous.copy()
         with patch.object(previous["spears"], "tick") as traps, patch.object(
                 previous["spears"], "hide") as hide:
-            self.toa._crondis_tick(instance, previous, 0, 0)
+            self.advance_death(2)
             self.toa._spawn_crondis_containers(instance, previous)
             traps.assert_not_called()
             hide.assert_not_called()
@@ -3705,7 +3727,7 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
         hazards["acid_tiles"].append((self.player.cur_x, self.player.cur_z))
-        self.manager.schedule(3, lambda: self.toa._spawn_waves(instance, hazards))
+        hazards["encounter"].schedule(3, self.toa._spawn_waves, instance, hazards)
         with patch("engine.game.loc_world._zone_queue") as queue:
             self.advance_death(2)
             queue.queue_loc_del.assert_called_once()

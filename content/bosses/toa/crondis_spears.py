@@ -1,8 +1,6 @@
 import asyncio
-from functools import partial
 
 from content.bosses.toa.toa_mechanics import challenge_targets
-from content.bosses.toa.toa_scaling import EncounterStage
 from engine.game import loc_world
 
 
@@ -48,15 +46,15 @@ def pair_corridors(region, statues, strips):
 
 
 class CrondisSpears:
-    def __init__(self, manager, instance, state):
-        self.manager = manager
-        self.instance = instance
-        self.region = instance.region
-        self.state = state
-        self.room = instance.toa_raid.room_states["crondis"]
+    def __init__(self, encounter):
+        self.encounter = encounter
+        self.manager = encounter.manager
+        self.instance = encounter.instance
+        self.region = encounter.region
+        self.hazards = encounter.state["hazards"]
         self.strips = []
         statues = []
-        loader = manager._regions_backend._map_loader
+        loader = self.manager._regions_backend._map_loader
         for (x, z, level, loc), (shape, angle) in loader.loc_angles.items():
             if level != 0 or not self.region.contains(x, z):
                 continue
@@ -68,25 +66,19 @@ class CrondisSpears:
                 self.strips.append((x, z, shape, angle, tiles))
         self.corridors = pair_corridors(self.region, statues, self.strips)
 
-    def _current(self):
-        instance = self.instance
-        raid = instance.toa_raid
-        return (self.manager.session_for_id(instance.id) is instance and instance.region is self.region
-                and raid.current_room == "crondis" and raid.room_states["crondis"] is self.room
-                and raid.game_state.get("crondis") is self.state)
-
-    def _active(self, attempt):
-        return (self._current() and self.room.stage == EncounterStage.STARTED
-                and self.instance.toa_raid.team_deaths == attempt)
+    def reset(self):
+        self.hide()
+        for pairs in self.corridors.values():
+            for statue, _ in pairs:
+                self._animate(statue, IDLE)
 
     def hide(self):
         for strip in self.strips:
             self._retract(strip)
 
     def tick(self, tick_no):
-        if self.room.stage != EncounterStage.STARTED:
+        if not self.encounter.active():
             return
-        attempt = self.instance.toa_raid.team_deaths
         for key, pairs in self.corridors.items():
             steps, phase = PATTERNS[key]
             step = (tick_no + phase) % CYCLE
@@ -98,38 +90,33 @@ class CrondisSpears:
                 statue, strip = pairs[i]
                 self._animate(statue, statue[4])
                 if strip is not None:
-                    self.manager.schedule(WINDUP_TICKS, partial(self._strike, attempt, statue, strip))
+                    self.encounter.schedule(WINDUP_TICKS, self._strike, statue, strip, cleanup=True)
 
     def _animate(self, statue, animation):
         x, z, shape, angle, _ = statue
         for player in self.manager._players_in(self.instance):
             loc_world._send_loc_anim_to(player, x, z, 0, shape, angle, animation)
 
-    def _strike(self, attempt, statue, strip):
-        if not self._active(attempt):
-            self._reset(statue)
+    def _strike(self, statue, strip):
+        if not self.encounter.active():
+            self._animate(statue, IDLE)
             return
         x, z, shape, angle, tiles = strip
         for player in self.manager._players_in(self.instance):
             loc_world._send_loc_add_to(player, SPEAR, x, z, 0, shape, angle)
             loc_world._send_loc_anim_to(player, x, z, 0, shape, angle, THRUST)
-        self.manager.schedule(HIT_DELAY, partial(self._damage, attempt, tiles))
-        asyncio.get_event_loop().call_later(RETRACT_SECONDS, partial(self._retract, strip))
-        self.manager.schedule(VISIBLE_TICKS, partial(self._reset, statue))
+        self.encounter.schedule(HIT_DELAY, self._damage, tiles)
+        self.encounter.schedule(VISIBLE_TICKS, self._animate, statue, IDLE, cleanup=True)
+        retract = self.encounter.bind(self._retract, strip, cleanup=True)
+        asyncio.get_event_loop().call_later(RETRACT_SECONDS, retract)
 
-    def _damage(self, attempt, tiles):
-        if not self._active(attempt):
-            return
+    def _damage(self, tiles):
         for player in challenge_targets(self.manager, self.instance):
             if (player.cur_x, player.cur_z) in tiles:
-                self.state["hazards"].hit(player, self.manager._tick(), base=4, cooldown=3)
+                self.hazards.hit(player, self.manager._tick(), base=4, cooldown=3)
 
     def _retract(self, strip):
-        if self._current():
+        if self.encounter.current():
             x, z, shape, angle, _ = strip
             for player in self.manager._players_in(self.instance):
                 loc_world._send_loc_del_to(player, x, z, 0, shape, angle)
-
-    def _reset(self, statue):
-        if self._current():
-            self._animate(statue, IDLE)

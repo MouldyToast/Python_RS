@@ -30,6 +30,7 @@ from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
 from content.bosses.toa.crondis_hazards import CrondisHazards
 from content.bosses.toa.crondis_palm import CrondisPalm
 from content.bosses.toa.crondis_spears import CrondisSpears
+from content.bosses.toa.encounter import Encounter
 from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
 from content.consumables.consumable_defs import POTIONS
@@ -684,7 +685,8 @@ class ToaInstanceScript(InstanceScript):
                                           self.server.combat_system.engage_npc, hazards),
             "containers": [],
         }
-        rs["spears"] = CrondisSpears(self.manager, session, rs)
+        rs["encounter"] = Encounter(self.manager, session, rs)
+        rs["spears"] = CrondisSpears(rs["encounter"])
         rs["palm"].ensure(self._mark_npc_collision)
 
         # Ground water containers: DEFERRED 2 ticks.  OBJ_ADD is a
@@ -714,8 +716,7 @@ class ToaInstanceScript(InstanceScript):
         if enter is not None:
             enter()
         if room.room_key == "crondis":
-            attempt = raid.team_deaths
-            self.manager.schedule(1, lambda: self._crondis_tick(instance, state, attempt, 0))
+            state["encounter"].schedule(1, self._crondis_tick, state, 0)
         elif room.room_key == "zebak":
             self._enter_zebak(instance, *actors)
         elif room.room_key == "wardens1":
@@ -733,14 +734,9 @@ class ToaInstanceScript(InstanceScript):
         if notify:
             state["acid"].clear()
 
-    def _crondis_active(self, session, rs):
-        raid = session.toa_raid
-        return (self.manager.session_for_id(session.id) is session and raid.current_room == "crondis"
-                and raid.game_state.get("crondis") is rs
-                and raid.room_states["crondis"].stage != toa_scaling.EncounterStage.COMPLETED)
-
     def _spawn_crondis_containers(self, session, rs):
-        if not self._crondis_active(session, rs):
+        encounter = rs["encounter"]
+        if not encounter.current() or encounter.room.stage == toa_scaling.EncounterStage.COMPLETED:
             return
         region = self.manager.regions.get(session.id)
         if region is None:
@@ -756,7 +752,7 @@ class ToaInstanceScript(InstanceScript):
 
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid
-        if not self._crondis_active(inst_session, rs):
+        if not rs["encounter"].active():
             return
         if not self._do_complete_room(inst_session, raid, raid.room_states["crondis"]):
             return
@@ -771,18 +767,14 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: crondis puzzle complete, "
                      f"session={inst_session.id}")
 
-    def _crondis_tick(self, session, rs, attempt, tick_no):
-        raid = session.toa_raid
-        if (not self._crondis_active(session, rs) or raid.team_deaths != attempt
-                or raid.room_states["crondis"].stage != toa_scaling.EncounterStage.STARTED):
-            return
+    def _crondis_tick(self, rs, tick_no):
         try:
             rs["palm"].tick(tick_no + 1)
             rs["acid"].tick(tick_no)
             rs["spears"].tick(tick_no)
             rs["crocs"].tick(rs["palm"], tick_no + 1)
         finally:
-            self.manager.schedule(1, lambda: self._crondis_tick(session, rs, attempt, tick_no + 1))
+            rs["encounter"].schedule(1, self._crondis_tick, rs, tick_no + 1)
 
     def _enter_zebak(self, session, npc, tail):
         for actor in (npc, tail):
@@ -815,6 +807,7 @@ class ToaInstanceScript(InstanceScript):
             "wave_direction": 1,
         }
 
+        rs["encounter"] = Encounter(self.manager, session, rs)
         for player in self.manager._players_in(session):
             player.npc_info_state.render_distance = 124
         for player in self.manager._players_in(session):
@@ -822,8 +815,7 @@ class ToaInstanceScript(InstanceScript):
 
         logger.info(f"toa: zebak spawned idx={npc.index}, "
                      f"tail idx={tail.index}")
-        self.manager.schedule(
-            2, lambda: self._zebak_tick(session, rs, 0))
+        rs["encounter"].schedule(2, self._zebak_tick, session, rs, 0)
 
     # ------------------------------------------------------------------
     # Visual FX helpers
@@ -869,16 +861,7 @@ class ToaInstanceScript(InstanceScript):
         npcs = self.manager.npcs
         return npcs.find(session.id, rs["zebak"]), npcs.find(session.id, rs["tail"])
 
-    def _zebak_active(self, session, rs):
-        raid = session.toa_raid
-        return (self.manager.session_for_id(session.id) is session and raid.current_room == "zebak"
-                and raid.game_state.get("zebak") is rs
-                and raid.room_states["zebak"].stage == toa_scaling.EncounterStage.STARTED)
-
     def _zebak_tick(self, session, rs, tick_no):
-        if not self._zebak_active(session, rs):
-            return
-
         zebak, tail = self._zebak_npc(session, rs)
 
         if zebak is None or getattr(zebak, "hp", 0) <= 0:
@@ -920,8 +903,7 @@ class ToaInstanceScript(InstanceScript):
         except Exception:
             logger.exception("toa: zebak tick error")
 
-        self.manager.schedule(
-            1, lambda: self._zebak_tick(session, rs, tick_no + 1))
+        rs["encounter"].schedule(1, self._zebak_tick, session, rs, tick_no + 1)
 
     # ------------------------------------------------------------------
     # HP-threshold special attack cycle
@@ -1166,7 +1148,7 @@ class ToaInstanceScript(InstanceScript):
         fight = session.toa_raid.game_state["zebak"]
 
         def land():
-            if not self._zebak_active(session, fight) or player not in toa_mechanics.challenge_targets(self.manager, session):
+            if player not in toa_mechanics.challenge_targets(self.manager, session):
                 return
             if acid:
                 try_poison(player, tick=self._tick(), severity=ACID_POISON_SEVERITY)
@@ -1174,7 +1156,7 @@ class ToaInstanceScript(InstanceScript):
             else:
                 apply_typeless_hit(player, damage)
 
-        self.manager.schedule(1, land)
+        fight["encounter"].schedule(1, land)
 
     def _roar_damage_check(self, session, rs):
         boulders = self.manager.npcs.members(session.id, lives=rs["boulders"])
@@ -1305,13 +1287,9 @@ class ToaInstanceScript(InstanceScript):
             session,
             "<col=3399ff>A tidal wave surges across the "
             "arena!</col>")
-        self.manager.schedule(
-            2, lambda: self._spawn_waves(session, rs))
+        rs["encounter"].schedule(2, self._spawn_waves, session, rs)
 
     def _spawn_waves(self, session, rs):
-        if not self._zebak_active(session, rs):
-            return
-
         direction = rs["wave_direction"]
         rs["wave_direction"] = -direction
 
@@ -1381,14 +1359,8 @@ class ToaInstanceScript(InstanceScript):
                     npc.anim_id = animation
                     npc.anim_delay = 0
 
-        def settle():
-            raid = session.toa_raid
-            if (self.manager.session_for_id(session.id) is session and raid.current_room == "zebak"
-                    and raid.game_state.get("zebak") is rs):
-                animate(ZEBAK_ANIM_DEAD, ZEBAK_TAIL_ANIM_DEAD)
-
         animate(ZEBAK_ANIM_DEATH, ZEBAK_TAIL_ANIM_DEATH)
-        self.manager.schedule(4, settle)
+        rs["encounter"].schedule(4, animate, ZEBAK_ANIM_DEAD, ZEBAK_TAIL_ANIM_DEAD, cleanup=True)
         self._clear_zebak_hazards(session, rs)
 
     def _clear_zebak_hazards(self, session, rs):
@@ -1448,7 +1420,7 @@ class ToaInstanceScript(InstanceScript):
         # Zebak kill → lifecycle completion + death cleanup
         if npc.type_id in ZEBAK_BOSS_IDS:
             rs = raid.game_state.get("zebak")
-            if rs is None or npc.life_id != rs["zebak"] or not self._zebak_active(session, rs):
+            if rs is None or npc.life_id != rs["zebak"] or not rs["encounter"].active():
                 return
             self._zebak_death_cleanup(session, rs)
             self._do_complete_room(session, raid, raid.room_states["zebak"])
@@ -1606,6 +1578,7 @@ class ToaInstanceScript(InstanceScript):
             state["crocs"].reset()
             state["acid"].clear()
             state["hazards"].clear()
+            state["spears"].reset()
             state["palm"].reset()
             crondis_waterfalls.restore(self.server.loc_world, session)
             for player, _ in players:
