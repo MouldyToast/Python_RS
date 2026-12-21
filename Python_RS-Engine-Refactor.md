@@ -8,34 +8,19 @@
 
 ## Current checkpoint
 
-- **Active item** — None. Item 3 reviewed at `8c4e8683c059135459ee911ebfcc037b38fc864e`.
-- **Caller map** — Input and combat queue NPC operations. Magic queues player
-  approaches. Scenery and ground items use static targets. Player main and bots
-  process keyed events around movement. Combat can narrow range, fishing stops
-  on lost reach and gathering persists. Following and NPC combat have separate owners.
-- **Comparison** — [Pinned OpenRune][or] shares early and late decisions between
-  player and NPC processors. Bartender uses negative range to wait for an
-  operation. Preserve Python's walk-only defaults for unbound clicks and its
-  replacement, delay, line-of-sight and stationary scenery rules.
-- **Plan** — Characterise moving targets, unreachable routes and missing handlers.
-  Correct fallback footprint handling, consolidate dispatch across movement,
-  then verify both suites and check for remaining callers.
-- **Changes** — Both movement phases now use one dispatch decision. A late
-  operation consumes the early approach request and can still ask to persist.
-  Unbound NPC options use the full footprint. No gameplay callers needed migration.
-- **Checks** — Four focused tests passed, including two failures reproduced
-  before their fixes. Node passed 323/323. The full Python run passed 1,887
-  of 1,895 with eight browser launch errors from a missing Chromium binary.
-  Seven passed on Chromium 149. Live login failed on the instance click trace,
-  then the fairy-ring varbit. It passed unchanged with server on CPU 0 and
-  Chromium on CPUs 1–8. Native and browser integration ran. Browser timing
-  remains variable. No skips or manual playtest.
-- **Next action** — Start item 4 in `engine/game/npc_world.py`. Trace NPC slot
-  reuse and delayed work through removal and respawn.
+- **Active item** — None. Items 1–3 reopened for gameplay review at
+  `5db6566a6f50b0aef6d7fce515cfd03908e65077`. Earlier fixes remain in place.
+  The test counts below describe the original changes. Those commits changed
+  no gameplay scripts. The review notes below identify possible duplication.
+- **Next action** — Resume item 1 in `engine/game/player_queue.py`. Trace
+  logout from a due callback through `PlayerMainProcess.process` and capture
+  the observed behaviour in a regression test. Review the queue owners below
+  before deciding which callers to migrate.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,
-remaining callers, checks and next action. Revalidate against the branch on resume.
+gameplay migrations, removals, retained mechanisms and reasons, remaining
+callers, checks and next action. Revalidate against the branch on resume.
 
 When verified, check the item and leave a short outcome beside it, including
 any deliberate exceptions and test results. A decision to keep existing behaviour
@@ -45,9 +30,12 @@ for setup, constraints and verification.
 
 ## Roadmap
 
-- [x] **1. Queue execution** — Preserved protected continuations, FIFO, next-pass nesting and caller-owned modal checks. Logout interrupts dispatch and removal clears pending work. All 1,884 Python and 323 Node tests passed across runs, including one isolated browser retry.
-- [x] **2. Resumable actions** — Protected replacements from stale movement, dialogue and production callbacks. Kept separate timing and cancellation rules. All 1,891 Python and 323 Node tests passed across runs, including an isolated browser retry.
-- [x] **3. Interaction decisions** — Shared dispatch before and after movement. Fixed stale approach requests and large NPC walk-only routes. Kept unbound clicks walk-only. All 1,895 Python and 323 Node tests passed across runs, including browser retries.
+- [ ] **1. Queue execution** — Reopened. Start in `engine/game/player_queue.py`.
+  Earlier work — Preserved protected continuations, FIFO, next-pass nesting and caller-owned modal checks. Logout interrupts the current callback batch and removal clears pending work. All 1,884 Python and 323 Node tests passed across runs, including one isolated browser retry.
+- [ ] **2. Resumable actions** — Reopened. Start in `engine/game/movement.py`.
+  Earlier work — Protected replacements from stale movement, dialogue and production callbacks. Kept separate timing and cancellation rules. All 1,891 Python and 323 Node tests passed across runs, including an isolated browser retry.
+- [ ] **3. Interaction decisions** — Reopened. Start in `engine/interact/interaction_processor.py`.
+  Earlier work — Shared dispatch before and after movement. Fixed stale approach requests and large NPC walk-only routes. Kept unbound clicks walk-only. All 1,895 Python and 323 Node tests passed across runs, including browser retries.
 - [ ] **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.
 - [ ] **5. Movement and collision** — `engine/game/step_factory.py`. Trace movement restrictions and occupancy through spawn, steps, teleport and deletion. Check overlapping footprints and actors allowed to pass through.
 - [ ] **6. Controllers** — `engine/process/controller_main_process.py`. Compare instance and encounter scheduling. Check room replacement, teardown and cancellation before sharing execution.
@@ -56,6 +44,56 @@ for setup, constraints and verification.
 - [ ] **9. World cycle** — `engine/game_cycle.py`. Reconcile world scheduling, player processing order and observer updates. Verify clock boundaries, sailing, login and logout with both clients.
 
 Read the game cycle early to understand timing. Leave changes to global ordering until the affected callers are understood. Review events alongside queues when tracing callbacks, even though event infrastructure has its own later pass.
+
+## Gameplay review for reopened items
+
+Review these candidates in item order. Keep each item's findings here until
+its review is complete, even when the current checkpoint changes.
+
+### 1. Queue execution
+
+- **Reproduced** — A due callback calling `PlayerLogoutProcess.queue_logout`
+  stopped subsequent queued callbacks, but `engine/process/player_main_process.py`
+  still published `player_tick` with `logged_in=False` in an isolated check.
+  Trace live logout paths and check which later phases can still run. The
+  check did not establish a live gameplay trigger or player-visible impact.
+- **Alchemy** — `content/skills/magic/alchemy.py` replaces a single
+  `alchemy_pending` entry and retries it from `player_tick`. Compare with
+  shared scheduling, preserving action delay, slot checks and cancellation
+  in `api/player_output/ui_api.py`.
+- **Combat and sailing** — Compare `process_player_combat_queue` in
+  `api/combat/combat.py` and its action delays with the player queue.
+  Sailing already calls `queue_action`. Review helm, cargo, shipyard and
+  login callbacks for repeated scheduling and cancellation logic. Preserve
+  ride identity, position checks and the order of effects.
+
+### 2. Resumable actions
+
+- **Fishing and firemaking** — Compare fishing's `_FishingAction` on the
+  interaction with firemaking's `_FmTask` and `_action_tick`. Firemaking
+  registers for production cancellation but advances separately. Check lost
+  reach, movement, ground log removal and independent animation deadlines.
+- **Magic** — Trace home teleport, Dream and Degrime in
+  `content/skills/magic/magic.py`. Compare their staged delays, movement
+  guards and interruption with `api/skills/production_task.py` and movement
+  scripts. Check when costs, rewards and cleanup occur.
+- **Gathering and repeated interactions** — Compare `api/skills/gathering_loc.py`
+  with hunter, farming, runecrafting and thieving. Trace what each
+  `keep_alive()` handler repeats, what replaces it and who stops it.
+  Identify shared execution while preserving skill-specific rolls and timing.
+
+### 3. Interaction decisions
+
+- **Following and combat** — Follow starts in the dispatcher and reroutes in
+  `engine/process/player_main_process.py`. Compare target validity, reach and
+  routing with `engine/interact/interaction_processor.py` and NPC combat.
+  Check where players and NPCs can share decisions as in [OpenRune][interact].
+- **Magic** — Trace direct interaction resets in `content/skills/magic/magic.py`
+  and `content/skills/magic/elemental_spells.py` against `api/player/actions.py`.
+  Check route, follow, combat and production cancellation before replacing them.
+- **Missing handlers** — Compare walk-only NPC and scenery clicks with
+  OpenRune's approach reset and default operation response. Document any
+  deliberate differences and test moving, missing and unreachable targets.
 
 ## Deferred work
 

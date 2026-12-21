@@ -36,6 +36,27 @@ dependency injection frameworks, Kotlin module layouts, Gradle, code generation,
 database services, `or-cache` and YAML. Obtain approval for a new subsystem
 or top-level package.
 
+## Gameplay review for every roadmap item
+
+Before editing, trace both callers of the shared operation and gameplay that
+implements the same behaviour independently. Search by behaviour across
+`content/`, `api/` and `engine/`. Include tick listeners, local queues,
+pending state, callbacks and direct mutations even when they never import
+the shared helper. Record each mechanism, its owner and callers, and the
+corresponding pinned OpenRune script and processor where available.
+
+Compare timing, replacement, protection, cancellation, failure and cleanup.
+Where the same execution rules apply, migrate the callers and retire the
+duplicate code and registrations in this item. Keep gameplay choices in
+content. Retain distinct mechanisms when concrete behaviour requires them.
+Verify the affected gameplay paths and search again for bypasses.
+
+Before checking off an item, record in the roadmap what migrated, what was
+removed, what stayed separate and why, and the checks supporting those
+decisions. Explain zero migrations with evidence from the gameplay paths.
+Keep the item open while relevant mechanisms remain unreviewed or needed
+migrations are outstanding. Give the next session a specific starting point.
+
 ## Setup and reference
 
 Reuse the checkout, dependencies and references. Prefer `/workspace/Python_RS`,
