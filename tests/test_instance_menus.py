@@ -13,7 +13,7 @@ from api.player_output.interfaces import InterfaceState
 from content.bosses.kbd.instance import KbdInstanceScript
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
-from engine.game.inv import _get_inv
+from engine.game.inv import INV_BANK, get_inv, _get_inv
 from engine.game.movement import telejump
 from engine.game.player_queue import delay, is_delayed, process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -322,6 +322,44 @@ class InstanceMenus(TestCase):
         self.assertFalse(self.manager.owner_index)
         self.regions.free.assert_called_once()
         self.jump.assert_not_called()
+
+    def test_failed_entry_preserves_exact_slots_without_inventory_updates(self):
+        self.inv[0] = None
+        self.inv[17] = (995, 50000)
+        self.regions.allocate.side_effect = OSError("map unavailable")
+        with patch("api.player_output.output._send_inv") as send:
+            with self.assertLogs("rsprox.instances.manager", level="WARNING"):
+                self.assertEqual(self.manager.create(self.player, "kbd", 100)[0], "failed")
+            self.assertIsNone(self.inv[0])
+            self.assertEqual(self.inv[17], (995, 50000))
+            send.assert_not_called()
+
+    def test_fee_rechecks_backpack_after_start_event_and_releases_room_on_shortfall(self):
+        bank = get_inv(self.player, INV_BANK)
+        bank[0] = (995, 100000)
+
+        def spend(**_):
+            self.inv[0] = (995, 49999)
+
+        self.bus.subscribe_unbound("instance_started", spend)
+        result = self.manager.create(self.player, "kbd", 100)
+        self.assertEqual(result[0], "failed")
+        self.assertEqual(self.inv[0], (995, 49999))
+        self.assertEqual(bank[0], (995, 100000))
+        self.assertFalse(self.manager.sessions)
+        self.assertFalse(self.server.npc_world.npcs)
+        self.regions.free.assert_called_once()
+
+    def test_full_inventory_is_debited_once_after_successful_spawn(self):
+        for slot in range(1, len(self.inv)):
+            self.inv[slot] = (4151, 1)
+        with patch("api.player_output.output._send_inv") as send:
+            instance = self.create(self.player)
+            self.assertEqual(self.inv[0], (995, 50000))
+            self.assertEqual(self.manager.join(self.player, instance, 101)[0], "joined")
+            send.assert_called_once()
+        self.assertEqual(self.inv[0], (995, 50000))
+        self.assertTrue(all(item == (4151, 1) for item in list(self.inv)[1:]))
 
     def test_failed_rejoin_preserves_previous_roster(self):
         instance = self.create(self.player)

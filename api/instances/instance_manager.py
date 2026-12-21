@@ -1,7 +1,9 @@
 import logging
 from dataclasses import replace
 
+from engine.game.inv import _get_inv, inv_has
 from net.session_output import send as send_packet
+from api.mechanics.service_payment import COINS, pay_service_fee
 
 from api.instances import instance_kill_timer, instance_timing
 from api.instances.instance_npcs import InstanceNpcs
@@ -29,65 +31,13 @@ def _default_telejump(session, x, z, level):
     telejump(session, x, z, level)
 
 
-COINS_OBJ = 995
-
-
-def _default_take_fee(player, amount):
-    """Remove `amount` coins (obj 995) from the inventory.  Returns
-    False (inventory untouched) on shortfall.  OpenRune invTakeFee."""
-    from engine.game.inv import _get_inv, INV_INVENTORY
-    from api.player_output.output import _send_inv
-    inv = _get_inv(player)
-    total = sum(e[1] for e in inv if e and e[0] == COINS_OBJ)
-    if total < amount:
-        return False
-    remaining = amount
-    for i, e in enumerate(inv):
-        if remaining <= 0:
-            break
-        if e and e[0] == COINS_OBJ:
-            take = min(e[1], remaining)
-            left = e[1] - take
-            inv[i] = (COINS_OBJ, left) if left > 0 else None
-            remaining -= take
-    _send_inv(player, INV_INVENTORY, inv)
-    return True
-
-
-def _default_give_coins(player, amount):
-    """Refund coins to an existing stack or the first empty slot.
-    OpenRune invAdd("obj.coins")."""
-    from engine.game.inv import _get_inv, INV_INVENTORY
-    from api.player_output.output import _send_inv
-    inv = _get_inv(player)
-    for i, e in enumerate(inv):
-        if e and e[0] == COINS_OBJ:
-            inv[i] = (COINS_OBJ, e[1] + amount)
-            break
-    else:
-        for i, e in enumerate(inv):
-            if e is None:
-                inv[i] = (COINS_OBJ, amount)
-                break
-        else:
-            logger.warning(f"coin refund lost - {player.username} "
-                           f"inventory full ({amount} coins)")
-            return False
-    _send_inv(player, INV_INVENTORY, inv)
-    return True
-
-
 # ======================================================================
 # Manager
 # ======================================================================
 
 class InstanceManager:
     def __init__(self, region_manager, server,
-                 mes=_default_mes, do_telejump=_default_telejump,
-                 take_fee=_default_take_fee,
-                 give_coins=_default_give_coins):
-        self._take_fee = take_fee
-        self._give_coins = give_coins
+                 mes=_default_mes, do_telejump=_default_telejump):
         self._regions_backend = region_manager
         self._server = server
         self._mes = mes
@@ -129,24 +79,30 @@ class InstanceManager:
         spec = get_settings(key)
         if spec is None:
             return ("failed", f"Unknown instance type '{key}'.")
-        if spec.fee > 0 and not self._take_fee(owner, spec.fee):
-            return ("failed", f"You need {spec.fee:,} coins to create this instance.")
+        fee = spec.fee
+        shortfall = ("failed", f"You need {fee:,} coins to create this instance.")
+        if fee > 0 and not inv_has(_get_inv(owner), COINS, fee):
+            return shortfall
 
         session = self._allocate_session(owner_id, spec, access, code)
         if session is None:
-            failure = "No instance space available, try again shortly."
-        else:
-            self._start_session(session, current_tick)
-            if spec.spawn_on_first_join or self.npcs.spawn_configured(session, current_tick):
-                logger.info("Instance created: id=%s key=%s owner=%s region_uid=%s",
-                            session.id, key, owner_id, session.region.uid)
-                return ("created", session, self._enter_coord(session))
+            return ("failed", "No instance space available, try again shortly.")
+        self._start_session(session, current_tick)
+        if not spec.spawn_on_first_join and not self.npcs.spawn_configured(session, current_tick):
             self.destroy(session)
-            failure = "No NPC space available, try again shortly."
+            return ("failed", "No NPC space available, try again shortly.")
 
-        if spec.fee > 0:
-            self._give_coins(owner, spec.fee)
-        return ("failed", failure)
+        # Start listeners may have changed the backpack. Charge its live contents once.
+        if fee > 0:
+            from api.player_output.output import _send_inv
+            funds = pay_service_fee(owner, fee, allow_bank=False)
+            if funds is None:
+                self.destroy(session)
+                return shortfall
+            _send_inv(owner, funds.inv_id, funds)
+        logger.info("Instance created: id=%s key=%s owner=%s region_uid=%s",
+                    session.id, key, owner_id, session.region.uid)
+        return ("created", session, self._enter_coord(session))
 
     def create_server_owned(self, key, access="friends"):
         spec = get_settings(key)

@@ -27,14 +27,16 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**Service payments and instance entry** — Compare OpenRune InstanceManager.create,
-canAffordFee and invTakeFee against InstanceManager.create, instance_menus,
-api/mechanics/service_payment.py and engine/game/inv.py. Check the duplicated
-coin loops and whether failed placement or partial NPC creation changes
-inventory slots or sends unnecessary updates. Preserve inventory-only
-entry, existing bank policies elsewhere, event order and reselection
-checks. Verify payment, refusal, full inventory, failed allocation and
-rejoin through tests/test_instance_menus.py and affected service callers.
+**Dialogue choice ownership** — Compare the pinned api/player/dialogue/Dialogue.kt
+choice2–choice5 and ProtectedAccess with api/player_output/dialogs.py,
+api/instances/instance_menus.py and a second live multi-step dialogue.
+Trace the response from packet dispatch to resumption. The instance menu
+couples row offsets to the owner state and maps choices to access strings
+twice. Check whether existing Python operations already support semantic
+choices before adding anything. Keep access policy with the instance owner.
+Test cancellation, invalid rows, superseded prompts, logout, changed
+ownership and fee revalidation through the registered handlers. Start with
+tests/test_instance_menus.py. Keep raid features paused.
 
 ## Verification commands
 

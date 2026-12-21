@@ -2,7 +2,7 @@ import logging
 import random
 
 from api.account.character.persistence_registry import PersistenceSegment
-from api.bank.bank_storage import MAX_STACK_SIZE, remove_banked_item
+from api.bank.bank_storage import MAX_STACK_SIZE
 from api.combat.combat_commons.combat_effects import replace_active_prayers
 from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.config import refs
@@ -11,6 +11,7 @@ from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceRoom, InstanceSettings, register_settings
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
+from api.mechanics.service_payment import pay_split_fee
 from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
 from api.player.worn.equipment_checks import held_item
 from api.player_output.dialogs import choice_dialog, mesbox
@@ -38,7 +39,7 @@ from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
 from content.consumables.consumable_defs import POTIONS
 from engine.game.inv import (
-    INV_BANK, INV_GRAVESTONE, Inv, InventoryTargets, _get_inv, get_inv, inv_add, inv_count,
+    INV_GRAVESTONE, Inv, InventoryTargets, _get_inv, get_inv, inv_add, inv_count,
     inv_remove, inv_send,
 )
 from engine.game.item import item_meta
@@ -249,7 +250,6 @@ class ToaRetrieval(PersistenceSegment):
     key = "toa_retrieval_locked"
     INTERFACE = refs.interfaces.gravestone_retrieval
     ITEMS = (INTERFACE, 3)
-    COINS = 995
 
     def __init__(self, bus, server):
         self.server = server
@@ -370,16 +370,12 @@ class ToaRetrieval(PersistenceSegment):
             self.collect(session, chest)
             return
         fee = self.fee(session, chest)
-        inv = _get_inv(session)
-        payment = inv.copy()
-        carried = inv_remove(payment, self.COINS, fee)
-        remainder = fee - carried
-        if remainder and not remove_banked_item(session, get_inv(session, INV_BANK), self.COINS, remainder):
+        carried = pay_split_fee(session, fee)
+        if carried is None:
             mes(session, f"You need at least {fee:,} coins to unlock your retrieval service.")
             return
         if carried:
-            inv.apply(payment)
-            inv_send(session, inv)
+            inv_send(session, _get_inv(session))
         self.display_fee(session, 0)
         mes(session, "You've unlocked the contents of the retrieval service.")
 
