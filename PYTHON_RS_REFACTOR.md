@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, share NPC crawl timing between routed movement and combat.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, give Crondis waterfalls a live depletion and refill cycle.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,22 +69,22 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · NPC movement speed
+## Active batch · Crondis waterfalls and item targeting
 
-Start with tests/test_food.py active_crocodile. Compare the spawnWave
-MoveSpeed.Crawl assignment and NpcMovementProcessor.processMoveSpeed
-with NpcApproach.crawl_to, NpcWorld.step_npc and combat_nvp chase
-and step-away. Reproduce two consecutive steps towards a player and
-test switching between player and palm on consecutive ticks. Move the
-cadence check to the shared movement owner, counting only successful
-steps. Preserve ordinary movement, freeze, collision and life resets.
+Start with cache 2796 in tests/test_food.py and the registered
+_on_fill_container. Compare CrondisPuzzleScript.fill, fillFromEmpty,
+drink and CrondisPuzzleEncounter.drainWaterfall with LocWorld
+swap_temporarily and process_reverts. Only 45398 has water. Verify
+the four placements, ordinary Fill and item use, stale and empty
+targets, 128 ticks minus 18 per extra player, wipe, completion, region
+release and energy. Move waterfall handling out of the instance script.
 
-Then check CrondisPuzzleScript.fill and drainWaterfall with LocWorld
-temporary swaps. Only 45398 has water. Verify depletion, party-scaled
-refill, wipe, region release and energy. Trace on_op_npc_u_specific
-through the dispatcher before using it for palms. Keep Wardens charging,
-obelisk attacks, phase progression, HP scaling and reward access separate
-from 11690 startup.
+Then trace on_op_npc_u_specific through InteractionDispatcher and
+start_npc_op. The component handler currently bypasses that registration.
+Test held-slot validation, NPC identity and approach at dispatch and
+arrival before using it for palms. Preserve pet and spell handlers.
+Keep Wardens charging, obelisk attacks, phase progression, HP scaling
+and reward access separate from 11690 startup.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

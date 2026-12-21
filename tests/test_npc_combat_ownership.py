@@ -72,8 +72,14 @@ class NpcCombatOwnershipTest(unittest.TestCase):
         self.assertFalse(npc.targeting.update(npc, combat.engage_npc))
         self.assertFalse(combat.engage_npc(npc, replacement))
         self.assertIsNone(npc.target_index)
+        npc.crawling = True
+        npc.last_step_tick = 100
+        npc.attack_effect = object()
         npc.respawn()
         self.assertIsNone(npc.targeting)
+        self.assertIsNone(npc.attack_effect)
+        self.assertFalse(npc.crawling)
+        self.assertLess(npc.last_step_tick, 99)
 
     def test_only_actual_target_can_drive_the_npc_swing(self):
         self.npc.target_index = self.second.player_index

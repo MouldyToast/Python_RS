@@ -1,4 +1,3 @@
-from dataclasses import dataclass, field
 from random import choice, randint
 
 from api.bosses.dsl.boss_dsl import ability
@@ -11,7 +10,7 @@ from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MELEE
 from api.stats.stats import STAT_PRAYER
 from api.combat.combat_position import edge_distance
 from api.combat.npc_targeting import EncounterTargeting
-from api.npc.approach import NpcApproach
+from api.npc.approach import approach_edge
 from content.bosses.toa import crondis_container
 from content.bosses.toa.toa_mechanics import challenge_targets
 
@@ -51,12 +50,6 @@ def bite_attack(hazards):
                    hit=Hit(Accuracy(Custom(roll)), "melee", delay=1, impact=impact))
 
 
-@dataclass
-class Crocodile:
-    wake_at: int
-    approach: NpcApproach = field(default_factory=NpcApproach)
-
-
 class CrondisCrocodiles:
     def __init__(self, instance, manager, locs, engage_npc, hazards):
         self.bite = bite_attack(hazards)
@@ -87,8 +80,8 @@ class CrondisCrocodiles:
         self.actors.pop(npc.life_id, None)
 
     def _candidates(self, npc):
-        actor = self.actors.get(npc.life_id)
-        if (actor is None or self.elapsed < actor.wake_at
+        wake_at = self.actors.get(npc.life_id)
+        if (wake_at is None or self.elapsed < wake_at
                 or self.instance.toa_raid.current_room != "crondis"):
             return ()
         return challenge_targets(self.manager, self.instance)
@@ -111,7 +104,8 @@ class CrondisCrocodiles:
             croc.hp = croc.max_hp
             if palm is not None:
                 croc.face_tile(palm.cur_x + palm.size // 2, palm.cur_z + palm.size // 2)
-            self.actors[croc.life_id] = Crocodile(elapsed + WAKE_TICKS)
+            self.actors[croc.life_id] = elapsed + WAKE_TICKS
+            croc.crawling = True
             croc.attack_effect = self.bite
             croc.targeting = EncounterTargeting(
                 self._candidates, priority=self._carrying_water, retaliate=self._retaliate,
@@ -127,12 +121,12 @@ class CrondisCrocodiles:
                 self._spawn_wave(elapsed, palm.npc)
 
         for croc in members:
-            actor = self.actors[croc.life_id]
-            if croc.dead or croc.hp <= 0 or elapsed < actor.wake_at:
+            wake_at = self.actors[croc.life_id]
+            if croc.dead or croc.hp <= 0 or elapsed < wake_at:
                 continue
             fighting = croc.targeting.update(croc, self.engage_npc)
             target = palm.npc if palm.water and not fighting else None
-            if not actor.approach.crawl_to(croc, target):
+            if not approach_edge(croc, target):
                 continue
             tick = self.manager._tick()
             if tick < croc.action_delay:

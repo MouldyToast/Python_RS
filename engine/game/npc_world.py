@@ -48,6 +48,8 @@ class Npc:
                                     # onto a player (stationary bosses like
                                     # Zebak that must face a fixed direction)
 
+    crawling: bool = field(default=False, init=False)
+    last_step_tick: int = field(default=-2, init=False)
     cur_x: int = 0
     cur_z: int = 0
     # per-tick outputs consumed by npc_info
@@ -102,8 +104,8 @@ class Npc:
     last_combat: int = 0
     aggressive_player: int = -1
     attacking_player: int = -1
-    targeting: object = None
-    attack_effect: object = None
+    targeting: object = field(default=None, init=False)
+    attack_effect: object = field(default=None, init=False)
     target_combat: object = None
     aggressive_combat: object = None
     last_attack: int = 0
@@ -195,8 +197,7 @@ class Npc:
         self.frozen_until = 0
         self.freeze_immune_until = 0
         self.target_index = None
-        self.targeting = None
-        self.attack_effect = None
+        _clear_encounter(self)
         self.target_combat = self.aggressive_combat = None
         self.attacking_player = self.aggressive_player = -1
         self.last_attack = self.last_combat = self.action_delay = 0
@@ -232,6 +233,13 @@ class Npc:
 
 
 _STAT_FIELDS = ("attack", "strength", "defence", "magic", "ranged")
+
+
+def _clear_encounter(npc):
+    npc.targeting = None
+    npc.attack_effect = None
+    npc.crawling = False
+    npc.last_step_tick = -2
 
 
 def npc_effective_level(npc, defs, stat):
@@ -383,8 +391,7 @@ class NpcWorld:
             return False
         zone = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
         self._zone_index.get(zone, set()).discard(npc.index)
-        npc.targeting = None
-        npc.attack_effect = None
+        _clear_encounter(npc)
         del self.npcs[npc.index]
         return True
 
@@ -446,7 +453,10 @@ class NpcWorld:
     def step_npc(self, npc, dx, dz):
         if self.get(npc.index) is not npc or npc.teleport_jump is not None:
             return
+        if npc.crawling and self.tick <= npc.last_step_tick + 1:
+            return
         old_x, old_z = npc.cur_x, npc.cur_z
+        npc.last_step_tick = self.tick
         npc.cur_x += dx
         npc.cur_z += dz
         npc.moved = MOVE_WALK

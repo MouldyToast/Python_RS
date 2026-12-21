@@ -2103,6 +2103,50 @@ class FoodTests(unittest.TestCase):
         self.land_bite(self.server.tick + 1)
         self.assertEqual((self.player.hp, container.water(self.player, 0)), (99, 100))
 
+    def test_crondis_crawl_survives_player_and_palm_target_switches(self):
+        from api.combat.combat_scripts.combat_nvp import npc_combat_tick
+        from engine.routefinder.collision_map import CollisionFlagMap
+
+        instance, state, croc = self.active_crocodile()
+        world = self.server.npc_world
+        world.collision = CollisionFlagMap()
+        for dx in range(-5, 6):
+            for dz in range(-5, 6):
+                world.collision.set(croc.cur_x + dx, croc.cur_z + dz, 0, 0)
+        palm = state["palm"]
+        palm.absorb(palm.npc, 30)
+        self.player.cur_x = croc.cur_x + 3
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        self.advance_death(3)
+
+        def advance():
+            self.advance_death(1)
+            world.pre_tick(self.server.tick)
+            world.process_tick()
+            npc_combat_tick(self.server, None, self.server.combat_system.npc_combat,
+                            self.player, self.player.combat, self.server.tick)
+            world.post_tick()
+            return croc.cur_x, croc.cur_z
+
+        start = croc.cur_x, croc.cur_z
+        first = advance()
+        self.assertEqual(first, (start[0] + 1, start[1]))
+        self.assertEqual(advance(), first)
+        second = advance()
+        self.assertEqual(second, (start[0] + 2, start[1]))
+        self.inv[0] = None
+        self.assertEqual(advance(), second)
+        self.assertIsNotNone(croc.route_destination)
+        third = advance()
+        self.assertNotEqual(third, second)
+        # Turn back west so the east spawn stays inside the challenge.
+        self.player.cur_x, self.player.cur_z = third[0] - 3, third[1]
+        self.inv[0] = (27295, 1)
+        self.raid_door(45398)
+        self.assertEqual(advance(), third)
+        self.assertEqual(advance(), (third[0] - 1, third[1]))
+
     def test_crondis_targets_live_water_carrier_then_palm_and_rejects_ghost(self):
         instance, state, croc = self.active_crocodile()
         self.inv[0] = (27295, 1)
