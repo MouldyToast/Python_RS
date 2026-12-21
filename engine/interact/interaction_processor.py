@@ -23,13 +23,7 @@ def process_interaction(session, map_loader, bus, tick):
     interaction.ap_range_called = False
     interaction.persist = False
 
-    interaction_step = _step(session, interaction, before_movement=True)
-    if interaction_step == "fire_op":
-        _fire_op(session, interaction, bus, tick)
-    elif interaction_step == "fire_ap":
-        _fire_ap(session, interaction, bus, tick)
-
-    if interaction_step in ("fire_op", "fire_ap"):
+    if _dispatch_in_range(session, interaction, bus, tick, before_movement=True):
         if session.interaction is not interaction:
             # A replacement interaction starts on the next tick.
             return
@@ -53,12 +47,8 @@ def process_interaction(session, map_loader, bus, tick):
         if not _validate(session, interaction):
             _abort(session, interaction)
             return
-        interaction_step = _step(session, interaction, before_movement=False)
-        if interaction_step == "fire_op":
-            _fire_op(session, interaction, bus, tick)
-        elif interaction_step == "fire_ap":
-            _fire_ap(session, interaction, bus, tick)
-        elif interaction_step == "unreachable":
+        fired = _dispatch_in_range(session, interaction, bus, tick, before_movement=False)
+        if not fired and not _has_moved(session) and _route_empty(session):
             from api.player_output.output import _msg
             _msg(session, "I can't reach that!")
             _abort(session, interaction)
@@ -68,16 +58,21 @@ def process_interaction(session, map_loader, bus, tick):
         _clear(session)
 
 
-def _step(session, interaction, *, before_movement):
-    stationary = not before_movement and not _has_moved(session)
-    can_operate = interaction.pathing_target is not None or stationary
-    if interaction.has_op_trigger and can_operate and _in_op_range(session, interaction):
-        return "fire_op"
-    if interaction.has_ap_trigger and _in_ap_range(session, interaction):
-        return "fire_ap"
-    if stationary and _route_empty(session):
-        return "unreachable"
-    return "continue"
+def _dispatch_in_range(session, interaction, bus, tick, *, before_movement):
+    """Prefer operations. Static targets require a stationary post-movement check."""
+    can_operate = interaction.pathing_target is not None or (
+        not before_movement and not _has_moved(session)
+    )
+    operate = interaction.has_op_trigger and can_operate and _in_op_range(session, interaction)
+    if not operate and not (interaction.has_ap_trigger and _in_ap_range(session, interaction)):
+        return False
+
+    # Only the current handler can request another approach. An early request
+    # must not keep a completed late operation alive.
+    interaction.ap_range_called = False
+    _publish(session, interaction, bus, tick)
+    interaction.interacted = operate or not interaction.ap_range_called
+    return True
 
 
 def _in_op_range(session, interaction):
@@ -172,24 +167,6 @@ def _publish(session, interaction, bus, tick):
     kwargs["interaction"] = interaction
 
     bus.publish(interaction.bus_event, interaction.bus_key, **kwargs)
-
-
-def _fire_op(session, interaction, bus, tick):
-    _publish(session, interaction, bus, tick)
-    interaction.interacted = True
-
-
-def _fire_ap(session, interaction, bus, tick):
-    """Let an approach handler request continued movement via set_ap_range."""
-    interaction.ap_range_called = False
-    _publish(session, interaction, bus, tick)
-    interaction.interacted = True
-
-    if session.interaction is not interaction:
-        # The replacement interaction owns routing after re-engagement.
-        return
-    if interaction.ap_range_called:
-        interaction.interacted = False
 
 
 def _abort(session, interaction):

@@ -173,7 +173,7 @@ class InteractionDispatcher:
         replace_action(session, self.bus)
 
         if not start_npc_op(session, npc, self.npc_world, self.bus, op, op_text, info, client_request=True):
-            self._walk_adjacent(session, npc.cur_x, npc.cur_z)
+            self._walk_adjacent(session, npc.cur_x, npc.cur_z, npc.size, npc.size)
             return
         session.player_info_state.set_face_entity(npc.index)
 
@@ -450,7 +450,7 @@ class InteractionDispatcher:
 
     @staticmethod
     def _walk_adjacent(session, tx, tz, tw=1, tl=1):
-        """Route to the edge of an NPC's footprint."""
+        """Route to the edge of a player or NPC footprint."""
         return InteractionDispatcher._walk_to_loc(
             session, tx, tz, tw, tl,
             loc_shape=_NPC_REACH_SHAPE, loc_angle=0, block_access=0)
