@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, verify live scenery ownership for the Het board.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, restore covered static scenery when Het mirrors move.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,19 +69,24 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Het board and mirror transactions
+## Active batch · Het scenery restoration and mirror transactions
 
-Start with the registered 46164 route and barrier 45135 in tests/test_food.py.
-Het's 11706 is protected only. Keep damage, XP and exit 45131 locked until
-HetBoard and HetBeam can actually weaken the seal. Compare HetBoard.build,
-solidify, refresh and clear with LocWorld and Encounter.schedule. Verify
-a board can replace only its own placements, including a second draft
-in one attempt, a wipe during rise and a reused region. Separate collision
-and zone updates from board rules. Preserve underlying static scenery.
+Start with a cached 46164 route and barrier 45135 in tests/test_food.py.
+Two loose mirror spawns (3689, 5285) and (3675, 5289) cover nonblocking
+45325 on layer 2 in cache 2796. The third (3675, 5271) is empty on that
+layer. Test both cases first. Extend LocWorld's placement ownership to
+restore the original shape, angle, collision and observer output on
+removal. Avoid scanning all world locations per piece. Do not restore
+over a newer placement or leave a deleted marker hiding static scenery.
+Compare HetBoard.build, solidify, refresh and clear with LocPlacement
+and Encounter.schedule. Verify a second draft in one attempt, a wipe
+during the two-tick rise and a reused region. Keep 11706 protected and
+damage, XP and exit 45131 locked until the beam can weaken the seal.
 
-Use the pinned pack source HetPuzzleTables.kt for four layouts and team
-health. Its 64104 and 64105 are server-only and absent from cache 2796.
-Verify source coordinates, footprint and placements against the packed map.
+Use pinned HetPuzzleTables.kt for four layouts and team health.
+Its 64104 and 64105 are server-only and absent from cache 2796.
+Check all four layouts against the copied map, including shape 11
+mirrors and shape 10 barriers, both blocking one tile.
 Trace HetPuzzleScript pickup, place, rotate, push and clean for 27296
 and 45455–45457. Test full inventory, failed transfer rollback, dirty
 and fixed restrictions, two observers, removal on departure and reset.

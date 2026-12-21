@@ -50,6 +50,29 @@ class RegionAllocationTests(unittest.TestCase):
         manager.free(second)
         self.assertFalse(_zone_queue.pending)
 
+    def test_old_placement_cannot_remove_identical_scenery_in_reused_region(self):
+        self.addCleanup(_zone_queue.clear_pending)
+        loader = new_loader()
+        manager = InstanceRegionManager(loader)
+        world = manager.loc_world = LocWorld(loader.collision, {})
+        first = manager.allocate([257])
+        x, z = first.base_x, first.base_z
+        old = world.place_loc(x, z, 0, 45459, 10, 3)
+        manager.free(first)
+        second = manager.allocate([257])
+        self.addCleanup(manager.free, second)
+        self.assertEqual((second.base_x, second.base_z), (x, z))
+        current = world.place_loc(x, z, 0, 45459, 10, 3)
+        collision = loader.collision.get(x, z, 0)
+        self.assertFalse(old.remove())
+        self.assertEqual(loader.collision.get(x, z, 0), collision)
+        self.assertEqual(world.live_loc_is(x, z, 0, 45459), (10, 3))
+        self.assertEqual(len(_zone_queue.pending), 1)
+        self.assertTrue(current.remove())
+        self.assertFalse(current.remove())
+        self.assertEqual(len(_zone_queue.pending), 2)
+        self.assertEqual(world.live_loc_is(x, z, 0, 45459), (None, None))
+
     def test_source_load_failure_returns_the_slot(self):
         for name, allocate in (
             ("square", lambda manager: manager.allocate([257])),

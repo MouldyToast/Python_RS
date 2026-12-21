@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from random import randint, sample
 
+from engine.game.loc_world import LocPlacement
 from api.player_output.map_effects import spotanim_map_for
 from content.bosses.toa.toa_mechanics import challenge_targets
 
@@ -22,6 +23,7 @@ class Trail:
     z: int
     direction: int
     start: int
+    orb: LocPlacement
 
     def reaches(self, player, tick):
         distance = (player.cur_z - self.z) * self.direction
@@ -50,9 +52,7 @@ class CrondisAcid:
 
     def clear(self):
         for trail in self.trails:
-            shape, angle = self.world.live_loc_is(trail.x, trail.z, 0, ORB)
-            if shape is not None:
-                self.world.remove_loc(trail.x, trail.z, 0, ORB, shape, angle)
+            trail.orb.remove()
         self.trails.clear()
 
     def tick(self, tick):
@@ -71,5 +71,5 @@ class CrondisAcid:
                 x, z = self.instance.region.to_instance(sx, sz)
                 self.world.play_loc_sound(x + 2, z, 0, ORB_SOUND, viewers, radius=14)
                 for offset in sample(range(5), randint(2, 3)):
-                    self.world.place_loc(x + offset, z, 0, ORB, 10, 0, duration=3)
-                    self.trails.append(Trail(x + offset, z, direction, tick + TRAIL_DELAY))
+                    orb = self.world.place_loc(x + offset, z, 0, ORB, 10, 0, duration=3)
+                    self.trails.append(Trail(x + offset, z, direction, tick + TRAIL_DELAY, orb))

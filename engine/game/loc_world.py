@@ -236,6 +236,21 @@ class _Revert:
     discard: Callable | None
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class LocPlacement:
+    _world: "LocWorld"
+    _key: tuple[int, int, int, int]
+    _entry: dict
+
+    def remove(self):
+        if self._world._changes.get(self._key) is not self._entry:
+            return False
+        x, z, level, _ = self._key
+        loc = self._entry
+        self._world.remove_loc(x, z, level, loc["id"], loc["shape"], loc["angle"])
+        return True
+
+
 class LocWorld:
     """Registry of dynamic loc changes (opened doors, etc.)."""
 
@@ -382,19 +397,17 @@ class LocWorld:
     def place_loc(self, x, z, level, loc_id, shape, angle, *, duration=None, on_despawn=None):
         self.loc_add(x, z, level, loc_id, shape, angle)
         _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
-        if duration is None:
-            return
-
         key = (x, z, level, self._shape_to_layer(shape))
-        placement = self._changes[key]
+        placement = LocPlacement(self, key, self._changes[key])
+        if duration is None:
+            return placement
 
         def expire(viewers):
-            if self._changes.get(key) is placement:
-                self.remove_loc(x, z, level, loc_id, shape, angle)
-                if on_despawn is not None:
-                    on_despawn(viewers)
+            if placement.remove() and on_despawn is not None:
+                on_despawn(viewers)
 
         self.schedule_revert(key, expire, duration, tiles=((x, z),))
+        return placement
 
     def swap_if_live(self, x, z, level, original, replacement, *, duration=None):
         shape, angle = self.live_loc_is(x, z, level, original)

@@ -58,10 +58,12 @@ class Shrine:
         self.manager._tick_timed = Mock()
         self.manager.sessions = {}
         self.manager.regions = {self.instance.id: self.region}
-        loc_world = SimpleNamespace(
-            place_loc=lambda *args: self.record("cloud", *args),
-            remove_loc=lambda *args: self.record("remove_cloud", *args),
-        )
+
+        def place_loc(*args):
+            self.record("cloud", *args)
+            return SimpleNamespace(remove=lambda: self.record("remove_cloud", *args))
+
+        loc_world = SimpleNamespace(place_loc=place_loc)
         combat = SimpleNamespace(
             equipment=None, engage_npc=Mock(), npc_combat=dict.fromkeys(zulrah_mechanics.FORMS.values(), object()),
         )

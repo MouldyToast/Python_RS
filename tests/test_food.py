@@ -2401,6 +2401,23 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(palm.water, 175)
         self.assertIsNone(self.inv[2])
 
+    def test_crondis_wipe_preserves_identical_replacement_orb_and_its_timer(self):
+        instance, state = self.enter_crondis()
+        self.pass_crondis_barrier(instance)
+        self.advance_death(1)
+        apply_typeless_hit(self.player, self.player.hp)
+        self.advance_death(8)
+        world = self.server.loc_world
+        first, second = state["acid"].trails[-2:]
+        world.place_loc(first.x, first.z, 0, 45403, 10, 0, duration=20)
+        self.advance_death(1)
+        self.assertFalse(state["acid"].trails)
+        self.assertEqual(world.live_loc_is(second.x, second.z, 0, 45403), (None, None))
+        self.assertEqual(world.live_loc_is(first.x, first.z, 0, 45403), (10, 0))
+        self.assertEqual(world.remaining_ticks(first.x, first.z, 0, 10), 20)
+        world.process_reverts(20, ())
+        self.assertEqual(world.live_loc_is(first.x, first.z, 0, 45403), (None, None))
+
     def test_crondis_acid_shares_spear_cooldown_and_history(self):
         from net.effect_codecs import map_anim
 
@@ -2454,7 +2471,7 @@ class FoodTests(unittest.TestCase):
     def test_crondis_acid_south_reaches_only_forward_tiles_in_order(self):
         from content.bosses.toa.crondis_acid import Trail
 
-        trail = Trail(42, 100, 1, 10)
+        trail = Trail(42, 100, 1, 10, Mock())
         self.player.cur_x = 42
         for distance, first in ((1, 11), (3, 11), (4, 12), (7, 13), (10, 14)):
             with self.subTest(distance=distance):

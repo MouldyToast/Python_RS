@@ -76,8 +76,8 @@ class ZulrahFight:
             return
         self.closed = True
         if self.manager.regions.get(self.instance.id) is self.region:
-            for x, z in self.clouds:
-                self.server.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+            for _, placement in self.clouds.values():
+                placement.remove()
         self.clouds.clear()
         for npc in self.snakelings:
             self.manager.npcs.remove(self.instance, npc)
@@ -203,19 +203,22 @@ class ZulrahFight:
     def cloud(self, x, z):
         key = (x, z)
         expires = self.manager._tick() + 30
-        if key not in self.clouds:
-            self.server.loc_world.place_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+        if key in self.clouds:
+            _, placement = self.clouds[key]
+        else:
+            placement = self.server.loc_world.place_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
             self.run.schedule(1, lambda: self.tick_cloud(key))
-        self.clouds[key] = expires
+        self.clouds[key] = expires, placement
         _synth_sound(self.player, 1930)
 
     def tick_cloud(self, key):
         x, z = key
         if max(abs(self.player.cur_x - x), abs(self.player.cur_z - z)) <= 1:
             self.damage(randint(1, 4))
-        if self.manager._tick() >= self.clouds[key]:
+        expires, placement = self.clouds[key]
+        if self.manager._tick() >= expires:
             del self.clouds[key]
-            self.server.loc_world.remove_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+            placement.remove()
             _synth_sound(self.player, 795 + randrange(2))
         else:
             self.run.schedule(1, lambda: self.tick_cloud(key))
