@@ -1,47 +1,55 @@
 # Python_RS agent instructions
 
-Read this guide and [the live plan](PYTHON_RS_REFACTOR.md) in full before work.
-The plan is the only checkpoint. Editing these guides or quoting a prompt
-does not start a review.
+Read this guide and the [engine roadmap](Python_RS-Engine-Refactor.md) before
+work. The repository roadmap is the only engine refactor checkpoint.
+Editing documentation or discussing the plan does not start implementation.
 
-## Eight objectives
+## One responsibility per session
 
-1. **Map the target before editing.** For a targeted refactor, read the
-   named file in full. Account for every function, class and module-level
-   responsibility. For a wider target, do this for every module in scope.
-   Trace callers, dependencies, state changes, failure, interruption,
-   cleanup and tests. Finish the map, comparison and ordered plan before
-   changing production code or tests.
-2. **Search the whole repository.** Find existing capabilities, duplicate
-   handling and misplaced responsibilities by behaviour, state access and
-   name. Check indirect callers, discovery, registrations, callbacks,
-   inheritance and partial implementations before declaring code unused.
-3. **Compare with the pinned OpenRune revision.** Follow real scripts through
-   API and engine in both directions. Adopt useful ownership and lifecycle
-   ideas selectively in idiomatic Python. Skip unrelated features and layouts.
-4. **Give each responsibility one owner.** Reuse existing operations.
-   Content defines gameplay, the API exposes reusable operations and the
-   engine owns shared execution and lifecycle. Move misplaced logic and
-   consolidate duplicates while preserving distinct failure guarantees.
-   Require a live caller and a demonstrated gap before adding an API.
-5. **Simplify the code.** Improve names, control flow and function boundaries.
-   Remove proven dead code, redundant abstractions, pass-through wrappers,
-   historical notes and comments that restate the code. Keep explanations
-   of intent, constraints and non-obvious behaviour.
-6. **Keep Python_RS lightweight and standalone.** Prefer existing Python
-   facilities and focused modules. Exclude OpenRune's dependency injection,
-   Kotlin module hierarchy, Gradle, code generation, database services,
-   `or-cache` and YAML. Avoid new frameworks, parallel queues and synthetic
-   production actors. Obtain approval for a new subsystem or top-level package.
-7. **Follow the responsibility across files.** A single file is the starting
-   point. Include other files as needed to consolidate the same operation,
-   correct ownership, migrate all callers and verify behaviour. Remove
-   superseded paths in the same batch. Preserve gameplay and limit incidental
-   content edits to migration. Record unrelated findings briefly and stop
-   tracing them. Stay within scope without routine approval stops.
-8. **Verify and publish.** Choose checks by actual impact, regardless of
-   file count. Preserve other work, keep the checkpoint current and verify
-   the published files. Follow the completion and reset rules below.
+1. **Resume.** Check the branch and recent changes. Continue the active
+   responsibility or take the first unchecked item in roadmap order.
+   If all are complete, stop. Honour explicit review-only requests without
+   changing code or marking implementation complete.
+2. **Trace and compare.** Read the starting file in full. Map each
+   responsibility from callers through API and engine to state changes,
+   interruption, failure and cleanup. Search the whole repository for
+   equivalent handling, including registrations, callbacks, inheritance,
+   aliases, direct state access and tests. Compare real scripts and processors
+   at the pinned OpenRune revision. Record the map, decisions and ordered
+   plan briefly in the checkpoint before editing code or tests.
+3. **Consolidate.** Follow the selected responsibility across files. Reuse
+   existing operations. Keep gameplay in content, reusable operations in the
+   API and shared execution in the engine. Migrate every affected caller and
+   remove superseded paths in the same verified batch. Search again for old
+   uses. Preserve differences in timing, cancellation and failure guarantees.
+4. **Simplify.** Improve names and control flow. Remove proven dead code,
+   redundant wrappers and stale comments. Keep explanations of intent and
+   constraints. Limit content changes to caller migration. Leave unrelated
+   features for later. Raid features remain paused.
+5. **Verify and hand over.** Use the checks below. Update the roadmap with
+   the result and one next action. Push verified changes with the roadmap,
+   verify the remote files and stop before starting another item.
+
+Use OpenRune selectively. Prefer lightweight Python and require a live caller
+and a demonstrated gap for new APIs. Avoid parallel queues, synthetic actors,
+dependency injection frameworks, Kotlin module layouts, Gradle, code generation,
+database services, `or-cache` and YAML. Obtain approval for a new subsystem
+or top-level package.
+
+## Setup and reference
+
+Reuse the checkout, dependencies and references. Prefer `/workspace/Python_RS`,
+then search the workspace. Clone the target branch from
+[Python_RS](https://github.com/MouldyToast/Python_RS) only if missing.
+Check origin, branch and working tree. Fetch `origin rev243_refactor`,
+compare heads and fast-forward when safe. Preserve concurrent work.
+Do not add worktrees or rewrite history.
+
+Verify [OpenRune](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
+at `8151c2e9709c64511d3fbdf4f476b2b48786c338` before comparison.
+Use `sh /workspace/references/sync-reference.sh openrune` when available
+or verify directly upstream. Check the full HEAD and keep references
+read-only during comparison. Use the same helper with `tsps` for browser work.
 
 ## Project constraints
 
@@ -71,7 +79,16 @@ as applicable. Isolate mutable fixtures. Verify visual changes in game or
 with the relevant profiler. Run the WebGL visible draw workflow on request
 or when local checks cannot provide the required capture.
 
-Use [the verification commands](PYTHON_RS_REFACTOR.md#verification-commands).
+Reuse Python 3.12+, Node and cache 2796. Check project files and attachments before
+requesting or downloading a missing cache. Set `OSRS_CACHE_2796` and
+`PYTHON_RS_TEST_CACHE` to its extracted directory. Set `PYTHON_RS_CHROMIUM`
+for system Chromium.
+
+- Focused checks use `python -m unittest` with a dotted test name.
+- Grouped checks use `python -m tools.verify` with test names or Node files.
+- Full coverage uses `python -m tools.verify --full`. Keep Playwright
+  isolated from CPU-heavy work.
+
 Avoid redundant runs. Rerun invalidated checks and investigate failures,
 empty selections and skips. Preserve assertions, scenarios and timeouts.
 
@@ -82,9 +99,3 @@ failures, skips and remaining gaps. For implementation include caller
 migrations, automated versus manual coverage and per-file changes from
 `git diff --name-status -M` and `git diff --numstat -M`. Separate production
 totals (+/−/net) from tests, documentation and data.
-
-After every completed refactor, publish and verify the completed checkpoint
-with the final changes so Git preserves the map, decisions and test results.
-Then reset only [Current checkpoint](PYTHON_RS_REFACTOR.md#current-checkpoint)
-to idle in a separate documentation commit. Preserve standing pauses and
-deferred work. Push and verify the reset. Keep unfinished work active.
