@@ -25,7 +25,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
 
     def queue_loc(self, loc_id):
         info = {"id": loc_id, "x": self.x, "z": self.z, "subop": 0}
-        with patch.object(self.dispatcher, "_walk_to_loc"):
+        with patch("engine.interact.interaction_dispatcher.walk_to"):
             self.dispatcher._handle_locobj(self.session, "loc", 1, info)
         self.assertIsNotNone(self.session.interaction)
 
@@ -50,7 +50,7 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.session.invs = {93: [(946, 1), None]}
         info = {"id": 42, "x": self.x, "z": self.z, "subop": 0,
                 "component": 149 << 16, "sub": 0, "obj": 946}
-        with patch.object(self.dispatcher, "_walk_to_loc"):
+        with patch("engine.interact.interaction_dispatcher.walk_to"):
             self.dispatcher._handle_locobj(self.session, "loc", "t", info)
         self.assertIsNotNone(self.session.interaction)
         self.session.invs[93][:] = [None, (946, 1)]

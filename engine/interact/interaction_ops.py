@@ -1,20 +1,51 @@
 from api.player.actions import replace_action
 from engine.game.inv import INV_INVENTORY
-from engine.game.movement import set_route
+from engine.game.movement import clear_route, set_route
 from engine.interact.interaction_state import InteractionState, NpcTarget
+from engine.routefinder.reach_strategy import footprint_distance, reached
+
+
+def visible_player(session, players, index):
+    target = players.get(index) if players is not None else None
+    if (target is not None and target is not session and target.logged_in and target.fully_ready
+            and target.cur_level == session.cur_level and index in session.player_info_state._high_res_set):
+        return target
+    return None
+
+
+def player_target_present(session, players, index, target):
+    return (visible_player(session, players, index) is target
+            and target.hp > 0 and target.combat.dying_ticks < 0)
+
+
+def in_op_reach(session, x, z, width, length, shape, angle=0, access=0):
+    collision = getattr(session, "_collision_ref", None)
+    if collision is None:
+        # Startup can precede attachment of the collision map.
+        return footprint_distance(session.cur_x, session.cur_z, x, z, width, length) <= 1
+    return reached(collision, session.cur_level, session.cur_x, session.cur_z, x, z,
+                   width, length, src_size=1, loc_angle=angle, loc_shape=shape,
+                   block_access_flags=access)
+
+
+def walk_to(session, x, z, width=1, length=1, shape=-2, angle=0, access=0, *, client_request=True):
+    if in_op_reach(session, x, z, width, length, shape, angle, access):
+        if client_request or session.target_x >= 0:
+            clear_route(session)
+        return
+    set_route(session, x, z, width, length, shape=shape, angle=angle, access=access,
+              client_request=client_request)
 
 
 def start_player_approach(session, target, info, players, bus):
     index = info["index"]
     level = session.cur_level
 
-    def active(player):
-        return (player.logged_in and player.fully_ready and player.cur_level == level
-                and player.hp > 0 and player.combat.dying_ticks < 0)
-
     def target_is_present():
-        return (players.get(index) is target and index in session.player_info_state._high_res_set
-                and players.get(session.player_index) is session and active(session) and active(target))
+        return (player_target_present(session, players, index, target)
+                and players.get(session.player_index) is session
+                and session.logged_in and session.fully_ready and session.cur_level == level
+                and session.hp > 0 and session.combat.dying_ticks < 0)
 
     replace_action(session, bus)
     session.interaction = InteractionState(

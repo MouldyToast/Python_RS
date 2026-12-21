@@ -15,6 +15,7 @@ from api.player_output.output import _msg, _play_player_anim, _send
 from api.player_output.ui_api import clear_chat_dialog
 from api.skills.production_task import cancel_tasks
 from api.stats.stats import send_stat
+from engine.interact.interaction_state import clear_interaction
 
 JINGLE_DEATH_2 = 90
 DEATH_RESPAWN_X = 3221
@@ -35,7 +36,7 @@ def player_death(session, st):
     cancel(session)
     from engine.game.movement import clear_route
     clear_route(session)
-    session.interaction = None
+    clear_interaction(session)
     st.pending_hits = []
     st.incoming_hits = []
     st.player_retaliate_queue = []

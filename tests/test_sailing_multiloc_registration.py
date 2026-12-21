@@ -149,7 +149,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
 
                                 def queue(op, clicked=click):
                                     info = {"id": clicked, "x": x, "z": z, "subop": 0}
-                                    with patch.object(dispatcher, "_walk_to_loc"):
+                                    with patch("engine.interact.interaction_dispatcher.walk_to"):
                                         dispatcher._handle_locobj(session, "loc", op, info)
                                     self.assertEqual(info["id"], visible if clicked == click else clicked)
                                     self.assertEqual(info["base_id"], parent)
@@ -234,7 +234,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
                     for click in (parent, visible):
                         with self.subTest(dock=dock.name, state=state, clicked=click, op=op):
                             info = {"id": click, "x": x, "z": z, "subop": 0}
-                            with patch.object(dispatcher, "_walk_to_loc"):
+                            with patch("engine.interact.interaction_dispatcher.walk_to"):
                                 dispatcher._handle_locobj(session, "loc", op, info)
                             self.assertEqual(info["base_id"], parent)
                             self.assertEqual(info["id"], visible)
@@ -291,7 +291,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         session.varps.get_varbit.side_effect = lambda key: state if key == refs.varbits.sailing_carrying_cargo else 0
 
         def click(loc):
-            with patch.object(dispatcher, "_walk_to_loc"):
+            with patch("engine.interact.interaction_dispatcher.walk_to"):
                 dispatcher._handle_locobj(session, "loc", 2, {"id": loc, "x": x, "z": z, "subop": 0})
 
         with (patch("engine.interact.interaction_processor.process_movement"),

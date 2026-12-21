@@ -420,6 +420,7 @@ class GameServer:
 
         # Per-player tick processors (Phase 4)
         self.main_process = PlayerMainProcess(
+            players=self._players,
             bus=self.bus,
             combat_system=self.combat_system,
             map_loader=self.map_loader,

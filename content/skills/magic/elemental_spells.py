@@ -19,13 +19,13 @@ from api.combat.combat_scripts.spells_fx_data import (
 )
 from api.config import refs
 from api.parsers.entity_defs import EntityDefs
+from api.player.actions import cancel_approach
 from api.player_output.output import _play_player_anim, _send_npc_spotanim, _send_player_spotanim
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC
 from content.skills.magic.arceuus_defs import DEMONBANE_ANIM
 from content.skills.magic.magic import start_spell_timer
 from engine.events.event_bus import PluginScript
-from engine.game.movement import clear_route
 from engine.game.player_queue import queue_action
 from engine.game.npc_world import NpcWorld, freeze_npc, is_npc_freeze_immune
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
@@ -182,9 +182,7 @@ class NpcOnlyAttack(DirectSpellAttack):
         if session.hp <= 0 or session.combat.dying_ticks >= 0 or not self.manager.runes.can_cast_spell(session, spell):
             return
         if session.combat.target_index is not None:
-            session.interaction = None
-            if session.target_x >= 0:
-                clear_route(session)
+            cancel_approach(session)
         self.reject_target(session)
 
     def reject_target(self, session, message=None):

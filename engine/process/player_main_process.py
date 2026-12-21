@@ -10,11 +10,12 @@ logger = logging.getLogger("rsprox.playermain")
 
 
 class PlayerMainProcess:
-    def __init__(self, bus, combat_system, map_loader, music):
+    def __init__(self, bus, combat_system, map_loader, music, players=None):
         self.bus = bus
         self.combat_system = combat_system
         self.map_loader = map_loader
         self.music = music
+        self.players = players
 
     async def process(self, session, tick: int):
         """Phase 1: game logic that modifies shared world state (NPCs).
@@ -40,24 +41,8 @@ class PlayerMainProcess:
 
         self.combat_system.process_player_combat_queue(session, tick)
 
-        # --- Unified interaction + movement ---
-        # OpenRune PlayerInteractionProcessor: interleaves range-
-        # checking, handler dispatch, and movement in a single pass.
-        # NPC, loc, and obj interactions all run through it — the
-        # dispatcher constructs an InteractionState for each.
-        from engine.interact.interaction_processor import process_interaction
-        target = getattr(session, "follow_target", None)
-        if target is not None:
-            if (not target.logged_in or target.cur_level != session.cur_level
-                    or target.player_index not in session.player_info_state._high_res_set):
-                from engine.game.movement import clear_route
-                session.follow_target = None
-                clear_route(session)
-            elif (session.target_x, session.target_z) != (target.cur_x, target.cur_z):
-                from engine.interact.interaction_dispatcher import InteractionDispatcher
-                from engine.game.player_queue import is_delayed
-                if not is_delayed(session):
-                    InteractionDispatcher._walk_adjacent(session, target.cur_x, target.cur_z)
+        from engine.interact.interaction_processor import process_follow, process_interaction
+        process_follow(session, self.players)
         process_interaction(session, self.map_loader, self.bus, tick)
 
         # --- Player death countdown, regeneration, and poison ---

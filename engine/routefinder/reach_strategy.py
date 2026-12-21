@@ -59,6 +59,12 @@ def _rotate_flags(angle, block_access_flags):
 # RectangularBounds — rsmod RectangularBounds.kt
 # ---------------------------------------------------------------------------
 
+def footprint_distance(x, z, dest_x, dest_z, width, length):
+    """Chebyshev distance to the nearest tile of an axis-aligned footprint."""
+    return max(0, dest_x - x, x - (dest_x + width - 1),
+               dest_z - z, z - (dest_z + length - 1))
+
+
 def bounds_collide(src_x, src_z, dest_x, dest_z,
                    src_w, src_l, dest_w, dest_l):
     """Do the two footprints overlap?"""

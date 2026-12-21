@@ -2,14 +2,13 @@
 
 import logging
 
-from api.player.actions import clear_pending_action, replace_action
-from engine.interact.interaction_ops import inventory_source_matches, start_npc_use
+from api.player.actions import cancel_approach, clear_pending_action, replace_action
+from engine.interact.interaction_ops import inventory_source_matches, start_npc_use, visible_player, walk_to
 from engine.interact.interaction_state import InteractionState, LocRoute
 from net.protocol import interaction_binding
 
 logger = logging.getLogger("rsprox.interact")
 
-_NPC_REACH_SHAPE = -2
 _INVENTORY_COMPONENT = 149 << 16
 
 
@@ -132,14 +131,10 @@ class InteractionDispatcher:
 
     def _handle_player(self, session, op, info):
         if getattr(session.interaction, "kind", None) == "player":
-            from engine.game.movement import clear_route
-            session.interaction = None
-            clear_route(session)
+            cancel_approach(session)
         index = info["index"]
-        target = (self.players or {}).get(index)
-        if (target is None or target is session or not target.logged_in or not target.fully_ready
-                or target.cur_level != session.cur_level
-                or index not in session.player_info_state._high_res_set):
+        target = visible_player(session, self.players, index)
+        if target is None:
             return
         if op == "t":
             if self.bus is not None:
@@ -151,7 +146,7 @@ class InteractionDispatcher:
         if op == 3:  # Follow
             replace_action(session, self.bus)
             session.follow_target = target
-            self._walk_adjacent(session, target.cur_x, target.cur_z)
+            walk_to(session, target.cur_x, target.cur_z)
         elif op == 4:
             self.send_message(session, "Trading is currently unavailable.")
         elif op == 8:
@@ -173,7 +168,7 @@ class InteractionDispatcher:
         replace_action(session, self.bus)
 
         if not start_npc_op(session, npc, self.npc_world, self.bus, op, op_text, info, client_request=True):
-            self._walk_adjacent(session, npc.cur_x, npc.cur_z, npc.size, npc.size)
+            walk_to(session, npc.cur_x, npc.cur_z, npc.size, npc.size)
             return
         session.player_info_state.set_face_entity(npc.index)
 
@@ -338,7 +333,7 @@ class InteractionDispatcher:
         if exact_goal is not None:
             set_route(session, exact_goal[0], exact_goal[1], client_request=True)
         else:
-            self._walk_to_loc(
+            walk_to(
                 session, info["x"], info["z"], target_width, target_length,
                 loc_shape, loc_angle, block_access_flags)
 
@@ -417,40 +412,3 @@ class InteractionDispatcher:
         else:
             logger.info(f"[{session.username}]   ↳ unhandled "
                         f"(walk-to only): {kind} {info['id']} '{op_text}'")
-
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _walk_to_loc(session, tx, tz, tw=1, tl=1,
-                     loc_shape=10, loc_angle=0, block_access=0):
-        """Route to a valid approach tile and return True if already in reach."""
-        from engine.routefinder.reach_strategy import reached
-        from engine.game.movement import clear_route, set_route
-        collision = getattr(session, '_collision_ref', None)
-        if collision is not None:
-            if reached(collision, session.cur_level,
-                        session.cur_x, session.cur_z, tx, tz,
-                        tw, tl, src_size=1,
-                        loc_angle=loc_angle, loc_shape=loc_shape,
-                        block_access_flags=block_access):
-                clear_route(session)
-                return True
-        else:
-            # During startup the session may have no collision map yet.
-            nearest_x = max(tx, min(session.cur_x, tx + tw - 1))
-            nearest_z = max(tz, min(session.cur_z, tz + tl - 1))
-            distance_x = abs(session.cur_x - nearest_x)
-            distance_z = abs(session.cur_z - nearest_z)
-            if max(distance_x, distance_z) <= 1:
-                clear_route(session)
-                return True
-
-        set_route(session, tx, tz, tw, tl, shape=loc_shape,
-                  angle=loc_angle, access=block_access, client_request=True)
-        return False
-
-    @staticmethod
-    def _walk_adjacent(session, tx, tz, tw=1, tl=1):
-        """Route to the edge of a player or NPC footprint."""
-        return InteractionDispatcher._walk_to_loc(
-            session, tx, tz, tw, tl,
-            loc_shape=_NPC_REACH_SHAPE, loc_angle=0, block_access=0)

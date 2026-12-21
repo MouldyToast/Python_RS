@@ -701,8 +701,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         inv = _get_inv(player)
         magic = player.stats[STAT_MAGIC][1]
         herblore = player.stats[STAT_HERBLORE][1]
+        player.follow_target = self.cure_player(index=2)
         set_route(player, player.cur_x + 2, player.cur_z)
         self.cast(player, 184)
+        self.assertIsNone(player.follow_target)
         self.assertEqual((player.target_x, player.target_z), (-1, -1))
         self.assertEqual(inv[:2], [(557, 4), (561, 2)])
         self.assertEqual(player.player_info_state.pending_seq, (8981, 0))
@@ -866,7 +868,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def approach_tick(self, player, loader):
         player.prev_x, player.prev_z = player.cur_x, player.cur_z
         PlayerRouteRequestProcess(loader, Mock()).process([player])
-        main = PlayerMainProcess(self.bus, Mock(), loader, Mock())
+        main = PlayerMainProcess(self.bus, Mock(), loader, Mock(), players=self.server._players)
         asyncio.run(main.process(player, self.server.tick))
         self.server.tick += 1
 
@@ -2605,6 +2607,21 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(50) + 60) * 100)
         self.advance_lure(player, 117)
         self.assertEqual(player.varps.get_varbit(12289), 0)
+
+    def test_rejected_lure_only_interrupts_an_active_combat_approach(self):
+        for attacking in (False, True):
+            with self.subTest(attacking=attacking):
+                player, npc = self.prepare_lure()
+                other = self.lunar_player(index=2)
+                pending = player.interaction = SimpleNamespace(kind="npc", pathing_target=npc)
+                player.combat.target_index = npc.index if attacking else None
+                dest = player.cur_x + 4
+                set_route(player, dest, player.cur_z)
+                self.cast(player, 187, other)
+                self.assertIs(player.interaction, None if attacking else pending)
+                self.assertEqual(player.target_x, -1 if attacking else dest)
+                self.assertIsNone(player.combat.target_index)
+                self.assertEqual(_get_inv(player)[:2], [(560, 2), (561, 2)])
 
     def test_dark_lure_rejects_players_and_active_lures_then_accepts_on_expiry(self):
         player, npc = self.prepare_lure()

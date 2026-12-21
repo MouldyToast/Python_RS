@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from engine.game.player_queue import queue_action
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
-from engine.interact.interaction_state import cancel_interaction_action
+from engine.interact.interaction_state import cancel_interaction_action, clear_interaction
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from api.config.refs import varps
 from api.player_output.output import _flush_varps
@@ -433,7 +433,7 @@ def telejump(session, x, z, level=None):
     dlevel = session.cur_level - old_level
     # Cancel any in-progress pathing (clear_route semantics).
     clear_route(session)
-    session.interaction = None
+    clear_interaction(session)
     # A face-toward-loc queued at click time (set_face_square) is
     # stale after a jump — it would resolve next tick pointing back
     # at the loc the player just left. Relocated from the legacy

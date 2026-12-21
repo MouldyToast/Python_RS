@@ -176,7 +176,7 @@ def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
     # Same CollisionFlagMap real sessions get at login
     # (game_server.py: session._collision_ref = map_loader.collision;
     # NpcWorld holds the same object). Without it a bot falls into the
-    # boot-edge branch of _in_op_range, _in_ap_range and _walk_to_loc
+    # boot-edge branch of _in_op_range, _in_ap_range and walk_to
     # (§60), which skips ReachStrategy AND the line-of-sight raycast —
     # bots melee through walls and shoot through them.
     b._collision_ref = server.map_loader.collision

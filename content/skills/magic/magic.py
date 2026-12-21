@@ -16,7 +16,7 @@ from api.combat.combat_commons import (
 )
 from api.mechanics.toxins.player_poison import cure_poison, is_poisoned
 from api.obj_plugin.obj_take import prepare_take, take_ground_obj
-from api.player.actions import cancel_target
+from api.player.actions import cancel_target, stop_follow
 from api.player_output.dialogs import register_modal_confirmation, SkillOption, skill_menu
 from api.player_output.map_effects import spotanim_map
 from api.player_output.output import (
@@ -1645,9 +1645,8 @@ class MagicPlugin(PluginScript):
     def _interrupt_for_cast(session):
         if getattr(session.interaction, "pathing_target", None) is not None:
             clear_route(session)
-        session.interaction = None
-        production_task.cancel_others(session)
-        cancel(session)
+        cancel_target(session)
+        production_task.cancel_tasks(session)
 
     def _begin_cast(self, session, spell):
         self._interrupt_for_cast(session)
@@ -2130,9 +2129,7 @@ class MagicPlugin(PluginScript):
         if not self._begin_cast(session, spell):
             return
 
-        session.follow_target = None
-        if session.target_x >= 0:
-            clear_route(session)
+        stop_follow(session)
         origin = session.cur_x, session.cur_z, session.cur_level
         session.degrime_pending = spell, origin, True
         _play_player_anim(session, session.combat, arceuus_defs.DEGRIME_PREPARE_ANIM, prio=0)

@@ -1,9 +1,15 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from api.combat.combat_commons.types import CombatState
+from api.combat.death.player_death import player_death
 from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
+from engine.game.movement import telejump
+from engine.game.player_queue import delay
+from engine.process.player_main_process import PlayerMainProcess
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from net.player_session import PlayerSession
@@ -81,3 +87,99 @@ class InteractionDecisionsTest(unittest.TestCase):
             process_interaction(self.player, None, self.bus, 1)
         self.assertEqual(calls, [3200, 3197])
         self.assertIsNone(self.player.interaction)
+
+    def follow(self):
+        self.player.fully_ready = True
+        self.player.combat = CombatState()
+        self.player.varps = Mock()
+        self.player.varps.flush_changed.return_value = []
+        self.player.player_info_state._high_res_set = {2}
+        target = PlayerSession("leader", 2, None, None, None, Mock(), fully_ready=True,
+                               cur_x=3205, cur_z=3200, combat=CombatState())
+        self.dispatcher.players = {1: self.player, 2: target}
+        self.dispatcher._handle_player(self.player, 3, {"index": 2})
+        self.assertIs(self.player.follow_target, target)
+        self.main = PlayerMainProcess(self.bus, Mock(), None, Mock(), players=self.dispatcher.players)
+        return target
+
+    def follow_tick(self):
+        with patch("engine.interact.interaction_processor.process_movement"):
+            asyncio.run(self.main.process(self.player, 1))
+
+    def test_follow_cancels_on_reused_slot_even_while_delayed(self):
+        target = self.follow()
+        self.dispatcher.players[2] = Mock(player_index=2)
+        delay(self.player, 3)
+        self.follow_tick()
+        self.assertTrue(target.logged_in)
+        self.assertIsNone(self.player.follow_target)
+        self.assertEqual(self.player.target_x, -1)
+
+    def test_follow_rechecks_readiness_plane_and_visibility(self):
+        for cause in ("loading", "plane", "hidden", "logout", "dead", "dying"):
+            with self.subTest(cause=cause):
+                target = self.follow()
+                if cause == "loading":
+                    target.fully_ready = False
+                elif cause == "plane":
+                    target.cur_level = 1
+                elif cause == "hidden":
+                    self.player.player_info_state._high_res_set.clear()
+                elif cause == "dead":
+                    target.hp = 0
+                elif cause == "dying":
+                    target.combat.dying_ticks = 0
+                else:
+                    target.logged_in = False
+                self.follow_tick()
+                self.assertIsNone(self.player.follow_target)
+                self.assertEqual(self.player.target_x, -1)
+
+    def test_follow_waits_then_reroutes_and_stays_idle_at_contact(self):
+        target = self.follow()
+        target.cur_x = 3207
+        delay(self.player, 2)
+        self.follow_tick()
+        self.assertEqual(self.player.target_x, 3205)
+        self.follow_tick()
+        self.assertEqual(self.player.target_x, 3207)
+        target.cur_x = 3201
+        self.follow_tick()
+        self.assertEqual(self.player.target_x, -1)
+        with patch("api.player_output.output.clear_map_flag") as clear:
+            self.follow_tick()
+            clear.assert_not_called()
+        self.assertIs(self.player.follow_target, target)
+
+    def test_death_and_telejump_end_follow(self):
+        for cause in ("death", "jump"):
+            with self.subTest(cause=cause):
+                self.follow()
+                if cause == "death":
+                    player_death(self.player, self.player.combat)
+                else:
+                    telejump(self.player, 3203, 3200)
+                self.assertIsNone(self.player.follow_target)
+                self.assertEqual(self.player.target_x, -1)
+
+    def test_unbound_walk_does_not_chase_or_dispatch_after_target_moves(self):
+        self.click()
+        self.npc.cur_x -= 1
+        self.dispatcher.npc_world.clear()
+        loader = Mock(find_path=Mock(return_value=[]))
+        with patch("api.player_output.output._msg") as message:
+            process_interaction(self.player, loader, self.bus, 1)
+            process_interaction(self.player, loader, self.bus, 2)
+        loader.find_path.assert_called_once()
+        self.assertEqual(loader.find_path.call_args.args[3:], (3195, 3200))
+        message.assert_not_called()
+        self.assertIsNone(self.player.interaction)
+
+    def test_unbound_scenery_remains_a_single_walk(self):
+        self.dispatcher.defs = SimpleNamespace(locs={})
+        self.dispatcher._handle_locobj(self.player, "loc", 1, dict(id=12, x=3204, z=3200, subop=0))
+        self.assertIsNone(self.player.interaction)
+        self.assertEqual(self.player.target_x, 3204)
+        loader = Mock(find_path=Mock(return_value=[]))
+        process_interaction(self.player, loader, self.bus, 1)
+        self.assertEqual(self.player.target_x, -1)

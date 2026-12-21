@@ -749,7 +749,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             process_interaction(session, None, dispatcher.bus, 1)
 
         with (
-            patch.object(dispatcher, "_walk_to_loc"),
+            patch("engine.interact.interaction_dispatcher.walk_to"),
             patch("engine.interact.interaction_processor.process_movement"),
             patch.object(shipyard, "_open_customisation") as open_modal,
             patch.object(shipyard, "queue_action", wraps=shipyard.queue_action) as queue,

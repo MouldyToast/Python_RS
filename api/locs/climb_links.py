@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from api.instances.instance_region import in_instance_area
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
-from engine.routefinder.reach_strategy import reached
+from engine.routefinder.reach_strategy import footprint_distance, reached
 
 UP, DOWN = 1, -1
 UP_OPTIONS = frozenset(("climb-up", "climb up", "walk-up", "ascend", "top-floor"))
@@ -59,11 +59,6 @@ def _read_links():
 
 
 DECLARED_LINKS, CLIMB_MESSAGES = _read_links()
-
-
-def _distance_to_footprint(x, z, area):
-    ax, az, width, length = area
-    return max(ax - x, 0, x - (ax + width - 1), az - z, z - (az + length - 1))
 
 
 class ClimbLinks:
@@ -141,7 +136,7 @@ class ClimbLinks:
 
         def nearest(candidates, x, z):
             return min((candidate for candidate in candidates if self._climbs(candidate, -direction)),
-                       key=lambda end: _distance_to_footprint(x, z, self._footprint(end)), default=None)
+                       key=lambda end: footprint_distance(x, z, *self._footprint(end)), default=None)
 
         if not in_instance_area(loc.x):
             if direction == UP and loc.z >= UNDERGROUND_OFFSET:
@@ -173,7 +168,7 @@ class ClimbLinks:
         candidates = []
         for lx in range(x - 1, x + width + 1):
             for lz in range(z - 1, z + length + 1):
-                if _distance_to_footprint(lx, lz, area) != 1:
+                if footprint_distance(lx, lz, *area) != 1:
                     continue
                 if collision.get(lx, lz, plane) & (BLOCK_WALK | GROUND_DECOR | LOC):
                     continue

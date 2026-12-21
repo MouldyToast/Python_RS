@@ -138,9 +138,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                 interaction.set_ap_range(-1)
             return
     else:
-        nx = min(max(px, npc.cur_x), npc.cur_x + size - 1)
-        nz = min(max(pz, npc.cur_z), npc.cur_z + size - 1)
-        out_of_range = max(abs(px - nx), abs(pz - nz)) > attack_range
+        out_of_range = edge_distance(session, npc) > attack_range
         if out_of_range or (mode == "melee" and collision is not None and not has_line_of_sight(
                 collision, session.cur_level, px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size)):
             if interaction is not None:

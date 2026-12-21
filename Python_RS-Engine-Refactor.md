@@ -8,22 +8,24 @@
 
 ## Current checkpoint
 
-- **Active item** — None. Item 2 reviewed at `4ff3591d145c8a7a7253e3bd09e4e788d9236fc5`.
-- **Map and comparison** — Player input precedes queue countdown and
-  player_tick. [OpenRune][or] PlayerMainProcess resumes protected work
-  separately from weak queues and interaction repeats. See item 2 below.
-- **Changes** — Shared three stationary actions and seven interaction
-  waits. Preserved cancellation owners, listener order and skill effects.
-  Searches found no remaining equivalent waits or old task classes.
-- **Checks** — 259 baseline tests passed, plus ignition interruption and
-  portable reset tests before migration. Full verification with cache 2796
-  passed 323/323 Node and 1,905/1,906 Python. Live login timed out waiting
-  for the session screen, then the POH submenu in isolation. The unchanged
-  test passed on the second isolated run with Chromium 149. Two additional
-  hunter tests passed separately after discovery. Native and browser
-  integration ran. No skips or manual playtest.
-- **Next action** — Resume item 3 in `engine/interact/interaction_processor.py`.
-  Trace follow target validity and rerouting through player main and combat.
+- **Active item** — None. Item 3 reviewed at `44c08af9dabfbc0fc54437e317dc094ffdd39532`.
+- **Map and comparison** — Input selects routes before NPC main. After
+  combat queues, the interaction processor validates follow and handles
+  early and late dispatch around movement. See item 3 below for the
+  [OpenRune][or] comparison, migrations and retained paths.
+- **Changes** — Shared player validation, route and reach decisions and
+  spell cancellation. Fixed stale follows and repeated idle map clears.
+  No remaining dispatcher walk helpers or direct magic interaction resets.
+- **Checks** — 211 baseline tests passed. Reproduced stale slot, readiness,
+  death, teleport and idle map flag failures. Two follow tests needed the
+  live registry wired into their magic fixture. Original assertions passed.
+  Full verification passed 323 Node and 1,874 Python before the Python
+  process was killed during live login. All remaining 41 passed unchanged
+  in a fresh process. Matched all 1,915 passing IDs to discovery. Native
+  and WebGL integrations ran with cache 2796 and Chromium 149. No skips or
+  manual playtest.
+- **Next action** — Start item 4 in `engine/game/npc_world.py`. Trace NPC
+  registration through removal and check delayed work against slot reuse.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,
@@ -46,8 +48,10 @@ for setup, constraints and verification.
   deadlines and repeated skill waits. Kept protected movement, dialogue,
   production cycles and independent spell and gathering clocks separate.
   All 1,908 Python and 323 Node tests passed across runs.
-- [ ] **3. Interaction decisions** — Reopened. Start in `engine/interact/interaction_processor.py`.
-  Earlier work — Shared dispatch before and after movement. Fixed stale approach requests and large NPC walk-only routes. Kept unbound clicks walk-only. All 1,895 Python and 323 Node tests passed across runs, including browser retries.
+- [x] **3. Interaction decisions** — Shared follow and spell target checks,
+  walk routing, footprint reach and cancellation. Kept unbound clicks
+  walk-only and NPC chase separate. All 1,915 Python and 323 Node tests
+  passed across runs.
 - [ ] **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.
 - [ ] **5. Movement and collision** — `engine/game/step_factory.py`. Trace movement restrictions and occupancy through spawn, steps, teleport and deletion. Check overlapping footprints and actors allowed to pass through.
 - [ ] **6. Controllers** — `engine/process/controller_main_process.py`. Compare instance and encounter scheduling. Check room replacement, teardown and cancellation before sharing execution.
@@ -129,18 +133,43 @@ its review is complete, even when the current checkpoint changes.
   cycles and boat-local anchors. Movement scripts close on interruption
   or hand off to forced walks. Dialogue resumes only the current prompt.
 
-### 3. Interaction decisions
+### 3. Interaction decisions — gameplay decisions
 
-- **Following and combat** — Follow starts in the dispatcher and reroutes in
-  `engine/process/player_main_process.py`. Compare target validity, reach and
-  routing with `engine/interact/interaction_processor.py` and NPC combat.
-  Check where players and NPCs can share decisions as in [OpenRune][interact].
-- **Magic** — Trace direct interaction resets in `content/skills/magic/magic.py`
-  and `content/skills/magic/elemental_spells.py` against `api/player/actions.py`.
-  Check route, follow, combat and production cancellation before replacing them.
-- **Missing handlers** — Compare walk-only NPC and scenery clicks with
-  OpenRune's approach reset and default operation response. Document any
-  deliberate differences and test moving, missing and unreachable targets.
+- **Follow and player spells** — The dispatcher still offers player
+  operations to scripts first. Follow and spell approaches now resolve the
+  visible player through the same registry and check the original session,
+  readiness, plane, visibility, HP and death state on continuation. Player
+  spells also require the original caster and plane. Player main passes the
+  live registry to the interaction processor after combat queues. Invalid
+  follows stop even under protection. Only unprotected follows reroute.
+  [OpenRune][or] PlayerInteractionProcessor checks UID and uses followCoord
+  without dispatching an operation. Python keeps adjacent pathfinding and
+  stops sending map clears while idle. Death, telejump and logout clear
+  follow. Selecting a spellbook can still preserve it.
+- **Reach and combat** — Removed the dispatcher's two walk helpers.
+  Follow, unhandled NPC options and scenery use `walk_to`. Click and
+  operation checks share collision reach. Climb links, dock reach,
+  approaches and combat use one footprint distance calculation. Player
+  attacks now use the same edge distance as NPC ranged chase. As in
+  Interactions, PlayerInteractionProcessor, NpcInteractionProcessor,
+  PvNCombatScript and NvPCombatScript, retain separate melee contact,
+  line of sight and attack checks. NPC chase uses size-aware validated
+  steps, overlap escape, freeze and leash rules. It cannot take the player
+  route. Counter NPCs, exact tiles and boat roots retain special reach.
+- **Magic** — Player click replacement, NPC cancellation and rejecting
+  player targets for NPC-only spells share `cancel_approach`. As in
+  DarkLureSpell, rejection stops combat before messaging. It leaves an
+  unrelated walk intact when no combat target exists. Utility casting
+  uses `cancel_target` plus production cancellation, clearing only a
+  pathing interaction's route. Degrime explicitly stops follow and walking
+  after payment. Attack impacts and already queued hits keep their timing.
+- **Missing handlers** — OpenRune resets engine approach to -1 and emits
+  a default message at operation range. Python deliberately keeps ordinary
+  unbound NPC and scenery clicks as one walk to the clicked footprint.
+  They never chase or dispatch and an empty path ends silently. Missing
+  NPCs are ignored at input. Bound interactions retain live target checks
+  and unreachable feedback. Item-on-scenery keeps its existing default
+  handler. No outstanding item 3 migrations identified.
 
 ## Deferred work
 

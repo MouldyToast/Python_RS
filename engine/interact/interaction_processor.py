@@ -1,10 +1,23 @@
 """Process movement and queued interactions during the player tick."""
 
+from api.player.actions import stop_follow
 from engine.game.movement import clear_route, process_movement, set_route
 from engine.game.player_queue import is_delayed
+from engine.interact.interaction_ops import in_op_reach, player_target_present, walk_to
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
-from engine.routefinder.reach_strategy import bounds_collide
+from engine.routefinder.reach_strategy import bounds_collide, footprint_distance
+
+
+def process_follow(session, players):
+    """Validate even under protection, but only refresh a route when free to move."""
+    target = getattr(session, "follow_target", None)
+    if target is None:
+        return
+    if not player_target_present(session, players, target.player_index, target):
+        stop_follow(session)
+    elif not is_delayed(session) and (session.target_x, session.target_z) != (target.cur_x, target.cur_z):
+        walk_to(session, target.cur_x, target.cur_z, client_request=False)
 
 
 def process_interaction(session, map_loader, bus, tick):
@@ -77,55 +90,28 @@ def _dispatch_in_range(session, interaction, bus, tick, *, before_movement):
 
 def _in_op_range(session, interaction):
     """Check reach for an operation against the target footprint."""
-    from engine.routefinder.reach_strategy import reached
-    collision = getattr(session, '_collision_ref', None)
-
+    x, z = interaction.target_x, interaction.target_z
+    width, length = interaction.target_w, interaction.target_l
     if interaction.kind == "npc":
-        npc = interaction.pathing_target
-        size = npc.size
-        if bounds_collide(session.cur_x, session.cur_z,
-                          npc.cur_x, npc.cur_z, 1, 1, size, size):
-            return False
-        # NPCs behind counters use distance alone so the counter does not block interaction.
         from engine.interact.distanced_npcs import DISTANCED_NPCS
-        npc_id = getattr(npc, 'type_id', getattr(npc, 'id', -1))
-        if npc_id not in DISTANCED_NPCS and collision is not None:
-            return reached(
-                collision, session.cur_level, session.cur_x, session.cur_z,
-                npc.cur_x, npc.cur_z, size, size, src_size=1, loc_shape=-2,
-            )
-        nearest_x = max(npc.cur_x, min(session.cur_x, npc.cur_x + size - 1))
-        nearest_z = max(npc.cur_z, min(session.cur_z, npc.cur_z + size - 1))
-        return max(abs(session.cur_x - nearest_x), abs(session.cur_z - nearest_z)) <= 1
-    else:
-        exact_goal = getattr(interaction, "exact_goal", None)
-        if exact_goal is not None:
-            return (session.cur_x, session.cur_z) == tuple(exact_goal)
-        target_x, target_z = interaction.target_x, interaction.target_z
-        target_width, target_length = interaction.target_w, interaction.target_l
-        # Check dock interactions from the ride’s root coordinates while aboard.
-        # Eight tiles cover the boat footprint and adjacent dock tiles.
-        from api.instances.instance_region import in_instance_area
-        worldentity_ride = getattr(session, "worldentity_ride", None)
-        if worldentity_ride is not None and in_instance_area(session.cur_x) \
-                and not in_instance_area(target_x):
-            root_x, root_z = worldentity_ride[1], worldentity_ride[2]
-            nearest_x = max(target_x, min(root_x, target_x + target_width - 1))
-            nearest_z = max(target_z, min(root_z, target_z + target_length - 1))
-            return max(abs(root_x - nearest_x), abs(root_z - nearest_z)) <= 8
-        shape = interaction.loc_shape
-        angle = interaction.loc_angle
-        block_access_flags = interaction.block_access_flags
-        if collision is not None:
-            return reached(
-                collision, session.cur_level, session.cur_x, session.cur_z,
-                target_x, target_z, target_width, target_length, src_size=1,
-                loc_angle=angle, loc_shape=shape, block_access_flags=block_access_flags,
-            )
-        # Startup can reach this fallback before the collision map is attached.
-        nearest_x = max(target_x, min(session.cur_x, target_x + target_width - 1))
-        nearest_z = max(target_z, min(session.cur_z, target_z + target_length - 1))
-        return max(abs(session.cur_x - nearest_x), abs(session.cur_z - nearest_z)) <= 1
+        npc = interaction.pathing_target
+        if bounds_collide(session.cur_x, session.cur_z, x, z, 1, 1, width, length):
+            return False
+        # Counter NPCs ignore the wall between the player and the target.
+        if getattr(npc, "type_id", getattr(npc, "id", -1)) in DISTANCED_NPCS:
+            return footprint_distance(session.cur_x, session.cur_z, x, z, width, length) <= 1
+        return in_op_reach(session, x, z, width, length, -2)
+
+    if interaction.exact_goal is not None:
+        return (session.cur_x, session.cur_z) == tuple(interaction.exact_goal)
+
+    from api.instances.instance_region import in_instance_area
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None and in_instance_area(session.cur_x) and not in_instance_area(x):
+        # The root and eight-tile radius cover the boat footprint and dock.
+        return footprint_distance(ride[1], ride[2], x, z, width, length) <= 8
+    return in_op_reach(session, x, z, width, length, interaction.loc_shape,
+                       interaction.loc_angle, interaction.block_access_flags)
 
 
 def _in_ap_range(session, interaction):
@@ -138,10 +124,8 @@ def _in_ap_range(session, interaction):
             session.cur_x, session.cur_z, target_x, target_z, 1, 1, target_width, target_length):
         return False
 
-    nearest_x = max(target_x, min(session.cur_x, target_x + target_width - 1))
-    nearest_z = max(target_z, min(session.cur_z, target_z + target_length - 1))
-    if max(abs(session.cur_x - nearest_x),
-           abs(session.cur_z - nearest_z)) > interaction.ap_range:
+    if footprint_distance(session.cur_x, session.cur_z, target_x, target_z,
+                          target_width, target_length) > interaction.ap_range:
         return False
 
     collision = getattr(session, '_collision_ref', None)

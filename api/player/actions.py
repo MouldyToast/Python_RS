@@ -10,6 +10,19 @@ def cancel_target(session):
     cancel(session)
 
 
+def cancel_approach(session):
+    """Discard a queued operation and its route without changing combat or follow."""
+    session.interaction = None
+    if session.target_x >= 0:
+        clear_route(session)
+
+
+def stop_follow(session):
+    session.follow_target = None
+    if session.target_x >= 0:
+        clear_route(session)
+
+
 def current_npc_target(session):
     interaction = session.interaction
     if interaction is None or interaction.kind != "npc":
@@ -25,9 +38,7 @@ def cancel_npc_target(session, npc):
     interaction = getattr(session, "interaction", None)
     approaching = interaction is not None and interaction.pathing_target is npc
     if approaching:
-        session.interaction = None
-        if session.target_x >= 0:
-            clear_route(session)
+        cancel_approach(session)
     combat = getattr(session, "combat", None)
     if combat is not None and combat.target_index == npc.index:
         cancel(session)
