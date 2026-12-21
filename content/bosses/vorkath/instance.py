@@ -112,7 +112,7 @@ class VorkathInstanceScript(InstanceScript):
         instance = manager.session_for_player(session)
         if (npc is None or instance is None or instance.key != self.key
                 or instance.owner != manager._pid(session)
-                or manager.npcs.instance_id(npc) != instance.id
+                or not manager.npcs.is_live(instance, npc)
                 or npc.type_id != SLEEPING_VORKATH):
             return
 
@@ -134,7 +134,7 @@ class VorkathInstanceScript(InstanceScript):
     def _wake(self, player, instance, rising):
         manager = self.manager
         if (manager.session_for_player(player) is not instance
-                or manager.npcs.instance_id(rising) != instance.id):
+                or not manager.npcs.is_live(instance, rising)):
             return
         awake = manager.npcs.spawn(instance, AWAKE_VORKATH, *SPAWN_TILE, movement_locked=True)
         manager.npcs.remove(instance, rising)

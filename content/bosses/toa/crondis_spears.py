@@ -46,7 +46,7 @@ def pair_corridors(region, statues, strips):
 
 
 class CrondisSpears:
-    def __init__(self, encounter):
+    def __init__(self, encounter, locs):
         self.encounter = encounter
         self.manager = encounter.manager
         self.instance = encounter.instance
@@ -54,8 +54,7 @@ class CrondisSpears:
         self.hazards = encounter.state["hazards"]
         self.strips = []
         statues = []
-        loader = self.manager._regions_backend._map_loader
-        for (x, z, level, loc), (shape, angle) in loader.loc_angles.items():
+        for (x, z, level, loc), (shape, angle) in locs.loc_angles.items():
             if level != 0 or not self.region.contains(x, z):
                 continue
             if loc in ACTIVATE:

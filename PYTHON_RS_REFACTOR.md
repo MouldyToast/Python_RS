@@ -6,11 +6,12 @@ This file holds the scope, reference pin and next action.
 ## Current checkpoint
 
 Full refactor of `api/instances/` and related API and engine responsibilities.
+Complete. All three steps implemented and verified.
 Raid features remain paused. Reviewed Python_RS `e84b7508cedacd96a1b3b47976fd638aa2f395d7`
 against the verified OpenRune pin below. Mapping and comparison complete before
 implementation. All 15 package files covered including the empty initializer.
 
-### Ownership map and comparison
+### Ownership map and comparison at the reviewed revision
 
 - Discovery and entry. GameServer initializes regions, NpcWorld and the manager
   before plugin startup. InstanceScript binds loc operations through EventBus.
@@ -69,7 +70,7 @@ implementation. All 15 package files covered including the empty initializer.
   InstanceSession. Zulrah's persisted records and raid timers have separate
   eligibility and start points. No changes to saves or content mechanics.
 
-### Ordered work and acceptance
+### Ordered plan and acceptance criteria
 
 1. Make region release clear drops for all allocations, retire Vorkath and
    boat copies. Remove redundant manager region maps, migrate ToA and Zulrah
@@ -97,16 +98,30 @@ region release. A failing reuse test reproduced the stale drop at (6432, 32).
 The fix clears live and scheduled items on all planes while preserving
 neighbours and protecting replacement allocations from stale frees.
 
-Follow-up caller trace for steps 2–3: InstanceEncounter, Vorkath and raid
-travel duplicate live NPC checks. Preserve ownership through death callbacks
-while requiring live world identity for actions. Use session_for_player in
-pvn_formulas (also reached by equipment stats) and pass the existing LocWorld
-index to CrondisSpears instead of accessing the private region backend.
+Step 2 implemented. InstanceNpcs.is_live checks session, ownership, death
+and world slot identity. Group reuse, RoomNpc, InstanceEncounter, Vorkath,
+raid travel and grace checks use it. RoomNpc retains the captured region,
+life and per-life setup used by the seal and palm. It has no independent
+roster or spawn mechanism. Death events still resolve membership while
+a return is pending. Partial group failures and exceptions now unwind the
+new actors and restore the prior fight timer.
+
+Step 3 implemented. KBD registers settings through its discovered content
+module. InstanceManager checks room availability at join and immediately
+before the transition jumps. Failed start listeners release new allocations
+and cannot charge the owner. Combat formulas now use session_for_player.
+CrondisSpears uses LocWorld's existing loc index. Neither caller reaches
+through private instance storage.
 
 Baseline 46 focused tests passed. Step 1 full run passed 1,877 Python and
 323 Node tests with no skips, including live native server and Chromium
-login on cache 2796. No manual gameplay checks.
-Next action is step 2. Steps 2–3 implementation checks pending.
+login on cache 2796. The second batch reproduced partial spawn, failed
+start cleanup and late entry problems before fixes. Then 266 focused
+checks passed. Final full run on cache 2796 passed 1,883 Python and 323 Node
+tests with zero skips, including native server and live Chromium integration.
+No manual gameplay checks. No outstanding implementation or automated checks.
+
+Next action is to await a new target. Do not restart this area on Continue.
 
 ## Start or continue
 

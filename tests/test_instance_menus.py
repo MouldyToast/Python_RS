@@ -99,9 +99,11 @@ class InstanceMenus(TestCase):
         self.assertIsNone(world.get(boss.index))
         self.assertEqual(npcs.instance_id(boss), instance.id)
         self.assertIsNone(instance.boss_fight_start_tick)
+        self.assertFalse(npcs.is_live(instance, boss))
         world.pre_tick(2)
         world.process_tick()
         self.assertIs(world.get(boss.index), boss)
+        self.assertTrue(npcs.is_live(instance, boss))
         self.finish_death(boss)
         self.manager.destroy(instance)
         world.pre_tick(4)
@@ -307,6 +309,89 @@ class InstanceMenus(TestCase):
         self.assertEqual(player.combat.incoming_hits[-1].damage, 47)
         self.assertIsNone(self.manager.npcs.instance_id(add))
         self.assertFalse(effect.encounter.invulnerable)
+
+    def test_spawn_exception_restores_roster_and_fight_timer(self):
+        instance = self.create(self.player)
+        npcs = self.manager.npcs
+        original, = npcs.members(instance.id)
+        world = self.server.npc_world
+        spawn = world.spawn
+
+        def fail_second(type_id, *args, **kwargs):
+            if type_id == 240:
+                raise ValueError("bad spawn")
+            return spawn(type_id, *args, **kwargs)
+
+        with patch.object(world, "spawn", fail_second), self.assertRaisesRegex(ValueError, "bad spawn"):
+            npcs.spawn_group(instance, [(239, 2271, 4694), (240, 2272, 4694)], tick=120)
+        self.assertEqual(npcs.members(instance.id), (original,))
+        self.assertEqual(world.npcs, {original.index: original})
+        self.assertEqual(instance.boss_fight_start_tick, 100)
+
+    def test_start_listener_failure_releases_unpaid_instance(self):
+        def abort(**_):
+            raise RuntimeError("start cancelled")
+
+        self.bus.subscribe_unbound("instance_started", abort)
+        with self.assertRaisesRegex(RuntimeError, "start cancelled"):
+            self.manager.create(self.player, "kbd", 100)
+        self.assertEqual(self.inv[0], (995, 100000))
+        self.assertFalse(self.manager.sessions)
+        self.assertFalse(self.manager.owner_index)
+        self.regions.free.assert_called_once()
+
+    def pending_friend_entry(self):
+        session = self.friend("friends")
+        session.spec.max_players = 1
+        result = self.manager.join(self.player, session, 100)
+        self.assertEqual(result[0], "joined")
+        with patch.object(self.script, "enter_transition") as transition:
+            self.script.complete_instance_entry(self.player, result)
+        return session, transition.call_args.args[1]
+
+    def test_delayed_entry_rechecks_capacity_before_jump(self):
+        session, enter = self.pending_friend_entry()
+        other = SimpleNamespace(username="Other")
+        self.manager.finalize_entry(other, session)
+        enter()
+        self.jump.assert_not_called()
+        self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertEqual(session.occupants, {"other"})
+
+    def test_delayed_entry_rechecks_grace_before_jump(self):
+        session, enter = self.pending_friend_entry()
+        session.enter_grace(101)
+        enter()
+        self.jump.assert_not_called()
+        self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertFalse(session.occupants)
+
+    def test_listener_that_ends_creation_cannot_charge_owner(self):
+        def end(instance_id, **_):
+            self.manager.destroy(self.manager.session_for_id(instance_id))
+
+        self.bus.subscribe_unbound("instance_started", end)
+        result = self.manager.create(self.player, "kbd", 100)
+        self.assertEqual(result[0], "failed")
+        self.assertEqual(self.inv[0], (995, 100000))
+        self.assertFalse(self.manager.sessions)
+        self.regions.free.assert_called_once()
+
+    def test_pending_respawn_is_owned_but_cannot_hold_grace_open(self):
+        session = self.create(self.player)
+        self.manager.finalize_entry(self.player, session)
+        boss, = self.manager.npcs.members(session.id)
+        boss.hp = 100
+        self.server.npc_world.despawn(boss, 5)
+        self.assertEqual(self.manager.npcs.instance_id(boss), session.id)
+        self.assertFalse(self.manager.npcs.is_live(session, boss))
+        session.spec.time_limit_ticks = 1
+        self.manager._mes = Mock()
+        self.manager._tick_active_timer(session, 101)
+        self.assertEqual(session.state, instance_manager.GRACE)
+        self.server.npc_world.pre_tick(5)
+        self.server.npc_world.process_tick()
+        self.assertIsNone(self.server.npc_world.get(boss.index))
 
     def test_partial_lair_spawn_refunds_and_releases_region(self):
         world = self.server.npc_world

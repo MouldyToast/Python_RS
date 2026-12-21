@@ -689,7 +689,7 @@ class ToaInstanceScript(InstanceScript):
             "containers": [],
         }
         rs["encounter"] = Encounter(self.manager, session, rs)
-        rs["spears"] = CrondisSpears(rs["encounter"])
+        rs["spears"] = CrondisSpears(rs["encounter"], self.server.loc_world)
         rs["palm"].ensure()
 
         self.manager.schedule_in_region(

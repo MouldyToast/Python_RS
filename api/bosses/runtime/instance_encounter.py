@@ -48,13 +48,11 @@ class InstanceEncounter:
     def _active(self):
         npc, player = self.encounter.npc, self.player
         return (
-            self.manager.session_for_id(self.instance.id) is self.instance
-            and self.instance.region is self.region
+            self.instance.region is self.region
             and self.manager.session_for_player(player) is self.instance
-            and self.manager.npcs.instance_id(npc) == self.instance.id
-            and self.server.npc_world.get(npc.index) is npc
+            and self.manager.npcs.is_live(self.instance, npc)
             and encounter_registry.current(npc) is self.encounter
-            and can_target_player(player) and npc.hp > 0 and not npc.dead
+            and can_target_player(player) and npc.hp > 0
             and player.cur_level == npc.level
             and self.region.contains(player.cur_x, player.cur_z)
         )

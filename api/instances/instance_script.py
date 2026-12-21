@@ -59,9 +59,7 @@ class InstanceScript(PluginScript):
         self.default_leave_flow(player)
 
     def enter_transition(self, player, done):
-        """Enter cinematic hook — call done() when ready to jump.
-        Default: immediate.  (Fade-to-black support arrives with the
-        cs2 transition work.)"""
+        """Call done when the player is ready to jump."""
         done()
 
     # ------------------------------------------------------------------
@@ -106,7 +104,7 @@ class InstanceScript(PluginScript):
         region = session.region
 
         def _enter():
-            if mgr.session_for_id(session.id) is not session or session.region is not region:
+            if session.region is not region or mgr.entry_failure(player, session):
                 return
             if mgr.session_for_player(player) is not None:
                 return

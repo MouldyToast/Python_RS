@@ -194,7 +194,7 @@ class RaidTravel:
 
     def osmumten(self, session, npc, **_):
         instance = self.instance_for(session)
-        if instance is None or npc.dead or self.manager.npcs.instance_id(npc) != instance.id:
+        if instance is None or not self.manager.npcs.is_live(instance, npc):
             return
         raid = instance.toa_raid
         if raid.current_room == "tomb":

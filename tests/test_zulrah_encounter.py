@@ -13,6 +13,7 @@ from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.combat.combat_commons.types import CombatState, PendingHit
 from api.combat.combat_scripts.combat_nvp import _npc_swing
 from api.instances.instance_manager import InstanceManager
+from api.instances.instance_npcs import InstanceNpcs
 from content.bosses.vorkath import mechanics as vorkath_mechanics
 from content.bosses.vorkath import spec as vorkath_spec
 from content.bosses.zulrah import mechanics as zulrah_mechanics
@@ -50,6 +51,9 @@ class Shrine:
             self.instance if instance_id == self.instance.id else None
         )
         self.manager.session_for_player.return_value = self.instance
+        self.manager.npcs._world = self.world
+        self.manager.npcs._sessions = {self.instance.id: self.instance}
+        self.manager.npcs.is_live.side_effect = InstanceNpcs.is_live.__get__(self.manager.npcs)
         self.manager.npcs.instance_id.return_value = 1
         self.manager.npcs.members.return_value = [self.npc]
         self.manager.npcs.spawn_at.side_effect = self.spawn
@@ -224,6 +228,7 @@ class ZulrahRotationTest(unittest.TestCase):
         with ExitStack() as patches:
             shrine = Shrine(patches, 0)
             manager = shrine.manager
+            manager.entry_failure.return_value = None
             manager.session_for_player.return_value = None
             shrine.instance.is_expired = lambda tick: False
             manager.sessions[shrine.instance.id] = shrine.instance

@@ -86,8 +86,8 @@ class VorkathSpecial:
 
     def active(self):
         return (self.manager.session_for_player(self.player) is self.instance
-                and self.manager.npcs.instance_id(self.boss) == self.instance.id
-                and self.player.hp > 0 and not self.boss.dead)
+                and self.manager.npcs.is_live(self.instance, self.boss)
+                and self.player.hp > 0)
 
     def candidate_tiles(self):
         collision = self.server.npc_world.collision
@@ -248,7 +248,7 @@ def _instance_special(effect):
         return
     instance = manager.session_for_player(effect.session)
     if (instance is None or instance.key != "vorkath"
-            or manager.npcs.instance_id(effect.npc) != instance.id):
+            or not manager.npcs.is_live(instance, effect.npc)):
         return
     return VorkathSpecial(effect, manager, instance)
 

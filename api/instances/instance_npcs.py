@@ -27,9 +27,15 @@ class InstanceNpcs:
         return next((npc for npc in self._members.get(instance_id, {}).values()
                      if npc.life_id == life_id), None)
 
+    def is_live(self, session, npc):
+        """Membership alone survives despawn for death events and natural respawn."""
+        return (npc is not None and not npc.dead
+                and self._sessions.get(session.id) is session
+                and self.instance_id(npc) == session.id
+                and self._world.get(npc.index) is npc)
+
     def live_group(self, session, actors):
-        return all(npc is not None and not npc.dead and self.instance_id(npc) == session.id
-                   and self._world.get(npc.index) is npc for npc in actors)
+        return all(self.is_live(session, npc) for npc in actors)
 
     def _can_spawn(self, session):
         return self._sessions.get(session.id) is session and session.state != GRACE
@@ -65,15 +71,20 @@ class InstanceNpcs:
     def spawn_group(self, session, spawns, *, tick=None, movement_locked=False):
         created = []
         previous_timer = session.boss_fight_start_tick
-        for type_id, x, z in spawns:
-            npc = self.spawn(session, type_id, x, z, tick=tick, movement_locked=movement_locked)
-            if npc is None:
-                for spawned in created:
-                    self.remove(session, spawned)
+        complete = False
+        try:
+            for type_id, x, z in spawns:
+                npc = self.spawn(session, type_id, x, z, tick=tick, movement_locked=movement_locked)
+                if npc is None:
+                    return None
+                created.append(npc)
+            complete = True
+            return tuple(created)
+        finally:
+            if not complete:
+                for npc in created:
+                    self.remove(session, npc)
                 session.boss_fight_start_tick = previous_timer
-                return None
-            created.append(npc)
-        return tuple(created)
 
     def spawn(self, session, type_id, static_x, static_z, *, tick=None, movement_locked=False):
         x, z = session.region.to_instance(static_x, static_z)

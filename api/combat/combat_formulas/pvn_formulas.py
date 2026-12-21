@@ -140,10 +140,7 @@ def _player_in_toa(session):
     mgr = get_instance_manager()
     if mgr is None:
         return False
-    inst_id = mgr.player_index.get(session.username.lower())
-    if inst_id is None:
-        return False
-    inst_session = mgr.sessions.get(inst_id)
+    inst_session = mgr.session_for_player(session)
     return inst_session is not None and inst_session.key == "toa"
 
 

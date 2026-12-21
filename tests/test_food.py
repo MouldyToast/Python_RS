@@ -1881,13 +1881,17 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(inv[3], (27341, 1))
 
     def test_missing_last_occupant_releases_room_and_actors(self):
+        from api.combat.combat_formulas.pvn_formulas import _player_in_toa
+
         instance = self.enter_toa()
+        self.assertTrue(_player_in_toa(self.player))
         self.toa._go_to_room(instance, "tomb")
         actor, = self.manager.npcs.members(instance.id)
         self.server._players.clear()
         self.manager.tick_reclaim(self.server.tick + 1)
         self.assertIsNone(self.manager.session_for_id(instance.id))
         self.assertIsNone(self.manager.session_for_player(self.player))
+        self.assertFalse(_player_in_toa(self.player))
         self.assertIsNone(self.server.npc_world.get(actor.index))
         self.assertFalse(self.manager._regions_backend.is_active(instance.region))
 

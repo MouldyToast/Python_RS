@@ -8,7 +8,7 @@ from api.mechanics.service_payment import COINS, pay_service_fee
 from api.instances import instance_kill_timer, instance_timing
 from api.instances.instance_npcs import InstanceNpcs
 from api.instances.instance_region import InstanceSpaceExhausted
-from api.instances.instance_session import InstanceSession, ACTIVE, RECLAIM, GRACE
+from api.instances.instance_session import InstanceSession, ACTIVE, GRACE
 from api.instances.instance_settings import (
     InstanceRoom, get_settings, SERVER_OWNER_ID,
     INSTANCE_ARENA_EXPIRED_MESSAGE,
@@ -83,10 +83,16 @@ class InstanceManager:
         session = self._allocate_session(owner_id, spec, access, code)
         if session is None:
             return ("failed", "No instance space available, try again shortly.")
-        self._start_session(session, current_tick)
-        if not spec.spawn_on_first_join and not self.npcs.spawn_configured(session, current_tick):
+        try:
+            self._start_session(session, current_tick)
+            if self.sessions.get(session.id) is not session:
+                return ("failed", "That instance no longer exists.")
+            if not spec.spawn_on_first_join and not self.npcs.spawn_configured(session, current_tick):
+                self.destroy(session)
+                return ("failed", "No NPC space available, try again shortly.")
+        except Exception:
             self.destroy(session)
-            return ("failed", "No NPC space available, try again shortly.")
+            raise
 
         # Start listeners may have changed the backpack. Charge its live contents once.
         if fee > 0:
@@ -152,6 +158,20 @@ class InstanceManager:
     # ------------------------------------------------------------------
     # Join / enter / leave
     # ------------------------------------------------------------------
+    def entry_failure(self, player, session):
+        """Check mutable room conditions both before joining and after a transition."""
+        player_id = self._pid(player)
+        if session.state == GRACE:
+            return "That instance is ending and no longer accepts players."
+        if player_id not in session.occupants and session.is_full():
+            return "That instance is full."
+        if self.sessions.get(session.id) is not session:
+            return "That instance no longer exists."
+        if not self._regions_backend.is_active(session.region):
+            self.destroy(session)
+            return "That instance is no longer available. Please create a new instance."
+        return None
+
     def join(self, player, session, current_tick, code=None, force_access=False):
         """Validate access and return ("joined", session, enter_coord)
         or ("failed", reason).  Caller telejumps then calls
@@ -159,16 +179,9 @@ class InstanceManager:
         player_id = self._pid(player)
         if not force_access and not self._can_join(player_id, session, code):
             return ("failed", "You do not have access to that instance.")
-        if session.state == GRACE:
-            return ("failed", "That instance is ending and no longer accepts players.")
-        if player_id not in session.occupants and session.is_full():
-            return ("failed", "That instance is full.")
-        if self.sessions.get(session.id) is not session:
-            return ("failed", "That instance no longer exists.")
-        if not self._regions_backend.is_active(session.region):
-            self.destroy(session)
-            return ("failed", "That instance is no longer available. "
-                              "Please create a new instance.")
+        failure = self.entry_failure(player, session)
+        if failure:
+            return ("failed", failure)
         if not session.occupants and not session.arena_expired:
             if not self.npcs.spawn_configured(session, current_tick, replace=True):
                 return ("failed", "No NPC space available, try again shortly.")
@@ -422,7 +435,7 @@ class InstanceManager:
         if session.access == "private":
             return player_id == session.owner
         if session.access == "friends":
-            # No friends-list system yet - treat as open (Wave 5).
+            # The friends option currently permits anyone.
             return True
         if session.access == "code":
             return code is not None and code == session.access_code
@@ -430,15 +443,12 @@ class InstanceManager:
 
     # ------------------------------------------------------------------
     def _is_boss_alive(self, session):
-        boss_types = session.spec.boss_npcs or []
-        spawn_types = {t for (t, _x, _z) in session.spec.npc_spawns}
-        if not boss_types and not spawn_types:
-            return False
-        for npc in self.npcs.members(session.id):
-            if getattr(npc, "hp", 0) > 0 and \
-                    (npc.type_id in boss_types or npc.type_id in spawn_types):
-                return True
-        return False
+        spawn_types = {type_id for type_id, _, _ in session.spec.npc_spawns}
+        return any(
+            npc.hp > 0 and self.npcs.is_live(session, npc)
+            and (session.spec.counts_as_boss(npc) or npc.type_id in spawn_types)
+            for npc in self.npcs.members(session.id)
+        )
 
     # ------------------------------------------------------------------
     # Plumbing
@@ -514,9 +524,7 @@ class InstanceManager:
         self.schedule(delay_ticks, run)
 
     def schedule(self, delay_ticks, fn):
-        """One-shot tick-delayed action, drained in tick_reclaim.
-        Stand-in for rsmod's coroutine delay() - used by the fade
-        transitions (minimap reset, overlay close)."""
+        """Run once in the controller phase, before occupancy reconciliation."""
         self._scheduled.append((self._tick() + delay_ticks, fn))
 
 
