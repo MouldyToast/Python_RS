@@ -1,110 +1,78 @@
 # Python_RS agent instructions
 
+Read this file and [the refactor plan](PYTHON_RS_REFACTOR.md) before work.
+This file governs **how** to work. The plan alone selects the active area,
+phase, review baseline, reference revision and ordered work. Use Git for
+history. Keep these two documents as the only maintained refactor guides.
+
 ## Working on rev243_refactor
 
-Read this file and [PYTHON_RS_REFACTOR.md](PYTHON_RS_REFACTOR.md) in full
-before starting or resuming work. This file sets permanent development
-rules. The plan alone owns the OpenRune pin, priorities, active batch,
-outstanding work and session handover.
-Check the branch, working tree, remote head and changes since the plan was
-last updated. Verify the next task against the live code. Preserve other work.
+Check origin, branch, working tree and local changes. Fetch origin
+`rev243_refactor`, compare heads and fast-forward when safe. Preserve
+concurrent work. Publish only to that branch. Leave `main` and
+`rev243_testing` untouched. The latter may supply individual ideas and
+regression cases. Its restoration and parity requirements do not apply.
 
-Work and publish only on `rev243_refactor`. Keep `main` and `rev243_testing`
-unchanged. The latter is a source of individual ideas and regression tests.
-Its restoration plan and full parity requirements do not apply here.
+## Source-driven architecture review
+
+Start with a bounded API or engine area. Read the active phase and its
+exit condition. Stay within the authorised phases. A request to map,
+compare or plan permits documentation changes only. A proposed change
+does not authorise implementation.
+
+| Phase | Work and exit condition |
+| --- | --- |
+| Map | Inspect each module in scope. Group behaviour by responsibility. Identify public entry points, state writers, lifecycle and cleanup owners, production callers and tests, including those outside the package. Mark untraced edges. |
+| Compare | Verify the pinned OpenRune checkout. Trace working scripts into API and engine in both projects and back from each owner to real callers. Compare order, failure, replacement, interruption and release. Distinguish shared behaviour, intentional differences and unknowns. |
+| Plan | Record the smallest useful decisions in the plan. For each proposed change identify evidence, intended owner, affected callers, superseded path and acceptance checks. Order by risk and dependencies. Stop here for a review-only request. |
+| Implement | Take one authorised item. Reproduce the issue or characterise existing behaviour. Change the shared owner, migrate all affected callers and remove superseded paths in the same batch. |
+| Verify | Check behaviour, ownership and remaining call sites. Refresh affected decisions and report results. Continue only within the authorised queue. |
+
+### Keep evidence current
+
+- Source and executed tests determine current behaviour. Record the reviewed
+  Git revision, scope, decisive symbols, rationale and open questions in the
+  plan. Reconstruct file lists, signatures and caller graphs from live code.
+  Keep generated output temporary. No inventory tool is required.
+- Before relying on a decision, compare its baseline with HEAD and local
+  edits. Search the whole repository again for consumers, registrations,
+  callbacks and state access. A package-only diff misses new callers.
+  Recheck affected paths when either project changes. Mark unverified
+  claims pending. Advance a baseline only for work actually reviewed.
+- Search by behaviour as well as name. Inspect indirect dispatch, subclasses,
+  event subscriptions, queues and cleanup. A missing text match alone cannot
+  justify removal. Similar names alone cannot establish duplication.
+- Classify each responsibility as **retain**, **refactor**, **consolidate**,
+  **extract**, **implement**, **remove** or **exclude**. Leave unresolved
+  findings open until evidence supports a decision. Prefer an existing
+  owner when it fits. A new API needs a live caller and an evidenced gap.
+- Use content to test the boundary. Change it only for required caller
+  migrations during implementation. Record unrelated discoveries briefly
+  in the deferred section and return to the active item. A discovered
+  feature, successful test or spare capacity cannot select the next area.
 
 ## Python-first API and engine work
 
-Use the OpenRune revision 243 commit pinned in the plan as the reference
-for gameplay scripting, API design and engine behaviour. Verify the pin
-before comparing implementations. Prioritise shared operations that make
-content easier to write and maintain over isolated cleanup or feature parity.
+Content expresses gameplay rules, choices, rewards and feedback. The API
+exposes reusable operations. The engine owns shared execution, state,
+validation, scheduling, tick order and cleanup. Keep packet formats and
+internal layouts out of scripts. Evaluate where each responsibility belongs,
+including useful operations buried in large modules and startup callbacks.
 
-- Content expresses gameplay rules, choices, rewards and feedback.
-- The API exposes reusable operations with clear names and inputs.
-- The engine owns shared state, validation, tick order, scheduling,
-  suspension, cancellation and cleanup. Keep packet formats, internal
-  state layouts and execution phases out of content scripts.
+Adapt OpenRune with idiomatic Python. Extract cohesive modules in existing
+packages where ownership becomes clearer. Avoid mechanical splits, thin
+forwarders, duplicate implementations, fake actors, parallel queues, new
+global state and broad server access. Keep test doubles in tests. Leave
+`__init__.py` empty unless initialisation is needed. Obtain explicit approval
+before introducing a subsystem or top-level package.
 
-### Compare each responsibility in both directions
-
-1. Start with a working OpenRune script. Trace the API call into the
-   engine through completion, replacement, interruption and disconnect.
-   Find the equivalent behaviour in Python_RS, including functionality
-   embedded in larger modules or split across handlers.
-2. Trace a production Python_RS action from discovery and input through
-   event dispatch, tick processing, output and cleanup. Find repeated
-   checks, callback chains, direct state changes and manual cleanup.
-   Check how OpenRune handles that work and identify what authors could
-   stop managing themselves.
-3. Classify the responsibility using evidence from both paths. Explain
-   the decision and any intentional differences in the change report.
-
-| Decision | When to use it |
-| --- | --- |
-| **Retain** | Python_RS already has a clear owner and suitable behaviour. |
-| **Refactor** | Improve an existing operation in place and consolidate duplicates. |
-| **Extract** | Move a distinct responsibility out of a mixed module to its natural owner. |
-| **Implement** | A missing shared capability has live callers and a verified need. |
-| **Exclude** | The capability or dependency is unnecessary for standalone operation. |
-
-### Implement one responsibility at a time
-
-Start with the active task in the plan. Batch related changes that share
-callers, lifecycle or regression coverage. Resolve only necessary
-prerequisites. Fix confirmed bugs within scope and defer unrelated gaps.
-
-Inspect large modules and startup callbacks for independent API and engine
-responsibilities. Compare each with OpenRune's focused owners and explain
-where it belongs in Python_RS. Existing file boundaries carry no preference.
-Create a clearly named module within an existing package when live callers
-benefit from clearer ownership, discovery or reuse. Extend an existing owner
-when the responsibility fits it. Avoid mechanical splits and one-to-one
-ports. Keep one implementation per responsibility. File and line counts
-are reporting metrics only.
-Leave `__init__.py` empty unless genuine package initialisation is required.
-Obtain explicit user approval before adding a subsystem or top-level package.
-
-Update **all affected production content and other callers in the same
-batch**, including indirect users. Remove superseded implementations and
-compatibility paths. Verify normal gameplay and interruption through real
-callers. Show how the resulting script is simpler and which details the
-engine now manages before moving to another responsibility.
-
-### Preserve standalone operation
-
-Adapt useful behaviour with idiomatic Python and existing facilities.
-Keep automatic discovery and narrow dependencies. Avoid speculative
-abstractions, pass-through wrappers, new global state, manual registration
-and broad server access. Exclude OpenRune’s dependency injection, Kotlin
-module hierarchy, Gradle, code generation, database services, `or-cache`
-and YAML. Do not introduce additional build systems or frameworks.
-
-Preserve gameplay, data, revision 243, cache 2796, readers, JSON saves,
-configuration, the tick loop, launch and shutdown commands, native and
-browser compatibility and lightweight dependencies. Keep rendering and
-gameplay data changes separate from server refactoring.
-
-## When behaviour is missing
-
-1. Reproduce the gap through the real caller. Check whether Python_RS
-   already implements the behaviour elsewhere or only lacks registration,
-   wiring or a lifecycle step.
-2. Before writing production code, trace the pinned OpenRune caller
-   through validation, state changes, scheduling and cleanup. Identify
-   which actor or system owns the work and what must finish or stop if
-   the initiating player disconnects. Search by behaviour and related
-   actions when names differ.
-3. Adapt that ownership and execution order in the simplest existing
-   Python_RS path. Fix misplaced ownership at its source. Never introduce
-   fake actors, stand-in combat state, dummy services or parallel queues
-   in production to keep a caller working. Keep test doubles in tests.
-4. If the pin lacks the exact feature, use its closest working example,
-   verified Python_RS behaviour and revision data. Preserve known gameplay.
-   Record any unresolved rule instead of guessing.
-5. Test the normal path and the relevant interruption or cleanup boundary.
-   Name the OpenRune caller and owner, the Python_RS equivalent and any
-   intentional differences in the commit or change report.
+When behaviour seems absent, check registration, wiring and lifecycle first.
+Trace the closest working reference and verify revision data. Preserve known
+gameplay and record unresolved differences. Keep automatic discovery,
+lightweight dependencies, revision 243, cache 2796, JSON saves, both clients,
+tick loop, readers, configuration and startup/shutdown commands. Exclude
+OpenRune's DI, Gradle, code generation, database services, or-cache and YAML.
+Keep rendering and data changes separate from server refactoring.
 
 ## Readable code and comment removal
 
@@ -174,13 +142,9 @@ through its normal entry point when the change crosses modules.
 
 ### Plan once per batch
 
-Record the starting commit, local changes, reference pins and relevant
-dependencies. Check for known failures in available logs. Reproduce the
-affected behaviour before changing it. A clean baseline doesn't require
-an extra full run. Map the shared owner, direct and indirect callers,
-registration, scheduled work and cleanup to their existing tests. Reuse
-that map for implementation, review and verification. Refresh it if code
-or references change.
+For implementation, use the reviewed owner and caller paths to select tests.
+Check existing failures and dependencies. Reuse valid evidence. A clean
+baseline does not require another full run.
 
 When delegating, split independent tracing, implementation and review.
 Give each file one writer. The primary agent owns shared contracts, stable
@@ -193,9 +157,10 @@ and skips.
 
 ### Select checks by impact
 
-For documentation-only requests, stay within the requested documents.
-Check links, consistency and the final diff. Preserve the active task
-unless the user asks to change it.
+For documentation and architecture reviews, inspect relevant source read-only.
+Edit only requested documents. Verify citations to code, links, consistency
+and the final diff. Preserve the active task unless the user changes it.
+The behavioural checks below apply to implementation.
 
 After each implementation change, run the smallest behavioural test that
 exercises it. Add a lasting test for each confirmed regression. Exercise
@@ -244,8 +209,8 @@ for it or when the change needs a repeatable CI capture or benchmark that local
 verification cannot provide. Select the scenario for the changed path and link
 the run when used. Routine fixes can ship after the relevant local verification.
 
-Update the handover once per implementation batch with the next concrete
-starting point and any unfinished work.
+Keep the plan current at each phase boundary. Identify the next authorised
+step or the review decision needed. Keep test logs in reports and Git.
 
 Fetch before publishing. Commit and push the
 verified batch together to `rev243_refactor` only. Never force-push,
