@@ -25,6 +25,26 @@ def cancel_tasks(session, keep=""):
             setattr(session, attr, None)
 
 
+@dataclass(slots=True)
+class StationaryAction:
+    """A ground action can start on either side of the player_tick pass."""
+    anchor: tuple[int, int, int]
+    due_tick: int
+    finish: Callable
+
+
+def advance_stationary(session, tick, *, attr):
+    action = getattr(session, attr, None)
+    if action is None:
+        return
+    if action.anchor != (session.cur_x, session.cur_z, session.cur_level):
+        setattr(session, attr, None)
+    elif tick >= action.due_tick:
+        # Consume before dispatch so a failure or replacement cannot replay it.
+        setattr(session, attr, None)
+        action.finish(session, tick)
+
+
 @dataclass(kw_only=True)
 class _Task:
     step: Callable

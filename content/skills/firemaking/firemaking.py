@@ -2,10 +2,11 @@ __all__ = ["FiremakingPlugin"]
 
 import logging
 import random
-from dataclasses import dataclass
+from functools import partial
 
+from api.skills import production_task
 from api.combat.combat_commons.combat_effects import is_frozen
-from engine.game.ground_obj import GroundObj, get_ground_objs
+from engine.game.ground_obj import get_ground_objs
 from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
 from engine.game.movement import step_away
@@ -101,12 +102,8 @@ class FiremakingPlugin(PluginScript):
                 on_op_held_u(bus, log_id, tool_id, self._on_use)
                 registrations += 1
 
-        # ── subscribe to player_tick for the action loop ────────
-        bus.subscribe_unbound("player_tick", self._action_tick)
-
-        # ── register with production-task mutex ─────────────────
-        from api.skills.production_task import register
-        register("_fm_task")
+        production_task.register("_fm_task")
+        bus.subscribe_unbound("player_tick", partial(production_task.advance_stationary, attr="_fm_task"))
 
         logger.info(
             f"FiremakingPlugin: {len(self._logs)} log(s), "
@@ -225,8 +222,7 @@ class FiremakingPlugin(PluginScript):
 
         # ── start the action ─────────────────────────────────────
         # Cancel any active production run (cooking, smithing, etc.)
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="_fm_task")
+        production_task.cancel_others(session, keep="_fm_task")
 
         # 1. Remove logs from inventory, spawn as floor item
         from engine.game.inv import _get_inv, inv_send
@@ -275,31 +271,23 @@ class FiremakingPlugin(PluginScript):
             else:
                 delay = self.rng.choice(SLOW_DELAY_OPTIONS)
 
-        session._fm_task = _FmTask(log, gobj, current_tick + delay)
+        session._fm_task = production_task.StationaryAction(
+            gobj.coord_key, current_tick + delay,
+            lambda player, tick: self._light(player, log, gobj, tick))
 
-    def _action_tick(self, session=None, tick=None, **_):
-        task = getattr(session, "_fm_task", None)
-        if task is None:
-            return
-        if (session.cur_x, session.cur_z, session.cur_level) != task.gobj.coord_key:
-            session._fm_task = None
-        elif tick >= task.target_tick:
-            session._fm_task = None
-            self._light(session, task, tick)
-
-    def _light(self, session, task, tick):
+    def _light(self, session, log, gobj, tick):
         """Success: remove floor logs, place fire, walk away, XP."""
         from content.skills.firemaking.firemaking_defs import (
             FIRE_LOC_TYPE, FIRE_LOC_ROTATION, FIRE_DURATION_TICKS,
             MSG_LIT, MSG_LIT_KINDLING,
         )
 
-        x, z, level = task.gobj.coord_key
+        x, z, level = gobj.coord_key
         registry = get_ground_objs()
-        if not registry.remove_and_send(session, task.gobj):
+        if not registry.remove_and_send(session, gobj):
             return
 
-        place_fire(self.server, x, z, level, task.log.fire_loc_id, FIRE_LOC_TYPE,
+        place_fire(self.server, x, z, level, log.fire_loc_id, FIRE_LOC_TYPE,
                    FIRE_LOC_ROTATION, FIRE_DURATION_TICKS, self._ashes_id)
 
         if not is_frozen(session.combat, tick):
@@ -309,10 +297,10 @@ class FiremakingPlugin(PluginScript):
         # Award XP
         from api.stats.stats import STAT_FIREMAKING
         from api.skills.skill_xp import stat_advance
-        stat_advance(session, STAT_FIREMAKING, task.log.xp)
+        stat_advance(session, STAT_FIREMAKING, log.xp)
 
         # Message
-        msg = MSG_LIT_KINDLING if task.log.is_kindling else MSG_LIT
+        msg = MSG_LIT_KINDLING if log.is_kindling else MSG_LIT
         _mes_filtered(session, msg)
 
         # Record last-light tick for quick-fire window
@@ -334,13 +322,6 @@ class _ResolvedLog:
         self.fire_loc_id = fire_loc_id
         self.name = name
         self.is_kindling = is_kindling
-
-
-@dataclass(slots=True)
-class _FmTask:
-    log: _ResolvedLog
-    gobj: GroundObj
-    target_tick: int
 
 
 def _mes(session, text):

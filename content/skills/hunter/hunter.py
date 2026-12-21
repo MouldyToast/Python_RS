@@ -4,12 +4,12 @@ __all__ = ["HunterPlugin"]
 
 import logging
 import random
-from dataclasses import dataclass
 
+from api.skills import production_task
+from api.skills.skill_plugin import waiting_for_action
 from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
-from engine.game.ground_obj import GroundObj
 from engine.interact.interaction_state import NpcTarget
 from engine.game.movement import run_movement, step_away, telejump
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
@@ -138,14 +138,6 @@ class _RPitPrey:
         self.shabby_id = shabby_id
         self.perfect_id = perfect_id
         self.name = name
-
-
-@dataclass(slots=True)
-class _LayTask:
-    kind: _RKind
-    gobj: GroundObj
-    done_tick: int
-    stand: tuple[int, int, int]
 
 
 class _BuildTask:
@@ -382,8 +374,7 @@ class HunterPlugin(PluginScript):
         bus.subscribe_unbound("player_tick", self._tick)
         on_player_logout(bus, self._on_logout)
 
-        from api.skills.production_task import register
-        register("_hunter_lay")
+        production_task.register("_hunter_lay")
 
         logger.info(f"HunterPlugin: {len(self._kinds)} portable "
                     f"kind(s), deadfall "
@@ -464,8 +455,7 @@ class HunterPlugin(PluginScript):
                 return
             inv_send(session, inv)
 
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="_hunter_lay")
+        production_task.cancel_others(session, keep="_hunter_lay")
 
         # ── private floor item on the target tile ────────────────
         from engine.game.ground_obj import get_ground_objs
@@ -481,25 +471,23 @@ class HunterPlugin(PluginScript):
         _synth_sound(session, rk.d.setup_synth)
         _mes(session, hd.MSG_BEGIN_LAY)
 
-        session._hunter_lay = _LayTask(
-            kind=rk, gobj=gobj,
-            done_tick=self.server.tick + hd.SETUP_TICKS,
-            stand=(session.cur_x, session.cur_z, lvl))
+        session._hunter_lay = production_task.StationaryAction(
+            (session.cur_x, session.cur_z, lvl), self.server.tick + hd.SETUP_TICKS,
+            lambda player, tick: self._finish_lay(player, rk, gobj))
 
-    def _finish_lay(self, session, task):
+    def _finish_lay(self, session, rk, gobj):
         """ItemTrapSetupAction.processWithDelay: the tile survived
         the delay — consume the floor item, place the trap."""
         from content.skills.hunter.hunter_defs import (
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
         from engine.game.ground_obj import get_ground_objs
 
-        x, z, level = task.gobj.coord_key
+        x, z, level = gobj.coord_key
         if not self._tile_free(x, z, level):
             return
-        if not get_ground_objs().remove_and_send(session, task.gobj):
+        if not get_ground_objs().remove_and_send(session, gobj):
             return
 
-        rk = task.kind
         self.server.loc_world.place_loc(
             x, z, level, rk.active_id,
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
@@ -743,17 +731,9 @@ class HunterPlugin(PluginScript):
             step_away(session, lw.collision)
 
     def _tick(self, session=None, tick=None, **_):
-        # 1. pending portable lay
-        task = getattr(session, "_hunter_lay", None)
-        if task is not None:
-            if (session.cur_x, session.cur_z, session.cur_level) != task.stand:
-                session._hunter_lay = None      # moved — abandon;
-                                                # the floor item stays
-            elif tick >= task.done_tick:
-                session._hunter_lay = None
-                self._finish_lay(session, task)
+        production_task.advance_stationary(session, tick, attr="_hunter_lay")
 
-        # 2. pending anchored build (not movement-cancellable)
+        # Anchored builds continue if the player moves.
         bt = getattr(session, "_hunter_build", None)
         if bt is not None and tick >= bt.done_tick:
             session._hunter_build = None
@@ -764,25 +744,11 @@ class HunterPlugin(PluginScript):
             else:
                 self._finish_net(session, bt, tick)
 
-        # 2b. teased-beast pit pursuit
         if getattr(session, "_hunter_pursuit", None) is not None:
             self._process_pursuit(session, tick)
 
-        # 3. pending Reset relay
-        relay = getattr(session, "_hunter_relay", None)
-        if relay is not None:
-            style, kref, x, z, lvl, due, stand = relay
-            if session.cur_level != lvl or (session.cur_x, session.cur_z) != stand:
-                session._hunter_relay = None
-            elif tick >= due:
-                session._hunter_relay = None
-                if style == "portable":
-                    self._begin_lay(session, kref, target=(x, z))
-                else:
-                    self._begin_net(session, kref, x, z, lvl, tick,
-                                    quiet=True)
+        production_task.advance_stationary(session, tick, attr="_hunter_relay")
 
-        # 4. this player's traps
         traps = self._by_owner.get(getattr(session, "username", ""))
         if not traps:
             return
@@ -1539,12 +1505,7 @@ class HunterPlugin(PluginScript):
             _play_player_anim(session, session.combat, 5212, prio=0)
             session.player_info_state.set_face_square(trap.x, trap.z)
             st.action_delay = tick + hd.CHECK_DELAY_TICKS
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+        if waiting_for_action(interaction, st, tick):
             return
         if trap.state in ("processing", "removed"):
             return                  # Zenyte aborts mid-fall
@@ -1619,12 +1580,7 @@ class HunterPlugin(PluginScript):
             session.player_info_state.set_face_square(trap.x, trap.z)
             _mes(session, hd.MSG_DISMANTLE)
             st.action_delay = tick + hd.DISMANTLE_DELAY_TICKS
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+        if waiting_for_action(interaction, st, tick):
             return
         from api.player_output.output import _synth_sound
         inv_add_or_drop(session, self.server, self._style_returns(trap))
@@ -1662,12 +1618,7 @@ class HunterPlugin(PluginScript):
             self._player_trap_anim(session, trap)
             session.player_info_state.set_face_square(trap.x, trap.z)
             st.action_delay = tick + hd.CHECK_DELAY_TICKS
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+        if waiting_for_action(interaction, st, tick):
             return
 
         from api.player_output.output import _synth_sound
@@ -1693,17 +1644,15 @@ class HunterPlugin(PluginScript):
                 logger.debug(f"hunter pet roll skipped: {e}")
             _mes(session, hd.MSG_CAUGHT_FMT.format(
                 article=_article(name), name=name))
-        if reset:
-            if style == "net":
-                session._hunter_relay = (
-                    "net", kind, tree_x, tree_z, lvl,
-                    tick + hd.RESET_RELAY_TICKS,
-                    (session.cur_x, session.cur_z))
-            elif style == "portable":
-                session._hunter_relay = (
-                    "portable", kind, tree_x, tree_z, lvl,
-                    tick + hd.RESET_RELAY_TICKS,
-                    (session.cur_x, session.cur_z))
+        if reset and style in ("net", "portable"):
+            def relay(player, now):
+                if style == "portable":
+                    self._begin_lay(player, kind, target=(tree_x, tree_z))
+                else:
+                    self._begin_net(player, kind, tree_x, tree_z, lvl, now, quiet=True)
+
+            session._hunter_relay = production_task.StationaryAction(
+                (session.cur_x, session.cur_z, lvl), tick + hd.RESET_RELAY_TICKS, relay)
 
     def _player_trap_anim(self, session, trap):
         """CheckPlacedTrap/DismantlePlacedTrap: snare + nets use the
@@ -1838,8 +1787,7 @@ class HunterPlugin(PluginScript):
     # ── shared helpers ───────────────────────────────────────────
 
     def _clear_tasks(self, session):
-        from api.skills.production_task import cancel_others
-        cancel_others(session)
+        production_task.cancel_others(session)
         session._hunter_lay = None
         session._hunter_relay = None
 

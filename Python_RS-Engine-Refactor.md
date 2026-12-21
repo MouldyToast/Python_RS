@@ -8,22 +8,22 @@
 
 ## Current checkpoint
 
-- **Active item** — None. Item 1 reviewed at `90b7a66143d4459781ff8b11706e1e2023f3a13a`.
-- **Map and comparison** — Player input precedes callbacks, player_tick,
-  timers, combat and interaction. [Pinned OpenRune][or] PlayerQueueProcessor
-  gates queue categories and PlayerMainProcess skips pending logout
-  interactions. Preserve Python's protected continuations and listener order.
-- **Changes** — Shared keyed scheduling replaced five local mechanisms.
-  Stopped player main after logout in a callback or timer. See the gameplay
-  decisions below for owners, exceptions and cleanup.
-- **Checks** — Both logout regressions reproduced before the fix. Full
-  verification passed 323/323 Node and 1,900/1,901 Python. Live login timed
-  out on the POH Portals submenu and passed unchanged in isolation with
-  temporary Chromium 149. Native and browser integration ran. All 89 affected
-  door and sailing checks passed after the last migrations, including one new
-  door test added after discovery. No skips or manual playtest.
-- **Next action** — Resume item 2 in `engine/game/movement.py`. Compare
-  fishing and firemaking interruption with production task cancellation.
+- **Active item** — None. Item 2 reviewed at `4ff3591d145c8a7a7253e3bd09e4e788d9236fc5`.
+- **Map and comparison** — Player input precedes queue countdown and
+  player_tick. [OpenRune][or] PlayerMainProcess resumes protected work
+  separately from weak queues and interaction repeats. See item 2 below.
+- **Changes** — Shared three stationary actions and seven interaction
+  waits. Preserved cancellation owners, listener order and skill effects.
+  Searches found no remaining equivalent waits or old task classes.
+- **Checks** — 259 baseline tests passed, plus ignition interruption and
+  portable reset tests before migration. Full verification with cache 2796
+  passed 323/323 Node and 1,905/1,906 Python. Live login timed out waiting
+  for the session screen, then the POH submenu in isolation. The unchanged
+  test passed on the second isolated run with Chromium 149. Two additional
+  hunter tests passed separately after discovery. Native and browser
+  integration ran. No skips or manual playtest.
+- **Next action** — Resume item 3 in `engine/interact/interaction_processor.py`.
+  Trace follow target validity and rerouting through player main and combat.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,
@@ -42,8 +42,10 @@ for setup, constraints and verification.
   chart completion and facility edits. Logout stops later player phases.
   Preserved FIFO, protected callbacks, separate combat timing and dialogue
   ownership. All 1,902 Python and 323 Node tests passed across runs.
-- [ ] **2. Resumable actions** — Reopened. Start in `engine/game/movement.py`.
-  Earlier work — Protected replacements from stale movement, dialogue and production callbacks. Kept separate timing and cancellation rules. All 1,891 Python and 323 Node tests passed across runs, including an isolated browser retry.
+- [x] **2. Resumable actions** — Shared stationary firemaking and hunter
+  deadlines and repeated skill waits. Kept protected movement, dialogue,
+  production cycles and independent spell and gathering clocks separate.
+  All 1,908 Python and 323 Node tests passed across runs.
 - [ ] **3. Interaction decisions** — Reopened. Start in `engine/interact/interaction_processor.py`.
   Earlier work — Shared dispatch before and after movement. Fixed stale approach requests and large NPC walk-only routes. Kept unbound clicks walk-only. All 1,895 Python and 323 Node tests passed across runs, including browser retries.
 - [ ] **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.
@@ -92,20 +94,40 @@ its review is complete, even when the current checkpoint changes.
   NPC combat retains its earlier world phase. No remaining migrations identified
   for item 1. Review multi-stage skill actions under item 2.
 
-### 2. Resumable actions
+### 2. Resumable actions — gameplay decisions
 
-- **Fishing and firemaking** — Compare fishing's `_FishingAction` on the
-  interaction with firemaking's `_FmTask` and `_action_tick`. Firemaking
-  registers for production cancellation but advances separately. Check lost
-  reach, movement, ground log removal and independent animation deadlines.
-- **Magic** — Trace home teleport, Dream and Degrime in
-  `content/skills/magic/magic.py`. Compare their staged delays, movement
-  guards and interruption with `api/skills/production_task.py` and movement
-  scripts. Check when costs, rewards and cleanup occur.
-- **Gathering and repeated interactions** — Compare `api/skills/gathering_loc.py`
-  with hunter, farming, runecrafting and thieving. Trace what each
-  `keep_alive()` handler repeats, what replaces it and who stops it.
-  Identify shared execution while preserving skill-specific rolls and timing.
+- **Stationary actions** — Held log ignition, portable trap setup and
+  portable/net reset now use `production_task.advance_stationary`. Removed
+  `_FmTask`, `_LayTask`, the reset tuple and three local polling branches.
+  Check the standing tile and plane every player_tick, then clear ownership
+  before calling content with the actual tick. As in [OpenRune][or]
+  BurnLogEvents, held input can precede the tick pass. Absolute deadlines
+  also handle setups started after it. Movement leaves floor items intact.
+  Ignition and laying require the original object before placing scenery
+  or awarding XP. Both still register for production cancellation. Reset
+  retains hunter's own cancellation on build or logout. Anchored builds
+  survive movement and own refunds. No matching Hunter skill module found.
+- **Interaction waits** — Hunter pit dismantle, trap dismantle and check/reset,
+  farming patch work, runecrafting, stalls and pickpocketing now share
+  `waiting_for_action`. Each operation still validates its target and sets
+  its own delay. PlayerInteractionProcessor and Python's interaction pass
+  recheck live operations. FarmingService, RunecraftAction and ThievingScript
+  use delayed operations. Python preserves patch repeats, one batch per
+  altar click and theft rolls in content. Farming growth uses wall time.
+- **Separate clocks** — As in Fishing and StarMiningScript, gathering has
+  animation deadlines independent of reward rolls. Fishing's interaction
+  owns spot identity, lost reach and bait checks. A delayed roll can run
+  late. Mining and woodcutting recheck tools and depletion on live scenery.
+  Combat retains its approach range. These need more than a countdown.
+- **Magic and protection** — SpellTeleportScript stages home travel and
+  DegrimeScript waits twice. Python home travel owns its damage and delay
+  checks, visual cleanup and landing-only cooldown. Degrime pays once,
+  waits for protection to lift at both stages and rechecks herbs before XP.
+  Dream pays and awards casting XP up front, then heals independently until
+  movement, full health or death. No matching Dream script found. None can
+  use a single stationary deadline. Repeating recipes still use production
+  cycles and boat-local anchors. Movement scripts close on interruption
+  or hand off to forced walks. Dialogue resumes only the current prompt.
 
 ### 3. Interaction decisions
 

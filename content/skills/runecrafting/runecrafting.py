@@ -98,7 +98,7 @@ from api.player_output.output import (_play_player_anim,
 from api.player_output.ui_api import mes
 from api.script.script_dsl import (on_op_loc_u, on_player_login,
                                    on_wearpos_change)
-from api.skills.skill_plugin import SkillPlugin
+from api.skills.skill_plugin import SkillPlugin, waiting_for_action
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_RUNECRAFT
 from content.skills.runecrafting.runecrafting_defs import (ALTARS,
@@ -286,14 +286,7 @@ class RunecraftingPlugin(SkillPlugin):
                                   height=SPOT_HEIGHT)
             _synth_sound(session, SYNTH_RUNECRAFT)
             st.action_delay = tick + CRAFT_DELAY
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-
-        if st.action_delay > tick:
-            # Mid-cycle — hold.
-            if interaction is not None:
-                interaction.keep_alive()
+        if waiting_for_action(interaction, st, tick):
             return
 
         inv = _get_inv(session)

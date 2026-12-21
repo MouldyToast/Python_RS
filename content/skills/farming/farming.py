@@ -81,7 +81,7 @@ from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim, _synth_sound)
 from api.player_output.ui_api import mes
 from api.skills.gathering_tools import best_tool, resolve_tools
-from api.skills.skill_plugin import SkillPlugin
+from api.skills.skill_plugin import SkillPlugin, waiting_for_action
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FARMING, STAT_WOODCUTTING
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
@@ -724,14 +724,7 @@ class FarmingPlugin(SkillPlugin):
                 _synth_sound(session, snd)
             if msg:
                 mes(session, msg)
-            if interaction is not None:
-                interaction.keep_alive()
-            return True
-        if cst.action_delay != tick:
-            if interaction is not None:
-                interaction.keep_alive()
-            return True
-        return False
+        return waiting_for_action(interaction, cst, tick)
 
     def _again(self, session, interaction, anim=-1, snd=None,
                ticks=None):

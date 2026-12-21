@@ -20,7 +20,7 @@ production, instant_use) supply the behaviour.
 Startup errors propagate so the world cannot serve a partially loaded skill.
 """
 
-__all__ = ["SkillPlugin"]
+__all__ = ["SkillPlugin", "waiting_for_action"]
 
 import logging
 import random
@@ -30,6 +30,15 @@ from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
 
 logger = logging.getLogger("rsprox.skills")
+
+
+def waiting_for_action(interaction, combat, tick):
+    """Keep the operation live while its skill delay runs. Recheck it each pass."""
+    if combat.action_delay <= tick:
+        return False
+    if interaction is not None:
+        interaction.keep_alive()
+    return True
 
 
 class SkillPlugin(PluginScript):

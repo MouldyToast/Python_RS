@@ -86,6 +86,56 @@ class StepAwayTest(BankTestCase):
         self.assertIsNone(_get_inv(player)[0])
         self.assertIsNotNone(self.ground.find(1511, player.cur_x, player.cur_z, receiver=player.username))
 
+    def test_interrupted_ignition_never_consumes_a_replacement_log(self):
+        for cause in ("move", "cancel", "pickup"):
+            with self.subTest(cause=cause):
+                player = self.setup_tile()
+                self.light_logs(player)
+                log = self.ground.find(1511, 3204, 3204, receiver=player.username)
+                if cause == "move":
+                    player.cur_x += 1
+                elif cause == "cancel":
+                    production_task.cancel_others(player)
+                else:
+                    self.assertTrue(self.ground.delete(log))
+                    log = self.ground.spawn_and_send(player, 1511, 1, 3204, 3204,
+                                                     receiver=player.username, tick=100)
+                self.bus.publish_unbound("player_tick", session=player, tick=100)
+                player.cur_x = 3204
+                for tick in (101, 102):
+                    self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                self.assertIsNone(player._fm_task)
+                self.assertIs(self.ground.find(1511, 3204, 3204, receiver=player.username), log)
+                self.assertEqual(player.stats[STAT_FIREMAKING][1], 0)
+                self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
+
+    def test_reset_relay_requires_the_original_standing_tile(self):
+        from content.skills.hunter.hunter_defs import RESET_RELAY_TICKS
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                player = self.setup_tile()
+                hunter = HunterPlugin()
+                hunter.startup(self.bus, self.server)
+                _get_inv(player)[0] = (10006, 1)
+                self.send(player, client_encoders.if_buttonx(149 << 16, 2, 0, 10006))
+                self.bus.publish_unbound("player_tick", session=player, tick=103)
+                trap, = hunter._by_owner[player.username]
+                trap.state = "collapsed"
+                info = dict(x=trap.x, z=trap.z)
+                interaction = Mock()
+                hunter._op_reset(player, info, 104, interaction)
+                interaction.keep_alive.assert_called_once()
+                due = player.combat.action_delay
+                hunter._op_reset(player, info, due, interaction)
+                self.assertIsNotNone(player._hunter_relay)
+                if moved:
+                    player.cur_z += 1
+                with patch.object(hunter, "_begin_lay") as begin:
+                    for tick in (due + RESET_RELAY_TICKS, due + RESET_RELAY_TICKS + 1):
+                        self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                    self.assertEqual(begin.call_count, int(not moved))
+                self.assertIsNone(player._hunter_relay)
+
     def test_fire_tries_north_before_south_and_still_lights_when_blocked(self):
         for blocked, dest in (((), WEST), ((WEST,), EAST), ((WEST, EAST), NORTH),
                               ((WEST, EAST, NORTH), SOUTH), (BLOCKED, (-1, -1))):
@@ -224,6 +274,52 @@ class StepAwayTest(BankTestCase):
         self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
         self.assertEqual(player.stats[STAT_FIREMAKING][1], 0)
         self.assertEqual((player.target_x, player.target_z), (-1, -1))
+
+    def test_dismantle_waits_for_each_trap_deadline(self):
+        for style in ("pitfall", "net"):
+            with self.subTest(style=style):
+                player = self.setup_tile()
+                hunter = HunterPlugin()
+                hunter.startup(self.bus, self.server)
+                pit = style == "pitfall"
+                kind = hunter._pit_by_base[19259] if pit else next(iter(hunter._net_by_young.values()))
+                trap = _Trap(player.username, style, kind, *NORTH, 0, 10, 0, [], [NORTH])
+                if pit:
+                    hunter._pits[(*NORTH, 0, player.username)] = trap
+                    dismantle = hunter._op_pit_dismantle
+                else:
+                    hunter._index_trap(trap)
+                    dismantle = hunter._op_dismantle
+                info = dict(x=NORTH[0], z=NORTH[1])
+                interaction = Mock()
+                dismantle(player, info, 100, interaction)
+                due = player.combat.action_delay
+                self.assertGreater(due, 100)
+                for tick in range(101, due):
+                    dismantle(player, info, tick, interaction)
+                self.assertNotEqual(trap.state, "removed")
+                dismantle(player, info, due, interaction)
+                self.assertEqual(interaction.keep_alive.call_count, due - 100)
+                self.assertEqual(trap.state, "removed")
+
+    def test_net_reset_uses_the_actual_resume_tick_once(self):
+        from content.skills.hunter.hunter_defs import RESET_RELAY_TICKS
+        player = self.setup_tile()
+        hunter = HunterPlugin()
+        hunter.startup(self.bus, self.server)
+        kind = next(iter(hunter._net_by_young.values()))
+        trap = _Trap(player.username, "net", kind, *NORTH, 0, 10, 0, [], [NORTH])
+        trap.state = "collapsed"
+        hunter._index_trap(trap)
+        info = dict(x=NORTH[0], z=NORTH[1])
+        hunter._op_reset(player, info, 100)
+        due = player.combat.action_delay
+        hunter._op_reset(player, info, due)
+        late = due + RESET_RELAY_TICKS + 1
+        with patch.object(hunter, "_begin_net") as begin:
+            for tick in (due, late, late + 1):
+                self.bus.publish_unbound("player_tick", session=player, tick=tick)
+            begin.assert_called_once_with(player, kind, *NORTH, 0, late, quiet=True)
 
     def test_pit_jump_only_starts_pursuit_after_landing_on_the_same_trap(self):
         for change in ("none", "teleport", "replace pit"):

@@ -12,7 +12,7 @@ from api.player_output.output import (_play_npc_anim, _play_player_anim,
                                       _send_player_spotanim,
                                       _synth_sound)
 from api.player_output.ui_api import mes
-from api.skills.skill_plugin import SkillPlugin
+from api.skills.skill_plugin import SkillPlugin, waiting_for_action
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_THIEVING
 from engine.game.inv import (_get_inv, inv_add, inv_add_all, inv_count,
@@ -154,13 +154,7 @@ class ThievingStallsPlugin(SkillPlugin):
         if st.action_delay < tick:
             st.action_delay = tick + STALL_CYCLE
             _play_player_anim(session, st, ANIM_PICKPOCKET, prio=0)
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+        if waiting_for_action(interaction, st, tick):
             return
 
         picked = self._roll_loot(entry)
@@ -366,9 +360,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
             combat.action_delay = tick + PICKPOCKET_CYCLE
             _play_player_anim(session, combat, ANIM_PICKPOCKET, prio=0)
             mes(session, f"You attempt to pick the {name}'s pocket.")
-        if combat.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+        if waiting_for_action(interaction, combat, tick):
             return
 
         if self._success(level, pocket.success_level, session):

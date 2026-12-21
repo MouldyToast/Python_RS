@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from api.player_output.dialogs import Dialogue
 from api.skills import production_task
+from content.skills.farming.farming import FarmingPlugin
 from engine.events.event_bus import EventBus
 from engine.game.movement import clear_route, force_walk, run_movement
 from engine.game.player_queue import process_queues
@@ -13,6 +14,36 @@ class ResumableActionTests(TestCase):
     def setUp(self):
         self.player = SimpleNamespace(logged_in=True, username="test")
         self.events = []
+
+    def test_stationary_failure_does_not_replay_or_clear_replacement(self):
+        player = self.player
+        tile = player.cur_x, player.cur_z, player.cur_level = (10, 20, 0)
+        finish = Mock()
+
+        def replace(session, tick):
+            self.assertIsNone(session.task)
+            session.task = production_task.StationaryAction(tile, tick + 1, finish)
+            raise ValueError("failed after replacement")
+
+        player.task = production_task.StationaryAction(tile, 3, replace)
+        production_task.advance_stationary(player, 2, attr="task")
+        with self.assertRaisesRegex(ValueError, "failed after replacement"):
+            production_task.advance_stationary(player, 4, attr="task")
+        for tick in (4, 5, 6):
+            production_task.advance_stationary(player, tick, attr="task")
+        finish.assert_called_once_with(player, 5)
+        self.assertIsNone(player.task)
+
+    def test_patch_wait_keeps_only_the_countdown_passes_alive(self):
+        farming = FarmingPlugin()
+        farming.server = SimpleNamespace(tick=10)
+        self.player.combat = SimpleNamespace(action_delay=0)
+        interaction = Mock()
+        for tick in (10, 11, 12):
+            farming.server.tick = tick
+            self.assertEqual(farming._begin(self.player, interaction, ticks=2), tick < 12)
+            self.assertEqual(self.player.combat.action_delay, 12)
+        self.assertEqual(interaction.keep_alive.call_count, 2)
 
     def test_movement_started_by_cleanup_keeps_its_wait(self):
         def original(player):
