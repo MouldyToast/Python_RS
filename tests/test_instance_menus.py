@@ -246,6 +246,25 @@ class InstanceMenus(TestCase):
         reset, = npcs.members(instance.id)
         self.assertEqual(reset.type_id, SLEEPING_VORKATH)
 
+    def test_vorkath_wake_cannot_replace_a_new_rising_life(self):
+        from content.bosses.vorkath.instance import SLEEPING_VORKATH
+
+        self.server._players[1] = self.player
+        self.server.combat_system = Mock()
+        self.climb_ice()
+        process_queues(self.player)
+        instance = self.manager.session_for_player(self.player)
+        sleeping, = self.manager.npcs.members(instance.id)
+        self.bus.publish("npc_op1", SLEEPING_VORKATH, session=self.player, npc=sleeping)
+        rising, = self.manager.npcs.members(instance.id)
+        world = self.server.npc_world
+        world.despawn(rising, 1)
+        world.pre_tick(101)
+        world.process_tick()
+        self.manager.tick_reclaim(106)
+        self.assertIs(world.get(rising.index), rising)
+        self.server.combat_system.engage_npc.assert_not_called()
+
     def test_vorkath_acid_cleanup_preserves_a_new_pool_on_the_same_tile(self):
         from content.bosses.vorkath import mechanics
         from engine.game.loc_world import LocWorld, _zone_queue
@@ -275,7 +294,35 @@ class InstanceMenus(TestCase):
         self.assertEqual(world.remaining_ticks(x, z, 0, 10), 8)
         self.assertTrue(current.remove())
 
+    def test_vorkath_bomb_cannot_hit_from_a_respawned_boss(self):
+        from content.bosses.vorkath import mechanics
+
+        self.server._players[1] = self.player
+        self.climb_ice()
+        process_queues(self.player)
+        instance = self.manager.session_for_player(self.player)
+        boss, = self.manager.npcs.members(instance.id)
+        self.player.hp = 50
+        effect = SimpleNamespace(session=self.player, npc=boss, tick=100, encounter=Mock())
+        with patch.object(mechanics, "_ground_projectile", return_value=2), \
+                patch.object(mechanics, "spotanim_map") as impact:
+            mechanics.dragonfire_bomb(effect)
+            world = self.server.npc_world
+            world.despawn(boss, 1)
+            world.pre_tick(101)
+            world.process_tick()
+            self.assertTrue(self.manager.npcs.is_live(instance, boss))
+            self.manager.tick_reclaim(102)
+            impact.assert_not_called()
+        self.assertFalse(self.player.combat.incoming_hits)
+
     def test_vorkath_spawn_chases_without_automatic_combat(self):
+        self._vorkath_spawn_chase(respawn=False)
+
+    def test_vorkath_spawn_chase_cannot_explode_a_new_life(self):
+        self._vorkath_spawn_chase(respawn=True)
+
+    def _vorkath_spawn_chase(self, *, respawn):
         from api.combat.npc_targeting import process_aggression, process_retaliates
         from content.bosses.vorkath import mechanics
 
@@ -309,6 +356,17 @@ class InstanceMenus(TestCase):
         process_retaliates(self.server, defs, player, player.combat, 105)
         self.assertIsNone(add.target_index)
         self.assertEqual(add.action_delay, 0)
+        if respawn:
+            world = self.server.npc_world
+            world.despawn(add, 1)
+            world.pre_tick(105)
+            world.process_tick()
+            world.telejump(add, player.cur_x + 1, player.cur_z)
+            self.manager.tick_reclaim(106)
+            self.assertTrue(self.manager.npcs.is_live(instance, add))
+            self.assertFalse(player.combat.incoming_hits)
+            self.assertFalse(effect.encounter.invulnerable)
+            return
         add.cur_x = player.cur_x + 1
         self.manager.tick_reclaim(106)
         self.assertEqual(player.combat.incoming_hits[-1].damage, 47)

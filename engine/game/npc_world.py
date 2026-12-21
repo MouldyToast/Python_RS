@@ -109,6 +109,7 @@ class Npc:
     last_combat: int = 0
     aggressive_player: int = -1
     attacking_player: int = -1
+    attacking_combat: object = None
     targeting: object = field(default=None, init=False)
     attack_effect: object = field(default=None, init=False)
     target_combat: object = None
@@ -205,7 +206,7 @@ class Npc:
         self.freeze_immune_until = 0
         self.target_index = None
         _clear_encounter(self)
-        self.target_combat = self.aggressive_combat = None
+        self.target_combat = self.aggressive_combat = self.attacking_combat = None
         self.attacking_player = self.aggressive_player = -1
         self.last_attack = self.last_combat = self.action_delay = 0
         self.retaliate_queue.clear()

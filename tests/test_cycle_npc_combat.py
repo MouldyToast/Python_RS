@@ -265,6 +265,116 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.player.combat.incoming_hits)
         self.assertEqual(replacement.action_delay, 0)
 
+    def test_logout_only_visits_owned_lives_including_inactive_and_reflected_contacts(self):
+        from api.combat import npc_targeting
+        from api.combat.encounter_targeting import EncounterTargeting
+        from api.combat.hit.npc_hit_processor import land_hit
+
+        world, player, npc = self.npc_world, self.player, self.npc
+        state = player.combat
+        self.defs.retreat_hp = 0
+        state.queue_npc_retaliation(npc, player.player_index, 100)
+        npc_targeting.process_retaliates(self.combat.server, self.combat.npc_combat, player, state, 101)
+        npc_targeting.disengage(state, npc)
+        other = world.spawn(42, 3100, 3100, 0)
+        other.hp = other.max_hp = 10
+        other.targeting = EncounterTargeting()
+        land_hit(self.combat.npc_combat, {}, player, state, other, 1)
+        self.assertFalse(state.engaged_npcs)
+        self.assertIn(state.identity, other.targeting.attackers)
+        self.assertIs(npc.aggressive_combat, state.identity)
+        world.spawn(42, 3099, 3100, 0)
+        with patch.object(npc_targeting, "clear_npc_player_combat",
+                          wraps=npc_targeting.clear_npc_player_combat) as clear:
+            npc_targeting.disengage_on_logout(world, player)
+            npc_targeting.disengage_on_logout(world, player)
+            self.assertCountEqual([c.args[0].index for c in clear.call_args_list], [npc.index, other.index])
+        self.assertFalse(other.targeting.attackers)
+        self.assertIsNone(npc.aggressive_combat)
+        self.assertEqual((npc.aggressive_player, npc.attacking_player), (-1, -1))
+
+    def test_logout_skips_replaced_and_respawned_contacts(self):
+        from api.combat import npc_targeting
+
+        world, player, npc = self.npc_world, self.player, self.npc
+        removed = world.spawn(42, 3202, 3200, 0)
+        player.combat.queue_npc_retaliation(removed, 1, 100)
+        world.delete(removed)
+        world._next_index = removed.index
+        fresh = world.spawn(42, 3202, 3200, 0)
+        world.despawn(npc, 1)
+        world.pre_tick(1)
+        world.process_tick()
+        other = self.new_player(1)
+        for actor in (fresh, npc):
+            other.combat.queue_npc_retaliation(actor, 1, 101)
+        with patch.object(npc_targeting, "clear_npc_player_combat",
+                          wraps=npc_targeting.clear_npc_player_combat) as clear:
+            npc_targeting.disengage_on_logout(world, player)
+            clear.assert_not_called()
+        self.assertFalse(player.combat.engaged_npcs)
+        for actor in (fresh, npc):
+            self.assertEqual(actor.retaliate_queue, [(other.combat.identity, 102)])
+
+    def test_single_combat_checks_both_lifetimes_and_original_deadlines(self):
+        from api.combat.combat_scripts import combat_pvn
+
+        player, npc = self.player, self.npc
+        self.start_patch("api.combat.combat_scripts.combat_pvn.in_multiway", return_value=False)
+        message = self.start_patch("api.combat.combat_scripts.combat_pvn._msg")
+        player.combat.queue_npc_retaliation(npc, 1, 100)
+        replacement = self.new_player(1)
+        select = combat_pvn._select_target
+        self.assertFalse(select(self.combat.npc_combat, replacement, npc, 107))
+        message.assert_called_with(replacement, "Someone else is fighting that.")
+        self.assertTrue(select(self.combat.npc_combat, replacement, npc, 108))
+        _npc_swing(self.combat.equipment, player, player.combat, npc, self.defs, 110)
+        self.npc_world.change_type(npc, 43)
+        self.assertTrue(select(self.combat.npc_combat, player, npc, 118))
+        self.npc_world.despawn(npc, 1)
+        self.npc_world.pre_tick(111)
+        self.npc_world.process_tick()
+        self.assertFalse(select(self.combat.npc_combat, player, npc, 118))
+        message.assert_called_with(player, "I'm already under attack.")
+        self.assertTrue(select(self.combat.npc_combat, player, npc, 119))
+
+    def test_scripted_attack_can_outlast_a_different_players_target_lock(self):
+        from api.combat.npc_targeting import disengage_on_logout
+
+        npc, player = self.npc, self.player
+        other = self.new_player(1)
+        self.assertTrue(self.combat.engage_npc(npc, player))
+        effect = EffectInterpreter(self.combat.equipment, other, other.combat, npc,
+                                   self.defs, None, SimpleNamespace(last_ability_name="hit"), 100)
+        effect.run(Hit(Fixed(2), "melee"))
+        self.assertFalse(other.combat.engaged_npcs)
+        disengage_on_logout(self.npc_world, player)
+        self.assertIsNone(npc.target_index)
+        self.assertEqual(npc.attacking_player, other.player_index)
+        self.assertIs(npc.attacking_combat, other.combat.identity)
+        disengage_on_logout(self.npc_world, other)
+        self.assertEqual(npc.attacking_player, -1)
+        self.assertIsNone(npc.attacking_combat)
+
+    def test_bot_clear_releases_its_retaliation_before_slot_return(self):
+        from api.cheat import bot
+
+        departing = self.new_player(1900)
+        departing.combat.queue_npc_retaliation(self.npc, 1900, 101)
+        self.player.combat.queue_npc_retaliation(self.npc, 1, 102)
+        self.combat.server.player_registry = Mock()
+
+        def unregister(index):
+            self.assertEqual(index, 1900)
+            self.assertFalse(departing.logged_in)
+            self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 103)])
+
+        self.combat.server.player_registry.unregister.side_effect = unregister
+        with patch.object(bot, "_BOTS", [departing]), patch.object(bot, "_msg"):
+            bot.cmd_botclear(self.player, self.combat.server, [])
+            self.assertFalse(bot._BOTS)
+        self.combat.server.player_registry.unregister.assert_called_once_with(1900)
+
     def test_departing_player_cannot_disengage_a_replacement_in_the_same_slot(self):
         from api.combat.npc_targeting import disengage_on_logout
 

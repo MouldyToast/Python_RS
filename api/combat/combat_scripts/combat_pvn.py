@@ -17,9 +17,10 @@ from engine.game.npc_activity import mark_pending
 from engine.interact.interaction_ops import start_npc_attack
 
 from api.areas.multiway import in_multiway
+from api.combat.npc_targeting import single_combat_conflict
 
 from api.combat.combat_commons import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY, CombatAttack,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatAttack,
     HitType, MAX_ATTACK_RANGE, MSG_NO_AMMO,
     NPC_ATTACK_RANGE, PendingHit,
     VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL, cancel,
@@ -81,13 +82,9 @@ MSG_STAFF_UNREGISTERED = "Your staff fails to respond."
 def _select_target(npc_combat, session, npc, tick, spell=None):
     combat = session.combat
     if not in_multiway(session):
-        if (combat.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick
-                and combat.aggressive_npc_index >= 0 and combat.aggressive_npc_index != npc.index):
-            _msg(session, "I'm already under attack.")
-            return False
-        if (npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick
-                and npc.aggressive_player >= 0 and npc.aggressive_player != session.player_index):
-            _msg(session, "Someone else is fighting that.")
+        conflict = single_combat_conflict(session, npc, tick)
+        if conflict:
+            _msg(session, conflict)
             return False
     _ensure_npc_hp(npc_combat, npc)
     combat.cast_spell = spell.component & 0xFFFF if spell else None

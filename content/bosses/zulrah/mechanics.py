@@ -39,7 +39,7 @@ class ZulrahFight:
         self.rotation = self.pick()
         self.started_at = manager._tick()
         self.clouds = {}
-        self.snakelings = []
+        self.snakelings = {}
         self.tail_target = None
         self.tail_animation = 5807
         self.closed = False
@@ -80,9 +80,8 @@ class ZulrahFight:
             for _, placement in self.clouds.values():
                 placement.remove()
         self.clouds.clear()
-        for npc in self.snakelings:
-            self.manager.npcs.remove(self.instance, npc)
-        self.snakelings.clear()
+        for life in tuple(self.snakelings):
+            self._remove_snakeling(life)
 
     @staticmethod
     def _clear_invulnerability(run):
@@ -230,13 +229,14 @@ class ZulrahFight:
             return
         npc.drops_loot = False
         show_sequence(npc, 2413)
-        self.snakelings.append(npc)
+        life = npc.life_id
+        self.snakelings[life] = npc
         _synth_sound(self.player, 797)
         self.server.combat_system.engage_npc(npc, self.player)
 
-        def expire():
-            if npc in self.snakelings:
-                self.snakelings.remove(npc)
-                self.manager.npcs.remove(self.instance, npc)
+        self.run.schedule(67, lambda: self._remove_snakeling(life))
 
-        self.run.schedule(67, expire)
+    def _remove_snakeling(self, life):
+        npc = self.snakelings.pop(life, None)
+        if npc is not None and npc.life_id == life:
+            self.manager.npcs.remove(self.instance, npc)

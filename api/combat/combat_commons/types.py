@@ -233,7 +233,8 @@ class CombatState:
     anim_prio: int = 0
     ascension_last_shot_right: bool = False
     last_combat: int = 0
-    aggressive_npc_index: int = -1
+    aggressive_npc_life: tuple | None = None
+    npc_contacts: dict[int, tuple] = field(default_factory=dict, init=False, repr=False)
     spell_cooldowns: dict[int, int] = field(default_factory=dict)
     charge_until: int = 0
     mark_of_darkness_until: int = 0
@@ -250,7 +251,14 @@ class CombatState:
     soulreaper_decay_tick: int = 0
     damage_taken: int = 0
 
+    def remember_npc(self, npc):
+        """Ownership can outlast engagement. Keep one life token per slot until logout."""
+        life = getattr(npc, "life_id", None)
+        if life is not None:
+            self.npc_contacts[npc.index] = life
+
     def engage(self, npc):
+        self.remember_npc(npc)
         mark_pending(npc)
         self.engaged_npcs[npc.index] = (npc, getattr(npc, "spawn_generation", 0))
 
@@ -276,6 +284,18 @@ class CombatState:
         npc.aggressive_combat = self.identity
         if combat:
             npc.last_combat = max(npc.last_combat, tick)
+
+    def record_npc_attack(self, npc, player_index, tick):
+        self.remember_npc(npc)
+        npc.last_attack = self.last_combat = tick
+        npc.attacking_player = player_index
+        npc.attacking_combat = self.identity
+        self.aggressive_npc_life = npc.life_id
+        self.queue_retaliation(npc, tick)
+
+    def under_attack_from_other(self, npc, tick):
+        return (self.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick
+                and self.aggressive_npc_life is not None and self.aggressive_npc_life != npc.life_id)
 
     def queue_retaliation(self, npc, tick):
         from engine.interact.interaction_state import NpcTarget

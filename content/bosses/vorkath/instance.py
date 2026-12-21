@@ -129,11 +129,13 @@ class VorkathInstanceScript(InstanceScript):
         )
         session.player_info_state.set_sequence(POKE_ANIM, 0)
         rising.anim_id = WAKE_ANIM
-        manager.schedule_in_region(instance, 6, lambda: self._wake(session, instance, rising))
+        life = rising.life_id
+        manager.schedule_in_region(instance, 6, lambda: self._wake(session, instance, life))
 
-    def _wake(self, player, instance, rising):
+    def _wake(self, player, instance, life):
         manager = self.manager
-        if (manager.session_for_player(player) is not instance
+        rising = manager.npcs.find(instance.id, life)
+        if (not player.logged_in or manager.session_for_player(player) is not instance
                 or not manager.npcs.is_live(instance, rising)):
             return
         awake = manager.npcs.spawn(instance, AWAKE_VORKATH, *SPAWN_TILE, movement_locked=True)

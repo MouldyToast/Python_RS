@@ -14,13 +14,14 @@ import random
 from engine.game.step_factory import validated_step
 from engine.game.npc_world import is_npc_frozen, npc_effective_level
 
+from api.areas.multiway import npc_in_multiway
 from api.bosses.runtime.boss_fx import send_npc_projectile
 from api.combat.combat_position import edge_distance
 from api.bosses.runtime.encounter_registry import encounter_registry
 
 from api.combat.combat_commons import defend_anim_data
 from api.combat.combat_commons import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, COMBAT_ACTIVECOMBAT_DELAY,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND,
     HitType, IncomingHit,
     NPC_MAX_RANGE, SEQ_HUMAN_CASTSTRIKE, SYNTH_SPELLFAIL,
     SYNTH_WINDSTRIKE_CAST, SYNTH_WINDSTRIKE_HIT,
@@ -127,19 +128,10 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if outside_leash(npc, session, defs):
             start_escape(session, st, npc)
             continue
-        # R3 — NPC-side single-combat (OpenRune NvPCombatScript.canAttack):
-        # if the player is in PvN combat with a different NPC, this one
-        # can't attack and should disengage.
-        in_pvn = (st.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick)
-        if in_pvn:
-            # rsmod NvPCombatScript: npc.mapMultiway — the NPC's own
-            # coords, not the player's.
-            from api.areas.multiway import npc_in_multiway
-            if (not npc_in_multiway(npc, session)
-                    and st.aggressive_npc_index >= 0
-                    and st.aggressive_npc_index != npc.index):
-                disengage(st, npc)
-                continue
+        # NvPCombatScript checks the NPC's side of a multiway boundary.
+        if st.under_attack_from_other(npc, tick) and not npc_in_multiway(npc, session):
+            disengage(st, npc)
+            continue
         # Reach — the NPC (size x size) attacking the size-1 player:
         # the mirror of the player-side reachExclusiveRectangle
         # check above (rsmod BoundValidator.touches with the roles
@@ -282,11 +274,7 @@ def _npc_swing(equipment, session, st, npc, defs, tick):
     atk_roll, def_roll, max_hit = npc_style_rolls(equipment, session, npc, defs, HitType.MELEE)
     chance = hit_chance(atk_roll, def_roll)
     damage = roll_npc_damage(npc, st, tick, chance, max_hit)
-    npc.last_attack = tick
-    npc.attacking_player = session.player_index
-    st.last_combat = tick
-    st.aggressive_npc_index = npc.index
-    st.queue_retaliation(npc, tick)
+    st.record_npc_attack(npc, session.player_index, tick)
     st.incoming_hits.append(IncomingHit(
         npc, damage=damage, land_tick=tick + 1,
         hit_type=HitType.MELEE))
@@ -319,11 +307,7 @@ def _npc_swing_projectile(equipment, session, st, npc, defs, tick):
     atk_roll, def_roll, max_hit = npc_style_rolls(equipment, session, npc, defs, hit_type)
     chance = hit_chance(atk_roll, def_roll)
     damage = roll_npc_damage(npc, st, tick, chance, max_hit)
-    npc.last_attack = tick
-    npc.attacking_player = session.player_index
-    st.last_combat = tick
-    st.aggressive_npc_index = npc.index
-    st.queue_retaliation(npc, tick)
+    st.record_npc_attack(npc, session.player_index, tick)
     st.incoming_hits.append(IncomingHit(
         npc, damage=damage, land_tick=tick + hit_delay,
         hit_type=hit_type))

@@ -31,6 +31,74 @@
 
 ## Current checkpoint
 
+### Item 4 — NPC combat ownership
+
+- **Trace at `4d92402d0f8aaf8f3b611645c4fa84c933688563`** — NPC main
+  resolves deaths, burns, aggression, retaliation, pending hits, toxins and
+  swings. Controllers run before player impacts. PvNCombatScript receives
+  session logout before slot release. Bot removal calls the same cleanup.
+  Death finish clears live engagements only. Disengagement can leave an
+  aggressor, last attack or encounter attacker behind. Vengeance can record
+  an attacker without a pending retaliation. Hunter owns teasing and pursuit
+  separately. Its logout handler releases the original beast.
+- **Reference** — At [OpenRune][or] `8151c2e9709c64511d3fbdf4f476b2b48786c338`,
+  NpcQueueProcessor dispatches NpcRetaliateScript. NpcExtensions resolves
+  player UIDs. NvPCombat.setAttackVars, NvPCombatScript and PvNCombatScript
+  use UIDs for single combat. PlayerLogoutProcessor publishes logout.
+  NpcDeathScript and NpcDeath resolve the aggressor before hiding or
+  deleting the actor. StandardPlayerHitProcessor checks the source and HP.
+  Python keeps its existing attack deadlines and ordinary damage rule.
+- **Baseline and plan** — 95 focused tests passed. One contact among 51
+  NPCs caused 51 logout cleanups. A forced same-object respawn inherited
+  single-combat access and passed VorkathSpecial.active. First cover these
+  cases and player replacement, then share attack ownership and single-combat
+  checks, scope logout to recorded NPC lives and bind delayed encounter work
+  to its original life. Recheck callers and run full verification.
+- **Changes** — Melee, projectile and scripted attacks now record one
+  NPC life and combat identity through `CombatState.record_npc_attack`.
+  Player attacks, manual spells and Shield Slam share single-combat checks.
+  NPC swings check their own multiway tile. Protection still includes tick
+  eight for players and expires on tick eight for NPCs. A form change
+  preserves ownership. Slot reuse and a new generation do not.
+- **Departure** — Engagement, retaliation (including thieving guards),
+  scripted swings, encounter hits and Hunter teasing record one life token
+  per contacted slot until logout. These tokens retain no NPC objects and
+  never wake a sleeper. Resolve only matching lives, including dying actors.
+  The last attack and current target can belong to different sessions
+  sharing one player index. Clear each by its own identity. Death finish
+  keeps its narrower live engagement scope. Hunter still controls pit
+  movement and trap release.
+- **Delayed work** — Vorkath wake, specials and spawn chase check the
+  original life. Zulrah expiry and teardown now share snakeling removal.
+  Forced respawns exercise the guards even though both instances normally
+  delete defeated actors. The registry closes Zulrah's timeline on removal.
+  KBD membership intentionally spans respawns. Retain player retaliation
+  and click checks by form, pending hits and Dark Lure by life, and burn
+  and toxin clocks with attribution by online combat identity. Ordinary
+  incoming damage can still land from a returned source object. Reflection,
+  poison and impact callbacks require the original generation.
+- **Verification** — One contact among 51 now caused one cleanup and an
+  untouched session caused none. A missing combat definition left ownership
+  and delay unchanged. No remaining whole-world departure scan or numeric
+  aggressor NPC checks found. With cache 2796, all 323 Node and 1,946
+  Python tests passed, including nine new regressions and the four-login
+  Chromium sequence (149 s). Zero skips. A separate native server started
+  with 28,623 NPCs. Attacked a stationary goblin (3029) via the client,
+  confirmed retaliation, queued another response 12 ticks out, disconnected
+  and reused slot 1 for a different account. Verified cleanup and no inherited
+  combat or damage through tick 22. Automated coverage only. Boss edge cases
+  used isolated fixtures. No manual playtest.
+
+**Next action** — Keep item 4 open. Start at `NpcWorld._unregister` and
+trace failure during encounter teardown through `InstanceNpcs.remove` and
+`clear`. In an isolated check a throwing `InstanceEncounter` close callback
+removed the encounter but left the NPC registered in the world and zone.
+Verify slot, region, respawn and remaining group cleanup on failure.
+Include the Jad healer poll and Wardens ghost removal when checking stale
+group callbacks. Keep raid features paused.
+
+### Earlier item 4 work
+
 - **Item 4, active regions** — Implemented from
   `4f8f7d984cf9343455a24d43b5018aae561406be`, following TSPS main
   [92f61bbb076669d94121e8e7d3c9c497b7c52b25](https://github.com/RSPSApp/tsps/blob/92f61bbb076669d94121e8e7d3c9c497b7c52b25/server/src/main/typescript/elvarg/game/World.ts#L635-L718).
@@ -76,14 +144,14 @@
   TSPS holds freed slots until reset. Python keeps its existing slot reuse
   and checks object and generation in both scheduling and observer state.
   Use the display and activity helpers for new offscreen writers.
-  Logout still clears references across the registry once per departure,
-  including old attack ownership that can outlive active work.
+  At this revision logout still scanned the registry. The combat ownership
+  pass above replaces that scan.
 - **Earlier snapshot pass** — From `3fb40491`, restricted copying to the
   union of observer zones following [RSProt 243](https://github.com/blurite/rsprot/blob/e780c51395c4ef7dc648662b57507f72c87124d7/protocol/osrs-243/osrs-243-model/src/main/kotlin/net/rsprot/protocol/game/outgoing/info/npcinfo/NpcInfoProtocol.kt#L142-L186).
   Passed 323 Node and 1,922 Python tests across runs, native and four WebGL
   logins. Matched 24 packets against full snapshots. Snapshot median fell
   from 142.91 to 0.44 ms in that earlier comparison.
-- **Current verification** — Passed 323 Node tests (24.24.0), all 1,936
+- **Active-region verification** — Passed 323 Node tests (24.24.0), all 1,936
   regular Python tests on rerun (3.12.16) and the full Chromium first,
   Play, Escape and mobile login test (143 s). No skips across these runs.
   The 132 focused checks on 3.15t include 15 new activity tests. Covered
@@ -175,11 +243,6 @@ Idle sleep changes random draws and later distribution. Dense selection,
 sorting, lifetime checks and cleanup add work when nothing can sleep.
 Returning to one position must recheck the previous collection once.
 No density switch or inferred crossover.
-
-**Next action** — Keep item 4 open. Start at `disengage_on_logout` in
-`api/combat/npc_targeting.py` and trace delayed attack ownership and encounter
-callbacks through slot replacement and same-object respawn before changing
-the remaining departure scan.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,

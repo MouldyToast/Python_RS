@@ -270,6 +270,18 @@ class ZulrahRotationTest(unittest.TestCase):
             self.assertTrue(fight.closed)
             self.assertIsNone(shrine.registry.current(shrine.npc))
 
+    def test_old_snakeling_cleanup_cannot_delete_a_respawn(self):
+        with ExitStack() as patches:
+            shrine = Shrine(patches, 0)
+            shrine.fight.start()
+            shrine.fight.snakeling(2266, 3074)
+            add = shrine.manager.npcs.members(1)[-1]
+            shrine.world.despawn(add, 1)
+            shrine.world.pre_tick(1)
+            shrine.world.process_tick()
+            shrine.fight.close()
+            self.assertIs(shrine.world.get(add.index), add)
+
     def test_world_removal_closes_the_run_before_slot_reuse(self):
         for action in ("despawn", "delete"):
             with self.subTest(action=action), ExitStack() as patches:

@@ -53,4 +53,5 @@ class EncounterTargeting:
                 return True
             disengage(current.combat if current is not None else None, npc)
             npc.attacking_player = -1
+            npc.attacking_combat = None
         return False

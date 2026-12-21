@@ -242,11 +242,7 @@ class EffectInterpreter:
 
     def _queue_hit(self, damage, hit_delay, spec, defend_delay):
         session, st, npc = self.session, self.st, self.npc
-        npc.last_attack = self.tick
-        npc.attacking_player = session.player_index
-        st.last_combat = self.tick
-        st.aggressive_npc_index = npc.index
-        st.queue_retaliation(npc, self.tick)
+        st.record_npc_attack(npc, session.player_index, self.tick)
         hit = IncomingHit(
             npc, damage=damage, land_tick=self.tick + hit_delay,
             hit_type=_ENGINE_HIT_TYPE[spec.type], impact=spec.impact)

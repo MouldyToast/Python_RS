@@ -79,6 +79,7 @@ class VorkathSpecial:
     def __init__(self, effect, manager, instance):
         self.player = effect.session
         self.boss = effect.npc
+        self.boss_life = self.boss.life_id
         self.encounter = effect.encounter
         self.tick = effect.tick
         self.manager = manager
@@ -86,9 +87,10 @@ class VorkathSpecial:
         self.server = self.manager._server
 
     def active(self):
-        return (self.manager.session_for_player(self.player) is self.instance
-                and self.manager.npcs.is_live(self.instance, self.boss)
-                and self.player.hp > 0)
+        return (self.player.logged_in and self.player.hp > 0
+                and self.manager.session_for_player(self.player) is self.instance
+                and self.boss.life_id == self.boss_life
+                and self.manager.npcs.is_live(self.instance, self.boss))
 
     def candidate_tiles(self):
         collision = self.server.npc_world.collision
@@ -208,17 +210,17 @@ class VorkathSpecial:
                 if add is None:
                     finish()
                     return
-                npc_world = self.server.npc_world
+                add_life = add.life_id
                 _ensure_npc_hp(self.server.combat_system.npc_combat, add)
                 add.drops_loot = False
                 add.targeting = EncounterTargeting()
                 face_entity(add, self.player.player_index)
 
                 def chase():
-                    if add.dead:
+                    if add.dead or add.life_id != add_life:
                         finish()
                         return
-                    if not self.active() or npc_world.get(add.index) is not add:
+                    if not self.active() or not self.manager.npcs.is_live(self.instance, add):
                         finish(add)
                         return
                     if (tile_distance(add, *_tile(self.player)) <= 1

@@ -1286,6 +1286,7 @@ class HunterPlugin(PluginScript):
         show_sequence(npc, hd.ANIM_BEAST_TEASE, 0)
         _synth_sound(session, hd.PIT_TEASE_SYNTH)
         session._hunter_teased = NpcTarget(npc)
+        session.combat.remember_npc(npc)
         npc.target_combat = session.combat.identity
         mark_pending(npc)
         npc.target_index = session.player_index

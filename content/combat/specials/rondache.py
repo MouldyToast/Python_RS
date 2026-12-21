@@ -4,7 +4,8 @@ from random import randint
 
 from api.config import refs
 from api.areas.multiway import in_multiway
-from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY, PendingHit
+from api.combat.npc_targeting import single_combat_conflict
+from api.combat.combat_commons import ANIM_PRIO_ATTACK, PendingHit
 from api.combat.combat_formulas.combat_formulas import melee_attack_roll, npc_defence_roll
 from api.combat.combat_formulas.prayer_bonuses import melee_attack_prayer_pct
 from api.combat.combat_weapon.combat_equipment import PARAM_ATTACK_CRUSH, WEARPOS_RIGHTHAND, worn_bonuses
@@ -39,13 +40,8 @@ def activate(server, session):
     if state.dying_ticks >= 0 or target.dead or target.hp <= 0 or session.cur_level != target.level:
         return
     tick = server.tick
-    if not in_multiway(session):
-        if (state.aggressive_npc_index not in (-1, target.index)
-                and state.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick):
-            return
-        if (target.aggressive_player not in (-1, session.player_index)
-                and target.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick):
-            return
+    if not in_multiway(session) and single_combat_conflict(session, target, tick):
+        return
     if not melee_reached(world.collision, session.cur_level, session.cur_x, session.cur_z, 1,
                          target.cur_x, target.cur_z, target.size):
         return

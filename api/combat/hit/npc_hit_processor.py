@@ -91,6 +91,7 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
     if toxin_hitmark is None and session is not None:
         targeting = getattr(npc, "targeting", None)
         if targeting is not None:
+            st.remember_npc(npc)
             targeting.attackers.add(st.identity)
         if _inst_mgr is not None:
             _inst_mgr.record_damage(npc, session, sum(applied))

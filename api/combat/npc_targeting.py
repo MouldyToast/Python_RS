@@ -6,6 +6,18 @@ from api.combat.combat_formulas.combat_formulas import combat_level
 from api.npc.combat_npc_defs import _ensure_npc_hp
 
 
+def single_combat_conflict(session, npc, tick):
+    """The player's protection includes the last tick. The NPC's expires on it."""
+    if session.combat.under_attack_from_other(npc, tick):
+        return "I'm already under attack."
+    if (npc.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick
+            and npc.aggressive_player >= 0
+            and (npc.aggressive_player != session.player_index
+                 or npc.aggressive_combat not in (None, session.combat.identity))):
+        return "Someone else is fighting that."
+    return None
+
+
 def process_aggression(server, npc_combat, session, st, tick):
     from api.areas.multiway import in_multiway
 
@@ -66,14 +78,16 @@ def process_retaliates(server, npc_combat, session, st, tick):
 
 
 def engage(npc_combat, session, st, npc, defs, tick, *, escape=False, explicit=False):
+    first_swing = tick if explicit and npc.targeting is not None else tick + defs.attackrate // 2
+    if not escape:
+        _ensure_npc_hp(npc_combat, npc)
     npc.target_combat = st.identity
     npc.attacking_player = session.player_index
-    first_swing = tick if explicit and npc.targeting is not None else tick + defs.attackrate // 2
+    npc.attacking_combat = st.identity
     npc.action_delay = max(npc.action_delay, first_swing) if npc.targeting is not None else first_swing
     if escape:
         start_escape(session, st, npc)
         return
-    _ensure_npc_hp(npc_combat, npc)
     npc.target_index = session.player_index
     npc.escaping = False
     npc.escape_target_index = None
@@ -106,9 +120,10 @@ def clear_npc_player_combat(npc, st, player_index):
         disengage(st, npc)
     elif st is not None:
         st.release_npc(npc)
-    if owns_target and npc.attacking_player == player_index:
+    if npc.attacking_player == player_index and npc.attacking_combat in (None, identity):
         npc.attacking_player = -1
-    if npc.aggressive_player == player_index and (npc.aggressive_combat is None or npc.aggressive_combat is identity):
+        npc.attacking_combat = None
+    if npc.aggressive_player == player_index and npc.aggressive_combat in (None, identity):
         npc.aggressive_player = -1
         npc.aggressive_combat = None
 
@@ -116,10 +131,14 @@ def clear_npc_player_combat(npc, st, player_index):
 def disengage_on_logout(npc_world, session):
     """Clear references to the departing player before its slot can be reused."""
     st = getattr(session, "combat", None)
-    for npc in npc_world.npcs.values():
-        clear_npc_player_combat(npc, st, session.player_index)
-    if st is not None:
-        st.engaged_npcs.clear()
+    if st is None:
+        return
+    for index, life in st.npc_contacts.items():
+        npc = npc_world.get(index)
+        if npc is not None and npc.life_id == life:
+            clear_npc_player_combat(npc, st, session.player_index)
+    st.npc_contacts.clear()
+    st.engaged_npcs.clear()
 
 
 def start_escape(session, st, npc):
