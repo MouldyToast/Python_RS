@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.player_output.interfaces import InterfaceState
+from api.skills.gathering_tools import ResolvedTool
 from api.skills.skill_registry import SkillRegistry
 from content.skills.fishing.fishing import FishingPlugin, _RFish, _RMethod, _SpotNode
 from engine.events.event_bus import EventBus
@@ -45,11 +46,11 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         plugin._verb_binds = {(1, "net"), (3, "bait")}
         net = _RMethod(
             (_RFish(4, "shrimp", 1, 10, 1, 1, False, 0, 0),),
-            ((1, 1, 621),), (), 1, "net", "net", "Cast net.", "", False,
+            (ResolvedTool(1, 1, 621),), (), 1, "net", "net", "Cast net.", "", False,
         )
         bait = _RMethod(
             (_RFish(5, "sardine", 1, 20, 1, 1, False, 0, 0),),
-            ((2, 1, 622),), (3,), 1, "bait", "rod", "Cast line.", "No bait.", False,
+            (ResolvedTool(2, 1, 622),), (3,), 1, "bait", "rod", "Cast line.", "No bait.", False,
         )
         plugin.registry.register_table(
             plugin.STAT, "npc", {42: _SpotNode({1: net, 3: bait})},
@@ -204,6 +205,13 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.animations, [])
         await self.advance(2)
         self.assertEqual(self.animations, [(1, 622)])
+
+    async def test_losing_the_rod_before_the_roll_preserves_bait(self):
+        self.click_spot(3)
+        await self.advance(5)
+        self.inv[1] = None
+        await self.assert_cast_stopped()
+        self.assertIn("You need a rod", self.messages[-1])
 
     async def test_walk_packet_cancels_before_due_roll(self):
         self.click_spot(3)

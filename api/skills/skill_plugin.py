@@ -41,7 +41,6 @@ class SkillPlugin(PluginScript):
 
     TABLE_KIND = None       # required: 'loc' | 'npc' | 'produce' | 'use'
     NODES = ()              # required: the data table
-    TOOLS = ()              # optional: tool table (gathering skills)
     INERT = ()              # optional: extra recognised-but-no-op syms
 
     def __init__(self):
@@ -49,7 +48,6 @@ class SkillPlugin(PluginScript):
         self.rng = random.Random()
         self.registry = None
         self._nodes = {}    # {resolved_type_id: resolved node}
-        self._tools = []    # [(obj_id, level, anim), ...] best first
 
     # ── startup ─────────────────────────────────────────────────
 
@@ -67,7 +65,6 @@ class SkillPlugin(PluginScript):
 
         # Resolve sym names -> ids ONCE, here. Never in the click path.
         self._nodes = self._resolve_nodes(server)
-        self._tools = self._resolve_tools(server)
 
         self.registry.register_table(
             self.STAT, self.TABLE_KIND, self._nodes,
@@ -82,21 +79,13 @@ class SkillPlugin(PluginScript):
         self._register_hooks(bus, server)
         self._register_bonuses(server)
 
-        logger.info(f"{name}: {len(self._nodes)} node(s), "
-                    f"{len(self._tools)} tool(s)")
-
-    # ── hooks for drivers / subclasses ──────────────────────────
+        logger.info("%s: %d node(s)", name, len(self._nodes))
 
     def _resolve_nodes(self, server):
         """Return {resolved_type_id: resolved node}. Driver-specific."""
         raise NotImplementedError(
             f"{type(self).__name__}: no driver — subclass one of the "
             f"api.skills drivers, not SkillPlugin directly")
-
-    def _resolve_tools(self, server):
-        """Return the resolved tool list. Skills without tools (most
-        production skills) inherit this no-op."""
-        return []
 
     def _register_hooks(self, bus, server):
         """Bus registration, via registry.bind_verb. Driver-specific."""

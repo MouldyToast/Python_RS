@@ -1,4 +1,4 @@
-__all__ = ["GatherNode", "GatherTool", "GatheringLocPlugin"]
+__all__ = ["GatherNode", "GatheringLocPlugin"]
 
 import logging
 from dataclasses import dataclass, field
@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
+from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import invisible_levels, stat_advance
 from api.skills.success_rate import stat_random
@@ -15,22 +16,6 @@ logger = logging.getLogger("rsprox.skills")
 
 GATHER_CYCLE = 3         # rsmod: actionDelay = mapClock + 3
 ANIM_CYCLE = 4           # rsmod: skillAnimDelay = mapClock + 4
-PARAM_LEVELREQUIRE = 23  # dump.obj param carrying a tool's level req
-
-
-@dataclass(frozen=True)
-class GatherTool:
-    """An axe / pickaxe / etc.
-
-    `level` defaults to None meaning "read obj param_23 at
-    registration". Only pass it for the few tools missing the param
-    (blessed axe). Verified: param_23 is the level requirement —
-    bronze 0->1, steel 6, mithril 21, adamant 31, rune 41, dragon 61,
-    crystal 71, matching the live game.
-    """
-    obj: str
-    anim: int
-    level: int = None
 
 
 @dataclass(frozen=True)
@@ -167,6 +152,7 @@ class GatheringLocPlugin(SkillPlugin):
     # ── registration ────────────────────────────────────────────
 
     def _resolve_nodes(self, server):
+        self._tools = resolve_tools(self.TOOLS, server.entity_defs.objs, by_level=True)
         nodes = {}
         for node in self.NODES:
             loc_id = resolve_sym("loc", node.loc)
@@ -200,19 +186,6 @@ class GatheringLocPlugin(SkillPlugin):
             if depleted_id != loc_id:
                 self._depleted_ids.add(depleted_id)
         return nodes
-
-    def _resolve_tools(self, server):
-        tools = []
-        for tool in self.TOOLS:
-            obj_id = resolve_sym("obj", tool.obj)
-            level = tool.level
-            if level is None:
-                defn = server.entity_defs.objs.get(obj_id)
-                level = defn.param_int(PARAM_LEVELREQUIRE, 0) if defn else 0
-            tools.append((obj_id, max(1, level), tool.anim))
-        # Best tool = highest level requirement. Sort once, here.
-        tools.sort(key=lambda t: -t[1])
-        return tools
 
     def _register_hooks(self, bus, server):
         # The REGISTRY owns bus registration, not the plugin: skill op
@@ -261,7 +234,7 @@ class GatheringLocPlugin(SkillPlugin):
                 product=self._product_name(entry)))
             return
 
-        tool = self._best_tool(session, level)
+        tool = best_tool(session, level, self._tools)
         if tool is None:
             for line in self.TOOL_MSG:
                 mes(session, line)
@@ -275,17 +248,10 @@ class GatheringLocPlugin(SkillPlugin):
                 _synth_sound(session, self.FULL_SOUND)
             return
 
-        # rsmod `attempt`: the first click starts the cycle and plays
-        # the "you swing" line without rolling.
         if st.action_delay < tick:
             st.action_delay = tick + GATHER_CYCLE
-            # ANIM_CYCLE, not GATHER_CYCLE. Seeding both to the same
-            # value makes the anim re-trigger land on the exact tick the
-            # roll pays out, so the swing visibly restarts as the log
-            # appears. DELIBERATE DIVERGENCE: rsmod
-            # Woodcutting.kt:87 seeds +3 here and has the same artifact.
             st.skill_anim_delay = tick + ANIM_CYCLE
-            _play_player_anim(session, st, tool[2], prio=0)
+            _play_player_anim(session, st, tool.anim, prio=0)
             mes(session, self.SWING_MSG)
             if interaction is not None:
                 interaction.keep_alive()
@@ -293,28 +259,17 @@ class GatheringLocPlugin(SkillPlugin):
 
         if st.skill_anim_delay <= tick:
             if st.action_delay == tick:
-                # Roll tick. Defer rather than skip: restarting the
-                # swing on the tick the product lands is the artifact
-                # §3.1 fixes for the first cycle, and the two cadences
-                # realign every 12 ticks (LCM of 3 and 4).
                 st.skill_anim_delay = tick + 1
             else:
                 st.skill_anim_delay = tick + ANIM_CYCLE
-                _play_player_anim(session, st, tool[2], prio=0)
+                _play_player_anim(session, st, tool.anim, prio=0)
 
         gathered = False
         if st.action_delay == tick:
-            low, high = entry.rates.get(tool[0], (0, 0))
+            low, high = entry.rates.get(tool.obj_id, (0, 0))
             gathered = stat_random(
                 session, self.STAT, low, high, self.rng,
                 invisible_levels.get(session, self.STAT))
-            # Per-tool cycle length — the _cycle_ticks hook. Base
-            # returns the fixed GATHER_CYCLE; Mining rolls the
-            # dragon/crystal pickaxes' 2-tick cycles here. Only the
-            # reseed varies: the first cycle of a fresh interaction
-            # (the branch above) stays +GATHER_CYCLE, matching
-            # OpenRune's `attempt` (mapClock + 3 fixed) against its
-            # `mine` (pickaxeActionDelay per cycle).
             st.action_delay = tick + self._cycle_ticks(tool)
 
         key = (info["x"], info["z"], session.cur_level, entry.loc_id)
@@ -376,18 +331,6 @@ class GatheringLocPlugin(SkillPlugin):
         session.combat.skill_anim_delay = 0
         if self.DEPLETE_SOUND is not None:
             _synth_sound(session, self.DEPLETE_SOUND)
-
-    def _best_tool(self, session, level):
-        """Highest-tier usable tool, worn or carried (rsmod findAxe).
-        self._tools is pre-sorted best-first at registration."""
-        held = {s[0] for s in _get_inv(session) if s is not None}
-        for entry in (getattr(session, "worn", None) or []):
-            if entry is not None:
-                held.add(entry[0])
-        for obj_id, req, anim in self._tools:
-            if obj_id in held and level >= req:
-                return (obj_id, req, anim)
-        return None
 
     def _cycle_ticks(self, tool):
         """Ticks per gather cycle for `tool`; reseeds action_delay

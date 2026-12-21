@@ -52,14 +52,10 @@ Mining anims verified against rev-239 seq.sym one-for-one
 cosmetic layer this table skips: one anim per pickaxe.
 """
 
-from api.skills.gathering_loc import GatherNode, GatherTool
+from api.skills.gathering_loc import GatherNode
+from api.skills.gathering_tools import GatherTool
 
-# ── pickaxes ───────────────────────────────────────────────────────
-# (sym, mining_anim). Level requirement is read from obj param_23 at
-# registration. Anim ids are the rev-239 human_mining_* seqs.
-# Ornament/empty variants share their base pickaxe's anim id family;
-# each id below is that variant's OWN seq (e.g. dragon 7139 vs
-# dragon (or kit) 642 vs dragon (or, Zalcano) 8346).
+
 PICKAXES = [
     GatherTool("bronze_pickaxe",       anim=625),
     GatherTool("iron_pickaxe",         anim=626),

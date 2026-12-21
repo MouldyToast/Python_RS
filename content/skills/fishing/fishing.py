@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
+from api.skills.gathering_tools import ResolvedTool, best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import invisible_levels, stat_advance
 from api.skills.success_rate import stat_random
@@ -82,7 +83,7 @@ class _RFish:
 class _RMethod:
     """One method, resolved. fish is DESCENDING by level."""
     fish: tuple
-    tools: tuple            # (obj_id, level, anim) best-first
+    tools: tuple[ResolvedTool, ...]
     bait: tuple             # obj ids, consume-order
     min_level: int          # lowest fish level (the entry gate)
     action: str
@@ -164,21 +165,9 @@ class FishingPlugin(SkillPlugin):
              for f in m.fish),
             key=lambda f: -f.level))
 
-        tools = []
-        for t in m.tools:
-            obj_id = resolve_sym("obj", t.sym)
-            # obj param_23 is the cache's level requirement, exactly as
-            # the pickaxes/axes read it (crystal harpoon carries 71).
-            # The defs' explicit level covers tools the cache leaves
-            # bare (dragon/infernal harpoon 61).
-            level = t.level
-            obj_type = (getattr(server, "obj_types", None) or {}).get(obj_id)
-            params = getattr(obj_type, "params", None) or {}
-            level = max(level, params.get(23, 1) or 1)
-            tools.append((obj_id, level, t.anim))
-
+        tools = resolve_tools(m.tools, server.entity_defs.objs, by_level=False)
         rm = _RMethod(
-            fish=fish, tools=tuple(tools),
+            fish=fish, tools=tools,
             bait=tuple(resolve_sym("obj", b) for b in m.bait),
             min_level=min(f.level for f in fish),
             action=m.action, tool_name=m.tool_name, attempt=m.attempt,
@@ -228,7 +217,7 @@ class FishingPlugin(SkillPlugin):
                     level=floor.str_agi_level))
                 return
 
-        tool = self._best_tool(session, level, method.tools)
+        tool = best_tool(session, level, method.tools)
         if tool is None:
             mes(session, self.TOOL_MSG.format(
                 tool=method.tool_name, action=method.action))
@@ -253,7 +242,7 @@ class FishingPlugin(SkillPlugin):
                 roll_tick=tick + FISH_CYCLE,
                 animation_tick=tick + ANIM_CYCLE,
             )
-            _play_player_anim(session, st, tool[2], prio=0)
+            _play_player_anim(session, st, tool.anim, prio=0)
             mes(session, method.attempt)
             interaction.keep_alive()
             return
@@ -261,14 +250,10 @@ class FishingPlugin(SkillPlugin):
         roll_due = tick >= action.roll_tick
         if action.animation_tick <= tick:
             if roll_due:
-                # Roll tick — defer the replay one tick rather than
-                # restarting the cast on the tick the fish lands
-                # (gathering_loc's §3.1 artifact fix; the 4/5 cadences
-                # realign every 20 ticks).
                 action.animation_tick = tick + 1
             else:
                 action.animation_tick = tick + ANIM_CYCLE
-                _play_player_anim(session, st, tool[2], prio=0)
+                _play_player_anim(session, st, tool.anim, prio=0)
 
         if roll_due:
             action.roll_tick = tick + FISH_CYCLE
@@ -312,18 +297,3 @@ class FishingPlugin(SkillPlugin):
                     inv_send(session, inv)
 
         interaction.keep_alive()
-
-    # ── helpers ─────────────────────────────────────────────────
-
-    def _best_tool(self, session, level, tools):
-        """Highest-tier usable tool, worn or carried — the
-        gathering_loc _best_tool idiom against a per-method list."""
-        inv = _get_inv(session)
-        held = {s[0] for s in inv if s is not None}
-        for entry in (getattr(session, "worn", None) or []):
-            if entry is not None:
-                held.add(entry[0])
-        for obj_id, req, anim in tools:
-            if obj_id in held and level >= req:
-                return (obj_id, req, anim)
-        return None

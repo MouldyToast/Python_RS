@@ -80,6 +80,7 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim, _synth_sound)
 from api.player_output.ui_api import mes
+from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FARMING, STAT_WOODCUTTING
@@ -385,7 +386,7 @@ class FarmingPlugin(SkillPlugin):
         self._cans = {}            # can obj id -> charges
         self._can_down = {}        # can obj id -> next-lower can id
         self._composts = {}        # compost obj id -> tier
-        self._axes = []            # [(obj_id, level, anim)] best first
+        self._axes = ()
         self._products = {}        # crop name -> product obj id
         self._seed_of = {}         # crop name -> seed obj id
         self._logs = {}            # crop name -> log obj id
@@ -536,21 +537,12 @@ class FarmingPlugin(SkillPlugin):
             self._bottomless_ids = frozenset()
             logger.warning("farming: bottomless bucket syms missing")
 
-        # Chop-down borrows Woodcutting's axe table (ids + anims).
+        from content.skills.woodcutting.woodcutting_defs import AXES
         try:
-            from content.skills.woodcutting.woodcutting_defs import AXES
-            from api.skills.gathering_loc import PARAM_LEVELREQUIRE
-            for tool in AXES:
-                oid = resolve_sym("obj", tool.obj)
-                lvl = tool.level
-                if lvl is None:
-                    defn = server.entity_defs.objs.get(oid)
-                    lvl = defn.param_int(PARAM_LEVELREQUIRE, 0) if defn else 0
-                self._axes.append((oid, max(1, lvl), tool.anim))
-            self._axes.sort(key=lambda t: -t[1])
-        except Exception as e:                       # never block boot
-            logger.warning(f"farming: axe table unavailable ({e}) — "
-                           f"Chop down will ask for an axe it can't see")
+            self._axes = resolve_tools(AXES, server.entity_defs.objs, by_level=True)
+        except KeyError as error:
+            self._axes = ()
+            logger.warning("Farming axes unavailable: %s", error)
         return nodes
 
     def _register_hooks(self, bus, server):
@@ -951,22 +943,11 @@ class FarmingPlugin(SkillPlugin):
         self._refresh(session, spot)
 
     def _chop(self, session, spot, interaction):
-        # TODO(farming-woodcutting): route through the WC gather loop
-        # for per-log yields; v1 is one swing -> one log -> stump.
-        axe = None
-        held = {s[0] for s in _get_inv(session) if s is not None}
-        for entry in (getattr(session, "worn", None) or []):
-            if entry is not None:
-                held.add(entry[0])
-        wc_level = session.stats[STAT_WOODCUTTING][0]
-        for oid, req, anim in self._axes:
-            if oid in held and wc_level >= req:
-                axe = (oid, req, anim)
-                break
+        axe = best_tool(session, session.stats[STAT_WOODCUTTING][0], self._axes)
         if axe is None:
             mes(session, "You need an axe to chop this tree down.")
             return
-        if self._begin(session, interaction, axe[2],
+        if self._begin(session, interaction, axe.anim,
                        msg="You swing your axe at the tree..."):
             return
         inv = _get_inv(session)

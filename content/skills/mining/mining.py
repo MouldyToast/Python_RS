@@ -103,7 +103,7 @@ class MiningPlugin(GatheringLocPlugin):
         """OpenRune pickaxeActionDelay: dragon-tier rolls 1-in-6 for a
         2-tick cycle, the active crystal pickaxe 1-in-4; everything
         else keeps the fixed 3-tick cycle."""
-        obj_id = tool[0]
+        obj_id = tool.obj_id
         if obj_id in self._fast_roll_4:
             return 2 if self.rng.randint(1, 4) == 1 else GATHER_CYCLE
         if obj_id in self._fast_roll_6:

@@ -17,11 +17,10 @@ against the live game's numbers). Only blessed_axe lacks it, so it is
 the single hardcoded exception, matching rsmod's note.
 """
 
-from api.skills.gathering_loc import GatherNode, GatherTool
+from api.skills.gathering_loc import GatherNode
+from api.skills.gathering_tools import GatherTool
 
-# ── axes ───────────────────────────────────────────────────────────
-# (sym, woodcutting_anim). Level requirement is read from obj param_23
-# at registration; LEVEL_OVERRIDE covers the one axe missing the param.
+
 AXES = [
     GatherTool("bronze_axe",      anim=879),
     GatherTool("iron_axe",        anim=877),

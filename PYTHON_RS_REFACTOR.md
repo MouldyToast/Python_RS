@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, share usable tool selection across skills.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, verify Het seal and board ownership.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,21 +69,22 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Gathering tools and Het
+## Active batch · Het seal and board ownership
 
-Compare HetPickaxe.bestPickaxe, ToaPickaxeStorage and the production
-mining and woodcutting callers with GatheringLocPlugin._resolve_tools
-and _best_tool. Trace fishing's level requirement lookup. Extract the
-shared definition and usable-tool selection where live users benefit.
-Keep skill rates, action delays and raid tier ranking with their owners.
-Verify worn and carried tools, level gates, ties, removal during work,
-registration, interruption and rewards before connecting any Het action.
-
-Then trace HetPuzzleScript.mineSeal through HetPuzzleEncounter.damageSeal,
-HetBoard and HetBeam. Verify weak and protected forms, beam timing,
-tool storage, interruption, two observers, reset and exit before enabling
-progress. Keep Wardens charging, obelisk attacks, phase progression,
-HP scaling and reward access separate from 11690 startup.
+Start at tests/test_food.py start_het and the registered 46164 route.
+The helper calls start_room directly and no Het producer owns the seal.
+Trace HetPuzzleEncounter.onBuilt/onReset and HetPuzzleScript.mineSeal.
+Verify ToaHetSealRow and ToaHetLayoutsRow against revision 243 data
+before enabling damage. Check instance-owned 11706 at (3679,5279),
+allocation failure, stale lives, replacement, wipe and teardown.
+Keep 11707 vulnerability tied to a verified HetBoard and HetBeam hit.
+Compare the board's take/restore and place checks with live inventory
+and loc owners for 27296 and 45455–45457. Check refusal, partial failure,
+collision, reset and two observers. Verify ToaPickaxeStorage tier order
+separately from ordinary mining level order. Do not enable completion
+or travel via 45131 until the normal action can complete the puzzle.
+Keep Wardens charging, obelisk attacks, phase progression, HP scaling
+and reward access separate from 11690 startup.
 
 **Encounter HUD** · Keep interface 303 separate from NPC headbars.
 Trace ToaHpBar and BossHpBarScript against CS2 2099 and 2376 before
