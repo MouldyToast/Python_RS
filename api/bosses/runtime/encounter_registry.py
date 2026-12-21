@@ -59,6 +59,16 @@ class EncounterRegistry:
             return encounter
         return None
 
+    def end(self, npc):
+        """Close the current life and release any instance-owned effects."""
+        encounter = self.current(npc)
+        if encounter is None:
+            return
+        if encounter.instance_run is not None:
+            encounter.instance_run.close()
+        else:
+            self.remove_current(encounter)
+
     def remove_current(self, encounter):
         """Remove the encounter only while it owns its NPC slot."""
         index = encounter.npc.index

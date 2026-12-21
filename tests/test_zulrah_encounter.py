@@ -31,7 +31,7 @@ class Shrine:
         self.npc = self.world.get(1)
         self.npc.hp = self.npc.max_hp = 500
         self.player = SimpleNamespace(
-            hp=99, cur_x=2267, cur_z=3076, cur_level=0, username="tester",
+            hp=99, logged_in=True, cur_x=2267, cur_z=3076, cur_level=0, username="tester",
             player_index=1, combat=CombatState(), interaction=None,
         )
         self.region = SimpleNamespace(
@@ -266,8 +266,47 @@ class ZulrahRotationTest(unittest.TestCase):
             self.assertTrue(fight.closed)
             self.assertIsNone(shrine.registry.current(shrine.npc))
 
+    def test_world_removal_closes_the_run_before_slot_reuse(self):
+        for action in ("despawn", "delete"):
+            with self.subTest(action=action), ExitStack() as patches:
+                shrine = Shrine(patches, 0)
+                shrine.fight.start()
+                for _ in range(93):
+                    shrine.step()
+                npc, world = shrine.npc, shrine.world
+                life = npc.life_id
+                old = shrine.registry.current(npc)
+                old.invulnerable = True
+                old.damage_scale = 0.25
+                self.assertTrue(shrine.fight.clouds and shrine.fight.snakelings)
+                if action == "despawn":
+                    world.despawn(npc, 1)
+                else:
+                    world.delete(npc)
+                self.assertIsNone(shrine.registry.current(npc))
+                self.assertTrue(shrine.fight.closed)
+                self.assertFalse(shrine.fight.clouds)
+                self.assertFalse(shrine.fight.snakelings)
+                world.pre_tick(1)
+                world.process_tick()
+                if action == "delete":
+                    self.assertIsNone(world.get(npc.index))
+                    continue
+                self.assertIs(world.get(npc.index), npc)
+                self.assertNotEqual(npc.life_id, life)
+                self.assertFalse(npc.movement_locked)
+                new = shrine.registry.of(npc, shrine.registry.lookup(npc.type_id))
+                self.assertIsNot(old, new)
+                self.assertFalse(new.invulnerable)
+                self.assertEqual(new.damage_scale, 1.0)
+                count = len(shrine.trace)
+                for _ in range(80):
+                    shrine.step()
+                self.assertIs(shrine.registry.current(npc), new)
+                self.assertTrue(all(row[1] == "npc" for row in shrine.trace[count:]))
+
     def test_invalidated_encounter_cancels_hazards_and_resumption(self):
-        for reason in ("player_death", "exit", "boss_death", "despawn", "replaced"):
+        for reason in ("player_death", "dying", "logout", "exit", "boss_death", "despawn", "replaced"):
             with self.subTest(reason=reason), ExitStack() as patches:
                 shrine = Shrine(patches, 0)
                 fight = shrine.fight
@@ -279,6 +318,10 @@ class ZulrahRotationTest(unittest.TestCase):
                 self.assertTrue(fight.snakelings)
                 if reason == "player_death":
                     shrine.player.hp = 0
+                elif reason == "dying":
+                    shrine.player.combat.dying_ticks = 1
+                elif reason == "logout":
+                    shrine.player.logged_in = False
                 elif reason == "exit":
                     shrine.player.cur_x = 2200
                 elif reason == "boss_death":

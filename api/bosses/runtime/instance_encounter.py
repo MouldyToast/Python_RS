@@ -4,6 +4,7 @@ from functools import partial
 
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.runtime.encounter_registry import encounter_registry
+from api.combat.encounter_targeting import can_target_player
 
 
 def start_instance_encounter(manager, server, instance, player, npc, phases,
@@ -34,6 +35,7 @@ class InstanceEncounter:
         self.encounter = encounter
         self.entry = entry
         self.script = script
+        self._initial_lock = encounter.npc.movement_locked
         self._on_close = on_close
         self._closed = False
         self._timeline = None
@@ -52,7 +54,7 @@ class InstanceEncounter:
             and self.manager.npcs.instance_id(npc) == self.instance.id
             and self.server.npc_world.get(npc.index) is npc
             and encounter_registry.current(npc) is self.encounter
-            and player.hp > 0 and npc.hp > 0 and not npc.dead
+            and can_target_player(player) and npc.hp > 0 and not npc.dead
             and player.cur_level == npc.level
             and self.region.contains(player.cur_x, player.cur_z)
         )
@@ -79,7 +81,10 @@ class InstanceEncounter:
         self._closed = True
         self._timeline = self._interpreter = None
         # The registry may already contain a different encounter in this slot.
-        encounter_registry.remove_current(self.encounter)
+        npc = self.encounter.npc
+        if encounter_registry.current(npc) is self.encounter:
+            npc.movement_locked = self._initial_lock
+            encounter_registry.remove_current(self.encounter)
         self._on_close()
 
     def _resume(self):

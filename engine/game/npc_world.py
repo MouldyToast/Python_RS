@@ -387,10 +387,13 @@ class NpcWorld:
         return True
 
     def _unregister(self, npc):
+        from api.bosses.runtime.encounter_registry import encounter_registry
+
         if self.get(npc.index) is not npc:
             return False
         zone = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
         self._zone_index.get(zone, set()).discard(npc.index)
+        encounter_registry.end(npc)
         _clear_encounter(npc)
         del self.npcs[npc.index]
         return True
@@ -400,14 +403,9 @@ class NpcWorld:
             self._respawn_queue[npc.index] = npc, self.tick + respawn_ticks
 
     def delete(self, npc):
-        from api.bosses.runtime.encounter_registry import encounter_registry
-
         pending = self._respawn_queue.get(npc.index)
         if pending and pending[0] is npc:
             del self._respawn_queue[npc.index]
-        encounter = encounter_registry.current(npc)
-        if encounter is not None:
-            encounter_registry.remove_current(encounter)
         self._unregister(npc)
 
     def _process_respawns(self):

@@ -3834,6 +3834,17 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.player.hp, 20)
         self.assertIn(member.hp, range(30, 41))
 
+    def test_challenge_targets_rechecks_participants_before_poison_lands(self):
+        instance, _, member = self.start_zebak()
+        self.toa._queue_zebak_hit(instance, member, 2, acid=True)
+        self.toa._queue_zebak_hit(instance, self.player, 2, acid=True)
+        member.hp = 0
+        self.assertEqual(list(toa_mechanics.challenge_targets(self.manager, instance)),
+                         [self.player])
+        self.advance_death(1)
+        self.assertEqual(member.varps.get_varp(102), 0)
+        self.assertEqual(self.player.varps.get_varp(102), 9)
+
     def test_zebak_hit_is_cancelled_on_exit(self):
         instance, hazards, member = self.start_zebak()
         self.land_acid(instance, hazards, (self.player.cur_x, self.player.cur_z))

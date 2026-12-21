@@ -1,6 +1,10 @@
 from api.combat.npc_targeting import disengage
 
 
+def can_target_player(player):
+    return player.logged_in and player.hp > 0 and player.combat.dying_ticks < 0
+
+
 class EncounterTargeting:
     def __init__(self, candidates=None, *, priority=None, retaliate=None):
         self.candidates = candidates
@@ -12,7 +16,7 @@ class EncounterTargeting:
         if self.candidates is None:
             return ()
         return tuple(p for p in self.candidates(npc) if p.cur_level == npc.level
-                     and p.logged_in and p.hp > 0 and p.combat.dying_ticks < 0)
+                     and can_target_player(p))
 
     def contains(self, npc, player):
         return any(candidate is player for candidate in self._players(npc))

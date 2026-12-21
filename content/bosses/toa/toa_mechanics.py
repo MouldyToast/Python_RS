@@ -1,4 +1,5 @@
 from api.config import refs
+from api.combat.encounter_targeting import can_target_player
 from api.instances.instance_manager import get_instance_manager
 from content.bosses.toa.toa_scaling import (
     EncounterStage,
@@ -44,7 +45,7 @@ def challenge_targets(manager, session):
         return
     for player in manager._players_in(session):
         state = raid.player_states.get(player.username.lower())
-        if (state and not state.is_ghost and player.logged_in and player.combat.dying_ticks < 0
+        if (state and not state.is_ghost and can_target_player(player)
                 and in_challenge(session, room, player)):
             yield player
 

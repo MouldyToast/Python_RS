@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Raid content is paused. Start with NPC lifecycle and instance management.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Raid content is paused.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -27,21 +27,14 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**Encounter lifecycle and participant management** — Compare the pinned
-EncounterRegistry, BossEncounter, ToaEncounter.targets and ToaRaid with
-[EncounterRegistry](api/bosses/runtime/encounter_registry.py),
-[InstanceEncounter](api/bosses/runtime/instance_encounter.py) and the
-[room encounter](content/bosses/toa/encounter.py). Begin with an active
-boss removed via NpcWorld.despawn and returned in the same slot. Check
-whether modifiers, encounter callbacks or targets survive a life change.
-Compare direct deletion, combat death and replacement before changing
-ownership. Check guest departure, dead and disconnected targets, area
-bounds, wipe and room changes through the live callers.
-
-Use tests/test_npc_lifetime.py, tests/test_zulrah_encounter.py,
-tests/test_cycle_npc_combat.py and tests/test_food.py. Keep raid features
-paused. When this review finishes, select the next shared responsibility
-from the comparison priorities using production evidence.
+**Instance timing and fight credit** — Trace the pinned InstanceTiming,
+InstanceKillTimer and InstanceManager against api/instances/instance_manager.py,
+InstanceNpcs, DamageContributions and the live KBD and Vorkath paths.
+Check repeated kills and respawn, failed group spawns, public sessions,
+expired timers and non-contributors. Separate warning delivery and kill
+reporting from session transitions where useful. Preserve current messages,
+save format and clients. Use tests/test_instance_menus.py and adjacent
+combat, instance and boss coverage. Return to the framework after migration.
 
 ## Verification commands
 
