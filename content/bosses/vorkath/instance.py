@@ -57,7 +57,6 @@ class VorkathInstanceScript(InstanceScript):
         bus.subscribe_if_absent("npc_op1", SLEEPING_VORKATH, self._poke)
         bus.subscribe_unbound("npc_death", self._on_death)
         bus.subscribe_unbound("player_death_finish", self._on_player_death)
-        bus.subscribe_unbound("instance_ended", self._on_ended)
 
     def on_enter_object(self, player):
         manager = self.manager
@@ -177,17 +176,3 @@ class VorkathInstanceScript(InstanceScript):
         instance = self.manager.session_for_player(session)
         if instance is not None and instance.key == self.key:
             self.manager.handle_death(session, self._tick())
-
-    def _on_ended(self, instance_id=None, key=None, **_):
-        if key != self.key:
-            return
-        region = self.manager.regions.get(instance_id)
-        if region is None:
-            return
-        x, z = region.base_x, region.base_z
-        east = x + region.width_tiles
-        north = z + region.length_tiles
-        self.server.ground_objs.clear_area(x, z, east - 1, north - 1)
-
-
-

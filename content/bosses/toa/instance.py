@@ -989,9 +989,9 @@ class ToaInstanceScript(InstanceScript):
         """Pick ROAR_ACID_COUNT target tiles, fire vomit projectiles
         to each.  Store targets in rs['pending_acid'] — LOC_ADD
         happens in _vomit_landing when projectiles arrive."""
-        region = self.manager.regions.get(session.id)
-        if region is None:
+        if self.manager.session_for_id(session.id) is not session:
             return
+        region = session.region
 
         boss_tiles = set()
         for dx in range(zebak.size):

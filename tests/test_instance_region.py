@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from api.instances.instance_region import InstanceRegionManager, START_COORD_X, START_COORD_Z
+from engine.game.ground_obj import GroundObjRegistry
 from engine.game.loc_world import LocWorld, _zone_queue
 from engine.routefinder.collision_map import CollisionFlagMap
 
@@ -32,6 +33,28 @@ class RegionAllocationTests(unittest.TestCase):
         self.assertFalse(loader.collision.is_zone_allocated(x, z, 1))
         self.assertNotIn((x, z, 1, 12), loader.static_locs)
         self.assertEqual(loader.collision.get(65, 65, 1), 101)
+
+    def test_reused_slot_does_not_inherit_live_or_delayed_drops(self):
+        manager = InstanceRegionManager(new_loader())
+        ground = manager.ground_objs = GroundObjRegistry()
+        first = manager.allocate([257])
+        x, z = first.base_x, first.base_z
+        ground.add(995, 1, x, z)
+        ground.schedule_drop(10, "Owner", 995, x + 63, z + 63, 3, None)
+        ground.schedule_drop(10, "Owner", 995, x + 64, z, 0, None)
+        manager.free(first)
+        second = manager.allocate_zoned([(0, 0, 0, 8, 8, 0, 0)], 1, 1)
+        self.assertEqual(second.slot, first.slot)
+        ground.tick(10)
+        self.assertFalse(ground.find_at(x, z))
+        self.assertFalse(ground.find_at(x + 63, z + 63, 3))
+        self.assertTrue(ground.find_at(x + 64, z))
+        item = ground.add(995, 1, x, z)
+        with self.assertLogs("rsprox.instances.region", level="WARNING"):
+            manager.free(first)
+        self.assertIn(item, ground.find_at(x, z))
+        manager.free(second)
+        self.assertFalse(ground.find_at(x, z))
 
     def test_free_discards_only_local_scenery_and_pending_events(self):
         self.addCleanup(_zone_queue.clear_pending)

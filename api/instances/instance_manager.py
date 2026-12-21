@@ -45,8 +45,6 @@ class InstanceManager:
 
         self._next_id = 1
         self.sessions = {}              # inst_id -> InstanceSession
-        self.regions = {}               # inst_id -> InstanceRegion
-        self.region_to_instance = {}    # region.uid -> inst_id
         self.owner_index = {}           # username -> inst_id
         self.player_index = {}          # username -> inst_id
         self.npcs = InstanceNpcs(server.npc_world, self.sessions, self._tick)
@@ -66,8 +64,6 @@ class InstanceManager:
             inst_id, owner_id, spec.key, replace(spec), region,
             access=access, access_code=code, is_server_owned=server_owned)
         self.sessions[inst_id] = session
-        self.regions[inst_id] = region
-        self.region_to_instance[region.uid] = inst_id
         if not session.is_server_owned:
             self.owner_index[owner_id] = inst_id
         return session
@@ -167,10 +163,9 @@ class InstanceManager:
             return ("failed", "That instance is ending and no longer accepts players.")
         if player_id not in session.occupants and session.is_full():
             return ("failed", "That instance is full.")
-        region = self.regions.get(session.id)
-        if region is None:
+        if self.sessions.get(session.id) is not session:
             return ("failed", "That instance no longer exists.")
-        if not session.is_server_owned and not self._regions_backend.is_active(region):
+        if not self._regions_backend.is_active(session.region):
             self.destroy(session)
             return ("failed", "That instance is no longer available. "
                               "Please create a new instance.")
@@ -225,8 +220,6 @@ class InstanceManager:
             raise ValueError("Room entry level must be included in the copied levels")
         old_region = session.region
         if (self.sessions.get(session.id) is not session or session.state != ACTIVE
-                or self.regions.get(session.id) is not old_region
-                or self.region_to_instance.get(old_region.uid) != session.id
                 or not self._regions_backend.is_active(old_region)):
             return False
 
@@ -237,10 +230,7 @@ class InstanceManager:
             return False
 
         self.npcs.clear(session)
-        self.region_to_instance.pop(old_region.uid)
         self._regions_backend.free(old_region)
-        self.regions[session.id] = region
-        self.region_to_instance[region.uid] = session.id
         session.region = region
         session.spec.enter_coord = (x, z)
         session.spec.region_ids = list(room.region_ids)
@@ -372,10 +362,7 @@ class InstanceManager:
             logger.exception(f"instance_ended handler failed "
                              f"for {session.key} id={session.id}")
         self.npcs.clear(session)
-        region = self.regions.pop(session.id, None)
-        if region is not None:
-            self.region_to_instance.pop(region.uid, None)
-            self._regions_backend.free(region)
+        self._regions_backend.free(session.region)
         if self.owner_index.get(session.owner) == session.id:
             del self.owner_index[session.owner]
         for username in [u for u, i in self.player_index.items()
@@ -392,8 +379,7 @@ class InstanceManager:
 
     def _reset_server_owned(self, session, current_tick):
         session.reset_state()
-        region = self.regions.get(session.id)
-        if region is None:
+        if self.sessions.get(session.id) is not session:
             return
         self.npcs.spawn_configured(session, current_tick, replace=True)
 

@@ -157,6 +157,7 @@ class GameServer:
         # can read server.ground_objs at startup.
         from engine.game.ground_obj import init_ground_objs
         self.ground_objs = init_ground_objs()
+        self.instance_regions.ground_objs = self.ground_objs
 
         # World multiway (multi-combat) areas — polygon index from
         # rsmod's multiway.json (DATA_DIR/multiway.json). Missing file

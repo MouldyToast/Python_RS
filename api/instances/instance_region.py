@@ -105,6 +105,7 @@ class InstanceRegionManager:
 
     def __init__(self, map_loader):
         self.loc_world = None
+        self.ground_objs = None
         self._map_loader = map_loader
         self._collision = map_loader.collision
         # (dest_zx, dest_zz, dest_level) -> (src_zx, src_zz, src_level, rot)
@@ -257,6 +258,8 @@ class InstanceRegionManager:
 
         if self.loc_world is not None:
             self.loc_world.clear_rect(x0, z0, x1, z1)
+        if self.ground_objs is not None:
+            self.ground_objs.clear_area(x0, z0, x1 - 1, z1 - 1)
         loader = self._map_loader
         for index in (loader.static_locs, loader.loc_angles):
             for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:

@@ -3011,8 +3011,8 @@ class FoodTests(unittest.TestCase):
         self.assertIs(instance.spec.boss_npcs, bosses)
         self.assertIs(instance.spec.npc_spawns, spawns)
         self.assertIs(instance.region, old)
-        self.assertIs(self.manager.regions[instance.id], old)
-        self.assertEqual(self.manager.region_to_instance[old.uid], instance.id)
+        self.assertIs(self.manager.session_for_id(instance.id).region, old)
+        self.assertTrue(region_manager.is_active(old))
         self.assertEqual(positions, [(p.cur_x, p.cur_z) for p in (self.player, member)])
         self.assertEqual(self.manager.npcs.instance_id(npc), instance.id)
         self.assertEqual(instance.toa_raid.current_room, "het")
@@ -3023,7 +3023,8 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(instance.spec.region_ids, [14676])
         self.assertIsNone(self.manager.npcs.instance_id(npc))
         self.assertFalse(region_manager.is_active(old))
-        self.assertNotIn(old.uid, self.manager.region_to_instance)
+        self.assertIsNot(self.manager.session_for_id(instance.id).region, old)
+        self.assertTrue(region_manager.is_active(instance.region))
         self.assertEqual(region_manager.region_count, 1)
 
     def test_second_square_failure_preserves_completed_crondis_and_palm(self):

@@ -57,7 +57,6 @@ class Shrine:
         self.manager._reconcile_occupants = Mock()
         self.manager._tick_timed = Mock()
         self.manager.sessions = {}
-        self.manager.regions = {self.instance.id: self.region}
 
         def place_loc(*args):
             self.record("cloud", *args)

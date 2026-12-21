@@ -75,7 +75,7 @@ class ZulrahFight:
         if self.closed:
             return
         self.closed = True
-        if self.manager.regions.get(self.instance.id) is self.region:
+        if self.instance.region is self.region:
             for _, placement in self.clouds.values():
                 placement.remove()
         self.clouds.clear()

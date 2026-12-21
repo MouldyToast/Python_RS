@@ -88,7 +88,25 @@ test_cycle_clock_and_logout, test_npc_damage_credit, construction, sailing,
 placement, snapshot, scene, interaction, observer and login tests.
 No unresolved production caller. Run full suites for shared changes.
 
-Next action is step 1. Implementation checks pending.
+### Verification and next action
+
+Step 1 implemented. Session.region is the only session allocation reference.
+Joins and swaps check live handles. ToA resolves the session, Zulrah guards
+the captured region and placement, and Vorkath and boat disposal now rely on
+region release. A failing reuse test reproduced the stale drop at (6432, 32).
+The fix clears live and scheduled items on all planes while preserving
+neighbours and protecting replacement allocations from stale frees.
+
+Follow-up caller trace for steps 2–3: InstanceEncounter, Vorkath and raid
+travel duplicate live NPC checks. Preserve ownership through death callbacks
+while requiring live world identity for actions. Use session_for_player in
+pvn_formulas (also reached by equipment stats) and pass the existing LocWorld
+index to CrondisSpears instead of accessing the private region backend.
+
+Baseline 46 focused tests passed. Step 1 full run passed 1,877 Python and
+323 Node tests with no skips, including live native server and Chromium
+login on cache 2796. No manual gameplay checks.
+Next action is step 2. Steps 2–3 implementation checks pending.
 
 ## Start or continue
 
