@@ -6,7 +6,7 @@ from engine.game.player_queue import is_delayed
 __all__ = [
     # NPC ops
     "on_op_npc", "on_npc_dialogue", "on_op_npc_generic",
-    "on_op_npc_t", "on_op_npc_t_specific",
+    "on_op_npc_t", "on_op_npc_t_specific", "on_op_npc_u", "on_op_npc_u_specific",
     # Loc ops
     "on_op_loc", "on_op_loc_generic",
     # Obj (ground item) ops
@@ -402,9 +402,11 @@ def on_op_loc_u_obj(bus, obj_id, handler):
 
 
 def on_op_npc_u(bus, npc_id, handler):
-    bus.subscribe("npc_u", npc_id, handler)
+    bus.subscribe("npc_u", sym_resolve.resolve_sym("npc", npc_id), handler)
 
 
 def on_op_npc_u_specific(bus, npc_id, obj_id, handler):
+    npc_id = sym_resolve.resolve_sym("npc", npc_id)
+    obj_id = sym_resolve.resolve_sym("obj", obj_id)
     bus.subscribe("npc_u_specific",
                   EventBus.compose_key(npc_id, obj_id), handler)

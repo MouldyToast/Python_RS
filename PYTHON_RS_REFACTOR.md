@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, route held items to live NPCs through the shared approach processor.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, share tile spot animations and run Crondis acid through room hazards.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,20 +69,21 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Held item on NPC
+## Active batch · Tile effects and Crondis acid
 
-Start at InteractionDispatcher._dispatch for OPNPCT. Compare OpenRune
-CrondisPuzzleScript.onOpNpcU, waterPalm and NPC interaction approach
-with on_op_npc_u_specific and start_npc_op. The registration is currently
-unreachable through the component-only dispatch. Route registered item
-uses through existing NPC movement and validation. Check held-slot and
-actor identity on arrival, invalid forms, replacement, delay, walking,
-pet morphs, spell targets and ordinary NPC options. Exercise the native
-packet against a live Crondis palm. Give direct and held-item watering
-one content owner.
+Start at ToaInstanceScript._send_ground_spotanim and _send_map_anim.
+Compare WorldRepository.spotanimMap, CrondisAcid.tick/start/Trail.check
+and CrondisPuzzleEncounter.hazardHit. Share tile delivery for selected
+room observers and existing world callers, retaining deck routing.
+Check relative coordinates, level, delay, Vorkath, Telegrab and Zebak.
+Verify the spot id in dump.spot and cache 2796 against sequence 9559.
 
-Next compare CrondisAcid and the shared hazard cooldown, checking
-whether the existing instance effect and targeting owners suffice.
+Drive both directions from the existing attempt-guarded Crondis tick.
+Check distinct columns, orb expiry, delayed splash, hit windows, ghost
+and room replacement, wipe and completion. Share the existing cooldown
+and bite history with spears. Check the source statue placements against
+cache and avoid duplicate spear registrations.
+
 Keep Wardens charging, obelisk attacks, phase progression, HP scaling
 and reward access separate from 11690 startup.
 

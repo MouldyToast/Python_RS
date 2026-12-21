@@ -1,11 +1,51 @@
+from functools import partial
+
+from api.player_output.output import _synth_sound
+from api.player_output.ui_api import mes
+from api.script.script_dsl import on_op_npc, on_op_npc_u_specific
+from content.bosses.toa import crondis_container as container
 from content.bosses.toa.toa_scaling import EncounterStage
 
 
 STAGES = (11700, 11701, 11702, 11703, 11704)
 SPAWN = (3934, 5278)
+WATER_SOUND = 6534
 WATERED = 11
 DRAINED = 15
 HEADBAR_SEGMENTS = 120
+
+
+def register(bus, instance_for, complete):
+    pour = partial(_pour, instance_for, complete)
+    for npc_id in STAGES[:-1]:
+        on_op_npc(bus, 1, npc_id, pour)
+        on_op_npc_u_specific(bus, npc_id, container.CONTAINER, pour)
+
+
+def _pour(instance_for, complete, session, npc, info, **_):
+    instance = instance_for(session)
+    if instance is None or instance.toa_raid.current_room != "crondis":
+        return
+    state = instance.toa_raid.game_state.get("crondis")
+    if state is None or npc is not state["palm"].npc:
+        return
+    palm = state["palm"]
+    if palm.room.stage != EncounterStage.STARTED:
+        return
+    slot = info["sub"] if "obj" in info else container.held_slot(session)
+    amount = container.water(session, slot)
+    if not amount:
+        mes(session, "You have nothing to water the palm with.")
+        return
+    if not palm.absorb(npc, amount):
+        return
+    container.set_water(session, slot, 0)
+    session.player_info_state.set_sequence(container.PICKUP)
+    _synth_sound(session, WATER_SOUND)
+    if palm.water == palm.goal:
+        complete(instance, state)
+    else:
+        mes(session, f"The palm absorbs the water. ({palm.water}/{palm.goal})")
 
 
 class CrondisPalm:

@@ -2289,6 +2289,79 @@ class FoodTests(unittest.TestCase):
         self.toa._go_to_room(instance, "nexus")
         self.assertIsNone(croc.targeting)
 
+    def test_crondis_use_on_palm_rechecks_slot_form_and_current_water_on_arrival(self):
+        from content.bosses.toa import crondis_container as container
+
+        instance, state = self.enter_crondis()
+        loader = self.manager._regions_backend._map_loader
+        self.pass_crondis_barrier(instance)
+        for _ in range(2):
+            process_movement(self.player, loader)
+        palm = state["palm"]
+        npc = palm.npc
+        world = self.server.npc_world
+        dispatcher = InteractionDispatcher(self.defs, world)
+        dispatcher.bus = self.server.bus
+        player = self.player
+        self.inv[2] = (27295, 1)
+        self.fill_container()
+        default = Mock()
+        fallback = Mock()
+        self.server.bus.subscribe("npc_u", npc.type_id, default)
+        self.server.bus.subscribe("npc_t", 149 << 16, fallback)
+
+        def use(slot=2, obj=27295):
+            packet, payload = client_encoders.opnpct(149 << 16, slot, obj, npc.index)
+            self.assertTrue(dispatcher.handle(player, packet[0], payload))
+
+        def process():
+            process_interaction(player, loader, self.server.bus, self.server.tick)
+
+        use(0)
+        self.assertIsNone(player.interaction)
+        delay(player, 1)
+        use()
+        self.assertIsNone(player.interaction)
+        process_queues(player)
+        use()
+        self.assertIs(player.interaction.pathing_target, npc)
+        self.assertEqual(palm.water, 0)
+        self.inv[0], self.inv[2] = self.inv[2], None
+        process()
+        self.assertIsNone(player.interaction)
+        self.assertEqual(container.water(player, 0), 100)
+        use(0)
+        world.change_type(npc, 11701)
+        process()
+        self.assertIsNone(player.interaction)
+        self.assertEqual(palm.water, 0)
+        world.change_type(npc, 11700)
+        use(0)
+        container.set_water(player, 0, 54)
+        player.cur_x, player.cur_z = npc.cur_x - 1, npc.cur_z
+        process()
+        self.assertEqual(palm.water, 54)
+        self.assertEqual(container.water(player, 0), 0)
+        default.assert_not_called()
+        fallback.assert_not_called()
+        self.inv[1] = (385, 1)
+        world.change_type(npc, 11700)
+        use(1, 385)
+        process()
+        default.assert_called_once()
+        world.change_type(npc, 11701)
+        use(1, 385)
+        fallback.assert_called_once()
+        self.assertIsNone(player.interaction)
+        container.set_water(player, 0, 25)
+        use(0)
+        self.assertIsNotNone(player.interaction)
+        world.delete(npc)
+        process()
+        self.assertIsNone(player.interaction)
+        self.assertEqual(container.water(player, 0), 25)
+        self.assertEqual(palm.water, 54)
+
     def test_crondis_water_follows_the_item_and_held_slot(self):
         self.raid_dialogs()
         instance, state = self.enter_crondis()

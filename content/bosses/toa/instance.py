@@ -23,10 +23,10 @@ from api.player_output.ui_api import (
     if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
     mes, run_client_script, translate_target,
 )
-from content.bosses.toa import crondis_container, crondis_waterfalls, toa_mechanics, toa_party, toa_scaling, wardens
+from content.bosses.toa import crondis_container, crondis_palm, crondis_waterfalls, toa_mechanics, toa_party, toa_scaling, wardens
 from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
 from content.bosses.toa.crondis_hazards import CrondisHazards
-from content.bosses.toa.crondis_palm import CrondisPalm, STAGES as PALM_STAGES
+from content.bosses.toa.crondis_palm import CrondisPalm
 from content.bosses.toa.crondis_spears import CrondisSpears
 from content.bosses.toa.nexus import build_nexus
 from content.bosses.toa.toa_travel import RaidTravel
@@ -453,9 +453,7 @@ class ToaInstanceScript(InstanceScript):
                                 self._on_obelisk_click)
 
         # --- NPC interactions ---
-        for npc_id in PALM_STAGES[:-1]:
-            bus.subscribe_if_absent("npc_op1", npc_id,
-                                    self._on_water_palm)
+        crondis_palm.register(bus, self.travel.instance_for, self._complete_crondis)
 
         # --- Zebak jug interactions (op1=Push, op3=Pull, op4=Hit) ---
         bus.subscribe_if_absent("npc_op1", ZEBAK_JUG,
@@ -471,7 +469,7 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("npc_op2", ZEBAK_JUG,
                                 self._on_jug_hit)
 
-        crondis_waterfalls.register(bus, server.loc_world, self.travel.instance_for)
+        crondis_waterfalls.register(bus, server, self.travel.instance_for)
         crondis_container.register(bus, server, self.travel.instance_for)
 
         bus.subscribe_unbound("instance_started", self._on_started)
@@ -750,34 +748,6 @@ class ToaInstanceScript(InstanceScript):
                 despawn_ticks=-1, tick=self._tick())
             rs["containers"].append(obj)
         rs["spears"].hide()
-
-    def _on_water_palm(self, session, npc, info, **_):
-        inst_session = self.travel.instance_for(session)
-        if inst_session is None or inst_session.toa_raid.current_room != "crondis":
-            return
-        raid = inst_session.toa_raid
-        rs = raid.game_state.get("crondis")
-        if rs is None or npc is not rs["palm"].npc:
-            return
-        if raid.room_states["crondis"].stage != toa_scaling.EncounterStage.STARTED:
-            return
-        slot = crondis_container.held_slot(session)
-        fill = crondis_container.water(session, slot)
-        if fill <= 0:
-            self.manager._mes(
-                session, "Your container is empty. Fill it at one of "
-                         "the waterfalls.")
-            return
-
-        palm = rs["palm"]
-        if not palm.absorb(npc, fill):
-            return
-        crondis_container.set_water(session, slot, 0)
-        session.player_info_state.set_sequence(crondis_container.PICKUP)
-        if palm.water == palm.goal:
-            self._complete_crondis(inst_session, rs)
-        else:
-            self.manager._mes(session, f"The palm absorbs the water. ({palm.water}/{palm.goal})")
 
     def _complete_crondis(self, inst_session, rs):
         raid = inst_session.toa_raid

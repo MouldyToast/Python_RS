@@ -3,7 +3,7 @@
 import logging
 
 from api.player.actions import clear_pending_action, replace_action
-from engine.game.inv import INV_INVENTORY
+from engine.interact.interaction_ops import inventory_source_matches, start_npc_use
 from engine.interact.interaction_state import InteractionState, LocRoute
 from net.protocol import interaction_binding
 
@@ -11,13 +11,6 @@ logger = logging.getLogger("rsprox.interact")
 
 _NPC_REACH_SHAPE = -2
 _INVENTORY_COMPONENT = 149 << 16
-
-
-def _inventory_target_source_matches(session, info):
-    inventory = session.invs.get(INV_INVENTORY)
-    slot = info["sub"]
-    item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-    return item is not None and item[0] == info["obj"]
 
 
 class InteractionDispatcher:
@@ -91,6 +84,11 @@ class InteractionDispatcher:
             handled = False
             if self.bus is not None:
                 packed_component = info["component"]
+                if packed_component == _INVENTORY_COMPONENT:
+                    if not inventory_source_matches(session, info):
+                        return True
+                    if start_npc_use(session, npc, self.npc_world, self.bus, info):
+                        return True
                 from engine.events.event_bus import EventBus
                 handled = self.bus.publish(
                     "npc_t_specific",
@@ -108,7 +106,7 @@ class InteractionDispatcher:
                     f"{npc.type_id}")
             return True
         if kind == "loc" and op == "t":
-            if info["component"] == _INVENTORY_COMPONENT and not _inventory_target_source_matches(session, info):
+            if info["component"] == _INVENTORY_COMPONENT and not inventory_source_matches(session, info):
                 return True
             info["subop"] = 0
         if kind == "obj" and op == "t":
@@ -392,7 +390,7 @@ class InteractionDispatcher:
                     loc_is_present = target_is_present
 
                     def target_is_present():
-                        return (_inventory_target_source_matches(session, info)
+                        return (inventory_source_matches(session, info)
                                 and (loc_is_present is None or loc_is_present()))
 
             session.interaction = InteractionState(
