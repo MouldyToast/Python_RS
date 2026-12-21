@@ -210,14 +210,13 @@ class VorkathSpecial:
                 if not self.active():
                     finish()
                     return
-                add = self.manager.npcs.spawn_at(self.instance, ZOMBIFIED_SPAWN, *tile)
+                add = self.manager.npcs.spawn_at(self.instance, ZOMBIFIED_SPAWN, *tile, movement_locked=True)
                 if add is None:
                     finish()
                     return
                 npc_world = self.server.npc_world
                 _ensure_npc_hp(self.server.combat_system.npc_combat, add)
                 add.drops_loot = False
-                add.movement_locked = True
                 add.targeting = EncounterTargeting()
                 add.face_index = self.player.player_index
 

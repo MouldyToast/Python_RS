@@ -27,34 +27,19 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**First task** — Trace one ordinary NPC, one instanced boss and one
-stationary puzzle NPC from spawn to removal. Start in
-[tests/test_npc_lifetime.py](tests/test_npc_lifetime.py) and
-[InstanceNpcs](api/instances/instance_npcs.py). Compare the following
-paths before designing or implementing any new API.
+**Instance management** — Trace [InstanceManager](api/instances/instance_manager.py)
+creation, membership, room swaps and last departure through
+[InstanceRegionManager](api/instances/instance_region.py) and
+[InstanceNpcs](api/instances/instance_npcs.py). Compare RegionRepository,
+RegionRegistry, InstanceManager, ToaRaid.releaseIfIdle and ToaEncounter.destroy.
 
-| Review in order | Python_RS | Pinned OpenRune | Decision to make |
-| --- | --- | --- | --- |
-| 1. NPC lifecycle | [NpcWorld](engine/game/npc_world.py), InstanceNpcs, [RoomNpc](api/instances/room_npc.py), Zulrah, Zebak, Crondis palm and Het seal | NpcRepository.add and despawn, NpcRegistry, ToaEncounter.spawn, release and despawn | Which owner creates, identifies, validates, replaces and removes each NPC? Which checks are repeated in callers? |
-| 2. Instance management | [InstanceManager](api/instances/instance_manager.py), [InstanceRegionManager](api/instances/instance_region.py), InstanceNpcs and room transitions | RegionRepository, RegionRegistry, ToaRaid and ToaEncounter.destroy | Who owns membership, region allocation, coordinate translation, rollback and cleanup when rooms change or the last player leaves? |
-
-For each operation, identify the existing owner, live callers, OpenRune
-equivalent, observed gap or overlap, and regression coverage. Classify it
-as retain, refactor, extract, implement or exclude. Put the evidence in
-the change report. Reuse or extend the existing owner wherever it fits.
-A new API needs a demonstrated gap that existing operations cannot cover.
-
-Start by comparing RoomNpc.ensure with spawn, spawn_group, find,
-live_group, remove and clear. Separate shared lifetime checks from
-movement locking and encounter-specific reset rules. Determine whether
-RoomNpc adds distinct behaviour or can be consolidated. Boss status alone
-does not justify a separate spawn path.
-
-Verify normal spawn and removal, duplicate requests, partial group failure,
-death and replacement, stale life IDs, wipe, logout with players remaining,
-last departure, region swap and slot reuse. Use tests/test_instance_region.py,
-tests/test_zulrah_encounter.py and tests/test_food.py alongside lifetime
-coverage. Check that stale work cannot affect the next occupant.
+Reproduce a leader logging out after leaving guests inside, an unresolved
+last occupant during reconciliation, entry-radius versus copied bounds and
+a map read failure after charging a fee. Check player and public creation,
+membership indexes, region ownership, rollback, swap and slot reuse in
+tests/test_instance_menus.py, tests/test_instance_region.py and tests/test_food.py.
+Preserve NPC group cleanup and stale retry protection. Return to NPC combat
+after these shared responsibilities. Keep raid features paused.
 
 ### Framework review order
 

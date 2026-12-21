@@ -185,7 +185,6 @@ class RaidTravel:
 
         def ready(actors):
             npc, = actors
-            npc.movement_locked = True
             if key == "tomb":
                 npc.last_direction = NORTH
             else:

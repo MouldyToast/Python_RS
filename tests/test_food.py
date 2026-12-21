@@ -3564,6 +3564,21 @@ class FoodTests(unittest.TestCase):
         self.click_osmumten(exits[0])
         self.assertEqual(raid.current_room, "nexus")
 
+    def test_duplicate_room_requests_during_retry_keep_one_live_exit(self):
+        instance = self.enter_toa()
+        with patch.object(self.server.npc_world, "spawn", return_value=None):
+            self.toa._go_to_room(instance, "tomb")
+        self.toa.travel.spawn_osmumten(instance)
+        first, = self.manager.npcs.members(instance.id)
+        self.advance_death(2)
+        self.assertEqual(len(self.manager.npcs.members(instance.id)), 1)
+        self.assertIs(self.manager.npcs.members(instance.id)[0], first)
+        self.assertTrue(first.movement_locked)
+        self.manager.npcs.remove(instance, first)
+        self.toa.travel.spawn_osmumten(instance)
+        replacement, = self.manager.npcs.members(instance.id)
+        self.assertNotEqual(replacement.life_id, first.life_id)
+
     def test_tomb_spawn_retry_stops_on_room_replacement_and_logout(self):
         instance = self.enter_toa()
         with patch.object(self.server.npc_world, "spawn", return_value=None):

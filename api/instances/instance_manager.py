@@ -687,19 +687,16 @@ class InstanceManager:
             session.damage_contributions.record_player(
                 player.username, damage)
 
-    def spawn_room_npcs(self, session, spawns, ready, *, valid):
+    def spawn_room_npcs(self, session, spawns, ready, *, valid, replace=False):
         spawns = tuple(spawns)
 
-        def attempt():
+        def attempt(replace=False):
             if not session.occupants or session.state != ACTIVE or not valid():
                 return
-            actors = self.npcs.spawn_group(session, spawns)
-            if actors is None:
+            if self.npcs.ensure_group(session, spawns, ready=ready, replace=replace) is None:
                 self.schedule_in_region(session, 2, attempt)
-            else:
-                ready(actors)
 
-        attempt()
+        attempt(replace)
 
     def schedule_in_region(self, session, delay_ticks, fn):
         region = session.region

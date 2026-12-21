@@ -3,8 +3,7 @@ class RoomNpc:
         self.instance = instance
         self.region = instance.region
         self.npcs = npcs
-        self.type_id = type_id
-        self.tile = tile
+        self.spawns = ((type_id, *tile),)
         self.on_spawn = on_spawn
         self.life_id = None
 
@@ -20,16 +19,13 @@ class RoomNpc:
     def ensure(self, *, replace=False):
         if self.instance.region is not self.region:
             return False
-        previous = self.npcs.find(self.instance.id, self.life_id)
-        if previous is not None:
-            if not replace and self.npcs.live_group(self.instance, (previous,)):
-                return True
-            self.npcs.remove(self.instance, previous)
-        actor = self.npcs.spawn(self.instance, self.type_id, *self.tile)
-        if actor is None:
+        actors = self.npcs.ensure_group(
+            self.instance, self.spawns, replace=replace)
+        if actors is None:
             return False
-        actor.movement_locked = True
-        self.life_id = actor.life_id
-        if self.on_spawn is not None:
-            self.on_spawn(actor)
+        actor, = actors
+        if actor.life_id != self.life_id:
+            self.life_id = actor.life_id
+            if self.on_spawn is not None:
+                self.on_spawn(actor)
         return True

@@ -717,7 +717,7 @@ class ToaInstanceScript(InstanceScript):
         elif room.room_key == "zebak":
             actors = self.manager.npcs.spawn_group(instance, (
                 (ZEBAK_NORMAL, *ZEBAK_SPAWN), (ZEBAK_TAIL, *ZEBAK_TAIL_SPAWN),
-            ))
+            ), movement_locked=True)
             if actors is None:
                 return False
 
@@ -788,7 +788,6 @@ class ToaInstanceScript(InstanceScript):
 
     def _enter_zebak(self, session, npc, tail):
         for actor in (npc, tail):
-            actor.movement_locked = True
             actor.last_direction = 4
         npc.no_face_target = True
 
@@ -1119,9 +1118,8 @@ class ToaInstanceScript(InstanceScript):
         zebak, _ = self._zebak_npc(session, rs)
         for sx, sz in BOULDER_POSITIONS[:ROAR_BOULDER_COUNT]:
             npc = self.manager.npcs.spawn(
-                session, ZEBAK_BOULDER, sx, sz)
+                session, ZEBAK_BOULDER, sx, sz, movement_locked=True)
             if npc is not None:
-                npc.movement_locked = True
                 rs["boulders"].add(npc.life_id)
                 self._mark_npc_collision(npc)
                 # Travel projectile: boulder flies from Zebak to
@@ -1142,9 +1140,8 @@ class ToaInstanceScript(InstanceScript):
         zebak, _ = self._zebak_npc(session, rs)
         for sx, sz in JUG_POSITIONS[:ROAR_JUG_COUNT]:
             npc = self.manager.npcs.spawn(
-                session, ZEBAK_JUG, sx, sz)
+                session, ZEBAK_JUG, sx, sz, movement_locked=True)
             if npc is not None:
-                npc.movement_locked = True
                 rs["jugs"].add(npc.life_id)
                 # Travel projectile: jug flies from Zebak to
                 # landing site (2173 zebak_waterjug_travel)
@@ -1317,9 +1314,8 @@ class ToaInstanceScript(InstanceScript):
                 continue
             sx = WAVE_X_MIN + i
             npc = self.manager.npcs.spawn(
-                session, ZEBAK_WAVE, sx, spawn_z)
+                session, ZEBAK_WAVE, sx, spawn_z, movement_locked=True)
             if npc is not None:
-                npc.movement_locked = True
                 rs["waves"].add(npc.life_id)
 
         logger.info(f"toa: tidal wave — "

@@ -15,9 +15,7 @@ NORTH, WEST, EAST = 1, 3, 4
 
 def build(manager, instance):
     raid = instance.toa_raid
-    previous = raid.game_state.pop("wardens1", ())
-    for actor in previous:
-        manager.npcs.remove(instance, actor)
+    raid.game_state.pop("wardens1", None)
 
     room = raid.room_states["wardens1"]
 
@@ -30,11 +28,9 @@ def build(manager, instance):
         ghost.last_direction = NORTH
         elidinis.last_direction = EAST
         tumeken.last_direction = WEST
-        for actor in actors:
-            actor.movement_locked = True
         raid.game_state["wardens1"] = actors
 
-    manager.spawn_room_npcs(instance, SPAWNS, ready, valid=valid)
+    manager.spawn_room_npcs(instance, SPAWNS, ready, valid=valid, replace=True)
 
 
 def interact(manager, instance, player, npc, begin, start_challenge):

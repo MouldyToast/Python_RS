@@ -137,12 +137,11 @@ class VorkathInstanceScript(InstanceScript):
         if (manager.session_for_player(player) is not instance
                 or manager.npcs.instance_id(rising) != instance.id):
             return
-        awake = manager.npcs.spawn(instance, AWAKE_VORKATH, *SPAWN_TILE)
+        awake = manager.npcs.spawn(instance, AWAKE_VORKATH, *SPAWN_TILE, movement_locked=True)
         manager.npcs.remove(instance, rising)
         if awake is None:
             manager.npcs.spawn(instance, SLEEPING_VORKATH, *SPAWN_TILE)
             return
-        awake.movement_locked = True
         self.server.combat_system.engage_npc(awake, player)
 
     def _on_death(self, npc=None, killer_session=None, **_):
