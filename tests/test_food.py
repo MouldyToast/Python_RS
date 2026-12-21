@@ -2597,6 +2597,8 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(world.remaining_ticks(*tile, 0, 10))
         self.assertEqual(world.live_loc_is(*tile, 0, 45398), (10, 0))
         self.assertEqual(state["palm"].npc.type_id, 11700)
+        self.assertIsNone(palm.headbar)
+        self.assertFalse(palm.hitsplats)
         self.assertNotIn((27295, 1), self.inv)
         self.advance_death(35)
         self.assertFalse(state["crocs"].actors)
@@ -2856,6 +2858,34 @@ class FoodTests(unittest.TestCase):
         self.manager.destroy(instance)
         self.assertIsNone(ground.find(27295, *tile))
 
+    def test_palm_refresh_and_form_sounds_follow_water_without_changing_health(self):
+        instance, state = self.enter_crondis()
+        palm = state["palm"]
+        npc = palm.npc
+        original = npc.life_id, npc.hp, npc.max_hp
+        self.pass_crondis_barrier(instance)
+        self.advance_death(1)
+        self.assertIsNone(npc.headbar)
+        self.advance_death(1)
+        self.assertEqual(npc.headbar, (11, 0))
+        npc.clear_tick_state()
+        with patch("content.bosses.toa.crondis_palm._synth_sound") as sound:
+            palm.absorb(npc, 100)
+            sound.assert_called_once_with(self.player, 6516)
+            self.assertEqual(npc.headbar, (11, 69))
+            npc.clear_tick_state()
+            self.advance_death(1)
+            self.assertIsNone(npc.headbar)
+            self.advance_death(1)
+            self.assertEqual(npc.headbar, (11, 69))
+            palm.drain(1)
+            self.assertEqual(sound.call_count, 1)
+            palm.drain(98)
+            sound.assert_called_with(self.player, 6529)
+            self.assertEqual(sound.call_count, 2)
+            self.assertEqual(npc.headbar, (11, 1))
+            self.assertEqual((npc.life_id, npc.hp, npc.max_hp), original)
+
     def test_crondis_palm_completes_only_during_challenge(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
@@ -2878,6 +2908,12 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(len(state["containers"]), 2)
         for _ in range(2):
             water()
+        npc = state["palm"].npc
+        self.assertEqual(npc.hitsplats[-1], (11, 100, 0))
+        self.assertEqual(npc.headbar, (11, 120))
+        npc.clear_tick_state()
+        self.advance_death(2)
+        self.assertIsNone(npc.headbar)
         self.assertFalse(state["containers"])
         self.assertFalse(state["acid"].trails)
         tile = instance.region.to_instance(3926, 5250)

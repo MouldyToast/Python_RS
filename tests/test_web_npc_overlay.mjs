@@ -109,3 +109,21 @@ test("empty cow death geometry preserves the shown defend pose through the fallb
     poses.set(5851, death);
     assert.equal(renderer.getFrameGeometry(cow, 152), death);
 });
+
+import { HealthBarDefinition } from "../web/rs/config/healthbar/HealthBarDefinition.js";
+import { initHealthBarAssets, drawHealthBar } from "../web/ui/devoverlay/HealthBarOverlay.js";
+
+test("cache 2796 headbar 11 loads shield sprites and fades after cycle 280", () => {
+    const shield = new HealthBarDefinition(11);
+    shield.decode(Buffer.from("07098d08098e02fa03fa05012c0b01180e7800", "hex"));
+    const healthBars = {load: id => id === 11 ? shield : undefined};
+    assert.deepEqual(initHealthBarAssets(healthBars), [[2446], [2445]]);
+    const images = [];
+    const draw = {
+        definitions: {healthBars},
+        sprite: id => ({id, width:120, height:5}),
+        image: ({id}, x, y, crop, alpha) => images.push([id, crop, alpha]),
+    };
+    drawHealthBar(draw, {id:11, health:69, end:300}, 290, 100, 50);
+    assert.deepEqual(images, [[2446, 1, 128/255], [2445, 69/120, 128/255]]);
+});

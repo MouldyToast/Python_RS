@@ -1,6 +1,6 @@
 # Python_RS refactor
 
-**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, separate encounter progress bars from actor health.**
+**Build a lightweight Python gameplay framework by systematically comparing OpenRune’s API and engine with Python_RS. Next, open the Crondis exit through live scenery changes.**
 
 This is the sole plan and handover. Read it and [AGENTS.md](AGENTS.md) in full.
 Use Git for history. The goal is a simpler standalone server where ordinary
@@ -69,23 +69,25 @@ death, NPC behaviour, world objects and instances. For each area, select a
 live script and identify its API and engine owners before classifying it.
 Prioritise repeated author work and shared lifecycle risks over parity gaps.
 
-## Active batch · Encounter progress and NPC headbars
+## Active batch · Live scenery and challenge completion
 
-Start at tests/test_food.py and CrondisPalm._sync_stage. Compare
-CrondisPuzzleEncounter.showPalmHit, showPalmHeadbar, pointBarsAtPalm
-and ToaHpBar with the existing NPC snapshot, observer encoder, combat
-health calculation and hpbar_hud interface 303. The palm computes its
-120-segment fill to choose a form but only sends hitsplats. Trace the
-revision-243 definition and both decoders before changing presentation.
-Check the overfill hitmark, two-tick refresh, shrink and growth sounds,
-same-life form changes, two observers and cleanup at completion and wipe.
-Keep the shared actor display operation independent of room state and
-the party roster. Verify any HUD ownership against sailing and other users.
+Start with tests/test_food.py on the cached Crondis route. Compare
+CrondisPuzzleEncounter.openEndBarrier, LocRepository.findExact/change
+and ToaEncounter.complete. After the final pour the message announces
+access, but 45135 still blocks (3922, 5279..5281). Replace only those
+live placements with 29733. Check collision, wall 27122, entrance,
+duplicate completion, wipe, region release and travel via 45397.
+Share live in-place changes with nexus doors and waterfall restoration.
+Keep Wardens charging, obelisk attacks, phase progression, HP scaling
+and reward access separate from 11690 startup.
 
-Then compare the Crondis exit barrier and challenge completion lifecycle
-with the live loc and travel owners. Keep Wardens charging, obelisk
-attacks, phase progression, HP scaling and reward access separate from
-11690 startup.
+**Encounter HUD** · Keep interface 303 separate from NPC headbars.
+Trace ToaHpBar and BossHpBarScript against CS2 2099 and 2376 before
+adding a player HUD. Verify 1682/1683, 6099/6100 and 12401, ownership
+against sailing and settings, point one tick after a form change and
+cancel on leave, wipe or replacement. Check fade at +5 and clear at +9.
+The pin's script numbers and argument counts diverge from 243. Verify
+browser mounting on 161:2 and script and colour relay before enabling.
 
 **Unsupported encounters** · Het, Scabaras and Apmeken lack puzzle completion
 producers. Compare HetPuzzleEncounter seal damage, ScabarasPuzzleEncounter

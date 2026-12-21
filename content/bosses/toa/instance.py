@@ -677,7 +677,7 @@ class ToaInstanceScript(InstanceScript):
         raid = session.toa_raid
         hazards = CrondisHazards(raid.raid_level)
         rs = raid.game_state["crondis"] = {
-            "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world),
+            "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world, self.manager._players_in),
             "hazards": hazards,
             "acid": CrondisAcid(self.manager, session, self.server.loc_world, hazards),
             "crocs": CrondisCrocodiles(session, self.manager, self.server.loc_world,
@@ -773,6 +773,7 @@ class ToaInstanceScript(InstanceScript):
                 or raid.room_states["crondis"].stage != toa_scaling.EncounterStage.STARTED):
             return
         try:
+            rs["palm"].tick(tick_no + 1)
             rs["acid"].tick(tick_no)
             rs["spears"].tick(tick_no)
             rs["crocs"].tick(rs["palm"], tick_no + 1)

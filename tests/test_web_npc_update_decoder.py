@@ -41,6 +41,11 @@ class NpcUpdateDecoderTests(unittest.TestCase):
         capture((3201, 3300))
         npc.anim_id, npc.face_index = 65535, -1
         capture((3201, 3250))
+        npc.type_id = 11704
+        npc.hitsplats, npc.headbar = [(11, 100, 0)], (11, 120)
+        capture((3201, 3250))
+        npc.type_id = 2790
+        capture((3201, 3250))
         # Exercise the decoder's removal + re-add rule with native V6 fields.
         # The current world encoder normally reuses a slot across separate ticks.
         reuse = []
@@ -74,6 +79,12 @@ assert.deepEqual(frames[2][1].removals,[42]);
 assert.equal(frames[3][1].spawns[0].tileX,3201);
 for (const frame of frames[3]) {
     assert.deepEqual(frame.updateBlocks.get(42),{seq:{id:-1,delay:0},faceEntity:-1});
+}
+for (const frame of frames[4]) {
+    assert.equal(frame.spawns[0].typeId,11704);
+    assert.deepEqual(frame.updateBlocks.get(42), {
+        hitsplats:[{type:11,damage:100,delayCycles:0,maximum:4}],
+        healthBars:[{id:11,cycleOffset:0,delayCycles:0,health:120,health2:120}]});
 }
 const [teleport, replacement] = JSON.parse(process.argv[2]).map(hex =>
     decoders[0].decode(Buffer.from(hex, 'hex'), {large:false,localTileX:3200,localTileY:3200,level:0}));

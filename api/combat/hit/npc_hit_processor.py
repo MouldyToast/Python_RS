@@ -5,6 +5,8 @@ __all__ = [
 
 import logging
 
+from engine.game.npc_display import show_headbar, show_hitmark
+
 from api.bosses.runtime.encounter_registry import encounter_registry
 from api.combat.combat_commons import (
     ANIM_PRIO_DEFEND, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
@@ -63,12 +65,6 @@ def apply_pending_hits(server, npc_combat, seq_durations,
 
 
 def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitmark=None):
-    """Damage application + hitsplat + headbar + defend sound.
-    rsmod StandardNpcHitProcessor: splat 16 for damage, 12 for a
-    zero (miss); headbar fill computed AFTER damage; the defend
-    SOUND plays here at landing (playDefendSound), but the defend
-    ANIM played back at swing time (PlayerAttackManager.
-    queueMeleeHit -> combatPlayDefendAnim) - see combat_pvn._swing."""
     return _land_splats(npc_combat, seq_durations, session, st, npc, (damage,),
                         toxin_hitmark=toxin_hitmark)[0]
 
@@ -87,8 +83,7 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
         npc.hp -= damage
         applied.append(damage)
         splat = (toxin_hitmark or HITMARK_REGULAR_DAMAGE) if damage > 0 else HITMARK_ZERO_DAMAGE
-        # The NPC_INFO hitsplat value is a Smart1or2, even on high-HP targets.
-        npc.hitsplats.append((splat, min(damage, 0x7FFF), 0))
+        show_hitmark(npc, splat, damage)
     from api.instances.instance_manager import get_instance_manager
     _inst_mgr = get_instance_manager()
     if toxin_hitmark is None and session is not None:
@@ -98,7 +93,7 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
         if _inst_mgr is not None:
             _inst_mgr.record_damage(npc, session, sum(applied))
     fill = npc.hp * HEADBAR_SEGMENTS // npc.max_hp
-    npc.headbar = (HEADBAR_HEALTH_30, fill)
+    show_headbar(npc, HEADBAR_HEALTH_30, fill)
     defs = npc_combat.get(npc.type_id)
 
     if npc.hp <= 0:

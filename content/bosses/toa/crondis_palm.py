@@ -1,5 +1,7 @@
 from functools import partial
 
+from engine.game.npc_display import clear_combat_display, show_headbar, show_hitmark
+
 from api.player_output.output import _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_npc, on_op_npc_u_specific
@@ -12,7 +14,11 @@ SPAWN = (3934, 5278)
 WATER_SOUND = 6534
 WATERED = 11
 DRAINED = 15
+GROW_SOUND = 6516
+SHRINK_SOUND = 6529
+HEADBAR = 11
 HEADBAR_SEGMENTS = 120
+HEADBAR_INTERVAL = 2
 
 
 def register(bus, instance_for, complete):
@@ -49,7 +55,8 @@ def _pour(instance_for, complete, session, npc, info, **_):
 
 
 class CrondisPalm:
-    def __init__(self, instance, npcs, world):
+    def __init__(self, instance, npcs, world, players_in):
+        self.players_in = players_in
         self.instance = instance
         self.room = instance.toa_raid.room_states["crondis"]
         self.npcs = npcs
@@ -80,7 +87,9 @@ class CrondisPalm:
         self.water = 0
         npc = self.npc
         if npc is not None:
-            self._sync_stage(npc)
+            clear_combat_display(npc)
+            if npc.type_id != STAGES[0]:
+                self.world.change_type(npc, STAGES[0])
 
     def absorb(self, npc, amount):
         if npc is None or npc is not self.npc or self.room.stage != EncounterStage.STARTED:
@@ -89,8 +98,7 @@ class CrondisPalm:
         if absorbed <= 0:
             return False
         self.water += absorbed
-        npc.hitsplats.append((WATERED, absorbed, 0))
-        self._sync_stage(npc)
+        self._show_change(npc, WATERED, amount, GROW_SOUND)
         return True
 
     def drain(self, amount):
@@ -101,11 +109,24 @@ class CrondisPalm:
         if drained <= 0:
             return
         self.water -= drained
-        npc.hitsplats.append((DRAINED, drained, 0))
-        self._sync_stage(npc)
+        self._show_change(npc, DRAINED, drained, SHRINK_SOUND)
 
-    def _sync_stage(self, npc):
-        fill = 1 + self.water * (HEADBAR_SEGMENTS - 1) // self.goal if self.water else 0
+    @property
+    def fill(self):
+        return 1 + self.water * (HEADBAR_SEGMENTS - 1) // self.goal if self.water else 0
+
+    def tick(self, elapsed):
+        if elapsed % HEADBAR_INTERVAL == 0:
+            npc = self.npc
+            if npc is not None:
+                show_headbar(npc, HEADBAR, self.fill)
+
+    def _show_change(self, npc, mark, amount, sound):
+        fill = self.fill
+        show_hitmark(npc, mark, amount)
+        show_headbar(npc, HEADBAR, fill)
         stage = fill * (len(STAGES) - 1) // HEADBAR_SEGMENTS
         if npc.type_id != STAGES[stage]:
+            for player in self.players_in(self.instance):
+                _synth_sound(player, sound)
             self.world.change_type(npc, STAGES[stage])

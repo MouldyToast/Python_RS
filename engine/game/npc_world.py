@@ -4,6 +4,7 @@ import random
 from time import monotonic
 from dataclasses import dataclass, field
 
+from engine.game.npc_display import clear_combat_display
 from engine.game.player_queue import process_queues
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
@@ -85,7 +86,7 @@ class Npc:
     hitsplats: list = field(default_factory=list)
         # one-shot [(hitmark_type, value, delay), ...] - encoded by the
         # npc_info HITMARKS block, cleared by clear_tick_state
-    headbar: object = None      # one-shot (headbar_type, fill 0..30)
+    headbar: tuple[int, int] | None = None
     last_targeted_tick: int = -1000
         # world tick when a player last targeted this NPC - freezes
         # wander while in combat (combat.py re-marks it every tick)
@@ -224,8 +225,7 @@ class Npc:
         self.anim_id = None
         self.anim_delay = 0
         self.anim_priority = 0
-        self.hitsplats = []
-        self.headbar = None
+        clear_combat_display(self)
         self.face_index = None
         self.pending_face_tile = None
         self.teleport_jump = None
