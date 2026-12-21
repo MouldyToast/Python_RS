@@ -27,14 +27,14 @@ gameplay needs only a content script, definitions and tests.
 
 ## Active framework batch
 
-**Instance timing and fight credit** — Trace the pinned InstanceTiming,
-InstanceKillTimer and InstanceManager against api/instances/instance_manager.py,
-InstanceNpcs, DamageContributions and the live KBD and Vorkath paths.
-Check repeated kills and respawn, failed group spawns, public sessions,
-expired timers and non-contributors. Separate warning delivery and kill
-reporting from session transitions where useful. Preserve current messages,
-save format and clients. Use tests/test_instance_menus.py and adjacent
-combat, instance and boss coverage. Return to the framework after migration.
+**Service payments and instance entry** — Compare OpenRune InstanceManager.create,
+canAffordFee and invTakeFee against InstanceManager.create, instance_menus,
+api/mechanics/service_payment.py and engine/game/inv.py. Check the duplicated
+coin loops and whether failed placement or partial NPC creation changes
+inventory slots or sends unnecessary updates. Preserve inventory-only
+entry, existing bank policies elsewhere, event order and reselection
+checks. Verify payment, refusal, full inventory, failed allocation and
+rejoin through tests/test_instance_menus.py and affected service callers.
 
 ## Verification commands
 

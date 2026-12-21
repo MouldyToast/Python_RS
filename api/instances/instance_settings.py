@@ -73,6 +73,10 @@ class InstanceSettings:
     # Entrance/exit loc IDs — consumed by Wave 3 hook wiring
     enter_objects: tuple = ()
     exit_objects: tuple = ()
+    record_kill_time: bool = True
+
+    def counts_as_boss(self, npc):
+        return bool(self.boss_npcs) and npc.type_id in self.boss_npcs
 
 
 # --- Settings table (OpenRune InstanceSettingsTable.kt rows) -----------

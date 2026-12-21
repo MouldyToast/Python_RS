@@ -36,6 +36,7 @@ register_settings(InstanceSettings(
     destroy_when_empty=True,
     boss_npcs=list(FORMS.values()),
     boss_name="Zulrah",
+    record_kill_time=False,  # The shrine reports its own duration.
     description="A solo encounter with Zulrah.",
     enter_objects=(BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC),
 ))
@@ -99,8 +100,6 @@ class ZulrahInstanceScript(InstanceScript):
                 self.default_leave_flow(player)
                 return
             fight = ZulrahFight(self.manager, self.server, instance, player, npc)
-            # The shrine sends its own TSPS kill-time message.
-            instance.boss_fight_start_tick = None
             npc.drops_loot = False
             self.fights[instance.id] = fight
             fight.start()

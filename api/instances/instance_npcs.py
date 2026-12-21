@@ -1,12 +1,12 @@
+from api.instances import instance_kill_timer
 from api.instances.instance_session import GRACE
 
 
 class InstanceNpcs:
-    def __init__(self, world, sessions, tick, start_timer):
+    def __init__(self, world, sessions, tick):
         self._world = world
         self._sessions = sessions
         self._tick = tick
-        self._start_timer = start_timer
         self._members = {}
         self._owners = {}
         self._room_groups = {}
@@ -88,7 +88,7 @@ class InstanceNpcs:
         npc.movement_locked = movement_locked
         self._members.setdefault(session.id, {})[npc.index] = npc
         self._owners[npc.index] = (npc, session.id)
-        self._start_timer(session, npc, self._tick() if tick is None else tick)
+        instance_kill_timer.start(session, npc, self._tick() if tick is None else tick)
         return npc
 
     def remove(self, session, npc):

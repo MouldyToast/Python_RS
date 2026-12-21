@@ -170,7 +170,6 @@ class VorkathInstanceScript(InstanceScript):
         if any(n.type_id in (SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH)
                for n in manager.npcs.members(instance.id)):
             return
-        instance.damage_contributions.clear()
         if instance.state == "active" and instance.occupants:
             manager.npcs.spawn(instance, SLEEPING_VORKATH, *SPAWN_TILE)
 

@@ -111,6 +111,66 @@ class InstanceMenus(TestCase):
         self.assertIsNone(npcs.spawn_at(instance, 239, 6401, 6401))
         self.regions.free.assert_called_once_with(instance.region)
 
+    def test_kill_time_and_damage_credit_restart_on_each_lair_respawn(self):
+        self.server._players[1] = self.player
+        instance = self.create(self.player)
+        self.manager.finalize_entry(self.player, instance)
+        boss, = self.manager.npcs.members(instance.id)
+        world = self.server.npc_world
+        self.manager._mes = mes = Mock()
+
+        def kill(tick, damage):
+            self.server.tick = tick
+            world.pre_tick(tick)
+            if damage:
+                self.manager.record_damage(boss, self.player, damage)
+            self.finish_death(boss)
+            world.pre_tick(tick + 2)
+            world.process_tick()
+
+        kill(120, 1)
+        mes.assert_called_once_with(self.player, "<col=008000>Kill time: 12 seconds - a new personal best!</col>")
+        mes.reset_mock()
+        kill(128, 0)
+        mes.assert_not_called()
+        kill(140, 3)
+        mes.assert_called_once_with(self.player, "<col=008000>Kill time: 6 seconds - a new personal best!</col>")
+        mes.reset_mock()
+        kill(162, 2)
+        mes.assert_called_once_with(self.player, "Kill time: 12 seconds. Your personal best remains 6 seconds.")
+        mes.reset_mock()
+        kill(6165, 1)
+        self.assertIn("too long", mes.call_args.args[1])
+        self.assertEqual(self.manager.kill_bests, {("owner", "kbd"): 10})
+
+    def test_public_lair_skips_personal_bests(self):
+        self.server._players[1] = self.player
+        self.script.enter_public_room(self.player)
+        session = self.manager.session_for_player(self.player)
+        boss, = self.manager.npcs.members(session.id)
+        self.manager.record_damage(boss, self.player, 5)
+        self.finish_death(boss)
+        self.assertIsNone(session.boss_fight_start_tick)
+        self.assertFalse(self.manager.kill_bests)
+
+    def test_arena_and_grace_warn_independently_once_per_threshold(self):
+        self.server._players[1] = self.player
+        session = self.create(self.player)
+        self.manager.finalize_entry(self.player, session)
+        session.spec.time_limit_ticks = session.spec.grace_ticks = 200
+        self.manager._mes = mes = Mock()
+        for tick in (199, 200, 201, 250, 251):
+            self.manager._tick_active_timer(session, tick)
+        self.assertEqual([row.args[1] for row in mes.call_args_list], [
+            "Your instance will end in 1 minute.", "Your instance will end in 30 seconds."])
+        session.enter_grace(300)
+        mes.reset_mock()
+        for tick in (450, 451):
+            self.manager._tick_grace_timer(session, tick)
+        self.assertEqual([row.args[1] for row in mes.call_args_list], [
+            "You will be removed from the instance in 1 minute.",
+            "You will be removed from the instance in 30 seconds."])
+
     def test_failed_allocation_and_stale_removal_leave_live_slot_untouched(self):
         from copy import copy
 
@@ -170,7 +230,10 @@ class InstanceMenus(TestCase):
         awake, = npcs.members(instance.id)
         self.assertEqual(awake.type_id, AWAKE_VORKATH)
         self.server.combat_system.engage_npc.assert_called_once_with(awake, self.player)
+        self.assertEqual(instance.boss_fight_start_tick, 106)
+        self.manager.record_damage(awake, self.player, 10)
         self.finish_death(awake)
+        self.assertTrue(instance.damage_contributions.is_empty)
         self.assertFalse(npcs.members(instance.id))
         self.manager.tick_reclaim(107)
         reset, = npcs.members(instance.id)

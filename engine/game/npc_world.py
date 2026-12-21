@@ -81,6 +81,7 @@ class Npc:
     death_ticks: int = 0
     killer_ref: object = None
     spawn_generation: int = 0
+    respawn_tick: int | None = field(default=None, init=False)
     _identity: object = field(default_factory=object, init=False, repr=False, compare=False)
     drops_loot: bool = True
     hitsplats: list = field(default_factory=list)
@@ -413,6 +414,7 @@ class NpcWorld:
         for npc in due:
             del self._respawn_queue[npc.index]
             npc.respawn()
+            npc.respawn_tick = self.tick
             self.npcs[npc.index] = npc
             self._zone_add(npc)
 

@@ -3,46 +3,16 @@ from dataclasses import replace
 
 from net.session_output import send as send_packet
 
+from api.instances import instance_kill_timer, instance_timing
 from api.instances.instance_npcs import InstanceNpcs
 from api.instances.instance_region import InstanceSpaceExhausted
 from api.instances.instance_session import InstanceSession, ACTIVE, RECLAIM, GRACE
 from api.instances.instance_settings import (
     InstanceRoom, get_settings, SERVER_OWNER_ID,
-    INSTANCE_TICKS_PER_MINUTE, INSTANCE_KILL_TIMER_MAX_PLAYERS,
-    INSTANCE_KILL_TIMER_MAX_TICKS, INSTANCE_ARENA_EXPIRED_MESSAGE,
+    INSTANCE_ARENA_EXPIRED_MESSAGE,
 )
 
 logger = logging.getLogger("rsprox.instances.manager")
-
-
-# ======================================================================
-# Timing helpers (OpenRune InstanceTiming.kt)
-# ======================================================================
-
-def warning_thresholds(total_ticks):
-    """Countdown warning points: 50%, 25%, 12.5%, 1 min, 30 s."""
-    if total_ticks <= 0:
-        return []
-    raw = [total_ticks // 2, total_ticks // 4, total_ticks // 8,
-           INSTANCE_TICKS_PER_MINUTE, INSTANCE_TICKS_PER_MINUTE // 2]
-    return sorted({t for t in raw if 1 <= t <= total_ticks}, reverse=True)
-
-
-def format_remaining(ticks):
-    if ticks >= INSTANCE_TICKS_PER_MINUTE:
-        minutes = ticks // INSTANCE_TICKS_PER_MINUTE
-        return f"{minutes} minute{'' if minutes == 1 else 's'}"
-    seconds = ticks * 60 // INSTANCE_TICKS_PER_MINUTE
-    return f"{seconds} second{'' if seconds == 1 else 's'}"
-
-
-def format_duration(ticks):
-    total_seconds = ticks * 60 // INSTANCE_TICKS_PER_MINUTE
-    minutes, seconds = divmod(total_seconds, 60)
-    if minutes > 0:
-        return (f"{minutes} minute{'' if minutes == 1 else 's'} and "
-                f"{seconds} second{'' if seconds == 1 else 's'}")
-    return f"{seconds} second{'' if seconds == 1 else 's'}"
 
 
 # ======================================================================
@@ -129,8 +99,7 @@ class InstanceManager:
         self.region_to_instance = {}    # region.uid -> inst_id
         self.owner_index = {}           # username -> inst_id
         self.player_index = {}          # username -> inst_id
-        self.npcs = InstanceNpcs(server.npc_world, self.sessions, self._tick,
-                                 self._start_boss_kill_timer)
+        self.npcs = InstanceNpcs(server.npc_world, self.sessions, self._tick)
         self.kill_bests = {}            # (username, key) -> ticks
         self._scheduled = []            # [(due_tick, fn)] - schedule()
 
@@ -332,9 +301,10 @@ class InstanceManager:
     # Boss kill → grace
     # ------------------------------------------------------------------
     def handle_boss_kill(self, session, npc, current_tick):
-        if not self._counts_as_boss(session, npc):
+        if not session.spec.counts_as_boss(npc):
             return
-        self._complete_boss_kill_timer(session, current_tick)
+        instance_kill_timer.complete(session, npc, current_tick, self._players_in(session),
+                                     self.kill_bests, self._mes)
 
         if session.state != ACTIVE or not session.grace_pending:
             return
@@ -388,9 +358,8 @@ class InstanceManager:
                       current_tick=current_tick, elapsed_ticks=elapsed,
                       remaining_ticks=remaining)
 
-        self._notify_thresholds(
-            session, remaining, limit, session.time_warnings_sent,
-            lambda d: f"Your instance will end in {d}.")
+        for label in instance_timing.warnings(remaining, limit, session.time_warnings_sent):
+            self._message_occupants(session, f"Your instance will end in {label}.")
 
         if remaining <= 0:
             if session.mark_arena_expired():
@@ -404,10 +373,9 @@ class InstanceManager:
     def _tick_grace_timer(self, session, current_tick):
         remaining = session.state_deadline - current_tick
         if session.occupants:
-            self._notify_thresholds(
-                session, remaining, session.spec.grace_ticks,
-                session.grace_warnings_sent,
-                lambda d: f"You will be removed from the instance in {d}.")
+            for label in instance_timing.warnings(remaining, session.spec.grace_ticks,
+                                                  session.grace_warnings_sent):
+                self._message_occupants(session, f"You will be removed from the instance in {label}.")
         if remaining <= 0:
             self._expire_grace(session, current_tick)
 
@@ -419,7 +387,7 @@ class InstanceManager:
             return
         self.npcs.clear(session)
         session.enter_grace(current_tick)
-        label = format_remaining(session.spec.grace_ticks)
+        label = instance_timing.format_remaining(session.spec.grace_ticks)
         self._message_occupants(
             session, f"The instance timer has ended. You have {label} "
                      f"to collect loot before being removed.")
@@ -519,10 +487,6 @@ class InstanceManager:
         return False
 
     # ------------------------------------------------------------------
-    def _counts_as_boss(self, session, npc):
-        boss_types = session.spec.boss_npcs
-        return bool(boss_types) and npc.type_id in boss_types
-
     def _is_boss_alive(self, session):
         boss_types = session.spec.boss_npcs or []
         spawn_types = {t for (t, _x, _z) in session.spec.npc_spawns}
@@ -533,51 +497,6 @@ class InstanceManager:
                     (npc.type_id in boss_types or npc.type_id in spawn_types):
                 return True
         return False
-
-    # ------------------------------------------------------------------
-    # Kill timer (OpenRune InstanceKillTimer.kt)
-    # ------------------------------------------------------------------
-    def _tracks_kill_time(self, session):
-        return session.spec.max_players <= INSTANCE_KILL_TIMER_MAX_PLAYERS
-
-    def _start_boss_kill_timer(self, session, npc, current_tick):
-        if not self._counts_as_boss(session, npc) or \
-                not self._tracks_kill_time(session):
-            return
-        session.boss_fight_start_tick = current_tick
-
-    def _complete_boss_kill_timer(self, session, current_tick):
-        if session.is_server_owned:
-            return
-        start = session.boss_fight_start_tick
-        if start is None:
-            return
-        session.boss_fight_start_tick = None
-        if not self._tracks_kill_time(session):
-            return
-        elapsed = current_tick - start
-        for player in self._players_in(session):
-            if session.damage_contributions.damage_by_player(
-                    self._pid(player)) <= 0:
-                continue
-            self._report_kill_time(player, session.key, elapsed)
-
-    def _report_kill_time(self, player, key, elapsed_ticks):
-        duration = format_duration(elapsed_ticks)
-        if elapsed_ticks > INSTANCE_KILL_TIMER_MAX_TICKS:
-            self._mes(player, f"<col=ff0000>Your kill time of {duration} was "
-                              f"too long to record a personal best.</col>")
-            return
-        pid = self._pid(player)
-        best = self.kill_bests.get((pid, key))
-        improved = best is None or elapsed_ticks < best
-        if improved:
-            self.kill_bests[(pid, key)] = elapsed_ticks
-            self._mes(player, f"<col=008000>Kill time: {duration} - a new "
-                              f"personal best!</col>")
-        else:
-            self._mes(player, f"Kill time: {duration}. Your personal best "
-                              f"remains {format_duration(best)}.")
 
     # ------------------------------------------------------------------
     # Plumbing
@@ -592,13 +511,6 @@ class InstanceManager:
         self._publish("instance_started", key=session.key,
                       instance_id=session.id, owner_id=session.owner,
                       started_at_tick=session.started_at_tick)
-
-    def _notify_thresholds(self, session, remaining, total, sent, message):
-        for threshold in warning_thresholds(total):
-            if remaining <= threshold and threshold not in sent:
-                sent.add(threshold)
-                self._message_occupants(
-                    session, message(format_remaining(threshold)))
 
     def _message_occupants(self, session, text):
         for player in self._players_in(session):
