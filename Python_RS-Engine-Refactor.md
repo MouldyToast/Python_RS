@@ -8,10 +8,31 @@
 
 ## Current checkpoint
 
-- **Active item** — None. All nine items are open.
-- **Next action** — Start item 1 in `engine/game/player_queue.py`. Trace what
-  happens when a callback becomes due during a delay. See the
-  [first investigation](#first-investigation).
+- **Active item** — None. Item 1 reviewed at `8e86ed9779e2b5c78497f4ea089694902fa53e2d`.
+- **Caller map** — Player main runs callbacks before `player_tick` and timers after it.
+  Protected walks and scripts need their own continuations. Gate walks, door replies,
+  teleports, tablet stages and telegrab use explicit ticks. Sailing restores decks,
+  advances helm, spyglass and trim, and commits cargo, charting and shipyard actions.
+  Keep their local identity, position, token and eligibility checks. UI claims recheck
+  the modal. Dark Lure runs on NPC world time and validates the impact separately.
+- **Decision** — At [the pinned revision][or], OpenRune's WorldMapScript uses a soft
+  queue during delay, while FletchingAction uses weak queues that wait for access.
+  Python already gates new actions and production separately. No traced continuation
+  needs a blanket wait, automatic modal close or logout acceleration. Preserve FIFO
+  and next-pass scheduling for nested callbacks.
+- **Changes** — Logout during dispatch stops the remaining due batch. The queue
+  rejects new callbacks and timers once logout is requested. PlayerLogoutProcess
+  cancels timers immediately and discards pending actions after saving and logout
+  handlers. This preserves unrelated actions during route teardown. Final removal
+  releases the busy bit normally cleared by tablet and sailing callbacks. No
+  remaining caller migrations. NPC world callbacks keep their independent clock.
+- **Checks** — The regression failed before the fix. Initial blanket cancellation
+  broke zipline interruption and four tablet cases. Revised full verification passed
+  323/323 Node and 1,883/1,884 Python with no skips. Live browser login missed a
+  scenery click on the first run and timed out in music on the second. It passed
+  unchanged in isolation. Native checks ran in the suite. No manual playtest.
+- **Next action** — Start item 2 in `engine/game/movement.py` by tracing replacement
+  and cleanup of a suspended movement script.
 
 Update this section in place. If work spans sessions, keep the item unchecked.
 Record the reviewed revision, caller map, OpenRune comparison, plan, changes,
@@ -25,7 +46,7 @@ for setup, constraints and verification.
 
 ## Roadmap
 
-- [ ] **1. Queue execution** — `engine/game/player_queue.py`. Identify which callbacks must run during delays, which must wait and which should be cancelled. Check same-tick ordering, modal closure and logout.
+- [x] **1. Queue execution** — Preserved protected continuations, FIFO, next-pass nesting and caller-owned modal checks. Logout interrupts dispatch and removal clears pending work. All 1,884 Python and 323 Node tests passed across runs, including one isolated browser retry.
 - [ ] **2. Resumable actions** — `engine/game/movement.py`. Compare movement scripts, dialogues and production tasks. Check interruption, replacement, stale replies and cleanup exactly once.
 - [ ] **3. Interaction decisions** — `engine/interact/interaction_processor.py`. Trace approach and operation before and after movement. Exercise moving targets, missing handlers and unreachable tiles.
 - [ ] **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.

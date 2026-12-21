@@ -161,6 +161,31 @@ class PlayerQueueTests(TestCase):
         self.tick()
         self.assertEqual(self.events, ["player_tick", "original"])
 
+    def test_logout_stops_ready_callbacks_and_discards_pending_work(self):
+        logout = PlayerLogoutProcess({}, Mock())
+
+        self.player.username = "leaving"
+        self.player.player_index = 1
+        self.player.writer = Mock()
+
+        def leave(player):
+            queue_action(player, 1, self.record("nested"))
+            logout.queue_logout(player)
+            queue_action(player, 1, self.record("late"))
+            set_timer(player, "late", 1, self.record("late timer"))
+
+        queue_action(self.player, 1, self.record("before"))
+        queue_action(self.player, 1, leave)
+        queue_action(self.player, 1, self.record("ready"))
+        queue_action(self.player, 2, self.record("later"))
+        set_timer(self.player, "due", 1, self.record("timer"))
+        self.tick()
+        self.assertEqual(self.events, ["before", "player_tick"])
+        self.assertFalse(self.player._timers)
+        self.assertEqual(len(self.player._action_queue), 2)
+        logout.process()
+        self.assertFalse(self.player._action_queue)
+
     def test_logout_during_timer_dispatch_clears_due_and_future_timers(self):
         logout = PlayerLogoutProcess({}, Mock())
         set_timer(self.player, "logout", 1, logout.queue_logout, repeat=True)

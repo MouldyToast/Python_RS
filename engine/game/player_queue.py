@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-__all__ = ["queue_action", "set_timer", "clear_timer", "clear_timers",
+__all__ = ["queue_action", "set_timer", "clear_timer", "clear_timers", "clear_actions",
            "advance_recurring_timers", "process_queues", "process_timers", "delay", "is_delayed"]
 
 logger = logging.getLogger("rsprox.player_queue")
@@ -28,6 +28,9 @@ def is_delayed(session):
 
 
 def queue_action(owner, delay, callback):
+    """Run on the due pass even during protection, unless the session logs out."""
+    if getattr(owner, "_logout_reason", None) is not None:
+        return
     if not hasattr(owner, "_action_queue"):
         owner._action_queue = []
     owner._action_queue.append((max(1, int(delay)), callback))
@@ -37,6 +40,8 @@ def set_timer(player, key, ticks, callback, *, repeat=False):
     """Fire after player_tick. Repeating intervals count full cycles from registration."""
     if not isinstance(ticks, int) or ticks < 1:
         raise ValueError("Timer duration must be a positive number of ticks")
+    if getattr(player, "_logout_reason", None) is not None:
+        return
     if not hasattr(player, "_timers"):
         player._timers = {}
     player._timers.pop(key, None)
@@ -46,6 +51,11 @@ def set_timer(player, key, ticks, callback, *, repeat=False):
 def clear_timer(player, key):
     if timers := getattr(player, "_timers", None):
         timers.pop(key, None)
+
+
+def clear_actions(player):
+    if actions := getattr(player, "_action_queue", None):
+        actions.clear()
 
 
 def clear_timers(player):
@@ -82,8 +92,12 @@ def process_queues(owner):
         else:
             owner._action_queue.append((ticks - 1, callback))
 
+    # Only a logout requested during this pass interrupts its detached batch.
+    logout_reason = getattr(owner, "_logout_reason", None)
     for callback in ready:
         _run(owner, callback)
+        if getattr(owner, "_logout_reason", None) != logout_reason:
+            break
 
 
 def process_timers(player):

@@ -1,7 +1,8 @@
 import logging
 
+from api.config.refs import varbits
 from engine.game.movement import clear_route
-from engine.game.player_queue import clear_timers
+from engine.game.player_queue import clear_actions, clear_timers
 from engine.interact.interaction_state import clear_interaction
 from net.session_codecs import logout
 from net.session_output import send
@@ -82,6 +83,10 @@ class PlayerLogoutProcess:
                                              players=self._players)
                 except Exception:
                     logger.exception("Logout handler failed for %s", session.username)
+            clear_actions(session)
+            # Discarded tablet and sailing callbacks can no longer release busy.
+            if getattr(session, "varps", None) is not None:
+                session.varps.set_varbit(varbits.busy, 0)
             current = self._players.get(session.player_index)
             if current is session:
                 self._players.pop(session.player_index, None)
