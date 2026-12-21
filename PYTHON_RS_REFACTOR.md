@@ -5,13 +5,90 @@ This file holds the scope, reference pin and next action.
 
 ## Current checkpoint
 
-| Field | Saved state |
-| --- | --- |
-| Area and mode | Idle. No area selected. Raid features paused. |
-| Phase and reviewed revision | None |
-| Map coverage, decisions and ordered work | None |
-| Open checks or blockers | None |
-| Next action | Wait for a starting prompt. |
+Full refactor of `api/instances/` and related API and engine responsibilities.
+Raid features remain paused. Reviewed Python_RS `e84b7508cedacd96a1b3b47976fd638aa2f395d7`
+against the verified OpenRune pin below. Mapping and comparison complete before
+implementation. All 15 package files covered including the empty initializer.
+
+### Ownership map and comparison
+
+- Discovery and entry. GameServer initializes regions, NpcWorld and the manager
+  before plugin startup. InstanceScript binds loc operations through EventBus.
+  KBD uses public entry, peek and instance_menus dialogue (create, edit, name,
+  code, rejoin). Jad and ToA select private or party entry, Vorkath waits for
+  interruptible movement and Zulrah starts after movement. All converge on
+  complete_instance_entry, telejump then finalize_entry and the join event.
+  Like KingBlackDragonInstance and AraxxorInstance using InstanceScript,
+  keep content transitions separate. Keep dialogue validation, inventory
+  recheck after start, delayed charge and rollback on slot or funds failure.
+  Unlike other plugins KBD embeds its settings in instance_settings. Move
+  the row to its script and keep the common registry, no DB or second menu.
+- Session and controller. InstanceManager owns allocation, access, owner and
+  player indexes, start/join/leave/end events and due work. InstanceSession
+  owns ACTIVE, empty reclaim, grace and public reset. Controller main drains
+  after NPC simulation before player main, then reconciles bounds, warns
+  and expires. Keep that order over OpenRune InstanceTickScript late cycle.
+  Logout saves exit coordinates, login guards abandoned space. Vorkath uses
+  death removal, ToA overrides death, other exits reconcile after movement.
+  Preserve those differences from InstanceDeathCleanupHook. Leave also
+  reaches consumables and raid HUD. Keep scoped callbacks, including Jad
+  wave invalidation and ToA room checks, distinct from encounter close.
+- Regions. instance_region owns reservation, square and rotated zoned copies,
+  collision, map indexes, LocWorld events, rollback and release. Session.region
+  already identifies a copy. OpenRune InstanceManager supports reverse region
+  queries that have no Python caller. Python duplicates both directions on
+  allocate, swap and destroy. RegionRegistry unregister validates identity
+  and clears zones. Python ground_obj.clear_area covers live and delayed drops
+  but only Vorkath and boat teardown call it. Other slots can inherit loot.
+  Retain separate copy algorithms (raw flags versus rebuilt directional locs).
+  Keep zone_copy_at for build area and inverse area lookup, multiway and
+  combat checks, climb links, world map and rider interaction/browser guards.
+  Debug inst/free, construction and sailing allocate outside boss sessions.
+- Independent scenes. Construction and boat_scene allocate zoned copies,
+  shipyard previews replace/free them. Retain placement_edit optimistic
+  identity and value checks, world_entity_scene type/layout checks for live,
+  static, deck entry and preview, and zone_snapshot grouping for boat and
+  preview rebuilds. OpenRune world entity registration shares region lifetime,
+  no need to import its slot classes or change packet producers or clients.
+- NPCs. InstanceNpcs owns membership and slot plus object identity across
+  transformations, as in OpenRune InstanceManager.attachNpc/detachNpc.
+  NpcWorld owns indices, zone registration, despawn, queued respawn, life
+  generation and deletion. npc_death preserves ownership through kill hooks
+  and death events, then removes non-returning lives. KBD respawns, Jad
+  splits, Vorkath replaces forms, Zulrah InstanceEncounter drives phases
+  and adds. ToA uses direct groups for waves, locked groups with retries for
+  Wardens/Osmumten and room_npc for Het and inherited CrondisPalm. The latter
+  repeats life lookup and liveness checks. Share resolution, keep per-life
+  callbacks and region invalidation. Keep configured replacement (old roster
+  survives failure) distinct from explicit room reset (remove before retry).
+- Damage and timing. npc_hit_processor, burns and combat formulas feed or
+  consult instance state. damage_contributions and instance_kill_timer use
+  contributor identity, private eligibility and respawn ticks. instance_timing
+  drives separate active/grace warnings. Retain these equivalents of
+  InstanceNpcDamageContributor, InstanceBossDeathHook, InstanceKillTimer and
+  InstanceSession. Zulrah's persisted records and raid timers have separate
+  eligibility and start points. No changes to saves or content mechanics.
+
+### Ordered work and acceptance
+
+1. Make region release clear drops for all allocations, retire Vorkath and
+   boat copies. Remove redundant manager region maps, migrate ToA and Zulrah
+   to session identity and captured region. Test rollback, swaps, stale free,
+   slot reuse, adjacent drops, housing and boats.
+2. Consolidate NPC group resolution in InstanceNpcs for single and multiple
+   actors. Preserve stale life, reset, retry and timer guarantees. Verify
+   with real palm, seal, Wardens, KBD, Jad, Zulrah and Vorkath callers.
+3. Move KBD configuration to discovery, consolidate entry validation and
+   protect creation from failed start callbacks. Verify discovery, delay,
+   full/grace, payment, logout, leave, reclaim and controller order.
+
+Coverage anchors are test_instance_region, test_instance_menus,
+test_boss_content_discovery, test_food, test_zulrah_encounter,
+test_cycle_clock_and_logout, test_npc_damage_credit, construction, sailing,
+placement, snapshot, scene, interaction, observer and login tests.
+No unresolved production caller. Run full suites for shared changes.
+
+Next action is step 1. Implementation checks pending.
 
 ## Start or continue
 
