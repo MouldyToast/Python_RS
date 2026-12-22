@@ -4,7 +4,7 @@ import { GameRenderer } from "../web/game/GameRenderer.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { GameState } from "../web/game/login/GameState.js";
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
-import { recordVarReads, terrainCacheKey, varReadsMatch } from "../web/game/worker/MapSquareCache.js";
+import { isCacheable, recordVarReads, terrainCacheKey, varReadsMatch } from "../web/game/worker/MapSquareCache.js";
 import { SceneFrameHold } from "../web/render/SceneFrameHold.js";
 import { LoadingMessageOverlay } from "../web/ui/devoverlay/LoadingMessageOverlay.js";
 import { VarManager } from "../web/rs/config/vartype/VarManager.js";
@@ -35,6 +35,13 @@ test("gangplank varbits batch the affected locs, doors and decks only", async ()
     renderer.updateSceneryVars(aboard, {});
     await Promise.resolve();
     assert.deepEqual(calls, [[47, 49, "loc"], [46, 49, "full"], 1024]);
+});
+
+test("deck builds and partial loc updates bypass persistent terrain storage", () => {
+    assert.equal(isCacheable({instance: true, worldEntity: true}), false);
+    assert.equal(isCacheable({instance: true}), false);
+    assert.equal(isCacheable({locUpdate: "loc"}), false);
+    assert.equal(isCacheable({instance: false}), true);
 });
 
 test("all-plane cache hits ignore unrelated selectors but recheck actual icon reads", async () => {
@@ -132,4 +139,54 @@ test("standard detail submits the destination grid without waiting on earlier We
         controller.abort();
         manager.dispose();
     }
+});
+
+test("cold fade runs the scoped postScript before transmit and cannot draw the raw black widget", async () => {
+    const {WidgetManager} = await import("../web/widgets/WidgetManager.js");
+    const {WidgetsOverlay} = await import("../web/ui/devoverlay/WidgetsOverlay.js");
+    const {Cs2Vm} = await import("../web/rs/cs2/Cs2Vm.js");
+    const targetUid = (161 << 16) | 1, fadeUid = (174 << 16) | 2;
+    const widget = uid => ({uid, groupId: uid >>> 16, parentUid: -1, type: 0});
+    const manager = new WidgetManager({loadWidgetGroup: async id => {
+        const uid = id === 161 ? targetUid : fadeUid;
+        return {widgets: new Map([[uid, widget(uid)]])};
+    }});
+    await manager.setRootInterface(161);
+    const events = [], loading = Promise.withResolvers(), vm = new Cs2Vm({});
+    const client = Object.assign(Object.create(OsrsClient.prototype), {
+        widgetManager: manager, cs2Vm: vm, prepareCs2Types() {}, startClientTickLoop() {},
+        clientScripts: {loadScriptTree: () => loading.promise},
+        widgetTransmitProcessor: {
+            onServerOpen() {},
+            triggerInitialVarTransmitForGroup() { events.push("transmit"); },
+        },
+    });
+    const overlay = new WidgetsOverlay({style: {}}, {}, {}, {}, {}, client);
+    overlay.scheduleDraw = () => events.push("defer");
+    manager.onResizeListener = () => overlay.draw();
+    manager.onSubChangeListener = group => { if (group.groupId === 174) events.push("subchange"); };
+    const args = [0, 255, 0, 0, 15];
+    vm.run = (script, ints) => {
+        assert.equal(vm.activeWidget, manager.getWidgetByUid(targetUid));
+        assert.equal(vm.dotWidget, vm.activeWidget);
+        assert.ok(manager.getWidgetByUid(fadeUid));
+        assert.deepEqual(ints, args);
+        events.push(script.id);
+    };
+    const payload = {targetUid, groupId: 174, mode: 1, postScripts: [{scriptId: 948, args}]};
+    const opening = client.mountSubInterface(payload);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(manager.interfaceParents.has(targetUid), false);
+    loading.resolve(new Map([[948, {id: 948}]]));
+    await opening;
+    assert.deepEqual(events, ["defer", "subchange", 948, "transmit"]);
+    assert.equal(vm.activeWidget, undefined);
+    assert.equal(manager.root.mountingSubInterface, false);
+    vm.run = () => { throw new Error("interrupted"); };
+    await assert.rejects(client.mountSubInterface(payload), /interrupted/);
+    assert.equal(manager.root.mountingSubInterface, false);
+    const stale = client.mountSubInterface(payload);
+    manager.clear();
+    await stale;
+    assert.equal(manager.interfaceParents.size, 0);
 });

@@ -69,20 +69,21 @@ export async function loadWorldEntityScene(host, view, context, now) {
         await Promise.resolve();
         if (!current()) return;
         const client = host.osrsClient;
-        const factory = client.loaderFactory;
-        const loader = await factory?.getWorldEntityTypeLoader();
-        if (!current()) return;
-        overlay.type = loader?.load(view.configId);
+        overlay.type = client.worldEntityTypeLoader?.load(view.configId);
         if (overlay.type && previous?.type !== overlay.type) {
             host.worldEntityAnimator.addEntity(id, overlay.type, Math.floor(now / 20), client);
         }
         const locs = host.worldEntityLocs.get(id);
         const locUpdates = locs && getLocUpdates(locs);
-        const {squares: sources} = await context.workerPool.queueLoad("instance-terrain", {
+        const {squares: sources, mapData} = await context.workerPool.queueLoad("instance-terrain", {
             instance: {templateChunks: deckTemplates(view), regionX: view.baseX >> 3, regionY: view.baseY >> 3},
             worldEntity: true, sceneryVars: context.sceneryVars(), locUpdates,
+            level: host.getPlayerRawPlane(), smoothTerrain: context.smoothTerrain,
+            minimizeDrawCalls: context.minimizeDrawCalls, roofCutawayGeometry: host.roofCutawayGeometry,
+            textureIdIndexMap: context.textureIdIndexMap, textureSize: context.textureSize,
+            loadedTextureIds: new Set(context.layers.keys()),
         }, signal);
-        const destination = {sources, meshes, entityIndex: id, locAnimationOverrides: locUpdates?.locAnimationOverrides};
+        const destination = {sources, meshes, mapData, entityIndex: id, locAnimationOverrides: locUpdates?.locAnimationOverrides};
         for (const [key, square] of sources) {
             if (!current()) return;
             if (square.hasTemplate) {

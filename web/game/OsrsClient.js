@@ -524,12 +524,13 @@ export class OsrsClient {
         await showPhase(45, "Loading config…");
         const groups = await this.workerCacheReady;
         const factory = this.loaderFactory = indices && new Dat2CacheLoaderFactory(indices, groups, this.fetchGroup);
-        const [sequences, npcTypeLoader] = factory ? await Promise.all([
-            factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(),
+        const [sequences, npcTypeLoader, worldEntityTypeLoader] = factory ? await Promise.all([
+            factory.getSeqTypeLoader().init(), factory.getNpcTypeLoader().init(), factory.getWorldEntityTypeLoader(),
         ]) : [];
         if (factory) {
             this.locTypeLoader = factory.getLocTypeLoader();
             await this.locTypeLoader.init();
+            this.worldEntityTypeLoader = worldEntityTypeLoader;
             this.npcTypeLoader = npcTypeLoader;
             this.objTypeLoader = factory.getObjTypeLoader();
             this.idkTypeLoader = factory.getIdkTypeLoader();
@@ -865,6 +866,11 @@ export class OsrsClient {
         });
     }
 
+    runWidgetScopedClientScript(widgetUid, scriptId, args, scripts) {
+        const widget = this.widgetManager.getWidgetByUid(widgetUid);
+        if (widget) this.executeScriptListener(widget, [scriptId, ...args], undefined, scripts);
+    }
+
     async runClientScript(scriptId, args) {
         const session = this.cs2Session;
         const root = this.widgetManager.rootRequest;
@@ -1091,8 +1097,30 @@ export class OsrsClient {
             !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         this.widgetTransmitProcessor.onServerOpen(payload.targetUid, payload.groupId);
-        const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
-        if (!group) return;
+        const root = manager.root;
+        const session = this.cs2Session;
+        const postScripts = isFade && manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID
+            ? payload.postScripts?.filter(script => GAMEFRAME_SCRIPTS.has(script.scriptId)) : undefined;
+        let scripts;
+        if (postScripts?.length) {
+            [, scripts] = await Promise.all([
+                this.prepareCs2Types(), this.clientScripts.loadScriptTree(postScripts.map(script => script.scriptId)),
+            ]);
+            if (session !== this.cs2Session || root !== manager.root) return;
+            // TSPS mounts and runs postScripts synchronously. Keep the previous
+            // widget image through our asynchronous resize and sub-change listeners.
+            root.mountingSubInterface = true;
+        }
+        let group;
+        try {
+            group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
+            if (!group || session !== this.cs2Session || root !== manager.root) return;
+            for (const {scriptId, args} of postScripts ?? []) {
+                this.runWidgetScopedClientScript(payload.targetUid, scriptId, args, scripts);
+            }
+        } finally {
+            if (scripts) root.mountingSubInterface = false;
+        }
         await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
         await prepareWidgetKeyListeners(group, this.clientScripts).catch(() => {});
         if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
@@ -1338,7 +1366,8 @@ export class OsrsClient {
         const worldView = this.worldViewManager.getWorldView(packet.worldViewId);
         if (packet.type === "npc_spot" && packet.worldViewId !== undefined && !worldView) return;
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
-            buildBase: packet.buildBase, zone: packet.worldViewId === undefined ? this.locZone : worldView?.locZone,
+            postScripts: packet.postScripts, buildBase: packet.buildBase,
+            zone: packet.worldViewId === undefined ? this.locZone : worldView?.locZone,
             worldViewId: packet.worldViewId, level: packet.level,
             configId: packet.configId, sizeX: packet.sizeX, sizeZ: packet.sizeZ,
         });

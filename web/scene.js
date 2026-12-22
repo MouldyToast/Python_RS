@@ -200,7 +200,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const drawnMeshes = () => instanceHost.instanceTerrain?.meshes ?? terrain;
     const collisionFlagAt = (plane, x, z) => getCollisionFlagAt(drawnMeshes(), plane, x, z);
     const drawnSources = () => instanceHost.instanceTerrain?.sources ?? mapManager.activeSquares;
-    const deckHost = {workerPool: worker, installSquare, scheduleDraw, sceneryVars: () => sceneryVars};
+    const deckHost = {workerPool: worker, installSquare, scheduleDraw, sceneryVars: () => sceneryVars,
+        textureIdIndexMap, layers, textureSize, smoothTerrain, minimizeDrawCalls: !drawBackend.supportsMultiDraw};
     const worldViews = () => renderer.osrsClient.worldViewManager;
     function actorDeck(actor) {
         const id = actor.worldViewId ?? (actor.onWorldEntity && worldViews().findWorldViewAt(actor.x, actor.z)?.id);
@@ -296,7 +297,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const uploads = sceneUploadQueue();
     const nextUpload = uploads.next;
     const uploadHost = {
-        gl, mapManager, scheduleDraw, releaseBuffer, mapsToLoad: [], textureLayers: textureIdIndexMap,
+        gl, mapManager, scheduleDraw, releaseBuffer, mapsToLoad: [], pendingStreamMaps: [], textureLayers: textureIdIndexMap,
         createBuffer(data, packed = false) {
             const buffer = gl.createBuffer();
             if (!buffer) throw new Error("Could not allocate map geometry");

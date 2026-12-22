@@ -27,7 +27,7 @@ function readScriptArray(reader, type) {
     return values;
 }
 
-function decodeWidgetOrVarp(type, bytes) {
+function decodeWidgetOrVarp(type, bytes, context) {
     switch (type) {
         case "if_open_top":
             requireLength(bytes, 2);
@@ -35,8 +35,16 @@ function decodeWidgetOrVarp(type, bytes) {
         case "if_open_sub": {
             requireLength(bytes, 7);
             const reader = new ByteBuffer(bytes);
-            return {type: "widget", payload: {action: "open_sub", groupId: reader.readUnsignedShort(),
-                targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255}};
+            const payload = {action: "open_sub", groupId: reader.readUnsignedShort(),
+                targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255};
+            if (context?.postScripts) {
+                payload.postScripts = context.postScripts.map(encoded => {
+                    const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+                    const {scriptId, args} = decodeWidgetOrVarp("run_client_script", data).payload;
+                    return {scriptId, args};
+                });
+            }
+            return {type: "widget", payload};
         }
         case "if_close_sub":
             requireLength(bytes, 4);
@@ -348,7 +356,7 @@ export function decodeServerPacket(type, bytes, context) {
     if (type === "message_game") return {type, payload: decodeMessageGame(bytes)};
     const scenery = decodeScenery(type, bytes, context);
     if (scenery) return scenery;
-    const widgetOrVarp = decodeWidgetOrVarp(type, bytes);
+    const widgetOrVarp = decodeWidgetOrVarp(type, bytes, context);
     if (widgetOrVarp) return widgetOrVarp;
     if (type === "projectile") {
         const launch = decodeProjectile(bytes);

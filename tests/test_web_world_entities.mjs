@@ -103,11 +103,13 @@ test("sailing keeps the server movement rate across render frames and consumes e
 test("deck rebuilds keep the resident mesh until the newest worker result is published", async () => {
     const view = {id: 5, configId: 1, baseX: 6432, baseY: 32, templateChunks: [[[-1]], [[123]], [[-1]], [[-1]]]};
     const pending = [], released = [];
-    const host = {osrsClient: {}, worldEntityAnimator: new WorldEntityAnimator(), worldEntityOverlays: new Map(),
+    const host = {osrsClient: {}, getPlayerRawPlane: () => 0, worldEntityAnimator: new WorldEntityAnimator(), worldEntityOverlays: new Map(),
         worldEntityLocs: new Map()};
     const context = {
+        layers: new Map([[5, 1]]),
         workerPool: {queueLoad(kind, payload, signal) {
             assert.equal(kind, "instance-terrain");
+            assert.deepEqual([...payload.loadedTextureIds], [5]);
             assert.deepEqual([payload.instance.regionX, payload.instance.regionY], [804, 4]);
             assert.equal(payload.instance.templateChunks[1][6][6], 123);
             assert.equal(payload.instance.templateChunks[1][6][7], -1);
@@ -116,12 +118,13 @@ test("deck rebuilds keep the resident mesh until the newest worker result is pub
         sceneryVars() {},
         installSquare(key, square, current, signal, destination) {
             assert.equal(destination.entityIndex, 5);
+            assert.equal(destination.mapData.get(key), square.name);
             destination.meshes.set(key, {name: square.name, delete() { released.push(square.name); }});
         },
         scheduleDraw() {},
     };
     const complete = (index, name) => pending[index].resolve({
-        squares: new Map([["100,0", {hasTemplate: true, name}]]),
+        squares: new Map([["100,0", {hasTemplate: true, name}]]), mapData: new Map([["100,0", name]]),
     });
     const start = async now => {
         const load = loadWorldEntityScene(host, view, context, now);

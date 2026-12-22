@@ -1,9 +1,11 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
-import { collectBorderScenery } from "../../rs/scene/SceneNormals.js";
+import { createTerrainInput, mapNeighbors, minimapSquare } from "../loader/SdMapLoaderInput.js";
 import { loadMap } from "../../game/MapManager.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
 import { queueStreamMapData } from "./streaming.js";
+
+export { mapNeighbors };
 
 export async function readSquare(renderer, mx, mz, required, requestSignal) {
     const { manifest, mapFileIndex, workerPool } = renderer.osrsClient;
@@ -57,10 +59,9 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         if (template && !template.buffer && !template.loading && !template.missing &&
             !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
     }
-    const {result: built} = queueTerrainLoad(worker, {
-        ...build, edgeChanged: existing?.edge !== edge, instance: !!instance,
-        worldEntity: instance?.entityIndex !== undefined, npcTypes,
-    }, windowSignal);
+    const built = instance?.entityIndex !== undefined ? instance.mapData.get(key) : queueTerrainLoad(worker, {
+        ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
+    }, windowSignal).result;
     const staticFrames = npcTypes.map(type =>
         loadNpcModel(type, built.then(square => square.npcModels.get(type))));
     const data = await built;
@@ -117,67 +118,9 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }
 }
 
-export function queueTerrainLoad(workerPool, {
-    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
-    minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
-}, signal) {
-    const textures = [];
-    for (const [id, data] of Object.entries(scene.textures)) {
-        const textureId = Number(id);
-        if (locSourceUpdate || layers.has(textureId)) continue;
-        if (assignMaterial(textureId) === undefined) continue;
-        textures.push([textureId, data]);
-    }
-    const nextLayers = new Map(textureIdIndexMap);
-    const heights = new Map();
-    const heightMapSquares = edgeChanged ? new Map() : null;
-    const normalBorders = [];
-    for (const neighbor of [scene, ...neighbors]) {
-        if (!neighbor) continue;
-        heights.set(neighbor.square.join(","), { planes: neighbor.planes.map(({ heights }) => ({ heights })) });
-        heightMapSquares?.set(neighbor.square.join(","), {
-            planes: neighbor.planes.map(({ colors, overlays, floorTextures, renderFlags }) =>
-                ({ colors, overlays, floorTextures, renderFlags })),
-        });
-        if (neighbor === scene) continue;
-        let cache = borderScenery.get(neighbor);
-        if (!cache) borderScenery.set(neighbor, cache = new Map());
-        const borderKey = `${key},${level}`;
-        if (!cache.has(borderKey)) cache.set(borderKey, collectBorderScenery(neighbor, scene.square, level));
-        const border = cache.get(borderKey);
-        if (border) normalBorders.push(border);
-    }
-    const planes = scene.planes.slice();
-    planes[level] = { ...plane, locPlacements: plane.locPlacements ?? scene.planes[level].locations };
-    const scrollingLayers = new Set();
-    for (const id of Object.keys(scene.textureScrolls ?? {})) {
-        const layer = nextLayers.get(Number(id));
-        if (layer !== undefined) scrollingLayers.add(layer);
-    }
-    // Use a compact key only when the core and each present neighbor have a source cache key.
-    const squares = [scene, ...neighbors.filter(Boolean)].map(square => square.sourceCacheKey);
-    const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
-    const input = {
-        source, minimapVars, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
-        scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
-            terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
-            terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
-            animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
-                ({roofTile, planeCullLevel, shape, width, length})) },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
-    };
+export function queueTerrainLoad(workerPool, build, signal) {
+    const input = createTerrainInput(build);
     return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
-}
-
-function minimapSquare({square, size, planes}) {
-    return {square, size, planes: planes.map(({colors, overlays, renderFlags, underlayCorners, minimapLocs, locPlacements, locations}) =>
-        ({colors, overlays, renderFlags, underlayCorners, minimapLocs: minimapLocs ?? locPlacements ?? locations}))};
-}
-
-const neighborOffsets = [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, 1], [1, -1], [-1, -1]];
-
-export function mapNeighbors([mx, mz], sources) {
-    return neighborOffsets.map(([dx, dz]) => sources.get(`${mx + dx},${mz + dz}`));
 }
 
 export function needsBorderUpdate(source, mesh, incoming) {

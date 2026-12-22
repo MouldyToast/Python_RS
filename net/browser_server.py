@@ -24,7 +24,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
-from api.config.refs import components, interfaces
+from api.config.refs import client_scripts, components, interfaces
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
 from config import CURRENT_REVISION, RSPROX_HOME
@@ -342,6 +342,7 @@ ASSETS = {
     "/render/shaders/includes/multi-draw.js": ("render/shaders/includes/multi-draw.js", "text/javascript; charset=utf-8"),
     "/game/scene/BridgeHeightSampler.js": ("game/scene/BridgeHeightSampler.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileSurface.js": ("game/scene/TileSurface.js", "text/javascript; charset=utf-8"),
+    "/render/loader/SdMapLoaderInput.js": ("render/loader/SdMapLoaderInput.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
     "/game/plugins/animationsmoothing/exclusions.js": ("game/plugins/animationsmoothing/exclusions.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
@@ -727,8 +728,11 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     world_entity_scenery = []
     deck_bases = {}
     server_packets = []
+    fade_open = False
     while True:
         opcode, payload = await native.receive()
+        after_fade_open = fade_open
+        fade_open = opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.fade_overlay
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = decode_active_world(payload)
         elif opcode in _SCENERY_PACKET_TYPES:
@@ -748,10 +752,14 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                     server_packets.append(catalog)
             if widget_actions is not None:
                 widget_actions.record(_UI_PACKET_TYPES[opcode], payload)
-            server_packets.append({
-                "type": _UI_PACKET_TYPES[opcode],
-                "bytes": base64.b64encode(payload).decode("ascii"),
-            })
+            encoded = base64.b64encode(payload).decode("ascii")
+            # TSPS sends the fade as an open_sub postScript. Revision 243 sends
+            # the same operation as two consecutive native packets.
+            if (after_fade_open and opcode == ServerProt.RUNCLIENTSCRIPT[0]
+                    and int.from_bytes(payload[-4:], "big") == client_scripts.fade_overlay):
+                server_packets[-1]["postScripts"] = [encoded]
+            else:
+                server_packets.append({"type": _UI_PACKET_TYPES[opcode], "bytes": encoded})
         elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V3[0], ServerProt.REBUILD_REGION_V2[0]):
             instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
             base = npc_build_base(payload, instanced=instanced)

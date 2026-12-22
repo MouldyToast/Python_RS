@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MapGeometryUpload } from "../web/render/MapGeometryUpload.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
-import { applyReadyStreamGenerationBatch, cancelPendingMapUploads, queueStreamMapData } from "../web/render/render/streaming.js";
+import { applyQueuedMap, applyReadyStreamGenerationBatch, cancelPendingMapUploads, queueStreamMapData, takePreparedQueuedMap } from "../web/render/render/streaming.js";
 import { queueLoadMap } from "../web/render/render/streaming2.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { getMapSquareId } from "../web/rs/map/MapFileIndex.js";
@@ -10,12 +10,16 @@ import { getMapSquareId } from "../web/rs/map/MapFileIndex.js";
 function context() {
     const released = [], writes = [], frames = [];
     const host = {
-        mapsToLoad: [], gl: {deleteTexture(texture) { released.push(texture); }},
+        mapsToLoad: [], pendingStreamMaps: [], gl: {deleteTexture(texture) { released.push(texture); }},
         createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
         writeBuffer(buffer, bytes, offset) { writes.push({buffer, bytes, offset}); },
         mapManager: {getGridMapIdsSnapshot: () => [], isStreamMapReady: () => false},
         scheduleDraw() {
-            if (!frames.length) frames.push(() => applyReadyStreamGenerationBatch(host));
+            if (!frames.length) frames.push(() => {
+                const applied = applyReadyStreamGenerationBatch(host);
+                const next = takePreparedQueuedMap(host);
+                return applied + Number(next ? applyQueuedMap(next) : false);
+            });
         },
     };
     return {host, released, writes, frames};
@@ -266,4 +270,23 @@ test("held frames skip stale data and respect the single-square policy", async (
     assert.equal(frames.shift()(), 1);
     assert.deepEqual(await Promise.all(jobs), [false,true,true]);
     resetPerformancePolicyForTests();
+});
+
+test("a ready deck gets a turn after a full grid budget, in arrival order and skipping stale decks", async t => {
+    const {render} = await import("../web/render/render/frame/render.js");
+    const {host} = context();
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    const installed = [];
+    const queue = (id, instance, current = () => true) => queueStreamMapData(host,
+        {geometry: new Float32Array(9)}, current, id, () => { installed.push(id); now += 5; }, {instance});
+    const jobs = [queue(10, false), queue(11, false), queue(12, true, () => false), queue(14, true), queue(13, true)];
+    const cache = {endFrame() {}};
+    const frame = () => render({renderer: {forceResize() {}, getPlayerRawPlane: () => 0}, draw() {},
+        uploadHost: host, spotAnimCache: cache, groundItems: cache, playerRenderer: cache}, now);
+    frame();
+    assert.deepEqual(installed, [10, 14]);
+    frame();
+    assert.deepEqual(installed, [10, 14, 11, 13]);
+    assert.deepEqual(await Promise.all(jobs), [true, true, false, true, true]);
 });

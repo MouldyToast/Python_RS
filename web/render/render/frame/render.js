@@ -1,4 +1,4 @@
-import { applyReadyStreamGenerationBatch } from "../streaming.js";
+import { applyQueuedMap, applyReadyStreamGenerationBatch, takePreparedQueuedMap } from "../streaming.js";
 import { resolveEffectiveLodThresholdTiles } from "../misc.js";
 import { getRenderCullTile } from "../camera/roof.js";
 import { drawNpcCombatOverlays } from "../overlays4.js";
@@ -10,7 +10,12 @@ export function render(host, time) {
     host.renderer.forceResize();
     const state = host.draw(time, host.renderer.getPlayerRawPlane());
     // Held frames still need to advance the uploads that will release the hold.
-    applyReadyStreamGenerationBatch(host.uploadHost);
+    const uploads = host.uploadHost;
+    applyReadyStreamGenerationBatch(uploads);
+    // TSPS gives queued instances (including decks) a turn after the grid batch.
+    const map = takePreparedQueuedMap(uploads);
+    if (map) applyQueuedMap(map);
+    if (uploads.mapsToLoad.length) uploads.scheduleDraw();
     host.spotAnimCache.endFrame();
     host.groundItems.endFrame();
     host.playerRenderer.endFrame();

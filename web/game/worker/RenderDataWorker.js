@@ -32,10 +32,11 @@ import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
 import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimap, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
+import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoaderInput.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { varReadsMatch, cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
+import { isCacheable, varReadsMatch, cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
     // Mip preparation mutates and transfers its input. Keep the cached layer reusable.
@@ -456,11 +457,32 @@ export const renderDataWorker = {
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
             const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures, state.floorMaterials);
-            result = payload.locUpdate ? squares : {
-                squares,
-                minimapMap: payload.worldEntity ? undefined : await runWithSparseRetry(workerState,
-                    () => loadInstanceMinimapData(workerState, scene, payload), signal),
-            };
+            if (payload.worldEntity) {
+                // Keep the deck's source and geometry in one worker job. Requeuing
+                // between stages lets unrelated mainland builds delay the reveal.
+                const mapData = new Map(), borderScenery = new WeakMap();
+                const {level, sceneryVars, textureIdIndexMap, textureSize, smoothTerrain,
+                    minimizeDrawCalls, roofCutawayGeometry, loadedTextureIds} = payload;
+                for (const [key, square] of squares) {
+                    if (!square.hasTemplate) continue;
+                    const {plane} = resolveScenery(square, level, sceneryVars);
+                    const input = createTerrainInput({
+                        key, scene: square, plane, level, neighbors: mapNeighbors(square.square, squares),
+                        edgeChanged: true, borderScenery, smoothTerrain, minimizeDrawCalls, roofCutawayGeometry,
+                        textureIdIndexMap, textureSize, layers: loadedTextureIds, assignMaterial: id => textureIdIndexMap.get(id),
+                        instance: true, worldEntity: true, allPlanes: true, npcTypes: [],
+                    });
+                    const geometry = await this.load("terrain", input, signal);
+                    mapData.set(key, geometry.result);
+                    transfer.push(...geometry.transfer);
+                }
+                result = {squares, mapData};
+            } else {
+                result = payload.locUpdate ? squares : {
+                    squares, minimapMap: await runWithSparseRetry(workerState,
+                        () => loadInstanceMinimapData(workerState, scene, payload), signal),
+                };
+            }
         } else if (operation === "terrain") {
             const {locSourceUpdate} = payload;
             let locSource, sceneryKey;
@@ -488,7 +510,7 @@ export const renderDataWorker = {
             const squareId = getMapSquareId(...scene.square);
             let key, chunks;
             try {
-                if (!locUpdate) {
+                if (isCacheable(payload)) {
                     key = await terrainCacheKey(payload);
                     result = await mapSquareCache.get(key, stored => { chunks = stored; });
                     if (result && !varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), result.reads ?? [])) {
@@ -527,7 +549,7 @@ export const renderDataWorker = {
                     }, signal);
                 }
             }
-            if (key && meshMiss && !payload.instance) {
+            if (key && meshMiss) {
                 chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.geometry, result.opaqueEnd);
             }
             const heightMapMiss = heightMapSquares && !result.heightMapTextureData;
@@ -547,7 +569,7 @@ export const renderDataWorker = {
                 signal.throwIfAborted();
             }
             if (key && (meshMiss || (source && heightMapMiss))) {
-                // Instance and exported geometry keys do not cover the height map's surface materials.
+                // Exported geometry keys do not cover the height map's surface materials.
                 const {heightMapTextureData, ...geometry} = result;
                 try { await mapSquareCache.put(key, source ? result : geometry, chunks); } catch {}
             }

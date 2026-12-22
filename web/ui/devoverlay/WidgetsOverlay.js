@@ -208,6 +208,7 @@ export class WidgetsOverlay {
         const manager = this.client.widgetManager;
         const root = manager?.root;
         if (!root || this.canvas.hidden) return;
+        if (root.mountingSubInterface) return this.scheduleDraw();
         const now = performance.now();
         const { hudMaxHz } = getPerformancePolicy();
         const pointer = this.client.widgetPointer;

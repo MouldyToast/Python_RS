@@ -28,11 +28,17 @@ export function varReadsMatch(vars, reads) {
     return reads.every(([kind, id, value]) => (kind === 0 ? vars.getVarbit(id) : vars.getVarp(id)) === value);
 }
 
+// Only base builds are persistent. Instance templates (including decks)
+// and partial loc updates describe live scenes.
+export function isCacheable(input) {
+    return !input.instance && !input.locUpdate;
+}
+
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance, worldEntity, minimapVars }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, minimapVars }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
-    const planeMode = worldEntity ? ["worldEntity"] : instance ? ["instance"] : allPlanes ? ["allPlanes"] : [];
+    const planeMode = allPlanes ? ["allPlanes"] : [];
     const roofMode = roofCutawayGeometry ? ["roofCutawayGeometry", 2] : [];
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {

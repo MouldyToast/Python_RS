@@ -2,7 +2,7 @@ import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.j
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
 
 export function cancelPendingMapUploads(host) {
-    for (const next of host.mapsToLoad.splice(0)) {
+    for (const next of [...host.mapsToLoad.splice(0), ...host.pendingStreamMaps.splice(0)]) {
         WebGLMapSquare.cancelPreparedLoad(next.data);
         next.resolve(false);
     }
@@ -11,7 +11,8 @@ export function cancelPendingMapUploads(host) {
 export async function queueStreamMapData(host, data, current, mapId, apply, {instance = false, onQueued} = {}) {
     if (!current()) return false;
     const queued = Promise.withResolvers();
-    host.mapsToLoad.push({data, mapId, instance, current, apply, resolve: queued.resolve, reject: queued.reject});
+    const pending = instance ? host.mapsToLoad : host.pendingStreamMaps;
+    pending.push({data, mapId, current, apply, resolve: queued.resolve, reject: queued.reject});
     onQueued?.();
     host.scheduleDraw();
     return queued.promise;
@@ -20,7 +21,7 @@ export async function queueStreamMapData(host, data, current, mapId, apply, {ins
 // MapManager carries still-needed jobs across grid revisions. Recheck each
 // job's signal here before allocating buffers, including during frame holds.
 export function applyReadyStreamGenerationBatch(host) {
-    const pending = host.mapsToLoad;
+    const pending = host.pendingStreamMaps;
     if (!pending.length) return 0;
     for (let i = pending.length - 1; i >= 0; i--) {
         const next = pending[i];
@@ -32,45 +33,50 @@ export function applyReadyStreamGenerationBatch(host) {
     const order = host.mapManager.getGridMapIdsSnapshot();
     const first = order[0];
     const playerChunkReady = first === undefined || host.mapManager.isStreamMapReady(first) ||
-        pending.some(next => !next.instance && next.mapId === first);
+        pending.some(next => next.mapId === first);
+    if (!playerChunkReady) return 0;
     const startedAt = performance.now();
     let applied = 0;
     if (pending.length > 1) {
         const rank = new Map(order.map((id, i) => [id, i]));
-        pending.sort((a, b) => Number(a.instance) - Number(b.instance) ||
-            (rank.get(a.mapId) ?? order.length) - (rank.get(b.mapId) ?? order.length));
+        pending.sort((a, b) => (rank.get(a.mapId) ?? order.length) - (rank.get(b.mapId) ?? order.length));
     }
-    for (let i = 0; i < pending.length;) {
-        const next = pending[i];
+    while (pending.length) {
+        if (applied && (getPerformancePolicy().oneMapSquarePerFrame || performance.now() - startedAt >= 4)) break;
+        const next = takePreparedQueuedMap(host, pending);
+        if (!next || !applyQueuedMap(next)) break;
+        applied++;
+    }
+    if (pending.length) host.scheduleDraw();
+    return applied;
+}
+
+export function takePreparedQueuedMap(host, pending = host.mapsToLoad) {
+    while (pending.length) {
+        const next = pending[0];
         if (!next.current()) {
-            pending.splice(i, 1);
+            pending.shift();
             WebGLMapSquare.cancelPreparedLoad(next.data);
             next.resolve(false);
             continue;
         }
-        if (!playerChunkReady && !next.instance) {
-            i++;
-            continue;
-        }
-        if (applied && (getPerformancePolicy().oneMapSquarePerFrame || performance.now() - startedAt >= 4)) break;
         try {
-            if (!WebGLMapSquare.prepareLoad(host, next.data)) break;
+            if (WebGLMapSquare.prepareLoad(host, next.data)) return pending.shift();
         } catch (error) {
-            pending.splice(i, 1);
+            pending.shift();
             next.reject(error);
-            break;
         }
-        pending.splice(i, 1);
-        try {
-            // Include buffer creation, animation setup and publication in the budget.
-            next.apply();
-            applied++;
-            next.resolve(true);
-        } catch (error) {
-            next.reject(error);
-            break;
-        }
+        break;
     }
-    if (pending.some(next => playerChunkReady || next.instance)) host.scheduleDraw();
-    return applied;
+}
+
+export function applyQueuedMap(next) {
+    try {
+        next.apply();
+        next.resolve(true);
+        return true;
+    } catch (error) {
+        next.reject(error);
+        return false;
+    }
 }

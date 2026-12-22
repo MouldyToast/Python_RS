@@ -143,6 +143,39 @@ assert.deepEqual(decoded, [
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(tick)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
 
+    async def test_only_adjacent_fade_scripts_are_attached_to_the_browser_mount(self):
+        fade = (ServerProt.IF_OPENSUB[0], interface_codecs.open_sub(174, 161, 1, 1))
+        out = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(948, 0, 255, 0, 0, 15)[1])
+        reveal = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(948, 0, 0, 0, 255, 15)[1])
+        tab = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(915, 0)[1])
+        tick = (ServerProt.SERVER_TICK_END[0], b"")
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            fade, out, tab, fade, reveal, fade, tab, out, fade, tick, reveal, tick, (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native)
+        ticks = [json.loads(call.args[0])["serverPackets"] for call in socket.send.await_args_list]
+        script = """
+import assert from "node:assert/strict";
+import { OsrsClient } from "./web/game/OsrsClient.js";
+const events = [];
+const client = Object.assign(Object.create(OsrsClient.prototype), {
+    worldViewManager: {getWorldView() {}}, enqueueWidgetWork: work => Promise.resolve(work()),
+    handleWidgetPayload: payload => events.push(payload),
+});
+for (const tick of JSON.parse(process.argv[1])) {
+    for (const packet of tick) await client.applyServerPacket(packet, 0, 1);
+}
+const open = {action: "open_sub", groupId: 174, targetUid: (161 << 16) | 1, mode: 1};
+const out = {scriptId: 948, args: [0, 255, 0, 0, 15]};
+const reveal = {scriptId: 948, args: [0, 0, 0, 255, 15]};
+const tab = {action: "run_script", scriptId: 915, args: [0]};
+assert.deepEqual(events, [{...open, postScripts: [out]}, tab, {...open, postScripts: [reveal]},
+    open, tab, {action: "run_script", ...out}, open, {action: "run_script", ...reveal}]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(ticks)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
     async def test_bolt_graphic_and_sound_packets_keep_slots_and_client_cycle_delays(self):
         observer = SimpleNamespace(cur_x=3222, cur_z=3218, cur_level=0, player_index=1)
         with patch("api.player_output.output._observers_of", return_value=(observer,)), \
