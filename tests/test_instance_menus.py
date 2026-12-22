@@ -285,13 +285,13 @@ class InstanceMenus(TestCase):
         self.assertEqual(npcs.instance_id(boss), instance.id)
         self.assertIsNone(instance.boss_fight_start_tick)
         self.assertFalse(npcs.is_live(instance, boss))
-        world.pre_tick(2)
+        world.process_world_main(2)
         world.process_tick()
         self.assertIs(world.get(boss.index), boss)
         self.assertTrue(npcs.is_live(instance, boss))
         self.finish_death(boss)
         self.manager.destroy(instance)
-        world.pre_tick(4)
+        world.process_world_main(4)
         world.process_tick()
         self.assertIsNone(world.get(boss.index))
         self.assertIsNone(npcs.instance_id(boss))
@@ -313,11 +313,11 @@ class InstanceMenus(TestCase):
 
         def kill(tick, damage):
             self.server.tick = tick
-            world.pre_tick(tick)
+            world.process_world_main(tick)
             if damage:
                 self.manager.record_damage(boss, self.player, damage)
             self.finish_death(boss)
-            world.pre_tick(tick + 2)
+            world.process_world_main(tick + 2)
             world.process_tick()
 
         kill(120, 1)
@@ -444,7 +444,7 @@ class InstanceMenus(TestCase):
         rising, = self.manager.npcs.members(instance.id)
         world = self.server.npc_world
         world.despawn(rising, 1)
-        world.pre_tick(101)
+        world.process_world_main(101)
         world.process_tick()
         self.manager.tick_reclaim(106)
         self.assertIs(world.get(rising.index), rising)
@@ -494,7 +494,7 @@ class InstanceMenus(TestCase):
             mechanics.dragonfire_bomb(effect)
             world = self.server.npc_world
             world.despawn(boss, 1)
-            world.pre_tick(101)
+            world.process_world_main(101)
             world.process_tick()
             self.assertTrue(self.manager.npcs.is_live(instance, boss))
             self.manager.tick_reclaim(102)
@@ -544,7 +544,7 @@ class InstanceMenus(TestCase):
         if respawn:
             world = self.server.npc_world
             world.despawn(add, 1)
-            world.pre_tick(105)
+            world.process_world_main(105)
             world.process_tick()
             world.telejump(add, player.cur_x + 1, player.cur_z)
             self.manager.tick_reclaim(106)
@@ -637,7 +637,7 @@ class InstanceMenus(TestCase):
         self.manager._mes = Mock()
         self.manager._tick_active_timer(session, 101)
         self.assertEqual(session.state, instance_manager.GRACE)
-        self.server.npc_world.pre_tick(5)
+        self.server.npc_world.process_world_main(5)
         self.server.npc_world.process_tick()
         self.assertIsNone(self.server.npc_world.get(boss.index))
 
@@ -732,7 +732,7 @@ class InstanceMenus(TestCase):
         self.assertFalse(script._state[instance.id]["healers_spawned"])
         world = self.server.npc_world
         world.despawn(jad, 1)
-        world.pre_tick(world.tick + 1)
+        world.process_world_main(world.tick + 1)
         world.process_tick()
         jad.max_hp, jad.hp = 250, 100
         tick(108)

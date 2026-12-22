@@ -273,7 +273,7 @@ class ZulrahRotationTest(unittest.TestCase):
             shrine.fight.snakeling(2266, 3074)
             add = shrine.manager.npcs.members(1)[-1]
             shrine.world.despawn(add, 1)
-            shrine.world.pre_tick(1)
+            shrine.world.process_world_main(1)
             shrine.world.process_tick()
             shrine.fight.close()
             self.assertIs(shrine.world.get(add.index), add)
@@ -297,10 +297,10 @@ class ZulrahRotationTest(unittest.TestCase):
             self.assertFalse(fight.clouds or fight.snakelings or world.npcs)
             self.assertIsNone(shrine.registry.current(npc))
             self.assertFalse(world._zone_index or world._region_index)
-            world.pre_tick(1)
+            world.process_world_main(1)
             world.process_tick()
             self.assertFalse(world.npcs)
-            world.pre_tick(2)
+            world.process_world_main(2)
             world.process_tick()
             self.assertIs(world.get(npc.index), npc)
             self.assertNotEqual(npc.life_id, life)
@@ -319,7 +319,7 @@ class ZulrahRotationTest(unittest.TestCase):
 
             shrine.fight.run._on_close = replace
             world.despawn(npc, 1)
-            world.pre_tick(1)
+            world.process_world_main(1)
             world.process_tick()
             replacement = world.get(npc.index)
             self.assertEqual(replacement.type_id, 239)
@@ -364,7 +364,7 @@ class ZulrahRotationTest(unittest.TestCase):
                 self.assertTrue(shrine.fight.closed)
                 self.assertFalse(shrine.fight.clouds)
                 self.assertFalse(shrine.fight.snakelings)
-                world.pre_tick(1)
+                world.process_world_main(1)
                 world.process_tick()
                 if action == "delete":
                     self.assertIsNone(world.get(npc.index))

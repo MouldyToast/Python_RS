@@ -42,7 +42,7 @@ class NpcOccupancyTests(unittest.TestCase):
         self.world._process_route(npc)
         self.assertEqual(npc.cur_x, 101)
         self.assertEqual(self.map.get(100, 100, 0), 0)
-        self.world.pre_tick(1)
+        self.world.process_world_main(1)
         self.world._process_respawns()
         self.world.delete(npc)
         self.assertEqual(self.map.get(101, 100, 0), BLOCK_NPCS)

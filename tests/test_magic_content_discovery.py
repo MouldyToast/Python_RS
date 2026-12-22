@@ -2563,7 +2563,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def advance_lure(self, player, tick):
         world = self.server.npc_world
         self.server.tick = tick
-        world.pre_tick(tick)
+        world.process_world_main(tick)
         world.process_tick()
         if player.logged_in:
             self.tick(player)
@@ -3240,7 +3240,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         world.process_tick()
         self.assertEqual(npc.levels["attack"], 92)
         world.despawn(npc, 1)
-        world.pre_tick(world.tick + 1)
+        world.process_world_main(world.tick + 1)
         world.process_tick()
         self.assertIs(world.get(npc.index), npc)
         self.assertIsNone(npc.levels)

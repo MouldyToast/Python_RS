@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 __all__ = ["queue_action", "queue_at_tick", "process_tick_action", "has_action", "cancel_action",
            "set_timer", "clear_timer", "clear_timers", "clear_actions",
-           "advance_recurring_timers", "process_queues", "process_timers", "delay", "is_delayed"]
+           "advance_recurring_timers", "process_queues", "process_delayed_actions", "process_timers", "delay", "is_delayed"]
 
 logger = logging.getLogger("rsprox.player_queue")
 
@@ -114,15 +114,20 @@ def advance_recurring_timers(player):
                 timer.remaining -= 1
 
 
-def process_queues(owner):
-    if getattr(owner, "_delay_ticks", 0) > 0:
-        owner._delay_ticks -= 1
+def process_queues(player):
+    if getattr(player, "_delay_ticks", 0) > 0:
+        player._delay_ticks -= 1
 
-    if timers := getattr(owner, "_timers", None):
+    if timers := getattr(player, "_timers", None):
         for timer in timers.values():
             if not timer.interval:
                 timer.remaining -= 1
 
+    process_delayed_actions(player)
+
+
+def process_delayed_actions(owner):
+    """Advance relative callbacks once per world or player pass."""
     actions = getattr(owner, "_action_queue", None)
     if not actions:
         return

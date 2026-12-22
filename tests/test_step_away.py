@@ -415,7 +415,7 @@ class StepAwayTest(BankTestCase):
             self.bus.publish_unbound("player_tick", session=player, tick=tick)
         self.assertEqual(trap.engagement["phase"], "animated")
         world.despawn(bird, 1)
-        world.pre_tick(1)
+        world.process_world_main(1)
         world.process_tick()
         self.bus.publish_unbound("player_tick", session=player, tick=121)
         self.assertIs(world.get(bird.index), bird)

@@ -53,7 +53,7 @@ class PlayerOrderTests(IsolatedAsyncioTestCase):
             events.append(("post", tick, [p.username for p in active]))
 
         cycle = GameCycle(
-            Mock(pre_tick=lambda tick: events.append(("pre", tick))), Mock(), Mock(),
+            Mock(process_world_main=lambda tick: events.append(("pre", tick))), Mock(), Mock(),
             Mock(process=read),
             Mock(process=AsyncMock()), Mock(process=post), players, Mock(process=admit),
             boat_tick=lambda active, tick: events.append(("boats", tick, [p.username for p in active])),

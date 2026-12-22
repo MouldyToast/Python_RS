@@ -2219,7 +2219,7 @@ class FoodTests(unittest.TestCase):
 
         def advance():
             self.advance_death(1)
-            world.pre_tick(self.server.tick)
+            world.process_world_main(self.server.tick)
             world.process_tick()
             npc_combat_tick(self.server, None, self.server.combat_system.npc_combat,
                             self.player, self.player.combat, self.server.tick)
@@ -2700,7 +2700,7 @@ class FoodTests(unittest.TestCase):
 
         def advance():
             self.advance_death(1)
-            world.pre_tick(self.server.tick)
+            world.process_world_main(self.server.tick)
             world.process_tick()
             return croc.cur_x, croc.cur_z
 
@@ -3188,7 +3188,7 @@ class FoodTests(unittest.TestCase):
         world = self.server.npc_world
         wardens.activate(self.manager, instance, world)
         world.despawn(ghost, 1)
-        world.pre_tick(world.tick + 1)
+        world.process_world_main(world.tick + 1)
         world.process_tick()
         self.advance_death(2)
         self.assertTrue(self.manager.npcs.is_live(instance, ghost))

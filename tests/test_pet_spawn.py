@@ -182,7 +182,7 @@ class PetSpawnTest(unittest.TestCase):
         self.bus.publish_unbound("player_login", session=self.player)
         follower, = self.world.npcs.values()
         self.world.despawn(follower, 1)
-        self.world.pre_tick(1)
+        self.world.process_world_main(1)
         self.world.process_tick()
         self.bus.publish_unbound("player_tick", session=self.player)
         self.assertEqual(self.player.varps.get_varp(varps.follower_npc), 0)

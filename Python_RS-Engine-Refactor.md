@@ -8,23 +8,35 @@
 
 ## Current checkpoint
 
-**Item 9 in progress — player order complete.** At 9d2ee4d slot 1 went first
-for all 301 cycles. Following pinned OpenRune GameCycle, PlayerIdShuffleProcess
-and ShuffledPlayerList, each world shuffles usable slots after NPC pre-tick
-on cycle zero and every 100–150 cycles. Input, routes, combat participants,
-player main, boats and observer output share that order. Admission refreshes
-the observer list without granting an early gameplay turn. Removed dictionary
-priority and append-only observer admission. NPC activity still sees the whole
-registry. Login and disconnect queues keep FIFO for pending and failed sessions.
-A controlled two-player ObjTakePlugin test verified one pickup per stack and
-a priority change at cycle 100. Also checked both interval endpoints, slot
-reuse and logout. All 1,997 Python and 323 Node tests passed with no skips,
-including native startup and all four live browser login scenarios.
+**Item 9 in progress — player order and world scheduling reviewed.**
+Each world shuffles usable slots on cycle zero and every 100–150 cycles.
+Input, routes, combat participants, player main, boats and output share the
+order. Admission refreshes observers without granting a gameplay turn.
+Login and disconnect queues retain FIFO. A two-player ObjTakePlugin test
+verified a priority change at cycle 100 and one pickup per stack.
 
-**Next action — world scheduling.** Trace [NpcWorld.pre_tick](engine/game/npc_world.py)
-queue callers and their clock boundaries against OpenRune WorldMainTickProcess
-and WorldDelayedProcess. Distinguish world callbacks from NPC life, controller
-and post-tick expiry work before moving any execution.
+At 262a85b NpcWorld.pre_tick ran player delay and timer bookkeeping on
+the world. GameCycle and fixtures now call NpcWorld.process_world_main
+after StartCycle and before shuffle. It publishes the current clock and
+shares only relative callback dispatch with players. Like pinned OpenRune
+WorldMainTickProcess and WorldQueueListProcess, this decrements before
+dispatch. Cancellation, FIFO, failure isolation and next-pass requeue
+remain intact. Dark Lure, the only world callback, already checks caster
+and target lifetimes like DarkLureSpell, so no content migration was needed.
+
+WorldDelayedProcess paces map additions. Python has no equivalent backlog.
+Keep respawns after input in NPC main, damage and on-hit effects in combat,
+room callbacks under controller teardown guards and prayer on StartCycle.
+Ranged ammo uses the advanced clock and admitted recipients in world post
+alongside ground expiry and scenery reverts.
+
+Full verification passed all 1,999 Python and 323 Node tests without skips,
+including callback failure and cancellation, Dark Lure slot reuse, sailing,
+native startup and all four live browser login scenarios.
+
+**Next action — observer updates.** Trace WorldPostTickProcess.process
+through PlayerPostTickProcess against pinned OpenRune, checking snapshot
+cleanup, sailing, admission and disconnect timing for both clients.
 
 ## Roadmap
 

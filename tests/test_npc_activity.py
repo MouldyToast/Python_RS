@@ -24,7 +24,7 @@ class NpcActivityTests(unittest.TestCase):
         self.npc = self.world.spawn(42, 64, 64, 0, stationary=True)
 
     def turn(self, *players):
-        self.world.pre_tick(self.world.tick + 1)
+        self.world.process_world_main(self.world.tick + 1)
         self.world.process_tick(players)
         active = list(self.world._active_npcs)
         self.world.post_tick()
@@ -197,8 +197,8 @@ class NpcActivityTests(unittest.TestCase):
                     land_hit(w.npc_combat, {}, None, None, npc, 2, toxin_hitmark=66)
                     drain_npc_level(npc, defs, 'attack', 2)
             # Multiple NPC turns can share the same map clock.
-            w.pre_tick(turn // 2)
-            control.pre_tick(turn // 2)
+            w.process_world_main(turn // 2)
+            control.process_world_main(turn // 2)
             w.process_tick()
             control.process_tick([player(64, 64)])
             self.assertEqual((n.hp, n.levels), (awake.hp, awake.levels))
@@ -247,7 +247,7 @@ class NpcActivityTests(unittest.TestCase):
         self.assertEqual(select([]), [1])
         p.combat.pending_hits.append(hit)
         w.despawn(n, 2)
-        w.pre_tick(2)
+        w.process_world_main(2)
         self.assertEqual(select([p]), [])
         self.assertIs(w.get(1), n)
         self.assertFalse(hit.targets(n))
@@ -325,7 +325,7 @@ class NpcActivityTests(unittest.TestCase):
         engage(combat, p, p.combat, n, defs, 100)
 
         def tick(clock):
-            w.pre_tick(clock)
+            w.process_world_main(clock)
             w.process_tick()
             self.assertIn(n.index, w._active_npcs)
             npc_combat_tick(server, None, combat, p, p.combat, clock)

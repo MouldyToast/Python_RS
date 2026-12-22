@@ -76,7 +76,7 @@ class GameCycle:
             self.bus.publish_unbound("end_cycle", tick=self.tick)
 
     async def _pre_tick(self):
-        self.npc_world.pre_tick(self.tick)
+        self.npc_world.process_world_main(self.tick)
         self.player_shuffle.process()
         active = self.player_shuffle.active_players(self._players)
 

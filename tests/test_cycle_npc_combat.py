@@ -103,7 +103,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
 
     def test_forced_engagement_requires_live_actors_and_uses_world_clock(self):
         npc = self.npc_world.spawn(42, 3201, 3201, 0)
-        self.npc_world.pre_tick(70)
+        self.npc_world.process_world_main(70)
         self.player.logged_in = False
         self.assertFalse(self.combat.engage_npc(npc, self.player))
         self.player.logged_in = True
@@ -116,7 +116,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.combat.engage_npc(npc, self.player))
         self.assertEqual((npc.hp, npc.action_delay), (50, 75))
         self.assertIn(npc.index, self.player.combat.engaged_npcs)
-        self.npc_world.pre_tick(73)
+        self.npc_world.process_world_main(73)
         self.assertTrue(self.combat.engage_npc(npc, self.player))
         self.assertEqual(npc.action_delay, 75)
         self.npc_world.delete(npc)
@@ -303,7 +303,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         world._next_index = removed.index
         fresh = world.spawn(42, 3202, 3200, 0)
         world.despawn(npc, 1)
-        world.pre_tick(1)
+        world.process_world_main(1)
         world.process_tick()
         other = self.new_player(1)
         for actor in (fresh, npc):
@@ -332,7 +332,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.npc_world.change_type(npc, 43)
         self.assertTrue(select(self.combat.npc_combat, player, npc, 118))
         self.npc_world.despawn(npc, 1)
-        self.npc_world.pre_tick(111)
+        self.npc_world.process_world_main(111)
         self.npc_world.process_tick()
         self.assertFalse(select(self.combat.npc_combat, player, npc, 118))
         message.assert_called_with(player, "I'm already under attack.")

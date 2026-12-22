@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from engine.game.npc_activity import active_indices, has_pending_work, mark_pending, mark_update
 from engine.game.npc_display import clear_combat_display
-from engine.game.player_queue import process_queues
+from engine.game.player_queue import process_delayed_actions
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import MoveRestrict, can_travel
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
@@ -564,9 +564,10 @@ class NpcWorld:
         self._change_position(npc, previous, (npc.cur_x, npc.cur_z, npc.level))
         mark_update(npc)
 
-    def pre_tick(self, tick):
+    def process_world_main(self, tick):
+        """Publish the current clock before world callbacks can request NPC routes."""
         self.tick = tick
-        process_queues(self)
+        process_delayed_actions(self)
 
     def _collect_active_npcs(self, players, combat_work):
         indices = active_indices(self, players)
