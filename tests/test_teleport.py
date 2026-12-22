@@ -61,7 +61,6 @@ class TeleportTests(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(patch.object(teleport, "_VALIDATORS", []))
-        self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
         self.bus = EventBus()
         self.ground = GroundObjRegistry()
         self.enterContext(patch("engine.game.ground_obj.get_ground_objs", return_value=self.ground))
@@ -69,7 +68,7 @@ class TeleportTests(unittest.TestCase):
         server = SimpleNamespace(bus=self.bus, tick=100, packet_registry=PacketHandlerRegistry(),
                                  persistence_registry=Mock(), combat_system=combat)
         server.combat_system.equip_ctx = EquipCtx(EquipmentDefs(self.defs), server, None, None, None)
-        dialogs.register_dialog_packets(server)
+        dialogs.register_dialog_packets(self.bus, server.packet_registry)
         PluginScan("api.inv_plugin").start(self.bus, server)
         combat.equipment_slot_comps = {1: (84, 11)}
         EquipmentTabPlugin().startup(self.bus, server)

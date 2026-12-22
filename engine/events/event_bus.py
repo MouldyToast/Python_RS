@@ -48,12 +48,10 @@ class EventBus:
         """Register the single handler for (event_type, key).
         OpenRune: eventBus.subscribeKeyed(T::class.java, id, action)
         Raises ValueError on duplicate — matches OpenRune's error()."""
-        slot = (event_type, int(key))
-        if slot in self._keyed:
+        if not self.subscribe_if_absent(event_type, key, handler):
             raise ValueError(
                 f"Event already registered: type={event_type!r}, "
                 f"key={key}")
-        self._keyed[slot] = handler
 
     def subscribe_if_absent(self, event_type, key, handler):
         """Register only if the slot is empty (setdefault semantics).
@@ -105,10 +103,6 @@ class EventBus:
         """Return (unbound_count, keyed_count) for logging."""
         ub = sum(len(v) for v in self._unbound.values())
         return ub, len(self._keyed)
-
-    def keyed_types(self):
-        """Return set of event_type strings that have keyed handlers."""
-        return {et for et, _ in self._keyed}
 
 
 class PluginScript(ABC):

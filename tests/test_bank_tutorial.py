@@ -9,6 +9,7 @@ from api.player_output.output import _flush_varps
 from api.player_output.ui_api import MAINMODAL, SIDEMODAL, if_close, if_close_sub, if_open_main_modal
 from content.interfaces.bank import bank_item_ops, group_storage
 from content.interfaces.bank import bank, bank_controls, bank_tutorial as tutorial
+from engine.events.event_bus import EventBus
 from engine.game.inv import (
     INV_BANK, INV_GROUP_STORAGE, INV_INVENTORY, INV_PLAYER_TEMP, INV_WORN, _get_inv, get_inv, inv_send,
 )
@@ -101,7 +102,7 @@ class BankDisplayTests(BankPacketTestCase):
         self.assertFalse(self.player.ui.contains_overlay(664))
         self.assertIn(script_codecs.run_client_script(3407, (15 << 16) | 58), self.output)
         self.output.clear()
-        handle_resume_pausebutton(self.player, (*PAUSE, -1), {})
+        handle_resume_pausebutton(self.bus, self.player, (*PAUSE, -1), {})
         self.assertFalse(self.output)
 
     def test_logout_cancels_bank_input_without_sending(self):
@@ -157,7 +158,7 @@ class BankTutorialTests(BankTestCase):
 
     def resume(self):
         # The CLOSE and Finish CS2s both use RESUME_PAUSEBUTTON 664:9.
-        handle_resume_pausebutton(self.player, (*PAUSE, -1), {})
+        handle_resume_pausebutton(self.bus, self.player, (*PAUSE, -1), {})
 
     def page_packets(self, index, *, dirty=True):
         text, x, y, h, w, pos_h, pos_v, hide = tutorial._TUTORIAL_PAGES[index]
@@ -209,8 +210,8 @@ class BankTutorialTests(BankTestCase):
         self.output.clear()
         self.click(NEXT, op=2, sub=9)
         self.click(NEXT, sub=8)
-        handle_resume_pausebutton(self.player, (*PAUSE, 0), {})
-        handle_resume_pausebutton(self.player, (*NEXT, -1), {})
+        handle_resume_pausebutton(self.bus, self.player, (*PAUSE, 0), {})
+        handle_resume_pausebutton(self.bus, self.player, (*NEXT, -1), {})
         self.assertEqual(self.output, [])
         self.assertEqual(self.player.varps.get_varbit(tutorial.VARBIT_HINT_STEP), 0)
         self.open()
@@ -267,6 +268,15 @@ class BankTutorialTests(BankTestCase):
         self.resume()
         self.click(NEXT, sub=9)
         self.assertEqual(self.output, [])
+
+    def test_second_server_cannot_redirect_finish_to_its_bank(self):
+        self.start()
+        other_open = Mock()
+        tutorial.register_handlers(EventBus(), object(), other_open)
+        self.resume()
+        other_open.assert_not_called()
+        self.assertFalse(self.player.ui.contains_overlay(664))
+        self.assertEqual(self.player.open_modal_ifaces, [12, 15])
 
     def test_finish_restores_bank_and_inventory_actions_once(self):
         self.start()

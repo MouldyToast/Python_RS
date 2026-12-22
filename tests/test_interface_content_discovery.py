@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.config.refs import components
 from api.player_output.interfaces import InterfaceState
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.parsers import sym_resolve
 from content.interfaces import item_picker
 from content.interfaces.bank import bank_item_ops
@@ -37,7 +36,6 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
             persistence_registry=PersistenceRegistry(),
         )
         self.enterContext(patch.object(sym_resolve, "_loader", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         sym_resolve.init_resolver(server.dumps_loader)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
@@ -120,10 +118,10 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
                                        (target[0] << 16) | target[1])
             self.assertTrue(bus.contains("if_drag", key))
 
-        self.assertIn(934, PAUSEBUTTON_HANDLERS)
+        self.assertTrue(bus.contains("pause_button", 934))
         self.assertTrue(bus.contains("if_button", 934 << 16 | 5))
         self.assertTrue(bus.contains("if_button", 934 << 16 | 8))
-        self.assertIn(bank_tutorial.IFACE_SCREENHIGHLIGHT, PAUSEBUTTON_HANDLERS)
+        self.assertTrue(bus.contains("pause_button", bank_tutorial.IFACE_SCREENHIGHLIGHT))
 
         for packet in (ClientProt.CLICKWORLDMAP, ClientProt.TELEPORT,
                        ClientProt.RESUME_PAUSEBUTTON, ClientProt.RESUME_P_STRINGDIALOG,

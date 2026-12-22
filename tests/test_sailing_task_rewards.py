@@ -80,7 +80,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.session.packet_writer = Mock()
         self.session.writer = Mock()
         self.server.packet_registry = PacketHandlerRegistry()
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         self.inputs = PlayerInputProcess({}, Mock(handles=lambda opcode: False), self.bus, None, Mock(),
                                          packet_registry=self.server.packet_registry)
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))

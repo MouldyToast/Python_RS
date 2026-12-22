@@ -43,6 +43,8 @@ class AccursedSceptreTests(WeaponTestCase):
             weapon_attack_manager=self.manager, combat_system=Mock(), tick=100,
         )
         self.bus = EventBus()
+        self.server.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
         self.server.combat_system.equip_ctx.server.bus = self.bus
         HeldOpScript().startup(self.bus, self.server)
@@ -171,12 +173,12 @@ class AccursedSceptreTests(WeaponTestCase):
                         inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 2})
                     elif replace == "metadata":
                         item_meta(inv[0])["serial"] = 2
-                    dialogs.handle_resume_pausebutton(player, (193, 0, 0), {})
+                    dialogs.handle_resume_pausebutton(self.bus, player, (193, 0, 0), {})
                     self.assertEqual(player.ui.contains_modal(584), replace in ("confirmation", None))
                     if replace == "confirmation":
                         inv[0] = item_stack(sceptre.THAMMARONS_U, 1, {"serial": 2})
                     for _ in range(2):
-                        dialogs.handle_resume_pausebutton(player, (584, 0, 1), {})
+                        dialogs.handle_resume_pausebutton(self.bus, player, (584, 0, 1), {})
                     if replace:
                         self.assertEqual(item_meta(inv[0]), {"serial": 2})
                     else:
@@ -197,8 +199,6 @@ class AccursedSceptreTests(WeaponTestCase):
         self.bits = {}
         player.varps.get_varbit = lambda key: self.bits.get(key, 0)
         player.varps.set_varbit = self.bits.__setitem__
-        self.server.packet_registry = PacketHandlerRegistry()
-        dialogs.register_dialog_packets(self.server)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None,
                                          Mock(), packet_registry=self.server.packet_registry)
         stacks = {sceptre.ETHER, 562, 557, 560, eye.DEMON_TEAR, *stackable}
@@ -371,7 +371,7 @@ class AccursedSceptreTests(WeaponTestCase):
         self.resume(0)
         self.assertEqual(self.bits[varbits.busy], 0)
         self.assertEqual(self.aborts(), 1)
-        dialogs.handle_resume_pausebutton(self.player, (*dialogs.MESSAGEBOX_CONTINUE, -1), {})
+        dialogs.handle_resume_pausebutton(self.bus, self.player, (*dialogs.MESSAGEBOX_CONTINUE, -1), {})
         callback.assert_called_once_with()
         self.assertEqual(inv[:2], [(sceptre.ACCURSED_U, 1), (sceptre.ETHER, 1000)])
 
@@ -500,12 +500,12 @@ class AccursedSceptreTests(WeaponTestCase):
         self.assertEqual(inv[1:3], [None, None])
         old(2)
         self.assertEqual(self.bits[varbits.busy], 1)
-        dialogs.handle_resume_pausebutton(player, (193, 0, 0), {})
+        dialogs.handle_resume_pausebutton(self.bus, player, (193, 0, 0), {})
         self.assertEqual(self.bits[varbits.busy], 0)
         for option in (2, 1):
             self.bus.publish("held_op5", warped.CHARGED, session=player, slot=0)
             self.assertEqual(self.bits[varbits.busy], 1)
-            dialogs.handle_resume_pausebutton(player, (*dialogs.CHATMENU_OPTIONS, option), {})
+            dialogs.handle_resume_pausebutton(self.bus, player, (*dialogs.CHATMENU_OPTIONS, option), {})
             self.assertEqual(self.bits[varbits.busy], int(option == 1))
         self.assertEqual(inv[:3], [(warped.UNCHARGED, 1), (562, 4), (557, 10)])
         dialogs.mesbox(player, "Replacement", None)
@@ -537,11 +537,11 @@ class AccursedSceptreTests(WeaponTestCase):
             self.bus.publish("held_op4", sceptre.ACCURSED, session=player, slot=0)
             self.bus.publish("held_op5", sceptre.ACCURSED_A, session=player, slot=0)
             inv[2], inv[0] = inv[0], None
-            dialogs.handle_resume_pausebutton(player, (584, 0, 1), {})
+            dialogs.handle_resume_pausebutton(self.bus, player, (584, 0, 1), {})
             self.assertEqual(inv[2], (sceptre.ACCURSED_AU, 1))
             self.assertEqual(inv[0], (sceptre.ETHER, 1000))
             inv[1] = (sceptre.THAMMARONS, 1)
             self.bus.publish("held_op5", sceptre.THAMMARONS, session=player, slot=1)
-            dialogs.handle_resume_pausebutton(player, (584, 0, 1), {})
+            dialogs.handle_resume_pausebutton(self.bus, player, (584, 0, 1), {})
             self.assertEqual(item_meta(inv[1]), {sceptre.UNPAID_META: True})
             self.assertEqual(inv[0], (sceptre.ETHER, 1000))

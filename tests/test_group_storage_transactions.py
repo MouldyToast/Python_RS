@@ -7,7 +7,6 @@ from unittest.mock import Mock, call, patch
 from api.bank import bank_transactions
 from api.player.player import Player
 from api.player_output.interfaces import InterfaceState
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.parsers import sym_resolve
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_controls, bank_storage_popup
@@ -229,7 +228,6 @@ class GroupStorageTests(unittest.TestCase):
 
     def start_bus(self):
         self.enterContext(patch.object(sym_resolve, "_loader", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         sym_resolve.init_resolver(self.dumps_loader)
         self.player.ui = InterfaceState()
         self.player.ui.set_events(*bank_item_ops.COMP_BANK_ITEMS, 0, self.bank.size - 1, bank_item_ops._MASK_BANK_ITEMS)

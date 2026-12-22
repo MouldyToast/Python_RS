@@ -402,20 +402,7 @@ def name_dialog(session, title, callback):
     run_client_script(session, 109, title)
 
 
-PAUSEBUTTON_HANDLERS = {
-    interfaces.skillmulti: _skill_menu_continue,
-    **{interface: partial(_continue_chat, interface) for interface in (
-        CHATMENU_INTERFACE, MESSAGEBOX_INTERFACE, OBJECTBOX_INTERFACE, 11,
-        interfaces.chat_left, interfaces.chat_right, CONFIRM_DESTROY[0],
-    )},
-}
-
-
-def register_pausebutton_handler(iface_id, handler):
-    PAUSEBUTTON_HANDLERS[iface_id] = handler
-
-
-def register_modal_pausebutton(interface, handler, *, resolve_selection=None):
+def register_modal_pausebutton(bus, interface, handler, *, resolve_selection=None):
     from api.player_output.ui_api import MAINMODAL, if_close_sub
     from api.script.script_dsl import modal_open
 
@@ -434,15 +421,15 @@ def register_modal_pausebutton(interface, handler, *, resolve_selection=None):
         if not is_delayed(session):
             handler(session, *args)
 
-    register_pausebutton_handler(interface, resume)
+    bus.subscribe("pause_button", interface, resume)
 
 
-def register_modal_selection(component, handler):
+def register_modal_selection(bus, component, handler):
     def select(session, child, sub):
         if child == component[1] and session.main_modal_data is not None:
             return session.main_modal_data, sub
 
-    register_modal_pausebutton(component[0], handler, resolve_selection=select)
+    register_modal_pausebutton(bus, component[0], handler, resolve_selection=select)
 
 
 def register_modal_confirmation(bus, accept, decline, on_accept):
@@ -461,51 +448,36 @@ def register_modal_confirmation(bus, accept, decline, on_accept):
         if accepted:
             on_accept(session, offer)
 
-    buttons = {
-        component[1]: on_modal_button(bus, component, modal, partial(answer, accepted=accepted))
-        for component, accepted in ((accept, True), (decline, False))
-    }
-
     def resume(session, child, sub):
-        button = buttons.get(child)
-        if button is not None:
-            button(session, sub=sub)
+        if child in (accept[1], decline[1]):
+            bus.publish("if_button", pack_combined(accept[0], child), session=session, op=1, sub=sub)
 
-    register_pausebutton_handler(accept[0], resume)
+    bus.subscribe("pause_button", accept[0], resume)
+    for component, accepted in ((accept, True), (decline, False)):
+        on_modal_button(bus, component, modal, partial(answer, accepted=accepted))
 
 
-def handle_resume_pausebutton(session, message, players):
-    iface, component, sub = message
-    handler = PAUSEBUTTON_HANDLERS.get(iface)
-    if handler is None:
-        return
+def handle_resume_pausebutton(bus, session, message, players):
+    iface, child, sub = message
     try:
-        handler(session, component, sub)
+        bus.publish("pause_button", iface, session=session, child=child, sub=sub)
     except Exception:
         logger.exception("[%s] pausebutton handler failed iface=%s", session.username, iface)
 
 
-def handle_resume_stringdialog(session, text, players):
+def _resume_input(kind, session, value, players):
     from api.player_output.ui_api import resume_input
 
-    resume_input(session, "string", text)
+    resume_input(session, kind, value)
 
 
-def handle_resume_namedialog(session, text, players):
-    from api.player_output.ui_api import resume_input
+def register_dialog_packets(bus, registry):
+    bus.subscribe("pause_button", interfaces.skillmulti, _skill_menu_continue)
+    for interface in (CHATMENU_INTERFACE, MESSAGEBOX_INTERFACE, OBJECTBOX_INTERFACE, 11,
+                      interfaces.chat_left, interfaces.chat_right, CONFIRM_DESTROY[0]):
+        bus.subscribe("pause_button", interface, partial(_continue_chat, interface))
 
-    resume_input(session, "name", text)
-
-
-def handle_resume_objdialog(session, obj_id, players):
-    from api.player_output.ui_api import resume_input
-
-    resume_input(session, "object", obj_id)
-
-
-def register_dialog_packets(server):
-    reg = server.packet_registry
-    register_interface_handler(reg, "RESUME_PAUSEBUTTON", handle_resume_pausebutton)
-    register_interface_handler(reg, "RESUME_P_STRINGDIALOG", handle_resume_stringdialog)
-    register_interface_handler(reg, "RESUME_P_NAMEDIALOG", handle_resume_namedialog)
-    register_interface_handler(reg, "RESUME_P_OBJDIALOG", handle_resume_objdialog)
+    register_interface_handler(registry, "RESUME_PAUSEBUTTON", partial(handle_resume_pausebutton, bus))
+    for packet, kind in (("RESUME_P_STRINGDIALOG", "string"), ("RESUME_P_NAMEDIALOG", "name"),
+                         ("RESUME_P_OBJDIALOG", "object")):
+        register_interface_handler(registry, packet, partial(_resume_input, kind))

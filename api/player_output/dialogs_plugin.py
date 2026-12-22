@@ -11,4 +11,4 @@ from api.player_output.dialogs import register_dialog_packets
 
 class DialogsPlugin(PluginScript):
     def startup(self, bus, server):
-        register_dialog_packets(server)
+        register_dialog_packets(bus, server.packet_registry)

@@ -49,7 +49,7 @@ class DestroyConfirmationTests(TestCase):
         ctx = SimpleNamespace(server=server, equipment=equipment)
         server.combat_system = SimpleNamespace(inv_comp=(149, 0), equip_ctx=ctx)
         HeldOpScript().startup(bus, server)
-        dialogs.register_dialog_packets(server)
+        dialogs.register_dialog_packets(bus, server.packet_registry)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), bus, None, Mock(),
                                          packet_registry=server.packet_registry)
         self.player = SimpleNamespace(
@@ -151,7 +151,7 @@ class DestroyConfirmationTests(TestCase):
                 self.assertNotIn(584, self.player.ui.events)
         self.send(self.open)
         PlayerLogoutProcess({}, Mock()).queue_logout(self.player)
-        dialogs.handle_resume_pausebutton(self.player, (584, 0, 1), {})
+        dialogs.handle_resume_pausebutton(self.inputs.bus, self.player, (584, 0, 1), {})
         self.assertEqual(self.inv[0], (995, 10))
         self.assertFalse(self.player.ui.modals)
 
@@ -392,11 +392,13 @@ class InventoryTests(TestCase):
                 browser.close()
         uid = 584 << 16
         self.assertEqual(result, [dict(type="resume_pause_button", uid=uid, slot=i) for i in (1, 0, 1, 0)])
+        bus = EventBus()
+        dialogs.register_dialog_packets(bus, PacketHandlerRegistry())
         for reply in result:
-            self.assertTrue(ui.allows_resume(reply["uid"], reply["slot"]))
-        self.assertFalse(ui.allows_resume(uid, 2))
+            self.assertTrue(ui.allows_resume(reply["uid"], reply["slot"], bus))
+        self.assertFalse(ui.allows_resume(uid, 2, bus))
         ui.record("if_open_sub", interface_codecs.open_sub(229, 162, 568, 0))
-        self.assertFalse(ui.allows_resume(uid, 1))
+        self.assertFalse(ui.allows_resume(uid, 1, bus))
 
     def test_inventory_cache_grid_transmits_and_item_sprites(self):
         from playwright.sync_api import sync_playwright

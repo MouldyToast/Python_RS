@@ -7,6 +7,7 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
 from api.cache.cache_store import CacheStore
+from engine.packet_handler_registry import PacketHandlerRegistry
 from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from api.config import refs
@@ -35,6 +36,7 @@ class WorkbenchTests(TestCase):
                                       dumps_loader=SimpleNamespace(path=self.dumps),
                                       sailing_content=SimpleNamespace(workbench=self.definitions))
         self.bus = EventBus()
+        dialogs.register_dialog_packets(self.bus, PacketHandlerRegistry())
         self.plugin = wb.SailingWorkbenchPlugin()
         self.plugin.startup(self.bus, self.server)
         self.session = SimpleNamespace(
@@ -107,7 +109,7 @@ class WorkbenchTests(TestCase):
         self.assertEqual(inv_remove(self.inv, item, amount), amount)
         self.assertEqual(wb._makeable(self.inv, recipe), 1)
         self.bus.publish("loc_op4", self.definitions.workbenches[0], session=self.session)
-        dialogs.handle_resume_pausebutton(self.session, (270, refs.SKILLMULTI_ITEMS[0].child, 28), {})
+        dialogs.handle_resume_pausebutton(self.bus, self.session, (270, refs.SKILLMULTI_ITEMS[0].child, 28), {})
         self.assertIsNone(self.session.pending_skill_menu)
         task = self.session.workbench_task
         self.assertEqual(task.count, 1)

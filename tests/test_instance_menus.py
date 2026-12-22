@@ -41,7 +41,7 @@ class InstanceMenus(TestCase):
         self.enterContext(patch.object(instance_manager, "_manager", self.manager))
         self.script = KbdInstanceScript()
         self.script.startup(self.bus, self.server)
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         dispatcher = InteractionDispatcher(entity_definitions(), None)
         dispatcher.bus = self.bus
         self.inputs = PlayerInputProcess(Mock(), dispatcher, self.bus, None, Mock(),

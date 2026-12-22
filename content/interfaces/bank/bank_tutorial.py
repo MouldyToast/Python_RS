@@ -1,7 +1,6 @@
 import logging
 
 from api.config import refs
-from api.player_output.dialogs import register_pausebutton_handler
 from api.player_output.interfaces import IfEvent, pack_combined
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
@@ -216,4 +215,4 @@ def register_handlers(bus, server, open_bank):
             open_bank(session, server)
             _flush_varps(session)
 
-    register_pausebutton_handler(IFACE_SCREENHIGHLIGHT, finish)
+    bus.subscribe("pause_button", IFACE_SCREENHIGHLIGHT, finish)

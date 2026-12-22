@@ -60,7 +60,7 @@ class CaptainsLogTests(BankPacketTestCase):
 
     def test_read_spyglass_releases_only_its_own_busy_state(self):
         self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         sailing_spyglass.register_spyglass(self.bus, self.server)
         self.backpack[0] = (31803, 1)
         busy = sailing_spyglass.VB_BUSY

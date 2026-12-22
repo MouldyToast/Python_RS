@@ -37,7 +37,7 @@ class RecipeTests(BankTestCase):
         self.server.combat_system = SimpleNamespace(inv_comp=(149, 0))
         HeldOpScript().startup(self.bus, self.server)
         self.server.packet_registry = PacketHandlerRegistry()
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         self.inputs = PlayerInputProcess(Mock(), Mock(handles=lambda opcode: False), self.bus, None, None,
                                          packet_registry=self.server.packet_registry)
         self.player.player_info_state = PlayerInfoState(1)

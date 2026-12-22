@@ -8,38 +8,9 @@
 
 ## Current checkpoint
 
-**Item 8 in progress.** PluginScan owns discovery for server boot and scoped
-callers. Removed load_plugins and preserved startup order. NPCs, scenery and
-ground items share resolve_op for numbered actions. Exact IDs and construction
-wrappers precede scenery transitions and option text. Unbound clicks still walk.
-Doors and transitions can delegate explicitly. Dialogue already owns Slayer and
-sailing cancellation and resume checks. Claimable buttons need handler results.
-
-**OPLOCT complete.** Both packets dispatch loc_t at valid arrival. Obelisks
-use component targeting. Only validated inventory use falls through to loc_u
-then loc_u_obj. Removed runtime default registration and redundant bin forwarding.
-Verified all eight bins, range cooking, stale slots and charge-orb targeting.
-
-**OPNPCT complete.** Pet morphs use queued npc_u for 70 eligible forms.
-Preserved exact Crondis pairs, combat approach and immediate Monster Examine.
-Verified ownership, slot reuse, item metadata and normal unlock varp delivery.
-
-**Claimable interface input complete.** Compared 76cf196 with pinned OpenRune
-If1ButtonHandler, If3ButtonHandler, TannerInterface and BankInvScript.
-PlayerInputProcess now asks configured_button, then if_buttonx for extended
-packets, then if_button. [script_dsl.py](api/script/script_dsl.py) owns view
-and permission checks. Picker and supplies rows require current grants.
-Standalone views claim loading, read-only and stale clicks but yield to the
-paired shipyard shop. Kept static legacy Apply and itemless fallback. Held,
-worn and inventory handlers already claim stale selections. Rejected actions
-preserve pending prompts. Regression tests reproduced revoked grants, premature
-fallback and read-only Apply. All 1,990 Python and 323 Node tests passed,
-including the native and live browser checks.
-
-**Next action — pause-button registration.** Trace RESUME_PAUSEBUTTON in
-[dialogs.py](api/player_output/dialogs.py). The global PAUSEBUTTON_HANDLERS
-map replaces handlers by interface ID. Check ownership across server boots,
-modal selections, confirmations and the bank tutorial before changing it.
+**Item 8 complete.** Next action — start item 9 by tracing
+[GameCycle.run_cycle](engine/game_cycle.py) against the pinned OpenRune cycle.
+Item 9 has not started.
 
 ## Roadmap
 
@@ -81,7 +52,22 @@ modal selections, confirmations and the bank tutorial before changing it.
   Combat, wilderness and ToA queries need live positions. Music and house
   tasks still advance while stationary. All 1,976 Python and 323 Node tests
   passed, including native startup and the live browser sequence.
-- [ ] **8. Events and discovery** — `engine/events/event_bus.py`. Compare dispatch, registration and resumable handlers. Preserve discovery, handler precedence and duplicate protection.
+- [x] **8. Events and discovery** — PluginScan replaced load_plugins and kept
+  binding and startup order. Numbered operations share exact, transition and
+  text precedence. Targeted item use validates on arrival. Configured buttons
+  can claim input before extended and plain buttons. Native and browser pause
+  replies now use one keyed bus per server for chat, skills, bank, construction,
+  nexus, boats, parties and Teleother. Removed the global map, duplicate
+  confirmation dispatch, unused DSL hooks and an unreachable GE command.
+  Party handlers own membership and player lookup. Compared pinned EventBus,
+  PluginScriptLoader, ResumePauseButtonHandler, ProtectedAccess and SkillingMenu.
+  Keep ordered broadcasts, explicit wrappers, first-match defaults and priority
+  death hooks distinct. Dialogue and InputDialog own cancellation and one-shot
+  replies. Selections close before delay checks whereas persistent panels stay
+  open. No live need for plugin unloading, lazy event factories or another
+  suspension layer. Duplicate, two-server, stale and interrupted cases passed.
+  All 1,994 Python and 323 Node tests passed with no skips, including native
+  startup and all four live logins after an earlier music-tab timeout.
 - [ ] **9. World cycle** — `engine/game_cycle.py`. Reconcile world scheduling, player processing order and observer updates. Verify clock boundaries, sailing, login and logout with both clients.
 
 Read the game cycle early to understand timing. Leave changes to global ordering until the affected callers are understood. Review events alongside queues when tracing callbacks, even though event infrastructure has its own later pass.

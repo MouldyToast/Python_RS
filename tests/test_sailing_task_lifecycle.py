@@ -33,6 +33,8 @@ from tests.bank_fixture import BankPacketTestCase
 
 class TaskLifecycleTests(unittest.TestCase):
     def setUp(self):
+        self.bus = EventBus()
+        dialogs.register_dialog_packets(self.bus, PacketHandlerRegistry())
         self.dock = SimpleNamespace(dbrow=30, name="Fixture dock")
         no_bounty = BountyDescriptor(None, None, None, None, None)
         self.task = PortTaskDescriptor(101, 10, "Fixture task", 0, 2, 30, 30, 30,
@@ -241,7 +243,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.board()
         self.assertFalse(self.session.ui.contains_modal(219))
         close_modals(self.session)
-        dialogs.handle_resume_pausebutton(self.session, (219, 1, 1), {})
+        dialogs.handle_resume_pausebutton(self.bus, self.session, (219, 1, 1), {})
         self.assertEqual(self.slot().task_id, 10)
         self.assertFalse(self.session.open_modal_ifaces)
 
@@ -649,7 +651,7 @@ class NoticeboardPackets(BankPacketTestCase):
     def setUp(self):
         super().setUp()
         self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         self.server.sailing_content = SimpleNamespace(port_tasks=self.catalog, ledger_loc_ids=())
         tasks.register_tasks(self.bus, self.server)
         self.player.logged_in = True

@@ -1077,7 +1077,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
         if message.get("type") == "resume_pause_button":
             uid, slot = message.get("uid"), message.get("slot")
             if (widget_actions is not None and type(uid) is int and type(slot) is int
-                    and widget_actions.allows_resume(uid, slot)):
+                    and widget_actions.allows_resume(uid, slot, game.bus)):
                 await native.resume_pause_button(uid, slot)
             continue
         if message.get("type") == "widget_action":

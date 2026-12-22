@@ -10,7 +10,7 @@ from api.player_output.ui_api import (if_open_main_side_pair,
                                       run_client_script, mes, count_dialog)
 from api.player_output.interfaces import IfEvent
 from api.script.script_dsl import (on_op_npc, on_op_loc, on_player_login,
-                                   on_inventory_button, on_modal_button, on_command)
+                                   on_inventory_button, on_modal_button)
 from net.player_codecs import stockmarket_slot
 from api.player_output.dialogs import object_dialog
 from api.grand_exchange import ge_price_manager as prices
@@ -509,19 +509,3 @@ class GrandExchangePlugin(PluginScript):
         button(CMP_COLLECT_BANK, box, lambda session, op: collect_all(session, op=2))
 
         on_player_login(bus, _on_player_login)
-
-        def _cmd_abort(session, args=None, **_kw):
-            if not args:
-                mes(session, "Usage: ::ge_abort <slot 0-7>")
-                return
-            try:
-                slot = int(args.strip())
-            except ValueError:
-                mes(session, "Usage: ::ge_abort <slot 0-7>")
-                return
-            if slot < 0 or slot >= GE_SLOTS:
-                mes(session, "Slot must be 0-7.")
-                return
-            _on_abort(session, slot)
-
-        on_command(bus, "ge_abort", _cmd_abort)

@@ -83,7 +83,7 @@ class BoatSelectionPlugin(PluginScript):
         def ready(session):
             return modal_open(session, modal)
 
-        register_modal_pausebutton(_INTERFACE, _select)
+        register_modal_pausebutton(bus, _INTERFACE, _select)
         on_modal_button(bus, _SLOTS, modal, lambda session, op, sub: _select(session, _SLOTS.child, sub),
                         dynamic=True, guard=ready)
         on_modal_button(bus, _FRIEND, modal, _board_friend, guard=ready)

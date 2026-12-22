@@ -425,7 +425,7 @@ def register_interactions(bus):
         for op in (1, 2, 3):
             on_op_loc(bus, op, loc_id, _amulet_op)
 
-    register_modal_pausebutton(_IF_TELEPORT, _nexus_teleport, resolve_selection=_teleport_selection)
+    register_modal_pausebutton(bus, _IF_TELEPORT, _nexus_teleport, resolve_selection=_teleport_selection)
     button = partial(on_modal_button, bus, modal=_CONFIG)
     confirming = partial(_config_active, confirming=True)
     button(refs.components.telenexus_telenexus_donebutton, handler=_done, guard=_config_active)

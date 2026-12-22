@@ -451,7 +451,7 @@ class ToaInstanceScript(InstanceScript):
         register_teleport_validator(toa_mechanics.teleport_refusal)
 
         # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
-        toa_party.init(bus, server)
+        self.parties = toa_party.PartyHandlers(bus, server)
         bus.subscribe_if_absent("loc_op1", LOC_GROUPING_OBELISK,
                                 self._on_obelisk_click)
 
@@ -487,7 +487,7 @@ class ToaInstanceScript(InstanceScript):
             mgr._mes(player, "You are already inside an instance.")
             return
 
-        party = toa_party.get_party(player.username.lower())
+        party = self.parties.get_party(player.username.lower())
         if party is None:
             owned = mgr.session_owned_by(self.key, mgr._pid(player))
             if owned is not None:
@@ -510,7 +510,7 @@ class ToaInstanceScript(InstanceScript):
                 return
             _, inst_session, _ = result
             party.entered = True
-            toa_party.sync_party(party)
+            self.parties.sync_party(party)
             self.complete_instance_entry(player, result)
             raid = inst_session.toa_raid
             self.manager._mes(player,
@@ -525,7 +525,7 @@ class ToaInstanceScript(InstanceScript):
             for member_name in party.members:
                 if member_name == player.username.lower():
                     continue
-                member = toa_party._resolve(member_name)
+                member = self.parties.resolve_player(member_name)
                 if member is None:
                     continue
                 join_result = mgr.join(member, inst_session,
@@ -545,7 +545,7 @@ class ToaInstanceScript(InstanceScript):
             return
         instance = self.manager.session_for_id(instance_id)
         if toa_mechanics.is_raid_member(instance, player):
-            if toa_party.get_party(player.username.lower()) is None:
+            if self.parties.get_party(player.username.lower()) is None:
                 player.varps.set_varp(toa_party.VARP_MYCONTROLLER, -1)
                 player.varps.set_varbit(toa_party.VB_PARTYSTATUS, 0)
             toa_party.sync_raid_hud(instance, self.manager, roster_changed=True)
@@ -554,13 +554,13 @@ class ToaInstanceScript(InstanceScript):
     def _on_obelisk_click(self, session, info, **_):
         """Grouping Obelisk (46068): party details if in a party,
         else the party finder list."""
-        toa_party.on_obelisk_click(session)
+        self.parties.on_obelisk_click(session)
 
     def _on_started(self, instance_id, key, **_):
         if key != self.key:
             return
         session = self.manager.session_for_id(instance_id)
-        party = toa_party.get_party(session.owner)
+        party = self.parties.get_party(session.owner)
         if party is None:
             raid = toa_mechanics.RaidState([0, 0, 0], 0, [session.owner])
         else:
@@ -579,7 +579,7 @@ class ToaInstanceScript(InstanceScript):
             self._clear_crondis_supplies_and_hazards(instance, puzzle, notify=False)
         if owner_id is not None:
             try:
-                toa_party.reset_party_entered(owner_id)
+                self.parties.reset_party_entered(owner_id)
             except Exception:
                 logger.exception(f"toa: reset_party_entered failed "
                                  f"owner={owner_id}")

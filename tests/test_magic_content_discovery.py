@@ -120,10 +120,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         )
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
 
-        self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
         self.server.packet_registry = PacketHandlerRegistry()
-        dialogs.register_dialog_packets(self.server)
         self.bus = self.server.bus = EventBus()
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         self.server.npc_death_hooks = NpcDeathHooks()
         self.server.npc_world = NpcWorld(entity_defs=self.defs)
         self.server.npc_world.npc_combat = npc_combat

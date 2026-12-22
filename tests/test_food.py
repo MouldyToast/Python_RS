@@ -1401,10 +1401,6 @@ class FoodTests(unittest.TestCase):
         self.server._players = {1: self.player}
         self.manager = InstanceManager(regions, self.server)
         self.enterContext(patch("api.instances.instance_manager._manager", self.manager))
-        self.enterContext(patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS"))
-        self.enterContext(patch.object(toa_party, "_server", None))
-        self.enterContext(patch.dict(toa_party._parties, clear=True))
-        self.enterContext(patch.dict(toa_party._player_party, clear=True))
         self.enterContext(patch.object(teleport, "_VALIDATORS", []))
         self.server.persistence_registry = PersistenceRegistry()
         self.server.obj_types = {
@@ -1415,11 +1411,10 @@ class FoodTests(unittest.TestCase):
         self.toa = ToaInstanceScript()
         self.toa.startup(self.server.bus, self.server)
         if invocations or member:
-            self.enterContext(patch.object(toa_party, "_next_party_id", 1))
-            party = toa_party.create_party(self.player)
+            party = self.toa.parties.create_party(self.player)
             if member:
                 self.server._players[2] = member
-                self.assertTrue(toa_party.join_party(member, party))
+                self.assertTrue(self.toa.parties.join_party(member, party))
             for index, (_, _, _, name) in enumerate(toa_party.INVOCATIONS):
                 if name in invocations:
                     toa_party._inv_toggle(party, index)
@@ -1908,7 +1903,7 @@ class FoodTests(unittest.TestCase):
 
     def raid_dialogs(self):
         self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
-        register_dialog_packets(self.server)
+        register_dialog_packets(self.server.bus, self.server.packet_registry)
 
     def raid_door(self, loc, op=1, player=None):
         self.server.bus.publish(f"loc_op{op}", loc, session=player or self.player, info={"id": loc})
@@ -3952,7 +3947,7 @@ class FoodTests(unittest.TestCase):
     def test_exit_confirmation_only_removes_the_player_who_accepts(self):
         self.store.defs[10670] = (1021, 28, 28)
         self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
-        register_dialog_packets(self.server)
+        register_dialog_packets(self.server.bus, self.server.packet_registry)
         instance, _, member = self.start_zebak()
         for pick in (2, 1):
             self.server.bus.publish("loc_op1", 45543, session=self.player, info={"id": 45543})
@@ -4542,7 +4537,7 @@ class FoodTests(unittest.TestCase):
 
     def test_retrieval_discard_rejects_stale_and_cancelled_answers(self):
         self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
-        register_dialog_packets(self.server)
+        register_dialog_packets(self.server.bus, self.server.packet_registry)
         self.enter_toa()
         self.toa.default_leave_flow(self.player)
         for reason in ("metadata", "equal", "reorder", "added", "death", "chest", "modal", "logout"):
@@ -4586,7 +4581,7 @@ class FoodTests(unittest.TestCase):
 
     def test_retrieval_overflow_and_discard_confirmation(self):
         self.inputs.packet_registry = self.server.packet_registry = PacketHandlerRegistry()
-        register_dialog_packets(self.server)
+        register_dialog_packets(self.server.bus, self.server.packet_registry)
         self.enter_toa()
         self.toa.default_leave_flow(self.player)
         chest = get_inv(self.player, 525)

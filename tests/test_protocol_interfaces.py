@@ -40,7 +40,6 @@ from net.player_info import PlayerInfoState
 from net.script_codecs import run_client_script
 from tests.bank_fixture import BankPacketTestCase
 from api.player_output.interfaces import IfEvent, InterfaceState
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output, player_codecs
 from content.interfaces import welcome_screen
@@ -65,12 +64,10 @@ class PartySelectionPackets(BankPacketTestCase):
         from api.player_output.dialogs import register_dialog_packets
         from engine.packet_handler_registry import PacketHandlerRegistry
 
-        self.enterContext(patch.multiple(toa_party, _server=None, _parties={}, _player_party={},
-                                         _next_party_id=1))
         self.server._players = {}
         self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
-        register_dialog_packets(self.server)
-        toa_party.init(self.bus, self.server)
+        register_dialog_packets(self.bus, self.server.packet_registry)
+        self.parties = toa_party.PartyHandlers(self.bus, self.server)
         self.player.logged_in = True
 
     def pause(self, sub, *, group=774, child=1, player=None):
@@ -85,11 +82,30 @@ class PartySelectionPackets(BankPacketTestCase):
         self.server._players[player.player_index] = player
         return player
 
+    def test_second_server_cannot_claim_party_input_or_logout_for_the_same_name(self):
+        leader = self.online("leader")
+        self.parties.on_obelisk_click(leader)
+        other_bus = EventBus()
+        other_leader, _ = self.new_player("leader")
+        other_leader.logged_in = True
+        other = toa_party.PartyHandlers(other_bus, SimpleNamespace(_players={1: other_leader}))
+        self.pause(1, group=772, player=leader)
+        party = self.parties.get_party("leader")
+        self.assertIsNotNone(party)
+        self.assertIsNone(other.get_party("leader"))
+        self.assertEqual(leader.varps.get_varp(toa_party.VARP_MYCONTROLLER), party.id)
+        self.assertNotEqual(other_leader.varps.get_varp(toa_party.VARP_MYCONTROLLER), party.id)
+        second = other.create_party(other_leader)
+        self.assertEqual(second.id, party.id)
+        other_bus.publish_unbound("session_logout", session=other_leader)
+        self.assertIsNone(other.get_party("leader"))
+        self.assertIs(self.parties.get_party("leader"), party)
+
     def test_list_uses_rendered_parties_and_details_keep_tab_only_while_open(self):
-        first = toa_party.create_party(self.online("first"))
-        second = toa_party.create_party(self.online("second"))
-        toa_party.on_obelisk_click(self.player)
-        toa_party.disband_party(first)
+        first = self.parties.create_party(self.online("first"))
+        second = self.parties.create_party(self.online("second"))
+        self.parties.on_obelisk_click(self.player)
+        self.parties.disband_party(first)
         self.pause(0, group=772, child=16)
         self.assertEqual(self.player.open_modal_ifaces, [772])
         self.pause(0, group=772)
@@ -102,79 +118,79 @@ class PartySelectionPackets(BankPacketTestCase):
         self.assertEqual(self.player.open_modal_ifaces, [772])
         self.pause(0, group=772, child=16)
         self.assertEqual(self.player.main_modal_data.tab, 0)
-        toa_party.disband_party(second)
+        self.parties.disband_party(second)
         self.pause(4)
         self.assertFalse(second.applicants)
         self.assertEqual(self.player.open_modal_ifaces, [772])
 
     def test_apply_withdraw_decline_accept_and_leave(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         guest = self.online("Guest")
-        toa_party.open_party_details(guest, party)
+        self.parties.open_party_details(guest, party)
         self.pause(4, player=guest)
         self.assertEqual(party.applicants, ["guest"])
         self.pause(4, player=guest)
         self.assertEqual(party.applicants, [])
         self.pause(4, player=guest)
-        toa_party.on_obelisk_click(self.player)
+        self.parties.on_obelisk_click(self.player)
         self.pause(44)
         self.assertEqual(party.applicants, [])
         self.assertEqual(guest.main_modal_data.role, 0)
         self.pause(4, player=guest)
         self.pause(1)
         self.pause(36)
-        self.assertIs(toa_party.get_party("guest"), party)
+        self.assertIs(self.parties.get_party("guest"), party)
         self.assertEqual(guest.main_modal_data.role, 1)
         self.pause(4, player=guest)
         self.assertEqual(guest.open_modal_ifaces, [772])
-        self.assertIsNone(toa_party.get_party("guest"))
+        self.assertIsNone(self.parties.get_party("guest"))
 
     def test_accept_rechecks_capacity_and_raid_start_before_joining(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         guest = self.online("guest")
-        toa_party.open_party_details(guest, party)
+        self.parties.open_party_details(guest, party)
         self.pause(4, player=guest)
-        toa_party.on_obelisk_click(self.player)
+        self.parties.on_obelisk_click(self.player)
         party.entered = True
         self.pause(36)
-        self.assertIsNone(toa_party.get_party("guest"))
+        self.assertIsNone(self.parties.get_party("guest"))
         self.assertEqual(party.applicants, ["guest"])
         party.entered = False
         party.members.extend(f"member{i}" for i in range(toa_party.MAX_PARTY - 1))
         self.pause(36)
-        self.assertIsNone(toa_party.get_party("guest"))
+        self.assertIsNone(self.parties.get_party("guest"))
         self.assertEqual(party.applicants, ["guest"])
         party.members.pop()
         guest.ui.clear_events(774)
         self.pause(36)
-        self.assertIs(toa_party.get_party("guest"), party)
+        self.assertIs(self.parties.get_party("guest"), party)
         self.assertNotIn(774, guest.ui.events)
 
     def test_accept_does_not_replace_an_applicants_new_panel(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         guest = self.online("Guest")
-        toa_party.open_party_details(guest, party)
+        self.parties.open_party_details(guest, party)
         self.pause(4, player=guest)
-        toa_party.on_obelisk_click(self.player)
+        self.parties.on_obelisk_click(self.player)
         replacement = object()
         ui_api.if_open_main_modal(guest, 212, data=replacement)
         self.pause(36)
-        self.assertIs(toa_party.get_party("guest"), party)
+        self.assertIs(self.parties.get_party("guest"), party)
         self.assertEqual(guest.open_modal_ifaces, [212])
         self.assertIs(guest.main_modal_data, replacement)
 
     def test_leader_reorders_kicks_and_edits_own_invocations(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         for name in ("first", "second"):
-            self.assertTrue(toa_party.join_party(self.online(name), party))
-        toa_party.on_obelisk_click(self.player)
+            self.assertTrue(self.parties.join_party(self.online(name), party))
+        self.parties.on_obelisk_click(self.player)
         self.pause(29)
         self.assertEqual(party.members[1:], ["second", "first"])
         self.pause(22)
         self.assertEqual(party.members[1:], ["first", "second"])
         self.pause(13)
         self.assertEqual(party.members, [party.leader, "second"])
-        self.assertIsNone(toa_party.get_party("first"))
+        self.assertIsNone(self.parties.get_party("first"))
         self.pause(52)
         self.assertEqual(party.raid_level, 5)
         self.button((774, 98), 1, 0)
@@ -185,14 +201,14 @@ class PartySelectionPackets(BankPacketTestCase):
         self.assertEqual(party.raid_level, 5)
         self.pause(12)
         self.assertFalse(self.player.open_modal_ifaces)
-        self.assertIsNone(toa_party.get_party("second"))
+        self.assertIsNone(self.parties.get_party("second"))
 
     def test_role_change_requires_refresh_before_reinterpreting_action(self):
-        party = toa_party.create_party(self.online("leader"))
-        toa_party.open_party_details(self.player, party)
-        self.assertTrue(toa_party.join_party(self.player, party))
+        party = self.parties.create_party(self.online("leader"))
+        self.parties.open_party_details(self.player, party)
+        self.assertTrue(self.parties.join_party(self.player, party))
         self.pause(4)
-        self.assertIs(toa_party.get_party(self.player.username), party)
+        self.assertIs(self.parties.get_party(self.player.username), party)
         self.assertEqual(self.player.main_modal_data.role, 1)
 
     def test_walk_clears_view_and_logout_ends_membership(self):
@@ -200,24 +216,24 @@ class PartySelectionPackets(BankPacketTestCase):
         self.player.combat = CombatState()
         self.player.player_index = 1
         self.player.player_info_state = PlayerInfoState(1)
-        party = toa_party.create_party(self.player)
-        toa_party.on_obelisk_click(self.player)
+        party = self.parties.create_party(self.player)
+        self.parties.on_obelisk_click(self.player)
         self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
         self.assertIsNone(self.player.main_modal_data)
         self.pause(4)
-        self.assertIs(toa_party.get_party(self.player.username), party)
-        toa_party.on_obelisk_click(self.player)
+        self.assertIs(self.parties.get_party(self.player.username), party)
+        self.parties.on_obelisk_click(self.player)
         logout = PlayerLogoutProcess({1: self.player}, Mock(), bus=self.bus)
         logout.queue_logout(self.player)
         self.assertIsNone(self.player.main_modal_data)
         self.assertNotIn(774, self.player.ui.events)
         logout.process()
-        self.assertIsNone(toa_party.get_party(self.player.username))
+        self.assertIsNone(self.parties.get_party(self.player.username))
 
     def test_leader_cannot_edit_own_party_from_another_partys_panel(self):
-        own = toa_party.create_party(self.player)
+        own = self.parties.create_party(self.player)
         other = toa_party.ToaParty(100, "other")
-        toa_party._parties[other.id] = other
+        self.parties._parties[other.id] = other
         other.invocations = [4, 0, 0]
         own.members.extend(["second", "third"])
         own.applicants.append("guest")
@@ -227,7 +243,7 @@ class PartySelectionPackets(BankPacketTestCase):
                 self.player.varps.set_varbit(toa_party.VB_PRESET_SELECTED, 1)
                 preset = refs.TOA_INVOCATION_PRESETS[0]
                 self.player.varps.set_varp(preset[0], 2)
-                toa_party.open_party_details(self.player, other)
+                self.parties.open_party_details(self.player, other)
                 panel = self.player.main_modal_data
                 self.pause(sub)
                 self.assertEqual(own.invocations, [1, 0, 0])
@@ -235,16 +251,16 @@ class PartySelectionPackets(BankPacketTestCase):
                 self.assertEqual(self.player.varps.get_varp(preset[0]), 2)
                 self.assertEqual(own.members, [own.leader, "second", "third"])
                 self.assertEqual(own.applicants, ["guest"])
-                self.assertIs(toa_party.get_party(self.player.username), own)
+                self.assertIs(self.parties.get_party(self.player.username), own)
                 self.assertIs(self.player.main_modal_data, panel)
 
     def test_changed_member_and_applicant_rows_cannot_target_replacements(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         for sub in (13, 21, 29, 36, 44):
             with self.subTest(sub=sub):
                 party.members = [party.leader, "first", "second", "third"]
                 party.applicants = ["alice", "bob"]
-                toa_party.open_party_details(self.player, party)
+                self.parties.open_party_details(self.player, party)
                 party.members.pop(1)
                 party.applicants.pop(0)
                 self.pause(sub)
@@ -252,10 +268,10 @@ class PartySelectionPackets(BankPacketTestCase):
                 self.assertEqual(party.applicants, ["bob"])
 
     def test_sort_checks_both_rows_and_unrelated_applications_do_not_block_decline(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         party.members.extend(["first", "second", "third"])
         party.applicants.append("alice")
-        toa_party.on_obelisk_click(self.player)
+        self.parties.on_obelisk_click(self.player)
         party.members.pop(2)
         party.applicants.append("bob")
         self.pause(29)
@@ -264,10 +280,10 @@ class PartySelectionPackets(BankPacketTestCase):
         self.assertEqual(party.applicants, ["bob"])
 
     def test_reused_party_id_cannot_redirect_leader_controls(self):
-        original = toa_party.create_party(self.player)
-        toa_party.on_obelisk_click(self.player)
+        original = self.parties.create_party(self.player)
+        self.parties.on_obelisk_click(self.player)
         replacement = toa_party.ToaParty(original.id, original.leader)
-        toa_party._parties[original.id] = replacement
+        self.parties._parties[original.id] = replacement
         replacement.invocations = [1, 0, 0]
         self.button((774, 98), 1, 0)
         self.assertEqual(self.player.varps.get_varbit(toa_party.VB_PRESET_SELECTED), 0)
@@ -282,11 +298,11 @@ class PartySelectionPackets(BankPacketTestCase):
             with self.subTest(reason=reason):
                 self.player, self.output = self.new_player(reason)
                 self.player.logged_in = True
-                party = toa_party.create_party(self.player)
+                party = self.parties.create_party(self.player)
                 for varp in preset:
                     self.player.varps.set_varp(varp, 1)
                 viewed = toa_party.ToaParty(100, "other") if reason == "other_party" else party
-                toa_party.open_party_details(self.player, viewed)
+                self.parties.open_party_details(self.player, viewed)
                 if reason == "closed":
                     self.packet(client_encoders.close_modal())
                 elif reason == "revoked":
@@ -305,12 +321,12 @@ class PartySelectionPackets(BankPacketTestCase):
                 self.assertEqual([self.player.varps.get_varp(v) for v in preset], [1, 1, 1])
 
     def test_preset_select_and_clear_use_the_five_granted_rows(self):
-        party = toa_party.create_party(self.player)
+        party = self.parties.create_party(self.player)
         preset = refs.TOA_INVOCATION_PRESETS[4]
         for varp in preset:
             self.player.varps.set_varp(varp, 1)
         click = (774, 98)
-        toa_party.open_party_details(self.player, party)
+        self.parties.open_party_details(self.player, party)
         for op, slot in ((3, 0), (1, -1), (1, 5)):
             self.button(click, op, slot)
         self.assertEqual(self.player.varps.get_varbit(toa_party.VB_PRESET_SELECTED), 0)
@@ -322,40 +338,40 @@ class PartySelectionPackets(BankPacketTestCase):
 
     def test_delayed_party_controls_remain_available_after_delay(self):
         name = self.player.username.lower()
-        toa_party.on_obelisk_click(self.player)
+        self.parties.on_obelisk_click(self.player)
         for group, sub in ((772, 1), (774, 4)):
             with self.subTest(group=group):
-                party = toa_party.get_party(name)
+                party = self.parties.get_party(name)
                 packet = client_encoders.resume_pause_button(group << 16 | 1, sub)
                 delay(self.player, 1)
                 self.packet(packet)
                 self.assertEqual(self.player.open_modal_ifaces, [group])
-                self.assertIs(toa_party.get_party(name), party)
+                self.assertIs(self.parties.get_party(name), party)
                 process_queues(self.player)
                 self.packet(packet)
-                self.assertIsNot(toa_party.get_party(name), party)
+                self.assertIsNot(self.parties.get_party(name), party)
 
     def test_party_actions_require_the_current_granted_modal(self):
         name = self.player.username.lower()
         create = client_encoders.resume_pause_button(772 << 16 | 1, 1)
         disband = client_encoders.resume_pause_button(774 << 16 | 1, 4)
         self.packet(create)
-        self.assertIsNone(toa_party.get_party(name))
-        toa_party.on_obelisk_click(self.player)
+        self.assertIsNone(self.parties.get_party(name))
+        self.parties.on_obelisk_click(self.player)
         self.player.ui.clear_events(772)
         self.packet(create)
-        self.assertIsNone(toa_party.get_party(name))
-        toa_party.on_obelisk_click(self.player)
+        self.assertIsNone(self.parties.get_party(name))
+        self.parties.on_obelisk_click(self.player)
         self.packet(create)
         self.assertEqual(self.player.open_modal_ifaces, [774])
-        party = toa_party.get_party(name)
+        party = self.parties.get_party(name)
         self.assertIsNotNone(party)
         self.packet(client_encoders.close_modal())
         self.packet(disband)
-        self.assertIs(toa_party.get_party(name), party)
-        toa_party.on_obelisk_click(self.player)
+        self.assertIs(self.parties.get_party(name), party)
+        self.parties.on_obelisk_click(self.player)
         self.packet(disband)
-        self.assertIsNone(toa_party.get_party(name))
+        self.assertIsNone(self.parties.get_party(name))
 
 
 class FairyRingPackets(BankPacketTestCase):
@@ -1378,17 +1394,19 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
 
     def test_chatmenu_only_resumes_enabled_choices_while_mounted(self):
         ui = BrowserWidgetActions()
+        bus = EventBus()
+        bus.subscribe("pause_button", 219, Mock())
         options = 219 << 16 | 1
         ui.record("if_open_sub", interface_codecs.open_sub(219, 162, 568, 0))
-        self.assertFalse(ui.allows_resume(options, 1))
+        self.assertFalse(ui.allows_resume(options, 1, bus))
         ui.record("if_set_events_v2", interface_codecs.set_events(219, 1, 1, 2, IfEvent.PauseButton))
-        self.assertTrue(ui.allows_resume(options, 1))
-        self.assertTrue(ui.allows_resume(options, 2))
-        self.assertFalse(ui.allows_resume(options, 0))
-        self.assertFalse(ui.allows_resume(options, 3))
-        self.assertFalse(ui.allows_resume(options - 1, 1))
+        self.assertTrue(ui.allows_resume(options, 1, bus))
+        self.assertTrue(ui.allows_resume(options, 2, bus))
+        self.assertFalse(ui.allows_resume(options, 0, bus))
+        self.assertFalse(ui.allows_resume(options, 3, bus))
+        self.assertFalse(ui.allows_resume(options - 1, 1, bus))
         ui.record("if_close_sub", interface_output.close_sub(162, 568)[1])
-        self.assertFalse(ui.allows_resume(options, 1))
+        self.assertFalse(ui.allows_resume(options, 1, bus))
 
     async def test_browser_ring_controls_require_mounted_pair_and_registered_operations(self):
         game = SimpleNamespace(bus=EventBus())
@@ -1568,10 +1586,12 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         native.if_buttonx.assert_awaited_once_with(cargo, 3, 239, 995)
         ui.record("if_open_sub", interface_codecs.open_sub(934, 161, 18, 0))
         ui.record("if_set_events_v2", interface_codecs.set_events(934, 5, 1, 5, IfEvent.PauseButton))
-        with patch.dict(PAUSEBUTTON_HANDLERS, {934: Mock()}):
-            await click(action, {"type": "resume_pause_button", "uid": boat, "slot": 4})
-            ui.record("if_close_sub", interface_output.close_sub(161, 18)[1])
-            await click({"type": "resume_pause_button", "uid": boat, "slot": 4})
+        await click({"type": "resume_pause_button", "uid": boat, "slot": 4})
+        native.resume_pause_button.assert_not_awaited()
+        bus.subscribe("pause_button", 934, Mock())
+        await click(action, {"type": "resume_pause_button", "uid": boat, "slot": 4})
+        ui.record("if_close_sub", interface_output.close_sub(161, 18)[1])
+        await click({"type": "resume_pause_button", "uid": boat, "slot": 4})
         native.if_buttonx.assert_awaited_once()
         native.resume_pause_button.assert_awaited_once_with(boat, 4)
         self.assertEqual(client_encoders.resume_pause_button(boat, 4),

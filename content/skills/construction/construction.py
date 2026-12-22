@@ -365,8 +365,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         for door_id in _POH_DOOR_TOGGLE:
             on_door_op1(bus, door_id, self._poh_door_click)
 
-        register_modal_selection(ROOM_LIST, self._room_menu_pick)
-        register_modal_selection(FURNITURE_CONTENTS, self._build_menu_pick)
+        register_modal_selection(bus, ROOM_LIST, self._room_menu_pick)
+        register_modal_selection(bus, FURNITURE_CONTENTS, self._build_menu_pick)
 
         for spot_id in HOTSPOT_TO_SPACE:
             bus.subscribe("loc_op5", spot_id, self._furniture_hotspot)

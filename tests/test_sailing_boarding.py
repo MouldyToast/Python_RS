@@ -458,10 +458,9 @@ class SailingBoardingTests(unittest.TestCase):
 
 class BoatSelectionPackets(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
         self.bus = EventBus()
         self.server = SimpleNamespace(packet_registry=PacketHandlerRegistry())
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         self.board = self.enterContext(patch.object(gangplank, "_resolve_and_start_board",
                                                     wraps=gangplank._resolve_and_start_board))
         boat_lifecycle.BoatSelectionPlugin().startup(self.bus, self.server)
@@ -724,10 +723,10 @@ class BoatSelectionPackets(unittest.TestCase):
         self.player.packet_writer.send_raw.side_effect = record
         self.open_board()
         uid = 934 << 16 | 5
-        self.assertTrue(browser.allows_resume(uid, 1))
+        self.assertTrue(browser.allows_resume(uid, 1, self.bus))
         self.assertTrue(browser.allows_action(uid, 1, 5, self.bus, self.player))
         self.assertTrue(browser.allows_action(uid + 3, 1, -1, self.bus, self.player))
-        self.assertFalse(browser.allows_resume(uid, 0))
+        self.assertFalse(browser.allows_resume(uid, 0, self.bus))
         self.send(if_buttonx(uid + 3, 1))
-        self.assertFalse(browser.allows_resume(uid, 1))
+        self.assertFalse(browser.allows_resume(uid, 1, self.bus))
         self.assertFalse(browser.allows_action(uid + 3, 1, -1, self.bus, self.player))

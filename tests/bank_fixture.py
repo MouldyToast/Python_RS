@@ -7,7 +7,6 @@ from api.combat.combat_commons.types import CombatState
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.inv_plugin.combat_equipment_ops import EquipCtx
 from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
 from api.player_output.interfaces import InterfaceState
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import count_dialog
@@ -32,7 +31,6 @@ class BankTestCase(TestCase):
         self.store.varp_names = self.loader.varp_ids
         self.store.varbit_names = self.loader.varbit_ids
         self.enterContext(patch.object(sym_resolve, "_loader", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
         sym_resolve.init_resolver(self.loader)
         self.bus = EventBus()
         self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)

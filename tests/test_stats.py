@@ -317,7 +317,7 @@ class PlayerStatsTests(unittest.TestCase):
         script = SlayerScript()
         script.startup(self.bus, server)
         script.rng = Random(1)
-        register_dialog_packets(server)
+        register_dialog_packets(self.bus, server.packet_registry)
         dispatcher = InteractionDispatcher(None, self.world)
         dispatcher.bus = self.bus
         self.inputs = PlayerInputProcess({}, dispatcher, self.bus, None, Mock(),

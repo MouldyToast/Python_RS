@@ -4,6 +4,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from engine.events.event_bus import EventBus
+from engine.packet_handler_registry import PacketHandlerRegistry
 from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from engine.game.player_queue import delay, process_queues
@@ -17,6 +19,8 @@ from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
 
 class PlacementEditTests(unittest.TestCase):
     def setUp(self):
+        self.bus = EventBus()
+        dialogs.register_dialog_packets(self.bus, PacketHandlerRegistry())
         self.model = SimpleNamespace(key="skiff", subscene_base=(100, 200), stats={})
         hotspot = SailingHotspotDefinition(0, 123, 103, 201, 1, 1, 0, 1, 199, (200, 201))
         self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
@@ -140,7 +144,7 @@ class PlacementEditTests(unittest.TestCase):
         self.assertTrue(self.session.ui.contains_modal(219))
 
     def choose(self, pick):
-        dialogs.handle_resume_pausebutton(self.session, (219, 1, pick), {})
+        dialogs.handle_resume_pausebutton(self.bus, self.session, (219, 1, pick), {})
 
     def test_replace_transfers_busy_to_the_panel_until_close(self):
         self.modify()

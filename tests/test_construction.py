@@ -37,11 +37,10 @@ class ConstructionPackets(MapTestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(COMMANDS))
-        self.enterContext(patch.dict(dialogs.PAUSEBUTTON_HANDLERS))
         self.bus = EventBus()
         self.server = SimpleNamespace(packet_registry=PacketHandlerRegistry(), persistence_registry=Mock(),
                                       map_loader=Mock(loc_angles={}), loc_world=Mock(loc_angles={}), _players={})
-        dialogs.register_dialog_packets(self.server)
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         self.climb_up = Mock()
         self.climb_down = Mock()
         self.bus.subscribe("loc_op1", 13497, self.climb_up)

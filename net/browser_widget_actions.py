@@ -1,5 +1,5 @@
 from api.config.refs import components, interfaces
-from api.player_output.dialogs import CONFIRM_DESTROY, PAUSEBUTTON_HANDLERS
+from api.player_output.dialogs import CONFIRM_DESTROY
 from api.player_output.interfaces import IfEvent, InterfaceState
 from net.interface_codecs import pack_combined, unpack_combined
 from net.packet_framing import JagBuf
@@ -147,15 +147,15 @@ class BrowserWidgetActions(InterfaceState):
         return (mounted and self.has_event(group, child, slot, IfEvent.IfScriptTrigger)
                 and bus.contains("if_script_trigger", uid))
 
-    def allows_resume(self, uid, slot):
+    def allows_resume(self, uid, slot, bus):
         if not (0 <= uid < 1 << 31 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        if not self.has_event(group, child, slot, IfEvent.PauseButton):
+        if not self.has_event(group, child, slot, IfEvent.PauseButton) or not bus.contains("pause_button", group):
             return False
         if (group, child) in CHAT_REPLIES:
             return self.modals.get(pack_combined(*components.chatbox_chatmodal)) == group
-        return group in SAILING_INTERFACES and self.is_open(group) and group in PAUSEBUTTON_HANDLERS
+        return group in SAILING_INTERFACES and self.is_open(group)
 
     def is_open(self, group):
         return self.contains_overlay(group) or self.contains_modal(group)

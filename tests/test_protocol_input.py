@@ -96,11 +96,12 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.flush.call_count, 2)
 
     def test_registered_dialog_callbacks_and_count(self):
-        dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
+        bus = self.inputs.bus = EventBus()
+        dialogs.register_dialog_packets(bus, self.registry)
         pause = Mock()
-        with patch.dict(dialogs.PAUSEBUTTON_HANDLERS, {291: pause}):
-            self.send(12, "56042301 0301")
-            pause.assert_called_once_with(self.player, 0x456, 387)
+        bus.subscribe("pause_button", 291, pause)
+        self.send(12, "56042301 0301")
+        pause.assert_called_once_with(session=self.player, child=0x456, sub=387)
         count = Mock()
         with patch.object(ui_api, "_runclientscript"):
             ui_api.count_dialog(self.player, "How many?", count)
@@ -114,7 +115,38 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         count.assert_called_once_with(128)
         string.assert_called_once_with("café")
         with self.assertRaises(ValueError):
-            dialogs.register_dialog_packets(SimpleNamespace(packet_registry=self.registry))
+            dialogs.register_dialog_packets(bus, self.registry)
+
+    def test_pause_handlers_are_unique_and_bound_to_the_receiving_registry(self):
+        receivers = []
+        for _ in range(2):
+            bus, registry = EventBus(), PacketHandlerRegistry()
+            dialogs.register_dialog_packets(bus, registry)
+            original = Mock()
+            bus.subscribe("pause_button", 291, original)
+            with self.assertRaisesRegex(ValueError, "pause_button"):
+                dialogs.register_modal_pausebutton(bus, 291, Mock())
+            with self.assertRaisesRegex(ValueError, "pause_button"):
+                dialogs.register_modal_selection(bus, dialogs.CHATMENU_OPTIONS, Mock())
+            with self.assertRaisesRegex(ValueError, "Opcode"):
+                dialogs.register_dialog_packets(EventBus(), registry)
+            receivers.append((registry.get(ClientProt.RESUME_PAUSEBUTTON[0]), original))
+
+        for receive, handler in receivers:
+            receive(self.player, bytes.fromhex("56042301 0301"), {})
+            handler.assert_called_once_with(session=self.player, child=0x456, sub=387)
+        receivers[0][1].assert_called_once()
+
+    def test_unknown_and_failing_pause_handlers_do_not_break_later_replies(self):
+        bus = EventBus()
+        dialogs.register_dialog_packets(bus, self.registry)
+        self.send(12, "56042301 0301")
+        handler = Mock(side_effect=[RuntimeError("failed reply"), None])
+        bus.subscribe("pause_button", 291, handler)
+        with self.assertLogs("rsprox.dialogs", "ERROR"):
+            self.send(12, "56042301 0301")
+        self.send(12, "56042301 0301")
+        self.assertEqual(handler.call_count, 2)
 
     def test_modal_and_unknown_registry_fallback(self):
         with patch("api.player_output.ui_api.if_close") as close:

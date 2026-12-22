@@ -84,6 +84,11 @@ class DoorAndGateTests(MapTestCase):
                                       map_loader=self.map_loader, combat_system=Mock(),
                                       persistence_registry=Mock(), _players={})
 
+        self.server.packet_registry = PacketHandlerRegistry()
+        register_dialog_packets(self.bus, self.server.packet_registry)
+        self.inputs = PlayerInputProcess({}, self.dispatcher, self.bus, None, Mock(),
+                                         packet_registry=self.server.packet_registry)
+
         def create_doors(*args, **kwargs):
             self.doors = DoorMechanics(*args, **kwargs)
             return self.doors
@@ -104,8 +109,7 @@ class DoorAndGateTests(MapTestCase):
     def start_skills(self):
         self.enterContext(patch("api.skills.production_task._TASK_ATTRS", []))
         with (patch.object(sym_resolve, "_loader", None),
-              patch("content.skills.construction.construction._register_commands"),
-              patch.dict("api.player_output.dialogs.PAUSEBUTTON_HANDLERS")):
+              patch("content.skills.construction.construction._register_commands")):
             sym_resolve.init_resolver(self.server.dumps_loader)
             PluginScan(("content.skills.construction", "content.skills.crafting")).start(
                 self.bus, self.server)
@@ -561,10 +565,6 @@ class DoorAndGateTests(MapTestCase):
         self.assert_live(*AL_KHARID)
 
     def toll_player(self):
-        self.server.packet_registry = PacketHandlerRegistry()
-        register_dialog_packets(self.server)
-        self.inputs = PlayerInputProcess({}, self.dispatcher, self.bus, None, Mock(),
-                                         packet_registry=self.server.packet_registry)
         south = AL_KHARID[0]
         player = self.player(south.x - 1, south.z)
         player.ui = InterfaceState(self.bus)

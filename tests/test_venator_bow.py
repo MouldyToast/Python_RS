@@ -5,6 +5,7 @@ from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState
 from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack, swing_ranged
 from api.combat.weapon_profile import ranged_profile
+from engine.packet_handler_registry import PacketHandlerRegistry
 from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from content.interfaces.bank import bank_item_ops
@@ -39,6 +40,7 @@ class VenatorBowTests(WeaponTestCase):
             npc_world=Mock(npcs_in_range=Mock(return_value=[self.primary, self.secondary, self.other])),
         )
         self.bus = EventBus()
+        dialogs.register_dialog_packets(self.bus, PacketHandlerRegistry())
         self.server.bus = self.bus
         venator.VenatorBowPlugin().startup(self.bus, self.server)
 
@@ -201,11 +203,11 @@ class VenatorBowTests(WeaponTestCase):
         def combine():
             self.assertTrue(self.bus.publish("held_op1", venator.SHARD, session=self.player))
             self.assertTrue(self.player.ui.contains_modal(229))
-            dialogs.handle_resume_pausebutton(self.player, (229, 4, -1), {})
+            dialogs.handle_resume_pausebutton(self.bus, self.player, (229, 4, -1), {})
             self.assertTrue(self.player.ui.contains_modal(219))
 
         def confirm(pick):
-            dialogs.handle_resume_pausebutton(self.player, (219, 1, pick), {})
+            dialogs.handle_resume_pausebutton(self.bus, self.player, (219, 1, pick), {})
 
         with (patch(module + "mes") as message, patch(module + "inv_send"),
               patch(module + "_synth_sound") as sound, patch(module + "item_statement") as result,

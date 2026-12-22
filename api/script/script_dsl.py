@@ -6,7 +6,7 @@ from engine.game.player_queue import is_delayed
 __all__ = [
     # NPC ops
     "on_op_npc", "on_npc_dialogue", "on_op_npc_generic",
-    "on_op_npc_t", "on_op_npc_t_specific", "on_op_npc_u", "on_op_npc_u_specific",
+    "on_op_npc_t", "on_op_npc_u", "on_op_npc_u_specific",
     # Loc ops
     "on_op_loc", "on_op_loc_generic",
     # Obj (ground item) ops
@@ -19,18 +19,11 @@ __all__ = [
     "on_if_button", "on_if_button_id", "on_main_button", "on_configured_button",
     "modal_open", "on_modal_button", "on_overlay_button", "on_if_script_trigger", "on_inventory_button",
     "on_if_open",
-    "on_if_button_t", "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
+    "on_modal_drag", "on_inventory_drag", "on_if_drag_id",
     # Player lifecycle
-    "on_player_login", "on_player_logout", "on_player_init",
-    "on_game_startup",
+    "on_player_login", "on_player_logout",
     # Equipment
     "on_wearpos_change",
-    # Timers
-    "on_npc_timer", "on_npc_timer_specific",
-    # Hits
-    "on_modify_npc_hit", "on_npc_hit",
-    # Commands
-    "on_command",
 ]
 
 
@@ -70,12 +63,6 @@ def on_op_npc_generic(bus, op, op_text, handler):
 def on_op_npc_t(bus, component_name, handler):
     key = sym_resolve.resolve_sym("component", component_name)
     bus.subscribe("npc_t", key, handler)
-
-
-def on_op_npc_t_specific(bus, npc_id, component_name, handler):
-    comp = sym_resolve.resolve_sym("component", component_name)
-    bus.subscribe("npc_t_specific",
-                  EventBus.compose_key(npc_id, comp), handler)
 
 
 def on_op_loc(bus, op, loc_id, handler):
@@ -186,11 +173,10 @@ def on_modal_button(bus, component, modal, handler, *, ops=(1,), dynamic=False, 
             return True
 
         on_if_buttonx_id(bus, *component, select)
-        return select
+        return
     if with_data or itemless:
         on_if_buttonx_id(bus, *component, lambda session, op, sub, obj: obj != -1)
     on_if_button_id(bus, *component, handle)
-    return handle
 
 
 def on_overlay_button(bus, component, handler, *, dynamic=False, with_data=False):
@@ -298,12 +284,6 @@ def on_if_open(bus, interface, handler):
     bus.subscribe("if_open", sym_resolve.resolve_sym("interface", interface), handler)
 
 
-def on_if_button_t(bus, sel_comp, tgt_comp, handler):
-    sel = sym_resolve.resolve_sym("component", sel_comp)
-    tgt = sym_resolve.resolve_sym("component", tgt_comp)
-    bus.subscribe("if_button_t", EventBus.compose_key(sel, tgt), handler)
-
-
 def on_modal_drag(bus, source, target, modal, handler, *, guard=None):
     from api.player_output.interfaces import IfEvent, pack_combined
 
@@ -355,50 +335,8 @@ def on_player_logout(bus, handler):
     bus.subscribe_unbound("session_logout", handler)
 
 
-def on_player_init(bus, handler):
-    bus.subscribe_unbound("player_init", handler)
-
-
-def on_game_startup(bus, handler):
-    bus.subscribe_unbound("game_startup", handler)
-
-
 def on_wearpos_change(bus, handler):
     bus.subscribe_unbound("wearpos_change", handler)
-
-
-def on_npc_timer(bus, timer_name, handler):
-    bus.subscribe("npc_timer", hash(timer_name), handler)
-
-
-def on_npc_timer_specific(bus, npc_id, timer_name, handler):
-    bus.subscribe("npc_timer_type",
-                  EventBus.compose_key(npc_id, hash(timer_name)),
-                  handler)
-
-
-def on_modify_npc_hit(bus, npc_id, handler):
-    bus.subscribe("npc_hit_modify", npc_id, handler)
-
-
-def on_npc_hit(bus, npc_id, handler):
-    bus.subscribe("npc_hit_impact", npc_id, handler)
-
-
-def on_player_queue(bus, queue_name, handler):
-    bus.subscribe("player_queue", hash(queue_name), handler)
-
-
-def on_player_queue_with_args(bus, queue_name, handler):
-    bus.subscribe("player_queue", hash(queue_name), handler)
-
-
-def on_npc_queue(bus, queue_name, handler):
-    bus.subscribe("npc_queue", hash(queue_name), handler)
-
-
-def on_command(bus, name, handler):
-    bus.subscribe("command", hash(name.lower()), handler)
 
 
 def on_op_held_u(bus, obj1_id, obj2_id, handler):
