@@ -1,5 +1,6 @@
 """Live boat and deck registry, following TSPS BoatManager.ts (affd3aa)."""
 
+from engine.world import current_world
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -64,16 +65,13 @@ class BoatRecord:
         return self._encode_deck_locs(self.sail_op_flags)
 
 
-_live_boats = {}
-
-
 def live_boats():
-    return _live_boats.values()
+    return current_world().live_boats.values()
 
 
 def register_live_boat(record):
     """Register a sailing boat or fixed ship."""
-    _live_boats[record.we_index] = record
+    current_world().live_boats[record.we_index] = record
     logger.info(f"WorldEntity: live boat registered index="
                 f"{record.we_index} type={record.type_id} rider="
                 f"{getattr(record.rider_session, 'username', '?')}")
@@ -81,7 +79,7 @@ def register_live_boat(record):
 
 def unregister_live_boat(we_index):
     """Stop tracking a boat. Its region owns deck cleanup."""
-    if _live_boats.pop(we_index, None) is not None:
+    if current_world().live_boats.pop(we_index, None) is not None:
         logger.info(f"WorldEntity: live boat unregistered "
                     f"index={we_index}")
 
@@ -98,7 +96,7 @@ def dispose_boat(record):
 
 def get_live_boat(we_index):
     """BoatRecord for a live boat index, or None."""
-    return _live_boats.get(we_index)
+    return current_world().live_boats.get(we_index)
 
 
 @dataclass(frozen=True)
@@ -144,7 +142,7 @@ def boat_at(x, z):
     """Find the live deck containing an instance tile."""
     if not in_instance_area(x):
         return None
-    for rec in _live_boats.values():
+    for rec in current_world().live_boats.values():
         if rec.region is not None and rec.region.contains(x, z):
             return rec
     return None

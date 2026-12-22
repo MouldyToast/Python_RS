@@ -1,3 +1,4 @@
+from engine.world import current_world
 from copy import copy
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -18,7 +19,6 @@ from api.inv_plugin.combat_equipment_ops import _update_combat_tab
 from api.player.worn.equipment_checks import is_crystal_bow
 from api.stats.stats import STAT_RANGED
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.loc_world import _zone_queue
 from content.items.blade_of_saeldor import BLADE
 from content.items.bow_of_faerdhinen import BOW
 from engine.game.item import item_meta, item_stack
@@ -441,7 +441,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                     return False
                 combat._pvn_ranged_accuracy.roll_ranged_accuracy.side_effect = roll
                 state = CombatState()
-                self.addCleanup(_zone_queue.clear_pending)
+                self.addCleanup(current_world().zone_updates.clear_pending)
                 ground = GroundObjRegistry()
                 with (
                     patch(path + "_play_player_anim"), patch(path + "_play_npc_anim"),
@@ -575,7 +575,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
         npc_combat._pvn_ranged_max_hit.get_max_hit.return_value = 8
         accuracy = npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy
         accuracy.side_effect = [False, True]
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         ground = GroundObjRegistry()
         path = "api.combat.combat_scripts.combat_pvn."
         with (
@@ -854,7 +854,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                     return True
 
                 npc_combat._pvn_ranged_accuracy.roll_ranged_accuracy.side_effect = check_roll
-                self.addCleanup(_zone_queue.clear_pending)
+                self.addCleanup(current_world().zone_updates.clear_pending)
                 ground = GroundObjRegistry()
                 with (
                     patch(path + "_broadcast_proj_anim") as broadcast,

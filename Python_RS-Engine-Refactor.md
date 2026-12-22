@@ -8,9 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C8 only.** Read [GameServer](game_server.py) in full.
-Trace state shared between worlds from startup through shutdown and compare
-ownership with [pinned OpenRune][or] before editing.
+**Next action — C9 only.** Read [sailing_trim.py](content/skills/sailing/sailing_trim.py)
+in full. Trace the player sequence and helm loc animation through tick_helm
+and observer output. Compare with [pinned OpenRune][or] before editing.
 
 ## Roadmap
 
@@ -52,22 +52,11 @@ cancellation or failure handling.
 
 - [x] **C6 (5)** — Firemaking, Hunter and player combat already share step_away. It now checks BLOCK_PLAYERS like normal movement. Direction order, forced walks and NPC rules remain separate. Overlap, removal and full suites passed. [082f743](https://github.com/MouldyToast/Python_RS/commit/082f7435b7fe436827ebfb8b31a037f41eb27fa6)
 
-- [x] **C7 (4)** — All queued NPC hits share IncomingHit. Melee requires the original type. Ranged, magic and typeless rolls survive form changes. Reflection, poison and HitImpact require the original form and life. Lifecycle and full suites passed.
+- [x] **C7 (4)** — All queued NPC hits share IncomingHit. Melee requires the original type. Ranged, magic and typeless rolls survive form changes. Reflection, poison and HitImpact require the original form and life. Lifecycle and full suites passed. [94889ee](https://github.com/MouldyToast/Python_RS/commit/94889ee665f44590f305e25adf404435c4a67a14)
 
 #### P2 — Ownership and duplicate scheduling
 
-- [ ] **C8. Isolate world-owned state (6, 7, 9).**
-  With two service sets, the first world's controller and post-tick phases
-  ran the second world's scheduled callback and ground drop. Trace
-  [GameServer](game_server.py), instance and region managers, ground items,
-  [zone updates](engine/game/loc_world.py), [boats](api/sailing/boat_manager.py)
-  and [bots](api/cheat/bot.py). Region, zone, boat and bot isolation
-  still need independent checks.
-
-  **Verify** interleaved worlds with overlapping slots, coordinates and names,
-  then shutdown and restart one. Check callbacks, expiry, copied-zone lookup,
-  area flags, zone clearing, sailing and bot cleanup. Migrate affected callers
-  to existing world owners and search for remaining global access.
+- [x] **C8 (6, 7, 9)** — Bound controllers, regions, encounters, drops, zone delivery, observers, sailing, bots and startup registrations to each server. Removed shared live registries. Deck events retain their own cadence. Two native worlds, restart, full suites and live browser login passed.
 
 - [ ] **C9. Review sailing trim timing (1, 2).**
   [Trim](content/skills/sailing/sailing_trim.py) queues a four-tick loop

@@ -1,3 +1,4 @@
+from engine.world import current_world
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -26,8 +27,8 @@ class StaticShipOptionTests(unittest.TestCase):
         self.boat = BoatRecord(1024, pose, None, region, 9, 2, 4, b"", None, lambda _: ())
         self.ship = ships.StaticShip(ZENITH, self.boat)
         self.bus = EventBus()
-        self.enterContext(patch.object(ships, "_ships", {1024: self.ship}))
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.boat}))
+        self.enterContext(patch.object(current_world(), "static_ships", {1024: self.ship}))
+        self.enterContext(patch.object(current_world(), "live_boats", {1024: self.boat}))
 
     def test_board_and_leave_move_occupancy_to_deck_not_root_anchor(self):
         player = self.session
@@ -104,7 +105,7 @@ class StaticShipOptionTests(unittest.TestCase):
         owner = SimpleNamespace(username="Owner")
         region = SimpleNamespace(base_x=6200, base_z=40)
         moving = BoatRecord(1025, state, owner, region, 0, 1, 1, b"", None, lambda _: ())
-        self.enterContext(patch("api.sailing.boat_manager._live_boats",
+        self.enterContext(patch.object(current_world(), "live_boats",
                                 {1024: self.boat, 1025: moving}))
         attach_deck(owner, moving, steering=state)
         owner.build_center_x, owner.build_center_z = 3054, 3193
@@ -140,7 +141,7 @@ class StaticShipOptionTests(unittest.TestCase):
         region = SimpleNamespace(base_x=6200, base_z=40)
         origin = BoatRecord(1025, state, session, region, 0, 1, 1, b"", None, lambda _: ())
         live = {1024: self.boat, 1025: origin}
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
+        self.enterContext(patch.object(current_world(), "live_boats", live))
         self.enterContext(patch.object(ships, "telejump"))
         attach_deck(session, origin, steering=state)
         tracker = session.we_tracker

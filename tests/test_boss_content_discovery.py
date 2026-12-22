@@ -1,5 +1,6 @@
 """Check that server startup finds specs and instance plugins in boss packages."""
 
+from engine.world import current_world
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -34,7 +35,7 @@ class BossContentDiscoveryTest(unittest.TestCase):
         )
         bus = EventBus()
         with (
-            patch("api.bosses.runtime.boss_combat.encounter_registry", registry),
+            patch.object(current_world(), "encounters", registry),
             patch("api.instances.instance_script.get_instance_manager", return_value=object()),
         ):
             result = load_npc_content(entity_defs, package="content.bosses", server=server)

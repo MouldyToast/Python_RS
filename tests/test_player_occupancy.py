@@ -121,7 +121,7 @@ class PlayerOccupancyTests(unittest.TestCase):
         self.assertEqual(self.collision.get(100, 100, 0), BLOCK_NPCS)
 
     def test_bot_registration_and_clear_share_the_session_rules(self):
-        self.enterContext(patch.object(bot, "_BOTS", []))
+        self.enterContext(patch.object(self.server, "bots", [], create=True))
         for name in ("_init_combat", "equip_bot", "_msg"):
             self.enterContext(patch.object(bot, name))
         actor = bot.spawn_bot(self.server, "Bot", 100, 100)

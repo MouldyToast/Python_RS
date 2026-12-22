@@ -1,3 +1,4 @@
+from engine.world import current_world
 import asyncio
 import json
 from collections import deque
@@ -1049,7 +1050,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.assertIsNone(player.magic_home_tele)
                     self.tick(player)
                 elif reason == "denied":
-                    with patch("engine.game.teleport._VALIDATORS", [lambda *_: "Blocked"]):
+                    with patch.object(current_world(), "teleport_validators", [lambda *_: "Blocked"]):
                         self.tick(player)
                     self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
                 else:
@@ -1341,7 +1342,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 player.interaction = action = SimpleNamespace(pathing_target=object())
                 set_route(player, player.cur_x + 1, player.cur_z)
                 denial = "Blocked" if reason == "denied" else None
-                with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                with patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                     self.cast(player, 60, op=2 if reason == "invalid_op" else 1)
                 if reason == "success":
                     self.assertEqual(inv[:5], [None, None, None, None, (1963, 1)])
@@ -1488,7 +1489,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         for op, message in ((2, b"Blocked"), (4, b"Varrock achievement diary")):
             with self.subTest(op=op):
                 player = self.tablet_player()
-                with patch("engine.game.teleport._VALIDATORS", [lambda *_: "Blocked"]):
+                with patch.object(current_world(), "teleport_validators", [lambda *_: "Blocked"]):
                     self.send_input(player, *client_encoders.if_buttonx(149 << 16, op, 3, 8007))
                 self.assertTrue(any(message in c.args[1] for c in player.packet_writer.send_raw.call_args_list))
                 self.assertFalse(is_delayed(player))
@@ -1523,7 +1524,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         logout.process()
                     snapshot = list(inv)
                     denial = "Blocked" if cause == "denial" else None
-                    with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                    with patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                         self.tick(player)
                     self.assertEqual(player.varps.get_varbit(12393), 0)
                     self.assertFalse(is_delayed(player))
@@ -1607,7 +1608,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player = self.tablet_player(8013)
         self.send_input(player, *client_encoders.if_buttonx(149 << 16, 6, 3, 8013))
         self.assertFalse(is_delayed(player))
-        with patch.object(instance_region, "_manager", None):
+        with patch.object(current_world(), "instance_regions", None):
             self.send_input(player, *client_encoders.if_buttonx(149 << 16, 4, 3, 8013))
             for _ in range(4):
                 self.tick(player)
@@ -1620,7 +1621,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.server.map_loader.loc_angles = {}
         self.server.map_loader.static_locs = {}
         self.regions = instance_region.InstanceRegionManager(self.server.map_loader)
-        self.enterContext(patch.object(instance_region, "_manager", self.regions))
+        self.enterContext(patch.object(current_world(), "instance_regions", self.regions))
         self.assertEqual(PluginScan("content.skills.construction").start(self.bus, self.server), 1)
         self.repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
         self.saver = AccountSavingService(self.repo, self.server.persistence_registry)
@@ -1722,8 +1723,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 before = list(_get_inv(player))
                 denial = "Blocked" if reason == "blocked" else None
                 manager = None if reason == "no manager" else self.regions
-                with patch.object(instance_region, "_manager", manager), patch(
-                        "engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                with patch.object(current_world(), "instance_regions", manager), patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                     self.cast(player, 34, op=2 if reason == "outside" else 1)
                 if missing:
                     self.assertIsNone(getattr(player, "poh_house", None))
@@ -1754,8 +1754,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     player.poh_house = None
                 denial = "Blocked" if reason == "blocked" else None
                 manager = None if reason == "no manager" else self.regions
-                with patch.object(instance_region, "_manager", manager), patch(
-                        "engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                with patch.object(current_world(), "instance_regions", manager), patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                     self.tick(player)
                 self.assertEqual(self.regions.region_count, 0)
                 self.assertEqual(_get_inv(player)[:3], [None] * 3)
@@ -1824,7 +1823,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.stats[STAT_MAGIC][1], xp)
         self.assertEqual(self.regions.region_count, 0)
         inv[:3] = cost[:3]
-        with patch.object(instance_region, "_manager", None):
+        with patch.object(current_world(), "instance_regions", None):
             self.cast(player, 34, op=2)
             for _ in range(4):
                 self.tick(player)
@@ -2093,7 +2092,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif outcome == "logout":
                     PlayerLogoutProcess(self.server._players, Mock()).queue_logout(player)
                 denial = "Blocked" if outcome == "blocked" else None
-                with patch("engine.game.teleport._VALIDATORS", [lambda *_: denial]):
+                with patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                     self.tick(player)
                 landed = outcome in ("success", "alternate")
                 self.assertEqual(self.server.map_loader.load_area.called, landed)
@@ -2103,7 +2102,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.varps.get_varp(892), 0)
 
     def telegrab_player(self):
-        self.zones = self.enterContext(patch("engine.game.loc_world._zone_queue", ZoneUpdateQueue()))
+        self.zones = self.enterContext(patch.object(current_world(), "zone_updates", ZoneUpdateQueue()))
         player = self.mark_player()
         player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
         player.build_center_x, player.build_center_z = player.cur_x, player.cur_z
@@ -2137,7 +2136,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[2], (27624, 1))
         self.assertEqual(item_meta(inv[2]), {"charges": 17})
         self.assertFalse(ground.find_at(*obj.coord_key))
-        PlayerZoneUpdateProcessor(None)._send_transient(player, {zone_key(*obj.coord_key)}, self.server.tick)
+        PlayerZoneUpdateProcessor(SimpleNamespace(world=current_world()))._send_transient(player, {zone_key(*obj.coord_key)}, self.server.tick)
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
             zone_codecs.obj_del(27624, 1, *obj.coord_key),
@@ -2980,8 +2979,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(npc.frozen_until, 126 if weapon == 4675 else 128)
 
     def prepare_ancient_area(self, child):
-        self.enterContext(patch("engine.game.multiway_areas._index", None))
-        init_multiway_areas()
+        self.enterContext(patch.object(current_world(), "multiway_areas", init_multiway_areas()))
         player, target = self.prepare_hold(child)
         player.stats[STAT_MAGIC] = [99, xp_for_level(99) * 100]
         player.cur_x, player.cur_z = 3101, 3143
@@ -3216,7 +3214,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[:4], [None] * 4)
         effect = EffectInterpreter(self.equipment, player, player.combat, npc, defs, None,
                                    SimpleNamespace(last_ability_name="melee"), 108)
-        with (patch("api.combat.combat_scripts.combat_nvp.encounter_registry.lookup", return_value=None),
+        with (patch.object(current_world().encounters, "lookup", return_value=None),
               patch("api.combat.combat_scripts.combat_nvp.hit_chance", return_value=0) as ordinary,
               patch("api.bosses.runtime.effect_interpreter.hit_chance", return_value=0) as scripted):
             _npc_swing(self.equipment, player, player.combat, npc, defs, 108)
@@ -3298,7 +3296,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player, npc = self.prepare_hold(88)
         player.hp = 5
         self.cast_hold(player, npc, 88)
-        with patch("api.combat.hit.npc_hit_processor.encounter_registry.current",
+        with patch.object(current_world().encounters, "current",
                    return_value=SimpleNamespace(invulnerable=True)):
             self.land_hold(player)
         self.assertEqual((npc.hp, player.hp), (79, 5))
@@ -3939,7 +3937,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                                 attack_melee=0, attack_magic=0, attack_ranged=0,
                                 melee_strength=0, magic_strength=0, ranged_strength=0)
         with (
-            patch("api.combat.combat_scripts.combat_nvp.encounter_registry.lookup", return_value=None),
+            patch.object(current_world().encounters, "lookup", return_value=None),
             patch("random.random", return_value=0),
             patch("random.randint", return_value=12) as roll,
         ):

@@ -176,7 +176,7 @@ class WelcomeLoginTests(unittest.TestCase):
                                     await page.set_viewport_size({"width": 1120, "height": 680})
                                     await self.verify_side_frame(page, session)
                                     await self.verify_chatbox(page)
-                                    await self.verify_inventory_clicks(page, session, trace, server.game.loc_world)
+                                    await self.verify_inventory_clicks(page, session, trace, server.game)
                                 await self.disconnect(page, server)
 
                             if only in (None, "mobile"):
@@ -694,7 +694,8 @@ class WelcomeLoginTests(unittest.TestCase):
                 !client.chatHistory.getMessagesOfType(2).some(line => line.text === "::pos");
         }""")
 
-    async def verify_inventory_clicks(self, page, session, trace, loc_world):
+    async def verify_inventory_clicks(self, page, session, trace, game):
+        loc_world = game.loc_world
         inventory = page.locator("canvas.widget-overlay[data-active-group='149']:not([hidden])")
         await inventory.wait_for(timeout=60000)
         slots = await page.wait_for_function("""() => {
@@ -806,7 +807,6 @@ class WelcomeLoginTests(unittest.TestCase):
         await self.use_knife(page, trace, loc["point"], hit["interactId"], hit["tileX"], hit["tileY"])
         await page.wait_for_function("() => !window.testWidgetsOverlay().client.clientState.selectedItem")
 
-        from engine.game.loc_world import send_loc_anim
         from engine.game.teleport import telejump
 
         # Native loc add/delete updates replace the installed tile metadata and pickable model.
@@ -834,7 +834,7 @@ class WelcomeLoginTests(unittest.TestCase):
             return loc?.prepared && loc.frame === -1 && loc;
         }""", timeout=35000)
         resting = await resting.json_value()
-        send_loc_anim(3208, 3219, 0, 10, 0, 497)
+        game.zone_updates.queue_loc_anim(3208, 3219, 0, 10, 0, 497)
         playing = await page.wait_for_function("""() => {
             const loc = window.testCurrentScene()?.testLocAnimation(23131, 3208, 3219);
             return loc?.seqId === 497 && loc.frame > 0 && loc;
@@ -856,7 +856,7 @@ class WelcomeLoginTests(unittest.TestCase):
         # The normal rebuild path can stop a default animation and restore it.
         shapes = await page.evaluate("() => window.testCurrentScene().testLocAnchors(3205, 3221).base")
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
-        send_loc_anim(3205, 3221, 0, packed & 63, packed >> 6, -1)
+        game.zone_updates.queue_loc_anim(3205, 3221, 0, packed & 63, packed >> 6, -1)
         await page.wait_for_function("""() => {
             const loc = window.testCurrentScene()?.testLocAnimation(24970, 3205, 3221);
             return loc?.override === -1 && loc.frame === -1;
@@ -866,9 +866,7 @@ class WelcomeLoginTests(unittest.TestCase):
             return loc?.override === null && loc.seqId === 478 && loc.frame >= 0;
         }""", timeout=30000)
 
-        from api.instances.instance_region import get_region_manager
-
-        region = get_region_manager().allocate_zoned([
+        region = game.instance_regions.allocate_zoned([
             (0, 0, 0, 401, 400, 0, 1),  # Flower 1187, rotated SW anchor (3, 1).
             (1, 0, 0, 400, 402, 0, 1),  # Fireplace 24970, rotated SW anchor (5, 2).
         ], 2, 1)
@@ -895,7 +893,7 @@ class WelcomeLoginTests(unittest.TestCase):
         x, z = region.base_x + 13, region.base_z + 2
         shapes = await page.evaluate("([x, z]) => window.testCurrentScene().testLocAnchors(x, z).base", [x, z])
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
-        send_loc_anim(x, z, 0, packed & 63, packed >> 6, 478)
+        game.zone_updates.queue_loc_anim(x, z, 0, packed & 63, packed >> 6, 478)
         await page.wait_for_function("""([x, z]) => {
             const loc = window.testCurrentScene()?.testLocAnimation(24970, x, z);
             return loc?.override === 478 && loc.seqId === 478 && loc.frame >= 0;

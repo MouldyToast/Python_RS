@@ -1,3 +1,4 @@
+from engine.world import current_world
 from collections import deque
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -76,7 +77,7 @@ from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.messages import MoveGameClick
 from net.protocol import encode_game_click, encode_if_open_sub, encode_inv_full, encode_inv_partial, encode_varp
 from api.cache.cache_store import CacheStore
-from engine.game.loc_world import LocWorld, _zone_queue
+from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
@@ -327,7 +328,7 @@ class FoodTests(unittest.TestCase):
                          [self.update(26, 27)])
 
     def test_partial_rewards_drop_only_excess_and_expire_on_tick(self):
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         self.server.ground_objs = ground = GroundObjRegistry()
         self.inv[:] = [(385, 1)] * 27 + [None]
         self.inv[0] = (995, 2147483646)
@@ -347,7 +348,7 @@ class FoodTests(unittest.TestCase):
         hunter = HunterPlugin()
         hunter.server = self.server
         self.server.loc_world = Mock()
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         self.server.ground_objs = ground = GroundObjRegistry()
         kind = SimpleNamespace(item_id=10008, d=SimpleNamespace(player_anim=5212, take_synth=1))
         x, z = self.player.cur_x, self.player.cur_z
@@ -1380,7 +1381,7 @@ class FoodTests(unittest.TestCase):
             start = 2 + 5 * slot if slot < 6 else 5 * (slot - 6)
             self.store.defs[14346 + slot] = (3588 if slot < 6 else 3589, start, start + 4)
             self.store.defs[14362 + slot] = (3590, slot + 2, slot + 2)
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         if cached:
             cache = CacheStore(TEST_CACHE)
             self.addCleanup(cache.close)
@@ -1402,8 +1403,8 @@ class FoodTests(unittest.TestCase):
         self.server.npc_world = NpcWorld(npc_types={ghost.id: ghost})
         self.server._players = {1: self.player}
         self.manager = InstanceManager(regions, self.server)
-        self.enterContext(patch("api.instances.instance_manager._manager", self.manager))
-        self.enterContext(patch.object(teleport, "_VALIDATORS", []))
+        self.enterContext(patch.object(current_world(), "instance_manager", self.manager))
+        self.enterContext(patch.object(current_world(), "teleport_validators", []))
         self.server.persistence_registry = PersistenceRegistry()
         self.server.obj_types = {
             obj: SimpleNamespace(cost=self.defs.objs[obj].get_int("cost", 1),
@@ -1985,7 +1986,7 @@ class FoodTests(unittest.TestCase):
 
     def enter_crondis(self):
         instance = self.enter_toa()
-        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
         self.server.map_loader = Mock()
         self.raid_door(46161, 2)
         return instance, instance.toa_raid.game_state["crondis"]
@@ -2106,8 +2107,7 @@ class FoodTests(unittest.TestCase):
         for npc_id, spec in _build_melee_specs(
                 crocodile_lvl71.__name__, crocodile_lvl71, crocodile_lvl71.npc_ids, defs):
             registry.register(npc_id, spec, {}, crocodile_lvl71.__name__)
-        for module in ("api.combat.combat_scripts.combat_nvp", "api.bosses.runtime.boss_combat"):
-            self.enterContext(patch(module + ".encounter_registry", registry))
+        self.enterContext(patch.object(current_world(), "encounters", registry))
         self.inv[0] = (27295, 1)
         self.fill_container()
         self.advance_death(4)
@@ -2819,7 +2819,7 @@ class FoodTests(unittest.TestCase):
         member = self.new_player("Member", 2)
         instance = self.enter_toa(member=member)
         self.server.map_loader = Mock()
-        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
         self.raid_door(46161, 2)
         self.advance_death(2)
         state = instance.toa_raid.game_state["crondis"]
@@ -3475,9 +3475,9 @@ class FoodTests(unittest.TestCase):
         with patch.object(self.toa, "_queue_zebak_hit") as hit:
             self.toa._acid_damage(instance, hazards)
             hit.assert_not_called()
-        with patch("engine.game.loc_world._zone_queue") as queue:
+        with patch.object(current_world(), "zone_updates") as queue:
             self.toa._clear_zebak_hazards(instance, hazards)
-            queue.queue_loc_del.assert_called_once_with(x=x + 1, z=z, level=0, shape=10, angle=0)
+            queue.queue_loc_del.assert_called_once_with(x + 1, z, 0, 10, 0)
         self.assertEqual(world.remaining_ticks(x, z, 0, 10), 7)
         self.assertTrue(current.remove())
 
@@ -3700,7 +3700,7 @@ class FoodTests(unittest.TestCase):
         instance = self.enter_toa()
         regions = self.manager._regions_backend
         self.server.map_loader = Mock()
-        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
 
         def layout(mx, mz, levels, x, z, region):
             regions._map_loader.loc_angles[x + 35, z + 40, 0, 45415] = (10, 0)
@@ -3884,7 +3884,7 @@ class FoodTests(unittest.TestCase):
         self.advance_death(7)
         self.land_acid(instance, hazards, (self.player.cur_x, self.player.cur_z))
         hazards["encounter"].schedule(3, self.toa._spawn_waves, instance, hazards)
-        with patch("engine.game.loc_world._zone_queue") as queue:
+        with patch.object(current_world(), "zone_updates") as queue:
             self.advance_death(2)
             queue.queue_loc_del.assert_called_once()
         self.assertNotIn("zebak", raid.game_state)
@@ -4194,7 +4194,7 @@ class FoodTests(unittest.TestCase):
     def test_crondis_retry_gives_eight_locusts(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
-        self.enterContext(patch("engine.game.ground_obj._registry", self.server.ground_objs))
+        self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
         self.toa._go_to_room(instance, "crondis")
         raid = instance.toa_raid
         room = raid.room_states["crondis"]

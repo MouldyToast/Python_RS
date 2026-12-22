@@ -199,7 +199,7 @@ class CombatSystem:
         yield from self.burns.pending_npcs()
         yield from self.npc_toxins.pending_npcs()
         if any(session.logged_in for session in sessions):
-            yield from pending_bot_hits()
+            yield from pending_bot_hits(self.server.bots)
         for session in sessions:
             if session.logged_in and session.combat is not None:
                 for hit in session.combat.pending_hits:

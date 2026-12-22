@@ -1,3 +1,4 @@
+from engine.world import current_world
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -607,24 +608,16 @@ class InstanceManager:
         self._scheduled = [action for action in self._scheduled if action.current(self.sessions)]
 
 
-_manager = None
-
-
-def init_instance_manager(region_manager, server, **kwargs):
-    global _manager
-    _manager = InstanceManager(region_manager, server, **kwargs)
-    return _manager
-
 
 def get_instance_manager():
-    return _manager
+    return current_world().instance_manager
 
 
 def in_multiway(session):
     """True when the player stands in a multiway instance (rsmod
     inMultiCombat).  Consulted by the combat single-combat gates -
     non-instance areas remain single-combat."""
-    mgr = _manager
+    mgr = get_instance_manager()
     if mgr is None:
         return False
     inst = mgr.session_for_player(session)

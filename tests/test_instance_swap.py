@@ -1,3 +1,4 @@
+from engine.world import current_world
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -9,7 +10,7 @@ from content.bosses.toa.instance import ToaInstanceScript, ROOMS
 from content.bosses.toa.toa_mechanics import RaidState
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.loc_world import LocWorld, _zone_queue
+from engine.game.loc_world import LocWorld
 from engine.game.movement import telejump
 from engine.game.npc_world import NpcWorld
 from net.player_info import PlayerInfoState
@@ -19,7 +20,7 @@ from tests.test_instance_region import new_loader
 
 class RoomReplacement(TestCase):
     def setUp(self):
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         self.loader = new_loader()
         self.regions = InstanceRegionManager(self.loader)
         self.world = self.regions.loc_world = LocWorld(self.loader.collision, {})
@@ -63,7 +64,7 @@ class RoomReplacement(TestCase):
         self.assertEqual(self.regions.region_count, 0)
         self.assertFalse(self.manager._scheduled)
         self.assertFalse(self.regions._zone_copy or self.loader.collision.zone_count)
-        self.assertFalse(list(self.world.visual_changes()) or _zone_queue.pending)
+        self.assertFalse(list(self.world.visual_changes()) or current_world().zone_updates.pending)
         slots = [self.regions.allocate([257]) for _ in range(2)]
         self.assertEqual({r.slot for r in slots}, {0, 1})
         self.ground.tick(12)

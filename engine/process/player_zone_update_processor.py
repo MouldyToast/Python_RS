@@ -2,7 +2,6 @@
 from engine.process.player_build_area_processor import root_position
 from engine.game.zone_updates import zone_key
 from engine.game import loc_world as _lw
-from engine.game.ground_obj import get_ground_objs
 from net import zone_codecs
 from net.session_output import send
 
@@ -13,6 +12,7 @@ BUILD_AREA_ZONES = 13         # 104-tile build area = 13 zones per axis
 class PlayerZoneUpdateProcessor:
     def __init__(self, loc_world):
         self.loc_world = loc_world
+        self.world = loc_world.world
 
     def process(self, session, tick=0):
         # Deck events are sent separately in entity context.
@@ -35,7 +35,7 @@ class PlayerZoneUpdateProcessor:
         GameCycle AFTER every active session has been processed.
         (Moved from LocWorld; OpenRune finalizePostTick calls
         zoneUpdates.clearPendingZoneUpdates().)"""
-        _lw._zone_queue.clear_pending()
+        self.world.zone_updates.clear_pending()
 
     # ------------------------------------------------------------------
     # Internals
@@ -75,7 +75,7 @@ class PlayerZoneUpdateProcessor:
                 _lw._send_loc_add_to(session, entry["id"], x, z, level,
                                      entry["shape"], entry["angle"])
 
-        registry = get_ground_objs()
+        registry = self.world.ground_objs
         if registry is not None:
             for obj in registry.in_zone(zk):
                 self._send_obj(session, obj, "obj_add", tick)
@@ -99,7 +99,7 @@ class PlayerZoneUpdateProcessor:
         `zones`. Zone membership subsumes the old _session_sees()
         build-area + level check: the visible set is built at the
         session's level and clipped to their build area."""
-        for zkey, kind, p in _lw._zone_queue.pending:
+        for zkey, kind, p in self.world.zone_updates.pending:
             if zkey not in zones:
                 continue
             if kind == 'loc_del':

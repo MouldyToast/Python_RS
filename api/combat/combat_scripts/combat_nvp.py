@@ -16,7 +16,7 @@ from engine.game.npc_world import is_npc_frozen, npc_effective_level
 from api.areas.multiway import npc_in_multiway
 from api.bosses.runtime.boss_fx import send_npc_projectile
 from api.combat.combat_position import edge_distance
-from api.bosses.runtime.encounter_registry import encounter_registry
+from engine.world import current_world
 
 from api.combat.combat_commons import defend_anim_data
 from api.combat.combat_commons import (
@@ -238,7 +238,7 @@ def npc_style_rolls(equipment, session, npc, defs, hit_type):
 
 
 def _npc_swing(equipment, session, st, npc, defs, tick):
-    entry = encounter_registry.lookup(npc.type_id)
+    entry = current_world().encounters.lookup(npc.type_id)
     if entry is not None:
         from api.bosses.runtime.boss_combat import npc_swing_spec
         npc_swing_spec(equipment, session, st, npc, defs, tick, entry)

@@ -1,5 +1,6 @@
 """Workbench runtime tests over genuine packed revision-243 item definitions."""
 
+from engine.world import current_world
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -161,7 +162,7 @@ class WorkbenchTests(TestCase):
     def test_workbench_uses_deck_position_and_live_vessel_identity(self):
         recipe = self.definitions.hull[7]
         boats = {9: SimpleNamespace(allocation=object())}
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", boats))
+        self.enterContext(patch.object(current_world(), "live_boats", boats))
         for change in ("board", "leave", "deck", "reallocate", "sail"):
             with self.subTest(change=change):
                 self.session.invs[INV_INVENTORY] = self.inv = Inv(INV_INVENTORY, len(self.inv))

@@ -1,9 +1,7 @@
 __all__ = [
     "InvisibleLevels",
     "XpModifiers",
-    "invisible_levels",
     "stat_advance",
-    "xp_modifiers",
 ]
 
 import logging
@@ -60,18 +58,16 @@ class InvisibleLevels:
         return total
 
 
-xp_modifiers = XpModifiers()
-invisible_levels = InvisibleLevels()
-
-
 def stat_advance(session, stat_id, xp, mult=1.0):
+    from engine.world import current_world
+
     if xp <= 0:
         return 0.0
     rate = (XP_RATE
             * XP_RATE_OVERRIDES.get(stat_id, 1.0)
             * getattr(session, "xp_rate", 1.0)
             * mult
-            * xp_modifiers.multiplier(session, stat_id))
+            * current_world().xp_modifiers.multiplier(session, stat_id))
     awarded = xp * rate
     _add_xp(session, stat_id, round(awarded * 100))
     return awarded

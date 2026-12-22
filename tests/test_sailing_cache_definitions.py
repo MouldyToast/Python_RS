@@ -1,3 +1,4 @@
+from engine.world import current_world
 import json
 import os
 import unittest
@@ -109,9 +110,9 @@ class SailingPackedCacheTests(unittest.TestCase):
         server = SimpleNamespace(sailing_content=content, world_entity_types={})
         manager = InstanceRegionManager(Mock(collision=CollisionFlagMap(), loc_angles={}, static_locs={}))
         live = {}
-        self.enterContext(patch("api.instances.instance_region._manager", manager))
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
-        self.enterContext(patch("api.sailing.boat_scene._we_index_next", 1024))
+        self.enterContext(patch.object(current_world(), "instance_regions", manager))
+        self.enterContext(patch.object(current_world(), "live_boats", live))
+        self.enterContext(patch.object(current_world(), "next_we_index", 1024))
         registry = PersistenceRegistry()
         segment = gangplank.SailingPersistence()
         registry.register(segment)

@@ -1,4 +1,4 @@
-__all__ = ["EncounterRegistry", "RegisteredSpec", "encounter_registry"]
+__all__ = ["EncounterRegistry", "RegisteredSpec"]
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping
@@ -90,10 +90,3 @@ class EncounterRegistry:
         """Test harness reset - never called by the server."""
         self._specs.clear()
         self._encounters.clear()
-
-
-# Module singleton (Kotlin @Singleton, PluginScript no-DI convention).
-encounter_registry = EncounterRegistry()
-
-
-

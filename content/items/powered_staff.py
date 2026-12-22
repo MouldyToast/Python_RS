@@ -12,7 +12,7 @@ from api.player_output.output import (
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import LocWorld
+from engine.world import current_world
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile
 
@@ -179,7 +179,7 @@ class PoweredStaff(MagicWeapon):
                     _send_npc_spotanim(caster, npc.index, graphic, height=height)
                 if sound is not None:
                     viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level)
-                    LocWorld.play_loc_sound(npc.cur_x, npc.cur_z, npc.level, sound, viewers,
+                    current_world().zone_updates.queue_sound(npc.cur_x, npc.cur_z, npc.level, sound, viewers,
                                             10, limit_range=False)
             if self.land_sound is not None and caster.hp > 0:
                 _synth_sound(caster, self.land_sound)
@@ -196,6 +196,6 @@ class PoweredStaff(MagicWeapon):
     @staticmethod
     def send_sound(session, x, z, level, sound, delay=0):
         viewers = (v for v in _observers_of(x, z, level) if v is not session)
-        LocWorld.play_loc_sound(x, z, level, sound, viewers, 10, delay=delay)
+        current_world().zone_updates.queue_sound(x, z, level, sound, viewers, 10, delay=delay)
         # The browser plays synth packets for the local listener.
         _synth_sound(session, sound, delay=delay)

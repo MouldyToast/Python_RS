@@ -1,3 +1,4 @@
+from engine.world import current_world
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -35,8 +36,8 @@ def packets(player):
 class WorldDeliveryTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.world = LocWorld(Mock(), {})
-        self.ground = self.enterContext(patch("engine.game.ground_obj._registry", GroundObjRegistry()))
-        self.zones = self.enterContext(patch("engine.game.loc_world._zone_queue", ZoneUpdateQueue()))
+        self.ground = self.enterContext(patch.object(current_world(), "ground_objs", GroundObjRegistry()))
+        self.zones = self.enterContext(patch.object(current_world(), "zone_updates", ZoneUpdateQueue()))
         self.enterContext(patch("api.instances.instance_manager.get_instance_manager", return_value=None))
         self.owner, self.other = observer("archer", 1), observer("other", 2)
         self.players = {1: self.owner, 2: self.other}

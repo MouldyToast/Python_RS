@@ -1,4 +1,5 @@
 """Multi-tick observer vectors captured before the Phase 6 extraction."""
+from engine.world import current_world
 import unittest
 
 from api.npc.npc_info import NpcInfoState
@@ -113,7 +114,7 @@ class BoatObserverTests(unittest.TestCase):
         record = boat_manager.BoatRecord(
             42, self.boat, None, None, 7, 2, 3, b"deck", None, lambda _: [],
         )
-        self.enterContext(patch.object(boat_manager, "_live_boats", {42: record}))
+        self.enterContext(patch.object(current_world(), "live_boats", {42: record}))
         self.observers = [SimpleNamespace(player_info_state=SimpleNamespace(),
                                           build_center_x=x, build_center_z=3200)
                           for x in (3200, 3248)]
@@ -302,7 +303,7 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
             packet_writer=PacketWriter(IsaacRandom([1, 2, 3, 4])))
         boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
         rec = boat_manager.BoatRecord(42, boat, None, None, 7, 2, 3, b"deck", None, lambda sails: [])
-        self.enterContext(patch.object(boat_manager, "_live_boats", {42: rec}))
+        self.enterContext(patch.object(current_world(), "live_boats", {42: rec}))
         worlds.select_boats(self.session)
         npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
         self.updates = snapshot(npc)
@@ -324,7 +325,7 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         player = self.session
         player.worldentity_ride = (42, 3200, 3200, 0)
         player.cur_x, player.cur_z, player.cur_level = 9000, 9000, 1
-        world = Mock()
+        world = Mock(world=current_world())
         world.visual_changes.return_value = [
             ((3201, 3201, 0, 2), {"id": 99, "shape": 10, "angle": 0}),
         ]
@@ -334,7 +335,7 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(player.visible_zone_keys)
         with patch("engine.game.loc_world._send_zone_reset_to") as reset, \
              patch("engine.game.loc_world._send_loc_add_to") as replay, \
-             patch("engine.game.loc_world._zone_queue.pending", []):
+             patch.object(current_world().zone_updates, "pending", []):
             zones.process(player)
             zones.process(player)
         reset.assert_any_call(player, 3200, 3200, 0)

@@ -1,3 +1,4 @@
+from engine.world import WorldState, world_scope
 import asyncio
 import socket
 import logging
@@ -21,7 +22,6 @@ from engine.process.player_post_tick_process import PlayerPostTickProcess
 from api.music.music_system import MusicSystem
 from api.config.gameframe_loader import GameframeLoader
 from api.parsers.entity_defs import EntityDefs
-from net import player_session
 from engine.game.npc_spawns import load_npc_spawns
 from engine.game.npc_world import NpcWorld
 from engine.game.npc_type_decoder import decode_all_npcs
@@ -42,7 +42,7 @@ from api.config import refs
 logger = logging.getLogger("rsprox.gameserver")
 
 
-class GameServer:
+class GameServer(WorldState):
     """
     Core game server with a 600ms tick loop.
 
@@ -53,6 +53,11 @@ class GameServer:
 
     def __init__(self, cache: CacheStore, revision: int = CURRENT_REVISION):
         require_current_revision(revision)
+        super().__init__()
+        with world_scope(self):
+            self._initialize(cache, revision)
+
+    def _initialize(self, cache, revision):
         self.cache = cache
         from api.cache.db_repository import DbRepository
         from api.cache.catalog_tables import read_catalog_tables
@@ -63,13 +68,6 @@ class GameServer:
         db = DbRepository(cache)
         self.omnishop_tables = read_catalog_tables(db, 39, 40, 41)
         self.revision = revision
-        self._players: dict[int, player_session.PlayerSession] = {}
-        # World-visible FX (projectiles/spotanims): output.py filters
-        # broadcast recipients from the live session dict. Module
-        # global set once at boot — same pattern as
-        # PlayerInfoState.huffman.
-        from api.player_output import output as _fx_out
-        _fx_out._SESSIONS = self._players
         # Multi-player: shared registry for PLAYER_INFO encoding
         from net.player_registry import PlayerRegistry
         self.player_registry = PlayerRegistry()
@@ -85,8 +83,8 @@ class GameServer:
 
         # Instance region manager (Wave 1) — owns the zone-copy map
         # read by REBUILD_REGION_V2; see api/instances/instance_region.py
-        from api.instances.instance_region import init_region_manager
-        self.instance_regions = init_region_manager(self.map_loader)
+        from api.instances.instance_region import InstanceRegionManager
+        self.instance_regions = InstanceRegionManager(self.map_loader)
 
         # Gameframe — overlay table from refs + the declared
         # sub-interface tables (cache-free since move #1e)
@@ -148,15 +146,15 @@ class GameServer:
         self.obj_types = decode_all_objs(self.cache)
         load_npc_spawns(self.npc_world)
 
-        from api.instances.instance_manager import init_instance_manager
-        self.instance_manager = init_instance_manager(self.instance_regions, self)
+        from api.instances.instance_manager import InstanceManager
+        self.instance_manager = InstanceManager(self.instance_regions, self)
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
         # OBJ_DEL wire. Before script startup so api/obj_plugin/obj_take.py
         # can read server.ground_objs at startup.
-        from engine.game.ground_obj import init_ground_objs
-        self.ground_objs = init_ground_objs()
+        from engine.game.ground_obj import GroundObjRegistry
+        self.ground_objs = GroundObjRegistry()
         self.instance_regions.ground_objs = self.ground_objs
 
         # World multiway (multi-combat) areas — polygon index from
@@ -442,6 +440,7 @@ class GameServer:
             from content.skills.sailing.sailing_helm import tick_helm
 
             self.game_cycle = GameCycle(
+                world=self,
                 npc_world=self.npc_world,
                 loc_world=self.loc_world,
                 logout_process=self.logout_process,
@@ -525,7 +524,10 @@ class OsrsServer:
             task.cancel()
         await asyncio.gather(*handlers, return_exceptions=True)
         try:
-            self.game.logout_process.shutdown()
+            with world_scope(self.game):
+                self.game.logout_process.shutdown()
+                from api.cheat.bot import clear_bots
+                clear_bots(self.game)
             for server in listeners:
                 await server.wait_closed()
         finally:
@@ -538,7 +540,8 @@ class OsrsServer:
         task = asyncio.current_task()
         self._handlers.add(task)
         try:
-            await self._dispatch(reader, writer)
+            with world_scope(self.game):
+                await self._dispatch(reader, writer)
         except asyncio.CancelledError:
             writer.close()
             raise

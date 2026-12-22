@@ -1,3 +1,4 @@
+from engine.world import current_world
 import random
 import unittest
 from types import SimpleNamespace
@@ -219,7 +220,7 @@ class NpcActivityTests(unittest.TestCase):
         n, w = self.npc, self.world
         p = player(3000, 3000)
         n.hp = n.max_hp = 20
-        combat = SimpleNamespace(burns=NpcBurns(), npc_toxins=NpcToxins())
+        combat = SimpleNamespace(server=SimpleNamespace(bots=[]), burns=NpcBurns(), npc_toxins=NpcToxins())
 
         def select(sessions):
             w.process_tick(sessions, CombatSystem.pending_npcs(combat, sessions))
@@ -234,7 +235,7 @@ class NpcActivityTests(unittest.TestCase):
         p.combat.pending_hits.clear()
         self.assertEqual(select([p]), [])
         bot = player(64, 64)
-        with patch('api.cheat.bot._BOTS', [bot]):
+        with patch.object(combat.server, "bots", [bot]):
             self.assertEqual(select([p]), [])
             bot.combat.pending_hits.append(hit)
             self.assertEqual(select([p]), [1])
@@ -286,11 +287,10 @@ class NpcActivityTests(unittest.TestCase):
         self.assertIsNotNone(w.prepare_updates([(192, 188, 0, 124)]).get(1))
 
     def test_active_encounter_is_local_to_its_world(self):
-        from api.bosses.runtime.encounter_registry import encounter_registry
 
         other = NpcWorld()
         other.spawn(42, 64, 64, 0, stationary=True)
-        with patch.dict(encounter_registry._encounters, {1: SimpleNamespace(npc=self.npc)}):
+        with patch.dict(current_world().encounters._encounters, {1: SimpleNamespace(npc=self.npc)}):
             self.assertEqual(self.turn(), [1])
             other.process_tick()
             self.assertFalse(other._active_npcs)

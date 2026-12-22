@@ -1,3 +1,4 @@
+from engine.world import current_world
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -101,7 +102,7 @@ class InstanceSpaceExhausted(RuntimeError):
 
 class InstanceRegionManager:
     """Allocates instance slots, copies regions into them, and owns the
-    global zone-copy map read by the REBUILD_REGION_V2 encoder."""
+    world’s zone-copy map read by the REBUILD_REGION_V2 encoder."""
 
     def __init__(self, map_loader):
         self.loc_world = None
@@ -376,19 +377,5 @@ class InstanceRegionManager:
                 }
 
 
-# ----------------------------------------------------------------------
-# Module-level singleton — created by GameServer.__init__, read by
-# PlayerBuildAreaProcessor (avoids threading the manager through every
-# constructor for a single lookup).
-# ----------------------------------------------------------------------
-_manager = None
-
-
-def init_region_manager(map_loader):
-    global _manager
-    _manager = InstanceRegionManager(map_loader)
-    return _manager
-
-
 def get_region_manager():
-    return _manager
+    return current_world().instance_regions

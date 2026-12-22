@@ -1,3 +1,4 @@
+from engine.world import current_world
 import json
 import logging
 import math
@@ -162,12 +163,8 @@ class MultiwayAreaIndex(PolygonAreaIndex):
         return self
 
 
-_index = None
-
-
 def init_multiway_areas(path=None):
-    global _index
-    _index = MultiwayAreaIndex()
+    index = MultiwayAreaIndex()
 
     if path is None:
         env = os.environ.get("MULTIWAY_JSON_PATH")
@@ -179,17 +176,14 @@ def init_multiway_areas(path=None):
 
     path = Path(path)
     if path.exists():
-        _index.load(path)
+        index.load(path)
     else:
         logger.warning(
             f"multiway.json not found at {path} — world stays "
             f"single-combat (instances unaffected)")
-    return _index
-
-
-def get_multiway_areas():
-    return _index
+    return index
 
 
 def in_multiway_area(x, z, level):
-    return _index is not None and _index.contains(x, z, level)
+    index = current_world().multiway_areas
+    return index is not None and index.contains(x, z, level)

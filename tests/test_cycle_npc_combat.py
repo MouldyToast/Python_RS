@@ -51,6 +51,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.combat.npc_toxins = NpcToxins()
         self.combat.burns = NpcBurns()
         self.combat.server = SimpleNamespace(
+            bots=[],
             npc_world=self.npc_world, combat_system=self.combat, bus=self.bus,
         )
         self.combat.npc_combat = SimpleNamespace(file_cards={}, get=lambda _: self.defs)
@@ -125,7 +126,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     async def test_melee_swing_precedes_controllers_and_lands_next_tick(self):
         events = []
 
-        def controller(tick):
+        def controller(manager, tick):
             events.append(("controller", tick, self.npc.anim_id))
 
         def player_timer(session, tick):
@@ -370,9 +371,9 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 103)])
 
         self.combat.server.player_registry.unregister.side_effect = unregister
-        with patch.object(bot, "_BOTS", [departing]), patch.object(bot, "_msg"):
+        with patch.object(self.combat.server, "bots", [departing]), patch.object(bot, "_msg"):
             bot.cmd_botclear(self.player, self.combat.server, [])
-            self.assertFalse(bot._BOTS)
+            self.assertFalse(self.combat.server.bots)
         self.combat.server.player_registry.unregister.assert_called_once_with(1900)
 
     def test_departing_player_cannot_disengage_a_replacement_in_the_same_slot(self):
@@ -615,7 +616,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_controller_impact_lands_on_its_existing_tick(self):
         self.npc.action_delay = 110
         with patch("engine.game_cycle.process_controllers",
-                   side_effect=lambda tick: vorkath_impact(self.player, self.npc, 3, tick)):
+                   side_effect=lambda manager, tick: vorkath_impact(self.player, self.npc, 3, tick)):
             await self.cycle.run_cycle()
 
         self.assertEqual(self.player.hp, 27)
@@ -644,7 +645,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         script._last_tick = -1
         info = bot.player_info_state
         info.prepare_tick.side_effect = [ValueError("bad mask"), None]
-        with patch("api.cheat.bot._BOTS", [bot]), patch("api.cheat.bot._flavour"):
+        with patch.object(script.server, "bots", [bot], create=True), patch("api.cheat.bot._flavour"):
             with self.assertLogs("rsprox.bot", "ERROR"):
                 script._on_tick(tick=1)
             self.assertTrue(info._update_failed)
@@ -669,7 +670,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.bus.subscribe_unbound("npc_combat_participants", script._add_combatants)
         self.bus.subscribe_unbound("player_tick", script._on_tick)
 
-        with patch("api.cheat.bot._BOTS", [bot]), patch("api.cheat.bot._flavour"):
+        with patch.object(script.server, "bots", [bot], create=True), patch("api.cheat.bot._flavour"):
             await self.cycle.run_cycle()
 
         self.assertEqual(bot.player_info_state.method_calls[:3],

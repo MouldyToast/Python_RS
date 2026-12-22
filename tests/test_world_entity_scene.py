@@ -1,4 +1,5 @@
 """Synthetic scene descriptors exercise existing packet plumbing without game data."""
+from engine.world import current_world
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -71,8 +72,8 @@ class WorldEntitySceneTests(unittest.TestCase):
                                      pose or (10240, 10300, 600))
 
     def test_index_wrap_skips_live_allocations(self):
-        with (patch.object(boat_scene, "_we_index_next", 65535),
-              patch("api.sailing.boat_manager._live_boats", {65535: object(), 1024: object()})):
+        with (patch.object(current_world(), "next_we_index", 65535),
+              patch.object(current_world(), "live_boats", {65535: object(), 1024: object()})):
             self.assertEqual(boat_scene.next_we_index(), 1025)
 
     def test_preview_and_fixed_scene_retain_metadata_without_movement_state(self):
@@ -91,7 +92,7 @@ class WorldEntitySceneTests(unittest.TestCase):
               patch.object(static_ships, "next_we_index", return_value=50),
               patch.object(static_ships, "get_live_boat", return_value=None),
               patch.object(static_ships, "register_live_boat"),
-              patch.object(static_ships, "_ships", {})):
+              patch.object(current_world(), "static_ships", {})):
             ship = static_ships.spawn(spec, 1000, 2000, world_entity_types=self.repository)
         self.assertEqual(ship.boat.scene, scene)
         self.assertFalse(hasattr(ship.boat.state, "hull"))
@@ -102,8 +103,8 @@ class WorldEntitySceneTests(unittest.TestCase):
         with (patch.object(boat_scene, "alloc_boat_instance", return_value=self.region),
               patch.object(boat_scene, "get_region_manager") as manager,
               patch.object(WorldEntityScene, "rebuild", side_effect=ValueError("layout")),
-              patch.object(static_ships, "_ships", {}),
-              patch.object(boat_scene, "_we_index_next", 50)):
+              patch.object(current_world(), "static_ships", {}),
+              patch.object(current_world(), "next_we_index", 50)):
             for spawn in (
                 lambda: sailing_shipyard._prepare_shipyard_entity(
                     self.session, self.boat_type, object(), world_entity_types=self.repository),
@@ -114,7 +115,7 @@ class WorldEntitySceneTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "layout"):
                         spawn()
                     manager.return_value.free.assert_called_once_with(self.region)
-                    self.assertFalse(static_ships._ships)
+                    self.assertFalse(current_world().static_ships)
                     self.assertIsNone(self.session.worldentity_ride)
                     self.assertIsNone(getattr(self.session, "_shipyard_region", None))
 

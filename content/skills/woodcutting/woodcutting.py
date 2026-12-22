@@ -13,7 +13,7 @@ __all__ = ["WoodcuttingPlugin"]
 
 from api.parsers.sym_resolve import resolve_sym
 from api.skills.gathering_loc import GatheringLocPlugin
-from api.skills.skill_xp import invisible_levels, xp_modifiers
+from engine.world import current_world
 from api.stats.stats import STAT_WOODCUTTING
 from content.skills.woodcutting.woodcutting_defs import AXES, TREES
 
@@ -63,7 +63,7 @@ class WoodcuttingPlugin(GatheringLocPlugin):
         # Cache sym names. rsmod's lumberjack_* / forestry_* do not
         # exist in dump.obj: the Temple Trekking set is ramble_* and
         # the Forestry set is forestry_lumberjack_*.
-        xp_modifiers.register_outfit(self.STAT, {
+        current_world().xp_modifiers.register_outfit(self.STAT, {
             resolve_sym("obj", sym): pct
             for sym, pct in (
                 ("ramble_lumberjack_hat", 4),
@@ -87,4 +87,4 @@ class WoodcuttingPlugin(GatheringLocPlugin):
         def _wc_cape_boost(session):
             from content.items.skillcapes import is_wearing_cape
             return 1 if is_wearing_cape(session, "woodcutting") else 0
-        invisible_levels.register(self.STAT, _wc_cape_boost)
+        current_world().invisible_levels.register(self.STAT, _wc_cape_boost)

@@ -19,7 +19,11 @@ class ZoneUpdateQueue:
         # A silent teardown can happen in the same cycle as placement.
         self.pending = [event for event in self.pending if event[2].get("obj") is not obj]
 
-    def queue_sound(self, x, z, level, sound_id, listeners, radius, delay, drop_off):
+    def queue_sound(self, x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
+                    limit_range=True):
+        broadcast_radius = max(15, radius + 1)
+        listeners = {id(v) for v in viewers if v.cur_level == level and (
+            not limit_range or max(abs(v.cur_x - x), abs(v.cur_z - z)) <= broadcast_radius)}
         if listeners:
             self.pending.append((zone_key(x, z, level), "sound", {
                 "x": x, "z": z, "level": level, "sound_id": sound_id,

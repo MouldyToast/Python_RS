@@ -1,5 +1,6 @@
 """Revision 243 door operations through the packet dispatcher and world tick."""
 
+from engine.world import current_world
 import asyncio
 from collections import deque
 from copy import deepcopy
@@ -25,7 +26,7 @@ from content.generic.locs.door_mechanics import DoorMechanics, VARROCK_CLOSED, V
 from engine.events.event_bus import EventBus
 from engine.events.plugin_scan import PluginScan
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv, inv_count
-from engine.game.loc_world import LocWorld, _zone_queue
+from engine.game.loc_world import LocWorld
 from engine.game.player_queue import delay, process_queues
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -96,8 +97,8 @@ class DoorAndGateTests(MapTestCase):
         with patch("content.generic.locs.doors.DoorMechanics", create_doors):
             PluginScan("content.generic.locs").start(self.bus, self.server)
         self.world.begin_cycle(10)
-        _zone_queue.clear_pending()
-        self.addCleanup(_zone_queue.clear_pending)
+        current_world().zone_updates.clear_pending()
+        self.addCleanup(current_world().zone_updates.clear_pending)
         for target in (
             "content.generic.locs.door_mechanics._send_synth_sound",
             "content.generic.locs.al_kharid_gate._send_synth_sound",
@@ -263,7 +264,7 @@ class DoorAndGateTests(MapTestCase):
         self.start_skills()
         regions = instance_region.InstanceRegionManager(self.map_loader)
         regions.loc_world = self.world
-        self.enterContext(patch.object(instance_region, "_manager", regions))
+        self.enterContext(patch.object(current_world(), "instance_regions", regions))
         portal = Loc(15482, 2542, 3097, 0, 10, 2)
         self.place_cached(portal)
         player = self.player(2543, 3096)
@@ -372,7 +373,7 @@ class DoorAndGateTests(MapTestCase):
         listener.fully_ready = True
         listener.packet_writer = Mock()
         self.server._players[1] = listener
-        with (patch("api.player_output.output._SESSIONS", {}),
+        with (patch.object(current_world(), "_players", {}),
               patch("engine.game.loc_world._send_sound_area_to") as sound):
             self.click(self.player(opened.x, opened.z), opened)
             sound.assert_not_called()

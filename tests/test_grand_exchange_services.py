@@ -1,5 +1,6 @@
 """Regression tests for the in-game exchange's service and fill ordering."""
 
+from engine.world import current_world
 import json
 from collections import deque
 from pathlib import Path
@@ -105,8 +106,8 @@ class OfferMatchingTests(unittest.TestCase):
         def on_trade(obj_id, quantity, price):
             trace.append(("trade", obj_id, quantity, price, arriving.completed_count))
 
-        with (patch.multiple(repository, offer_book=book, collection_data={},
-                             sessions_ref={1: buyer, 2: older_player}),
+        with (patch.multiple(repository, offer_book=book, collection_data={}),
+              patch.object(current_world(), "_players", {1: buyer, 2: older_player}),
               patch.object(ge, "_notify_owner", side_effect=on_notify),
               patch.object(ge, "_send_offer") as send,
               patch.object(ge, "_synth_sound") as sound,
@@ -136,7 +137,8 @@ class OfferMatchingTests(unittest.TestCase):
         high = self.offer("higher", model.TYPE_BUY, 120, 2, 2)
         low = self.offer("lower", model.TYPE_BUY, 110, 5, 1)
         book = {(o.owner, o.slot): o for o in (low, high, arriving)}
-        with (patch.multiple(repository, offer_book=book, collection_data={}, sessions_ref={1: seller}),
+        with (patch.multiple(repository, offer_book=book, collection_data={}),
+              patch.object(current_world(), "_players", {1: seller}),
               patch.object(ge, "_send_offer") as send,
               patch.object(ge, "inv_send"),
               patch.object(prices, "post_trade") as post):
@@ -154,7 +156,8 @@ class OfferMatchingTests(unittest.TestCase):
         arriving = self.offer("buyer", model.TYPE_BUY, 10, 2, 5)
         seller = self.offer("seller", model.TYPE_SELL, 11, 3, 1)
         book = {(o.owner, o.slot): o for o in (seller, arriving)}
-        with (patch.multiple(repository, offer_book=book, collection_data={}, sessions_ref={1: buyer}),
+        with (patch.multiple(repository, offer_book=book, collection_data={}),
+              patch.object(current_world(), "_players", {1: buyer}),
               patch.object(ge, "_send_offer") as send,
               patch.object(ge, "inv_send") as inv_send,
               patch.object(prices, "post_trade") as post):
@@ -172,8 +175,7 @@ class ExchangeRepositoryTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "grand_exchange.json"
         state = patch.multiple(repository, GE_DATA_DIR=directory.name, GE_DATA_FILE=self.path,
-                               offer_book={}, collection_data={}, history_data={},
-                               sessions_ref={})
+                               offer_book={}, collection_data={}, history_data={})
         state.start()
         self.addCleanup(state.stop)
 
@@ -215,7 +217,7 @@ class ExchangeRepositoryTests(unittest.TestCase):
                                      "UPDATE_STOCKMARKET_SLOT(slot=7)")
         inv = repository.get_collection_inv(player, 7)
         self.assertEqual(list(inv), [(385, 3), (995, 60), None])
-        repository.sessions_ref[1] = player
+        self.enterContext(patch.object(current_world(), "_players", {1: player}))
         repository.deposit_to_collection("buyer", 7, 0, 385, 2)
         self.assertEqual(inv[0], (385, 5))
         self.assertEqual(repository.collection_data["buyer"]["7"][0], [385, 5])
@@ -281,8 +283,9 @@ class ExchangeRepositoryTests(unittest.TestCase):
               patch.object(ge, "inv_send"),
               patch.object(ge, "_send_stockmarket_slot") as send_slot,
               patch.object(ge, "_flush_varps")):
+            self.enterContext(patch.object(current_world(), "_players", server._players))
             ge.GrandExchangePlugin().startup(bus, server)
-            self.assertIs(repository.sessions_ref, server._players)
+            self.assertIs(repository.get_all_sessions(), server._players)
             self.assertEqual(repository.offer_book[("buyer", 0)], offer)
             self.assertEqual(sum(o.owner == SYSTEM_OWNER for o in repository.offer_book.values()),
                              len(INITIAL_STOCK))
@@ -320,7 +323,7 @@ class ExchangeInputTests(unittest.TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.multiple(
             repository, GE_DATA_DIR=directory, GE_DATA_FILE=Path(directory) / "ge.json",
-            offer_book={}, collection_data={}, history_data={}, sessions_ref={},
+            offer_book={}, collection_data={}, history_data={},
         ))
         self.enterContext(patch.object(prices, "load_prices"))
         self.enterContext(patch.object(prices, "_prices", {}))
@@ -551,7 +554,7 @@ class OfferTransactionTests(unittest.TestCase):
         })
         for state in (
             patch.multiple(repository, GE_DATA_DIR=directory.name, GE_DATA_FILE=self.path,
-                           offer_book={}, collection_data={}, history_data={}, sessions_ref={}),
+                           offer_book={}, collection_data={}, history_data={}),
             patch("engine.game.inv._STACKABLE", {386, 995}),
         ):
             state.start()

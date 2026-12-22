@@ -1,5 +1,6 @@
 """Regression coverage for weapon-specific dispatch and delayed-hit effects."""
 
+from engine.world import current_world
 from contextlib import ExitStack
 from inspect import getmodule
 from types import SimpleNamespace
@@ -203,7 +204,7 @@ class WeaponSpecialDispatchTests(WeaponTestCase):
 
         from engine.game.zone_updates import ZoneUpdateQueue
         from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
-        self.enterContext(patch("engine.game.loc_world._zone_queue", ZoneUpdateQueue()))
+        self.enterContext(patch.object(current_world(), "zone_updates", ZoneUpdateQueue()))
         listener = SimpleNamespace(cur_x=3202, cur_z=3205, cur_level=0)
         distant = SimpleNamespace(cur_x=3217, cur_z=3205, cur_level=0)
         with (patch("api.player_output.output._observers_of", return_value=(self.player, listener, distant)),
@@ -213,7 +214,7 @@ class WeaponSpecialDispatchTests(WeaponTestCase):
             _area_sound_at(self.player, 3737, 10, delay=81, target=self.npc)
             sound.assert_not_called()
             for viewer in (listener, self.player, distant):
-                PlayerZoneUpdateProcessor(None)._send_transient(viewer, {(400, 400, 0)}, 1)
+                PlayerZoneUpdateProcessor(SimpleNamespace(world=current_world()))._send_transient(viewer, {(400, 400, 0)}, 1)
         self.assertEqual(sound.call_args_list, [
             call(listener, 3731, 3201, 3205, 0, range_tiles=10, delay=0, drop_off=0),
             call(listener, 3734, 3201, 3205, 0, range_tiles=10, delay=0, drop_off=0),

@@ -10,7 +10,7 @@ from api.combat.combat_position import edge_distance
 from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW
 from api.obj_charges.obj_charges import Charge
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
-from engine.game.loc_world import LocWorld
+from engine.world import current_world
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile
 
@@ -199,7 +199,7 @@ def _play_area_sound(session, source, sound):
     x, z = source.cur_x, source.cur_z
     level = session.cur_level if source is session else source.level
     viewers = (v for v in _observers_of(x, z, level) if v is not session)
-    LocWorld.play_loc_sound(x, z, level, sound, viewers, SOUND_RADIUS)
+    current_world().zone_updates.queue_sound(x, z, level, sound, viewers, SOUND_RADIUS)
     _synth_sound(session, sound)
 
 

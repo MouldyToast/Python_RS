@@ -98,8 +98,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             bus=bus,
         )
         grounds = Mock(tick=lambda tick: calls.append(("obj_expiry", tick)))
-        with patch("engine.process.world_post_tick_process.get_ground_objs",
-                   return_value=grounds):
+        with patch.object(cycle.world, "ground_objs", grounds):
             await cycle.run_cycle()
 
         self.assertEqual(calls, [

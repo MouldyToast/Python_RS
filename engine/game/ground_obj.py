@@ -4,13 +4,12 @@ __all__ = [
     "GroundObj",
     "GroundObjRegistry",
     "get_ground_objs",
-    "init_ground_objs",
 ]
 
+from engine.world import current_world
 import logging
 from dataclasses import dataclass
 
-from engine.game import loc_world
 from engine.game.zone_updates import zone_key
 
 logger = logging.getLogger("rsprox.ground_obj")
@@ -52,6 +51,7 @@ class GroundObj:
 
 class GroundObjRegistry:
     def __init__(self):
+        self.world = current_world()
         self._objs = {}       # (x, z, level) → [GroundObj, ...]
         self._by_uid = {}     # uid → GroundObj (fast removal)
         self._by_zone = {}
@@ -77,7 +77,7 @@ class GroundObjRegistry:
         self._objs.setdefault(gobj.coord_key, []).append(gobj)
         self._by_uid[gobj.uid] = gobj
         self._by_zone.setdefault(zone_key(x, z, level), {})[gobj.uid] = gobj
-        loc_world._zone_queue.queue_obj("obj_add", gobj)
+        self.world.zone_updates.queue_obj("obj_add", gobj)
         return gobj
 
     def in_zone(self, key):
@@ -98,9 +98,9 @@ class GroundObjRegistry:
         if not self._by_zone[key]:
             del self._by_zone[key]
         if notify:
-            loc_world._zone_queue.queue_obj("obj_del", gobj)
+            self.world.zone_updates.queue_obj("obj_del", gobj)
         else:
-            loc_world._zone_queue.discard_obj(gobj)
+            self.world.zone_updates.discard_obj(gobj)
         return True
 
     def find_at(self, x, z, level=0):
@@ -175,21 +175,5 @@ class GroundObjRegistry:
         return expired
 
 
-# ───────────────────────────────────────────────────────────────
-# Singleton (matches instance_manager pattern)
-# ───────────────────────────────────────────────────────────────
-
-_registry = None
-
-
-def init_ground_objs():
-    """Called once from game_server startup.  Returns the registry."""
-    global _registry
-    _registry = GroundObjRegistry()
-    return _registry
-
-
 def get_ground_objs():
-    """Module-level access for code without a server ref
-    (game_cycle tick, combat drop rolls)."""
-    return _registry
+    return current_world().ground_objs

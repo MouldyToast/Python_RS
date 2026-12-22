@@ -15,7 +15,7 @@ from content.items.powered_staff import (
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import LocWorld
+from engine.world import current_world
 from engine.game.proj_types import ProjAnimType
 
 CHARGED = 31113
@@ -53,7 +53,7 @@ class EyeOfAyak(PoweredStaff):
 
     def send_impact_sound(self, session, target, sound, delay):
         viewers = _observers_of(target.cur_x, target.cur_z, target.level)
-        LocWorld.play_loc_sound(target.cur_x, target.cur_z, target.level, sound, viewers, 10, delay=delay)
+        current_world().zone_updates.queue_sound(target.cur_x, target.cur_z, target.level, sound, viewers, 10, delay=delay)
 
     def roll_accurate_hit(self, session, target, maximum, multiplier=1.0):
         maximum = self.manager.calculate_staff_max_hit(session, target, maximum, multiplier)

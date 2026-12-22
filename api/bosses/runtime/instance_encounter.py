@@ -4,7 +4,7 @@ import logging
 from functools import partial
 
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
-from api.bosses.runtime.encounter_registry import encounter_registry
+from engine.world import current_world
 from api.combat.encounter_targeting import can_target_player
 
 logger = logging.getLogger("rsprox.bosses")
@@ -13,10 +13,11 @@ logger = logging.getLogger("rsprox.bosses")
 def start_instance_encounter(manager, server, instance, player, npc, phases,
                              *, script, on_close):
     """Bind a spec to an instance owner and start its ordered phase entries."""
-    entry = encounter_registry.lookup(npc.type_id)
+    registry = current_world().encounters
+    entry = registry.lookup(npc.type_id)
     if entry is None or not entry.spec.instance_driven:
         raise ValueError(f"NPC {npc.type_id} has no instance-driven boss spec")
-    encounter = encounter_registry.of(npc, entry)
+    encounter = registry.of(npc, entry)
     if encounter.instance_run is not None:
         return encounter.instance_run
 
@@ -30,6 +31,7 @@ def start_instance_encounter(manager, server, instance, player, npc, phases,
 class InstanceEncounter:
     def __init__(self, manager, server, instance, player, encounter, entry,
                  script, on_close):
+        self.registry = current_world().encounters
         self.manager = manager
         self.server = server
         self.instance = instance
@@ -54,7 +56,7 @@ class InstanceEncounter:
             self.instance.region is self.region
             and self.manager.session_for_player(player) is self.instance
             and self.manager.npcs.is_live(self.instance, npc)
-            and encounter_registry.current(npc) is self.encounter
+            and self.registry.current(npc) is self.encounter
             and can_target_player(player) and npc.hp > 0
             and player.cur_level == npc.level
             and self.region.contains(player.cur_x, player.cur_z)
@@ -83,9 +85,9 @@ class InstanceEncounter:
         self._timeline = self._interpreter = None
         # The registry may already contain a different encounter in this slot.
         npc = self.encounter.npc
-        if encounter_registry.current(npc) is self.encounter:
+        if self.registry.current(npc) is self.encounter:
             npc.movement_locked = self._initial_lock
-            encounter_registry.remove_current(self.encounter)
+            self.registry.remove_current(self.encounter)
         try:
             self._on_close()
         except Exception:

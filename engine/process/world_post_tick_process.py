@@ -1,11 +1,12 @@
 """Prepare NPC updates and resolve world entity durations before player output."""
 
-from engine.game.ground_obj import get_ground_objs
+from engine.world import current_world
 from engine.process.player_build_area_processor import root_position
 
 
 class WorldPostTickProcess:
-    def __init__(self, npc_world, loc_world):
+    def __init__(self, npc_world, loc_world, world=None):
+        self.world = world if world is not None else current_world()
         self.npc_world = npc_world
         self.loc_world = loc_world
 
@@ -19,7 +20,7 @@ class WorldPostTickProcess:
         self.npc_world.post_tick()
 
         self.loc_world.process_reverts(tick, active)
-        ground_objs = get_ground_objs()
+        ground_objs = self.world.ground_objs
         if ground_objs is not None:
             ground_objs.tick(tick)
         return npc_updates

@@ -123,8 +123,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         room = Mock(id=1, occupants=set())
         room.is_expired.side_effect = [ValueError("deadline"), False]
         manager.sessions[1] = room
-        with patch("engine.process.controller_main_process.get_instance_manager",
-                   return_value=manager):
+        with patch.object(cycle.world, "instance_manager", manager):
             with self.assertLogs("rsprox.instances.manager", level="ERROR"):
                 await cycle.run_cycle()
             main.assert_awaited_once_with(player, 0)
@@ -158,8 +157,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
 
         manager.destroy = destroy
         manager.schedule(1, lambda: events.append(("callback", cycle.tick)))
-        with patch("engine.process.controller_main_process.get_instance_manager",
-                   return_value=manager):
+        with patch.object(cycle.world, "instance_manager", manager):
             for _ in range(3):
                 await cycle.run_cycle()
 

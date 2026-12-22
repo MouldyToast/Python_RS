@@ -9,7 +9,8 @@ from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
-from api.skills.skill_xp import invisible_levels, stat_advance
+from api.skills.skill_xp import stat_advance
+from engine.world import current_world
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.cooking_defs import (ANIM_FIRE, ANIM_RANGE,
@@ -147,7 +148,7 @@ class CookingPlugin(SkillPlugin):
     def _register_bonuses(self, server):
         # No cooking outfit on live (chef's hat is cosmetic), no
         # invisible boosts. Registered as zero for uniformity.
-        invisible_levels.register(self.STAT, lambda session: 0)
+        current_world().invisible_levels.register(self.STAT, lambda session: 0)
 
     # ── routing entry points ────────────────────────────────────
 
@@ -307,7 +308,7 @@ class CookingPlugin(SkillPlugin):
             return False
         return not stat_random(
             session, self.STAT, food.low, food.high, self.rng,
-            invisible_levels.get(session, self.STAT))
+            current_world().invisible_levels.get(session, self.STAT))
 
     # ── helpers ─────────────────────────────────────────────────
 

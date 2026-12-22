@@ -25,7 +25,7 @@ class NativeLoginTests(unittest.IsolatedAsyncioTestCase):
         with patch("game_server.CacheStore"), patch("game_server.GameServer") as game:
             self.server = OsrsServer(directory, "127.0.0.1", 0, rsa_key_path=directory / "key")
             game.return_value.configure_mock(
-                login_process=self.login, logout_process=self.logout,
+                bots=[], instance_manager=None, login_process=self.login, logout_process=self.logout,
                 character_repository=CharacterRepository(directory),
                 start_tick_loop=AsyncMock(), stop_tick_loop=AsyncMock(),
             )

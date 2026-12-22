@@ -1,3 +1,4 @@
+from engine.world import current_world
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -17,7 +18,7 @@ from net.player_info import PlayerInfoState
 
 class GroundObjInteractionTest(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("engine.game.loc_world._zone_queue"))
+        self.enterContext(patch.object(current_world(), "zone_updates"))
         self.registry = GroundObjRegistry()
         self.dispatcher = InteractionDispatcher(
             SimpleNamespace(objs={}), None, ground_objs=self.registry,

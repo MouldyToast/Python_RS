@@ -103,7 +103,7 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         server._stopping = False
         server._handlers = set()
         server.cache = Mock()
-        server.game = Mock(stop_tick_loop=AsyncMock(), logout_process=logout)
+        server.game = Mock(bots=[], instance_manager=None, stop_tick_loop=AsyncMock(), logout_process=logout)
         with self.assertLogs("rsprox.logout", level="ERROR"):
             await server.stop()
         self.assertEqual(handler.call_count, 3)

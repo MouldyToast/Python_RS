@@ -1,5 +1,6 @@
 """Revision 243 generic climb routing and multiway arrival against cache 2796."""
 
+from engine.world import current_world
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -11,7 +12,6 @@ from api.player_output.interfaces import InterfaceState
 from content.generic.locs.ladders import LadderScript
 from api.locs.transport_connections import LocTransitions
 from engine.events.event_bus import EventBus
-from engine.game.loc_world import _zone_queue
 from engine.game.multiway_areas import MultiwayAreaIndex
 from engine.game.movement import set_route
 from engine.game.player_queue import is_delayed, process_queues
@@ -39,9 +39,9 @@ class PackedClimbTests(MapTestCase):
         self.dispatcher.bus = self.bus
         self.script = LadderScript()
         self.script.startup(self.bus, SimpleNamespace(loc_world=self.world, map_loader=self.map_loader))
-        _zone_queue.clear_pending()
-        self.addCleanup(_zone_queue.clear_pending)
-        self.enterContext(patch("engine.game.multiway_areas._index", self.multiway))
+        current_world().zone_updates.clear_pending()
+        self.addCleanup(current_world().zone_updates.clear_pending)
+        self.enterContext(patch.object(current_world(), "multiway_areas", self.multiway))
 
     def _session(self, x, z, plane):
         self.map_loader.load_area(x, z, 6)

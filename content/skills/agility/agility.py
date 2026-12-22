@@ -10,7 +10,7 @@ from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_AGILITY
 from engine.game.movement import exact_move, force_walk, run_movement, telejump
-from engine.game.loc_world import send_loc_anim
+from engine.world import current_world
 
 from content.skills.agility.agility_defs import (
     ANIM_CLIMB, ANIM_CLIMB_ROCKS, ANIM_CLIMB_LOW,
@@ -460,8 +460,8 @@ def _s_rope_swing(session, ob, info):
     _face_square(session, dest[0], dest[1])
     _anim(session, ANIM_ROPESWING)
     # Send rope object animation (shape 10 = wall, angle from loc placement)
-    send_loc_anim(lx, lz, 0, info.get("loc_shape", 10),
-                  info.get("loc_angle", 0), ANIM_ROPESWING_OBJ)
+    current_world().zone_updates.queue_loc_anim(
+        lx, lz, 0, info.get("loc_shape", 10), info.get("loc_angle", 0), ANIM_ROPESWING_OBJ)
     exact_move(session, sx, sz, dest[0], dest[1],
                p.get("cc1", 30), p.get("cc2", 60), direction)
 

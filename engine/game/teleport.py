@@ -1,3 +1,4 @@
+from engine.world import current_world
 import enum
 import random
 
@@ -22,18 +23,16 @@ TELE_GFX = 111
 TELE_GFX_HEIGHT = 92
 TELE_DELAY = 3
 
-_VALIDATORS = []
-
 
 def register_teleport_validator(fn):
-    _VALIDATORS.append(fn)
+    current_world().teleport_validators.append(fn)
 
 
 def can_teleport(session, tele_type=TeleportType.STANDARD, *, still_valid=None):
     if not session.logged_in or session.hp <= 0 or session.combat.dying_ticks >= 0:
         return False
     if tele_type != TeleportType.EXEMPT:
-        for validate in _VALIDATORS:
+        for validate in current_world().teleport_validators:
             denial = validate(session, tele_type)
             if denial is not None:
                 clear_map_flag(session)

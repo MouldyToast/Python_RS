@@ -22,15 +22,13 @@ from dataclasses import dataclass
 from net.effect_codecs import synth_sound
 from net import zone_codecs as zones
 from engine.routefinder.loc_collision import toggle_loc
-from engine.game.zone_updates import ZoneUpdateQueue
+from engine.world import current_world
 # Canonical packet-send body (batch 1, move #3) — engine ->
 # api.player_output is the one blessed upward import direction.
 from api.player_output.output import _send
 
 logger = logging.getLogger("rsprox.locworld")
 
-
-_zone_queue = ZoneUpdateQueue()
 
 # Default audible radius for area sounds, in tiles. CHOSEN, not
 # extracted — the client's ceiling is 31 (it masks the top 4 bits of the
@@ -83,36 +81,6 @@ def _send_loc_anim_to(session, x, z, level, shape, angle, seq_id):
     _send(session, *zones.partial_header(*_build_origin(session), x, z, level), f"ZONE_HDR({x},{z})")
     _send(session, *zones.loc_anim(x, z, shape, angle, seq_id),
           f"LOC_ANIM(seq={seq_id}@{x},{z})")
-
-
-def send_loc_anim(x, z, level, shape, angle, seq_id):
-    """Queue a LOC_ANIM zone event for end-of-tick flush to every
-    observer (Pattern 2 — same delivery as loc del/add).  Rope swings
-    and other loc one-shot animations.  Transient by design: never
-    touches _changes."""
-    _zone_queue.queue_loc_anim(x=x, z=z, level=level,
-                               shape=shape, angle=angle, seq_id=seq_id)
-
-
-def _send_zone_loc_del(session, x, z, level, shape, angle):
-    """Queue a LOC_DEL zone event for end-of-tick flush.
-
-    Pattern 2: no longer broadcasts immediately. GameServer flushes the
-    queue to every ready session in post-tick (after PLAYER_INFO
-    encoding), so every observer — including one processed earlier in
-    the same tick — receives the update exactly once. The `session`
-    parameter is vestigial (all callers now pass None): since move
-    #19 the only callers are the LocWorld remove_loc/place_loc
-    primitives."""
-    _zone_queue.queue_loc_del(x=x, z=z, level=level,
-                              shape=shape, angle=angle)
-
-
-def _send_zone_loc_add(session, loc_id, x, z, level, shape, angle):
-    """Queue a location add/change for end-of-tick flush.
-    See _send_zone_loc_del for the Pattern 2 rationale."""
-    _zone_queue.queue_loc_add(loc_id=loc_id, x=x, z=z, level=level,
-                              shape=shape, angle=angle)
 
 
 def _send_sound_area_to(session, synth_id, x, z, level,
@@ -257,6 +225,7 @@ class LocWorld:
     REVERT_TICKS = 500   # auto-close after 5 min (same as rsmod)
 
     def __init__(self, collision, loc_types):
+        self.world = current_world()
         self.collision = collision
         self.loc_types = loc_types
         # (x, z, level, layer) → {id, shape, angle}  or  None (deleted)
@@ -346,11 +315,11 @@ class LocWorld:
         for loc_id, x, z, level, shape, angle in removed:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle, deleted=True)
-            _send_zone_loc_del(None, x, z, level, shape, angle)
+            self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
         for loc_id, x, z, level, shape, angle in displayed:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle)
-            _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+            self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
 
     def end_loc_overlay(self, restored, displayed):
         restored_slots = {(x, z, level, self._shape_to_layer(shape))
@@ -359,19 +328,16 @@ class LocWorld:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes.pop(key, None)
             if key not in restored_slots:
-                _send_zone_loc_del(None, x, z, level, shape, angle)
+                self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
         for loc_id, x, z, level, shape, angle in restored:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes.pop(key, None)
-            _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+            self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
 
-    @staticmethod
-    def play_loc_sound(x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
+    def play_loc_sound(self, x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
                        limit_range=True):
-        broadcast_radius = max(15, radius + 1)
-        listeners = {id(v) for v in viewers if v.cur_level == level and (
-            not limit_range or max(abs(v.cur_x - x), abs(v.cur_z - z)) <= broadcast_radius)}
-        _zone_queue.queue_sound(x, z, level, sound_id, listeners, radius, delay, drop_off)
+        self.world.zone_updates.queue_sound(x, z, level, sound_id, viewers, radius,
+                                            delay=delay, drop_off=drop_off, limit_range=limit_range)
 
     def remove_loc(self, x, z, level, loc_id, shape, angle):
         """Remove a loc world-visibly: collision toggle + _changes
@@ -379,11 +345,11 @@ class LocWorld:
         to every observer end-of-tick by
         player_zone_update_processor."""
         self.loc_del(x, z, level, loc_id, shape, angle)
-        _send_zone_loc_del(None, x, z, level, shape, angle)
+        self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
 
     def place_loc(self, x, z, level, loc_id, shape, angle, *, duration=None, on_despawn=None):
         self.loc_add(x, z, level, loc_id, shape, angle)
-        _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
+        self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
         key = (x, z, level, self._shape_to_layer(shape))
         placement = LocPlacement(self, key, self._changes[key])
         if duration is None:
@@ -417,7 +383,7 @@ class LocWorld:
         for index in (self._changes, self._visual_changes):
             for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:
                 del index[key]
-        _zone_queue.clear_rect(x0, z0, x1, z1)
+        self.world.zone_updates.clear_rect(x0, z0, x1, z1)
 
     def swap_loc(self, x, z, level, from_id, from_shape, from_angle,
                  to_id, to_x=None, to_z=None, to_shape=None,

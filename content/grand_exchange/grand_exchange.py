@@ -471,7 +471,6 @@ class GrandExchangePlugin(PluginScript):
         seed_initial_stock(repository.offer_book, obj_types)
         repository.save_ge_data()
 
-        repository.sessions_ref = server._players
         for npc_id in GE_CLERKS:
             on_op_npc(bus, OP_EXCHANGE, npc_id, _on_exchange)
             on_op_npc(bus, OP_HISTORY, npc_id, _on_history)

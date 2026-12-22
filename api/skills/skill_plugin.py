@@ -103,8 +103,8 @@ class SkillPlugin(PluginScript):
     def _register_bonuses(self, server):
         """Optional: outfit XP bonuses and invisible level boosts.
 
-            xp_modifiers.register_outfit(self.STAT, {...})
-            invisible_levels.register(self.STAT, fn)
+            current_world().xp_modifiers.register_outfit(self.STAT, {...})
+            current_world().invisible_levels.register(self.STAT, fn)
 
         Default is no bonuses.
         """

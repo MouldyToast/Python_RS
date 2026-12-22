@@ -1,3 +1,4 @@
+from engine.world import current_world
 from collections import deque
 from dataclasses import replace
 from types import SimpleNamespace
@@ -38,7 +39,7 @@ class InstanceMenus(TestCase):
         self.jump = Mock()
         self.manager = InstanceManager(self.regions, self.server, do_telejump=self.jump)
         self.server.instance_manager = self.manager
-        self.enterContext(patch.object(instance_manager, "_manager", self.manager))
+        self.enterContext(patch.object(current_world(), "instance_manager", self.manager))
         self.script = KbdInstanceScript()
         self.script.startup(self.bus, self.server)
         dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
@@ -248,8 +249,7 @@ class InstanceMenus(TestCase):
         from api.bosses.runtime.instance_encounter import InstanceEncounter
 
         registry = EncounterRegistry()
-        for module in ("encounter_registry", "instance_encounter"):
-            self.enterContext(patch(f"api.bosses.runtime.{module}.encounter_registry", registry))
+        self.enterContext(patch.object(current_world(), "encounters", registry))
         instance = self.create(self.player)
         world, npcs = self.server.npc_world, self.manager.npcs
         boss, = npcs.members(instance.id)
@@ -452,10 +452,10 @@ class InstanceMenus(TestCase):
 
     def test_vorkath_acid_cleanup_preserves_a_new_pool_on_the_same_tile(self):
         from content.bosses.vorkath import mechanics
-        from engine.game.loc_world import LocWorld, _zone_queue
+        from engine.game.loc_world import LocWorld
         from engine.routefinder.collision_map import CollisionFlagMap
 
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         self.server._players[1] = self.player
         self.climb_ice()
         process_queues(self.player)

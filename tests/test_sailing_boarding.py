@@ -1,3 +1,4 @@
+from engine.world import current_world
 from collections import deque
 import json
 import unittest
@@ -62,7 +63,7 @@ class SailingBoardingTests(unittest.TestCase):
             2: SailingBoatDefinition(8112, 2, "Sloop", 50, 10, 50000),
         }
         self.record = BoatRecord(1024, boat, self.owner, None, 1, 1, 1, b"", None, lambda _: ())
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.record}))
+        self.enterContext(patch.object(current_world(), "live_boats", {1024: self.record}))
 
     def test_guest_access_checks_capacity_dock_and_owner(self):
         self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats), (None, self.record))
@@ -121,7 +122,7 @@ class SailingBoardingTests(unittest.TestCase):
             leave.assert_called_once_with(guest)
             process_queues(guest)
             gangplank._disembark_guest(guest, self.record, self.dock, Mock())
-            with patch("api.sailing.boat_manager._live_boats", {1024: SimpleNamespace(allocation=object())}):
+            with patch.object(current_world(), "live_boats", {1024: SimpleNamespace(allocation=object())}):
                 process_queues(guest)
             leave.assert_called_once()
             self.assertEqual(reveal.call_count, 2)
@@ -357,7 +358,7 @@ class SailingBoardingTests(unittest.TestCase):
         tracker.last[1024] = (self.record.state.fine_x, self.record.state.fine_z, 0, 123)
         tracker.allocations[1024] = self.record.allocation
         live = {1024: self.record}
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
+        self.enterContext(patch.object(current_world(), "live_boats", live))
 
         with ExitStack() as stack:
             for name in ("mes", "_set_aboard_varbits", "_flush_varps", "_remember_dock",

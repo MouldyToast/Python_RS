@@ -1,3 +1,4 @@
+from engine.world import current_world
 import asyncio
 from collections import deque
 from types import SimpleNamespace
@@ -14,7 +15,6 @@ from api.stats.stats import STAT_CONSTRUCTION, init_stats
 from content.skills.construction.construction import ActiveHouse, ConstructionPlugin, FurnitureItem, House, Room
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
-from engine.game.loc_world import _zone_queue
 from engine.game.player_queue import delay, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -444,12 +444,12 @@ class ConstructionPackets(MapTestCase):
         self.assertEqual(self.player.poh_active.house.rooms, [self.room])
 
     def cached_house(self):
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         self.server.loc_world = self.dispatcher.loc_world = self.world
         self.server.map_loader = self.map_loader
         regions = instance_region.InstanceRegionManager(self.map_loader)
         regions.loc_world = self.world
-        self.enterContext(patch.object(instance_region, "_manager", regions))
+        self.enterContext(patch.object(current_world(), "instance_regions", regions))
         self.player.poh_active = None
         return regions
 

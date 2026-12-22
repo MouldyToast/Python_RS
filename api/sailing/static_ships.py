@@ -1,5 +1,6 @@
 """Fixed world-entity decks and their return trips, following TSPS StaticShips.Sailing (62775a1)."""
 
+from engine.world import current_world
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -38,8 +39,6 @@ class ReturnTrip:
     exit_cleanup: object
 
 
-_ships = {}
-
 def spawn(spec, fine_x, fine_z, level=0, angle=0, *, owner=None, world_entity_types=None):
     scene = WorldEntityScene.resolve(spec.config_id, spec.subscene_size, world_entity_types)
     try:
@@ -53,12 +52,12 @@ def spawn(spec, fine_x, fine_z, level=0, angle=0, *, owner=None, world_entity_ty
             register_live_boat(record)
     except DeckSpaceExhausted:
         return None
-    _ships[index] = ship
+    current_world().static_ships[index] = ship
     return ship
 
 
 def get(index):
-    ship = _ships.get(index)
+    ship = current_world().static_ships.get(index)
     if ship is not None and get_live_boat(index) is ship.boat:
         return ship
 
@@ -156,12 +155,12 @@ def dispose(ship):
         return
     for session, _ in list(ship.passengers.values()):
         leave(session)
-    del _ships[ship.boat.we_index]
+    del current_world().static_ships[ship.boat.we_index]
     dispose_boat(ship.boat)
 
 
 def forget(session):
     leave(session, saving=True)
-    for ship in list(_ships.values()):
+    for ship in list(current_world().static_ships.values()):
         if ship.boat.visibility_owner is session:
             dispose(ship)

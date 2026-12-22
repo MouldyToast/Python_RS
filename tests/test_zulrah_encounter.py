@@ -1,5 +1,6 @@
 """Tick traces for the shrine encounter, recorded before its BossSpec migration."""
 
+from engine.world import current_world
 import hashlib
 import json
 from contextlib import ExitStack
@@ -71,11 +72,7 @@ class Shrine:
             entity_defs=SimpleNamespace(npcs={}),
         )
         registry = EncounterRegistry()
-        for module in (
-            "api.bosses.runtime.boss_combat", "api.bosses.runtime.instance_encounter",
-            "api.bosses.runtime.encounter_registry", _npc_swing.__module__,
-        ):
-            patches.enter_context(patch(f"{module}.encounter_registry", registry))
+        patches.enter_context(patch.object(current_world(), "encounters", registry))
         self.registry = registry
         register(None, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
         patches.enter_context(patch.object(zulrah_mechanics, "random", return_value=0.6))

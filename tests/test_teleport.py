@@ -1,3 +1,4 @@
+from engine.world import current_world
 import asyncio
 from collections import deque
 from pathlib import Path
@@ -30,7 +31,6 @@ from engine.events.event_bus import EventBus
 from engine.events.plugin_scan import PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.loc_world import _zone_queue
 from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
 from engine.game.movement import telejump
@@ -61,9 +61,9 @@ class TeleportTests(unittest.TestCase):
         cls.store.defs.update(loaded_dumps().varbit_defs)
 
     def setUp(self):
-        self.enterContext(patch.object(teleport, "_VALIDATORS", []))
+        self.enterContext(patch.object(current_world(), "teleport_validators", []))
         self.bus = EventBus()
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         self.ground = GroundObjRegistry()
         self.enterContext(patch("engine.game.ground_obj.get_ground_objs", return_value=self.ground))
         combat = Mock(inv_comp=(149, 0), worn_slot_comps={1: (387, 16), 3: (387, 18)})
@@ -428,7 +428,7 @@ class TeleportTests(unittest.TestCase):
         player = self.player()
         player.cur_x, player.cur_z = 6432, 32
         with (patch("api.areas.get_region_manager") as regions,
-              patch("api.instances.instance_manager._manager") as instances):
+              patch.object(current_world(), "instance_manager") as instances):
             zone = regions.return_value.zone_copy_at
             room = instances.session_for_player.return_value
             zone.return_value = None
@@ -786,7 +786,7 @@ class TeleportTests(unittest.TestCase):
 
     def check_cape_eligibility(self, cape, click, destination, worn=False):
         for reason in ("initial", "blocked", "dead", "dying", "logout", "moved", "replaced", "success"):
-            with self.subTest(reason=reason), patch.object(teleport, "_VALIDATORS", []):
+            with self.subTest(reason=reason), patch.object(current_world(), "teleport_validators", []):
                 player = self.player()
                 origin = player.cur_x, player.cur_z
                 inv, slot = (player.worn, 1) if worn else (_get_inv(player), 2)
@@ -1189,7 +1189,7 @@ class TeleportTests(unittest.TestCase):
 
     def test_exit_scroll_rechecks_shrine_and_teleport_access(self):
         for reason in ("blocked", "ended", "left", "death", "success"):
-            with self.subTest(reason=reason), patch.object(teleport, "_VALIDATORS", []):
+            with self.subTest(reason=reason), patch.object(current_world(), "teleport_validators", []):
                 player = self.player()
                 origin = player.cur_x, player.cur_z, player.cur_level
                 instance = SimpleNamespace(id=7)

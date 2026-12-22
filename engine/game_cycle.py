@@ -1,4 +1,5 @@
 """Game cycle and its 600 ms scheduler."""
+from engine.world import current_world, world_scope
 import asyncio
 import time
 import logging
@@ -17,10 +18,11 @@ class GameCycle:
 
     def __init__(self, npc_world, loc_world, logout_process,
                  input_process, main_process, post_tick_process,
-                 players, login_process=None, bus=None, combat_system=None, *, boat_tick=None):
+                 players, login_process=None, bus=None, combat_system=None, *, boat_tick=None, world=None):
+        self.world = world if world is not None else current_world()
         self.npc_world = npc_world
         self.loc_world = loc_world
-        self.world_post_tick_process = WorldPostTickProcess(npc_world, loc_world)
+        self.world_post_tick_process = WorldPostTickProcess(npc_world, loc_world, self.world)
         self.bus = bus
         self.combat_system = combat_system
         self.boat_tick = boat_tick
@@ -64,16 +66,17 @@ class GameCycle:
 
     async def run_cycle(self):
         """Advance one production cycle without waiting for the scheduler."""
-        self.loc_world.begin_cycle(self.tick + 1)
-        if self.bus is not None:
-            self.bus.publish_unbound("start_cycle", tick=self.tick)
-        active = await self._pre_tick()
-        self.tick += 1
-        if self.bus is not None:
-            self.bus.publish_unbound("late_cycle", tick=self.tick)
-        await self._post_tick(active)
-        if self.bus is not None:
-            self.bus.publish_unbound("end_cycle", tick=self.tick)
+        with world_scope(self.world):
+            self.loc_world.begin_cycle(self.tick + 1)
+            if self.bus is not None:
+                self.bus.publish_unbound("start_cycle", tick=self.tick)
+            active = await self._pre_tick()
+            self.tick += 1
+            if self.bus is not None:
+                self.bus.publish_unbound("late_cycle", tick=self.tick)
+            await self._post_tick(active)
+            if self.bus is not None:
+                self.bus.publish_unbound("end_cycle", tick=self.tick)
 
     async def _pre_tick(self):
         self.npc_world.process_world_main(self.tick)
@@ -95,7 +98,7 @@ class GameCycle:
                                          participants=combatants)
             self.combat_system.process_npc_main(combatants, self.tick, finished_deaths)
 
-        process_controllers(self.tick)
+        process_controllers(self.world.instance_manager, self.tick)
 
         for session in active:
             if not session.logged_in:

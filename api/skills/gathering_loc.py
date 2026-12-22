@@ -8,7 +8,8 @@ from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
 from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
-from api.skills.skill_xp import invisible_levels, stat_advance
+from api.skills.skill_xp import stat_advance
+from engine.world import current_world
 from api.skills.success_rate import stat_random
 from engine.game.inv import _get_inv, inv_add, inv_send
 
@@ -269,7 +270,7 @@ class GatheringLocPlugin(SkillPlugin):
             low, high = entry.rates.get(tool.obj_id, (0, 0))
             gathered = stat_random(
                 session, self.STAT, low, high, self.rng,
-                invisible_levels.get(session, self.STAT))
+                current_world().invisible_levels.get(session, self.STAT))
             st.action_delay = tick + self._cycle_ticks(tool)
 
         key = (info["x"], info["z"], session.cur_level, entry.loc_id)

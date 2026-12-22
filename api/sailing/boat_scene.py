@@ -1,3 +1,4 @@
+from engine.world import current_world
 from dataclasses import replace
 from contextlib import contextmanager
 import logging
@@ -36,20 +37,17 @@ def toggle_facility_collision(session, loc, add=True):
                add=add)
 
 
-_we_index_next = None
-
-
 class DeckSpaceExhausted(RuntimeError):
     pass
 
 
 def next_we_index():
-    global _we_index_next
+    world = current_world()
     from content.skills.sailing.sailing_defs import BOAT_WE_INDEX
 
     for _ in range(0x10000 - BOAT_WE_INDEX):
-        index = _we_index_next or BOAT_WE_INDEX
-        _we_index_next = BOAT_WE_INDEX if index == 0xffff else index + 1
+        index = world.next_we_index or BOAT_WE_INDEX
+        world.next_we_index = BOAT_WE_INDEX if index == 0xffff else index + 1
         if get_live_boat(index) is None:
             return index
     raise DeckSpaceExhausted("No world entity indices available")

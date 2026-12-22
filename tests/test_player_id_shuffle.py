@@ -1,3 +1,4 @@
+from engine.world import current_world
 from collections import deque
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -110,7 +111,7 @@ class PlayerOrderTests(IsolatedAsyncioTestCase):
         self.enterContext(patch("engine.interact.interaction_processor.process_movement"))
         self.enterContext(patch("api.obj_plugin.obj_take.inv_send"))
         self.enterContext(patch("api.obj_plugin.obj_take._synth_sound"))
-        updates = self.enterContext(patch("engine.game.loc_world._zone_queue"))
+        updates = self.enterContext(patch.object(current_world(), "zone_updates"))
         self.enterContext(patch.object(cycle.player_shuffle._random, "shuffle", list.reverse))
         self.enterContext(patch.object(cycle.player_shuffle._random, "randint", return_value=100))
 

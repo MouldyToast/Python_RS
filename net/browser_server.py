@@ -1,5 +1,6 @@
 """Serve the standalone Python_RS browser and its local game WebSocket."""
 
+from engine.world import world_scope
 import argparse
 import base64
 import asyncio
@@ -1492,8 +1493,9 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             workers=asset_workers, map_loader=getattr(game, "map_loader", None), cache_only=cache_only,
         )
     async def handler(ws):
-        await handle_browser(ws, upstream_port, modulus, game,
-                             cache_scenes.scenery_selectors if cache_scenes else None)
+        with world_scope(game):
+            await handle_browser(ws, upstream_port, modulus, game,
+                                 cache_scenes.scenery_selectors if cache_scenes else None)
 
     async def process_request(connection, request):
         try:

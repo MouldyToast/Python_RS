@@ -44,7 +44,7 @@ def _deck_indices(world, deck):
 
 
 def active_indices(world, players):
-    from api.bosses.runtime.encounter_registry import encounter_registry
+    from engine.world import current_world
     from api.sailing.boat_manager import live_boats
     from engine.process.player_build_area_processor import root_position
 
@@ -68,7 +68,7 @@ def active_indices(world, players):
         state = boat.state
         if (state.fine_x >> 13, state.fine_z >> 13, state.level) in regions:
             indices.update(_deck_indices(world, boat.region))
-    for npc in encounter_registry.active_npcs():
+    for npc in current_world().encounters.active_npcs():
         if world.get(npc.index) is npc:
             indices.add(npc.index)
     return indices

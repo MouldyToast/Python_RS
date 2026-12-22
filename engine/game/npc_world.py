@@ -452,7 +452,7 @@ class NpcWorld:
         return True
 
     def _unregister(self, npc, respawn_ticks=None):
-        from api.bosses.runtime.encounter_registry import encounter_registry
+        from engine.world import current_world
 
         if self.get(npc.index) is not npc:
             return
@@ -466,7 +466,7 @@ class NpcWorld:
         # Close handlers can cancel a return or reuse a released slot.
         if respawn_ticks is not None:
             self._respawn_queue[npc.index] = npc, self.tick + respawn_ticks
-        encounter_registry.end(npc)
+        current_world().encounters.end(npc)
 
     def despawn(self, npc, respawn_ticks):
         self._unregister(npc, respawn_ticks)

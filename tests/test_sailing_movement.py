@@ -172,6 +172,7 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         map_loader = Mock(is_water=Mock(return_value=True))
         map_loader.collision.get.return_value = 0
         server = SimpleNamespace(
+            instance_manager=None, ground_objs=None, live_boats={1: record},
             game_cycle=None, map_loader=map_loader, npc_world=Mock(), loc_world=Mock(),
             logout_process=Mock(process=logout), input_process=Mock(),
             main_process=Mock(process=player_main), post_tick_process=Mock(process=AsyncMock()),
@@ -179,7 +180,6 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         )
 
         with (patch("engine.game_cycle.GameCycle.start", new_callable=AsyncMock),
-              patch("api.sailing.boat_manager._live_boats", {1: record}),
               patch("api.sailing.boat_manager._flush_varps") as flush,
               patch("content.skills.sailing.sailing_helm._helm_keepalive",
                     side_effect=lambda _: record.events_pending.append("helm animation")),

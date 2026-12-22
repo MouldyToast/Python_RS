@@ -17,13 +17,13 @@ logger = logging.getLogger("rsprox.combat")
 
 
 def start_death(seq_durations, session, st, npc, defs):
-    from api.bosses.runtime.encounter_registry import encounter_registry
+    from engine.world import current_world
 
     mark_pending(npc)
     npc.dead = True
     npc.death_ticks = seq_durations.get(defs.death_anim)
     npc.killer_ref = ref(session) if session is not None else None
-    encounter_registry.end(npc)
+    current_world().encounters.end(npc)
     _play_npc_anim(st, npc, defs.death_anim, ANIM_PRIO_DEATH)
     if session is not None:
         _synth_sound(session, defs.death_sound)

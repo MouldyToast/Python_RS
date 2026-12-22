@@ -8,7 +8,7 @@ import logging
 from engine.game.npc_activity import mark_pending
 from engine.game.npc_display import show_headbar, show_hitmark
 
-from api.bosses.runtime.encounter_registry import encounter_registry
+from engine.world import current_world
 from api.combat.combat_commons import (
     ANIM_PRIO_DEFEND, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE,
@@ -74,7 +74,7 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
     """Apply every splat of one PendingHit before running its after-hit effects."""
     mark_pending(npc)
     _ensure_npc_hp(npc_combat, npc)
-    encounter = encounter_registry.current(npc)
+    encounter = current_world().encounters.current(npc)
     applied = []
     for damage in rolls:
         if toxin_hitmark is None and getattr(session, "god_mode", False):

@@ -12,8 +12,7 @@ class NpcSnapshotTests(unittest.TestCase):
     def setUp(self):
         self.world = NpcWorld()
         self.process = WorldPostTickProcess(self.world, Mock())
-        self.enterContext(patch("engine.process.world_post_tick_process.get_ground_objs",
-                                return_value=None))
+        self.enterContext(patch.object(self.process.world, "ground_objs", None))
 
     def test_empty_world_view_keeps_injury_recovery_and_cleanup(self):
         npc = self.world.spawn(42, 3200, 3200, 0, stationary=True)

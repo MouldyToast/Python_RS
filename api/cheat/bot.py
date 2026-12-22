@@ -74,8 +74,6 @@ GREET_CHANCE = 0.05
 NPC_SEARCH_RANGE = 8
 PLAYER_NOTICE_RANGE = 12
 
-_BOTS = []
-_EMOTE_SEQS = []
 
 
 class _Null:
@@ -169,7 +167,7 @@ def _scan_locs(server, x, z, level, radius):
 
 def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
               stat_level=70, inv_slots=None):
-    idx = BOT_INDEX_BASE + len(_BOTS)
+    idx = BOT_INDEX_BASE + len(server.bots)
     b = Player(username=name, player_index=idx, cur_x=x, cur_z=z,
                cur_level=level, spawn_x=x, spawn_z=z, spawn_level=level,
                running=True)
@@ -207,7 +205,7 @@ def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
 
     server.player_registry.register(idx, pis)
     occupy_player_tile(b)
-    _BOTS.append(b)
+    server.bots.append(b)
     logger.info(f"bot '{name}' at ({x},{z},{level}) index={idx} "
                 f"cb={pis.combat_level} locs={len(b.loc_targets)}")
     return b
@@ -295,8 +293,8 @@ def _flavour(b, server):
         b.greeted.add(near.username)
         pis.set_chat(random.choice(GREETINGS))
         return
-    if _EMOTE_SEQS and not busy and random.random() < EMOTE_CHANCE:
-        pis.set_sequence(random.choice(_EMOTE_SEQS))
+    if server.bot_emotes and not busy and random.random() < EMOTE_CHANCE:
+        pis.set_sequence(random.choice(server.bot_emotes))
     if random.random() < CHAT_CHANCE:
         pis.set_chat(random.choice(CHATTER))
 
@@ -321,27 +319,26 @@ def _tick_bot(b, server, bus, tick):
     prepare_player_info(b, server.player_registry)
 
 
-def pending_bot_hits():
+def pending_bot_hits(bots):
     # Bots have no network view. Only their queued targets need a turn.
-    for bot in _BOTS:
+    for bot in bots:
         for hit in bot.combat.pending_hits:
             yield hit.target_life
 
 
 class BotScript(PluginScript):
     def startup(self, bus, server):
-        global _EMOTE_SEQS
         self.server = server
         self.bus = bus
         self._last_tick = -1
         seqs = load_sym_names(server.dumps_loader.path, "seq.sym")
-        _EMOTE_SEQS = [seqs[n] for n in EMOTE_NAMES if n in seqs]
+        server.bot_emotes = [seqs[n] for n in EMOTE_NAMES if n in seqs]
         bus.subscribe_unbound("npc_combat_participants", self._add_combatants)
         bus.subscribe_unbound("player_tick", self._on_tick)
-        logger.info(f"BotScript ready ({len(_EMOTE_SEQS)} emotes)")
+        logger.info(f"BotScript ready ({len(server.bot_emotes)} emotes)")
 
     def _add_combatants(self, participants):
-        for bot in _BOTS:
+        for bot in self.server.bots:
             # Snapshot movement coordinates and clear last tick's output before NPC swings.
             bot.prev_x, bot.prev_z = bot.cur_x, bot.cur_z
             bot.player_info_state.clear_pending()
@@ -351,7 +348,7 @@ class BotScript(PluginScript):
         if tick == self._last_tick:
             return                       # one drive per tick, not per observer
         self._last_tick = tick
-        for b in _BOTS:
+        for b in self.server.bots:
             try:
                 _tick_bot(b, self.server, self.bus, tick)
             except Exception as e:
@@ -367,10 +364,10 @@ class BotScript(PluginScript):
          help="Spawn a fake player carrying a copy of your gear "
               "(worn + inventory).")
 def cmd_bot(session, server, args):
-    name = args[0] if args else f"Bot{len(_BOTS) + 1}"
+    name = args[0] if args else f"Bot{len(server.bots) + 1}"
     radius = int(args[1]) if len(args) > 1 else 8
     level = int(args[2]) if len(args) > 2 else 70
-    if len(_BOTS) >= 50:
+    if len(server.bots) >= 50:
         raise CommandError("bot limit reached (50)")
     worn_slots = [session.worn[wp] for wp in range(12)]
     inv_slots = list(get_inv(session, INV_INVENTORY))
@@ -382,13 +379,17 @@ def cmd_bot(session, server, args):
 
 @command("botclear", help="Remove all bots.")
 def cmd_botclear(session, server, args):
+    n = len(server.bots)
+    clear_bots(server)
+    _msg(session, f"Removed {n} bot(s).")
+
+
+def clear_bots(server):
     from api.combat.npc_targeting import disengage_on_logout
 
-    for b in _BOTS:
+    for b in server.bots:
         b.logged_in = False
         release_player_tile(b)
         disengage_on_logout(server.npc_world, b)
         server.player_registry.unregister(b.player_index)
-    n = len(_BOTS)
-    _BOTS.clear()
-    _msg(session, f"Removed {n} bot(s).")
+    server.bots.clear()

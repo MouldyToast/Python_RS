@@ -18,7 +18,7 @@ from api.stats.stats import add_magic_defensive_xp, add_magic_xp
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import LocWorld
+from engine.world import current_world
 from engine.game.proj_types import PROJ_MAGIC_SPELL, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile
 
@@ -141,7 +141,7 @@ class ZoryasTome(MagicWeapon):
                 else:
                     _send_npc_spotanim(caster, npc.index, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
                     viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level)
-                    LocWorld.play_loc_sound(npc.cur_x, npc.cur_z, npc.level, SYNTH_SPELLFAIL,
+                    current_world().zone_updates.queue_sound(npc.cur_x, npc.cur_z, npc.level, SYNTH_SPELLFAIL,
                                             viewers, 10, drop_off=5, limit_range=False)
             if special and accurate:
                 now = monotonic()

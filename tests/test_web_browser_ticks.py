@@ -1,3 +1,4 @@
+from engine.world import current_world
 import json
 from collections import deque
 from pathlib import Path
@@ -8,7 +9,6 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.loc_world import _zone_queue
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
 from net import interface_output, interface_codecs
 from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound
@@ -33,7 +33,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
     def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
         from api.sailing.boat_manager import BoatRecord
         from net.worldentity_info import WorldEntityTracker
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         registry = GroundObjRegistry()
         game = SimpleNamespace(ground_objs=registry, entity_defs=SimpleNamespace(objs={}))
         item = registry.add(995, 17, 6435, 35, 1)
@@ -41,7 +41,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         observer = SimpleNamespace(cur_level=0, username="observer", visible_zone_keys=set(), we_tracker=tracker)
         region = SimpleNamespace(contains=lambda x, z: (x, z) == (6435, 35))
         deck = BoatRecord(1024, None, None, region, 1, 1, 1, b"", None, lambda _: ())
-        with patch("api.sailing.boat_manager._live_boats", {1024: deck}):
+        with patch.object(current_world(), "live_boats", {1024: deck}):
             self.assertEqual(list(visible_ground_items(game, observer)), [])
             tracker.allocations[1024] = deck.allocation
             self.assertEqual(next(visible_ground_items(game, observer))["worldViewId"], 1024)

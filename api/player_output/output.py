@@ -17,6 +17,7 @@ __all__ = [
     "_synth_sound",
 ]
 
+from engine.world import current_world
 import logging
 from engine.game.npc_display import show_sequence
 from net.session_output import send as _send
@@ -74,14 +75,10 @@ def _flush_varps(session):
         _send(session, prot, payload, desc)
 
 
-# The game server supplies its live player registry at startup.
-_SESSIONS = None
-
-
 def _observers_of(x, z, level, *, sessions=None):
     if sessions is None:
-        sessions = _SESSIONS
-    if sessions is None:
+        sessions = current_world()._players
+    if not sessions:
         return ()
     zone_x, zone_z = x >> 3, z >> 3
     observers = []
@@ -100,8 +97,6 @@ def _observers_of(x, z, level, *, sessions=None):
 
 def _area_sound_at(session, synth_id, radius, delay=0, *, target=None, exclude_actor=False):
     """Play a radius-limited sound at the actor or target tile."""
-    from engine.game.loc_world import LocWorld
-
     if target is None:
         x, z, level = session.cur_x, session.cur_z, session.cur_level
     else:
@@ -109,7 +104,7 @@ def _area_sound_at(session, synth_id, radius, delay=0, *, target=None, exclude_a
     viewers = _observers_of(x, z, level) or (session,)
     if exclude_actor:
         viewers = (viewer for viewer in viewers if viewer is not session)
-    LocWorld.play_loc_sound(x, z, level, synth_id, viewers, radius, delay=delay)
+    current_world().zone_updates.queue_sound(x, z, level, synth_id, viewers, radius, delay=delay)
 
 
 def _send_proj_anim(session, travel_spot, cfg, end_time,
@@ -131,7 +126,7 @@ def _send_deck_effect(session, deck, level, packets):
     from net.session_codecs import root_world, set_active_world
     from api.sailing.boat_manager import can_see_boat
 
-    for viewer in _SESSIONS.values() if _SESSIONS is not None else (session,):
+    for viewer in current_world()._players.values() or (session,):
         if getattr(viewer, "packet_writer", None) is None:
             continue
         if not getattr(viewer, "fully_ready", False) and viewer is not session:

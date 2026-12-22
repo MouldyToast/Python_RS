@@ -1,5 +1,6 @@
 """Synthetic charting actions and cutscene lifecycle regression coverage."""
 
+from engine.world import current_world
 import unittest
 from dataclasses import replace
 from contextlib import ExitStack
@@ -37,7 +38,7 @@ class ChartingLifecycleTests(unittest.TestCase):
                                         SpyglassShot(13, "lookat", 13, 14, 15, 5, 10),
                                     ), 22))
         self.stack = self.enterContext(ExitStack())
-        self.stack.enter_context(patch("api.sailing.boat_manager._live_boats", self.records))
+        self.stack.enter_context(patch.object(current_world(), "live_boats", self.records))
         self.stack.enter_context(patch("api.player_output.output._flush_varps"))
         self.complete = self.stack.enter_context(patch.object(chart, "_complete_chart_task"))
         self.chart_queue = self.stack.enter_context(patch.object(chart, "queue_action", wraps=queue_action))

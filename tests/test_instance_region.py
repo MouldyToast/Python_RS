@@ -1,9 +1,10 @@
+from engine.world import current_world
 import unittest
 from unittest.mock import Mock
 
 from api.instances.instance_region import InstanceRegionManager, START_COORD_X, START_COORD_Z
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.loc_world import LocWorld, _zone_queue
+from engine.game.loc_world import LocWorld
 from engine.routefinder.collision_map import CollisionFlagMap
 
 
@@ -35,7 +36,7 @@ class RegionAllocationTests(unittest.TestCase):
         self.assertEqual(loader.collision.get(65, 65, 1), 101)
 
     def test_reused_slot_does_not_inherit_live_or_delayed_drops(self):
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         manager = InstanceRegionManager(new_loader())
         ground = manager.ground_objs = GroundObjRegistry()
         first = manager.allocate([257])
@@ -58,7 +59,7 @@ class RegionAllocationTests(unittest.TestCase):
         self.assertFalse(ground.find_at(x, z))
 
     def test_free_discards_only_local_scenery_and_pending_events(self):
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         loader = new_loader()
         manager = InstanceRegionManager(loader)
         world = manager.loc_world = LocWorld(loader.collision, {})
@@ -69,13 +70,13 @@ class RegionAllocationTests(unittest.TestCase):
             world.begin_loc_overlay([], [(46168, x, z, 1, 10, 2)])
         manager.free(first)
         self.assertEqual({key[:2] for key, _ in world.visual_changes()}, {(second.base_x, second.base_z)})
-        self.assertEqual([(data["x"], data["z"]) for _, _, data in _zone_queue.pending],
+        self.assertEqual([(data["x"], data["z"]) for _, _, data in current_world().zone_updates.pending],
                          [(second.base_x, second.base_z)] * 2)
         manager.free(second)
-        self.assertFalse(_zone_queue.pending)
+        self.assertFalse(current_world().zone_updates.pending)
 
     def test_old_placement_cannot_remove_identical_scenery_in_reused_region(self):
-        self.addCleanup(_zone_queue.clear_pending)
+        self.addCleanup(current_world().zone_updates.clear_pending)
         loader = new_loader()
         manager = InstanceRegionManager(loader)
         world = manager.loc_world = LocWorld(loader.collision, {})
@@ -91,10 +92,10 @@ class RegionAllocationTests(unittest.TestCase):
         self.assertFalse(old.remove())
         self.assertEqual(loader.collision.get(x, z, 0), collision)
         self.assertEqual(world.live_loc_is(x, z, 0, 45459), (10, 3))
-        self.assertEqual(len(_zone_queue.pending), 1)
+        self.assertEqual(len(current_world().zone_updates.pending), 1)
         self.assertTrue(current.remove())
         self.assertFalse(current.remove())
-        self.assertEqual(len(_zone_queue.pending), 2)
+        self.assertEqual(len(current_world().zone_updates.pending), 2)
         self.assertEqual(world.live_loc_is(x, z, 0, 45459), (None, None))
 
     def test_source_load_failure_returns_the_slot(self):

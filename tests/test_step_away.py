@@ -1,3 +1,4 @@
+from engine.world import current_world
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -45,13 +46,13 @@ class StepAwayTest(BankTestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
-        self.enterContext(patch("engine.game.loc_world._zone_queue"))
+        self.enterContext(patch.object(current_world(), "zone_updates"))
         self.server.tick = 100
         self.server.varbit_store = self.store
         self.server.combat_system = SimpleNamespace(equip_ctx=SimpleNamespace(server=self.server))
 
     def setup_tile(self, blocked=(), flag=BLOCK_TILE):
-        self.ground = self.enterContext(patch("engine.game.ground_obj._registry", GroundObjRegistry()))
+        self.ground = self.enterContext(patch.object(current_world(), "ground_objs", GroundObjRegistry()))
         self.bus = self.server.bus = EventBus()
         HeldOpScript().startup(self.bus, self.server)
         collision = CollisionFlagMap()
