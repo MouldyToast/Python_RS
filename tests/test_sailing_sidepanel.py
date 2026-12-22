@@ -10,10 +10,12 @@ from api.player_output.ui_api import if_close_sub
 from content.interfaces.combat_tab import CombatTabPlugin
 from content.interfaces.gameframe import move_gameframe
 from engine.process.player_logout_process import PlayerLogoutProcess
+from net import interface_output, player_codecs, script_codecs
 from net.browser_server import _UI_PACKET_TYPES
 from net.browser_widget_actions import BrowserWidgetActions
 from net.client_encoders import if_buttonx
 from net.interface_codecs import set_events
+from net.protocol import encode_if_open_sub
 from net.protocol_defs_r243 import ServerProt
 from tests.bank_fixture import BankPacketTestCase
 from content.skills.sailing import sailing_gangplank as gangplank, sailing_spyglass as spyglass, sailing_sidepanel as panel
@@ -113,6 +115,38 @@ class SailingPanelPackets(BankPacketTestCase):
         self.player.sailing_region = object()
         self.player.varps.set_varbit(panel.VB_SIDEPANEL_VISIBLE, 1)
         panel.open_sidepanel(self.player)
+
+    def test_travel_fade_masks_only_the_map_and_restores_it_after_interruption(self):
+        player = self.player
+        player.varps.set_varbit(gangplank.VB_MINIMAP_STATE, 3)
+        with self.assertRaisesRegex(RuntimeError, "cancel"):
+            with gangplank.travel_fade(player):
+                self.assertEqual(player.varps.get_varbit(gangplank.VB_MINIMAP_STATE), 2)
+                raise RuntimeError("cancel")
+        self.assertEqual(player.varps.get_varbit(gangplank.VB_MINIMAP_STATE), 3)
+        # Script 948 must run on the mounted group. Leave the HP overlay alone.
+        mount = encode_if_open_sub(174, 161, 1, 1)
+        self.assertEqual([packet for packet in self.output if packet[0] in {
+            mount[0], ServerProt.IF_SETHIDE, player_codecs.minimap(2)[0],
+            script_codecs.run_client_script(948)[0],
+        }], [
+            mount, script_codecs.run_client_script(948, 0, 255, 0, 0, 15), player_codecs.minimap(2),
+            mount, script_codecs.run_client_script(948, 0, 0, 0, 255, 15), player_codecs.minimap(3),
+        ])
+
+    def test_sailing_replaces_combat_then_shore_remounts_default_controls(self):
+        self.board()
+        select = script_codecs.run_client_script(915, 0)
+        mount = encode_if_open_sub(937, 161, 76, 1)
+        self.assertLess(self.output.index(select), self.output.index(mount))
+        self.output.clear()
+        gangplank._restore_shore_ui(self.player)
+        self.assertEqual(self.output[:4], [
+            interface_output.close_sub(161, 76), encode_if_open_sub(593, 161, 76, 1),
+            interface_output.set_hide(593, 23, False), interface_output.set_hide(593, 28, False),
+        ])
+        self.assertFalse(self.player.ui.contains_overlay(937))
+        self.assertTrue(self.player.ui.contains_overlay(593))
 
     def test_closed_panel_ignores_crew_tab(self):
         self.button((937, 35), 1)

@@ -74,7 +74,9 @@ cancellation or failure handling.
 
 - [x] **Minimap floors (243, cache 2796)** — Moved floor URLs to OsrsClient and texture loading to TextureCache. Visible minimaps skip pending tiles. Hidden states still mask the map. Verified cold loads, cached returns, rapid floor changes and roof cutaway in WebGL. Full suites and live login passed. [0fd2e2a](https://github.com/MouldyToast/Python_RS/commit/0fd2e2ae7a49d16732042291f7005b3b688f1e10)
 
-- [x] **Teleport and dock transitions (243, cache 2796)** — Followed TSPS 177f716f822178ab9d28b35d81b87dfc0a97e45e for terrain reuse, selective scenery updates, loading feedback and fade timing. Reused the tracked moored deck to keep the owner’s boat visible without a despawn. Verified WebGL teleports, interrupted loads, two Port Sarim round trips and full suites. First visits still require terrain builds.
+- [x] **Teleport and dock transitions (243, cache 2796)** — Followed TSPS 177f716f822178ab9d28b35d81b87dfc0a97e45e for terrain reuse, selective scenery updates, loading feedback and fade timing. Reused the tracked moored deck to keep the owner’s boat visible without a despawn. Verified WebGL teleports, interrupted loads, two Port Sarim round trips and full suites. First visits still require terrain builds. [fbe1788](https://github.com/MouldyToast/Python_RS/commit/fbe1788ecc79632c787f66abd06116dcf90dd96f)
+
+- [x] **Sailing transition UI (243, cache 2796)** — TSPS 1d1fee0885d1a6822de7513d124050cbddfee533. Moved the 15-cycle travel fade behind the HUD, kept the minimap mask and separate login timing, and shared Combat restoration across deck and shipyard exits. Verified three Port Sarim round trips in WebGL, full suites and live login.
 
 - [ ] **B1. Audit browser modal and production replies (8, 9).**
   [BrowserWidgetActions](net/browser_widget_actions.py) rejected skill menu

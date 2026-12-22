@@ -11,7 +11,7 @@ from api.script.script_dsl import (
 )
 from api.player_output.ui_api import (
     has_chat_dialog, run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
-    if_open_main_side_pair, if_open_overlay, if_set_events, mes,
+    if_open_main_side_pair, if_set_events, mes,
 )
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import cancel_action, clear_timer, has_action, is_delayed, queue_action, set_timer
@@ -34,12 +34,10 @@ from api.sailing.sailing_state import (
     saved_boat_name, set_saved_boat_name, store_boat_hp, sync_boarded_boat_name, sync_boat_hp,
 )
 from api.stats.stats import STAT_SAILING, base_level
-from content.skills.sailing.sailing_sidepanel import open_sidepanel, set_sidepanel_events
+from content.skills.sailing.sailing_sidepanel import open_sidepanel, restore_combat_tab, set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
     BoatTypeDef, resolve_boat_type,
-    # Interfaces / components (shared with gangplank)
-    SLOT_SIDE0,
     # Varbits — sidepanel stats (shared)
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_TABS,
     VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
@@ -65,7 +63,6 @@ from content.skills.sailing.sailing_defs import (
     CS2_SIDEBUTTON_SWITCH, CS2_PVP_COMBAT_RANGE,
     CS2_MUSIC_TAB_INIT, CS2_CAMERA_ZOOM,
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
-    IF_COMBAT_INTERFACE,
     # Deck loc struct
     DeckLoc,
 )
@@ -1693,7 +1690,7 @@ def _leave_shipyard(session, server):
 
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+    restore_combat_tab(session)
 
     # Combat tab CS2 scripts (capture tick 662)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
@@ -1711,7 +1708,7 @@ def _in_shipyard(session, x, z):
 def _leave_preview(session, x, z):
     if not _in_shipyard(session, x, z):
         _close_preview(session)
-        if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+        restore_combat_tab(session)
 
 
 def _close_preview(session):

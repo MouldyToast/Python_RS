@@ -322,7 +322,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         with (patch.object(yard, "_prepare_shipyard_entity", side_effect=fail),
               patch.object(yard, "open_sidepanel"), patch.object(yard, "_play_music"),
               patch.object(yard, "get_region_manager") as manager,
-              patch.object(yard, "if_open_overlay") as restore):
+              patch.object(yard, "restore_combat_tab") as restore):
             yard._shipyard_boat_selected(s, dock, 2, self.server)
             with self.assertLogs(yard.logger, level="ERROR"):
                 process_queues(s)
@@ -334,7 +334,7 @@ class PackedBuildLifecycle(unittest.TestCase):
             yard.normalize_shipyard_save(s)
             self.assertFalse(s._shipyard_active)
             self.assertEqual((s.cur_x, s.cur_z), (3200, 3200))
-            restore.assert_called_once_with(s, yard.IF_COMBAT_INTERFACE, yard.SLOT_SIDE0)
+            restore.assert_called_once_with(s)
             manager.return_value.free.assert_called_once_with(region)
 
     def test_exit_revokes_pending_build_before_fade(self):

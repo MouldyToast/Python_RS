@@ -338,7 +338,7 @@ class ShipyardServiceTests(unittest.TestCase):
             patch("api.sailing.sailing_ui_helpers._flush_varps"),
             patch.object(shop, "_shipyard_teleport"),
             patch.object(shop, "telejump") as move,
-            patch.object(shop, "if_open_overlay") as restore,
+            patch("content.skills.sailing.sailing_sidepanel.if_open_overlay") as restore,
             patch.object(shop, "get_region_manager") as manager,
         ):
             shop._shipyard_boat_selected(self.session, dock, 2, self.server)

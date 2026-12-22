@@ -1,4 +1,4 @@
-from content.skills.sailing.sailing_sidepanel import open_sidepanel, register_sailing_panel
+from content.skills.sailing.sailing_sidepanel import open_sidepanel, register_sailing_panel, restore_combat_tab
 import logging
 
 from engine.events.event_bus import PluginScript
@@ -6,9 +6,7 @@ from api.script.script_dsl import (
     on_op_loc_generic, on_player_login, on_player_logout,
 )
 from api.account.character.persistence_registry import PersistenceSegment
-from api.player_output.ui_api import (
-    mes, run_client_script, if_open_overlay,
-)
+from api.player_output.ui_api import mes, run_client_script
 from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import run_movement, telejump
@@ -45,7 +43,6 @@ from content.skills.sailing.sailing_defs import (
     # Struct lookups
     resolve_boat_type,
     # Interfaces / components
-    SLOT_SIDE0,
     # Varbits
     VB_BOARDED_BOAT, VB_BOARDED_BOAT_WORLD,
     VB_PLAYER_IS_ON_PLAYER_BOAT, VB_PRELOADED_ANIMS,
@@ -75,7 +72,7 @@ from content.skills.sailing.sailing_defs import (
     CS2_PVP_COMBAT_RANGE, CS2_CAMERA_ZOOM,
     CS2_PRELOAD_ANIM, CS2_MUSIC_TAB_INIT,
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
-    IF_COMBAT_INTERFACE, CS2_SCRIPT8778,
+    CS2_SCRIPT8778,
     VB_BOAT_FACILITY_LOCKEDIN,
     # Still used by _clear_boat_state (mid-navigate exit cleanup)
     INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
@@ -547,12 +544,12 @@ def _reveal_login_boat(session, ride, part_stats):
             _set_varbit(session, VB_BUSY, 0)
             _set_varbit(session, VB_MINIMAP_STATE, 0)
             _flush_varps(session)
-            _fade_from_black(session)
+            _fade_from_black(session, cycles=1)
         return
     _set_varbit(session, VB_BUSY, 0)
     _set_varbit(session, VB_MINIMAP_STATE, 0)
     _board_stats_block(session, part_stats)
-    _fade_from_black(session)
+    _fade_from_black(session, cycles=1)
     _play_music(session, MIDI_SAILING)
     run_client_script(session, CS2_MUSIC_TAB_INIT)
 
@@ -687,7 +684,7 @@ def _clear_boat_state(session):
 
 
 def _restore_shore_ui(session):
-    if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+    restore_combat_tab(session)
     run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_DEFAULT)
     _hint_arrow_reset(session)
     run_client_script(session, CS2_SCRIPT8778, "", 0, "", 1)
@@ -818,7 +815,7 @@ def _recover_login_boat(session, dock):
     _set_varbit(session, VB_MINIMAP_STATE, 0)
     _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
-    _fade_from_black(session)
+    _fade_from_black(session, cycles=1)
 
 
 def _validated_login_boat(session):

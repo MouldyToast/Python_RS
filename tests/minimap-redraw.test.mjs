@@ -50,3 +50,31 @@ test("partial HUD redraw clears only the minimap rectangle and preserves hit reg
     assert.equal(hitRects.length, 2);
     assert.equal(manager.preciseDirtyWidgets.size, 0);
 });
+
+test("the atmosphere paints once behind the gameframe on full and partial redraws", async () => {
+    const top = 161 << 16, fade = 174 << 16;
+    const group = widgets => ({widgets: new Map(widgets.map(w => [w.uid, w]))});
+    const rect = (uid, parentUid, color) => ({uid, groupId: uid >>> 16, parentUid, color,
+        type: color === undefined ? 0 : 3, filled: true, widthMode: 1, heightMode: 1});
+    const frame = group([rect(top, -1), rect(top | 1, top), rect(top | 95, top, 95),
+        rect(top | 96, top, 96), rect(top | 97, top, 97)]);
+    const atmosphere = group([rect(fade, -1, 0)]);
+    const manager = new WidgetManager({loadWidgetGroup: async id => id === 161 ? frame : atmosphere});
+    manager.resize(512, 334);
+    await manager.setRootInterface(161);
+    await manager.openSubInterface(top | 1, 174, 1);
+    const draws = [];
+    const canvas = {dataset: {}, style: {}};
+    const overlay = new WidgetsOverlay(canvas, {}, {
+        begin() {}, clip() {}, drawQuad(...args) { draws.push(args[5]); },
+    }, {getFont() {}}, {}, {widgetManager: manager, clientState: {}});
+    overlay.getOverlayRenderSize = () => ({width: 512, height: 334, bufferWidth: 512, bufferHeight: 334,
+        cssScale: 1, renderScale: 1});
+    overlay.draw();
+    assert.deepEqual(draws.splice(0), [0, 97, 95, 96]);
+    manager.invalidateWidgetRect(manager.getWidgetByUid(top | 95));
+    overlay.lastDrawAt = -Infinity;
+    overlay.draw();
+    assert.deepEqual(draws, [0, 97, 95, 96]);
+    assert.equal(manager.preciseDirtyWidgets.size, 0);
+});

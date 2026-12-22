@@ -139,7 +139,7 @@ class SailingPersistenceTests(unittest.TestCase):
             jump.assert_called_once_with(self.session, *self.dock.return_coords)
             clear.assert_called_once_with(self.session)
             shore.assert_called_once_with(self.session)
-            fade.assert_called_once_with(self.session)
+            fade.assert_called_once_with(self.session, cycles=1)
         self.assertIsNone(self.session._login_recovery_dock)
 
     def test_disconnect_before_recovery_tick_saves_shore_coords(self):

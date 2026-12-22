@@ -15,11 +15,14 @@ import {
 } from "../../game/OsrsClient.js";
 
 
+// In the revision 243 widget tree, 161:92 contains the atmosphere
+// mount before the minimap, chat and side panel (161:95–97).
+const OVERLAY_ATMOSPHERE = (161 << 16) | 1;
 const MAP_CONTAINER = (161 << 16) | 95;
 const SIDE_PANELS = (161 << 16) | 75;
 const WIDGET_OVERLAY_ANCHORS = new Set([(548 << 16) | 80, (161 << 16) | 73, (164 << 16) | 70]);
 
-const GAMEFRAME_DRAW_ROOTS = [SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE];
+const GAMEFRAME_DRAW_ROOTS = [OVERLAY_ATMOSPHERE, SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE];
 
 function mountedDrawTargets(manager) {
     return [...manager.interfaceParents.keys()].filter(uid => {
@@ -285,6 +288,8 @@ export class WidgetsOverlay {
                 this.canvas.dataset.activeGroup = this.canvas.dataset.mountedGroup = String(activeGroup);
             }
             this.textures.getFont(496);
+            draw(OVERLAY_ATMOSPHERE);
+            const sideRectStart = hitRects.length;
             draw(SIDE_MENU_UID, drag);
             const sideRectCount = hitRects.length;
             draw(MAP_CONTAINER);
@@ -294,7 +299,7 @@ export class WidgetsOverlay {
             const modalRectStart = hitRects.length;
             for (const target of mountedDrawTargets(manager)) draw(target);
             for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
-                const capturesSide = index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
+                const capturesSide = index >= sideRectStart && index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
                     (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
                 const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);

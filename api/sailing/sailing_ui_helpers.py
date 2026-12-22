@@ -10,6 +10,9 @@ from net import interface_output, player_codecs as player_packets, script_codecs
 from net.effect_codecs import midi_song
 
 
+FADE_CYCLES = 15
+
+
 def _pkt(session, prot, payload, ctx):
     _send_now(session, prot, payload, ctx)
 
@@ -72,21 +75,21 @@ def login_fade(session, send):
 
 def _fade_to_black(session):
     from content.skills.sailing.sailing_defs import VB_MINIMAP_STATE
+    fade_out(session, FADE_CYCLES, hide_hp=False)
     _set_varbit(session, VB_MINIMAP_STATE, 2)
     _flush_varps(session)
-    fade_out(session, 1)
     _minimap_toggle(session, 2)
 
 
-def _fade_from_black(session):
+def _fade_from_black(session, *, cycles=FADE_CYCLES):
     from content.skills.sailing.sailing_defs import IF_FADE_OVERLAY, SLOT_OVERLAY_ATMO, VB_MINIMAP_STATE
     if overlay_at(session, SLOT_OVERLAY_ATMO) == IF_FADE_OVERLAY:
-        fade_in(session, 1)
+        fade_in(session, cycles, hide_hp=False)
     _minimap_toggle(session, session.varps.get_varbit(VB_MINIMAP_STATE))
 
 
-def fade_out(session, cycles):
-    _fade_overlay(session, (0, 255, 0, 0, cycles))
+def fade_out(session, cycles, *, hide_hp=True):
+    _fade_overlay(session, (0, 255, 0, 0, cycles), hide_hp=hide_hp)
 
 
 def fade_in(session, cycles, *, hide_hp=True):
@@ -142,5 +145,5 @@ def travel_fade(player, *, busy=False, restore_minimap=None):
         if player.varps.get_varbit(VB_MINIMAP_STATE) == 2:
             _set_varbit(player, VB_MINIMAP_STATE, restore_minimap)
         if getattr(player, "logged_in", True):
-            _flush_varps(player)
             _fade_from_black(player)
+            _flush_varps(player)

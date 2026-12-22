@@ -3,7 +3,7 @@ from functools import partial
 from api.config.refs import components
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_open_overlay, if_set_events, run_client_script
+from api.player_output.ui_api import if_close_sub, if_open_overlay, if_set_events, if_set_hide, run_client_script
 from api.script.script_dsl import on_overlay_button
 
 from .sailing_helm import handle_speed_button
@@ -53,12 +53,20 @@ def deck_owner(session):
         return record.rider_session
 
 
+def restore_combat_tab(session):
+    """TSPS sendTabInterface(0) replaces the panel in the existing tab slot."""
+    if_close_sub(session, SLOT_SIDE0)
+    if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+    if_set_hide(session, components.combat_interface_autocast_defensive, False)
+    if_set_hide(session, components.combat_interface_autocast_normal, False)
+
+
 def switch_to_combat(session, sub):
     if deck_owner(session) is None:
         return
     session.varps.set_varbit(VB_SIDEPANEL_VISIBLE, 0)
     _flush_varps(session)
-    if_open_overlay(session, IF_COMBAT_INTERFACE, SLOT_SIDE0)
+    restore_combat_tab(session)
     if_set_events(session, SLOT_STONE0, -1, -1, IfEvent.Op1)
 
 
