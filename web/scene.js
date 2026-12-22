@@ -1,10 +1,10 @@
+import { Scene } from "./rs/scene/Scene.js";
 import { sampleHeightAtExactPlane } from "./render/render/terrain/pick.js";
 import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./render/render/worldEntity.js";
 import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
 import { getCollisionFlagAt } from "./render/render/collision.js";
 import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
 import {isForcedMovementActive, isPlayerMoving} from "./game/ecs/PlayerEcs.js";
-import { isInSceneLocBorder } from "./rs/scene/SceneNormals.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
@@ -374,8 +374,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const neighbors = cacheLocBorders ? [] : mapNeighbors(scene.square, instance?.sources ?? recentSquares);
         let sceneLocUpdates;
         if (cacheLocBorders) {
-            const inScene = ({x, y}) => ((x >> 6) === mx && (y >> 6) === mz) ||
-                isInSceneLocBorder(x - mx * 64, y - mz * 64);
+            // Cache eligibility covers the full source border, including its
+            // outer tile even when decodeLocs skips placements there.
+            const size = Scene.MAP_SQUARE_SIZE, border = Scene.MAP_SQUARE_BORDER_SIZE;
+            const inScene = ({x, y}) => !Number.isInteger(x) || !Number.isInteger(y) ||
+                (x >= mx * size - border && x < (mx + 1) * size + border &&
+                 y >= mz * size - border && y < (mz + 1) * size + border);
             sceneLocUpdates = Object.fromEntries(Object.entries(renderer.getLocUpdates())
                 .map(([key, entries]) => [key, entries.filter(inScene)]));
         }

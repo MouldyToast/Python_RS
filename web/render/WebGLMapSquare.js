@@ -155,7 +155,7 @@ export class WebGLMapSquare {
             this.heightMapTexture = data.heightMapTextureData.length
                 ? createHeightMapTexture(host.gl, data.heightMapTextureData) : existing.heightMapTexture;
             this.bytes = this.tileBytes + this.terrainBytes + (data.indices?.byteLength ?? 0) + this.locBytes +
-                (this.doors?.bytes ?? 0) + data.floor.byteLength + this.heightMapTextureData.byteLength * 2;
+                (this.doors?.bytes ?? 0) + (data.floor?.byteLength ?? 0) + this.heightMapTextureData.byteLength * 2;
             this.updateLocBounds();
         } catch (error) {
             if (this.indexBuffer) host.gl.deleteBuffer(this.indexBuffer);

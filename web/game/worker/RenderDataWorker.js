@@ -33,7 +33,8 @@ import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoade
 import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { isCacheable, varReadsMatch, cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
+import { isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
+    setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
     // Mip preparation mutates and transfers its input. Keep the cached layer reusable.
@@ -173,7 +174,7 @@ async function loadSquareLocs(scene, {locUpdates, locRevision}, signal) {
 
 const mapBuilds = new Map();
 
-const mapSquareCache = createMapSquareCache();
+const {readSquare, writeSquare} = createMapSquareCache();
 
 let npcInstances;
 const mapDataLoader = new SdMapDataLoader();
@@ -249,6 +250,32 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     worldMapTiles?.dispose();
     worldMapTiles = cache?.[18] && cache[19] && cache[20] ? new WorldMapTileJob(factory, workerState, worldMapEpoch) : undefined;
     workerState.npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
+}
+
+// NPC templates are requested separately from square geometry in this client.
+// Resolve the current request on hits too. Never persist a session's actors.
+async function refreshNpcs({scene, level, npcTypes, textureSize, layers}, instances, transfer, signal) {
+    const models = new Map();
+    const squareTypes = instances && new Set(
+        squareNpcInstances(instances, ...scene.square, level).map(instance => instance.type));
+    const types = npcTypes ?? squareTypes ?? [];
+
+    for (const type of types) {
+        signal.throwIfAborted();
+        if (squareTypes && !squareTypes.has(type)) {
+            models.set(type, {skipped: true});
+            continue;
+        }
+        try {
+            const model = await runWithSparseRetry(workerState, () =>
+                buildNpcStaticModel(type, undefined, textureSize, layers, transfer, signal), signal);
+            models.set(type, model);
+        } catch (error) {
+            models.set(type, { error: error.message });
+        }
+    }
+    signal.throwIfAborted();
+    return models;
 }
 
 export const renderDataWorker = {
@@ -363,25 +390,33 @@ export const renderDataWorker = {
                 }
                 payload = {...payload, scene};
             }
-            const { scene, level, layers, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
+            const { scene, level, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
             const instances = locUpdate ? undefined : npcInstances;
             const squareId = getMapSquareId(...scene.square);
-            let key, chunks;
-            try {
-                if (isCacheable(payload)) {
+            let key;
+            if (isCacheable(payload)) {
+                try {
                     key = await terrainCacheKey(payload);
-                    result = await mapSquareCache.get(key, stored => { chunks = stored; });
-                    if (result && !varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), result.reads ?? [])) {
-                        result = chunks = undefined;
-                    }
-                    if (chunks) mapDataLoader.sceneChunkCache.store(squareId, chunks);
+                } catch {
+                    // Exported scenes can lack Web Crypto in insecure contexts.
                 }
-            } catch {
-                // Storage is optional. Build the square normally on cache errors.
+                const hit = key && await readSquare(key);
+                signal.throwIfAborted();
+                if (hit && varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), hit.reads)) {
+                    if (hit.chunks) mapDataLoader.sceneChunkCache.store(squareId, hit.chunks);
+                    result = hit.data;
+                    // Export keys omit surface materials. Recreate a missing height map
+                    // only when the renderer needs a new one.
+                    if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
+                    else result.heightMapTextureData ??= mapDataLoader.buildHeightMapTexture(payload);
+                    result.npcModels = await refreshNpcs(payload, instances, [], signal);
+                    dropLoadedTextures(result, payload.loadedTextureIds);
+                    // Restored chunks alias the packed buffers until the next edit.
+                    return {result, transfer};
+                }
             }
             signal.throwIfAborted();
-            const meshMiss = !result;
-            if (meshMiss && payload.sceneLocUpdates && locUpdate !== "door" &&
+            if (payload.sceneLocUpdates && locUpdate !== "door" &&
                 scene.planes.some(plane => plane.locations.some(([id, , , shape]) => {
                     const type = scene.types[id];
                     return type && scenerySharesNormals(type, shape);
@@ -395,30 +430,26 @@ export const renderDataWorker = {
                 }, signal);
                 scene.normalBorders = [border];
             }
-            result ??= await runWithSparseRetry(workerState,
+            result = await runWithSparseRetry(workerState,
                 () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures)), signal);
-            if (meshMiss) {
-                result.collisionDatas = scene.collisionDatas;
-                if (scene.terrainBorderRenderFlags) {
-                    result.collisionDatas = await runWithSparseRetry(workerState, async () => {
-                        const builder = workerState.sceneBuilder;
-                        await builder.locTypeLoader.init(signal);
-                        return builder.buildSquareCollision(scene, payload.sceneLocUpdates ?? {}, signal);
-                    }, signal);
-                }
+            result.collisionDatas = scene.collisionDatas;
+            if (scene.terrainBorderRenderFlags) {
+                result.collisionDatas = await runWithSparseRetry(workerState, async () => {
+                    const builder = workerState.sceneBuilder;
+                    await builder.locTypeLoader.init(signal);
+                    return builder.buildSquareCollision(scene, payload.sceneLocUpdates ?? {}, signal);
+                }, signal);
             }
-            if (key && meshMiss) {
-                chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.nativeScenery?.vertices, result.nativeScenery?.indices);
+            if (heightMapSquares || (key && scene.terrainBorder)) {
+                result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
             }
-            const heightMapMiss = heightMapSquares && !result.heightMapTextureData;
-            if (heightMapMiss) result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
+            // The dedicated picker already owns all terrain triangles.
+            if (result.terrainPickTileOffsets) delete result.floor;
             // TSPS persists the finished square, including its animated loc groups.
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
                 result.sceneryTracks = await mapDataLoader.sceneryAnimations(workerState, payload, result.animatedLocations, signal);
             }
-            // A stored all-plane square is drawable now. The renderer requests
-            // missing minimap floors separately, without blocking publication.
-            const minimapImageMissing = meshMiss && !payload.instance && !locUpdate &&
+            const minimapImageMissing = !payload.instance && !locUpdate &&
                 (!result.minimapBlobs?.[level] || result.minimapPalette?.[level] !== getPaletteBrightness());
             if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
                 (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
@@ -426,23 +457,32 @@ export const renderDataWorker = {
                     () => loadMinimapData(workerState, payload, minimapImageMissing, signal), signal));
                 signal.throwIfAborted();
             }
-            if (key && (meshMiss || (source && heightMapMiss))) {
-                // Exported geometry keys do not cover the height map's surface materials.
-                const {heightMapTextureData, ...geometry} = result;
-                try { await mapSquareCache.put(key, source ? result : geometry, chunks); } catch {}
-            }
-            if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
-            result.textures = await Promise.all(textures.map(async ([id, data]) => {
+            // A cacheable build must include every material, even if this
+            // renderer has already uploaded it. Filter only after the IDB clone.
+            const required = key ? textures : textures.filter(([id]) => !payload.loadedTextureIds?.has(id));
+            result.textures = await Promise.all(required.map(async ([id, data]) => {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];
             }));
-            transfer = [result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
-                .filter(Boolean).map(array => array.buffer);
+            signal.throwIfAborted();
+            const npcModels = await refreshNpcs(payload, instances, transfer, signal);
+            const complete = ![...npcModels.values()].some(model => !model || model.error);
+            if (key && shouldStore(complete, result)) {
+                const chunks = mapDataLoader.sceneChunkCache.geometryView(squareId,
+                    result.nativeScenery?.vertices, result.nativeScenery?.indices);
+                const {reads = [], heightMapTextureData, ...data} = result;
+                if (source) data.heightMapTextureData = heightMapTextureData;
+                await writeSquare(key, {data, reads, chunks});
+                signal.throwIfAborted();
+            }
+            if (key) dropLoadedTextures(result, payload.loadedTextureIds);
+            result.npcModels = npcModels;
+            if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
+            transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
+                .filter(Boolean).map(array => array.buffer));
             for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
                 if (!data) continue;
-                // Restored chunks alias the packed loc buffers until the next edit.
-                if (meshMiss || !chunks || data !== result.nativeScenery) transfer.push(data.vertices.buffer, data.indices.buffer);
-                transfer.push(data.modelTextureData.buffer);
+                transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
             }
             transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
@@ -456,25 +496,6 @@ export const renderDataWorker = {
             transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
                 ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
             if (locSource) Object.assign(result, {locSource, sceneryKey});
-            result.npcModels = new Map();
-            const squareTypes = instances && new Set(
-                squareNpcInstances(instances, ...scene.square, level).map(instance => instance.type));
-            const types = payload.npcTypes ?? squareTypes ?? [];
-
-            for (const type of types) {
-                signal.throwIfAborted();
-                if (squareTypes && !squareTypes.has(type)) {
-                    result.npcModels.set(type, {skipped: true});
-                    continue;
-                }
-                try {
-                    const model = await runWithSparseRetry(workerState, () =>
-                        buildNpcStaticModel(type, undefined, textureSize, layers, transfer, signal), signal);
-                    result.npcModels.set(type, model);
-                } catch (error) {
-                    result.npcModels.set(type, { error: error.message });
-                }
-            }
         } else if (operation === "scenery-animations") {
             result = await mapDataLoader.sceneryAnimations(workerState, payload, payload.locations, signal);
             transfer = [...new Set(result.flatMap(track => track.geometry
@@ -520,12 +541,11 @@ export const renderDataWorker = {
         } else if (operation === "square") {
             const { url, required } = payload;
             const updates = payload.locUpdates;
-            const changedLocs = updates?.extraLocs?.length || updates?.locOverrides?.length;
-            const key = !changedLocs && workerState.sceneBuilder && cacheKey(payload);
+            const key = isCacheable(payload) && workerState.sceneBuilder && cacheKey(payload);
 
             try {
                 if (key) {
-                    try { result = await mapSquareCache.get(key); } catch {}
+                    result = (await readSquare(key))?.data;
                     signal.throwIfAborted();
                     if (result) {
                         result.sourceCacheKey = key;
@@ -573,7 +593,7 @@ export const renderDataWorker = {
                 }
                 if (key && result && !signal.aborted) {
                     result.sourceCacheKey = key;
-                    try { await mapSquareCache.put(key, result); } catch {}
+                    await writeSquare(key, {data: result});
                 }
                 if (signal.aborted) return;
             } catch (error) {

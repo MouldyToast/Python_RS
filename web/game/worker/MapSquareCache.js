@@ -1,8 +1,10 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 52; // Model-local animated loc frames and independent placement offsets.
+const TERRAIN_FORMAT = 53; // Complete texture levels, selector reads and packed geometry.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 10;
+const CACHE_FORMAT = 11;
+const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
+const terrainPrefix = `terrain:${gameCache.revision}:${gameCache.cache}:v${TERRAIN_FORMAT}:`;
 export let MAX_SQUARES = 256;
 
 export function setMapSquareCacheLimit(limit) {
@@ -31,32 +33,48 @@ export function varReadsMatch(vars, reads) {
 // Only base builds are persistent. Instance templates (including decks)
 // and partial loc updates describe live scenes.
 export function isCacheable(input) {
-    return !input.instance && !input.locUpdate;
+    return !input.instance && !input.worldEntity && !input.locUpdate && !input.locSourceUpdate &&
+        !input.residentAnimations?.size && !input.extraNpcs?.length &&
+        !Object.values(input.sceneLocUpdates ?? input.locUpdates ?? {}).some(changes => changes.length);
+}
+
+// Failed decodes throw in ArchiveTypeLoader. A missing animated model instead
+// leaves its static fallback visible until the next complete build.
+export function shouldStore(complete, data) {
+    if (!complete || !data) return false;
+    if (!data.animatedLocations?.length) return true;
+    const installed = new Set(data.sceneryTracks?.filter(track => track.geometry).map(track => track.index));
+    return data.animatedLocations.every(loc => installed.has(loc.index));
+}
+
+export function dropLoadedTextures(data, loadedTextureIds) {
+    if (loadedTextureIds?.size) data.textures = data.textures.filter(([id]) => !loadedTextureIds.has(id));
 }
 
 const encoder = new TextEncoder();
 
-export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, minimapVars }) {
+export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, textureSize, textures,
+    minimizeDrawCalls, allPlanes, roofCutawayGeometry, minimapVars }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const planeMode = allPlanes ? ["allPlanes"] : [];
     const roofMode = roofCutawayGeometry ? ["roofCutawayGeometry", 2] : [];
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
-        return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, allPlanes ? 0 : level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode])}`;
+        return terrainPrefix + JSON.stringify([textureSize, source.squares, allPlanes ? 0 : level,
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
     }
-    const input = JSON.stringify([TERRAIN_FORMAT, scene, level, minimapVars, textureLayers,
+    const input = JSON.stringify([textureSize, textures, scene, level, minimapVars, textureLayers,
         [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
-    return "terrain:" + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+    return terrainPrefix + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 // Ordinary squares contain all loc variants. The renderer applies live vars later.
 export function cacheKey({ square, embedTextures }) {
     if (embedTextures || !Array.isArray(square) || square.length !== 2 ||
         !square.every(coord => Number.isInteger(coord) && coord >= 0 && coord <= 255)) return;
-    return `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:${square.join(",")}`;
+    return sourcePrefix + square.join(",");
 }
 
 function requestResult(request) {
@@ -92,42 +110,57 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
         return opening;
     }
 
-    return {
-        async get(key, restoreChunks) {
+    let purged = false;
+
+    async function readSquare(key) {
+        try {
             const db = await open();
             if (!db) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
-            const result = await requestResult(tx.objectStore("meshes").get(key));
-            if (result) tx.objectStore("sizes").put({ key, used: Date.now() });
-            if (result?.chunks) restoreChunks?.(result.chunks);
-            return result?.mesh;
-        },
-        async put(key, mesh, chunks) {
+            const entry = await requestResult(tx.objectStore("meshes").get(key));
+            if (entry) tx.objectStore("sizes").put({key, used: Date.now()});
+            return entry;
+        } catch {
+            // A failed read is a cache miss.
+        }
+    }
+
+    async function writeSquare(key, entry) {
+        try {
             const db = await open();
             if (!db) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
-            meshes.put({mesh, chunks}, key);
+            // IndexedDB clones the full entry before any filtering or transfer.
+            meshes.put(entry, key);
             sizes.put({key, used: Date.now()});
-            // The bridge stores both decoded sources and finished squares. Bound
-            // each set by the current performance preset, without serialising
-            // every mesh a second time on the path to the WebGL upload.
-            const prefix = key.startsWith("square:") ? "square:" : "terrain:";
+            function drop(old) {
+                meshes.delete(old);
+                sizes.delete(old);
+            }
+            if (!purged) {
+                for (const old of await requestResult(sizes.getAllKeys())) {
+                    if (!old.startsWith(sourcePrefix) && !old.startsWith(terrainPrefix)) drop(old);
+                }
+            }
+            // Bound decoded sources separately from finished squares.
+            const prefix = key.startsWith(sourcePrefix) ? sourcePrefix : terrainPrefix;
             const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
             const excess = await requestResult(sizes.count(range)) - MAX_SQUARES;
             if (excess > 0) {
                 const entries = await requestResult(sizes.getAll(range));
-                entries.sort((a, b) => a.used - b.used);
-                for (const entry of entries.slice(0, excess)) {
-                    meshes.delete(entry.key);
-                    sizes.delete(entry.key);
-                }
+                const oldest = entries.filter(entry => entry.key !== key).sort((a, b) => a.used - b.used);
+                for (const entry of oldest.slice(0, excess)) drop(entry.key);
             }
-            // put() clones the data before the worker transfers its buffers.
             await new Promise((resolve, reject) => {
                 tx.oncomplete = resolve;
                 tx.onabort = () => reject(tx.error);
             });
-        },
-    };
+            purged = true;
+        } catch {
+            // A quota error or disabled storage must not prevent rendering.
+        }
+    }
+
+    return {readSquare, writeSquare};
 }

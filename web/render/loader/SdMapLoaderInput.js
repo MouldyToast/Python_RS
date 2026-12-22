@@ -7,7 +7,7 @@ export function createTerrainInput({
     const textures = [];
     for (const [id, data] of Object.entries(scene.textures)) {
         const textureId = Number(id);
-        if (locSourceUpdate || layers.has(textureId)) continue;
+        if (locSourceUpdate || ((locUpdate || instance) && layers.has(textureId))) continue;
         if (assignMaterial(textureId) === undefined) continue;
         textures.push([textureId, data]);
     }
@@ -47,7 +47,8 @@ export function createTerrainInput({
             terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
-        level, layers: nextLayers, heights, heightMapSquares, textures, textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+        level, layers: nextLayers, heights, heightMapSquares, textures, loadedTextureIds: new Set(layers?.keys()),
+        textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
     };
 }
 

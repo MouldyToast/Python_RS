@@ -219,21 +219,30 @@ def renderer_probe(route):
         };
         window.tileRange = ([x,y], waterFaces = 0) => {
             const key = [x >> 6,y >> 6].join(",");
-            const floor = drawnMeshes().get(key).floor;
+            const square = drawnMeshes().get(key);
+            // Inspect the actual packed GPU buffers before suppressing a tile.
+            function read(buffer) {
+                gl.bindBuffer(gl.COPY_READ_BUFFER, buffer);
+                const words = new Uint32Array(gl.getBufferParameter(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE) / 4);
+                gl.getBufferSubData(gl.COPY_READ_BUFFER, 0, words);
+                gl.bindBuffer(gl.COPY_READ_BUFFER, null);
+                return words;
+            }
+            const vertices = read(square.terrainBuffer), indices = read(square.indexBuffer);
+            const end = square.drawRanges.reduce((n, r) => Math.max(n, r.offset / 4 + r.elements), 0);
+            const coord = (i, axis) => (vertices[indices[i] * 3 + axis] >>> 17) - 16384;
+            const tile = (i, axis) => Math.floor((coord(i,axis)+coord(i+1,axis)+coord(i+2,axis))/384);
             const hits = [];
             let water = 0;
-            for (let i=0; i<floor.length; i+=27) {
-                const cx = Math.floor(32 + (floor[i]+floor[i+9]+floor[i+18])/3);
-                const cy = Math.floor(32 + (floor[i+2]+floor[i+11]+floor[i+20])/3);
-                if (cx !== (x&63) || cy !== (y&63)) continue;
-                if (waterFaces && floor[i+8] >= 0) water++;
-                else hits.push(i/9);
+            for (let i=0; i<end; i+=3) {
+                if (tile(i,0) !== (x&63) || tile(i,2) !== (y&63)) continue;
+                if (waterFaces && vertices[indices[i]*3+1] >>> 31) water++;
+                else hits.push(i);
             }
             const expected = waterFaces ? 3 - waterFaces : 2;
             if (water !== waterFaces || hits.length !== expected || hits.some((start,i)=>start !== hits[0]+i*3))
                 throw Error("Tile faces: "+hits+"; textured: "+water);
             if (waterFaces) Object.assign(controls.orbit, {yaw:0,pitch:1.56,distance:6});
-            const square = drawnMeshes().get(key);
             window.traceKey = key;
             return {key, first:hits[0], count:hits.length*3, indexOffsetBytes:hits[0]*4,
                 batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};

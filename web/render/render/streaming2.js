@@ -63,8 +63,13 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
     }, windowSignal).result;
     const staticFrames = npcTypes.map(type =>
-        loadNpcModel(type, built.then(square => square.npcModels.get(type))));
+        loadNpcModel(type, built.then(square => current() ? square.npcModels.get(type) : {skipped: true})));
     const data = await built;
+    if (!current()) {
+        await Promise.allSettled(staticFrames);
+        if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
+        return;
+    }
     try {
         await Promise.all([uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
     } catch (error) {

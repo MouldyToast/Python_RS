@@ -1,7 +1,7 @@
 import gameCache from "../web/game-cache.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cacheKey, createMapSquareCache, terrainCacheKey } from "../web/game/worker/MapSquareCache.js";
+import { cacheKey, createMapSquareCache, isCacheable, shouldStore, terrainCacheKey } from "../web/game/worker/MapSquareCache.js";
 
 test("terrain cache keys track mesh inputs and canonicalize map ordering", async () => {
     const input = {
@@ -28,12 +28,12 @@ test("terrain cache keys track mesh inputs and canonicalize map ordering", async
 
 test("terrain cache is optional when IndexedDB is unavailable", async () => {
     const cache = createMapSquareCache(null);
-    assert.equal(await cache.get("square"), undefined);
-    await cache.put("square", { geometry: new Float32Array([1, 2, 3]) });
+    assert.equal(await cache.readSquare("square"), undefined);
+    await cache.writeSquare("square", {data: {geometry: new Float32Array([1, 2, 3])}});
 });
 
 test("only ordinary cache-backed squares use the coordinate key", () => {
-    assert.equal(cacheKey({square: [50, 50]}), `square:${gameCache.revision}:${gameCache.cache}:v10:50,50`);
+    assert.equal(cacheKey({square: [50, 50]}), `square:${gameCache.revision}:${gameCache.cache}:v11:50,50`);
     assert.notEqual(cacheKey({square: [50, 50]}), cacheKey({square: [50, 51]}));
     for (const input of [{url: "/scene/export.json"}, {square: [50, 50], embedTextures: true},
         {square: [50, 256]}, {square: [50, 50.5]}, {square: "50"}]) {
@@ -59,9 +59,107 @@ test("ordinary geometry keys identify the source squares and resolved rendering 
         {source: {...input.source, variantKey: "[101,100]"}},
         {scene: {...input.scene, smoothTerrain: true}},
         {level: 1},
+        {textureSize: 128},
         {layers: new Map([[3, 0], [2, 1]])},
         {scrollingLayers: new Set([3])},
     ]) {
         assert.notEqual(key, await terrainCacheKey({...input, ...change}));
     }
+});
+
+test("scene changes bypass both source and geometry persistence", () => {
+    for (const name of ["locOverrides", "locAnimationOverrides", "extraLocs"]) {
+        const updates = {[name]: [{x: 3194, y: 3200, level: 0}]};
+        assert.equal(isCacheable({sceneLocUpdates: updates}), false);
+        assert.equal(isCacheable({locUpdates: updates}), false);
+    }
+    assert.equal(isCacheable({sceneLocUpdates: {extraLocs: [], locOverrides: []}}), true);
+    for (const update of [{worldEntity: true}, {locSourceUpdate: {}}, {residentAnimations: new Set(["loc"])}]) {
+        assert.equal(isCacheable(update), false);
+    }
+});
+
+test("partial, failed and resident-only animation builds never replace complete squares", () => {
+    const data = {animatedLocations: [{index: 3}, {index: 7}], sceneryTracks: [{index: 3, geometry: {}}]};
+    assert.equal(shouldStore(true, data), false);
+    data.sceneryTracks.push({index: 7, resident: true});
+    assert.equal(shouldStore(true, data), false);
+    data.sceneryTracks[1].geometry = {};
+    assert.equal(shouldStore(false, data), false);
+    assert.equal(shouldStore(true, data), true);
+});
+
+test("disabled storage does not prevent a square build", async () => {
+    const cache = createMapSquareCache({open() { throw Error("Storage disabled"); }});
+    assert.equal(await cache.readSquare("terrain"), undefined);
+    await cache.writeSquare("terrain", {data: {}});
+});
+
+test("the worker awaits complete material storage and restores only matching, current results", async t => {
+    const write = Promise.withResolvers();
+    let entry, writes = 0;
+    const request = result => {
+        const req = {result};
+        queueMicrotask(() => req.onsuccess());
+        return req;
+    };
+    const db = {
+        transaction() {
+            const tx = {
+                objectStore(name) {
+                    if (name === "meshes") return {
+                        get: () => request(structuredClone(entry)),
+                        put(value) {
+                            writes++;
+                            entry = structuredClone(value);
+                        },
+                    };
+                    return {put() {}, getAllKeys: () => request([]), count: () => request(1)};
+                },
+                set oncomplete(done) { write.resolve(() => done()); },
+            };
+            return tx;
+        },
+    };
+    globalThis.indexedDB = {open: () => request(db)};
+    globalThis.IDBKeyRange = {bound: () => ({})};
+    t.after(() => {
+        delete globalThis.indexedDB;
+        delete globalThis.IDBKeyRange;
+    });
+    const {renderDataWorker} = await import("../web/game/worker/RenderDataWorker.js");
+    const plane = {heights: Array(4096).fill(0), colors: Array(4096).fill(null),
+        floorTextures: {}, overlays: {}, renderFlags: {}, locations: []};
+    const input = {
+        scene: {square: [50, 50], types: {}, planes: [plane]}, level: 0, source: {squares: ["s"]},
+        heights: new Map(), scrollingLayers: new Set(), layers: new Map([[1, 0]]),
+        textureSize: 1, textures: [[1, new Uint8Array([64, 32, 16, 255])]], loadedTextureIds: new Set([1]),
+    };
+    const load = (changes, controller = new AbortController()) =>
+        renderDataWorker.load("terrain", {...input, ...changes}, controller.signal);
+    const invalid = {textures: [[1, new Uint8Array()]]};
+    await assert.rejects(load(invalid), /texture dimensions/);
+    assert.equal(writes, 0);
+    let published = false;
+    const building = load().then(reply => { published = true; return reply; });
+    const finish = await write.promise;
+    assert.equal(published, false);
+    assert.equal(entry.data.textures.length, 1);
+    assert.equal(entry.data.floor, undefined);
+    assert.ok(entry.data.terrainPickTileOffsets);
+    assert.equal(entry.data.npcModels, undefined);
+    finish();
+    const built = await building;
+    assert.deepEqual(built.result.textures, []);
+    structuredClone(built.result, {transfer: built.transfer});
+    const hit = await load({loadedTextureIds: new Set()});
+    assert.deepEqual(hit.transfer, []);
+    assert.deepEqual([...hit.result.textures[0][1][0]], [64, 32, 16, 255]);
+    const controller = new AbortController();
+    const pending = load({}, controller);
+    controller.abort();
+    await assert.rejects(pending, {name: "AbortError"});
+    entry.reads = [[1, 5, 12]];
+    await assert.rejects(load(invalid), /texture dimensions/);
+    assert.equal(writes, 1);
 });

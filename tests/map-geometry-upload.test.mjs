@@ -293,3 +293,23 @@ test("a ready deck gets a turn after a full grid budget, in arrival order and sk
     assert.deepEqual(installed, [10, 14, 11, 13]);
     assert.deepEqual(await Promise.all(jobs), [true, true, false, true, true]);
 });
+
+test("a stale worker result cannot upload materials or enter the publication queue", async () => {
+    const scene = {square: [50, 50], planes: [{locations: []}], textures: {}};
+    const key = "50,50", revisions = new Map();
+    const calls = [];
+    const host = {
+        renderer: {locMapRevisions: revisions},
+        mapManager: {terrain: new Map(), refreshGrid: () => calls.push("refresh")},
+        worker: {async queueLoad() {
+            revisions.set(key, 1);
+            return {textures: []};
+        }},
+        squareBuildInput: () => ({scene, key, neighbors: [], level: 0, plane: scene.planes[0],
+            edge: 0, variantKey: "build", textureIdIndexMap: new Map()}),
+        getSquareNpcBundles: () => [],
+        uploadMaterials: () => calls.push("materials"),
+    };
+    await queueLoadMap(host, key, scene, () => true, new AbortController().signal);
+    assert.deepEqual(calls, ["refresh"]);
+});
