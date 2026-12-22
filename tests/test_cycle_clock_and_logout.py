@@ -45,8 +45,9 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             post_tick_process=Mock(process=player_post_tick),
             players=players,
         )
-        await cycle.run_cycle()
-        await cycle.run_cycle()
+        with patch.object(cycle.player_shuffle._random, "shuffle"):
+            await cycle.run_cycle()
+            await cycle.run_cycle()
 
         self.assertEqual(events, [
             ("npc_pre_tick", 0),

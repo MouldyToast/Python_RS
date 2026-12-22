@@ -8,9 +8,23 @@
 
 ## Current checkpoint
 
-**Item 8 complete.** Next action — start item 9 by tracing
-[GameCycle.run_cycle](engine/game_cycle.py) against the pinned OpenRune cycle.
-Item 9 has not started.
+**Item 9 in progress — player order complete.** At 9d2ee4d slot 1 went first
+for all 301 cycles. Following pinned OpenRune GameCycle, PlayerIdShuffleProcess
+and ShuffledPlayerList, each world shuffles usable slots after NPC pre-tick
+on cycle zero and every 100–150 cycles. Input, routes, combat participants,
+player main, boats and observer output share that order. Admission refreshes
+the observer list without granting an early gameplay turn. Removed dictionary
+priority and append-only observer admission. NPC activity still sees the whole
+registry. Login and disconnect queues keep FIFO for pending and failed sessions.
+A controlled two-player ObjTakePlugin test verified one pickup per stack and
+a priority change at cycle 100. Also checked both interval endpoints, slot
+reuse and logout. All 1,997 Python and 323 Node tests passed with no skips,
+including native startup and all four live browser login scenarios.
+
+**Next action — world scheduling.** Trace [NpcWorld.pre_tick](engine/game/npc_world.py)
+queue callers and their clock boundaries against OpenRune WorldMainTickProcess
+and WorldDelayedProcess. Distinguish world callbacks from NPC life, controller
+and post-tick expiry work before moving any execution.
 
 ## Roadmap
 
