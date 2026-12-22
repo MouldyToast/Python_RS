@@ -248,13 +248,12 @@ class PlayerInputProcess:
             component_id = welcome_screen.PLAY
             self.bus.publish_unbound("gameframe_ready", session=session)
         packed = (interface_id << 16) | component_id
-        view = getattr(session, "main_modal_data", None)
-        if (view is not None and session.open_modal_ifaces == [interface_id]
-                and self.bus.contains("configured_button", packed)):
-            self.bus.publish("configured_button", packed, session=session, view=view,
-                             op=op, sub=sub, obj=obj)
-        elif obj is None or not self.bus.publish_claimable(
-                "if_buttonx", packed, session=session, op=op, sub=sub, obj=obj):
+        claimed = self.bus.publish_claimable(
+            "configured_button", packed, session=session, op=op, sub=sub, obj=obj)
+        if not claimed and obj is not None:
+            claimed = self.bus.publish_claimable(
+                "if_buttonx", packed, session=session, op=op, sub=sub, obj=obj)
+        if not claimed:
             self.bus.publish("if_button", packed, session=session, op=op, sub=sub)
         _flush_varps(session)
 

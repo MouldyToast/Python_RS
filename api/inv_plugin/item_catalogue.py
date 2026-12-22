@@ -31,7 +31,7 @@ class ItemCatalogue:
     warn_on_partial: bool = False
 
     def register(self, bus, server):
-        on_configured_button(bus, self.component, partial(self._select, server=server))
+        on_configured_button(bus, self.component, partial(self._select, server=server), dynamic=True)
 
     def open(self, session, items, *, configure):
         view = CatalogueView(tuple(items))

@@ -10,7 +10,8 @@ from unittest.mock import Mock, AsyncMock, patch
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.player_output import dialogs, ui_api
-from api.player_output.interfaces import InterfaceState
+from api.player_output.interfaces import IfEvent, InterfaceState
+from api.script.script_dsl import on_inventory_button, on_modal_button
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.player_queue import delay
@@ -57,6 +58,29 @@ class ProtocolInput(unittest.IsolatedAsyncioTestCase):
         self.inputs.bus.subscribe("if_buttonx", 150 << 16, unrelated)
         self.send(82, "0096 0000 0000 052b 06 13")
         unrelated.assert_not_called()
+        self.assertEqual(self.flush.call_count, 4)
+
+    def test_only_itemless_decline_reaches_the_plain_button(self):
+        bus = self.inputs.bus = EventBus()
+        self.player.ui = InterfaceState()
+        self.player.open_modal_ifaces = [291]
+        plain, inventory, fallback = Mock(), Mock(), Mock()
+        on_modal_button(bus, (291, 1), (291,), plain, itemless=True)
+        on_inventory_button(bus, (291, 2), (291,), _get_inv, inventory)
+        bus.subscribe("if_button", 291 << 16 | 2, fallback)
+        self.player.invs.clear()
+        _get_inv(self.player)[0] = (1323, 1)
+        self.player.ui.set_events(291, 2, 0, 0, IfEvent.Op1)
+
+        self.send(36, "0123 0001 ffff 052b 01")
+        plain.assert_not_called()
+        self.send(36, "0123 0001 ffff ffff 01")
+        plain.assert_called_once_with(self.player, 1)
+        self.send(36, "0123 0002 0000 052c 01")
+        inventory.assert_not_called()
+        self.send(36, "0123 0002 0000 052b 01")
+        inventory.assert_called_once_with(self.player, op=1, sub=0)
+        fallback.assert_not_called()
         self.assertEqual(self.flush.call_count, 4)
 
     def test_distinct_drag_and_target_components(self):

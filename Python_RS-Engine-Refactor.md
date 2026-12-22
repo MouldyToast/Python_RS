@@ -20,22 +20,26 @@ use component targeting. Only validated inventory use falls through to loc_u
 then loc_u_obj. Removed runtime default registration and redundant bin forwarding.
 Verified all eight bins, range cooking, stale slots and charge-orb targeting.
 
-**OPNPCT complete.** Compared 310d236 with pinned OpenRune OpNpcTHandler,
-NpcUOpScript, NpcUInteractions, PetItemUseScript, PetOps and PetMorphs.
-[PetScript](content/pets/pet.py) now binds npc_u by eligible form instead of
-intercepting the inventory component globally. The existing start_npc_use
-path checks reach, NPC life, form, plane and slot. Ownership stays in content.
-Crondis exact pairs win. Component-specific handlers precede generic ones.
-Combat owns its attack approach and Monster Examine retains immediate casting.
-Removed unused transform code. Unlocks use slot-scoped removal and leave
-pending varps for normal delivery. Verified 57 resource forms, 13 unlock forms
-and 110 unbound forms, plus cancellation, slot reuse and handler precedence.
-All 1,986 Python and 323 Node tests passed, including live browser login.
+**OPNPCT complete.** Pet morphs use queued npc_u for 70 eligible forms.
+Preserved exact Crondis pairs, combat approach and immediate Monster Examine.
+Verified ownership, slot reuse, item metadata and normal unlock varp delivery.
 
-**Next action — claimable input.** Trace configured_button, if_buttonx and
-if_button from [player_input_process.py](engine/process/player_input_process.py)
-through modal and inventory handlers. Verify which clicks must stop fallback
-on stale selections and which handlers deliberately decline an input.
+**Claimable interface input complete.** Compared 76cf196 with pinned OpenRune
+If1ButtonHandler, If3ButtonHandler, TannerInterface and BankInvScript.
+PlayerInputProcess now asks configured_button, then if_buttonx for extended
+packets, then if_button. [script_dsl.py](api/script/script_dsl.py) owns view
+and permission checks. Picker and supplies rows require current grants.
+Standalone views claim loading, read-only and stale clicks but yield to the
+paired shipyard shop. Kept static legacy Apply and itemless fallback. Held,
+worn and inventory handlers already claim stale selections. Rejected actions
+preserve pending prompts. Regression tests reproduced revoked grants, premature
+fallback and read-only Apply. All 1,990 Python and 323 Node tests passed,
+including the native and live browser checks.
+
+**Next action — pause-button registration.** Trace RESUME_PAUSEBUTTON in
+[dialogs.py](api/player_output/dialogs.py). The global PAUSEBUTTON_HANDLERS
+map replaces handlers by interface ID. Check ownership across server boots,
+modal selections, confirmations and the bank tutorial before changing it.
 
 ## Roadmap
 

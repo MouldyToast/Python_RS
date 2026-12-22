@@ -119,9 +119,13 @@ def on_if_button_id(bus, iface, child, handler):
     bus.subscribe("if_button", (iface << 16) | child, handler)
 
 
-def modal_open(session, modal):
+def _modal_writable(session):
     return (getattr(session, "logged_in", True)
-            and not getattr(session, "main_modal_read_only", False)
+            and not getattr(session, "main_modal_read_only", False))
+
+
+def modal_open(session, modal):
+    return (_modal_writable(session)
             and tuple(getattr(session, "open_modal_ifaces", ()) or ()) == modal)
 
 
@@ -269,11 +273,20 @@ def on_inventory_button(bus, component, modal, inventory, handler, *,
     on_if_buttonx_id(bus, *component, handle)
 
 
-def on_configured_button(bus, component, handler):
-    def handle(session, view, op, sub, obj):
-        _dispatch_modal(session, handler, view, op, sub, obj)
-
+def on_configured_button(bus, component, handler, *, dynamic=False):
+    """A standalone modal owns its clicks even while its view is loading."""
     interface, child = component
+
+    def handle(session, op, sub, obj):
+        # The paired shipyard shop uses the same component as the item picker.
+        if getattr(session, "open_modal_ifaces", None) != [interface]:
+            return False
+        view = getattr(session, "main_modal_data", None)
+        if (view is not None and _modal_writable(session)
+                and _button_enabled(session, component, op, sub, dynamic)):
+            _dispatch_modal(session, handler, view, op, sub, obj)
+        return True
+
     bus.subscribe("configured_button", (interface << 16) | child, handle)
 
 

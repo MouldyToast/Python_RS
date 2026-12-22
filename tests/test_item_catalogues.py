@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from api.player_output.interfaces import IfEvent
 from content.interfaces import item_picker
 from content.interfaces.tournament_supplies import tournament_supplies as supplies
 from engine.game.inv import inv_count
@@ -9,6 +10,7 @@ from engine.game.player_queue import process_queues, process_timers, queue_actio
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
 from net import client_encoders, interface_output
+from net.protocol_defs_r243 import ClientProt
 from tests.bank_fixture import BankPacketTestCase
 
 
@@ -52,6 +54,48 @@ class ItemCatalogueTests(BankPacketTestCase):
         self.button(supplies.LIST_COMP, 4, 0, 385)
         self.assertIsNone(self.player.pending_input)
         self.assertEqual(self.output, [])
+
+    def test_picker_claims_setup_and_stale_clicks_without_falling_through(self):
+        component = item_picker.CANVAS
+        key = component[0] << 16 | component[1]
+        extended, ordinary = Mock(return_value=False), Mock()
+        self.bus.subscribe("if_buttonx", key, extended)
+        self.bus.subscribe("if_button", key, ordinary)
+        item_picker.open_picker(self.player, self.server, "Shark")
+        self.button(component, 1, 0, 385)
+        self.ticks()
+        self.button(component, 1, 0, 995)
+        self.assertTrue(self.backpack.is_empty())
+        extended.assert_not_called()
+        ordinary.assert_not_called()
+
+    def test_revoked_slot_op_cannot_grant_items_or_cancel_the_current_prompt(self):
+        supplies.open_supplies(self.player, self.server)
+        self.ticks()
+        self.button(supplies.LIST_COMP, 4, 0, 385)
+        prompt = self.player.pending_input
+        self.assertIsNotNone(prompt)
+        self.player.ui.set_events(*supplies.LIST_COMP, 0, 0, IfEvent.Op10)
+        self.button(supplies.LIST_COMP, 1, 0, 385)
+        self.assertTrue(self.backpack.is_empty())
+        self.assertIs(self.player.pending_input, prompt)
+        self.player.ui.set_events(*supplies.LIST_COMP, 0, 0, IfEvent.Op1)
+        self.button(supplies.LIST_COMP, 1, 0, 385)
+        self.assertEqual(inv_count(self.backpack, 385), 1)
+        self.assertIsNone(self.player.pending_input)
+
+    def test_legacy_apply_requires_a_writable_configured_modal(self):
+        supplies.open_supplies(self.player, self.server)
+        self.ticks()
+        self.button(supplies.COMP_CATALOGUE_LIST, 1, 0)
+        group, child = supplies.COMP_LOADOUT_APPLY
+        packet = ClientProt.IF_BUTTON, (group << 16 | child).to_bytes(4, "big")
+        self.player.main_modal_read_only = True
+        self.packet(packet)
+        self.assertTrue(self.backpack.is_empty())
+        self.player.main_modal_read_only = False
+        self.packet(packet)
+        self.assertEqual(self.backpack[:], supplies.LOADOUTS[0]["inv"])
 
     def test_supply_slot_identity_ops_and_one_shot_count(self):
         self.server._tournament_supplies_items.append(995)

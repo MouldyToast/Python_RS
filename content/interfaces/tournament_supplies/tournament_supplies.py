@@ -131,9 +131,9 @@ def _examine_preview(session, view, op, sub, obj, *, server, worn_slot=None):
 class TournamentSuppliesScript(PluginScript):
     def startup(self, bus, server):
         SUPPLIES.register(bus, server)
-        on_configured_button(bus, COMP_CATALOGUE_LIST, _preview_loadout)
+        on_configured_button(bus, COMP_CATALOGUE_LIST, _preview_loadout, dynamic=True)
         on_configured_button(bus, COMP_LOADOUT_APPLY, partial(_apply_loadout, server=server))
-        on_configured_button(bus, PREVIEW_ITEMS, partial(_examine_preview, server=server))
+        on_configured_button(bus, PREVIEW_ITEMS, partial(_examine_preview, server=server), dynamic=True)
         for slot, component in WORN_SLOT_COMPS.items():
             on_configured_button(bus, component, partial(_examine_preview, worn_slot=slot, server=server))
 
