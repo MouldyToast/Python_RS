@@ -10,6 +10,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
+from config import require_cache_snapshot
+
 from api.combat.ranged.ranged_data import BOW_OF_FAERDHINEN_ARROWS
 
 
@@ -19,8 +21,7 @@ EQUIPMENT_GROUPS_PATH = (
 
 
 def _parse_equipment_groups(data) -> Mapping[str, frozenset[int]]:
-    if (data["revision"], data["cache"]) != (243, 2796):
-        raise ValueError("Equipment groups require revision 243/cache 2796")
+    require_cache_snapshot(data, "Equipment groups")
 
     groups = {}
     for row in data["groups"]:

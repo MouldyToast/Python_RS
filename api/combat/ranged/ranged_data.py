@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+from config import require_cache_snapshot
+
 
 RANGED_REGISTRATIONS_PATH = (
     Path(__file__).resolve().parents[3] / "data" / "definitions" / "ranged-registrations.json"
@@ -35,8 +37,7 @@ def load_ranged_registrations():
     """Read the shared revision-243 ranged catalogue once for its owning resolvers."""
     with RANGED_REGISTRATIONS_PATH.open(encoding="utf-8") as source:
         data = json.load(source)
-    if (data["revision"], data["cache"]) != (243, 2796):
-        raise ValueError("Ranged registrations require revision 243/cache 2796")
+    require_cache_snapshot(data, "Ranged registrations")
     return data
 
 

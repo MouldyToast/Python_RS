@@ -1,4 +1,4 @@
-# Keep the installation link and ignore local game cache contents.
+# Keep the installation instructions and ignore local game cache contents.
 /cache/*
 !/cache/GAME_CACHE_HERE.txt
 

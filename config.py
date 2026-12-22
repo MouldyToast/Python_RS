@@ -55,6 +55,14 @@ with Path(__file__).with_name("web").joinpath("game-cache.json").open(encoding="
     GAME_CACHE = json.load(cache_config)
 
 CURRENT_REVISION = GAME_CACHE["revision"]
+CACHE_ID = GAME_CACHE["cache"]
+CACHE_DOWNLOAD_URL = f"https://archive.openrs2.org/caches/runescape/{CACHE_ID}/disk.zip"
+
+
+def require_cache_snapshot(data, name):
+    """Reject stale catalogues when the active game snapshot changes."""
+    if (data["revision"], data["cache"]) != (CURRENT_REVISION, CACHE_ID):
+        raise ValueError(f"{name} require revision {CURRENT_REVISION}/cache {CACHE_ID}")
 
 
 def require_current_revision(revision: int) -> None:

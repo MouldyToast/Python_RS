@@ -1,1 +1,2 @@
-https://archive.openrs2.org/caches/runescape/2796/disk.zip
+Run python start.py from the project root to install the configured cache automatically.
+For offline setup, see the Game cache section in README.md.

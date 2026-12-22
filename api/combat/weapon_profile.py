@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from config import require_cache_snapshot
+
 from engine.game.proj_types import PROJ_BY_NAME, ProjAnimType
 
 
@@ -58,8 +60,7 @@ def _indexed(rows, key):
 def _load_profiles():
     with WEAPON_PROFILES_PATH.open(encoding="utf-8") as source:
         data = json.load(source)
-    if (data["revision"], data["cache"]) != (243, 2796):
-        raise ValueError("Weapon profiles require revision 243/cache 2796")
+    require_cache_snapshot(data, "Weapon profiles")
     shots = {}
     for name, row in _indexed(data["shots"], "name").items():
         raw = dict(row["projectile"])

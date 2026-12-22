@@ -6,26 +6,16 @@ import gc
 import logging
 from pathlib import Path
 
-from config import create_directories, default_cache_dir
+from api.cache.cache_installer import prepare_cache
+from config import create_directories
 from main import setup_logging, start_server
 from net.browser_server import serve_browser
 from net.crypto import get_modulus_hex
 
 
-def validate_cache_directory(path):
-    from api.cache.cache_store import CacheStore
-    from web.cache_transport import validate_cache
-
-    cache = CacheStore(path)
-    try:
-        validate_cache(cache)
-    finally:
-        cache.close()
-
-
 async def run(cache, port, scene_dir, asset_workers=2):
     create_directories()
-    await asyncio.to_thread(validate_cache_directory, cache)
+    cache = await asyncio.to_thread(prepare_cache, cache)
     server = await start_server(str(cache))
     if not server:
         return
@@ -49,7 +39,7 @@ async def run(cache, port, scene_dir, asset_workers=2):
 
 def main():
     parser = argparse.ArgumentParser(description="Start Python_RS with WebGL")
-    parser.add_argument("--cache", type=Path, default=default_cache_dir(),
+    parser.add_argument("--cache", type=Path,
                         help="Path to OSRS cache directory (default: project cache/)")
     parser.add_argument("--browser-port", type=int, default=8080)
     parser.add_argument("--scene-dir", type=Path)
@@ -65,6 +55,8 @@ def main():
         logging.getLogger("net.browser_server.assets").setLevel(logging.DEBUG)
     try:
         asyncio.run(run(args.cache, args.browser_port, args.scene_dir, args.asset_workers))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     except KeyboardInterrupt:
         pass
 

@@ -52,7 +52,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(launcher, "setup_logging"),
                 ):
                     launcher.main()
-                    self.assertEqual(run.await_args.args[0], expected)
+                    self.assertEqual(run.await_args.args[0], expected if args else None)
                 with (
                     patch("sys.argv", ["export", "--output", "out", *args]),
                     patch.object(export_scene, "export", return_value=0) as export,
@@ -64,12 +64,14 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
     def test_native_default_and_override(self):
         with (
             patch.object(main, "create_directories"), patch.object(main, "setup_logging"),
+            patch.object(main, "prepare_cache", return_value=Path("ready")) as prepare,
             patch.object(main, "start_server", new_callable=AsyncMock, return_value=False) as start,
         ):
             for path in (None, "explicit"):
                 with self.subTest(path=path), patch("asyncio.set_event_loop"):
                     main.run_server(path)
-                    start.assert_awaited_with(path or str(config.default_cache_dir()), 243)
+                    prepare.assert_called_with(path)
+                    start.assert_awaited_with("ready", config.CURRENT_REVISION)
 
     async def test_placeholder_does_not_start_native_services(self):
         with TemporaryDirectory() as directory, patch.object(main, "load_or_generate_rsa_key") as key:
@@ -81,7 +83,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_cache_never_starts_native_listener(self):
         with (
             patch.object(launcher, "create_directories"),
-            patch.object(launcher, "validate_cache_directory", side_effect=ValueError("wrong cache")),
+            patch.object(launcher, "prepare_cache", side_effect=ValueError("wrong cache")),
             patch.object(launcher, "start_server", new_callable=AsyncMock) as start_server,
         ):
             with self.assertRaisesRegex(ValueError, "wrong cache"):
@@ -97,6 +99,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
 
         def prepare(cache):
             stages.append("cache")
+            return cache
 
         async def start(cache):
             stages.append("native")
@@ -110,7 +113,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(launcher, "create_directories"),
-            patch.object(launcher, "validate_cache_directory", side_effect=prepare),
+            patch.object(launcher, "prepare_cache", side_effect=prepare),
             patch.object(launcher, "start_server", side_effect=start),
             patch.object(launcher, "serve_browser", browser),
             patch.object(launcher, "get_modulus_hex", return_value="1234"),

@@ -38,21 +38,16 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - name: Read game cache ID
         id: cache-config
-        run: python -c 'from config import GAME_CACHE; print("id=" + str(GAME_CACHE["cache"]))' >> "$GITHUB_OUTPUT"
+        run: python -c 'from config import CACHE_ID; print("id=" + str(CACHE_ID))' >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
-        id: game-cache
         with:
-          path: ${{ runner.temp }}/openrs2-${{ steps.cache-config.outputs.id }}/cache
+          path: cache/main_file_cache.*
           key: openrs2-${{ steps.cache-config.outputs.id }}-disk-v2
-      - name: Download game cache
-        if: steps.game-cache.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl --fail --location --retry 3 --output cache.zip https://archive.openrs2.org/caches/runescape/${{ steps.cache-config.outputs.id }}/disk.zip
-          unzip -q cache.zip -d openrs2-${{ steps.cache-config.outputs.id }}
+      - name: Prepare game cache
+        run: python -c 'from api.cache.cache_installer import prepare_cache; prepare_cache()'
       - name: Verify terrain pixels
         if: inputs.scenario == 'terrain'
-        run: python -u -m tools.profile_terrain_draw --cache "$RUNNER_TEMP/openrs2-${{ steps.cache-config.outputs.id }}/cache" --output terrain-captures
+        run: python -u -m tools.profile_terrain_draw --cache cache --output terrain-captures
       - uses: actions/upload-artifact@v4
         if: always() && inputs.scenario == 'terrain'
         with:
@@ -61,7 +56,7 @@ jobs:
           if-no-files-found: ignore
       - name: Verify login resize
         if: inputs.scenario == 'login-resize'
-        run: python -u -m tools.profile_login_resize --cache "$RUNNER_TEMP/openrs2-${{ steps.cache-config.outputs.id }}/cache"
+        run: python -u -m tools.profile_login_resize --cache cache
       - name: Run visible-draw profiler
         if: inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         env:
@@ -73,7 +68,7 @@ jobs:
             *) exit 2 ;;
           esac
           set -o pipefail
-          python -u -m tools.profile_npc_poses --draw-timeout 120 --cache "$RUNNER_TEMP/openrs2-${{ steps.cache-config.outputs.id }}/cache" "${args[@]}" 2>&1 | tee visible-draw.log
+          python -u -m tools.profile_npc_poses --draw-timeout 120 --cache cache "${args[@]}" 2>&1 | tee visible-draw.log
       - uses: actions/upload-artifact@v4
         if: always() && inputs.scenario != 'terrain' && inputs.scenario != 'login-resize'
         with:

@@ -1,6 +1,6 @@
 """
 Usage:
-    python main.py --revision 243
+    python main.py
 """
 
 import asyncio
@@ -9,9 +9,10 @@ import argparse
 from pathlib import Path
 
 from config import (
-    CURRENT_REVISION, default_cache_dir, require_current_revision,
+    CURRENT_REVISION, require_current_revision,
     RSPROX_HOME, create_directories, RSA_KEY_FILE, JavConfig,
 )
+from api.cache.cache_installer import prepare_cache
 from net.crypto import load_or_generate_rsa_key, get_modulus_hex
 from net.http_server import HttpServer
 from net.world_list import WorldList
@@ -98,8 +99,7 @@ def run_server(cache_dir: str | None, revision: int = CURRENT_REVISION, jav_conf
     http = create_proxy_http_server(jav_config_path, revision) if jav_config_path else None
     create_directories()
 
-    if cache_dir is None:
-        cache_dir = str(default_cache_dir())
+    cache_dir = str(prepare_cache(cache_dir))
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -144,7 +144,10 @@ def main():
                         help="Serve a local jav_config and world list for the RSProx target")
     args = parser.parse_args()
 
-    run_server(args.cache, args.revision, args.jav_config)
+    try:
+        run_server(args.cache, args.revision, args.jav_config)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

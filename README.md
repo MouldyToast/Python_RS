@@ -2,8 +2,12 @@
 
 ## Game cache
 
-Place the extracted [OpenRS2 cache 2796](https://archive.openrs2.org/caches/runescape/2796/disk.zip) for revision 243 in the project's `cache/` directory. If you already have the cache, move the existing `main_file_cache.dat2` and `main_file_cache.idx*` files into that directory beside `GAME_CACHE_HERE.txt`. Git ignores the packed files.
+Run `python start.py` or `python -m web` for [WebGL](web/README.md). Run `python main.py` for the native server with RSProx.
 
-Run `python start.py` or `python -m web` for [WebGL](web/README.md). For the native server with RSProx, run `python main.py --revision 243`.
+On first launch, Python_RS downloads the configured OpenRS2 disk archive, extracts it into temporary storage and validates it before installing it in `cache/`. Subsequent launches validate the local files without contacting OpenRS2. Git ignores the packed files.
 
-The launchers and scene exporter use the project cache by default. If its data file is missing, they also check `DATA_DIR/cache` for existing installations. Pass `--cache PATH` to select another directory explicitly.
+Pass `--cache PATH` to use an existing directory without downloading or changing anything there. Existing installations in `DATA_DIR/cache` are also detected. If validation fails, check the path or move the old cache files aside and restart without an override.
+
+For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(CACHE_DOWNLOAD_URL)"` to see the download link. Copy the extracted `main_file_cache.dat2` and `main_file_cache.idx*` files directly into `cache/`.
+
+[web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](web/README.md#updating-the-cache-snapshot) when changing revisions.

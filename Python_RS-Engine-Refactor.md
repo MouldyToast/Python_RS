@@ -156,8 +156,9 @@ Recheck the numbered criteria for each item before closing it.
    `python -m tools.verify` for grouped checks.
 3. Run `python -m tools.verify --full` for shared execution, queues,
    movement, persistence, verification tools or broad or uncertain impact.
-   Use revision 243, [cache 2796](README.md#game-cache) in the project
-   `cache/` directory, Python 3.12+ and Node. Set both
+   Use the revision and cache pinned in [game-cache.json](web/game-cache.json).
+   [First launch](README.md#game-cache) installs a missing default cache.
+   Verification uses local files, Python 3.12+ and Node. Set both
    `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache.
    Keep Playwright isolated from CPU-heavy work.
 4. Login, protocol, tick order and client compatibility require full suites
