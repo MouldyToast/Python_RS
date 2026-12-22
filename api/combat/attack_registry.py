@@ -33,7 +33,7 @@ Adaptation notes vs the Kotlin sources:
     content-group data exists in rsprox-py yet.
 
 Attached to server.spell_attack_registry / server.weapon_registry
-during boot, before load_plugins.
+during boot, before script startup.
 """
 
 __all__ = [

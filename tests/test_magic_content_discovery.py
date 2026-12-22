@@ -54,7 +54,8 @@ from content.skills.herblore.herblore_defs import CLEANING_HERBS
 from content.skills.magic.ancient_spells import ANCIENT_SPELLS
 from content.skills.magic.crumble_undead import CrumbleUndeadAttack
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
-from engine.events.event_bus import EventBus, PluginScan, load_plugins
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
@@ -658,7 +659,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertIs(player.interaction, None if reason in ("book", "level", "runes") else action)
 
     def test_offering_cast_stops_the_altar_before_its_next_sacrifice(self):
-        load_plugins("content.skills.prayer", self.bus, self.server)
+        PluginScan("content.skills.prayer").start(self.bus, self.server)
         player = self.offering_player()
         inv = _get_inv(player)
         inv[5] = (526, 1)
@@ -1374,7 +1375,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.server.combat_system = Mock(inv_comp=(149, 0), worn_slot_comps={1: (387, 16)})
         self.server.combat_system.equip_ctx.server = self.server
         self.server.combat_system.equip_ctx.equipment = self.equipment
-        load_plugins("api.inv_plugin", self.bus, self.server)
+        PluginScan("api.inv_plugin").start(self.bus, self.server)
 
     def tablet_player(self, tablet=8007, *, inside=True):
         player = self.arceuus_buff_player()
@@ -1606,7 +1607,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.server.map_loader.static_locs = {}
         self.regions = instance_region.InstanceRegionManager(self.server.map_loader)
         self.enterContext(patch.object(instance_region, "_manager", self.regions))
-        self.assertEqual(load_plugins("content.skills.construction", self.bus, self.server), 1)
+        self.assertEqual(PluginScan("content.skills.construction").start(self.bus, self.server), 1)
         self.repo = CharacterRepository(self.enterContext(TemporaryDirectory()))
         self.saver = AccountSavingService(self.repo, self.server.persistence_registry)
         self.loader = AccountLoader(self.repo, persistence_registry=self.server.persistence_registry)
@@ -4108,7 +4109,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_shadow_veil_only_spares_failed_pickpockets_below_fifteen_percent_while_active(self):
         self.server.skill_registry = SkillRegistry()
-        load_plugins("content.skills.thieving", self.bus, self.server)
+        PluginScan("content.skills.thieving").start(self.bus, self.server)
         for roll, remaining, spared in ((14, 1, True), (15, 1, False), (0, 0, False)):
             with self.subTest(roll=roll, remaining=remaining):
                 player = self.veil_player()
@@ -4123,7 +4124,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
 
     def test_shadow_veil_does_not_change_successful_pickpocket_rewards(self):
         self.server.skill_registry = SkillRegistry()
-        load_plugins("content.skills.thieving", self.bus, self.server)
+        PluginScan("content.skills.thieving").start(self.bus, self.server)
         player = self.veil_player()
         self.pickpocket_with_veil(player, success=True, roll=0, remaining=1)
         self.assertEqual(player.stats[STAT_THIEVING][1], 800)

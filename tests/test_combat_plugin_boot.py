@@ -10,10 +10,51 @@ from api.combat.death.npc_death import process_deaths
 from api.combat.death.npc_death_hooks import NpcDeathHooks, NpcDeathDropHook
 from api.npc.drop_roll import DropTableRegistry
 from content.drops import loot_delivery
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_construct_all_before_start_and_preserve_keyed_precedence(self):
+        with TemporaryDirectory() as tmp, patch.object(sys, "path", [tmp, *sys.path]):
+            root = "fixture_ordered_plugins"
+            package = Path(tmp, root)
+            package.mkdir()
+            (package / "__init__.py").write_text("""
+from engine.events.event_bus import PluginScript
+
+class First(PluginScript):
+    def startup(self, bus, server):
+        bus.subscribe("loc_op1", 7, lambda: server.append("first"))
+
+class Second(PluginScript):
+    broken = True
+
+    def __init__(self):
+        if self.broken:
+            raise RuntimeError("constructor")
+
+    def startup(self, bus, server):
+        bus.subscribe_if_absent("loc_op1", 7, lambda: server.append("fallback"))
+        def wrap(previous):
+            server.append("wrapper")
+            previous()
+        bus.wrap("loc_op1", 7, wrap)
+""")
+            self.addCleanup(sys.modules.pop, root, None)
+            scan = PluginScan(root)
+            bus = EventBus()
+            calls = []
+            with self.assertRaisesRegex(RuntimeError, "constructor"):
+                scan.start(bus, calls)
+            self.assertEqual(bus.stats(), (0, 0))
+            sys.modules[root].Second.broken = False
+            self.assertEqual(scan.start(bus, calls), 2)
+            with self.assertRaisesRegex(ValueError, "already registered"):
+                scan.start(bus, calls)
+            self.assertTrue(bus.publish("loc_op1", 7))
+            self.assertEqual(calls, ["wrapper", "first"])
+
     def test_shared_scan_namespace_abstract_alias_and_failure(self):
         with TemporaryDirectory() as tmp, patch.object(sys, "path", [tmp, *sys.path]):
             roots = ("fixture_api", "fixture_content")
@@ -23,7 +64,8 @@ class DiscoveryTests(unittest.TestCase):
                 (folder / "integration").mkdir()
                 (folder / "integration" / "ignore.py").write_text("raise AssertionError")
                 (folder / "example.py").write_text("""
-from engine.events.event_bus import PluginScript, PluginModule
+from engine.events.event_bus import PluginScript
+from engine.events.plugin_scan import PluginModule
 class Abstract(PluginScript):
     pass
 class Module(PluginModule):

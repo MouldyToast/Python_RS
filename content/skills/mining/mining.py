@@ -1,7 +1,7 @@
 """
 content/skills/mining/mining.py — Mining.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the behaviour is in api/skills/gathering_loc.py;
 all the data is in mining_defs.py. This file is the join.
 

@@ -63,7 +63,7 @@ __all__ = ["load_npc_content", "ATTRIBUTE_PARAM_IDS",
            "WEAKNESS_TYPE_IDS"]
 
 import logging
-from engine.events.event_bus import PluginScan
+from engine.events.plugin_scan import PluginScan
 
 logger = logging.getLogger("rsprox.npc_content")
 

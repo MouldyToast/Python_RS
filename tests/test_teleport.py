@@ -26,7 +26,8 @@ from content.items.skillcapes import SkillcapePlugin, is_wearing_cape
 from content.skills.construction.construction import ConstructionPlugin, FurnitureItem
 from content.skills.construction.rooms import portal_nexus
 from content.transports.fairy_ring import FairyRingScript
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_WORN, _get_inv, get_inv

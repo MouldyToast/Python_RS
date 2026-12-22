@@ -1,7 +1,7 @@
 """
 content/skills/woodcutting/woodcutting.py — Woodcutting.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the behaviour is in api/skills/gathering_loc.py;
 all the data is in woodcutting_defs.py. This file is the join.
 

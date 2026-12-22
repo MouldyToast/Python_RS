@@ -22,7 +22,8 @@ from content.skills.construction.construction import House, IF_LOADING
 from content.generic.locs.al_kharid_gate import CLOSED as AL_KHARID
 from content.generic.locs.door_data import DOOR_DATA, DOOR_NAMES
 from content.generic.locs.door_mechanics import DoorMechanics, VARROCK_CLOSED, VARROCK_OPEN
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv, inv_count
 from engine.game.loc_world import LocWorld, _zone_queue
 from engine.game.player_queue import delay, process_queues

@@ -19,7 +19,7 @@ syms are skipped with a warning, mirroring OpenRune's filterValuesNotNull
 
 OpenRune's six trivial *Script.kt init wrappers have no Python
 counterpart — init_rune_repositories() is called directly during server
-boot, before load_plugins.
+boot, before script startup.
 """
 
 __all__ = [

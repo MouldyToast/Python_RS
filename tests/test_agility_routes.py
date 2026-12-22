@@ -9,7 +9,8 @@ from api.combat.death.player_death import player_death
 from api.player_output.interfaces import InterfaceState
 from api.skills.skill_registry import SkillRegistry
 from api.stats.stats import STAT_AGILITY, init_stats, xp_for_level
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game.movement import clear_route, force_walk, set_route, telejump
 from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.varbits import PlayerVarps, VarbitStore
@@ -34,7 +35,7 @@ class AgilityRoutes(MapTestCase):
         super().setUp()
         bus = EventBus()
         server = SimpleNamespace(skill_registry=SkillRegistry())
-        self.assertEqual(load_plugins("content.skills.agility", bus, server), 1)
+        self.assertEqual(PluginScan("content.skills.agility").start(bus, server), 1)
         dispatcher = InteractionDispatcher(self.defs, None)
         dispatcher.bus = bus
         dispatcher.loc_world = self.world

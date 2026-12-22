@@ -23,7 +23,8 @@ from api.stats.stats import (
 )
 from content.skills.slayer.slayer import SlayerScript, SlayerState
 from content.skills.slayer.slayer_defs import BLOCK_COST, CANCEL_COST, MASTERS
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game.npc_world import NpcWorld
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher

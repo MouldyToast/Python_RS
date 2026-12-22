@@ -8,10 +8,16 @@
 
 ## Current checkpoint
 
-**Next action — item 8, events and discovery.** Read
-[event_bus.py](engine/events/event_bus.py) and trace script registration
-through discovery and dispatch. Compare pinned OpenRune event handlers
-before changing precedence, duplicate protection or resumable work.
+**Item 8 in progress — discovery complete.** Moved PluginScan and
+PluginModule to [plugin_scan.py](engine/events/plugin_scan.py). Server boot,
+NPC loading, Drops, Death Charge, standalone combat and scoped tests use it
+directly. Removed load_plugins. Registration order matched 2c636c9 across
+126 scripts and two bindings. All 1,977 Python and 323 Node tests passed.
+
+**Next action — event dispatch.** Trace [script_dsl.py](api/script/script_dsl.py)
+through EventBus and player input. Compare OpenRune keyed and suspend handlers
+with Slayer and sailing dialogue ownership. Preserve construction wrappers,
+fallback priority and claimable input while checking resumable callers.
 
 ## Roadmap
 

@@ -8,7 +8,8 @@ from api.parsers.entity_defs import EntityDef
 from api.player_output.dialogs import mesbox
 from api.player_output.interfaces import InterfaceState
 from content.generic.locs.transitions import TransitionScript
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game.loc_world import LocWorld
 from engine.game.player_queue import delay
 from engine.game.varbits import PlayerVarps, VarbitStore

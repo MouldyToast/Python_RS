@@ -1,7 +1,7 @@
 """
 content/skills/fishing/fishing.py — Fishing.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the data is in fishing_defs.py; the behaviour is
 here, because Fishing is the one NPC-click gathering skill and gets
 its own loop rather than a kind-parameterised gathering_loc (that file

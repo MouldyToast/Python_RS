@@ -9,7 +9,7 @@ Mirrors OpenRune api/combat/combat-manager/MagicRuneManager.kt:
   _rune_names.
 
 Attached to server.magic_rune_manager during boot (after the six rune
-repositories are initialized), before load_plugins.
+repositories are initialized), before script startup.
 
 Varbit / obj ids (osrs-dumps varbit.sym / obj.sym):
   spellbook=4070; rune pouch types 29/1622/1623/14285, quantities

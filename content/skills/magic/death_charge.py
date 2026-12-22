@@ -4,7 +4,7 @@ from api.config import refs
 from api.player_output.output import _send_player_spotanim
 from api.player_output.ui_api import mes, run_client_script
 from content.skills.magic import arceuus_defs as ad
-from engine.events.event_bus import PluginModule
+from engine.events.plugin_scan import PluginModule
 from engine.game.inv import _get_inv, inv_remove, inv_send
 from engine.game.projectile import tile_distance
 

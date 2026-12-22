@@ -1,7 +1,7 @@
 """
 content/skills/runecrafting/runecrafting.py — Runecrafting.  (v3)
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the data is in runecrafting_defs.py; this file is
 the behaviour. Unlike Woodcutting/Mining there is no api/skills driver
 to lean on: runecrafting is not a repeated-roll gather loop but a

@@ -1,7 +1,7 @@
 """
 content/skills/farming/farming.py — Farming.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the data is in farming_defs.py; this file is the
 state machine (a port of the Zenyte skill archive's FarmingSpot /
 FarmingProduct.transform / action classes, retargeted onto rsprox-py's

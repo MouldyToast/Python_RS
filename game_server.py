@@ -27,7 +27,8 @@ from engine.game.npc_world import NpcWorld
 from engine.game.npc_type_decoder import decode_all_npcs
 from engine.game.obj_type_decoder import decode_all_objs
 from engine.interact.interaction_dispatcher import InteractionDispatcher
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from api.parsers.sym_resolve import init_resolver
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs, load_music_regions
@@ -103,7 +104,7 @@ class GameServer:
         #     PluginScript.startup() (OpenRune: MessageConsumerProvider)
         #   persistence_registry — pluggable save/load segments
         #     (OpenRune: CharacterDataStage.Pipeline set bindings)
-        # Created here (before process construction + load_plugins) so
+        # Created here (before process construction + script startup) so
         # both the processes and the plugins see the same instances.
         from engine.packet_handler_registry import PacketHandlerRegistry
         from api.account.character.persistence_registry import (
@@ -112,8 +113,7 @@ class GameServer:
         self.persistence_registry = PersistenceRegistry()
         # skill_registry — gathering/production tables plus op-verb
         # routing, filled by SkillPlugin subclasses during
-        # load_plugins. Must exist before load_plugins, same as the
-        # two above.
+        # script startup.
         from api.skills.skill_registry import SkillRegistry
         self.skill_registry = SkillRegistry()
 
@@ -153,7 +153,7 @@ class GameServer:
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
-        # OBJ_DEL wire. Before load_plugins so api/obj_plugin/obj_take.py
+        # OBJ_DEL wire. Before script startup so api/obj_plugin/obj_take.py
         # can read server.ground_objs at startup.
         from engine.game.ground_obj import init_ground_objs
         self.ground_objs = init_ground_objs()
@@ -275,7 +275,7 @@ class GameServer:
 
         # Magic spell registry — spells loaded from cache params via the
         # spellbook enums (OpenRune MagicSpellRegistry). Must init before
-        # load_plugins: content plugins iterate combat_spells() at startup.
+        # script startup: content plugins iterate combat_spells() at startup.
         from api.spells.magic_spell_registry import MagicSpellRegistry
         self.magic_spell_registry = MagicSpellRegistry()
         if self.dumps_loader is not None:

@@ -15,7 +15,8 @@ from content.interfaces.bank import (bank, bank_fillers, bank_incinerator, bank_
                                     bank_tabs, bank_tutorial, bank_worn, deposit_box,
                                     group_storage, slot_locks)
 from content.interfaces.tournament_supplies import tournament_supplies
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
 from tests.fixtures import loaded_dumps
@@ -40,8 +41,8 @@ class InterfaceContentDiscoveryTest(unittest.TestCase):
         sym_resolve.init_resolver(server.dumps_loader)
         bus = EventBus()
         with self.assertNoLogs("rsprox.events", level="ERROR"):
-            self.assertEqual(load_plugins("api", bus, server), 9)
-            self.assertEqual(load_plugins("content.interfaces", bus, server), 15)
+            self.assertEqual(PluginScan("api").start(bus, server), 9)
+            self.assertEqual(PluginScan("content.interfaces").start(bus, server), 15)
 
         for comp in (
             components.combat_interface_retaliate,

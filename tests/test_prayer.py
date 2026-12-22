@@ -13,7 +13,8 @@ from content.interfaces.gameframe import move_gameframe
 from content.interfaces.prayer_plugin import PrayerTabScript
 from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS, PRAYERS_BY_BIT
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game.inv import INV_INVENTORY, _get_inv, inv_remove
 from engine.game.item import item_meta, item_stack
 from engine.game.player_queue import delay

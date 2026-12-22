@@ -51,7 +51,8 @@ from content.skills.prayer.ectofuntus import EctofuntusScript, OBJ_ECTOTOKEN, OB
 from content.skills.runecrafting.runecrafting import RunecraftingPlugin
 from content.skills.smithing.smithing import SmithingPlugin
 from content.skills.hunter.hunter import HunterPlugin, _Trap
-from engine.events.event_bus import EventBus, PluginScan
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_add, inv_has_space
