@@ -175,7 +175,13 @@ def _abort(session, interaction):
 
 def _validate(session, interaction):
     if interaction.target_is_present is not None and not interaction.target_is_present():
-        if interaction.kind in ("obj", "player"):
+        owns_loc_route = (
+            interaction.kind == "loc"
+            and interaction.route_generation is not None
+            and interaction.route_generation == session.route_generation
+            and session.target_x >= 0
+        )
+        if owns_loc_route or interaction.kind in ("obj", "player"):
             clear_route(session)
         return False
     target = interaction.pathing_target

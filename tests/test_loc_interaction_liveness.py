@@ -1,3 +1,4 @@
+from functools import partial
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -6,8 +7,12 @@ from api.instances.instance_region import INSTANCE_AREA_MIN_X
 from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld
+from engine.game.movement import set_route
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.map.map_loader import GameMapLoader
+from engine.process.player_route_request_process import PlayerRouteRequestProcess
+from engine.routefinder.collision_map import CollisionFlagMap
 from net import client_encoders
 from net.protocol_defs_r243 import ClientProt
 
@@ -25,6 +30,83 @@ class LocInteractionLivenessTest(unittest.TestCase):
             prev_x=3200, prev_z=3200, player_info_state=Mock(active_face_entity=None),
             varps=Mock(),
         )
+
+    def start_walk(self, *, use=False, variant=42, exact=False):
+        self.x = 3207
+        player = self.session
+        player.cur_x = player.prev_x = 3204
+        player.running = False
+        player.logged_in = True
+        player.varps.flush_changed.return_value = []
+        collision = player._collision_ref = CollisionFlagMap()
+        collision.set(3204, self.z, 0, 0)
+        self.loader = SimpleNamespace(collision=collision)
+        self.loader.find_path = partial(GameMapLoader.find_path, self.loader)
+        self.world.loc_angles[self.x, self.z, 0, 42] = (10, 0)
+        bus = self.dispatcher.bus = EventBus()
+        self.handler = Mock()
+        bus.subscribe("loc_u" if use else "loc_op1", variant, self.handler)
+        if exact:
+            def override(route, **kwargs):
+                route.destination = (3204, 3203)
+            bus.subscribe_unbound("loc_route", override)
+        if use:
+            player.invs = {93: [(946, 1), None]}
+            packet, payload = client_encoders.oploct(149 << 16, 0, 946, 42, self.x, self.z)
+        else:
+            packet, payload = client_encoders.oploc(1, 42, self.x, self.z)
+        self.assertTrue(self.dispatcher.handle(player, packet[0], payload))
+        self.assertIsNotNone(player.interaction)
+        PlayerRouteRequestProcess(self.loader, Mock()).process([player])
+        self.assertTrue(player._route)
+        self.reset_flag = self.enterContext(patch("api.player_output.output.clear_map_flag"))
+        return player
+
+    def replace_loc(self):
+        self.world._changes[self.x, self.z, 0, 2] = {"id": 45, "shape": 10, "angle": 0}
+
+    def assert_stopped(self, x):
+        player = self.session
+        process_interaction(player, self.loader, self.dispatcher.bus, 1)
+        self.assertIsNone(player.interaction)
+        self.assertEqual((player.cur_x, player.cur_z), (x, self.z))
+        self.assertEqual((player.target_x, player.target_z), (-1, -1))
+        self.assertIsNone(player._route)
+        self.reset_flag.assert_called_once_with(player)
+        self.handler.assert_not_called()
+
+    def test_replaced_loc_stops_resolved_walk_before_first_step(self):
+        self.start_walk()
+        self.replace_loc()
+        self.assert_stopped(3204)
+
+    def test_replacement_during_item_approach_discards_remaining_steps(self):
+        player = self.start_walk(use=True)
+        player.player_info_state.set_walk.side_effect = lambda dx, dz: self.replace_loc()
+        self.assert_stopped(3205)
+
+    def test_changed_source_slot_stops_item_approach(self):
+        player = self.start_walk(use=True)
+        player.invs[93].reverse()
+        self.assert_stopped(3204)
+
+    def test_changed_variant_cancels_custom_destination(self):
+        self.dispatcher._multiloc_table[42] = ("varbit", 1, {0: 43, 1: 44}, None)
+        self.session.varps.get_varbit.return_value = 0
+        player = self.start_walk(variant=43, exact=True)
+        self.assertEqual((player.target_x, player.target_z), (3204, 3203))
+        player.varps.get_varbit.return_value = 1
+        self.assert_stopped(3204)
+
+    def test_replacement_preserves_new_walk_even_to_same_tile(self):
+        player = self.start_walk()
+        set_route(player, self.x, self.z, shape=10)
+        self.replace_loc()
+        process_interaction(player, self.loader, self.dispatcher.bus, 1)
+        self.assertIsNone(player.interaction)
+        self.assertEqual((player.cur_x, player.target_x), (3205, 3207))
+        self.reset_flag.assert_not_called()
+        self.handler.assert_not_called()
 
     def queue_loc(self, loc_id):
         info = {"id": loc_id, "x": self.x, "z": self.z, "subop": 0}

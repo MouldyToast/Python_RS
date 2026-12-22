@@ -8,9 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C5 only.** Read [InteractionProcessor](engine/interact/interaction_processor.py)
-in full. Trace route ownership when scenery changes before and after movement.
-Compare with [pinned OpenRune][or] before editing.
+**Next action — C6 only.** Read [movement.py](engine/game/movement.py)
+in full. Trace step_away callers and compare candidate selection with
+movement execution and [pinned OpenRune StepFactory][step] before editing.
 
 ## Roadmap
 
@@ -46,17 +46,9 @@ cancellation or failure handling.
 
 - [x] **C3 (6)** — Kept ToA’s existing swap gate. Failed copies preserve the room. Partial swaps retire both rooms and retry unfinished exits and cleanup. Fault tests and full suites passed. [ae5c1d0](https://github.com/MouldyToast/Python_RS/commit/ae5c1d0efab701d7a879855442e1c4b8023a11ad)
 
-- [x] **C4 (2)** — Registered box and net resets for production cancellation and removed duplicate clears. Anchored builds still finish or refund after movement. Replacement, payout, logout and full suites passed.
+- [x] **C4 (2)** — Registered box and net resets for production cancellation and removed duplicate clears. Anchored builds still finish or refund after movement. Replacement, payout, logout and full suites passed. [4910482](https://github.com/MouldyToast/Python_RS/commit/49104828afdc7e928f90899711c5f41ba9730a7a)
 
-- [ ] **C5. Cancel the route to invalid scenery (3).**
-  [Interaction validation](engine/interact/interaction_processor.py) discarded
-  a replaced loc but kept walking from X 3204 to 3205 towards 3207. Compare
-  OpenRune [PlayerInteractionProcessor][playerinteract] and `clearInteractionRoute`.
-
-  **Verify** replacement before and after movement with real pathfinding,
-  including item-on-loc, transformed scenery, invalid source slots and map
-  flag cleanup. Preserve a newer route, unhandled walk-only clicks, moving
-  targets, approach retries and unreachable feedback.
+- [x] **C5 (3)** — Shared scenery and item-on-loc validation now clears only its own route and map flag before or after movement. No separate callers needed migration. Newer walks and unhandled clicks survive. Real pathfinding and full suites passed.
 
 - [ ] **C6. Align step-away selection with movement (5).**
   [step_away](engine/game/movement.py) selected west without checking
@@ -188,4 +180,3 @@ Raid features remain paused.
 
 [or]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338
 [step]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/route/src/main/kotlin/org/rsmod/api/route/StepFactory.kt
-[playerinteract]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerInteractionProcessor.kt

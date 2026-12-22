@@ -62,6 +62,7 @@ class InteractionState:
 
     target_is_present: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False)
+    route_generation: int | None = None
     action_state: object = field(default=None, repr=False, compare=False)
 
     @property

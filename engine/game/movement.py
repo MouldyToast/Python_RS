@@ -401,6 +401,8 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
     _end_walk(session)
     cancel_interaction_action(session)
     session.force_walk_only = False
+    # A replacement can have the same destination and reach strategy.
+    session.route_generation = getattr(session, "route_generation", 0) + 1
     session.client_route_requested = client_request
     session.target_x = x
     session.target_z = z

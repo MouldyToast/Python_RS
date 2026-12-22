@@ -337,6 +337,7 @@ class InteractionDispatcher:
                 session, info["x"], info["z"], target_width, target_length,
                 loc_shape, loc_angle, block_access_flags)
 
+        route_generation = getattr(session, "route_generation", None)
         replace_action(session, self.bus, discard_retaliation=True)
         player_info = session.player_info_state
         if player_info.active_face_entity is not None:
@@ -383,6 +384,7 @@ class InteractionDispatcher:
                 loc_angle=loc_angle,
                 block_access_flags=block_access_flags,
                 exact_goal=exact_goal,
+                route_generation=route_generation,
                 has_op_trigger=True,
                 has_ap_trigger=targeted_obj,
                 target_is_present=target_is_present,
