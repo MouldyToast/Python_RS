@@ -59,7 +59,7 @@ export class WidgetsOverlay {
         this.textures = textures;
         this.models = models;
         this.client = client;
-        this.minimap = new MinimapRenderer(renderer, textures, () => this.requestMinimapRender(true));
+        this.minimap = new MinimapRenderer(renderer);
         this.hitRects = [];
         this.lastWidgetOverlays = [];
         this.lastOverlaySignatures = new WeakMap();
@@ -79,7 +79,7 @@ export class WidgetsOverlay {
             this.renderCanvas.hidden = true;
             this.presentedRoot = undefined;
             this.menu = undefined;
-            this.minimap.reset();
+            this.minimap.clickGeometry = undefined;
             this.client.minimapGeometry = undefined;
             cancelAnimationFrame(this.frame);
             clearTimeout(this.drawTimer);
@@ -177,11 +177,6 @@ export class WidgetsOverlay {
     invalidatePaletteCaches() {
         this.textures.invalidatePaletteCaches();
         this.models.invalidatePaletteCaches();
-        this.requestRender();
-    }
-
-    clearMinimapSources() {
-        this.minimap.reset();
         this.requestRender();
     }
 

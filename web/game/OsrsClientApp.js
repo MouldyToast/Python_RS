@@ -76,7 +76,7 @@ let clientManifest;
 let widgetsOverlay;
 let welcomePending = false;
 osrsClient.onPaletteChanged = () => widgetsOverlay?.invalidatePaletteCaches();
-osrsClient.onMapPaletteChanged = () => widgetsOverlay?.clearMinimapSources();
+osrsClient.onMapPaletteChanged = () => widgetsOverlay?.requestRender();
 osrsClient.onInterfaceScalingChanged = () => {
     if (!widgetsOverlay) return;
     widgetsOverlay.menu = undefined;
@@ -150,6 +150,7 @@ function presentGame() {
 function getWidgetsOverlay() {
     if (!widgetsOverlay) {
         widgetsOverlay = createWidgetsOverlay(session.querySelector(".game-canvas-stage"), osrsClient, clientManifest);
+        renderer.widgetsOverlay = widgetsOverlay;
         osrsClient.widgetInputController = new WidgetInputController(osrsClient, widgetsOverlay,
             () => connection, renderer.inputManager);
     }
@@ -362,6 +363,7 @@ function handleGameMessage(message, remember) {
 function closeSession(socket, failure) {
     if (connection !== socket) return;
     osrsClient.soundEffectSystem?.clear();
+    osrsClient.clearMinimapImageUrls();
     osrsClient.resetWidgetSession();
     osrsClient.clearLocUpdates();
     widgetsOverlay?.setVisible(false);

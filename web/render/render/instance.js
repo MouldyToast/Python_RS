@@ -1,3 +1,4 @@
+import { registerMinimapData } from "./minimap.js";
 import { LocAnimated } from "../loc/LocAnimated.js";
 
 // An instance owns its destination meshes as a unit until the next scene installs.
@@ -153,6 +154,8 @@ function replaceSceneWithInstance(host, instance, build, sources, meshes, minima
         LocAnimated.carryOver(previous.locTracks, square.locTracks);
     }
     releaseMeshes(host.instanceTerrain?.meshes);
+    host.osrsClient?.clearMinimapImageUrls();
+    if (minimapMap) registerMinimapData(host, minimapMap, minimapMap);
     host.instanceTerrain = {sources, meshes, minimapMap};
     if (host.onLocAnimationReady) {
         for (const square of meshes.values()) host.onLocAnimationReady(square.locAnimationOverrides.values());
@@ -175,6 +178,9 @@ export function clearInstance(host) {
     releaseMeshes(host.instanceTerrain?.meshes);
     const installed = host.instanceTerrain;
     host.instanceTerrain = undefined;
-    if (installed) host.osrsClient?.rehomeNpcs();
+    if (installed) {
+        host.osrsClient?.clearMinimapImageUrls();
+        host.osrsClient?.rehomeNpcs();
+    }
     host.scheduleDraw?.();
 }

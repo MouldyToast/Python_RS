@@ -2,6 +2,11 @@ export function getMapSquareId(mapX, mapY) {
     return (mapX << 8) + mapY;
 }
 
+export function getMapPlaneId(mapX, mapY, plane) {
+    const level = Math.max(0, Math.min(3, plane | 0));
+    return (level << 16) + getMapSquareId(mapX, mapY);
+}
+
 export function getMapIndexFromTile(tile) {
     return Math.floor(tile / 64);
 }

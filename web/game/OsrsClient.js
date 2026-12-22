@@ -1,3 +1,5 @@
+import { getMapPlaneId } from "../rs/map/MapFileIndex.js";
+import { isTouchDevice } from "../common/utils/DeviceUtil.js";
 import { setPaletteBrightness } from "../rs/util/ColorUtil.js";
 import { DEVICE_OPTION_INTERFACE_SCALING, getOsrsInterfaceScalingPercent, setOsrsInterfaceScalingPercent } from "../ui/UiScale.js";
 import { isMobileClient } from "../rs/cs2/ClientType.js";
@@ -190,7 +192,7 @@ export class OsrsClient {
         this.workerPalette = new WorkerPaletteSync(
             gamma => this.workerPool?.setPaletteBrightness(gamma) ?? Promise.resolve(),
             () => {
-                this.worldRenderer?.clearMinimapSources();
+                this.clearMinimapImageUrls();
                 this.worldMap?.imageCache?.clearWorldMapImages();
                 this.onMapPaletteChanged?.();
             },
@@ -347,10 +349,50 @@ export class OsrsClient {
         this.worldMap?.setVars(vars);
     }
 
-    getMinimapImage(map, level) {
-        const image = map.minimapPalette?.[level] === this.brightness ? map.minimapBlobs?.[level] : undefined;
-        if (!image) void this.worldRenderer?.requestMinimapImage(map, level);
-        return image;
+    static MAX_MINIMAP_URLS = 128;
+    static MAX_MINIMAP_URLS_MOBILE = 64;
+    minimapImageUrls = new Map();
+
+    getMinimapImageKey(mapX, mapY, level = 0) {
+        return getMapPlaneId(mapX | 0, mapY | 0, level);
+    }
+
+    getMinimapImageUrl(mapX, mapY, level = 0) {
+        if (mapX < 0 || mapX > 255 || mapY < 0 || mapY > 255) return;
+        const key = this.getMinimapImageKey(mapX, mapY, level);
+        const url = this.minimapImageUrls.get(key);
+        if (url) {
+            // Keep access order in the map so the oldest entry is first.
+            this.minimapImageUrls.delete(key);
+            this.minimapImageUrls.set(key, url);
+        } else {
+            void this.worldRenderer?.requestMinimapImage(mapX, mapY, level);
+        }
+        return url;
+    }
+
+    setMinimapImageUrl(mapX, mapY, url, level = 0) {
+        const key = this.getMinimapImageKey(mapX, mapY, level);
+        this.releaseMinimapImageUrl(key);
+        if (!url) return;
+        this.minimapImageUrls.set(key, url);
+        const limit = isTouchDevice ? OsrsClient.MAX_MINIMAP_URLS_MOBILE : OsrsClient.MAX_MINIMAP_URLS;
+        if (this.minimapImageUrls.size > limit) {
+            this.releaseMinimapImageUrl(this.minimapImageUrls.keys().next().value);
+        }
+    }
+
+    releaseMinimapImageUrl(key) {
+        const url = this.minimapImageUrls.get(key);
+        if (!url) return;
+        this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
+        URL.revokeObjectURL(url);
+        this.minimapImageUrls.delete(key);
+    }
+
+    clearMinimapImageUrls() {
+        this.worldRenderer?.clearMinimapSources();
+        for (const key of this.minimapImageUrls.keys()) this.releaseMinimapImageUrl(key);
     }
 
     setMinimapZoom(zoom) {

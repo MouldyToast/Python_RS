@@ -14,20 +14,25 @@ export class GameRenderer extends Renderer {
 
     registerMinimapSource(square, input) {
         this.minimapSources.set(square, input);
+        this.minimapRequests.delete(square);
     }
 
     clearMinimapSources() {
         this.minimapRequests = new WeakMap();
     }
 
-    async requestMinimapImage(square, level) {
+    async requestMinimapImage(mapX, mapY, level) {
         if (!Number.isInteger(level) || level < 0 || level >= 4) return;
-        const source = this.minimapSources.get(square);
-        const input = source?.input ?? (square.source && {scene: square.source});
         const manager = this.mapManager;
-        const attached = () => source ? manager.terrain.get(source.key) === square :
-            this.minimapView?.maps.includes(square);
-        if (!input || !manager || !attached()) return;
+        if (!manager) return;
+        const key = `${mapX},${mapY}`;
+        const instance = this.minimapView?.instanceMap;
+        const square = instance ?? manager.terrain.get(key);
+        if (!square || (square.x >> 6) !== mapX || (square.z >> 6) !== mapY) return;
+        const input = instance ? {scene: instance.source} : this.minimapSources.get(square);
+        if (!input) return;
+        const attached = () => instance ? this.minimapView?.instanceMap === instance :
+            !this.minimapView?.instanceMap && manager.terrain.get(key) === square;
         let requests = this.minimapRequests.get(square);
         if (!requests) this.minimapRequests.set(square, requests = new Map());
         if ((requests.get(level) ?? 0) > Date.now()) return;
@@ -38,8 +43,7 @@ export class GameRenderer extends Renderer {
             const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
             if (!isCurrent()) return;
             if (result?.blob && result.brightness === this.osrsClient.brightness) {
-                (square.minimapBlobs ??= [])[level] = result.blob;
-                (square.minimapPalette ??= [])[level] = result.brightness;
+                this.osrsClient.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
                 this.osrsClient.onMinimapRender?.(true);
                 return;
             }

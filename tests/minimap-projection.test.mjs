@@ -21,7 +21,7 @@ function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, i
         getByNameToken: token => token === "mapedge,0" ? {texture: "edge", width: 30, height: 30} :
             {texture: Number(token.split(",")[1]), width: 5, height: 5},
     };
-    const minimapRenderer = new MinimapRenderer(renderer, textures);
+    const minimapRenderer = new MinimapRenderer(renderer);
     const manager = {isMinimapMapVisible: () => state !== 2, isMinimapClickable: () => state === 0};
     const destination = {x: 3200, y: 3200};
     const client = {
@@ -120,4 +120,10 @@ test("compass rotates its mask-sized center crop and fills the mask runs when hi
     manager.setMinimapState(3);
     draw();
     assert.deepEqual(rendererCalls, [[null, 3, 3, 2, 2, 0]]);
+});
+
+test("visible minimaps leave pending tiles unpainted and hidden minimaps stay masked", () => {
+    const black = ([texture, , , w, h, rgb]) => texture === null && w === 100 && h === 100 && rgb === 0;
+    assert.equal(drawMinimap().quads.some(black), false);
+    assert.equal(drawMinimap({state: 2}).quads.some(black), true);
 });

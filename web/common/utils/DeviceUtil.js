@@ -1,5 +1,7 @@
 const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
 const touchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints : 0;
+export const isTouchDevice = !!(touchPoints || (globalThis.document?.documentElement &&
+    "ontouchstart" in document.documentElement));
 export const checkIphone = () => /iPhone/i.test(userAgent);
 export const checkAndroid = () => /Android/i.test(userAgent);
 export const checkMobile = () => checkAndroid() || checkIphone();

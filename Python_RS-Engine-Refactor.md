@@ -70,7 +70,9 @@ cancellation or failure handling.
 
 ### Separate client follow-up
 
-- [x] **Ladders and stairs (243, cache 2796)** — Moved captured climbs to LocTeleports. Generic climbs use ClimbLinks before legacy routes and retain the movement queue with TSPS step and reply timing. WebGL reads the synced player floor without replacing the scene. Full suites, live login, return clicks and distant rebuilds passed.
+- [x] **Ladders and stairs (243, cache 2796)** — Moved captured climbs to LocTeleports. Generic climbs use ClimbLinks before legacy routes and retain the movement queue with TSPS step and reply timing. WebGL reads the synced player floor without replacing the scene. Full suites, live login, return clicks and distant rebuilds passed. [a969a0e](https://github.com/MouldyToast/Python_RS/commit/a969a0e36c56ae1be459136d1fbf683cf97a650a)
+
+- [x] **Minimap floors (243, cache 2796)** — Moved floor URLs to OsrsClient and texture loading to TextureCache. Visible minimaps skip pending tiles. Hidden states still mask the map. Verified cold loads, cached returns, rapid floor changes and roof cutaway in WebGL. Full suites and live login passed.
 
 - [ ] **B1. Audit browser modal and production replies (8, 9).**
   [BrowserWidgetActions](net/browser_widget_actions.py) rejected skill menu

@@ -1477,7 +1477,7 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
     if re.search(r"(Chrome|Chromium|Edg|OPR)/", agent) and not re.search(r"CriOS|FxiOS|EdgiOS", agent):
         response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; object-src 'none'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     )
     return response

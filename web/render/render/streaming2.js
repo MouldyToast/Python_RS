@@ -83,13 +83,13 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                 borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
             });
             square.worldViewId = instance?.entityIndex;
-            if (square.worldViewId === undefined) registerMinimapData(square, data);
-            if (!instance && data.minimapBlobs) {
-                renderer.registerMinimapSource?.(square, {key, input: {
+            if (!instance && data.minimapBlobs?.length) {
+                renderer.registerMinimapSource(square, {
                     scene: build.sceneLocUpdates ? {square: scene.square} : minimapSquare(scene),
                     sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
-                }});
+                });
             }
+            if (square.worldViewId === undefined) registerMinimapData(renderer, square, data);
             if (data.sceneryTracks?.length) {
                 square.bytes += installLocAnimations(square, data.sceneryTracks);
                 square.updateLocBounds();

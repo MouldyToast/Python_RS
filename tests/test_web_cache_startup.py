@@ -202,6 +202,10 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
         ]
         for agent, isolated in (("Chrome/158.0", True), ("Version/17 Safari/605.1", False)):
             with urlopen(Request(origin + "/", headers={"User-Agent": agent}), timeout=5) as response:
+                policy = response.headers["Content-Security-Policy"]
+                self.assertIn("img-src 'self' blob: data:;", policy)
+                self.assertEqual(policy.count("blob:"), 1)
+                self.assertIn("object-src 'none';", policy)
                 self.assertEqual(response.headers.get("Cross-Origin-Opener-Policy"), "same-origin")
                 self.assertEqual(response.headers.get("Cross-Origin-Embedder-Policy") == "require-corp", isolated)
         loaded = set()

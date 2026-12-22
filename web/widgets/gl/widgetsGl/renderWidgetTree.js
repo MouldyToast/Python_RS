@@ -205,19 +205,14 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     client.minimapGeometry = createMinimapGeometry({plane: level, scale: 1, worldX, worldY,
         centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
 
-    const visible = new Set();
     for (const map of maps) {
-        // Retain decoded floors only while their source square is visible.
-        // Request just the current floor, as in TSPS getMinimapImageUrl.
-        for (const image of map.minimapBlobs ?? []) if (image) visible.add(image);
-        const blob = client.getMinimapImage(map, level);
-        if (!blob) continue;
-        const texture = minimapRenderer.textureFor(blob);
+        const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, level);
+        if (!url) continue;
+        const texture = textures.getTextureFromUrl(url);
         if (!texture) continue;
         const size = map.size ?? 64;
         minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
     }
-    minimapRenderer.retainTiles(visible);
 
     for (const map of maps) {
         for (const icon of map.minimapIcons?.[level] ?? []) {

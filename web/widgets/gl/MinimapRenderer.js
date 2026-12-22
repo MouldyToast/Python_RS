@@ -6,46 +6,17 @@ export function getMinimapMaps(squares, x, y, instanceMap) {
     for (let mx = mapX - 1; mx <= mapX + 1; mx++) {
         for (let my = mapY - 1; my <= mapY + 1; my++) {
             const map = squares.get(`${mx},${my}`);
-            if (map?.minimapBlobs) maps.push(map);
+            if (map) maps.push(map);
         }
     }
     return maps;
 }
 
 export class MinimapRenderer {
-    constructor(renderer, textures, requestRender) {
+    constructor(renderer) {
         this.renderer = renderer;
-        this.textures = textures;
-        this.requestRender = requestRender;
-        this.tiles = new Map();
         this.dotInstances = [];
         this.dotBuffer = new Float32Array(0);
-    }
-
-    reset() {
-        for (const {texture} of this.tiles.values()) {
-            if (texture) this.renderer.gl.deleteTexture(texture);
-        }
-        this.tiles.clear();
-        this.clickGeometry = undefined;
-    }
-
-    textureFor(blob) {
-        let entry = this.tiles.get(blob);
-        if (!entry) {
-            entry = {};
-            this.tiles.set(blob, entry);
-            createImageBitmap(blob).then(image => {
-                try {
-                    if (this.tiles.get(blob) !== entry) return;
-                    entry.texture = this.renderer.texture(image);
-                    this.requestRender();
-                } finally {
-                    image.close();
-                }
-            }).catch(error => console.warn("Could not load minimap image", error));
-        }
-        return entry.texture;
     }
 
     begin(mask, angle, zoom) {
@@ -57,7 +28,6 @@ export class MinimapRenderer {
         this.dotInstances.length = 0;
         this.zoom = zoom;
         this.renderer.setMask(mask);
-        this.renderer.drawQuad(null, mask.x, mask.y, mask.width, mask.height, 0);
     }
 
     relativeToScreen(relX, relY) {
@@ -120,13 +90,5 @@ export class MinimapRenderer {
         const cos = Math.cos(angle), sin = Math.sin(angle);
         this.renderer.drawQuad(sprite.texture, screenX + cos * dx - sin * dy - halfW,
             screenY + sin * dx + cos * dy - halfH, width, height, 0xffffff, 1, angle);
-    }
-
-    retainTiles(visible) {
-        for (const [blob, entry] of this.tiles) {
-            if (visible.has(blob)) continue;
-            if (entry.texture) this.renderer.gl.deleteTexture(entry.texture);
-            this.tiles.delete(blob);
-        }
     }
 }

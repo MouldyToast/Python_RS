@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { OsrsClient } from "../web/game/OsrsClient.js";
+import { registerMinimapData } from "../web/render/render/minimap.js";
+import { TextureCache } from "../web/widgets/gl/texture-cache.js";
 import { GameRenderer } from "../web/game/GameRenderer.js";
 import { loadMinimapBlob } from "../web/game/worker/MinimapData.js";
 
 test("requests one job per square and floor and ignores a result for a replaced square", async () => {
-    const base = {}, newer = {}, floor = new Blob(["floor"]);
+    const base = {x: 3200, z: 3200}, newer = {...base}, floor = new Blob(["floor"]);
     let redrawn = 0;
     const jobs = [];
     const renderer = Object.create(GameRenderer.prototype);
     renderer.minimapSources = new WeakMap();
     renderer.minimapRequests = new WeakMap();
-    renderer.osrsClient = {
+    const client = renderer.osrsClient = Object.assign(new OsrsClient(), {
         brightness: 0.8,
         onMinimapRender: () => redrawn++,
         workerPool: {queueMinimap(input, level, signal) {
@@ -18,49 +21,51 @@ test("requests one job per square and floor and ignores a result for a replaced 
             jobs.push({input, level, signal, ...job});
             return job.promise;
         }},
-    };
+    });
     const signal = new AbortController().signal;
     renderer.mapManager = {signal, terrain: new Map([["50,50", base]])};
     const input = {scene: {square: [50, 50]}};
-    renderer.registerMinimapSource(base, {key: "50,50", input});
-    const first = renderer.requestMinimapImage(base, 1);
-    await renderer.requestMinimapImage(base, 1);
-    const second = renderer.requestMinimapImage(base, 2);
+    renderer.registerMinimapSource(base, input);
+    const first = renderer.requestMinimapImage(50, 50, 1);
+    await renderer.requestMinimapImage(50, 50, 1);
+    const second = renderer.requestMinimapImage(50, 50, 2);
     assert.deepEqual(jobs.map(job => [job.input, job.level, job.signal]), [[input, 1, signal], [input, 2, signal]]);
     jobs[0].resolve({blob: floor, brightness: 0.8});
     await first;
-    assert.equal(base.minimapBlobs[1], floor);
+    assert.equal(await (await fetch(client.getMinimapImageUrl(50, 50, 1))).text(), "floor");
     renderer.mapManager.terrain.set("50,50", newer);
     jobs[1].resolve({blob: floor, brightness: 0.8});
     await second;
-    assert.equal(base.minimapBlobs[2], undefined);
+    assert.equal(client.getMinimapImageUrl(50, 50, 2), undefined);
     assert.equal(redrawn, 1);
+    client.clearMinimapImageUrls();
 });
 
 test("palette invalidation redraws an instance floor and rejects the previous in-flight image", async () => {
     const renderer = Object.create(GameRenderer.prototype);
     renderer.minimapSources = new WeakMap();
     renderer.minimapRequests = new WeakMap();
-    const square = {source: {size: 104}, minimapBlobs: []};
+    const square = {x: 3200, z: 3200, source: {size: 104}};
     renderer.mapManager = {signal: new AbortController().signal};
-    renderer.minimapView = {maps: [square]};
+    renderer.minimapView = {instanceMap: square};
     const jobs = [];
-    renderer.osrsClient = {brightness: 0.8, workerPool: {queueMinimap(input, level) {
+    const client = renderer.osrsClient = Object.assign(new OsrsClient(), {brightness: 0.8, workerPool: {queueMinimap(input, level) {
         const job = Promise.withResolvers();
         jobs.push({input, level, ...job});
         return job.promise;
-    }}};
-    const previous = renderer.requestMinimapImage(square, 0);
+    }}});
+    const previous = renderer.requestMinimapImage(50, 50, 0);
     renderer.osrsClient.brightness = 0.5;
     renderer.clearMinimapSources();
-    const current = renderer.requestMinimapImage(square, 0);
+    const current = renderer.requestMinimapImage(50, 50, 0);
     assert.equal(jobs[1].input.scene, square.source);
     const newer = new Blob(["brighter"]);
     jobs[1].resolve({blob: newer, brightness: 0.5});
     jobs[0].resolve({blob: new Blob(["stale"]), brightness: 0.8});
     await Promise.all([previous, current]);
-    assert.equal(square.minimapBlobs[0], newer);
-    assert.equal(square.minimapPalette[0], 0.5);
+    assert.equal(await (await fetch(client.getMinimapImageUrl(50, 50))).text(), "brighter");
+    assert.equal(client.minimapImageUrls.size, 1);
+    client.clearMinimapImageUrls();
 });
 
 test("the PNG crops the scene border after rasterization", async () => {
@@ -75,4 +80,74 @@ test("the PNG crops the scene border after rasterization", async () => {
     const stream = new Blob([bytes.slice(41, 41 + idatLength)]).stream().pipeThrough(new DecompressionStream("deflate"));
     const rows = new Uint8Array(await new Response(stream).arrayBuffer());
     assert.deepEqual([...rows], Array.from({length: 4}, () => [0, ...Array.from({length: 4}, () => [0, 128, 64]).flat()]).flat());
+});
+
+test("floor URLs survive partial loc changes and are revoked on replacement and logout", async () => {
+    const client = new OsrsClient();
+    const released = [], requested = [];
+    const renderer = client.worldRenderer = {
+        osrsClient: client, widgetsOverlay: {textures: {evictUrl: url => released.push(url)}},
+        requestMinimapImage: (...args) => requested.push(args), clearMinimapSources() {},
+    };
+    const square = {x: 3136, z: 3264};
+    const build = {minimapBlobs: [new Blob(["ground"]), new Blob(["middle"])],
+        minimapPalette: [client.brightness, client.brightness]};
+    registerMinimapData(renderer, square, build);
+    const ground = client.getMinimapImageUrl(49, 51);
+    const middle = client.getMinimapImageUrl(49, 51, 1);
+    assert.ok(ground && middle && ground !== middle);
+    registerMinimapData(renderer, square, {minimapIcons: [[]], minimapBlobs: []});
+    assert.equal(client.getMinimapImageUrl(49, 51), ground);
+    assert.equal(client.getMinimapImageUrl(49, 51, 1), middle);
+    assert.deepEqual(requested, []);
+    registerMinimapData(renderer, square, {...build, minimapBlobs: [new Blob(["new"])]});
+    assert.deepEqual(released, [ground, middle]);
+    assert.equal(client.getMinimapImageUrl(49, 51, 1), undefined);
+    assert.equal(client.getMinimapImageUrl(305, 51, 1), undefined);
+    assert.deepEqual(requested, [[49, 51, 1]]);
+    const current = client.getMinimapImageUrl(49, 51);
+    client.clearMinimapImageUrls();
+    assert.deepEqual(released, [ground, middle, current]);
+    assert.equal(client.minimapImageUrls.size, 0);
+    await assert.rejects(fetch(current));
+});
+
+test("bounded minimap URL cache retains a recently revisited floor", () => {
+    const client = new OsrsClient();
+    const limit = OsrsClient.MAX_MINIMAP_URLS;
+    for (let i = 0; i < limit; i++) client.setMinimapImageUrl(i, 0, URL.createObjectURL(new Blob()));
+    const first = client.getMinimapImageUrl(0, 0);
+    client.setMinimapImageUrl(0, 0, URL.createObjectURL(new Blob()), 1);
+    assert.equal(client.minimapImageUrls.size, limit);
+    assert.equal(client.getMinimapImageUrl(1, 0), undefined);
+    assert.equal(client.getMinimapImageUrl(0, 0), first);
+    client.clearMinimapImageUrls();
+});
+
+test("minimap texture loads coalesce, retry errors and ignore evicted image completions", t => {
+    const images = [], deleted = [];
+    const original = Object.getOwnPropertyDescriptor(globalThis, "Image");
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, "Image", original);
+        else delete globalThis.Image;
+    });
+    globalThis.Image = class { constructor() { images.push(this); } };
+    let redraws = 0;
+    const cache = new TextureCache({gl: {deleteTexture: tex => deleted.push(tex)}, texture: img => img.src},
+        {}, () => redraws++);
+    assert.equal(cache.getTextureFromUrl("first"), undefined);
+    assert.equal(cache.getTextureFromUrl("first"), undefined);
+    assert.equal(images.length, 1);
+    cache.evictUrl("first");
+    images[0].onload();
+    assert.equal(redraws, 0);
+    cache.getTextureFromUrl("second");
+    images[1].onerror();
+    cache.getTextureFromUrl("second");
+    images[2].onload();
+    assert.equal(cache.getTextureFromUrl("second"), "second");
+    assert.equal(redraws, 1);
+    cache.evictUrl("second");
+    assert.deepEqual(deleted, ["second"]);
+    assert.equal(cache.pendingUrlLoads.size, 0);
 });
