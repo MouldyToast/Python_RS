@@ -22,7 +22,7 @@ function buildInput(positions = [[1, 1, 1], [2, 2, 1], [2, 9, 1], [1, 17, 1]]) {
 function assertGeometry(input, actual) {
     const expected = makeGeometry(input.scene, 0, input.layers,
         (x, z, level) => input.scene.planes[level].heights[Math.min(63, x) * 64 + Math.min(63, z)] / 128,
-        null, null, undefined, false, {includeTerrain: false, locGroup: "loc"});
+        null, undefined, {includeTerrain: false, locGroup: "loc"});
     assert.equal(actual.geometry, undefined);
     assert.deepEqual(actual.animatedLocations, expected.animatedLocations);
     assert.deepEqual(actual.bounds, expected.bounds);
@@ -341,7 +341,7 @@ test("addSceneModels reuses opaque faces only inside matching chunks and preserv
         faces: faces.flatMap(face => [...face, 5400]), materials: {0: [3,0,1,2]},
     };
     const build = group => makeGeometry(input.scene, 0, input.layers, (x,z) => (x + z * 2) / 128,
-        null, null, undefined, false, {includeTerrain: false, locGroup: "loc", addSceneModels: group ?? function* (models, add, out) { for (const m of models) add(m, m.index, out); }, appendFarSceneModels});
+        null, undefined, {includeTerrain: false, locGroup: "loc", addSceneModels: group ?? function* (models, add, out) { for (const m of models) add(m, m.index, out); }, appendFarSceneModels});
     const calls = [];
     const grouped = build(function* (models, add, output) {
         yield* addSceneModels(models, (m, index, out) => {

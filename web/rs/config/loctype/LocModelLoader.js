@@ -6,7 +6,7 @@ import { sceneryModelLights } from "../../model/SceneryLighting.js";
 
 const DIAGONAL_ROTATION = 46340 / 65536;
 
-function transformVertices(coordinates, type, shape, orientation, mirrored, prepared, oriented) {
+function transformVertices(coordinates, type, shape, orientation, mirrored) {
     const [scaleX, scaleY, scaleZ] = type.resize;
     const [offsetX, offsetY, offsetZ] = type.offset;
     const points = [];
@@ -14,24 +14,22 @@ function transformVertices(coordinates, type, shape, orientation, mirrored, prep
         let mx = coordinates[i];
         const my = coordinates[i + 1];
         let mz = coordinates[i + 2];
-        if (!prepared && mirrored) mz = -mz;
-        if (!prepared && shape >= 6 && shape <= 8) {
+        if (mirrored) mz = -mz;
+        if (shape >= 6 && shape <= 8) {
             // Diagonal decorations turn and shift before their cardinal rotation.
             [mx, mz] = [
                 Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
                 Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
             ];
         }
-        switch (prepared && oriented ? 0 : orientation % 4) {
+        switch (orientation % 4) {
             case 1: [mx, mz] = [mz, -mx]; break;
             case 2: [mx, mz] = [-mx, -mz]; break;
             case 3: [mx, mz] = [-mz, mx]; break;
         }
-        const placedY = prepared ? my : Math.trunc(my * scaleY / 128) + offsetY;
-        if (!prepared) {
-            mx = Math.trunc(mx * scaleX / 128) + offsetX;
-            mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
-        }
+        const placedY = Math.trunc(my * scaleY / 128) + offsetY;
+        mx = Math.trunc(mx * scaleX / 128) + offsetX;
+        mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
         if (shape === 11) {
             // Diagonal scenery reuses shape 10 models with an extra eighth turn.
             [mx, mz] = [
@@ -63,7 +61,7 @@ export class LocModelLoader {
 
     // Expanded square inputs carry mesh and type objects instead of cache IDs.
     // Cache the lit rest model before applying position, contours or animation.
-    getSceneModel(mesh, type, shape, orientation, origin, shared, pose, modelIndex) {
+    getSceneModel(mesh, type, shape, orientation, origin, shared) {
         const mirrored = type.mirror || (shape === 2 && orientation >= 4);
         const key = (shape << 3) + orientation;
         let variants;
@@ -80,13 +78,10 @@ export class LocModelLoader {
             model = {local, lighting};
             variants?.set(key, model);
         }
-        const restPoints = placeVertices(model.local, origin);
-        const points = pose ? placeVertices(transformVertices(pose.vertices[modelIndex], type, shape,
-            orientation, mirrored, pose.prepared, pose.oriented), origin) : restPoints;
-        return {points, restPoints, mirrored, lighting: model.lighting, local: model.local};
+        return {points: placeVertices(model.local, origin), mirrored, lighting: model.lighting, local: model.local};
     }
 
-    async getLocModelData(locType, type, rotation, retainParts = false) {
+    async getLocModelData(locType, type, rotation) {
         const ids = locType.models?.[type];
         if (!ids?.length) return;
         const mirrored = locType.isRotated || (type === 2 && rotation > 3);
@@ -96,7 +91,7 @@ export class LocModelLoader {
             return part;
         }));
         if (parts.some(part => !part)) return;
-        const model = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length, retainParts);
+        const model = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length);
         const diagonalDecoration = type === 4 && rotation > 3;
         if (diagonalDecoration) {
             model.rotate(256);
@@ -142,7 +137,7 @@ export class LocModelLoader {
         const key = (locType.id * 64 + type) * 8 + rotation;
         let model = this.modelCache.get(key);
         if (!model) {
-            const data = await this.getLocModelData(locType, type, rotation, true);
+            const data = await this.getLocModelData(locType, type, rotation);
             if (!data) return;
             model = Model.copyAnimated(data.light(64 + (locType.ambient ?? 0),
                 768 + (locType.contrast ?? 0), -50, -10, -50));

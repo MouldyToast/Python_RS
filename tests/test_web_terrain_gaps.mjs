@@ -99,7 +99,7 @@ test("a deck draws authored terrain and keeps transparent floor faces for pickin
     const scene = {planes: [ground, deck]};
     const height = (_x, _z, level) => level === 1 ? 0.25 : 0;
     const options = {instance: true, worldEntity: true, allPlanes: true};
-    const {terrainEnd} = makeGeometry(scene, 0, new Map(), height, null, null, undefined, false, options);
+    const {terrainEnd} = makeGeometry(scene, 0, new Map(), height, null, undefined, options);
     assert.equal(terrainEnd, 6 * 9);
     const {terrainPickTileOffsets, terrainPickPlanes} = buildTerrainPickData(scene, height);
     const pickIndex = z * 64 + x;

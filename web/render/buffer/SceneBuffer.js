@@ -1,11 +1,11 @@
 import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
 import { addFarTerrainChunk } from "../loader/FarScene.js";
-import { VertexBuffer } from "./VertexBuffer.js";
+import { VertexBuffer, compressPriority } from "./VertexBuffer.js";
 import { OverlayFloorType } from "../../rs/config/floortype/OverlayFloorType.js";
 import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap, uncoveredShorelineFaces } from "../loader/HdTerrainGaps.js";
 import { TILE_FACES, underlayVertexHsl } from "../../rs/scene/SceneTileModel.js";
 import { adjustHslLight, clampModelLight, faceColor } from "../../rs/util/ColorUtil.js";
-import { newDrawRange } from "../DrawRange.js";
+import { NULL_DRAW_RANGE, newDrawRange } from "../DrawRange.js";
 import { actorGeometry } from "../../scene_geometry.js";
 
 // The interleaved actor format stores three nine-float vertices per face.
@@ -154,7 +154,11 @@ export class SceneBuffer {
         }
     }
 
-    constructor(transparentTextures = new Set()) {
+    constructor(transparentTextures = new Set(), textureIdIndexMap) {
+        if (textureIdIndexMap) {
+            this.textureIdIndexMap = textureIdIndexMap;
+            this.vertexBuf = new VertexBuffer(1024);
+        }
         this.transparentTextures = transparentTextures;
         this.indices = [];
         this.models = [];
@@ -547,31 +551,59 @@ export class SceneBuffer {
             loopStart: Math.max(0, count - anim.frameStep), looping: anim.frameStep > 0 && anim.frameStep <= count};
     }
 
-    static indexAnimationFrames(frames) {
-        const count = frames.reduce((sum, frame) => sum + frame.geometry.length / 9, 0);
-        const vertexBuf = new VertexBuffer(count);
-        const indices = new Uint32Array(count);
-        let end = 0;
-        const ranges = frames.map(({geometry, opaqueEnd}) => {
-            const start = end;
-            for (let i = 0; i < geometry.length; i += 9) {
-                const layerBits = geometry[i + 8];
-                const texture = Math.floor(layerBits);
-                const bits = Math.round((layerBits - texture) * 2048);
-                const hsl = texture < 0 ? -1 - geometry[i + 3] : Math.round(geometry[i + 3] * 128);
-                indices[end++] = vertexBuf.addVertex((geometry[i] + 32) * 128,
-                    -(geometry[i + 1] + 1.5) * 128, (geometry[i + 2] + 32) * 128,
-                    hsl, 255 - (bits & 255), geometry[i + 6], geometry[i + 7], texture, bits >>> 8);
+    buildLocAnimationData(anim, scrollingLayers) {
+        const vertices = this.vertexBuf.words.slice(0, this.vertexBuf.count * 3);
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        let usesScrollingTexture = false;
+        // The packed terrain shader subtracts the square centre before the placement offset.
+        for (let i = 0; i < vertices.length; i += 3) {
+            const a = vertices[i], b = vertices[i + 1], c = vertices[i + 2];
+            const x = ((a >>> 17) - 16384) / 128 - 32;
+            const y = ((b & 32767) - 16384) / 128 - 1.5;
+            const z = ((c >>> 17) - 16384) / 128 - 32;
+            min[0] = Math.min(min[0], x);
+            min[1] = Math.min(min[1], y);
+            min[2] = Math.min(min[2], z);
+            max[0] = Math.max(max[0], x);
+            max[1] = Math.max(max[1], y);
+            max[2] = Math.max(max[2], z);
+            if ((b >>> 31) && scrollingLayers?.has(((b >>> 22) & 511) | ((c & 32) << 4))) usesScrollingTexture = true;
+        }
+        const ranges = anim.frames.map((opaque, i) => [opaque, anim.framesAlpha?.[i] ?? NULL_DRAW_RANGE]);
+        return {vertices, indices: Uint32Array.from(this.indices), ranges, bounds: {min, max}, usesScrollingTexture};
+    }
+
+    addAnimatedModel(model, faces, doubleSided) {
+        const bands = model.faceRenderPriorities && VertexBuffer.packedPriorities(model.faceRenderPriorities);
+        const indices = [model.indices1, model.indices2, model.indices3];
+        const colors = [model.faceColors1, model.faceColors2, model.faceColors3];
+        for (const face of faces) {
+            const layer = this.textureIdIndexMap.get(model.faceTextures?.[face]) ?? -1;
+            const priority = model.faceRenderPriorities?.[face] ?? 0;
+            const band = model.faceRenderLayers?.[face] ?? bands?.[priority & 255] ?? compressPriority(priority);
+            const transparency = model.faceAlphas?.[face] ?? 0;
+            const alpha = Math.min(255, 256 - (transparency === -1 ? 253 : transparency & 255));
+            const flat = model.faceColors3[face] === -1;
+            const uv = layer < 0 ? undefined : model.uvs;
+            for (let corner = 0; corner < 3; corner++) {
+                const v = indices[corner][face], at = face * 6 + corner * 2;
+                this.indices.push(this.vertexBuf.addVertex(model.verticesX[v], model.verticesY[v], model.verticesZ[v],
+                    colors[flat ? 0 : corner][face] & 65535, alpha, uv?.[at] ?? 0, uv?.[at + 1] ?? 0, layer, band));
             }
-            const alpha = start + opaqueEnd / 9;
-            return [newDrawRange(start * 4, alpha - start), newDrawRange(alpha * 4, end - alpha)];
-        });
-        return {vertices: vertexBuf.words.slice(0, vertexBuf.count * 3), indices, ranges};
+            if (doubleSided) {
+                const end = this.indices.length;
+                this.indices.push(this.indices[end - 1], this.indices[end - 2], this.indices[end - 3]);
+            }
+        }
     }
 
     addModelAnimFrame(model, transparent, actorNormals, doubleSided = false) {
         const faces = getModelFacesFiltered(model, this.transparentTextures, transparent);
         const start = this.indices.length;
+        if (this.vertexBuf) {
+            this.addAnimatedModel(model, faces, doubleSided);
+            return newDrawRange(start * 4, this.indices.length - start);
+        }
         if (faces.length) this.models.push({model, faces, vertexOffset: this.vertexCount});
         for (let i = 0; i < faces.length; i++) {
             const vertex = this.vertexCount;

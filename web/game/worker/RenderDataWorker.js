@@ -7,9 +7,6 @@ import {SpriteLoader} from "../../rs/sprite/SpriteLoader.js";
 import { ObjModelLoader } from "../../rs/config/objtype/ObjModelLoader.js";
 import { buildGroundItemGeometry } from "../../render/ground/GroundItemMeshBuilder.js";
 import { BuildSteps } from "../../common/utils/BuildSteps.js";
-import { scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
-import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
-import { TILE_FLAG_BRIDGE } from "../scene/TileRenderFlags.js";
 import { Dat2CacheLoaderFactory } from "../../rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { CacheSystem } from "../../rs/cache/CacheSystem.js";
 import { CacheIndex, GroupCache } from "../../rs/cache/CacheIndex.js";
@@ -30,10 +27,10 @@ import { PlayerModelLoader } from "../../rs/config/player/PlayerModelLoader.js";
 import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
-import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimap, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
+import { buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
+import { loadInstanceMinimapData, loadMinimap, loadMinimapData, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances } from "../../render/loader/SdMapDataLoader.js";
 import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoaderInput.js";
-import { resolveScenery, squareHeight } from "../../scene_geometry.js";
+import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { isCacheable, varReadsMatch, cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
@@ -121,144 +118,6 @@ async function buildNpcStaticModel(type, actor, textureSize, layers, transfer, s
     if (actor !== undefined && (model.animated || needsLayers)) actors.set(actor, model);
     transfer.push(...textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
     return result;
-}
-
-const sceneryTracks = new Map();
-
-function readSceneryTrack(id, shape, orientation, source) {
-    const modelShape = shape === 11 ? 10 : shape >= 5 && shape <= 8 ? 4 : shape;
-    const key = [id, modelShape, orientation, source.seqId, source.seqRandomStart].join(",");
-    if (sceneryTracks.has(key)) return sceneryTracks.get(key);
-    const request = loadOrdinaryLocTrack(workerState.sceneBuilder, id, modelShape,
-        orientation, source.seqId, source.seqRandomStart).catch(error => {
-        if (sceneryTracks.get(key) === request) sceneryTracks.delete(key);
-        throw error;
-    });
-    sceneryTracks.set(key, request);
-    if (sceneryTracks.size > 16) sceneryTracks.delete(sceneryTracks.keys().next().value);
-    return request;
-}
-
-async function sceneryAnimations({scene, level, layers, heights, locations, scrollingLayers, residentAnimations}, signal) {
-    const [x, z] = scene.square.map(value => value * 64);
-    const height = (u, v, mapLevel = level) => squareHeight(heights, mapLevel, x + u, z + v, scene);
-    const tracks = [];
-    const groups = new Map();
-    const locTypes = workerState.sceneBuilder?.locTypeLoader;
-    if (!locTypes) return tracks;
-    await locTypes.init();
-    const flat = () => 0;
-    const walls = new Map();
-    for (const [id, x, z, shape, , , placed = id, plane = level] of scene.planes[level].locations) {
-        if (shape <= 3) walls.set((plane * 64 + x) * 64 + z, scene.types[placed]?.decorDisplacement ?? 16);
-    }
-    // The shader samples interpolated heights inside the square's six-tile border.
-    // Enclose every corner contributing to any pose before frustum culling.
-    function placedBounds(model, offset, plane) {
-        const min = model.min.map((v, axis) => v + offset[axis]);
-        const max = model.max.map((v, axis) => v + offset[axis]);
-        if (plane !== undefined) {
-            let low = Infinity, high = -Infinity;
-            const clampTile = v => Math.max(-SCENE_BORDER_SIZE, Math.min(63 + SCENE_BORDER_SIZE, v));
-            for (let u = clampTile(Math.floor(min[0] + 32)); u <= clampTile(Math.ceil(max[0] + 32)); u++) {
-                for (let v = clampTile(Math.floor(min[2] + 32)); v <= clampTile(Math.ceil(max[2] + 32)); v++) {
-                    const h = Math.trunc(height(u, v, plane) * 16) / 16;
-                    low = Math.min(low, h);
-                    high = Math.max(high, h);
-                }
-            }
-            min[1] += low;
-            max[1] += high;
-        }
-        return {min, max};
-    }
-    for (const range of locations) {
-        signal?.throwIfAborted();
-        const { index } = range;
-        const [id, tileX, tileZ, shape, angle, models, baseId = id, mapLevel = level, seqOverride] = scene.planes[level].locations[index];
-        const type = scene.types[id];
-        const placed = scene.types[baseId];
-        const [sizeX, sizeZ] = angle & 1 ? [placed.length, placed.width] : [placed.width, placed.length];
-        const displacement = walls.get((mapLevel * 64 + tileX) * 64 + tileZ) ?? 16;
-        const [dx, dz] = wallDecorationOffset(shape, angle, displacement);
-        const flags = scene.planes[1]?.renderFlags?.[tileX * 64 + tileZ];
-        const x = (tileX << 7) + ((sizeX ?? 1) << 6), y = (tileZ << 7) + ((sizeZ ?? 1) << 6);
-        const locAnimated = {id, x: x + dx, y: y + dz,
-            level: Math.max(0, mapLevel - Number(!!(flags & TILE_FLAG_BRIDGE))), frame: 0};
-        const locsAnimated = shape === 8 ? [locAnimated, {...locAnimated, x, y}] : [locAnimated];
-        const orientations = sceneryOrientations(shape, angle);
-        const source = scenerySequence(baseId, shape, type, placed, seqOverride);
-        const preparedOrigin = source.prepared ? {tileX, tileY: tileZ, shape, rotation: angle, locId: baseId} : undefined;
-        const key = [baseId, tileX, tileZ, shape, angle, mapLevel, source.seqId].join(",");
-        const vertexGround = locTypes.load(baseId)?.contourGroundType > 0;
-        const groundPlane = vertexGround ? mapLevel : undefined;
-        const buildHeight = vertexGround ? flat : height;
-        const groupKey = [id, shape, angle, source.seqId, vertexGround, ...models].join(",");
-        const geometryKey = [key, id, displacement, vertexGround, ...models].join(",");
-        if (residentAnimations?.has(geometryKey)) {
-            tracks.push({...range, key, geometryKey, resident: true});
-            continue;
-        }
-        const group = groups.get(groupKey);
-        if (group) {
-            const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
-            if (!rest.bounds) continue;
-            const offset = rest.bounds.min.map((value, axis) => value - group.origin[axis]);
-            const bounds = placedBounds(group.bounds, offset, groundPlane);
-            const {skeletal, seqId} = group.track.locsAnimated[0];
-            tracks.push({...group.track, ...range, bounds, offset, groundPlane, key, geometryKey,
-                locsAnimated: locsAnimated.map(loc => ({...loc, skeletal, seqId})), randomStart: source.seqRandomStart, preparedOrigin});
-            continue;
-        }
-        const requestTrack = orientation => readSceneryTrack(id, shape, orientation, source).catch(() => null);
-        const track = await requestTrack(orientations[0]);
-        if (!track || track.seqId !== source.seqId) continue;
-        const { durations, loopStart, looping, seqRandomStart } = track;
-        const { poseIndices = durations.map((_, frame) => frame) } = track;
-        if (!durations.length || poseIndices.length !== durations.length ||
-            poseIndices.some(pose => !Number.isInteger(pose) || pose < 0 || pose >= track.poses.length) ||
-            durations.some(duration => !Number.isFinite(duration) || duration <= 0) ||
-            !Number.isInteger(loopStart) || loopStart < 0 || loopStart >= durations.length) continue;
-
-        const orientationTracks = await Promise.all(orientations.map((orientation, i) =>
-            i === 0 ? track : requestTrack(orientation)));
-        if (orientationTracks.some(other => !other || other.seqId !== track.seqId ||
-            other.poses.length !== track.poses.length ||
-            models.length !== other.modelIds.length || models.some((model, i) => model !== other.modelIds[i]))) continue;
-        const decoded = orientationTracks.map(other => other.poses);
-        if (decoded.some(poses => poses.some(pose => pose.length !== models.length ||
-            pose.some((vertices, i) => vertices.length !== scene.models[models[i]].vertices.length)))) continue;
-
-        const rest = makeGeometry(scene, level, layers, buildHeight, index, null, transparentTextures, vertexGround);
-        if (!rest.bounds) continue;
-        const frames = track.poses.map((_, poseIndex) => {
-            const poses = new Map(orientations.map((orientation, i) => [orientation, {
-                prepared: true, oriented: true, vertices: decoded[i][poseIndex], faceColors: orientationTracks[i].faceColors?.[poseIndex],
-                faceOpacities: orientationTracks[i].faceOpacities?.[poseIndex],
-                faceUvs: orientationTracks[i].faceUvs,
-            }]));
-            return makeGeometry(scene, level, layers, buildHeight, index, poses, transparentTextures, vertexGround);
-        });
-        // Every pose, including the static fallback, must remain visible at the frustum edge.
-        const origin = rest.bounds.min.slice();
-        const bounds = rest.bounds;
-        for (const frame of frames) {
-            if (!frame.bounds) continue;
-            for (let axis = 0; axis < 3; axis++) {
-                bounds.min[axis] = Math.min(bounds.min[axis], frame.bounds.min[axis]);
-                bounds.max[axis] = Math.max(bounds.max[axis], frame.bounds.max[axis]);
-            }
-        }
-        tracks.push({ ...range, durations, loopStart, looping, poseIndices, randomStart: seqRandomStart, groundPlane, preparedOrigin,
-            locsAnimated: locsAnimated.map(loc => ({...loc, skeletal: track.skeletal, seqId: track.seqId})),
-            bounds: placedBounds(bounds, [0, 0, 0], groundPlane),
-            geometry: SceneBuffer.indexAnimationFrames([...frames, rest]),
-            usesScrollingTexture: scrollingGeometryBounds(rest.geometry, scrollingLayers) !== null,
-            key, geometryKey, offset: [0, 0, 0],
-        });
-        groups.set(groupKey, {origin, bounds, track: tracks.at(-1)});
-    }
-    return tracks;
 }
 
 async function loadSquareLocModels(square, selections, signal, residentMaterials = {}) {
@@ -358,7 +217,6 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     actors.clear();
     npcPoses.dispose();
     npcPoses = new NpcPoseJob(workerState);
-    sceneryTracks.clear();
     mapDataLoader.sceneChunkCache = new SceneChunkCache();
     npcInstances = instances;
     workerState.modelIndex = cache?.[7];
@@ -556,7 +414,7 @@ export const renderDataWorker = {
             if (heightMapMiss) result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
             // TSPS persists the finished square, including its animated loc groups.
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
-                result.sceneryTracks = await sceneryAnimations({...payload, locations: result.animatedLocations}, signal);
+                result.sceneryTracks = await mapDataLoader.sceneryAnimations(workerState, payload, result.animatedLocations, signal);
             }
             // A stored all-plane square is drawable now. The renderer requests
             // missing minimap floors separately, without blocking publication.
@@ -618,8 +476,9 @@ export const renderDataWorker = {
                 }
             }
         } else if (operation === "scenery-animations") {
-            result = await sceneryAnimations(payload, signal);
-            transfer = [...new Set(result.flatMap(track => [track.geometry.vertices.buffer, track.geometry.indices.buffer]))];
+            result = await mapDataLoader.sceneryAnimations(workerState, payload, payload.locations, signal);
+            transfer = [...new Set(result.flatMap(track => track.geometry
+                ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : []))];
         } else if (operation === "worn-player" || operation === "npc-model") {
             const { equipment, textureSize } = payload;
 

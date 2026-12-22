@@ -1076,7 +1076,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             for (const track of square.sceneryAnimations) {
                 if (!roofRangeVisible(track, track.planeCullLevel ?? 0, planeLimit, roofMask) || !visible(track)) continue;
                 const index = track.frame;
-                const frame = track.frames[index < 0 ? track.frames.length - 1 : track.poseIndices[index]];
+                const frame = track.frames[index < 0 ? track.baseFrame : index];
+                if (!frame) continue;
                 const [[first, count], [alphaFirst, alphaCount]] = frame;
                 const [dx, dy, dz] = track.offset;
                 gl.uniform3f(offsetUniform, offsetX + dx, dy, offsetZ + dz);

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
 import { resolveScenery } from "../web/scene_geometry.js";
-import { loadOrdinaryLocTrack } from "../web/render/loader/SdMapDataLoader.js";
+import { SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import { Dat2CacheLoaderFactory } from "../web/rs/cache/loader/Dat2CacheLoaderFactory.js";
 import { LocModelLoader } from "../web/rs/config/loctype/LocModelLoader.js";
 import { ModelData, renderMesh } from "../web/rs/model/ModelData.js";
@@ -29,14 +29,15 @@ test("scenery worker keeps the placement index when submitting native alpha pose
     };
     const rest = makeGeometry(scene, 0, new Map(), () => 0, 1);
     t.mock.method(Dat2CacheLoaderFactory.prototype, "getLocTypeLoader", () => ({
-        init: async () => {}, load: () => ({models: {10: [1]}, contourGroundType: 1}),
+        init: async () => {}, load: id => ({id, models: {10: [1]}, contourGroundType: 1}),
     }));
     t.mock.method(Dat2CacheLoaderFactory.prototype, "getSeqTypeLoader", () => ({
-        get: async () => ({frameIds: [7, 7], frameLengths: [6, 7], frameStep: 2}),
+        get: async () => ({frameIds: [7, 7], frameLengths: [6, 7], frameStep: -1}),
     }));
-    t.mock.method(LocModelLoader.prototype, "getModelAnimated", async () => ({
+    const bake = t.mock.method(LocModelLoader.prototype, "getModelAnimated", async (_, shape, rotation, seqId) => ({
         verticesCount: 3, faceCount: 1, verticesX: [17, 0, 0], verticesY: [1, 0, -128],
-        verticesZ: [-35, -128, 0], faceAlphas: Int8Array.of(-128), faceColors: Uint16Array.of(0),
+        verticesZ: [-35, -128, 0], indices1: [0], indices2: [1], indices3: [2], faceColors1: [0], faceColors2: [0], faceColors3: [0],
+        faceAlphas: Int8Array.of(seqId === -1 ? 0 : -128),
     }));
     let message;
     globalThis.self = { postMessage: result => { message = result; } };
@@ -58,17 +59,22 @@ test("scenery worker keeps the placement index when submitting native alpha pose
     assert.ifError(message.error);
     const [animation, repeated] = message.result;
     assert.equal(repeated.geometry, animation.geometry);
-    assert.deepEqual(repeated.offset, [5, 0, 0]);
+    assert.deepEqual(animation.offset, [2.5, 0, 1.5]);
+    assert.deepEqual(repeated.offset, [7.5, 0, 1.5]);
+    assert.equal(bake.mock.callCount(), 2); // One distinct pose and the rest model.
+    assert.notEqual(animation.locsAnimated[0], repeated.locsAnimated[0]);
     assert.equal(repeated.groundPlane, 0);
     assert.equal(repeated.bounds.min[1] - animation.bounds.min[1], 2);
     assert.notEqual(repeated.key, animation.key);
     const {vertices, indices, ranges} = animation.geometry;
-    assert.deepEqual(ranges, [[[0, 0, 1], [0, 3, 1]], [[12, 3, 1], [24, 0, 1]]]);
+    assert.deepEqual(ranges, [[[0, 0, 1], [0, 3, 1]], [[0, 0, 1], [0, 3, 1]], [[12, 3, 1], [24, 0, 1]]]);
     assert.equal(animation.index, 1);
-    assert.deepEqual(animation.poseIndices, [0, 0]);
+    assert.deepEqual(animation.durations, [120, 140]);
+    assert.equal(animation.baseFrame, 2);
+    assert.equal(animation.looping, false);
     const i = indices[0] * 3;
     assert.deepEqual([vertices[i] >>> 17, vertices[i+1] & 32767, vertices[i+2] >>> 17],
-        [16384 + 2.5*128 + 17, 16384 - 1, 16384 + 1.5*128 - 35]);
+        [16384 + 17, 16384 - 1, 16384 - 35]);
     assert.equal((vertices[i+2] >>> 9) & 255, 128);
 });
 
@@ -171,12 +177,99 @@ test("native mirrored animation submits the lit model's UVs in rendered face ord
     };
     for (let rotation = 0; rotation < 4; rotation++) {
         scene.planes[0].locations[0] = [1, 31, 31, 10, rotation, [1]];
-        const track = await loadOrdinaryLocTrack(builder, 1, 10, rotation, 1, true);
-        const poses = new Map([[rotation, {
-            oriented: true, prepared: true, vertices: track.poses[0], faceUvs: track.faceUvs,
-        }]]);
-        const {geometry} = makeGeometry(scene, 0, new Map([[3, 0]]), () => 0, 0, poses);
-        assert.deepEqual([6, 15, 24].flatMap(i => [geometry[i], geometry[i + 1]]),
-            [0, 0, 1, 0, 0, 1]);
+        scene.square = [0, 0];
+        scene.planes[0].heights = new Int32Array(4096);
+        const [track] = await new SdMapDataLoader().sceneryAnimations({sceneBuilder: builder},
+            {scene, level: 0, layers: new Map([[3, 0]]), heights: new Map([["0,0", scene]])}, [{index: 0}]);
+        const {vertices, indices} = track.geometry;
+        const uvs = Array.from(indices).flatMap(index => {
+            const a = vertices[index * 3], c = vertices[index * 3 + 2];
+            return [(1024 - (((c & 31) << 6) | ((a >>> 11) & 63))) / 64, (1024 - (a & 2047)) / 64];
+        });
+        assert.deepEqual(uvs, [0, 0, 1, 0, 0, 1]);
     }
+});
+
+test("ordinary animation groups share local poses without sharing placement clocks or overrides", async () => {
+    const {LocAnimated} = await import("../web/render/loc/LocAnimated.js");
+    const {animationTrack} = await import("../web/scene_actor.js");
+    const type = {width: 1, length: 1, seqId: 41, seqRandomStart: true};
+    const placements = [
+        [1, 5, 5, 10, 0, [7]], [1, 7, 5, 10, 0, [7], 1, 0, 41],
+        [1, 5, 5, 10, 1, [7]], [1, 6, 5, 10, 0, [7], 1, 0, 42],
+        [2, 5, 6, 10, 0, [7], 1, 0], [1, 8, 5, 10, 0, [7], 1, 0, -1],
+        [1, 8, 6, 10, 0, [8]],
+    ];
+    const scene = {square: [0, 0], types: {1: type, 2: {...type, seqId: null}},
+        planes: [{locations: placements, heights: new Int16Array(4096)}]};
+    const input = {scene, level: 0, heights: new Map(), layers: new Map([[3, 0]]), scrollingLayers: new Set([0])};
+    const calls = [];
+    const state = {sceneBuilder: {
+        locTypeLoader: {init() {}, load: id => ({id, models: {10: [7]}})},
+        locModelLoader: {
+            seqTypeLoader: {get: () => ({frameIds: [1, 2, 1], frameLengths: [2, 4, 1], frameStep: 2})},
+            getModelAnimated(type, shape, rotation, seqId, frame) {
+                calls.push([type.id, rotation, seqId, frame]);
+                return {verticesX: [0, 128, 0], verticesY: [0, 0, -128], verticesZ: [0, 0, 0],
+                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2], faceTextures: [3],
+                    faceColors1: [100], faceColors2: [100], faceColors3: [-1]};
+            },
+        },
+    }};
+    const loader = new SdMapDataLoader();
+    const ranges = placements.map((_, index) => ({index, opaqueStart: index * 27, opaqueCount: 27}));
+    const tracks = await loader.sceneryAnimations(state, input, ranges);
+    assert.deepEqual(tracks.map(track => track.index), [0, 1, 2, 3, 4]);
+    assert.equal(new Set(tracks.map(track => track.geometry)).size, 4);
+    assert.equal(calls.length, 8);
+    const [one, two] = tracks;
+    assert.equal(one.geometry, two.geometry);
+    assert.notEqual(one.geometryKey, two.geometryKey);
+    assert.equal(one.randomStart, true);
+    assert.equal(two.randomStart, false);
+    assert.equal(one.usesScrollingTexture, true);
+    assert.deepEqual(one.durations, [40, 80, 20]);
+    assert.equal(one.loopStart, 1);
+    assert.equal(one.baseFrame, undefined);
+    assert.equal(one.geometry.ranges[0][0], one.geometry.ranges[2][0]);
+    for (const track of [one, two]) track.timeline = animationTrack(track.durations, track.loopStart, null, []);
+    one.started = 0;
+    two.started = 50;
+    LocAnimated.update(one, 60);
+    LocAnimated.update(two, 60);
+    assert.deepEqual([one.locsAnimated[0].frame, two.locsAnimated[0].frame], [1, 0]);
+    const residentAnimations = new Set(tracks.map(track => track.geometryKey));
+    const refreshed = await loader.sceneryAnimations(state, {...input, residentAnimations}, ranges);
+    assert.ok(refreshed.every(track => track.resident && !track.geometry));
+    assert.equal(calls.length, 8);
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(loader.sceneryAnimations(state, input, ranges, controller.signal), {name: "AbortError"});
+});
+
+test("double decorations use both rotations and pick at the wall anchor before the render nudge", async () => {
+    const calls = [];
+    const sceneBuilder = {
+        locTypeLoader: {init() {}, load: id => ({id, models: {4: [7]}})},
+        locModelLoader: {
+            seqTypeLoader: {get: () => ({frameIds: [7], frameLengths: [4], frameStep: 1})},
+            getModelAnimated(type, shape, rotation) {
+                calls.push([shape, rotation]);
+                return {verticesX: [0, 128, 0], verticesY: [0, 0, -128], verticesZ: [0, 0, 0],
+                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2],
+                    faceColors1: [100], faceColors2: [100], faceColors3: [-1]};
+            },
+        },
+    };
+    const locations = [[1, 5, 6, 5, 0, [7]], [1, 8, 9, 8, 0, [7]], [2, 8, 9, 0, 0, [8]]];
+    const scene = {square: [0, 0], types: {1: {width: 1, length: 1, seqId: 11}, 2: {decorDisplacement: 32}},
+        planes: [{locations, heights: new Int32Array(4096)}]};
+    const input = {scene, level: 0, heights: new Map(), layers: new Map()};
+    const [wall, front, back] = await new SdMapDataLoader().sceneryAnimations({sceneBuilder}, input,
+        [{index: 0}, {index: 1}]);
+    assert.deepEqual(calls, [[4, 0], [4, 4], [4, 6]]);
+    assert.equal(wall.offset[0] * 128, wall.locsAnimated[0].x + 1);
+    assert.deepEqual([front.locsAnimated[0].x, front.locsAnimated[0].y], [8.5 * 128 + 16, 9.5 * 128 - 16]);
+    assert.deepEqual([back.locsAnimated[0].x, back.locsAnimated[0].y], [8.5 * 128, 9.5 * 128]);
+    assert.notEqual(front.geometryKey, back.geometryKey);
 });

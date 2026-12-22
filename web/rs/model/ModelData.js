@@ -50,9 +50,9 @@ export class ModelData extends Model {
         }
     }
 
-    static merge(models, count, retainParts = false) {
+    static merge(models, count) {
         const model = new ModelData();
-        model.merge(models, count, retainParts);
+        model.merge(models, count);
         return model;
     }
 
@@ -72,7 +72,7 @@ export class ModelData extends Model {
         this.isBoundsCalculated = false;
     }
 
-    merge(models, count, retainParts = false) {
+    merge(models, count) {
         this.version = 12;
         this.verticesCount = 0;
         this.faceCount = 0;
@@ -170,14 +170,12 @@ export class ModelData extends Model {
         this.faceCount = 0;
         this.textureFaceCount = 0;
 
-        if (retainParts) this.sourceParts = [];
         for(let i = 0; i < count; i++) {
             const model = models[i];
             if(!model) {
                 continue;
             }
-            const vertices = retainParts ? new Int32Array(model.verticesCount).fill(-1) : undefined;
-            if (retainParts) this.sourceParts.push({vertices, faceCount: model.faceCount});
+            const vertices = new Int32Array(model.verticesCount).fill(-1);
             for(let f = 0; f < model.faceCount; f++) {
                 if(hasRenderTypes && model.faceRenderTypes && this.faceRenderTypes) {
                     this.faceRenderTypes[this.faceCount] = model.faceRenderTypes[f];

@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 51; // Packed loc and door commands with indexed chunk views.
+const TERRAIN_FORMAT = 52; // Model-local animated loc frames and independent placement offsets.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 10;
 export let MAX_SQUARES = 256;

@@ -11,6 +11,26 @@ function vertexHash(a, b, c) {
 export class VertexBuffer {
     static STRIDE = 12;
 
+    static packedPriorityTables = new WeakMap();
+
+    // Preserve distinct painter bands when the model uses at most eight priorities.
+    static packedPriorities(priorities) {
+        let table = this.packedPriorityTables.get(priorities);
+        if (table) return table;
+        const used = new Set(priorities);
+        table = new Uint8Array(256);
+        let previous = -1, remaining = used.size;
+        for (let p = 0; p < 256; p++) {
+            const band = compressPriority(p);
+            if (used.size <= 8 && used.has(p)) {
+                previous = Math.min(Math.max(previous + 1, band), 8 - remaining--);
+                table[p] = previous;
+            } else table[p] = band;
+        }
+        this.packedPriorityTables.set(priorities, table);
+        return table;
+    }
+
     constructor(maxVertices) {
         this.words = new Uint32Array(maxVertices * 3);
         this.count = 0;
