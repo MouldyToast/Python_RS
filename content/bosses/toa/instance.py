@@ -569,7 +569,7 @@ class ToaInstanceScript(InstanceScript):
         session.death_override = self._begin_death
         logger.info(f"toa: raid started, session={instance_id}, "
                      f"rl={raid.raid_level}, mode={raid.mode}")
-        self._start_hp_sync(instance_id)
+        self._start_hp_sync(session)
 
     def _on_ended(self, instance, instance_id, key, owner_id, **_):
         if key != self.key:
@@ -633,18 +633,15 @@ class ToaInstanceScript(InstanceScript):
 
     _HP_SYNC_INTERVAL = 2
 
-    def _start_hp_sync(self, instance_id):
+    def _start_hp_sync(self, session):
         def _tick():
-            session = self.manager.session_for_id(instance_id)
-            if session is None:
-                return
             try:
                 toa_party.sync_raid_hud(session, self.manager)
             except Exception:
                 logger.exception("toa: hp sync tick failed")
-            self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)
+            self.manager.schedule(self._HP_SYNC_INTERVAL, _tick, session=session)
 
-        self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)
+        self.manager.schedule(self._HP_SYNC_INTERVAL, _tick, session=session)
 
     def _go_to_room(self, session, room_key):
         room = ROOMS[room_key]

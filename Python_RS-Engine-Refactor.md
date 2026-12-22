@@ -8,11 +8,22 @@
 
 ## Current checkpoint
 
-**Next action — Item 6, controllers.** Read
-[controller_main_process.py](engine/process/controller_main_process.py) in full.
-Trace instance reclamation and encounter callbacks through room replacement,
-cancellation and teardown. Compare the pinned [OpenRune][or] controller
-processor before deciding which execution rules can be shared.
+**Item 6 in progress — controller callbacks.** At `e380a7a` destroyed rooms
+retained callbacks until due. Following [OpenRune][or] ControllerRegistry
+and ToaEncounter lifetime checks, InstanceManager now drops pending work
+on successful room replacement or teardown and rechecks due work in FIFO
+order. Failed swaps retain callbacks. ToA hazards follow the room and HUD
+updates follow the instance. Removed the region wrapper and HUD ID polling.
+Keep wipe guards, Zulrah encounter closure and Vorkath acid/freeze cleanup
+because their lifetimes differ. All 1,968 Python and 323 Node tests passed
+across runs. Play timed out once in the sidebar, then passed alone and in
+the complete live login sequence.
+
+**Next action — controller failure isolation.** Read
+[controller_main_process.py](engine/process/controller_main_process.py) and
+trace `InstanceManager.tick_reclaim` beyond scheduled callbacks. Test whether
+one failing occupant, timer or expiry handler can stop unrelated instances
+or player main. Compare OpenRune ControllerMainProcess before changing cleanup.
 
 ## Roadmap
 

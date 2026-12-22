@@ -1,5 +1,6 @@
 import logging
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from engine.game.inv import _get_inv, inv_has
 from net.session_output import send as send_packet
@@ -7,7 +8,7 @@ from api.mechanics.service_payment import COINS, pay_service_fee
 
 from api.instances import instance_kill_timer, instance_timing
 from api.instances.instance_npcs import InstanceNpcs
-from api.instances.instance_region import InstanceSpaceExhausted
+from api.instances.instance_region import InstanceRegion, InstanceSpaceExhausted
 from api.instances.instance_session import InstanceSession, ACTIVE, GRACE
 from api.instances.instance_settings import (
     InstanceRoom, get_settings, SERVER_OWNER_ID,
@@ -35,6 +36,20 @@ def _default_telejump(session, x, z, level):
 # Manager
 # ======================================================================
 
+@dataclass(slots=True)
+class _ScheduledAction:
+    due: int
+    callback: Callable[[], None]
+    session: InstanceSession | None = None
+    region: InstanceRegion | None = None
+
+    def current(self, sessions):
+        if self.session is None:
+            return True
+        return (sessions.get(self.session.id) is self.session
+                and (self.region is None or self.session.region is self.region))
+
+
 class InstanceManager:
     def __init__(self, region_manager, server,
                  mes=_default_mes, do_telejump=_default_telejump):
@@ -49,7 +64,7 @@ class InstanceManager:
         self.player_index = {}          # username -> inst_id
         self.npcs = InstanceNpcs(server.npc_world, self.sessions, self._tick)
         self.kill_bests = {}            # (username, key) -> ticks
-        self._scheduled = []            # [(due_tick, fn)] - schedule()
+        self._scheduled: list[_ScheduledAction] = []
 
     def _allocate_session(self, owner_id, spec, access, code=None, *, server_owned=False):
         try:
@@ -245,6 +260,7 @@ class InstanceManager:
         self.npcs.clear(session)
         self._regions_backend.free(old_region)
         session.region = region
+        self._discard_stale_actions()
         session.spec.enter_coord = (x, z)
         session.spec.region_ids = list(room.region_ids)
         session.spec.src_level = level
@@ -277,12 +293,20 @@ class InstanceManager:
     def tick_reclaim(self, current_tick):
         """Run due callbacks before occupancy, timers, and instance expiry."""
         if self._scheduled:
-            due = [fn for (t, fn) in self._scheduled if t <= current_tick]
-            self._scheduled = [(t, fn) for (t, fn) in self._scheduled
-                               if t > current_tick]
-            for fn in due:
+            # Freeze this turn before dispatch. A callback can retire another
+            # due action's room or enqueue new work for the next turn.
+            due = []
+            pending = []
+            for action in self._scheduled:
+                if action.due <= current_tick:
+                    due.append(action)
+                else:
+                    pending.append(action)
+            self._scheduled = pending
+            for action in due:
                 try:
-                    fn()
+                    if action.current(self.sessions):
+                        action.callback()
                 except Exception:
                     logger.exception("scheduled instance action failed")
         self._reconcile_occupants(current_tick)
@@ -368,6 +392,7 @@ class InstanceManager:
         if self.sessions.get(session.id) is not session:
             return
         del self.sessions[session.id]
+        self._discard_stale_actions()
         try:
             self._publish("instance_ended", key=session.key, instance=session,
                           instance_id=session.id, owner_id=session.owner)
@@ -515,17 +540,19 @@ class InstanceManager:
         attempt(replace)
 
     def schedule_in_region(self, session, delay_ticks, fn):
-        region = session.region
+        """Cancel on room replacement as well as instance teardown."""
+        self.schedule(delay_ticks, fn, session=session, region=session.region)
 
-        def run():
-            if self.sessions.get(session.id) is session and session.region is region:
-                fn()
+    def schedule(self, delay_ticks, fn, *, session=None, region=None):
+        """Session work survives room changes. Unowned cleanup can outlive teardown."""
+        if region is not None and session is None:
+            raise ValueError("A room callback requires its instance")
+        action = _ScheduledAction(self._tick() + delay_ticks, fn, session, region)
+        if action.current(self.sessions):
+            self._scheduled.append(action)
 
-        self.schedule(delay_ticks, run)
-
-    def schedule(self, delay_ticks, fn):
-        """Run once in the controller phase, before occupancy reconciliation."""
-        self._scheduled.append((self._tick() + delay_ticks, fn))
+    def _discard_stale_actions(self):
+        self._scheduled = [action for action in self._scheduled if action.current(self.sessions)]
 
 
 _manager = None

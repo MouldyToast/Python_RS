@@ -44,9 +44,7 @@ class Shrine:
         self.manager.npcs = Mock()
         self.manager._scheduled = []
         self.manager._tick.side_effect = lambda: self.tick
-        self.manager.schedule.side_effect = lambda ticks, fn: InstanceManager.schedule(
-            self.manager, ticks, fn
-        )
+        self.manager.schedule.side_effect = InstanceManager.schedule.__get__(self.manager)
         self.manager.session_for_id.side_effect = lambda instance_id: (
             self.instance if instance_id == self.instance.id else None
         )

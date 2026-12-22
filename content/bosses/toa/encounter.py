@@ -34,4 +34,5 @@ class Encounter:
         return run
 
     def schedule(self, ticks, action, *args, cleanup=False):
-        self.manager.schedule(ticks, self.bind(action, *args, cleanup=cleanup))
+        self.manager.schedule(ticks, self.bind(action, *args, cleanup=cleanup),
+                              session=self.instance, region=self.region)

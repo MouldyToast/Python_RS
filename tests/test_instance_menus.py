@@ -3,6 +3,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from weakref import ref
 
 from api.combat.combat_commons.types import CombatState
 from api.instances import instance_manager, instance_settings
@@ -87,6 +88,72 @@ class InstanceMenus(TestCase):
         npc.hp = 0
         defs = {npc.type_id: SimpleNamespace(respawn_ticks=2)}
         process_deaths(self.server, defs, (), [npc])
+
+    def test_room_callback_released_only_after_successful_swap(self):
+        session = self.create(self.player)
+        room = instance_settings.InstanceRoom((9033,), (2256, 4690, 0))
+        old = session.region
+        events = []
+
+        def callback():
+            events.append("old")
+
+        retained = ref(callback)
+        self.manager.schedule_in_region(session, 50, callback)
+        del callback
+        self.manager.schedule(2, lambda: events.append("session"), session=session)
+        self.regions.allocate.side_effect = OSError("unavailable")
+        with self.assertLogs("rsprox.instances.manager", level="WARNING"):
+            self.assertFalse(self.manager.swap_region(session, room))
+        self.assertIsNotNone(retained())
+        self.regions.allocate.side_effect = None
+        self.regions.allocate.return_value = replace(old, uid=2, slot=1, base_x=6600)
+        self.assertTrue(self.manager.swap_region(session, room))
+        self.assertIsNone(retained())
+        self.manager.schedule(1, lambda: events.append("stale"), session=session, region=old)
+        self.manager.schedule_in_region(session, 2, lambda: events.append("new"))
+        self.manager.tick_reclaim(102)
+        self.assertEqual(events, ["session", "new"])
+        self.assertFalse(self.manager._scheduled)
+
+    def test_destroy_during_dispatch_cancels_due_and_future_owned_work(self):
+        session = self.create(self.player)
+        self.regions.allocate.return_value = replace(session.region, uid=2, slot=1, base_x=6600)
+        other = self.friend("private")
+        events = []
+
+        def end():
+            self.manager.destroy(session)
+            self.manager.schedule_in_region(session, 1, lambda: events.append("late"))
+            self.manager.schedule(0, lambda: events.append("next"))
+
+        self.manager.schedule_in_region(session, 1, end)
+        self.manager.schedule_in_region(session, 1, lambda: events.append("room"))
+        self.manager.schedule(1, lambda: events.append("session"), session=session)
+        self.manager.schedule(50, lambda: events.append("later"), session=session)
+        self.manager.schedule_in_region(session, 50, lambda: events.append("retry"))
+        self.manager.schedule(1, lambda: events.append("cleanup"))
+        self.manager.schedule_in_region(other, 2, lambda: events.append("other"))
+        self.manager.tick_reclaim(101)
+        self.assertEqual(events, ["cleanup"])
+        self.manager.tick_reclaim(102)
+        self.assertEqual(events, ["cleanup", "other", "next"])
+        self.assertFalse(self.manager._scheduled)
+
+    def test_swap_during_dispatch_skips_due_old_room_and_isolates_callback_failure(self):
+        session = self.create(self.player)
+        self.regions.allocate.return_value = replace(session.region, uid=2, slot=1, base_x=6600)
+        room = instance_settings.InstanceRoom((9033,), (2256, 4690, 0))
+        events = []
+        self.manager.schedule_in_region(session, 1, lambda: self.manager.swap_region(session, room))
+        self.manager.schedule_in_region(session, 1, lambda: events.append("stale"))
+        self.manager.schedule(1, Mock(side_effect=RuntimeError("failed")), session=session)
+        self.manager.schedule(1, lambda: events.append("survived"), session=session)
+        with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
+            self.manager.tick_reclaim(101)
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(events, ["survived"])
+        self.assertFalse(self.manager._scheduled)
 
     def test_destroy_survives_failed_encounter_close(self):
         from api.bosses.runtime.encounter_registry import EncounterRegistry
