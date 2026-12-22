@@ -8,35 +8,8 @@
 
 ## Current checkpoint
 
-**Item 9 in progress — player order and world scheduling reviewed.**
-Each world shuffles usable slots on cycle zero and every 100–150 cycles.
-Input, routes, combat participants, player main, boats and output share the
-order. Admission refreshes observers without granting a gameplay turn.
-Login and disconnect queues retain FIFO. A two-player ObjTakePlugin test
-verified a priority change at cycle 100 and one pickup per stack.
-
-At 262a85b NpcWorld.pre_tick ran player delay and timer bookkeeping on
-the world. GameCycle and fixtures now call NpcWorld.process_world_main
-after StartCycle and before shuffle. It publishes the current clock and
-shares only relative callback dispatch with players. Like pinned OpenRune
-WorldMainTickProcess and WorldQueueListProcess, this decrements before
-dispatch. Cancellation, FIFO, failure isolation and next-pass requeue
-remain intact. Dark Lure, the only world callback, already checks caster
-and target lifetimes like DarkLureSpell, so no content migration was needed.
-
-WorldDelayedProcess paces map additions. Python has no equivalent backlog.
-Keep respawns after input in NPC main, damage and on-hit effects in combat,
-room callbacks under controller teardown guards and prayer on StartCycle.
-Ranged ammo uses the advanced clock and admitted recipients in world post
-alongside ground expiry and scenery reverts.
-
-Full verification passed all 1,999 Python and 323 Node tests without skips,
-including callback failure and cancellation, Dark Lure slot reuse, sailing,
-native startup and all four live browser login scenarios.
-
-**Next action — observer updates.** Trace WorldPostTickProcess.process
-through PlayerPostTickProcess against pinned OpenRune, checking snapshot
-cleanup, sailing, admission and disconnect timing for both clients.
+**All nine roadmap items are complete.** The final responsibility was
+observer delivery and cleanup. Stop here until a new scope is agreed.
 
 ## Roadmap
 
@@ -94,7 +67,20 @@ cleanup, sailing, admission and disconnect timing for both clients.
   suspension layer. Duplicate, two-server, stale and interrupted cases passed.
   All 1,994 Python and 323 Node tests passed with no skips, including native
   startup and all four live logins after an earlier music-tab timeout.
-- [ ] **9. World cycle** — `engine/game_cycle.py`. Reconcile world scheduling, player processing order and observer updates. Verify clock boundaries, sailing, login and logout with both clients.
+- [x] **9. World cycle** — Compared pinned OpenRune GameCycle, world queues,
+  shuffled slots and NPC, player and zone post-tick processors. World callbacks
+  share FIFO dispatch without advancing player timers. Preserve combat,
+  respawn, controller and post-tick expiry boundaries. Shuffled slots drive
+  gameplay and output. Admission joins output after logout and boat movement.
+  Players and bots share position and mask preparation. Bots still clear before
+  NPC combat and have no network output. Failed preparation hides stale players
+  before unregister. Login and periodic batches commit trackers after write.
+  Login drains its own tick. Regular ticks share one NPC snapshot, replay root
+  scenery after successful rebuilds including sailing, and end after zones.
+  Player masks survive all observers. One cleanup failure no longer blocks
+  zone clearing or registry rollover. Verified contested pickup, clocks,
+  slot reuse, failed writes, sailing, native startup and all four live browser
+  login scenarios. All 2,004 Python and 323 Node tests passed without skips.
 
 Read the game cycle early to understand timing. Leave changes to global ordering until the affected callers are understood. Review events alongside queues when tracing callbacks, even though event infrastructure has its own later pass.
 

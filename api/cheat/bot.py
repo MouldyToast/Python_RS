@@ -47,6 +47,7 @@ from engine.game.movement import occupy_player_tile, release_player_tile
 from engine.game.varbits import PlayerVarps
 from engine.interact.interaction_ops import start_npc_attack
 from engine.interact.interaction_processor import process_interaction
+from engine.process.player_post_tick_process import prepare_player_info
 from net.player_info import PlayerInfoState
 
 logger = logging.getLogger("rsprox.bot")
@@ -301,7 +302,6 @@ def _flavour(b, server):
 
 
 def _tick_bot(b, server, bus, tick):
-    pis = b.player_info_state
     if b.idle > 0:
         b.idle -= 1
     elif not _busy(b):
@@ -318,10 +318,7 @@ def _tick_bot(b, server, bus, tick):
 
     _flavour(b, server)
 
-    pis._cur_x, pis._cur_z = b.cur_x, b.cur_z
-    server.player_registry.update_position(
-        b.player_index, b.cur_level, b.cur_x, b.cur_z)
-    pis.prepare_tick()
+    prepare_player_info(b, server.player_registry)
 
 
 def pending_bot_hits():
@@ -358,6 +355,7 @@ class BotScript(PluginScript):
             try:
                 _tick_bot(b, self.server, self.bus, tick)
             except Exception as e:
+                b.player_info_state._update_failed = True
                 logger.error(f"bot '{b.username}' tick: {e}", exc_info=True)
 
 

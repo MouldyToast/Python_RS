@@ -15,6 +15,12 @@ def root_position(session):
     return session.cur_x, session.cur_z, session.cur_level
 
 
+def reset_visible_zones(session):
+    """A delivered root rebuild wipes client scenery, even in overlapping zones."""
+    session.visible_zone_keys.clear()
+    session.last_processed_zone = None
+
+
 class PlayerBuildAreaProcessor:
     def __init__(self, map_loader):
         self.map_loader = map_loader
@@ -60,12 +66,7 @@ class PlayerBuildAreaProcessor:
             send_packet(session, *rebuild, context)
             session.build_center_x = session.cur_x
             session.build_center_z = session.cur_z
-            # The client rebuild wiped all zone modifications — clear
-            # the zone processor's tracking so this tick's postTick
-            # re-resets and replays persistent state (opened doors)
-            # for every visible zone in the NEW build area.
-            session.visible_zone_keys.clear()
-            session.last_processed_zone = None
+            reset_visible_zones(session)
             # The client rebuild wipes its NPC slot array — the next
             # NPC_INFO must start from zero tracked NPCs or the count
             # field mismatches and the client overruns its array.

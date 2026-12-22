@@ -297,6 +297,7 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.session = SimpleNamespace(
             cur_x=3200, cur_z=3200, cur_level=0, build_center_x=3200, build_center_z=3200,
             player_info_state=self.player, npc_info_state=NpcInfoState(), ticks_sent=0,
+            visible_zone_keys={(400, 400, 0)}, last_processed_zone=(400, 400, 0),
             username="Test", logged_in=True, writer=Mock(), pending_root_rebuild=(3200, 3200),
             packet_writer=PacketWriter(IsaacRandom([1, 2, 3, 4])))
         boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
@@ -313,6 +314,49 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.player.tick_count, 0)
         self.assertEqual(len(self.player._we_sections), 1)
         self.assertEqual(self.session.pending_root_rebuild, (3200, 3200))
+        self.assertEqual(self.session.visible_zone_keys, {(400, 400, 0)})
+        self.assertEqual(self.session.last_processed_zone, (400, 400, 0))
+
+    async def test_sailing_rebuild_replays_overlapping_root_scenery_once(self):
+        from unittest.mock import Mock, patch
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+
+        player = self.session
+        player.worldentity_ride = (42, 3200, 3200, 0)
+        player.cur_x, player.cur_z, player.cur_level = 9000, 9000, 1
+        world = Mock()
+        world.visual_changes.return_value = [
+            ((3201, 3201, 0, 2), {"id": 99, "shape": 10, "angle": 0}),
+        ]
+        zones = PlayerZoneUpdateProcessor(world)
+        await self.post._encode_player(player, 1, self.updates)
+        self.assertIsNone(player.last_processed_zone)
+        self.assertFalse(player.visible_zone_keys)
+        with patch("engine.game.loc_world._send_zone_reset_to") as reset, \
+             patch("engine.game.loc_world._send_loc_add_to") as replay, \
+             patch("engine.game.loc_world._zone_queue.pending", []):
+            zones.process(player)
+            zones.process(player)
+        reset.assert_any_call(player, 3200, 3200, 0)
+        replay.assert_called_once_with(player, 99, 3201, 3201, 0, 10, 0)
+
+    async def test_login_batch_commits_after_write_without_consuming_periodic_rebuild(self):
+        from unittest.mock import AsyncMock
+        from engine.process.player_login_process import PlayerLoginProcess
+
+        self.session.writer.drain = AsyncMock()
+        self.session.writer.write.side_effect = BrokenPipeError
+        with self.assertRaises(BrokenPipeError):
+            await PlayerLoginProcess._send_initial_tick(None, self.session)
+        self.assert_unsent()
+        self.session.writer.drain.assert_not_awaited()
+        self.session.writer.write.side_effect = lambda data: self.assert_unsent()
+        await PlayerLoginProcess._send_initial_tick(None, self.session)
+        self.assertEqual(self.session.we_tracker.order, [42])
+        self.assertEqual(self.session.npc_info_state.high_res, [])
+        self.assertEqual(self.session.pending_root_rebuild, (3200, 3200))
+        self.assertEqual(self.session.ticks_sent, 1)
+        self.session.writer.drain.assert_awaited_once_with()
 
     async def test_bad_deck_preserves_all_observers_until_corrected_write(self):
         from net.protocol_defs_r243 import ServerProt

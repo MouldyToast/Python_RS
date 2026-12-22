@@ -9,10 +9,8 @@ from collections import deque
 from net.effect_codecs import camera_reset
 from net.social_codecs import filters
 from net.protocol import encode_varp_reset
-from engine.process.player_build_area_processor import root_position
-from net.player_info import build_tick_packets
+from engine.process.player_post_tick_process import write_actor_updates
 from net.player_registry import PROTOCOL_CAPACITY
-from net.worldentity_info import build_worldentity_packets
 from net import player_codecs as player_packets
 from api.config.refs import varbits, varps as _v
 from api.npc.npc_info import NpcInfoState
@@ -390,21 +388,7 @@ class PlayerLoginProcess:
         await session.writer.drain()
 
     async def _send_initial_tick(self, session):
-        root_x, root_z, root_level = root_position(session)
-        pending = []
-        tick_data = build_tick_packets(
-            session.packet_writer,
-            session.player_info_state,
-            root_x, root_z, root_level,
-            build_center_x=session.build_center_x,
-            build_center_z=session.build_center_z,
-            tick_context="INITIAL_TICK",
-            worldentity_packets=build_worldentity_packets(session, pending=pending),
-            pending=pending,
-        )
-        session.writer.write(tick_data)
-        for commit in pending:
-            commit()
+        tick_data = write_actor_updates(session)
         session.player_info_state.clear_pending()
         await session.writer.drain()
         session.ticks_sent += 1

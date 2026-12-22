@@ -554,6 +554,26 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         _play_npc_anim(other_state, self.npc, 603, ANIM_PRIO_ATTACK)
         self.assertEqual(self.npc.anim_id, 603)
 
+    def test_bot_republishes_current_plane_and_speed_after_failed_frame(self):
+        bot = self.new_player(1900)
+        bot.idle = 3
+        script = BotScript()
+        script.server = Mock()
+        script.bus = self.bus
+        script._last_tick = -1
+        info = bot.player_info_state
+        info.prepare_tick.side_effect = [ValueError("bad mask"), None]
+        with patch("api.cheat.bot._BOTS", [bot]), patch("api.cheat.bot._flavour"):
+            with self.assertLogs("rsprox.bot", "ERROR"):
+                script._on_tick(tick=1)
+            self.assertTrue(info._update_failed)
+            bot.running = False
+            bot.cur_level = 2
+            script._on_tick(tick=2)
+        self.assertFalse(info._update_failed)
+        self.assertEqual((info._cur_level, info._running), (2, False))
+        script.server.player_registry.update_position.assert_called_with(1900, 2, 3201, 3200)
+
     async def test_bot_participates_in_npc_combat_without_entering_player_output(self):
         bot = self.new_player(1900)
         bot.idle = 1
