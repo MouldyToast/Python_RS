@@ -20,9 +20,25 @@ before editing. Follow [AGENTS.md](AGENTS.md).
 
 ### Engine consolidation
 
-Work in order. C1–C9 cover engine responsibilities. B1 is a separate client
+Work in order, including C2.1 between C2 and C3. B1 is a separate client
 follow-up. The item numbers in parentheses refer to the [original objectives](#original-objectives).
 Apply the [verification requirements](#verification-requirements) to each task.
+
+**Trace existing handlers first, every session and before each change.**
+Recheck the current branch on resume. Search by behaviour across content,
+API, engine, network code and tests, including aliases, registrations,
+callbacks, independent queues and direct mutations. Follow actual callers
+through success, interruption, failure and cleanup. Compare the existing
+owners with pinned OpenRune. Record the paths and reuse decision in the
+checkpoint before editing code or tests. Repeat for any newly discovered
+path before changing it.
+
+Reuse or extend the existing owner. Before adding a helper, wrapper, handler
+or queue, identify a live caller and document the exact guarantee existing
+code cannot provide and why extending it would be unsafe. Migrate equivalent
+callers together, remove superseded paths and search again for bypasses.
+Explain retained differences with evidence from timing, visibility,
+cancellation or failure handling.
 
 #### P0 — World continuity and logout
 
@@ -60,6 +76,42 @@ Apply the [verification requirements](#verification-requirements) to each task.
   combat, pets, traps and sailing. Ensure later cleanup still runs, saving
   precedes resource disposal, and removal and close happen once. Preserve
   ordinary event ordering and startup error reporting.
+
+- [ ] **C2.1. Consolidate world delivery into player output and logout (1, 9).**
+  Start after C2 is verified. Trace [GroundObjRegistry](engine/game/ground_obj.py)
+  and [LocWorld](engine/game/loc_world.py) through [session output](net/session_output.py).
+  C1's temporary `send_world_update` closes the writer directly on failure.
+  Scenery updates already pass through [player post-tick](engine/process/player_post_tick_process.py),
+  which isolates each observer and calls `queue_logout`.
+
+  **OpenRune comparison.** At [the pinned revision][or], ObjRegistry records
+  changes in ZoneUpdateMap, which also queues area sounds. PlayerZoneUpdateProcessor
+  filters private updates and replays persistent objects on zone entry.
+  PlayerPostTickProcess.tryOrDisconnect flags a failed player via forceDisconnect.
+  PlayerLogoutProcess handles that flag in the logout phase. Compare
+  RangedAmmunition and BurnLogEvents with their Python callers and check
+  PostTickDeliveryTest for expiry and new-zone ordering.
+
+  **Migration.** Keep mutation, expiry and C1's retirement of due drops in
+  the registry. Extend [ZoneUpdateQueue](engine/game/zone_updates.py) and
+  [PlayerZoneUpdateProcessor](engine/process/player_zone_update_processor.py)
+  for object adds, deletes, persistent replay and transient area sounds.
+  Reuse existing revision-243 encoders, per-observer error handling and C2
+  logout. Retire `send_world_update` and its direct close after migrating all
+  callers. Keep ordinary `send` failure semantics. Add no parallel queue
+  or replacement wrapper.
+
+  **Verify** recipient selection separately from registry ownership. Cover
+  private ammunition, public ashes, targeted NPC loot, instance supplies,
+  silent teardown, doors and sound range. Check pickup races, inventory
+  overflow, same-tick add/remove, remaining lifetime, zone entry and rebuild.
+  Assert packet order against inventory updates and tick end, no duplicate
+  replay and no stale sounds. Check [WebGL ground item visibility](net/browser_server.py)
+  including sailing. Adapt [C1 regressions](tests/test_world_delivery.py)
+  to inject failures during observer delivery. Prove one committed drop,
+  healthy observer output, continued expiry and clock advancement, zone
+  cleanup and exactly one logout and close even after a second disconnect.
+  Run full verification and both client integrations as required below.
 
 #### P1 — Lifecycle, cancellation and movement
 
@@ -176,8 +228,8 @@ Recheck the relevant criteria when closing each follow-up.
 
 1. Confirm branch, current revision and pinned OpenRune
    `8151c2e9709c64511d3fbdf4f476b2b48786c338`. Read the starting file,
-   trace direct and independent gameplay paths across content, API and engine,
-   and record the caller map, comparison, decisions and plan before edits.
+   apply the [handler tracing requirement](#engine-consolidation) to each
+   change and record the caller map, comparison, reuse decision and plan.
 2. Characterise current behaviour and add regression tests for confirmed
    defects. Exercise the owner, affected callers, registration, normal and
    interrupted paths, stale state, rollback and cleanup. Isolate mutable
