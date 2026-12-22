@@ -7,6 +7,7 @@ import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { WidgetActionRouter } from "../web/game/widgets/WidgetActionRouter.js";
 import { InputManager } from "../web/game/InputManager.js";
 import { INVENTORY_GROUP_ID, MOUSEOVER_COMPONENT, OsrsClient } from "../web/game/OsrsClient.js";
+import { processWidgetKeyboardInput } from "../web/game/widgets/input/widgetKeyboardInput.js";
 import { WidgetInputController } from "../web/game/widgets/WidgetInputController.js";
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
@@ -104,13 +105,15 @@ test("inventory mouseover restores its primary action on Shift release without p
         parentElement: stage, ownerDocument: {defaultView: keyboard},
         getBoundingClientRect: () => ({left: 0, top: 0}),
     });
-    const inventory = {groupId: INVENTORY_GROUP_ID};
+    const inventory = {groupId: INVENTORY_GROUP_ID, uid: INVENTORY_GROUP_ID << 16,
+        onKeyDown: [1], onKeyUp: [2]};
     const shark = {
         groupId: INVENTORY_GROUP_ID, itemId: 385, opBase: "Shark",
         actions: [null, "Eat", null, null, null, null, "Drop"], onOp: [1],
     };
     const manager = {
         root: {groupId: 161, initialized: true},
+        groups: new Map([[INVENTORY_GROUP_ID, {widgets: new Map([[inventory.uid, inventory]])}]]),
         getAllGroupRoots: group => group === INVENTORY_GROUP_ID ? [inventory] : [],
         getWidgetByUid: uid => uid === MOUSEOVER_COMPONENT ? {uid, onTimer: [4725]} : undefined,
         getWidgetOpMask: () => 0, getWidgetFlags: () => 0, isEffectivelyHidden: () => false,
@@ -119,8 +122,14 @@ test("inventory mouseover restores its primary action on Shift release without p
     const client = Object.assign(Object.create(OsrsClient.prototype), {
         widgetManager: manager, clientState: {shiftClickDrop: true},
         cs2Types: {objTypeLoader: {load: () => ({getShiftClickIndex: () => 4})}},
-        enqueueWidgetWork: work => Promise.resolve().then(work),
+        widgetPacketQueue: Promise.resolve(),
+        executeScriptListener(widget, args, event, scripts, type) {
+            keys.push([type, event.keyTyped, event.keyPressed]);
+            // Cache scripts can change the actions themselves while Shift is held.
+            shark.actions[1] = type === "onKeyDown" ? "Drop" : "Eat";
+        },
     });
+    const keys = [];
     const options = [];
     const invalidated = [];
     client.widgetTransmitProcessor = new WidgetTransmitProcessor(manager, () => {
@@ -134,19 +143,24 @@ test("inventory mouseover restores its primary action on Shift release without p
         canvas: makeCanvas(), hitRects: [{widget: shark, x0: 0, y0: 0, x1: 32, y1: 32}],
     }, () => null, input);
 
+    keyboard.addEventListener("keydown", event => {
+        const events = input.keyDown(event);
+        client.enqueueWidgetWork(() => processWidgetKeyboardInput(client, events));
+    });
     stage.dispatchEvent(Object.assign(new Event("pointermove"), {clientX: 10, clientY: 10, shiftKey: false}));
     const pointer = input.pointer;
     await client.mouseFollowingTimerWork;
-    keyboard.dispatchEvent(Object.assign(new Event("keydown"), {key: "Shift", shiftKey: true}));
+    keyboard.dispatchEvent(Object.assign(new Event("keydown"), {key: "Shift", keyCode: 16, shiftKey: true}));
     await client.mouseFollowingTimerWork;
     keyboard.dispatchEvent(Object.assign(new Event("keyup"), {key: "Shift", shiftKey: false}));
     await client.mouseFollowingTimerWork;
 
+    assert.deepEqual(keys, [["onKeyDown", 81, 0], ["onKeyUp", 81, 0]]);
     assert.equal(input.pointer, pointer);
     assert.deepEqual(options, ["Eat", "Drop", "Eat"]);
     assert.deepEqual(invalidated, [inventory, inventory]);
 
-    keyboard.dispatchEvent(Object.assign(new Event("keydown"), {key: "Shift", shiftKey: true}));
+    keyboard.dispatchEvent(Object.assign(new Event("keydown"), {key: "Shift", keyCode: 16, shiftKey: true}));
     await client.mouseFollowingTimerWork;
     keyboard.dispatchEvent(new Event("blur"));
     await client.mouseFollowingTimerWork;

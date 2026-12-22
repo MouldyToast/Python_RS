@@ -72,7 +72,7 @@ import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
 import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
-import { escapeLeavesSidePanel, prepareWidgetKeyListeners } from "./widgets/input/widgetKeyboardInput.js";
+import { escapeLeavesSidePanel, prepareWidgetKeyListeners, processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
 import { getLevelForXp, SkillId } from "../rs/skill/skills.js";
@@ -1050,6 +1050,11 @@ export class OsrsClient {
 
     onShiftChanged() {
         const manager = this.widgetManager;
+        // Release the cache's held-key actions before the mouseover script reads them.
+        // InputManager also clears Shift on focus loss.
+        if (manager?.root && !this.worldRenderer.inputManager.isShiftDown()) {
+            void this.enqueueWidgetWork(() => processWidgetKeyboardInput(this, [{keyTyped: 81, keyUp: true}])).catch(() => {});
+        }
         const inventory = manager?.getAllGroupRoots(INVENTORY_GROUP_ID)[0];
         if (!inventory) return;
         manager.invalidateWidgetRender(inventory);
