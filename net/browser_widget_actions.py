@@ -1,11 +1,10 @@
 from api.config.refs import components, interfaces
-from api.player_output.dialogs import CONFIRM_DESTROY
 from api.player_output.interfaces import IfEvent, InterfaceState
 from net.interface_codecs import pack_combined, unpack_combined
 from net.packet_framing import JagBuf
 
 
-CHAT_REPLIES = (components.chatmenu_options, CONFIRM_DESTROY)
+CHAT_MODAL = pack_combined(*components.chatbox_chatmodal)
 
 SAILING_INTERFACES = frozenset(
     value for name, value in vars(interfaces).items()
@@ -43,11 +42,40 @@ OVERLAY_OPS = {
 
 
 class BrowserWidgetActions(InterfaceState):
+    def set_root(self, payload, transfers=()):
+        root = JagBuf(payload).g2_alt3()
+        if not transfers:
+            self.clear()
+        else:
+            retained = set()
+            moved = {}
+            for source, dest in transfers:
+                if dest >> 16 != root:
+                    continue
+                for mounts in (self.overlays, self.modals):
+                    if source in mounts:
+                        moved[source] = dest
+                        retained.add(mounts[source])
+            # Keep child mounts of transferred panes, never children of a dropped pane.
+            children = {**self.overlays, **self.modals}
+            while True:
+                nested = {uid for uid in children if uid not in moved and uid >> 16 in retained}
+                if not nested:
+                    break
+                moved.update((uid, uid) for uid in nested)
+                retained.update(children[uid] for uid in nested)
+            for mounts in (self.overlays, self.modals):
+                updated = {dest: mounts[src] for src, dest in moved.items() if src in mounts}
+                mounts.clear()
+                mounts.update(updated)
+            for group in self.events.keys() - retained:
+                self.clear_events(group)
+        self.set_top_level(root)
+
     def record(self, packet_type, payload):
         buf = JagBuf(payload)
         if packet_type == "if_open_top":
-            self.clear()
-            self.set_top_level(buf.g2_alt3())
+            self.set_root(payload)
         elif packet_type == "if_open_sub":
             group = buf.g2()
             target = unpack_combined(buf.g4())
@@ -61,7 +89,7 @@ class BrowserWidgetActions(InterfaceState):
             group, child = unpack_combined(buf.g4_alt1())
             end = buf.g2_alt1()
             ops = buf.g4_alt1() & 0xffffffff
-            if group in ACTION_INTERFACES or (group, child) in CHAT_REPLIES:
+            if group in ACTION_INTERFACES or self.modals.get(CHAT_MODAL) == group:
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
@@ -153,9 +181,7 @@ class BrowserWidgetActions(InterfaceState):
         group, child = unpack_combined(uid)
         if not self.has_event(group, child, slot, IfEvent.PauseButton) or not bus.contains("pause_button", group):
             return False
-        if (group, child) in CHAT_REPLIES:
-            return self.modals.get(pack_combined(*components.chatbox_chatmodal)) == group
-        return group in SAILING_INTERFACES and self.is_open(group)
+        return self.modals.get(CHAT_MODAL) == group or (group in SAILING_INTERFACES and self.is_open(group))
 
     def is_open(self, group):
         return self.contains_overlay(group) or self.contains_modal(group)

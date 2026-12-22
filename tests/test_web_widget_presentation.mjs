@@ -70,10 +70,11 @@ test("static and dynamic widget submenus keep sparse row numbers and clear with 
 
 test("a hidden run orb catches up once with the latest energy and resets on logout", async () => {
     const client = new OsrsClient();
-    const orb = {uid: (160 << 16) | 26, onMiscTransmit: [447], hidden: true};
+    const orb = {groupId: 160, uid: (160 << 16) | 26, onMiscTransmit: [447], hidden: true};
     const group = {groupId: 160, widgets: new Map([[orb.uid, orb]])};
     const manager = {
-        root: {initialized: true}, groups: new Map([[160, group]]), interfaceParents: new Map(),
+        rootInterface: 160, root: {initialized: true}, groups: new Map([[160, group]]), interfaceParents: new Map(),
+        getAllGroupRoots: () => [orb], getStaticChildrenByParentUid: () => [],
         getWidgetByUid: uid => group.widgets.get(uid), isEffectivelyHidden: () => orb.hidden,
     };
     const updates = [];

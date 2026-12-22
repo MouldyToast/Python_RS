@@ -23,7 +23,6 @@ import { MenuTargetType } from "../rs/MenuEntry.js";
 import { normalizePublicChatTextOsrs } from "../rs/chat/ChatText.js";
 import { handleInboundUi } from "../network/serverConnection/handlers/inboundUi.js";
 import { ChatHistoryStore } from "../rs/cs2/ChatHistory.js";
-import { CHATBOX_GROUP_ID, CHATBOX_PANE, PM_CHAT_GROUP_ID, PM_CHAT_PANE } from "../widgets/gl/chatbox.js";
 import { handleInboundWorld } from "../network/serverConnection/handlers/inboundWorld.js";
 import { sendInventoryUseOn } from "../network/serverConnection/outgoing/inventoryChat.js";
 import { VARBIT_COMBATLEVEL_TRANSMIT, VARBIT_ROOF_REMOVAL, VARBIT_ROOF_REMOVAL_OVERRIDE, VARC_COMBAT_LEVEL, VARP_SPECIAL_ENERGY } from "../common/vars.js";
@@ -38,7 +37,7 @@ import { SidebarStore } from "./sidebar/SidebarStore.js";
 import { createBrowserSidebarPersistence } from "./sidebar/BrowserSidebarPersistence.js";
 import { ClientPluginManager } from "./plugins/ClientPluginManager.js";
 import { RuneLite } from "../runelite/client/RuneLite.js";
-import { WorldMapController, WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID, ORBS_TARGET_UID } from "./worldMap/WorldMapController.js";
+import { WorldMapController, WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID } from "./worldMap/WorldMapController.js";
 import { ArchiveMapElementTypeLoader } from "../rs/config/meltype/MapElementTypeLoader.js";
 import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
@@ -68,12 +67,13 @@ import { AudioVarpController } from "./audio/AudioVarpController.js";
 import { MusicSystem } from "./audio/MusicSystem.js";
 import { SoundEffectSystem } from "./audio/SoundEffectSystem.js";
 import { ClientScriptLoader } from "./cs2/ClientScriptLoader.js";
+import { initializeWidgetItemModel } from "../widgets/WidgetItemModel.js";
 import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
 import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { escapeLeavesSidePanel, prepareWidgetKeyListeners } from "./widgets/input/widgetKeyboardInput.js";
-import { FADE_OVERLAY_GROUP, WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
+import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
 import { getLevelForXp, SkillId } from "../rs/skill/skills.js";
 import { countTextLines, measureParagraphWidth } from "../widgets/components/TextRenderer.js";
@@ -84,24 +84,9 @@ export const COMBAT_OPTIONS_GROUP_ID = 593;
 export const AUTOCAST_GROUP_ID = 201;
 export const INVENTORY_GROUP_ID = 149;
 export const EQUIPMENT_SIDE_GROUP_ID = 85;
-const INTERFACE_INV_INIT = 149;
-const FAIRY_RING_GROUP_ID = 398;
-const FAIRY_RING_LOG_GROUP_ID = 381;
 export const BACKPACK_INVENTORY_ID = 93;
 export const RESIZABLE_GAMEFRAME_GROUP_ID = 161;
 export const MOUSEOVER_COMPONENT = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 37;
-const MAIN_MODAL_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 16;
-const GRAVESTONE_RETRIEVAL_GROUP_ID = 602;
-const XP_DROPS_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 9;
-const XP_DROPS_GROUP_ID = 122;
-const XP_DROPS_SETUP_GROUP_ID = 137;
-const GRAVESTONE_TRANSMIT_DATA = 3478;
-const FLOATER_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 18;
-const ALL_SETTINGS_GROUP_ID = 134;
-const SCRIPT_CHATMENU_OPTIONS = 58;
-const SCRIPT_CONFIRMDESTROY_INIT = 814;
-const CHATDEFAULT_STOPINPUT_SCRIPT = 2157;
-const CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158;
 export const SIDE_MENU_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 97;
 const MINIMAP_STATE = 6719;
 const TOPLEVEL_TEMP = 1021;
@@ -117,23 +102,8 @@ const TAB_SWITCH_SCRIPT = 914;
 const TAB_OPEN_SCRIPT = 71;
 const INVENTORY_TAB = 3;
 const VARC_TOPLEVEL_PANEL = 171;
-const LOGIN_SCRIPT = 626;
 const CLIENT_SETUP_ONLOGIN = 876;
-const LOOT_TOOLS_GROUP_ID = 650;
-const BUFF_BAR_GROUP_ID = 651;
-const BUFF_BAR_TARGET_UID = (RESIZABLE_GAMEFRAME_GROUP_ID << 16) | 6;
-const BUFF_BAR_SCRIPTS = new Set([5929, 5931, 5937]);
 const VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL = 4611;
-const WELCOME_BANNER_SCRIPT = 1207;
-const GAMEFRAME_SCRIPTS = new Set([
-    GRAVESTONE_TRANSMIT_DATA,
-    LOGIN_SCRIPT, 109, 1749, SCRIPT_CHATMENU_OPTIONS, CHATDEFAULT_STOPINPUT_SCRIPT, CHATDEFAULT_RESTOREINPUT_SCRIPT,
-    101, 402, // Close search and refresh the travel log.
-    227, 915, 917, 2524, // Steel border, side tab and modal.
-    948, // Fade overlay.
-    8621, 8709, 8776, 8778, // Boat selection, Captain's Log and sidepanel.
-]);
-export const SAILING_WIDGET_GROUPS = new Set([934, 935, 936, 937, 939, 941, 942, 943, 944]);
 const CLIENT_TICK_MS = 20;
 const VARP_CHAT_FILTER_ASSIST = 1055;
 const SHIFT_CLICK_SETUP_SCRIPT = 7431;
@@ -244,6 +214,7 @@ export class OsrsClient {
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
         this.widgetPacketQueue = Promise.resolve();
+        this.pendingWidgetPacket = undefined;
         this.chatHistory = new ChatHistoryStore(
             () => this.cs2Vm?.getClientClock() ?? Math.floor(performance.now() / 20),
             () => {
@@ -600,7 +571,7 @@ export class OsrsClient {
         const widgetManager = this.widgetManager = new WidgetManager(new WidgetLoader(factory.createIndex(3)));
         widgetManager.compassSpriteId = this.graphicsDefaults?.compass ?? -1;
         widgetManager.scrollbarSpriteArchiveId = this.graphicsDefaults?.scrollBars ?? -1;
-        this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
+        this.clientScripts = new ClientScriptLoader(factory.createIndex(12), widgetManager);
         this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
             (...args) => this.runWidgetListener(...args), () => this.worldRenderer?.sceneFrameHold?.isHolding);
     }
@@ -651,11 +622,16 @@ export class OsrsClient {
                 key === 82 && !!this.widgetKeyControlDown,
             onIfTriggerOpLocal: (...args) => this.sendIfTriggerOpLocal?.(...args),
             triggerWidgetOp: (widget, op) => this.triggerWidgetOp?.(widget, op),
-            triggerWidgetResize: (widget, depth) => this.enqueueWidgetWork(() => {
-                if (widgetManager.getWidgetByUid(widget.uid) === widget) {
-                    return this.runWidgetListener(widget, widget.onResize, {depth}, undefined, "onResize");
-                }
-            }),
+            triggerWidgetResize: (widget, depth) => {
+                const request = widgetManager.rootRequest;
+                const args = widget.onResize;
+                return this.enqueueWidgetWork(() => {
+                    if (widgetManager.rootRequest === request && widget.onResize === args &&
+                        widgetManager.groups.get(widget.groupId)?.widgets.get(widget.uid) === widget) {
+                        return this.runWidgetListener(widget, args, {depth}, undefined, "onResize");
+                    }
+                });
+            },
             worldMapState: this.worldMap?.worldMapState,
             mapElementTypeLoader: this.worldMap?.mapElementTypeLoader,
             getPlayerPlane: () => this.getPlayerPosition?.()?.level,
@@ -696,14 +672,11 @@ export class OsrsClient {
             const scriptIds = [...widgets.values()].map(widget => widget.onLoad?.[0]).filter(id => id > 0);
             if (!scriptIds.length) return new Map();
             const groupId = widgets.values().next().value?.groupId;
-            // Root scripts can address these widgets before the corresponding native mounts.
-            if (groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
-                await Promise.all([CHATBOX_GROUP_ID, PM_CHAT_GROUP_ID, 109, 116, 728, 892, 896]
-                    .map(id => widgetManager.loadGroupForCs2Lookup(id)));
-            }
+            const request = widgetManager.rootRequest;
             const [, scripts, repository] = await Promise.all([
-                this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds), factory.getDbRepository(),
+                this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds, groupId), factory.getDbRepository(),
             ]);
+            if (request !== widgetManager.rootRequest) return;
             this.cs2Vm.context.dbRepository = repository;
             if (spriteCache) {
                 const ids = new Set([...widgets.values()].map(widget => widget.fontId).filter(id => id >= 0));
@@ -813,7 +786,10 @@ export class OsrsClient {
             this.cs2TypeRequest = undefined;
             throw error;
         });
-        this.cs2Types = await this.cs2TypeRequest;
+        const session = this.cs2Session;
+        const types = await this.cs2TypeRequest;
+        if (session !== this.cs2Session) return;
+        this.cs2Types = types;
         Object.assign(this.cs2Vm.context, this.cs2Types);
         this.cs2Vm.varManager.varBitTypeLoader = this.cs2Types.varBitTypeLoader;
         this.applyRoofSettingVars(this.cs2Vm.varManager);
@@ -859,7 +835,9 @@ export class OsrsClient {
     executeScriptListener(widget, args, eventContext, scripts, eventType) {
         if (scripts) return this.cs2Vm.runScriptEvent({...eventContext, widget, args}, id => scripts.get(id));
         if (!(args?.[0] > 0)) return Promise.resolve(false);
+        const request = this.widgetManager.rootRequest;
         return this.clientScripts.loadScriptTree([args[0]]).then(loaded => {
+            if (request !== this.widgetManager.rootRequest) return false;
             if (this.widgetManager.getWidgetByUid(widget.uid) !== widget ||
                 (eventType && widget[eventType] !== args)) return false;
             return this.executeScriptListener(widget, args, eventContext, loaded);
@@ -935,34 +913,44 @@ export class OsrsClient {
             this.clearItemSelection();
             this.stopClientTickLoop();
             this.serverRootInterface = payload.groupId;
-            if (payload.groupId !== WELCOME_SCREEN_GROUP_ID && payload.groupId !== RESIZABLE_GAMEFRAME_GROUP_ID) {
-                manager.clear();
-                this.onWidgetRootChanged?.(payload.groupId);
-                return;
-            }
             const size = this.getWidgetViewport?.();
             if (size) manager.resize(size.width, size.height);
-            if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
+            if (payload.groupId !== WELCOME_SCREEN_GROUP_ID) {
                 const session = this.cs2Session;
                 await this.prepareCs2Types();
                 if (session !== this.cs2Session) return;
-                this.configureDesktopGameframe();
+                const vars = this.cs2Vm.varManager;
+                vars.setVarcInt(170, payload.groupId === 164 ? 1 : payload.groupId === 601 ? 3 : 0);
+                if (vars.getVarcInt(VARC_TOPLEVEL_PANEL) <= 0) vars.setVarcInt(VARC_TOPLEVEL_PANEL, INVENTORY_TAB);
+                if (payload.groupId !== 601) this.configureDesktopGameframe();
             }
-            const root = await manager.setRootInterface(payload.groupId);
+            const root = await manager.setRootInterface(payload.groupId, true, payload.transfers);
             if (!root) return;
-            await manager.triggerOnResize(root);
-            if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
-            await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
-            const inputScripts = [prepareWidgetKeyListeners(root, this.clientScripts)];
-            if (root.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
-                // toplevel_init installs the stock side-button onOp. TSPS reads it
-                // from its eager script index. Prepare the same scripts for JS5 group reads.
-                inputScripts.push(this.clientScripts.loadScriptTree([TAB_SWITCH_SCRIPT, TAB_OPEN_SCRIPT]));
+            const request = manager.rootRequest;
+            root.initializing = true;
+            try {
+                await manager.triggerOnResize(root);
+                if (request !== manager.rootRequest) return;
+                if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
+                if (request !== manager.rootRequest) return;
+                await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
+                const inputScripts = [prepareWidgetKeyListeners(root, this.clientScripts)];
+                if (root.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
+                    // toplevel_init installs the stock side-button onOp. TSPS reads it
+                    // from its eager script index. Prepare the same scripts for JS5 group reads.
+                    inputScripts.push(this.clientScripts.loadScriptTree([TAB_SWITCH_SCRIPT, TAB_OPEN_SCRIPT]));
+                }
+                await Promise.allSettled(inputScripts);
+            } finally {
+                root.initializing = false;
             }
-            await Promise.allSettled(inputScripts);
-            if (root === manager.root) {
+            if (request === manager.rootRequest) {
                 this.onWidgetRootChanged?.(payload.groupId);
-                if (payload.groupId === WELCOME_SCREEN_GROUP_ID) this.startClientTickLoop();
+                // A fresh gameframe starts ticking with its first mount. A moved
+                // frame already has live children and may receive no more opens.
+                if (payload.groupId === WELCOME_SCREEN_GROUP_ID || manager.interfaceParents.size) {
+                    this.startClientTickLoop();
+                }
             }
             return;
         }
@@ -986,9 +974,6 @@ export class OsrsClient {
                 // 876 resets the panel varc without changing the mounted tab.
                 const vars = this.cs2Vm.varManager;
                 const panel = vars.getVarcInt(VARC_TOPLEVEL_PANEL);
-                // Script 7190 installs listeners on the unmounted loot tools group.
-                await manager.loadGroupForCs2Lookup(LOOT_TOOLS_GROUP_ID);
-                if (this.cs2Vm.varManager !== vars) return;
                 try {
                     await this.runClientScript(payload.scriptId, payload.args);
                 } finally {
@@ -996,28 +981,44 @@ export class OsrsClient {
                         vars.setVarcInt(VARC_TOPLEVEL_PANEL, panel < 0 ? INVENTORY_TAB : panel);
                     }
                 }
-            } else if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID && payload.scriptId === WELCOME_BANNER_SCRIPT) {
+            } else if (payload.scriptId > 0) {
                 await this.runClientScript(payload.scriptId, payload.args);
-            } else if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
-                const buffScript = manager.groups.has(BUFF_BAR_GROUP_ID) && BUFF_BAR_SCRIPTS.has(payload.scriptId);
-                const equipmentGrid = payload.scriptId === INTERFACE_INV_INIT &&
-                    payload.args[0] === (EQUIPMENT_SIDE_GROUP_ID << 16) && manager.groups.has(EQUIPMENT_SIDE_GROUP_ID);
-                const destroyPrompt = payload.scriptId === SCRIPT_CONFIRMDESTROY_INIT && manager.groups.has(584);
-                if (equipmentGrid || buffScript || destroyPrompt || GAMEFRAME_SCRIPTS.has(payload.scriptId)) {
-                    await this.runClientScript(payload.scriptId, payload.args);
-                }
             }
             return;
         }
-        if (payload.action === "set_text" && (payload.uid >>> 16) === FAIRY_RING_LOG_GROUP_ID) {
-            await manager.loadGroupForCs2Lookup(FAIRY_RING_LOG_GROUP_ID);
+        if (payload.action === "set_text" || payload.action === "set_hidden") {
+            const request = manager.rootRequest;
+            await manager.loadGroupForCs2Lookup(payload.uid >>> 16);
+            if (request !== manager.rootRequest) return;
         }
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
             widget.text = payload.text;
             manager.invalidateWidgetRender(widget);
         } else if (payload.action === "set_hidden" && widget) {
-            widget.hidden = payload.hidden;
+            manager.setHidden(widget, payload.hidden);
+        } else if (payload.action === "set_animation" && widget) {
+            widget.animationId = widget.sequenceId = payload.animationId;
+            manager.invalidateWidgetRender(widget);
+        } else if (widget && (payload.action === "set_npc_head" || payload.action === "set_player_head")) {
+            const npc = payload.action === "set_npc_head";
+            Object.assign(widget, {type: 6, modelType: npc ? 2 : 3, modelId: npc ? payload.npcId : -1,
+                isNpcChathead: npc && payload.npcId >= 0, npcTypeId: npc ? payload.npcId : undefined,
+                isPlayerChathead: !npc, isPlayerModel: false});
+            manager.invalidateWidgetRender(widget);
+        } else if (payload.action === "set_item" && widget) {
+            widget.itemId = payload.itemId;
+            widget.itemQuantity = payload.itemId < 0 ? 0 : Math.max(1, payload.quantity);
+            if (widget.type === 5) widget.itemQuantityMode ??= 2;
+            else if (payload.itemId < 0) widget.modelId = -1;
+            else {
+                const loader = this.cs2Types?.objTypeLoader;
+                const obj = loader?.load(payload.itemId)?.getCountObj(loader, widget.itemQuantity);
+                if (obj) {
+                    Object.assign(widget, {type: 6, modelId: obj.model, modelOrthog: true});
+                    initializeWidgetItemModel(widget, obj);
+                }
+            }
             manager.invalidateWidgetRender(widget);
         } else if (payload.action === "set_flags_range") {
             for (let child = payload.fromSlot; child <= payload.toSlot; child++) {
@@ -1081,49 +1082,42 @@ export class OsrsClient {
         const manager = this.widgetManager;
         const target = manager.getWidgetByUid(payload.targetUid);
         if (!target || !manager.groups.has(target.groupId)) return;
-        const isFade = payload.groupId === FADE_OVERLAY_GROUP;
-        const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
-        const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
-        const isBuffBar = target.uid === BUFF_BAR_TARGET_UID && payload.groupId === BUFF_BAR_GROUP_ID;
-        const isSailingWidget = SAILING_WIDGET_GROUPS.has(payload.groupId);
-        const isXpDrops = target.uid === XP_DROPS_UID && payload.groupId === XP_DROPS_GROUP_ID;
-        const isMainModal = target.uid === MAIN_MODAL_UID &&
-            [4, 84, FAIRY_RING_GROUP_ID, 464, GRAVESTONE_RETRIEVAL_GROUP_ID, XP_DROPS_SETUP_GROUP_ID].includes(payload.groupId);
-        const isAllSettings = target.uid === FLOATER_UID && payload.groupId === ALL_SETTINGS_GROUP_ID;
-        if (isWorldMap) this.worldMap?.cancelInput();
-        if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
-            target.uid !== PM_CHAT_PANE && !isMainModal && !isXpDrops && !isWorldMap &&
-            !isFade && !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
-            !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
-        if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
-        this.widgetTransmitProcessor.onServerOpen(payload.targetUid, payload.groupId);
         const root = manager.root;
-        const session = this.cs2Session;
-        const postScripts = isFade && manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID
-            ? payload.postScripts?.filter(script => GAMEFRAME_SCRIPTS.has(script.scriptId)) : undefined;
+        const request = manager.rootRequest;
+        const current = () => request === manager.rootRequest && root === manager.root &&
+            manager.groups.has(target.groupId) && manager.getWidgetByUid(target.uid) === target;
+        if (target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID) this.worldMap?.cancelInput();
+        if (target.uid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
+        this.widgetTransmitProcessor.onServerOpen(target.uid, payload.groupId);
+        const {preScripts = [], postScripts = []} = payload;
+        const ids = [...preScripts, ...postScripts].map(script => script.scriptId);
         let scripts;
-        if (postScripts?.length) {
-            [, scripts] = await Promise.all([
-                this.prepareCs2Types(), this.clientScripts.loadScriptTree(postScripts.map(script => script.scriptId)),
-            ]);
-            if (session !== this.cs2Session || root !== manager.root) return;
-            // TSPS mounts and runs postScripts synchronously. Keep the previous
-            // widget image through our asynchronous resize and sub-change listeners.
-            root.mountingSubInterface = true;
+        if (ids.length || payload.varbits) {
+            [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree(ids)]);
+            if (!current()) return;
         }
-        let group;
+        // JS5 can suspend any listener. Present only the completed mount, including
+        // initial transmits and visibility, as in TSPS's synchronous packet handler.
+        root.mountingSubInterface = true;
         try {
-            group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
-            if (!group || session !== this.cs2Session || root !== manager.root) return;
-            for (const {scriptId, args} of postScripts ?? []) {
-                this.runWidgetScopedClientScript(payload.targetUid, scriptId, args, scripts);
+            for (const [id, value] of Object.entries(payload.varps ?? {})) this.cs2Vm.varManager.setVarp(+id, value);
+            for (const [id, value] of Object.entries(payload.varbits ?? {})) this.cs2Vm.varManager.setVarbit(+id, value);
+            for (const {scriptId, args = []} of preScripts) {
+                this.runWidgetScopedClientScript(target.uid, scriptId, args, scripts);
             }
+            const group = await manager.openSubInterface(target.uid, payload.groupId, payload.mode);
+            if (!group || !current()) return;
+            for (const {scriptId, args = []} of postScripts) {
+                this.runWidgetScopedClientScript(target.uid, scriptId, args, scripts);
+            }
+            await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
+            if (!current() || manager.groups.get(group.groupId) !== group) return;
+            for (const uid of payload.hiddenUids ?? []) manager.setHidden(manager.getWidgetByUid(uid), true);
+            await prepareWidgetKeyListeners(group, this.clientScripts);
+            if (current() && manager.groups.get(group.groupId) === group) this.startClientTickLoop();
         } finally {
-            if (scripts) root.mountingSubInterface = false;
+            root.mountingSubInterface = false;
         }
-        await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
-        await prepareWidgetKeyListeners(group, this.clientScripts).catch(() => {});
-        if (manager.groups.get(group.groupId) === group) this.startClientTickLoop();
     }
 
     startClientTickLoop() {
@@ -1138,7 +1132,7 @@ export class OsrsClient {
                     const manager = this.widgetManager;
                     if (size && (size.width !== manager.canvasWidth || size.height !== manager.canvasHeight)) {
                         manager.resize(size.width, size.height);
-                        await manager.triggerOnResize(manager.root);
+                        await manager.triggerResize();
                     }
                     this.varcPersistence?.tryWriteVarcs();
                     await this.widgetTransmitProcessor.processWidgetTransmits();
@@ -1366,7 +1360,8 @@ export class OsrsClient {
         const worldView = this.worldViewManager.getWorldView(packet.worldViewId);
         if (packet.type === "npc_spot" && packet.worldViewId !== undefined && !worldView) return;
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
-            postScripts: packet.postScripts, buildBase: packet.buildBase,
+            preScripts: packet.preScripts, postScripts: packet.postScripts, transfers: packet.transfers,
+            varps: packet.varps, varbits: packet.varbits, hiddenUids: packet.hiddenUids, buildBase: packet.buildBase,
             zone: packet.worldViewId === undefined ? this.locZone : worldView?.locZone,
             worldViewId: packet.worldViewId, level: packet.level,
             configId: packet.configId, sizeX: packet.sizeX, sizeZ: packet.sizeZ,

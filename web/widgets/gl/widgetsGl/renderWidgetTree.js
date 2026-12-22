@@ -327,6 +327,8 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 }
                 break;
             case 6: {
+                // A chathead ID is not a raw cache model ID.
+                if (widget.isNpcChathead || widget.isPlayerChathead) break;
                 const itemModel = widget.itemId >= 0 ? options.objTypeLoader?.load(widget.itemId)?.model : undefined;
                 const image = models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
                 if (image) {

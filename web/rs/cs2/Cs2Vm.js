@@ -204,6 +204,31 @@ export class Cs2Vm {
                     case Opcodes.POP_LONG: this.popLong(); break;
                     case Opcodes.LLOAD: this.pushLong(localLongs[operand]); break;
                     case Opcodes.LSTORE: localLongs[operand] = this.popLong(); break;
+                    case Opcodes.IF_LCMPNE: {
+                        const right = this.popLong();
+                        if (this.popLong() !== right) current.pc += operand;
+                        break;
+                    }
+                    case Opcodes.IF_LCMPEQ: {
+                        const right = this.popLong();
+                        if (this.popLong() === right) current.pc += operand;
+                        break;
+                    }
+                    case Opcodes.IF_LCMPLT: {
+                        const right = this.popLong();
+                        if (this.popLong() < right) current.pc += operand;
+                        break;
+                    }
+                    case Opcodes.IF_LCMPGT: {
+                        const right = this.popLong();
+                        if (this.popLong() > right) current.pc += operand;
+                        break;
+                    }
+                    case Opcodes.IF_LCMPLE: {
+                        const right = this.popLong();
+                        if (this.popLong() <= right) current.pc += operand;
+                        break;
+                    }
                     case Opcodes.IF_LCMPGE: {
                         const right = this.popLong();
                         if (this.popLong() >= right) current.pc += operand;

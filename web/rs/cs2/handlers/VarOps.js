@@ -18,6 +18,22 @@ function arrayCountedRange(array, start, count) {
 }
 
 export function registerVarOps(handlers) {
+    handlers.set(Opcodes.ARRAY_NEW, ctx => {
+        const [type, length, capacity] = ctx.takeInts(3);
+        if (length < 0 || Math.max(length, capacity) > 5000) throw new RangeError("Invalid CS2 array size");
+        ctx.pushString(new Array(length).fill(type === 115 ? "" : type === 105 || type === 49 ? 0 : -1));
+    });
+    handlers.set(Opcodes.ARRAY_PUSH, ctx => {
+        const value = popArrayValue(ctx, ctx.popInt());
+        const array = ctx.popString();
+        if (!Array.isArray(array) || array.length >= 5000) throw new RangeError("Invalid CS2 array push");
+        array.push(value);
+    });
+    handlers.set(Opcodes.ARRAY_JOIN, ctx => {
+        const separator = ctx.popString(), array = ctx.popString();
+        if (!Array.isArray(array) || typeof separator !== "string") throw new TypeError("Invalid CS2 array join");
+        ctx.pushString(array.join(separator));
+    });
     handlers.set(Opcodes.ARRAY_LENGTH, ctx => ctx.pushInt(ctx.popString()?.length ?? 0));
     handlers.set(Opcodes.ENUM_GETINPUTS, ctx => {
         const [, enumId] = ctx.takeInts(2);

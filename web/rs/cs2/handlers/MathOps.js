@@ -4,6 +4,27 @@ const isIntBit = bit => bit >= 0 && bit < 32;
 
 
 export function registerMathOps(handlers) {
+    handlers.set(Opcodes.GETBIT_RANGE, ctx => {
+        const [value, low, high] = ctx.takeInts(3);
+        const drop = 31 - high;
+        ctx.pushInt(isIntBit(low) && isIntBit(high) ? (value << drop) >>> (low + drop) : value);
+    });
+    handlers.set(Opcodes.SETBIT_RANGE_VALUE, ctx => {
+        const [value, bits, low, high] = ctx.takeInts(4);
+        if (!isIntBit(low) || !isIntBit(high)) return ctx.pushInt(value);
+        const count = high - low + 1;
+        if (count < 0) throw new Error("RuntimeException");
+        const mask = count === 32 ? -1 : ((1 << count) - 1) | 0;
+        ctx.pushInt((value & ~(mask << low)) | (Math.min(bits, mask) << low));
+    });
+    handlers.set(Opcodes.INVPOW, ctx => {
+        const [base, exponent] = ctx.takeInts(2);
+        if (!base) return ctx.pushInt(0);
+        if (!exponent) return ctx.pushInt(2147483647);
+        if (exponent === 3) return ctx.pushInt(Math.cbrt(base));
+        if (exponent === 4) return ctx.pushInt(Math.sqrt(Math.sqrt(base)));
+        ctx.pushInt(Math.pow(base, 1 / exponent));
+    });
     handlers.set(Opcodes.POW, ctx => {
         const [base, exponent] = ctx.takeInts(2);
         ctx.pushInt(base ? Math.max(-2147483648, Math.min(2147483647, Math.pow(base, exponent))) : 0);

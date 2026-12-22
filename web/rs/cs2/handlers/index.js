@@ -10,6 +10,7 @@ import { registerDbOps } from "./DbOps.js";
 import { registerLongOps } from "./LongOps.js";
 import { registerMathOps } from "./MathOps.js";
 import { registerStringOps } from "./StringOps.js";
+import { registerUnsupportedOps } from "./UnsupportedOps.js";
 import { registerVarOps } from "./VarOps.js";
 import { registerWidgetEventOps } from "./WidgetEventOps.js";
 import { registerWidgetOps } from "./WidgetOps.js";
@@ -30,5 +31,6 @@ export function createOpcodeHandlers() {
     registerSocialOps(handlers);
     registerWidgetOps(handlers);
     registerWidgetEventOps(handlers);
+    registerUnsupportedOps(handlers);
     return handlers;
 }

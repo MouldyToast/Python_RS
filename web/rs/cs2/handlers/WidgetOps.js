@@ -195,7 +195,6 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.IF_SETTEXTSHADOW, ctx => setProperty(ctx, getWidgetFromStack(ctx), "textShadowed", ctx.popInt() === 1));
     handlers.set(Opcodes.IF_SETTARGETVERB, ctx => setProperty(ctx, getWidgetFromStack(ctx), "targetVerb", ctx.popString()));
     handlers.set(Opcodes.IF_SETGRAPHICSHADOW, ctx => setProperty(ctx, getWidgetFromStack(ctx), "graphicShadow", ctx.popInt()));
-    handlers.set(Opcodes.IF_SETTRANS, ctx => setProperty(ctx, getWidgetFromStack(ctx), "transparency", ctx.popInt()));
     handlers.set(Opcodes.CC_FIND, (ctx, intOp) => {
         const [uid, childIndex] = ctx.takeInts(2);
         const parent = ctx.widgetManager.getWidgetByUid(uid);
@@ -326,6 +325,18 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.IF_SETTEXT, ctx => setProperty(ctx, getWidgetFromStack(ctx), "text", ctx.popString()));
     handlers.set(Opcodes.IF_SETGRAPHIC, ctx => setProperty(ctx, getWidgetFromStack(ctx), "spriteId", ctx.popInt()));
     handlers.set(Opcodes.IF_SETOUTLINE, ctx => setProperty(ctx, getWidgetFromStack(ctx), "borderType", ctx.popInt()));
+    handlers.set(Opcodes.CC_SETARC, (ctx, intOp) => {
+        const [start, end] = ctx.takeInts(2);
+        const widget = getTargetWidget(ctx, intOp);
+        setProperty(ctx, widget, "arcStart", start);
+        setProperty(ctx, widget, "arcEnd", end);
+    });
+    handlers.set(Opcodes.IF_GETTRANS, ctx => ctx.pushInt(getWidgetFromStack(ctx)?.transparency ?? 0));
+    handlers.set(Opcodes.IF_SETTRANSBOT, ctx => setProperty(ctx, getWidgetFromStack(ctx), "transparencyBot", ctx.popInt()));
+    handlers.set(Opcodes.IF_SETFILLMODE, ctx => {
+        const widget = getWidgetFromStack(ctx), mode = ctx.popInt();
+        if (mode >= 0 && mode <= 2) setProperty(ctx, widget, "fillMode", mode);
+    });
     handlers.set(Opcodes.IF_SETTRANS, ctx => {
         const widget = getWidgetFromStack(ctx);
         const transparency = ctx.popInt();

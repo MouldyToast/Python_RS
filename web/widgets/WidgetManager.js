@@ -10,9 +10,11 @@ export class WidgetManager {
     }
 
     clear() {
+        this.meslayerContinueWidget = undefined;
         this.rootInterface = -1;
         this.rootRequest = undefined;
         this.root = undefined;
+        this.pendingInterfaceOpens = new Map();
         this.interfaceParents = new Map();
         this.groups = new Map();
         this.loadedGroups = new Map();
@@ -25,6 +27,13 @@ export class WidgetManager {
         this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets = new Set();
         this.lastMinimapWidget = undefined;
+    }
+
+    setHidden(widget, hidden) {
+        if (!widget || (widget.hidden === hidden && widget.isHidden === hidden)) return;
+        widget.hidden = widget.isHidden = hidden;
+        if (hidden) this.invalidateWidgetRender(widget);
+        else this.invalidateWidgetLayout(widget);
     }
 
     setMinimapState(state) {
@@ -69,18 +78,37 @@ export class WidgetManager {
         return nowMs + refreshMs;
     }
 
-    async setRootInterface(groupId, runOnLoad = true) {
+    async setRootInterface(groupId, runOnLoad = true, transfers) {
+        const retained = new Map();
+        const dimensions = new Map();
+        const keep = (target, parent) => {
+            retained.set(target, parent);
+            for (const root of this.getAllGroupRoots(parent.group)) dimensions.set(root, [root.width, root.height]);
+            // Nested mounts stay at their original address only if their host moved.
+            for (const [uid, child] of this.interfaceParents) {
+                if ((uid >>> 16) === parent.group && !retained.has(uid)) keep(uid, child);
+            }
+        };
+        for (const [source, target] of transfers ?? []) {
+            const parent = this.interfaceParents.get(source);
+            if (parent && (target >>> 16) === groupId) keep(target, parent);
+        }
+        this.meslayerContinueWidget = undefined;
         const rootRequest = Symbol();
         this.rootRequest = rootRequest;
         this.rootInterface = groupId;
         this.root = undefined;
         this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets.clear();
+        this.pendingInterfaceOpens.clear();
         this.interfaceParents.clear();
         // TSPS keeps decoded groups across root changes. Only the active
         // root and mounts take part in widget timers, transmits and input.
         this.groups.clear();
-        this.widgetFlagsOverrides.clear();
+        const retainedGroups = new Set([...retained.values()].map(parent => parent.group));
+        for (const key of this.widgetFlagsOverrides.keys()) {
+            if (!retainedGroups.has(Number(key.split(":", 1)[0]) >>> 16)) this.widgetFlagsOverrides.delete(key);
+        }
         const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
         if (this.rootRequest !== rootRequest || !instance) return;
         this.root = instance;
@@ -91,7 +119,22 @@ export class WidgetManager {
         instance.runOnLoad = runOnLoad;
         instance.initialized = false;
         this.activateGroup(instance);
+        for (const [target, parent] of retained) {
+            if (!this.groups.get(target >>> 16)?.widgets.has(target)) continue;
+            this.interfaceParents.set(target, parent);
+            this.activateGroup(this.loadedGroups.get(parent.group));
+        }
         this.resize(this.canvasWidth, this.canvasHeight);
+        for (const id of retainedGroups) {
+            if (this.rootRequest !== rootRequest) return;
+            if (this.getAllGroupRoots(id).some(root => {
+                const [width, height] = dimensions.get(root);
+                return width !== root.width || height !== root.height;
+            })) await this.triggerOnResize(this.groups.get(id));
+        }
+        if (this.rootRequest !== rootRequest) return;
+        if (retained.size) await this.triggerOnSubChange();
+        if (this.rootRequest !== rootRequest) return;
         return instance;
     }
 
@@ -127,30 +170,40 @@ export class WidgetManager {
     async openSubInterface(targetUid, groupId, type, runOnLoad = true) {
         const rootRequest = this.rootRequest;
         const target = this.getWidgetByUid(targetUid);
-        if (!target) return;
-        const existing = this.interfaceParents.get(targetUid);
-        const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
-        if (this.rootRequest !== rootRequest || !instance) return;
-        await this.closeSubInterface(targetUid, existing?.group !== groupId);
-        if (this.rootRequest !== rootRequest) return;
-        instance.runOnLoad = runOnLoad;
-        this.activateGroup(instance);
-        this.interfaceParents.set(targetUid, {group: groupId, type});
-        this.layoutRoot();
-        instance.initialized = true;
-        if (runOnLoad) {
-            for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
+        if (!target || !this.groups.has(targetUid >>> 16)) return;
+        const pending = {};
+        this.pendingInterfaceOpens.set(targetUid, pending);
+        const current = () => this.rootRequest === rootRequest && this.pendingInterfaceOpens.get(targetUid) === pending &&
+            this.groups.get(targetUid >>> 16)?.widgets.get(targetUid) === target;
+        try {
+            const existing = this.interfaceParents.get(targetUid);
+            const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
+            if (!current() || !instance) return;
+            this.meslayerContinueWidget = undefined;
+            await this.closeSubInterface(targetUid, existing?.group !== groupId, pending);
+            if (!current()) return;
+            instance.runOnLoad = runOnLoad;
+            this.activateGroup(instance);
+            this.interfaceParents.set(targetUid, {group: groupId, type});
+            this.layoutRoot();
+            instance.initialized = true;
+            if (runOnLoad) {
+                for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
+            }
+            this.layoutRoot();
+            await this.triggerOnResize(instance);
+            if (!current()) return;
+            await this.triggerOnSubChange();
+            if (!current()) return;
+            this.invalidateWidgetRender();
+            return instance;
+        } finally {
+            if (this.pendingInterfaceOpens.get(targetUid) === pending) this.pendingInterfaceOpens.delete(targetUid);
         }
-        this.layoutRoot();
-        await this.triggerOnResize(instance);
-        if (this.rootRequest !== rootRequest) return;
-        await this.triggerOnSubChange();
-        if (this.rootRequest !== rootRequest) return;
-        this.invalidateWidgetRender();
-        return instance;
     }
 
-    async closeSubInterface(uid, unload = true) {
+    async closeSubInterface(uid, unload = true, opening) {
+        if (!opening) this.pendingInterfaceOpens.delete(uid);
         const parent = this.interfaceParents.get(uid);
         if (!parent) return;
         const request = this.rootRequest;
@@ -158,7 +211,9 @@ export class WidgetManager {
             if (target >>> 16 === parent.group) await this.closeSubInterface(target);
             if (request !== this.rootRequest) return;
         }
+        if (this.interfaceParents.get(uid) !== parent) return;
         this.interfaceParents.delete(uid);
+        if (this.meslayerContinueWidget?.groupId === parent.group) this.meslayerContinueWidget = undefined;
         if (parent.group !== this.rootInterface && ![...this.interfaceParents.values()].some(other => other.group === parent.group)) {
             this.groups.delete(parent.group);
             if (unload) {
@@ -183,6 +238,14 @@ export class WidgetManager {
         this.ensureLayout();
     }
 
+    async triggerResize() {
+        const request = this.rootRequest;
+        for (const group of this.groups.values()) {
+            if (request !== this.rootRequest) return;
+            await this.triggerOnResize(group);
+        }
+    }
+
     async triggerOnResize(group) {
         if (!group) return;
         await this.onResizeListener?.(group);
@@ -205,7 +268,9 @@ export class WidgetManager {
         if (this.loadedGroups.has(groupId) || this.lookupGroups.has(groupId)) return;
         const request = this.rootRequest;
         const group = await this.loadGroupInstance(groupId, false);
-        if (request === this.rootRequest && group) this.lookupGroups.set(groupId, group);
+        if (request === this.rootRequest && group && !this.loadedGroups.has(groupId) && !this.lookupGroups.has(groupId)) {
+            this.lookupGroups.set(groupId, group);
+        }
     }
 
     setWidgetFlagsByKey(id, childIndex, flags, opMask) {
@@ -356,9 +421,9 @@ export class WidgetManager {
     triggerOnLoad(widget) {
         const scriptId = widget.onLoad?.[0];
         if (typeof scriptId === "number" && scriptId > 0) this.onLoadListener?.(scriptId, widget);
-        for (const child of this.getStaticChildrenByParentUid(widget.uid)) this.triggerOnLoad(child);
         for (const child of widget.children ?? []) {
             if (child) this.triggerOnLoad(child);
         }
+        for (const child of this.getStaticChildrenByParentUid(widget.uid)) this.triggerOnLoad(child);
     }
 }

@@ -1392,6 +1392,23 @@ class InterfacePackets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interface_codecs.set_events(0xffff, -1, -1, -1, -1),
                          bytes.fromhex("ffffffff ff7f ffffffff ffff ffffffff"))
 
+    def test_browser_chat_resume_requires_the_current_modal_grant_and_handler(self):
+        ui = BrowserWidgetActions()
+        bus = EventBus()
+        for group, child, slot in [(270, 15, 1), (229, 4, -1), (231, 5, -1)]:
+            uid = group << 16 | child
+            ui.record("if_open_sub", interface_codecs.open_sub(group, 162, 568, 0))
+            ui.record("if_set_events_v2", interface_codecs.set_events(group, child, slot, slot, IfEvent.PauseButton))
+            self.assertFalse(ui.allows_resume(uid, slot, bus))
+            bus.subscribe("pause_button", group, Mock())
+            self.assertTrue(ui.allows_resume(uid, slot, bus))
+            self.assertFalse(ui.allows_resume(uid, slot + 1, bus))
+            self.assertFalse(ui.allows_resume(uid + 1, slot, bus))
+            ui.record("if_open_sub", interface_codecs.open_sub(219, 162, 568, 0))
+            self.assertFalse(ui.allows_resume(uid, slot, bus))
+            ui.record("if_open_sub", interface_codecs.open_sub(group, 162, 568, 0))
+            self.assertFalse(ui.allows_resume(uid, slot, bus))
+
     def test_chatmenu_only_resumes_enabled_choices_while_mounted(self):
         ui = BrowserWidgetActions()
         bus = EventBus()

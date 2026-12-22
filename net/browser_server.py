@@ -159,6 +159,7 @@ ASSETS = {
     "/rs/cs2/handlers/LongOps.js": ("rs/cs2/handlers/LongOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/MathOps.js": ("rs/cs2/handlers/MathOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/StringOps.js": ("rs/cs2/handlers/StringOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/UnsupportedOps.js": ("rs/cs2/handlers/UnsupportedOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/VarOps.js": ("rs/cs2/handlers/VarOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/WidgetEventOps.js": ("rs/cs2/handlers/WidgetEventOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/WidgetOps.js": ("rs/cs2/handlers/WidgetOps.js", "text/javascript; charset=utf-8"),
@@ -697,6 +698,10 @@ _UI_PACKET_TYPES = {
     ServerProt.IF_OPENTOP[0]: "if_open_top",
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
     ServerProt.IF_CLOSESUB[0]: "if_close_sub",
+    ServerProt.IF_SETOBJECT[0]: "if_set_object",
+    ServerProt.IF_SETANIM[0]: "if_set_anim",
+    ServerProt.IF_SETNPCHEAD[0]: "if_set_npc_head",
+    ServerProt.IF_SETPLAYERHEAD[0]: "if_set_player_head",
     ServerProt.IF_SETTEXT[0]: "if_set_text",
     ServerProt.IF_SETHIDE[0]: "if_set_hide",
     ServerProt.IF_SETEVENTS_V2[0]: "if_set_events_v2",
@@ -728,9 +733,20 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     world_entity_scenery = []
     deck_bases = {}
     server_packets = []
+    root_packet = None
     fade_open = False
     while True:
         opcode, payload = await native.receive()
+        # if_move_gameframe sends the root and all IF_MOVESUBs together.
+        # Collect the native source/destination pairs before replacing the root.
+        if root_packet is not None:
+            if opcode == ServerProt.IF_MOVESUB[0]:
+                dest, source = struct.unpack(">II", payload)
+                root_packet.setdefault("transfers", []).append((source, dest))
+                continue
+            if widget_actions is not None:
+                widget_actions.set_root(root_payload, root_packet.get("transfers", ()))
+            root_packet = None
         after_fade_open = fade_open
         fade_open = opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.fade_overlay
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
@@ -750,7 +766,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             if opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.all_settings:
                 if catalog := send_settings_catalog():
                     server_packets.append(catalog)
-            if widget_actions is not None:
+            if widget_actions is not None and opcode != ServerProt.IF_OPENTOP[0]:
                 widget_actions.record(_UI_PACKET_TYPES[opcode], payload)
             encoded = base64.b64encode(payload).decode("ascii")
             # TSPS sends the fade as an open_sub postScript. Revision 243 sends
@@ -760,6 +776,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 server_packets[-1]["postScripts"] = [encoded]
             else:
                 server_packets.append({"type": _UI_PACKET_TYPES[opcode], "bytes": encoded})
+                if opcode == ServerProt.IF_OPENTOP[0]:
+                    root_packet = server_packets[-1]
+                    root_payload = payload
         elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V3[0], ServerProt.REBUILD_REGION_V2[0]):
             instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
             base = npc_build_base(payload, instanced=instanced)

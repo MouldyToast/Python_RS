@@ -143,6 +143,42 @@ assert.deepEqual(decoded, [
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(tick)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
 
+    async def test_native_moves_and_dialogue_updates_reach_widget_lifecycle(self):
+        from net.browser_widget_actions import BrowserWidgetActions
+        actions = BrowserWidgetActions()
+        actions.record("if_open_top", interface_output.open_top(161)[1])
+        actions.record("if_open_sub", interface_codecs.open_sub(162, 161, 96, 1))
+        packets = [
+            interface_output.open_top(164),
+            interface_output.move_sub(161, 96, 164, 93),
+            interface_output.set_npc_head(231, 2, 1401),
+            interface_output.set_player_head(217, 4),
+            interface_output.set_anim(217, 4, 567),
+            interface_output.set_object(193, 2, 1337, 0x12345678),
+        ]
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            *((packet[0], body) for packet, body in packets),
+            (ServerProt.SERVER_TICK_END[0], b""), (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native, widget_actions=actions)
+        self.assertEqual(actions.overlays, {(164 << 16) | 93: 162})
+        script = """
+import assert from "node:assert/strict";
+import { decodeServerPacket } from "./web/network/packet/ServerBinaryDecoder.js";
+const packets = JSON.parse(process.argv[1]).serverPackets;
+const data = packets.map(p => decodeServerPacket(p.type, Buffer.from(p.bytes, "base64"), p).payload);
+assert.deepEqual(data, [
+    {action: "set_root", groupId: 164, transfers: new Map([[(161 << 16) | 96, (164 << 16) | 93]])},
+    {action: "set_npc_head", uid: (231 << 16) | 2, npcId: 1401},
+    {action: "set_player_head", uid: (217 << 16) | 4},
+    {action: "set_animation", uid: (217 << 16) | 4, animationId: 567},
+    {action: "set_item", uid: (193 << 16) | 2, itemId: 1337, quantity: 0x12345678},
+]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, socket.send.await_args.args[0]],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
     async def test_only_adjacent_fade_scripts_are_attached_to_the_browser_mount(self):
         fade = (ServerProt.IF_OPENSUB[0], interface_codecs.open_sub(174, 161, 1, 1))
         out = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(948, 0, 255, 0, 0, 15)[1])

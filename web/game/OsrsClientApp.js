@@ -190,7 +190,7 @@ function updateWidgetsOverlay() {
         presentGame();
         canvas.focus();
     }
-    if (hasGameframe || widgetsOverlay?.menu) getWidgetsOverlay().setVisible(true);
+    if (manager?.root || widgetsOverlay?.menu) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
 }
 

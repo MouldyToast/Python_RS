@@ -18,8 +18,8 @@ export class WidgetActionRouter {
         const slot = widget.childIndex ?? -1;
         const component = manager.getWidgetByUid(uid);
         if (isPauseButtonWidget(manager, widget)) {
-            if (component && this.pendingChoice !== component && this.client.sendResumePauseButton(uid, slot)) {
-                this.pendingChoice = component;
+            if (component && manager.meslayerContinueWidget !== component && this.client.sendResumePauseButton(uid, slot)) {
+                manager.meslayerContinueWidget = component;
             }
             return;
         }

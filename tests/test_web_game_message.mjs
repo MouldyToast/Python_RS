@@ -45,6 +45,9 @@ test("CS2 chat listeners coalesce a batch and catch up when a hidden widget beco
     const manager = client.widgetManager = {
         root: {initialized: true, renderVersion: 0},
         groups: new Map([[162, group]]),
+        rootInterface: 162,
+        getAllGroupRoots: id => id === 162 ? [widget] : [],
+        getStaticChildrenByParentUid: () => [],
         interfaceParents: new Map(),
         getWidgetByUid: uid => group.widgets.get(uid),
         isEffectivelyHidden: () => widget.hidden,

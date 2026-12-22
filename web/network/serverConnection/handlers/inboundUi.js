@@ -10,8 +10,17 @@ export function handleInboundUi(client, type, payload) {
                 client.runEnergyUnits = Math.min(10000, payload.units);
                 client.widgetTransmitProcessor?.markMiscTransmit();
             });
-        case "widget":
-            return client.enqueueWidgetWork(() => client.handleWidgetPayload(payload));
+        case "widget": {
+            // Standalone scripts stay separate, but a draw must not split the
+            // server's ordered widget packets while JS5 resolves their scripts.
+            const work = client.enqueueWidgetWork(() => client.handleWidgetPayload(payload));
+            client.pendingWidgetPacket = work;
+            const finish = () => {
+                if (client.pendingWidgetPacket === work) client.pendingWidgetPacket = undefined;
+            };
+            work.then(finish, finish);
+            return work;
+        }
         case "inventory":
             return client.enqueueWidgetWork(() => client.applyInventoryUpdate(payload));
         case "chat_filter_settings":

@@ -9,6 +9,7 @@ import {
 import { MinimapRenderer } from "../../widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
+import { isPauseButtonWidget } from "../../widgets/menu/utils.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import {
     MOUSEOVER_COMPONENT, RESIZABLE_GAMEFRAME_GROUP_ID, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
@@ -208,7 +209,7 @@ export class WidgetsOverlay {
         const manager = this.client.widgetManager;
         const root = manager?.root;
         if (!root || this.canvas.hidden) return;
-        if (root.mountingSubInterface) return this.scheduleDraw();
+        if (this.client.pendingWidgetPacket || root.initializing || root.mountingSubInterface) return this.scheduleDraw();
         const now = performance.now();
         const { hudMaxHz } = getPerformancePolicy();
         const pointer = this.client.widgetPointer;
@@ -243,7 +244,7 @@ export class WidgetsOverlay {
         this.lastWidgetOverlays = overlays;
         full ||= plan.setChanged || plan.needsFullRedraw;
         if (!full && !manager.preciseDirtyWidgets.size && !plan.dirtyRects.length) return;
-        full ||= Boolean(this.drag);
+        full ||= Boolean(this.drag) || manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID;
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
             worldMap: this.client.worldMap, overlays, clampOverlayRect, overlayDamage: plan.dirtyRects,
@@ -264,7 +265,7 @@ export class WidgetsOverlay {
         options.widgetOverlayAnchorDrawn = widgetOverlayAnchorDrawn;
         this.drawWidgetOverlays(overlays, "below", options);
         this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
-        if (manager.rootInterface === WELCOME_SCREEN_GROUP_ID) {
+        if (manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID) {
             this.menu = undefined;
             this.canvas.style.clipPath = "";
             delete this.canvas.dataset.mountedGroup;
@@ -306,7 +307,7 @@ export class WidgetsOverlay {
                 const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesModal = index >= modalRectStart &&
                     (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean));
-                if (capturesSide || capturesMap || capturesChat || capturesModal) {
+                if (capturesSide || capturesMap || capturesChat || capturesModal || isPauseButtonWidget(manager, widget)) {
                     paths.push(`M${x0 * cssScale} ${y0 * cssScale}h${(x1 - x0) * cssScale}v${(y1 - y0) * cssScale}h${(x0 - x1) * cssScale}z`);
                 }
             }

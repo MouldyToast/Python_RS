@@ -39,6 +39,11 @@ export function registerConfigOps(handlers) {
         const noted = obj && obj.noteTemplate !== -1 && obj.note >= 0;
         ctx.pushInt(noted ? obj.note : itemId);
     });
+    handlers.set(Opcodes.OC_UNPLACEHOLDER, ctx => {
+        const id = ctx.popInt();
+        const obj = ctx.context.objTypeLoader?.load(id);
+        ctx.pushInt(obj?.placeholderTemplate >= 0 && obj.placeholder >= 0 ? obj.placeholder : id);
+    });
     handlers.set(Opcodes.OC_MEMBERS, ctx => {
         const itemId = ctx.popInt();
         ctx.pushInt(ctx.context.objTypeLoader?.load(itemId)?.isMembers ? 1 : 0);

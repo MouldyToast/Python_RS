@@ -31,14 +31,19 @@ function decodeWidgetOrVarp(type, bytes, context) {
     switch (type) {
         case "if_open_top":
             requireLength(bytes, 2);
-            return {type: "widget", payload: {action: "set_root", groupId: (bytes[1] << 8) | unadd(bytes[0])}};
+            return {type: "widget", payload: {action: "set_root", groupId: (bytes[1] << 8) | unadd(bytes[0]),
+                ...(context?.transfers && {transfers: new Map(context.transfers)})}};
         case "if_open_sub": {
             requireLength(bytes, 7);
             const reader = new ByteBuffer(bytes);
             const payload = {action: "open_sub", groupId: reader.readUnsignedShort(),
                 targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255};
-            if (context?.postScripts) {
-                payload.postScripts = context.postScripts.map(encoded => {
+            for (const key of ["varps", "varbits", "hiddenUids"]) {
+                if (context?.[key]) payload[key] = context[key];
+            }
+            for (const key of ["preScripts", "postScripts"]) {
+                if (!context?.[key]) continue;
+                payload[key] = context[key].map(encoded => {
                     const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
                     const {scriptId, args} = decodeWidgetOrVarp("run_client_script", data).payload;
                     return {scriptId, args};
@@ -91,6 +96,26 @@ function decodeWidgetOrVarp(type, bytes, context) {
                 xp: reader.readInt() >>> 0, invisibleBoost: (128 - reader.readUnsignedByte()) & 255,
                 level: (-reader.readUnsignedByte()) & 255}};
         }
+        case "if_set_object": {
+            requireLength(bytes, 10);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            return {type: "widget", payload: {action: "set_item", uid: view.getInt32(4, true),
+                itemId: slotIndex((bytes[8] << 8) | unadd(bytes[9])),
+                quantity: (view.getUint16(0, true) << 16) | view.getUint16(2, true)}};
+        }
+        case "if_set_anim":
+        case "if_set_npc_head": {
+            requireLength(bytes, 6);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const uid = view.getInt32(0);
+            return {type: "widget", payload: type === "if_set_anim"
+                ? {action: "set_animation", uid, animationId: slotIndex(view.getUint16(4, true))}
+                : {action: "set_npc_head", uid, npcId: slotIndex(view.getUint16(4))}};
+        }
+        case "if_set_player_head":
+            requireLength(bytes, 4);
+            return {type: "widget", payload: {action: "set_player_head",
+                uid: (bytes[2] << 24) | (bytes[3] << 16) | (bytes[0] << 8) | bytes[1]}};
         case "if_set_text": {
             const reader = new ByteBuffer(bytes);
             const uid = reader.readInt();

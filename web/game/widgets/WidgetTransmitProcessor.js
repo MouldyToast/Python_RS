@@ -2,6 +2,28 @@
 export const FADE_OVERLAY_GROUP = 174;
 const MOUSE_FOLLOWING_TIMERS = new Set([4725]);
 
+// Each listener consumes its own position in the last 32 changes, including
+// repeated writes to one id. A hidden component keeps its previous position.
+class TransmitBuffer {
+    ids = new Int32Array(32);
+    count = 0;
+
+    add(id) {
+        this.ids[this.count++ & 31] = id;
+    }
+
+    consume(widget, cursor, triggers) {
+        const last = widget[cursor] ?? 0;
+        if (last === this.count) return false;
+        widget[cursor] = this.count;
+        if (!triggers?.length || this.count - last > 32) return true;
+        for (let i = last; i < this.count; i++) {
+            if (triggers.includes(this.ids[i & 31])) return true;
+        }
+        return false;
+    }
+}
+
 export class WidgetTransmitProcessor {
     constructor(widgetManager, executeScriptListener, isSceneHeld) {
         this.isSceneHeld = isSceneHeld;
@@ -13,20 +35,17 @@ export class WidgetTransmitProcessor {
     clear() {
         this.fadeDelayed = false;
         this.heldFadeClose = undefined;
-        this.pendingByGroup = new WeakMap();
-        this.lastChatCycleByWidget = new WeakMap();
-        this.chatCycle = 0;
-        this.lastMiscCycleByWidget = new WeakMap();
-        this.miscCycle = 0;
+        this.chatCycle = this.miscCycle = 0;
         this.mouseFollowingInput = undefined;
-        this.clearChanges();
-    }
-
-    clearChanges() {
-        this.changedVarps = [];
-        this.overflow = false;
-        this.changedInventories = new Set();
-        this.changedStats = new Set();
+        this.changedVarps = new TransmitBuffer();
+        this.changedInventories = new TransmitBuffer();
+        this.changedStats = new TransmitBuffer();
+        for (const group of this.widgetManager.loadedGroups?.values() ?? []) {
+            for (const widget of group.widgets.values()) {
+                widget.lastChangedVarpCount = widget.lastChangedInvCount = widget.lastChangedStatCount = 0;
+                widget.lastChatCycle = widget.lastMiscCycle = 0;
+            }
+        }
     }
 
     markChatTransmit() {
@@ -38,68 +57,81 @@ export class WidgetTransmitProcessor {
     }
 
     recordVarpChange(id) {
-        if (this.changedVarps.length === 32) {
-            this.changedVarps.shift();
-            this.overflow = true;
-        }
-        this.changedVarps.push(id);
+        this.changedVarps.add(id);
     }
 
-    triggerInitialVarTransmitForGroup(groupId) {
-        const group = this.widgetManager.groups.get(groupId);
+    *walkWidgets(roots, visibleOnly) {
+        const stack = [...roots];
+        while (stack.length) {
+            const widget = stack.pop();
+            if (!widget || (visibleOnly && (widget.hidden || widget.isHidden))) continue;
+            yield widget;
+            const children = this.widgetManager.getStaticChildrenByParentUid(widget.uid);
+            for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+            for (let i = (widget.children?.length ?? 0) - 1; i >= 0; i--) stack.push(widget.children[i]);
+        }
+    }
+
+    async triggerInitialVarTransmitForGroup(groupId) {
+        const manager = this.widgetManager;
+        const group = manager.groups.get(groupId);
         if (!group) return;
-        return this.runListeners(group, "onVarTransmit", widget => widget.varTransmitTriggers?.length > 0);
+        const count = this.changedVarps.count;
+        for (const widget of this.walkWidgets(manager.getAllGroupRoots(groupId), false)) {
+            if (manager.groups.get(groupId) !== group) return;
+            if (!widget.varTransmitTriggers?.length || manager.getWidgetByUid(widget.uid) !== widget) continue;
+            if (widget.onVarTransmit?.[0] > 0) {
+                await this.executeScriptListener(widget, widget.onVarTransmit, undefined, undefined, "onVarTransmit");
+            }
+            widget.lastChangedVarpCount = count;
+        }
     }
 
     async processWidgetTransmits() {
-        const root = this.widgetManager.root;
+        const manager = this.widgetManager;
+        const root = manager.root;
         if (!root?.initialized) return;
-        const {changedVarps, overflow, changedInventories, changedStats, chatCycle, miscCycle} = this;
-        this.clearChanges();
-        const visible = widget => !this.widgetManager.isEffectivelyHidden(widget.uid);
-        const intersects = (triggers, values) => !triggers?.length || triggers.some(id => values.has(id));
-        const hosts = new Map([...this.widgetManager.interfaceParents].map(([uid, parent]) => [parent.group, uid]));
-        for (const group of this.widgetManager.groups.values()) {
-            if (this.widgetManager.root !== root) return;
-            const chat = chatCycle && this.processCycleTransmit(
-                group, "onChatTransmit", this.lastChatCycleByWidget, chatCycle, visible);
-            if (chat) await chat;
-            const misc = miscCycle && this.processCycleTransmit(
-                group, "onMiscTransmit", this.lastMiscCycleByWidget, miscCycle, visible);
-            if (misc) await misc;
-            if (this.widgetManager.root !== root || this.widgetManager.groups.get(group.groupId) !== group) continue;
-            const pending = this.pendingByGroup.get(group);
-            if (!pending && !changedVarps.length && !changedInventories.size && !changedStats.size) continue;
-            const varps = new Set([...(pending?.varps ?? []), ...changedVarps]);
-            const inventories = new Set([...(pending?.inventories ?? []), ...changedInventories]);
-            const stats = new Set([...(pending?.stats ?? []), ...changedStats]);
-            const varpCount = overflow ? 33 : Math.min(33, (pending?.varpCount ?? 0) + changedVarps.length);
-            const refreshVarps = varpCount > 32;
-            const host = hosts.get(group.groupId);
-            // TSPS leaves a hidden mount's transmit cursors untouched until it is visible.
-            if (host !== undefined && this.widgetManager.isEffectivelyHidden(host)) {
-                this.pendingByGroup.set(group, {varps: refreshVarps ? new Set() : varps, inventories, stats, varpCount});
-                continue;
+        const request = manager.rootRequest;
+        const roots = [...manager.getAllGroupRoots(manager.rootInterface)];
+        for (const [uid, parent] of manager.interfaceParents) {
+            if (!manager.isEffectivelyHidden(uid)) roots.push(...manager.getAllGroupRoots(parent.group));
+        }
+        const events = [], refresh = new Set(), inventories = [], queuedInv = new Set();
+        const queue = (widget, type) => events.push({widget, type, args: widget[type]});
+        const visited = new Set();
+        for (const widget of this.walkWidgets(roots, true)) {
+            if (visited.has(widget)) continue;
+            visited.add(widget);
+            if (widget.onChatTransmit && this.chatCycle > (widget.lastChatCycle ?? 0)) {
+                queue(widget, "onChatTransmit");
+                widget.lastChatCycle = this.chatCycle;
             }
-            this.pendingByGroup.delete(group);
-            if (varps.size || refreshVarps) await this.runListeners(group, "onVarTransmit", widget =>
-                visible(widget) && (refreshVarps || intersects(widget.varTransmitTriggers, varps)));
-            if (inventories.size) await this.runListeners(group, "onInvTransmit", widget =>
-                visible(widget) && intersects(widget.invTransmitTriggers, inventories));
-            if (stats.size) await this.runListeners(group, "onStatTransmit", widget =>
-                visible(widget) && intersects(widget.statTransmitTriggers, stats));
+            if (widget.onStatTransmit && this.changedStats.consume(widget, "lastChangedStatCount", widget.statTransmitTriggers)) {
+                queue(widget, "onStatTransmit");
+            }
+            if (widget.onVarTransmit && this.changedVarps.consume(widget, "lastChangedVarpCount", widget.varTransmitTriggers)) {
+                queue(widget, "onVarTransmit");
+                refresh.add(widget.groupId);
+            }
+            if (widget.onInvTransmit) {
+                inventories.push(widget);
+                if (this.changedInventories.consume(widget, "lastChangedInvCount", widget.invTransmitTriggers)) {
+                    queue(widget, "onInvTransmit");
+                    queuedInv.add(widget);
+                }
+            }
+            if (widget.onMiscTransmit && this.miscCycle > (widget.lastMiscCycle ?? 0)) {
+                queue(widget, "onMiscTransmit");
+                widget.lastMiscCycle = this.miscCycle;
+            }
         }
-    }
-
-    processCycleTransmit(group, event, lastCycle, cycle, visible) {
-        const pending = new Set();
-        for (const widget of group.widgets.values()) {
-            if (!widget[event]?.[0] || (lastCycle.get(widget) ?? 0) >= cycle || !visible(widget)) continue;
-            lastCycle.set(widget, cycle);
-            pending.add(widget);
+        for (const widget of inventories) {
+            if (refresh.has(widget.groupId) && !queuedInv.has(widget)) queue(widget, "onInvTransmit");
         }
-        if (pending.size) {
-            return this.runListeners(group, event, widget => pending.has(widget) && visible(widget));
+        for (const {widget, type, args} of events) {
+            if (request !== manager.rootRequest) return;
+            if (widget[type] !== args || manager.groups.get(widget.groupId)?.widgets.get(widget.uid) !== widget) continue;
+            await this.executeScriptListener(widget, args, undefined, undefined, type);
         }
     }
 

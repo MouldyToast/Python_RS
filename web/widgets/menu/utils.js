@@ -1,7 +1,5 @@
-const CHATMENU_OPTIONS_UID = (219 << 16) | 1;
-
 export function isPauseButtonWidget(manager, widget) {
-    return widget.id === CHATMENU_OPTIONS_UID && (manager.getWidgetFlags(widget) & 1) !== 0;
+    return !!widget && (manager.getWidgetFlags(widget) & 1) !== 0;
 }
 
 export function getWidgetTargetLabel(widget) {
