@@ -8,7 +8,7 @@ import {
 
 export function render(host, time) {
     host.renderer.forceResize();
-    const state = host.draw(time);
+    const state = host.draw(time, host.renderer.getPlayerRawPlane());
     // Held frames still need to advance the uploads that will release the hold.
     applyReadyStreamGenerationBatch(host.uploadHost);
     host.spotAnimCache.endFrame();

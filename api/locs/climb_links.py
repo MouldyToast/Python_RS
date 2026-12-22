@@ -11,6 +11,10 @@ from engine.routefinder.reach_strategy import footprint_distance, reached
 UP, DOWN = 1, -1
 UP_OPTIONS = frozenset(("climb-up", "climb up", "walk-up", "ascend", "top-floor"))
 DOWN_OPTIONS = frozenset(("climb-down", "climb down", "walk-down", "descend", "bottom-floor"))
+STANDARD_OPTIONS = UP_OPTIONS | DOWN_OPTIONS | {"climb"}
+LEGACY_UP = frozenset(("go-up", "crawl-up"))
+LEGACY_DOWN = frozenset(("go-down", "crawl-down", "jump-down"))
+CLIMB_OPTIONS = STANDARD_OPTIONS | LEGACY_UP | LEGACY_DOWN
 UNDERGROUND_OFFSET = 6400
 SEARCH_RADIUS = 4
 MAX_PLANE = 3
@@ -184,6 +188,8 @@ class ClimbLinks:
         return None
 
     def destination(self, loc, direction, start, *, to_end=False):
+        if not loc or not self._climbs(loc, direction):
+            return None
         px, pz, _ = start
         declared = DECLARED_LINKS.get(loc[:4])
         if declared and declared.direction == direction and declared.landing:

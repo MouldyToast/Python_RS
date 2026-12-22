@@ -16,6 +16,7 @@ from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from engine.game.player_queue import queue_action
+from engine.world import current_world
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_state import cancel_interaction_action, clear_interaction
@@ -300,7 +301,9 @@ def process_movement(session, map_loader):
     if route and current == route[0]:
         route.popleft()
 
-    # Update position
+    # MovementQueue.didMovePreviousCycle counts actual steps, never telejumps.
+    if step_count:
+        session.last_move_cycle = getattr(current_world(), "tick", None)
     _move_player(session, *current, level)
 
     # --- Encode movement: delta-based opcode selection (matching rsprot) ---

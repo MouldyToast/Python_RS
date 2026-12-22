@@ -17,6 +17,7 @@ import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
 import { RoofCutaway } from "./RoofCutaway.js";
 import { resolveEffectiveRenderDistanceTiles } from "./render/draw2.js";
+import { getPlayerRawPlane } from "./render/camera/roof.js";
 import { render } from "./render/frame/render.js";
 import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
@@ -179,7 +180,12 @@ export class WebGLOsrsRenderer extends GameRenderer {
             }) : undefined;
         }
         this.scheduleInteractionFrame = scheduleDraw;
+        this.clearSceneInteractions();
+    }
+
+    clearSceneInteractions() {
         this.interactionView = undefined;
+        this.osrsClient.sceneGeometry = undefined;
         this.inputManager?.clearInteraction();
         this.closeWorldMenu?.();
         this.pendingInteractionClick = undefined;
@@ -196,7 +202,7 @@ export class WebGLOsrsRenderer extends GameRenderer {
     }
 
     getPlayerRawPlane() {
-        return this.interactionView?.rawPlane | 0;
+        return getPlayerRawPlane(this);
     }
 
     getControlledPlayerWorldViewId() {

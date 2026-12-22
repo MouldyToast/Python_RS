@@ -15,6 +15,7 @@ class Player:
     cur_z: int = 3218
     prev_x: int = -1
     prev_z: int = -1
+    last_move_cycle: int | None = None
     target_x: int = -1
     target_z: int = -1
     running: bool = False

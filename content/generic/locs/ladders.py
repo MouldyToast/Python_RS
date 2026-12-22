@@ -1,32 +1,32 @@
-"""Ladder and staircase interactions, following TSPS Ladders.plugin.js at d0aa2a86."""
+"""Ladder and staircase interactions, following TSPS Ladders.plugin.js."""
 
 from api.player_output.dialogs import choice_dialog
 from content.skills.agility.agility import ALL_OBSTACLES
 from engine.events.event_bus import PluginScript
-from engine.game.movement import clear_route, run_movement, telejump
+from engine.game.movement import action_position, clear_route, run_movement, telejump
 from engine.game.player_queue import is_delayed
 
 from api.locs.climb_links import (
-    CLIMB_MESSAGES, CLIMB_NAMES, DOWN, DOWN_OPTIONS, UP, UP_OPTIONS, ClimbLinks,
+    CLIMB_MESSAGES, CLIMB_NAMES, CLIMB_OPTIONS, STANDARD_OPTIONS, LEGACY_UP, DOWN, UP, UP_OPTIONS, ClimbLinks,
 )
 from api.locs.transport_connections import destination_for, load_transitions
+from content.generic.locs.loc_teleports import claim_ladder
+from engine.world import current_world
 
 _AGILITY_LOCS = frozenset(loc for obstacle in ALL_OBSTACLES for loc in obstacle.locs)
-_STANDARD_OPTIONS = UP_OPTIONS | DOWN_OPTIONS | {"climb"}
-_LEGACY_UP = frozenset(("go-up", "crawl-up"))
-_LEGACY_DOWN = frozenset(("go-down", "crawl-down", "jump-down"))
-CLIMB_OPTIONS = _STANDARD_OPTIONS | _LEGACY_UP | _LEGACY_DOWN
 _CLIMB_UP_ANIM = 828
 _CLIMB_DOWN_ANIM = 827
 
 
-def _position(session):
-    return session.cur_x, session.cur_z, session.cur_level
+def _private_area(session):
+    manager = current_world().instance_manager
+    return manager.session_for_player(session) if manager else None
 
 
 def _can_climb(session):
     combat = getattr(session, "combat", None)
     return (getattr(session, "logged_in", True) and not is_delayed(session)
+            and getattr(session, "hp", 1) > 0
             and (combat is None or getattr(combat, "dying_ticks", -1) < 0))
 
 
@@ -43,43 +43,38 @@ class LadderScript(PluginScript):
                 action = action.lower()
                 if action not in CLIMB_OPTIONS:
                     continue
-                if ((name in CLIMB_NAMES and action in _STANDARD_OPTIONS)
+                if ((name in CLIMB_NAMES and action in STANDARD_OPTIONS)
                         or (slot, action) in self.transitions.placed_options.get(loc_id, ())
                         or (loc_id, action) in self.transitions.recorded):
                     bus.subscribe_if_absent(f"loc_op{slot}", loc_id, self._operation(name, slot, action))
 
     def _operation(self, name, slot, action):
-        def operate(session, dispatcher, info, **_):
-            if action == "climb":
-                self._prompt(session, dispatcher, info, name, slot)
+        def operate(session, dispatcher, info, tick=0, **_):
+            if not _can_climb(session):
                 return
-            direction = UP if action in UP_OPTIONS or action in _LEGACY_UP else DOWN
-            self._climb(session, dispatcher, info, name, direction, action, slot)
+            start = action_position(session)
+            area = _private_area(session)
+            entry = self.transitions.entry_for(info, slot, session.cur_level)
+
+            def choose(direction=None, *, reply=False, captured=None):
+                if (not _can_climb(session) or action_position(session) != start
+                        or _private_area(session) is not area):
+                    return
+                cycle = getattr(current_world(), "tick", tick) if reply else tick
+                self._climb(session, dispatcher, info, name, direction, action, entry,
+                            cycle=cycle, reply=reply, captured=captured)
+
+            if claim_ladder(session, entry, choose):
+                return
+            if action == "climb":
+                choice_dialog(session, "Which way would you like to climb?", ("Climb up", "Climb down"),
+                              lambda index: choose(UP if index == 1 else DOWN, reply=True))
+                return
+            choose(UP if action in UP_OPTIONS or action in LEGACY_UP else DOWN)
         return operate
 
-    def _prompt(self, session, dispatcher, info, name, slot):
-        if not _can_climb(session):
-            return
-        start = _position(session)
-
-        entry = self.transitions.entry_for(info, slot, start[2])
-        prompt = entry.get("ask") if entry else None
-
-        def choose(index):
-            if _position(session) != start:
-                return
-            direction = UP if index == 1 else DOWN
-            action = "climb-up" if direction == UP else "climb-down"
-            captured = entry if prompt and prompt["options"][index - 1].get("go") else None
-            self._climb(session, dispatcher, info, name, direction, action, slot, captured)
-
-        choice_dialog(session, "Which way would you like to climb?",
-                      ("Climb up", "Climb down"), choose)
-
-    def _climb(self, session, dispatcher, info, name, direction, action, slot, captured=None):
-        if not _can_climb(session):
-            return
-        start = _position(session)
+    def _climb(self, session, dispatcher, info, name, direction, action, entry, *, cycle, reply, captured):
+        start = session.cur_x, session.cur_z, session.cur_level
         visible_id = info["id"]
         physical_id = info.get("base_id", visible_id)
         loc = self.links.placed(physical_id, info["x"], info["z"], start[2])
@@ -87,34 +82,49 @@ class LadderScript(PluginScript):
                            and dispatcher._resolve_multiloc(session, physical_id) != visible_id):
             return
 
-        entry = self.transitions.entry_for(info, slot, start[2])
-        if entry is not None and entry["option"].lower() != action:
-            entry = None
-        entry = captured or entry
-        dest = destination_for(entry, start) if entry else None
-        if dest is None:
-            dest = self.links.destination(loc, direction, start, to_end=action in ("top-floor", "bottom-floor"))
-        if dest is None:
-            dest = self.links.adjacent_floor(loc, direction, name, start)
-        if dest is None:
-            dest = self.transitions.recorded_destination(info, action, start, climb=True)
+        if captured:
+            dest, animation, anim_tick, move_tick = captured
+        else:
+            option = action
+            if reply:
+                option = "climb-up" if direction == UP else "climb-down"
+            dest = self.links.destination(loc, direction, start, to_end=option in ("top-floor", "bottom-floor"))
+            if dest is None:
+                dest = self.links.adjacent_floor(loc, direction, name, start)
+            # Python-only recordings are fallbacks. They cannot claim a mapped climb.
+            if dest is None and entry and entry["option"].lower() == option:
+                dest = destination_for(entry, start)
+            if dest is None:
+                dest = self.transitions.recorded_destination(info, option, start, climb=True)
+            animation = None if "stair" in (name or "").lower() else (
+                _CLIMB_UP_ANIM if direction == UP else _CLIMB_DOWN_ANIM)
+            anim_tick = int(getattr(session, "last_move_cycle", None) == cycle - 1)
+            move_tick = anim_tick + int(animation is not None)
         if dest is None or dest == start:
             return
 
         def arrive(player, completed):
             if not completed or not _can_climb(player):
                 return
-            message = CLIMB_MESSAGES.get(loc.id)
+            message = entry.get("message") if captured else CLIMB_MESSAGES.get(loc.id)
             if message:
                 dispatcher.send_message(player, message)
             telejump(player, *dest)
 
-        if "stair" in (name or "").lower():
-            arrive(session, True)
-            return
+        area = _private_area(session)
+
+        def position(player):
+            return action_position(player), _private_area(player) is area, getattr(player, "hp", 1) > 0
+
+        # Input replies precede this cycle's queue pass. Count that pass once
+        # in the deadline. Direct operations already run after it.
+        queue_offset = int(reply and move_tick > 0)
 
         def climb(player):
-            player.player_info_state.set_sequence(_CLIMB_UP_ANIM if direction == UP else _CLIMB_DOWN_ANIM, 0)
+            if anim_tick:
+                yield anim_tick + queue_offset
+            if animation is not None:
+                player.player_info_state.set_sequence(animation, 0)
 
         clear_route(session)
-        run_movement(session, 1, climb, arrive)
+        run_movement(session, move_tick + queue_offset, climb, arrive, position_of=position)

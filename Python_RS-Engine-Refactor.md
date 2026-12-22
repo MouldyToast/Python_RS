@@ -56,7 +56,7 @@ cancellation or failure handling.
 
 #### P2 — Ownership and duplicate scheduling
 
-- [x] **C8 (6, 7, 9)** — Bound controllers, regions, encounters, drops, zone delivery, observers, sailing, bots and startup registrations to each server. Removed shared live registries. Deck events retain their own cadence. Two native worlds, restart, full suites and live browser login passed.
+- [x] **C8 (6, 7, 9)** — Bound controllers, regions, encounters, drops, zone delivery, observers, sailing, bots and startup registrations to each server. Removed shared live registries. Deck events retain their own cadence. Two native worlds, restart, full suites and live browser login passed. [cb7e158](https://github.com/MouldyToast/Python_RS/commit/cb7e158fdfffe788ac6cd9d651cf6e25eae10b2c)
 
 - [ ] **C9. Review sailing trim timing (1, 2).**
   [Trim](content/skills/sailing/sailing_trim.py) queues a four-tick loop
@@ -69,6 +69,8 @@ cancellation or failure handling.
   only proven duplicates and unused registration calls.
 
 ### Separate client follow-up
+
+- [x] **Ladders and stairs (243, cache 2796)** — Moved captured climbs to LocTeleports. Generic climbs use ClimbLinks before legacy routes and retain the movement queue with TSPS step and reply timing. WebGL reads the synced player floor without replacing the scene. Full suites, live login, return clicks and distant rebuilds passed.
 
 - [ ] **B1. Audit browser modal and production replies (8, 9).**
   [BrowserWidgetActions](net/browser_widget_actions.py) rejected skill menu

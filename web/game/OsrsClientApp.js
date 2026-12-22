@@ -65,7 +65,6 @@ let returnToTitle = false;
 let pendingScene;
 let startupAssets;
 let currentScene;
-let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = new Map();
@@ -194,25 +193,17 @@ function updateWidgetsOverlay() {
     else widgetsOverlay?.setVisible(false);
 }
 
-function positionKey({ x, z, level }) {
-    return `${x >> 6},${z >> 6},${level}`;
-}
-
 async function showPosition(next, receivedAt = performance.now()) {
     currentPosition = next;
     const root = renderer.getRootPosition(next);
     if (!root) return;
-    const key = positionKey(root);
-    if (currentScene?.covers(root) || key === sceneKey) {
-        currentScene?.update(next, receivedAt);
+    // MapManager streams the current build area. A floor change only updates
+    // the controlled player, including while the initial scene is loading.
+    if (currentScene) {
+        currentScene.update(next, receivedAt);
         return;
     }
-
-    pendingScene?.abort();
-    osrsClient.setRenderer(undefined);
-    currentScene?.dispose();
-    currentScene = undefined;
-    sceneKey = key;
+    if (pendingScene) return;
     const controller = new AbortController();
     pendingScene = controller;
     try {
@@ -389,7 +380,6 @@ function closeSession(socket, failure) {
     visiblePlayers = [];
     visibleNpcs = new Map();
     sceneryVars = {};
-    sceneKey = undefined;
     walking = false;
     enteringScene = undefined;
     session.hidden = true;

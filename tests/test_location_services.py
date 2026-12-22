@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch, call
 
 from api.locs import climb_links, loc_pairs, transport_connections
-from content.generic.locs import ladders, transitions
+from content.generic.locs import ladders, loc_teleports
 from api.parsers.entity_defs import EntityDef, EntityDefs
 from engine.events.event_bus import EventBus
 
@@ -44,7 +44,7 @@ class LocationServicesTests(unittest.TestCase):
     def test_both_plugins_share_the_committed_transport_catalog(self):
         catalog = transport_connections.load_transitions()
         self.assertIs(ladders.load_transitions(), catalog)
-        self.assertIs(transitions.tc.load_transitions(), catalog)
+        self.assertIs(loc_teleports.tc.load_transitions(), catalog)
         project = Path(__file__).resolve().parents[1]
         self.assertEqual(transport_connections._CATALOG_PATH,
                          project / "data/transports/loc_transitions.json")

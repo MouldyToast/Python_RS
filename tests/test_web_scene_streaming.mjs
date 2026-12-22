@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { receiveUpdate } from "../web/game/movement/PlayerMovementSync.js";
+import { WebGLOsrsRenderer } from "../web/render/WebGLOsrsRenderer.js";
+import { render } from "../web/render/render/frame/render.js";
 import { sceneUploadQueue } from "../web/scene.js";
 import { RenderDataWorkerPool } from "../web/game/worker/RenderDataWorkerPool.js";
 
@@ -184,4 +187,49 @@ test("full maps and loc updates share a worker by square while instances use the
     jobs[3].resolve();
     await adjacent;
     pool.terminate();
+});
+
+test("a resident frame reads the synchronized player floor even with no valid picking view", () => {
+    const scene = {};
+    const renderer = Object.create(WebGLOsrsRenderer.prototype);
+    renderer.osrsClient = {renderer: scene, setWorldMenuEntries() {}};
+    renderer.forceResize = () => {};
+    const endFrame = {endFrame() {}};
+    const host = {renderer, uploadHost: {mapsToLoad: []}, spotAnimCache: endFrame,
+        playerRenderer: endFrame, groundItems: endFrame, draw: (_, level) => level};
+    let previous;
+    for (const level of [1, 0, 1, 2, 0]) {
+        scene.localPlayer = receiveUpdate(previous, {x: 3165, z: 3307, level}, 0, {});
+        assert.notEqual(scene.localPlayer.path, previous?.path);
+        renderer.interactionView = {rawPlane: previous?.level};
+        assert.equal(renderer.getPlayerRawPlane(), level);
+        renderer.clearSceneInteractions();
+        assert.equal(render(host, 0), level);
+        previous = scene.localPlayer;
+    }
+    scene.localPlayer = {...previous, level: 1, onWorldEntity: true};
+    assert.equal(render(host, 0), 0);
+});
+
+test("invalidating a floor drops stale world input without clearing streamed maps", () => {
+    const renderer = Object.create(WebGLOsrsRenderer.prototype);
+    const maps = new Map([["49,51", {}]]);
+    renderer.mapManager = {renderMeshes: maps};
+    const pending = {};
+    renderer.inputManager = {interaction: pending, clearInteraction() { this.interaction = undefined; }};
+    renderer.osrsClient = {sceneGeometry: {}, setWorldMenuEntries(entries) { this.entries = entries; }};
+    renderer.pendingInteractionClick = renderer.pendingHover = pending;
+    renderer.interactionView = {rawPlane: 1};
+    let closed = false;
+    renderer.closeWorldMenu = () => { closed = true; };
+    renderer.clearSceneInteractions();
+    assert.ok(closed);
+    assert.deepEqual(renderer.osrsClient.entries, []);
+    assert.equal(renderer.pendingInteractionClick, undefined);
+    assert.equal(renderer.pendingHover, undefined);
+    assert.equal(renderer.inputManager.interaction, undefined);
+    assert.equal(renderer.interactionView, undefined);
+    assert.equal(renderer.osrsClient.sceneGeometry, undefined);
+    assert.equal(renderer.mapManager.renderMeshes, maps);
+    assert.equal(maps.size, 1);
 });

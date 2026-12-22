@@ -7,7 +7,7 @@ from api.locs.transport_connections import destination_for, load_transitions
 from api.parsers.entity_defs import EntityDef
 from api.player_output.dialogs import mesbox
 from api.player_output.interfaces import InterfaceState
-from content.generic.locs.transitions import TransitionScript
+from content.generic.locs.loc_teleports import LocTeleports
 from engine.events.event_bus import EventBus
 from engine.events.plugin_scan import PluginScan
 from engine.game.loc_world import LocWorld
@@ -41,11 +41,11 @@ class LocTransitionTests(unittest.TestCase):
             dumps_loader=SimpleNamespace(varbit_names={}),
             map_loader=SimpleNamespace(loc_angles={}),
         )
-        TransitionScript().startup(self.bus, self.server)
+        LocTeleports().startup(self.bus, self.server)
 
     def _click(self, loc_id, x, z, *, plane=0):
         session = SimpleNamespace(cur_x=x, cur_z=z - 1, cur_level=plane)
-        with patch("content.generic.locs.transitions.telejump") as move:
+        with patch("content.generic.locs.loc_teleports.telejump") as move:
             self.assertTrue(self.bus.publish(
                 "loc_transition_op1", loc_id, session=session, dispatcher=object(), interaction=None,
                 info={"id": loc_id, "x": x, "z": z},
@@ -115,7 +115,7 @@ class CaveWarningTests(unittest.TestCase):
         self.symbols = {"cave_horror_warning": 4331}
         server = SimpleNamespace(entity_defs=definitions, map_loader=None, packet_registry=PacketHandlerRegistry(),
                                  dumps_loader=SimpleNamespace(varbit_names=self.symbols))
-        TransitionScript().startup(self.bus, server)
+        LocTeleports().startup(self.bus, server)
         PluginScan("api.player_output").start(self.bus, server)
         dispatcher = InteractionDispatcher(definitions, None)
         dispatcher.loc_world = self.world

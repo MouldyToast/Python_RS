@@ -4,7 +4,7 @@ import logging
 from api.locs import transport_connections as tc
 from api.locs.loc_pairs import TRANSITION_ONLY_OPS, find_partner_pos
 from api.player_output.dialogs import choice_dialog
-from content.generic.locs.ladders import CLIMB_OPTIONS
+from api.locs.climb_links import CLIMB_OPTIONS, DOWN, UP
 from content.skills.agility.agility import ALL_OBSTACLES
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
@@ -13,7 +13,35 @@ logger = logging.getLogger("rsprox.content.transitions")
 _AGILITY_LOCS = frozenset(loc for obstacle in ALL_OBSTACLES for loc in obstacle.locs)
 
 
-class TransitionScript(PluginScript):
+def claim_ladder(session, entry, climb):
+    """TSPS LocTeleports.claimLadder checks the authored placement before ClimbLinks."""
+    if not entry or not entry.get("tsps"):
+        return False
+    start = session.cur_x, session.cur_z, session.cur_level
+    destination = tc.destination_for(entry, start)
+    if destination is None:
+        return False
+
+    def travel(answer=None):
+        # Captured click ticks include the handler tick. Answers are zero based.
+        if answer is not None:
+            anim_tick = answer["animTick"]
+            move_tick = max(anim_tick, answer["tick"])
+        else:
+            anim_tick = max(0, entry.get("animTick", entry["tick"]) - 1)
+            plays_first = any(key in entry for key in ("anim", "sound", "fade", "mesbox"))
+            move_tick = max(anim_tick + int(plays_first), entry["tick"] - 1)
+        climb(reply=answer is not None,
+              captured=(destination, entry.get("anim"), anim_tick, move_tick))
+
+    if "ask" in entry:
+        _ask(session, entry["ask"], start, travel, climb)
+    else:
+        travel()
+    return True
+
+
+class LocTeleports(PluginScript):
     def startup(self, bus, server):
         self.bus = bus
         self.map_loader = server.map_loader
@@ -58,7 +86,7 @@ class TransitionScript(PluginScript):
                     route.destination = x, z
 
         bus.subscribe_unbound("loc_route", route)
-        logger.info("TransitionScript: %d loc options registered", len(registered))
+        logger.info("LocTeleports: %d loc options registered", len(registered))
 
     def _operate(self, slot, action, partner, session, info, interaction, **kwargs):
         position = session.cur_x, session.cur_z, session.cur_level
@@ -71,7 +99,7 @@ class TransitionScript(PluginScript):
             return
         destination = tc.destination_for(entry, position) if entry else None
         if destination is not None and "ask" in entry:
-            _ask(session, entry["ask"], position, destination)
+            _ask(session, entry["ask"], position, lambda _: telejump(session, *destination))
             return
         if destination is None:
             destination = self.catalog.recorded_destination(info, action, position)
@@ -86,12 +114,15 @@ class TransitionScript(PluginScript):
                              interaction=interaction, **kwargs)
 
 
-def _ask(session, prompt, start, destination):
+def _ask(session, prompt, start, travel, climb=None):
     def choose(index):
         if (session.cur_x, session.cur_z, session.cur_level) != start:
             return
-        if prompt["options"][index - 1].get("go"):
-            telejump(session, *destination)
+        option = prompt["options"][index - 1]
+        if option.get("go"):
+            travel(prompt.get("answer", {"animTick": 0, "tick": 1}))
+        elif climb and option.get("ladder"):
+            climb(UP if option["ladder"] == "up" else DOWN, reply=True)
 
     choice_dialog(session, prompt["prompt"], [row["text"] for row in prompt["options"]], choose)
 

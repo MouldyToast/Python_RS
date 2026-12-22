@@ -163,7 +163,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         scheduleDraw();
     }
     const baseX = (position.x >> 6) * 64, baseZ = (position.z >> 6) * 64;
-    const level = position.level;
     const heightAt = (x, z, fallback, mapLevel) => squareHeight(drawnSources(), mapLevel, x, z, fallback);
     const layers = new Map();
     const textureScrolls = new Float32Array(512);
@@ -365,6 +364,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function squareBuildInput(key, scene, instance, locSourceUpdate) {
+        const level = renderer.getPlayerRawPlane();
         const [mx, mz] = scene.square;
         const cacheLocBorders = !instance && clientManifest.source === "cache" && !!scene.terrainBorderBridges;
         const neighbors = cacheLocBorders ? [] : mapNeighbors(scene.square, instance?.sources ?? recentSquares);
@@ -774,7 +774,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         let bundles = npcBundles.get(scene);
         if (!bundles) {
             const deckView = worldViewId === undefined ? undefined : worldViews().getWorldView(worldViewId);
-            const instances = worldViewId === undefined ? squareNpcInstances(npcInstances, ...scene.square, level) :
+            const instances = worldViewId === undefined ? squareNpcInstances(npcInstances, ...scene.square, renderer.getPlayerRawPlane()) :
                 npcInstances.filter(npc => deckView && npc.worldViewId === worldViewId &&
                     ((npc.x + deckView.baseX) >> 6) === scene.square[0] &&
                     ((npc.z + deckView.baseY) >> 6) === scene.square[1]);
@@ -879,7 +879,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         },
     };
 
-    function groundY(x, z, halfSize, plane = level, deck) {
+    function groundY(x, z, halfSize, plane, deck) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
         const key = `${tileX >> 6},${tileZ >> 6}`;
@@ -918,9 +918,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     };
     const projectileEndpoint = (endpoint, cycle, actorOnly) =>
         resolveProjectileEndpoint(projectileEndpoints, endpoint, cycle, actorOnly);
-    const gfxPlacement = {renderer, level, baseX, baseZ, groundY};
 
-    function drawEffects(now, translucentDraws) {
+    function drawEffects(now, translucentDraws, level) {
+        const gfxPlacement = {renderer, level, baseX, baseZ, groundY};
         function drawPass(visual, model, pose, offset, start, end, alphaPass, worldViewId) {
             bindWorldEntity(worldViewId);
             gl.uniform3f(offsetUniform, ...offset);
@@ -963,7 +963,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     let interactionTime;
     const frustum = new Frustum();
-    function draw(now) {
+    function draw(now, level) {
         const frameCycle = now / 20;
         const cycle = Math.floor(frameCycle);
         const animator = renderer.worldEntityAnimator;
@@ -1212,7 +1212,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
         }
         bindWorldEntity(undefined);
-        drawEffects(now, translucentDraws);
+        drawEffects(now, translucentDraws, level);
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
@@ -1276,6 +1276,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function npcCandidates() {
+        const level = renderer.getPlayerRawPlane();
         const byMap = new Map();
         for (const npc of npcs.values()) {
             const active = npcEcs.actors.get(npc.id);
@@ -1400,15 +1401,17 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             return false;
         },
-        covers(next) {
-            return next.level === level;
-        },
+        get localPlayer() { return local; },
         update(next, now = performance.now()) {
             const updated = receiveUpdate(local, next, now, renderer.playerRenderState, collisionFlagAt);
-            const changed = updated !== local;
+            const planeChanged = updated.level !== local.level || updated.onWorldEntity !== local.onWorldEntity;
             local = updated;
+            if (planeChanged) {
+                npcBundles = new WeakMap();
+                renderer.clearSceneInteractions();
+                renderer.invalidateRoofState();
+            }
             playerRenderer.update(local, players);
-            if (!changed) return;
             scheduleDraw();
         },
         updateScenery(vars) {
@@ -1445,6 +1448,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         requestProjectileDraw: scheduleDraw,
         requestEffectDraw: scheduleDraw,
         updateNpcs(visible, now = performance.now()) {
+            const level = renderer.getPlayerRawPlane();
             const next = new Map();
             const types = new Set();
             let instancesChanged = false;

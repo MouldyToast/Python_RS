@@ -18,6 +18,7 @@ from engine.game.player_queue import is_delayed, process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.process.player_area_processor import process_player_areas
+from net.client_encoders import oploc
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
@@ -122,21 +123,96 @@ class PackedClimbTests(MapTestCase):
 
     def test_middle_floor_climb_asks_and_chooses_the_direction(self):
         player = self._session(3165, 3307, 1)
-        with patch("content.generic.locs.ladders.choice_dialog") as choice:
+        with patch("content.generic.locs.loc_teleports.choice_dialog") as choice:
             self._click(player, 12965, 3164, 3307)
             _, title, options, answer = choice.call_args.args
-        self.assertEqual(title, "Which way would you like to climb?")
-        self.assertEqual(options, ("Climb up", "Climb down"))
+        self.assertEqual(title, "Climb up or down the ladder?")
+        self.assertEqual(options, ["Climb Up.", "Climb Down."])
         self.assertEqual(self._position(player), (3165, 3307, 1))
         player.player_info_state.set_sequence.assert_not_called()
         answer(2)
         player.player_info_state.set_sequence.assert_called_once_with(827, 0)
         process_queues(player)
+        self.assertEqual(self._position(player), (3165, 3307, 1))
+        self.assertTrue(is_delayed(player))
+        process_queues(player)
         self.assertEqual(self._position(player), (3165, 3307, 0))
+        self.assertFalse(is_delayed(player))
+
+    def test_captured_up_answer_uses_recorded_tile_one_cycle_after_reply(self):
+        player = self._session(3165, 3307, 1)
+        with patch("content.generic.locs.loc_teleports.choice_dialog") as choice:
+            self._click(player, 12965, 3164, 3307)
+            choice.call_args.args[3](1)
+        player.player_info_state.set_sequence.assert_called_once_with(828, 0)
+        process_queues(player)
+        self.assertEqual(self._position(player), (3165, 3307, 1))
+        process_queues(player)
+        self.assertEqual(self._position(player), (3164, 3306, 2))
+
+    def test_previous_step_defers_animation_and_staircase_by_one_cycle(self):
+        player = self._session(3165, 3307, 0)
+        player.last_move_cycle = 8
+        self._click(player, 12964, 3164, 3307)
+        player.player_info_state.set_sequence.assert_not_called()
+        self.assertTrue(is_delayed(player))
+        process_queues(player)
+        player.player_info_state.set_sequence.assert_called_once_with(828, 0)
+        self.assertEqual(player.cur_level, 0)
+        process_queues(player)
+        self.assertEqual(player.cur_level, 1)
+        self.assertFalse(is_delayed(player))
+
+        player = self._session(3205, 3209, 0)
+        player.last_move_cycle = 8
+        self._click(player, 56230, 3204, 3207, slot=2)
+        self.assertEqual(player.cur_level, 0)
+        process_queues(player)
+        self.assertEqual(player.cur_level, 2)
+        player.player_info_state.set_sequence.assert_not_called()
+
+    def test_staircase_return_prefers_map_over_legacy_placement_from_both_sides(self):
+        for x, z in ((3205, 3209), (3206, 3208)):
+            player = self._session(x, z, 1)
+            packet, payload = oploc(3, 16672, 3204, 3207)
+            self.assertTrue(self.dispatcher.handle(player, packet[0], payload))
+            process_interaction(player, self.map_loader, self.bus, 9)
+            self.assertEqual(self._position(player), (x, z, 0))
+            player.player_info_state.set_sequence.assert_not_called()
+
+    def test_captured_tower_ladders_skip_the_middle_floor_in_both_directions(self):
+        for x, z, px, pz in ((2388, 3793, 2387, 3793), (2388, 3804, 2387, 3804),
+                             (2410, 3823, 2410, 3824), (2421, 3823, 2421, 3824)):
+            for loc, floor in ((21395, 0), (21396, 2)):
+                with self.subTest(x=x, z=z, floor=floor):
+                    player = self._session(px, pz, floor)
+                    self._click(player, loc, x, z)
+                    if floor == 0:
+                        player.player_info_state.set_sequence.assert_not_called()
+                        process_queues(player)
+                    # TSPS specifies 828 even on the way back down.
+                    player.player_info_state.set_sequence.assert_called_once_with(828, 0)
+                    self.assertEqual(self._position(player), (px, pz, floor))
+                    process_queues(player)
+                    self.assertEqual(self._position(player), (px, pz, 2 - floor))
+
+    def test_climb_cancelled_on_death_or_private_area_replacement(self):
+        for death in (False, True):
+            player = self._session(3165, 3307, 0)
+            manager = Mock()
+            with patch.object(current_world(), "instance_manager", manager):
+                self._click(player, 12964, 3164, 3307)
+                if death:
+                    player.hp = 0
+                else:
+                    manager.session_for_player.return_value = object()
+                process_queues(player)
+            self.assertEqual(player.cur_level, 0)
+            self.assertFalse(is_delayed(player))
 
     def test_middle_floor_answer_is_cancelled_if_the_player_has_moved(self):
         player = self._session(3165, 3307, 1)
-        with patch("content.generic.locs.ladders.choice_dialog") as choice:
+        with patch("content.generic.locs.loc_teleports.choice_dialog") as choice:
             self._click(player, 12965, 3164, 3307)
             answer = choice.call_args.args[3]
         player.cur_x += 1

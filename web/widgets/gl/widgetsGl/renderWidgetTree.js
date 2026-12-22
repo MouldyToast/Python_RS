@@ -207,9 +207,11 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
 
     const visible = new Set();
     for (const map of maps) {
+        // Retain decoded floors only while their source square is visible.
+        // Request just the current floor, as in TSPS getMinimapImageUrl.
+        for (const image of map.minimapBlobs ?? []) if (image) visible.add(image);
         const blob = client.getMinimapImage(map, level);
         if (!blob) continue;
-        visible.add(blob);
         const texture = minimapRenderer.textureFor(blob);
         if (!texture) continue;
         const size = map.size ?? 64;

@@ -1,4 +1,9 @@
+import {clampPlane} from "../utils/PlaneUtil.js";
 import {glideOffset} from "./RenderGlide.js";
+
+export function getLevel(player) {
+    return clampPlane(player?.level);
+}
 
 // Forced-movement offsets are relative to the synced tile and timed in 20 ms cycles.
 const CLIENT_CYCLE_MS = 20;
