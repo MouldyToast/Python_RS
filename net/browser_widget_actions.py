@@ -1,9 +1,21 @@
-from api.config.refs import components, interfaces
+from api.config.refs import FRAME_TARGETS, client_scripts, components, interfaces
+from api.player_output.ui_api import CS2_CONFIRM_OVERLAY, POPUPOVERLAY
+from api.script.script_dsl import modal_open
+from engine.events.event_bus import EventBus
+from engine.game.inv import BLANK_OBJECT, INV_BANK, INV_INVENTORY, INV_LOOTING_BAG, INV_WORN
+from content.interfaces.bank import bank_tabs, bank_worn, bank_reorder, bank_incinerator
 from api.player_output.interfaces import IfEvent, InterfaceState
 from net.interface_codecs import pack_combined, unpack_combined
 from net.packet_framing import JagBuf
 
 
+BANK_PAIR = (interfaces.bankmain, interfaces.bankside)
+BANK_GRIDS = {
+    components.bankmain_items: INV_BANK,
+    components.bankside_items: INV_INVENTORY,
+    components.bankside_wornops: INV_INVENTORY,
+    components.bankside_lootingbag_items: INV_LOOTING_BAG,
+}
 CHAT_MODAL = pack_combined(*components.chatbox_chatmodal)
 
 SAILING_INTERFACES = frozenset(
@@ -42,6 +54,14 @@ OVERLAY_OPS = {
 
 
 class BrowserWidgetActions(InterfaceState):
+    def __init__(self):
+        super().__init__()
+        self.mount_id = 0
+        self.last_request = 0
+        self.modal = None
+        self.prompt_id = 0
+        self.prompt = None
+
     def set_root(self, payload, transfers=()):
         root = JagBuf(payload).g2_alt3()
         if not transfers:
@@ -72,7 +92,7 @@ class BrowserWidgetActions(InterfaceState):
                 self.clear_events(group)
         self.set_top_level(root)
 
-    def record(self, packet_type, payload):
+    def record(self, packet_type, payload, session=None):
         buf = JagBuf(payload)
         if packet_type == "if_open_top":
             self.set_root(payload)
@@ -81,6 +101,16 @@ class BrowserWidgetActions(InterfaceState):
             target = unpack_combined(buf.g4())
             open_interface = self.open_overlay if buf.g1_alt3() == 1 else self.open_modal
             open_interface(group, *target)
+            if group in BANK_PAIR:
+                if group == BANK_PAIR[0]:
+                    self.modal = getattr(session, "open_modal_ifaces", None)
+                    self.mount_id += 1
+                return {"mountId": self.mount_id}
+        elif packet_type == "run_client_script" and int.from_bytes(payload[-4:], "big") in (
+                client_scripts.meslayer_mode7, CS2_CONFIRM_OVERLAY):
+            self.prompt_id += 1
+            self.prompt = getattr(session, "pending_input", None)
+            return {"promptId": self.prompt_id}
         elif packet_type == "if_close_sub":
             self.close_at_target(buf.g4())
         elif packet_type == "if_set_events_v2":
@@ -89,19 +119,120 @@ class BrowserWidgetActions(InterfaceState):
             group, child = unpack_combined(buf.g4_alt1())
             end = buf.g2_alt1()
             ops = buf.g4_alt1() & 0xffffffff
-            if group in ACTION_INTERFACES or self.modals.get(CHAT_MODAL) == group:
+            if self.is_open(group):
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
 
     def pair_open(self, main_group, side_group):
-        main = pack_combined(*components.toplevel_osrs_stretch_mainmodal)
-        side = pack_combined(*components.toplevel_osrs_stretch_sidemodal)
+        root = 161 if self.top_level == -1 else self.top_level
+        targets = FRAME_TARGETS.get(root, {})
+        if "mainmodal" not in targets or "sidemodal" not in targets:
+            return False
+        main = pack_combined(root, targets["mainmodal"])
+        side = pack_combined(root, targets["sidemodal"])
         return self.modals.get(main) == main_group and self.modals.get(side) == side_group
 
     def allows_equipment_move(self, uid, source, target):
         side = components.equipment_side_items
         return (uid == pack_combined(*side) and self.pair_open(interfaces.equipment, interfaces.equipment_side)
                 and all(self.has_event(*side, slot, IfEvent.DragTarget) for slot in (source, target)))
+
+    def accept_count(self, message, session):
+        prompt = self.prompt
+        if (type(message.get("promptId")) is not int or message["promptId"] != self.prompt_id
+                or prompt is None or prompt is not getattr(session, "pending_input", None)
+                or prompt.session is not session or prompt.kind != "count" or not session.logged_in
+                or prompt.modal is not getattr(session, "open_modal_ifaces", None)):
+            return False
+        if prompt.target is not None and (self.overlays.get(pack_combined(*prompt.target)) != POPUPOVERLAY
+                                          or message["amount"] not in (0, 1)):
+            return False
+        if tuple(prompt.modal or ()) == BANK_PAIR and not self.owns_pair(session):
+            return False
+        self.prompt = None
+        return True
+
+    def owns_pair(self, session):
+        return (self.modal is not None and self.modal is getattr(session, "open_modal_ifaces", None)
+                and modal_open(session, BANK_PAIR) and self.pair_open(*BANK_PAIR)
+                and session.main_modal_inventories.get(INV_BANK) is session.invs.get(INV_BANK)
+                and INV_BANK in session.invs)
+
+    def accept_request(self, message, session):
+        request = message.get("requestId")
+        mount = message.get("mountId")
+        if (type(request) is not int or not self.last_request < request < 1 << 53
+                or type(mount) is not int or mount != self.mount_id
+                or not self.owns_pair(session)):
+            return False
+        self.last_request = request
+        return True
+
+    def granted(self, session, component, slot, bit):
+        return self.has_event(*component, slot, bit) and session.ui.has_event(*component, slot, bit)
+
+    def allows_bank_action(self, uid, op, slot, item, bus, session):
+        component = unpack_combined(uid)
+        group, child = component
+        if group not in BANK_PAIR or not (1 <= op <= 32 and -1 <= slot < 65535 and -1 <= item < 65535):
+            return False
+        if slot == -1:
+            if not bus.contains("if_button", uid) or component in (
+                    components.bankmain_tabs, components.bankmain_bank_tut, components.bankmain_gim_storage,
+                    components.bankmain_locks):
+                return False
+            if group == interfaces.bankmain and child in bank_worn.COMP_WORN_SLOTS:
+                worn = session.invs.get(INV_WORN)
+                return op in (1, 2, 10) and worn is not None and worn.matches(bank_worn.COMP_WORN_SLOTS[child], item)
+            return item == -1 and (op == 1 or component == components.bankmain_quantityx and op == 2
+                                   or component == components.bankmain_popup_button_out and op == 3)
+        if not self.granted(session, component, slot, IfEvent.Op1 << (op - 1)):
+            return False
+        if component == components.bankmain_tabs:
+            return (bus.contains("if_button", uid) and bank_tabs.TAB_MAIN <= slot <= bank_tabs.TAB_OTHER_LAST
+                    and bank_reorder.matches_icon(session, session.invs[INV_BANK], slot - bank_tabs.TAB_MAIN, item))
+        if not bus.contains("if_buttonx", uid):
+            return False
+        if component == components.bankmain_incinerator_confirm:
+            slot -= bank_incinerator.INCINERATOR_SUB_OFFSET
+            component = components.bankmain_items
+        source = session.invs.get(BANK_GRIDS.get(component))
+        if source is None:
+            return False
+        if component == components.bankside_items and item == BLANK_OBJECT:
+            return op == 10 and source.matches_drop(slot, item)
+        return source.matches(slot, item)
+
+    def allows_drag(self, session, bus, uid, source, item, target_uid, target, other):
+        if not (0 <= uid < 1 << 31 and 0 <= target_uid < 1 << 31 and 0 <= source < 65535
+                and 0 <= target < 65535 and -1 <= item < 65535 and -1 <= other < 65535
+                and (uid != target_uid or source != target)
+                and bus.contains("if_drag", EventBus.compose_key(uid, target_uid))):
+            return False
+        start, end = unpack_combined(uid), unpack_combined(target_uid)
+        if not (start[0] in BANK_PAIR and end[0] in BANK_PAIR
+                and self.granted(session, start, source, IfEvent.DragTarget)
+                and self.granted(session, end, target, IfEvent.DragTarget)):
+            return False
+        bank = session.invs.get(INV_BANK)
+        if bank is None:
+            return False
+        if start == components.bankmain_tabs:
+            if (end != components.bankmain_tabs or source <= bank_tabs.TAB_MAIN or target <= bank_tabs.TAB_MAIN
+                    or not bank_reorder.matches_icon(session, bank, source - bank_tabs.TAB_MAIN, item)):
+                return False
+        else:
+            inv = session.invs.get(BANK_GRIDS.get(start))
+            if inv is None or not inv.matches(source, item):
+                return False
+        if end == components.bankmain_tabs:
+            return bank_reorder.matches_icon(session, bank, target - bank_tabs.TAB_MAIN, other)
+        if start != end:
+            return False
+        if end == components.bankmain_items and target >= bank.size:
+            return (bank_tabs.EXT_TAB_OFFSET_FIRST <= target - bank.size + 1 <= bank_tabs.EXT_TAB_OFFSET_LAST
+                    and other in (-1, BLANK_OBJECT))
+        return inv.matches_drop(target, other)
 
     def allows_action(self, uid, op, slot, bus, session):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):

@@ -1,4 +1,5 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { MAX_WIDGET_OPS } from "../../../widgets/WidgetFlags.js";
 import { Opcodes } from "../Opcodes.js";
 import { initializeWidgetItemModel } from "../../../widgets/WidgetItemModel.js";
 
@@ -92,7 +93,7 @@ function setHidden(ctx, widget) {
 
 function setOp(ctx, widget) {
     const index = ctx.popInt(), text = ctx.popString();
-    if (widget && index >= 1 && index <= 10) {
+    if (widget && index >= 1 && index <= MAX_WIDGET_OPS) {
         (widget.actions ??= [])[index - 1] = text;
         ctx.widgetManager.invalidateWidgetRender(widget);
     }
@@ -379,6 +380,14 @@ export function registerWidgetOps(handlers) {
     };
     handlers.set(Opcodes.CC_SETMODELANGLE, (ctx, intOp) => setModelAngle(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETMODELANGLE, ctx => setModelAngle(ctx, getWidgetFromStack(ctx)));
+    const setModelAnim = (ctx, widget) => {
+        const sequenceId = ctx.popInt();
+        if (!widget || widget.sequenceId === sequenceId) return;
+        Object.assign(widget, {sequenceId, modelFrame: 0, modelFrameCycle: 0});
+        ctx.widgetManager.invalidateWidgetRender(widget);
+    };
+    handlers.set(Opcodes.CC_SETMODELANIM, (ctx, intOp) => setModelAnim(ctx, getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_SETMODELANIM, ctx => setModelAnim(ctx, getWidgetFromStack(ctx)));
     handlers.set(Opcodes.IF_GETMODELANGLE_Z, ctx => {
         const widget = getWidgetFromStack(ctx);
         ctx.pushInt(widget?.rotationZ ?? widget?.modelAngleZ ?? 0);

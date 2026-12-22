@@ -38,7 +38,7 @@ function decodeWidgetOrVarp(type, bytes, context) {
             const reader = new ByteBuffer(bytes);
             const payload = {action: "open_sub", groupId: reader.readUnsignedShort(),
                 targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255};
-            for (const key of ["varps", "varbits", "hiddenUids"]) {
+            for (const key of ["varps", "varbits", "hiddenUids", "mountId"]) {
                 if (context?.[key]) payload[key] = context[key];
             }
             for (const key of ["preScripts", "postScripts"]) {
@@ -140,6 +140,9 @@ function decodeWidgetOrVarp(type, bytes, context) {
                 opMask: view.getInt32(12, true),
             }};
         }
+        case "trigger_ondialogabort":
+            requireLength(bytes, 0);
+            return {type: "widget", payload: {action: type}};
         case "run_client_script": {
             const reader = new ByteBuffer(bytes);
             const descriptor = reader.readString();
@@ -156,7 +159,7 @@ function decodeWidgetOrVarp(type, bytes, context) {
             }
             const scriptId = reader.readInt();
             if (reader.offset !== bytes.length) throw new RangeError("Trailing RUNCLIENTSCRIPT bytes");
-            return {type: "widget", payload: {action: "run_script", scriptId, args}};
+            return {type: "widget", payload: {action: "run_script", scriptId, args, ...(context?.promptId && {promptId: context.promptId})}};
         }
         case "set_player_op": {
             const reader = new ByteBuffer(bytes);

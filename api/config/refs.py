@@ -1717,6 +1717,7 @@ class client_scripts:
     if_settextalign = 600
     interface_inv_init = 149
     meslayer_close = 101
+    meslayer_mode7 = 108
     meslayer_mode14 = 750
     music_now_playing_text = 3932
     notification_display_init = 3343

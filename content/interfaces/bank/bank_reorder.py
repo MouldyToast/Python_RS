@@ -7,7 +7,7 @@ from . import bank_item_ops, bank_side_ops, bank_tabs, bank_worn
 from .bank_controls import BANK_MODAL, VARBIT_INSERT_MODE
 
 
-def _matches_icon(session, bank, tab, obj):
+def matches_icon(session, bank, tab, obj):
     if not bank_storage.TAB_ALL <= tab <= bank_storage.TAB_LAST:
         return False
     if obj == -1:
@@ -29,7 +29,7 @@ def _move_to_tab(session, bank, source, tab):
 def _drop_on_icon(session, source, target, source_obj, target_obj):
     bank = get_inv(session, INV_BANK)
     tab = target - bank_tabs.TAB_MAIN
-    if not bank.matches(source, source_obj) or not _matches_icon(session, bank, tab, target_obj):
+    if not bank.matches(source, source_obj) or not matches_icon(session, bank, tab, target_obj):
         inv_send(session, bank, force_full=True)
         return False
     return _move_to_tab(session, bank, source, tab)
@@ -51,7 +51,7 @@ def _reorder_tabs(session, source, target, source_obj, target_obj):
     for tab, obj in ((from_tab, source_obj), (into_tab, target_obj)):
         if tab == bank_storage.TAB_ALL or not bank_storage.tab_size(session, tab):
             return False
-        if not _matches_icon(session, bank, tab, obj):
+        if not matches_icon(session, bank, tab, obj):
             inv_send(session, bank, force_full=True)
             return False
     bank_storage.reorder_tabs(session, bank, from_tab, into_tab)

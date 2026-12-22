@@ -172,6 +172,9 @@ ASSETS = {
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetActionRouter.js": ("game/widgets/WidgetActionRouter.js", "text/javascript; charset=utf-8"),
     "/game/widgets/widgetActionHandlers.js": ("game/widgets/widgetActionHandlers.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/outgoing/bank.js": ("network/serverConnection/outgoing/bank.js", "text/javascript; charset=utf-8"),
+    "/widgets/WidgetFlags.js": ("widgets/WidgetFlags.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/interaction/widgetDragHelpers.js": ("game/widgets/interaction/widgetDragHelpers.js", "text/javascript; charset=utf-8"),
     "/widgets/menu/utils.js": ("widgets/menu/utils.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInteractionController.js": ("game/widgets/WidgetInteractionController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetDragInput.js": ("game/widgets/input/widgetDragInput.js", "text/javascript; charset=utf-8"),
@@ -695,6 +698,7 @@ _UI_PACKET_TYPES = {
     ServerProt.HINT_ARROW[0]: "hint_arrow",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
+    ServerProt.TRIGGER_ONDIALOGABORT[0]: "trigger_ondialogabort",
     ServerProt.IF_OPENTOP[0]: "if_open_top",
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
     ServerProt.IF_CLOSESUB[0]: "if_close_sub",
@@ -766,8 +770,9 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             if opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.all_settings:
                 if catalog := send_settings_catalog():
                     server_packets.append(catalog)
+            metadata = None
             if widget_actions is not None and opcode != ServerProt.IF_OPENTOP[0]:
-                widget_actions.record(_UI_PACKET_TYPES[opcode], payload)
+                metadata = widget_actions.record(_UI_PACKET_TYPES[opcode], payload, session)
             encoded = base64.b64encode(payload).decode("ascii")
             # TSPS sends the fade as an open_sub postScript. Revision 243 sends
             # the same operation as two consecutive native packets.
@@ -776,6 +781,8 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 server_packets[-1]["postScripts"] = [encoded]
             else:
                 server_packets.append({"type": _UI_PACKET_TYPES[opcode], "bytes": encoded})
+                if metadata:
+                    server_packets[-1].update(metadata)
                 if opcode == ServerProt.IF_OPENTOP[0]:
                     root_packet = server_packets[-1]
                     root_payload = payload
@@ -1042,6 +1049,15 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if 3 + len(pattern) + len(encoded) <= 255:
                 await native.message_public(chat_type, colour, effect, pattern, encoded)
             continue
+        if message.get("type") == "widget_drag":
+            args = [message.get(key) for key in ("sourceWidgetId", "sourceSlot", "sourceItemId",
+                                                 "targetWidgetId", "targetSlot", "targetItemId")]
+            if (widget_actions is not None and all(type(n) is int for n in args)
+                    and widget_actions.accept_request(message, session)
+                    and widget_actions.allows_drag(session, game.bus, *args)):
+                uid, source, item, target_uid, target, other = args
+                await native.if_buttond(uid, source, target, item, other, target_uid=target_uid)
+            continue
         if message.get("type") == "inventory_move":
             backpack = interfaces.inventory << 16
             uid = message.get("uid", backpack)
@@ -1099,6 +1115,12 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                     await native.oploct(149 << 16, source, source_item, loc_id, x, z,
                                            ctrl=target.get("ctrl") is True)
             continue
+        if message.get("type") == "resume_countdialog":
+            amount = message.get("amount")
+            if (type(amount) is int and -(1 << 31) <= amount < 1 << 31
+                    and widget_actions is not None and widget_actions.accept_count(message, session)):
+                await native.resume_countdialog(amount)
+            continue
         if message.get("type") == "resume_namedialog":
             name = message.get("name")
             if isinstance(name, str) and len(name) <= 20 and "\0" not in name:
@@ -1117,6 +1139,13 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                 continue
             sub_op_id = message.get("subOpId", 0)
             if type(sub_op_id) is not int or not 0 <= sub_op_id <= 20:
+                continue
+            if uid >> 16 in (interfaces.bankmain, interfaces.bankside):
+                item = message.get("itemId", -1)
+                if (widget_actions is not None and not sub_op_id and type(item) is int
+                        and widget_actions.accept_request(message, session)
+                        and widget_actions.allows_bank_action(uid, op, slot, item, game.bus, session)):
+                    await native.if_buttonx(uid, op, slot, item)
                 continue
             if (widget_actions is not None and sub_op_id == 0
                     and widget_actions.allows_action(uid, op, slot, game.bus, session)):

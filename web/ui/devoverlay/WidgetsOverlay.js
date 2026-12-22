@@ -209,7 +209,8 @@ export class WidgetsOverlay {
         const manager = this.client.widgetManager;
         const root = manager?.root;
         if (!root || this.canvas.hidden) return;
-        if (this.client.pendingWidgetPacket || root.initializing || root.mountingSubInterface) return this.scheduleDraw();
+        if (this.client.pendingWidgetPacket || root.initializing || root.mountingSubInterface ||
+            root.pendingModalLayout) return this.scheduleDraw();
         const now = performance.now();
         const { hudMaxHz } = getPerformancePolicy();
         const pointer = this.client.widgetPointer;
@@ -299,14 +300,16 @@ export class WidgetsOverlay {
             draw(CHATBOX_PANE);
             draw(PM_CHAT_PANE);
             const modalRectStart = hitRects.length;
-            for (const target of mountedDrawTargets(manager)) draw(target);
+            for (const target of mountedDrawTargets(manager)) draw(target, drag);
+            const modals = new Set([...manager.interfaceParents.values()].filter(p => p.type === 0).map(p => p.group));
             for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
                 const capturesSide = index >= sideRectStart && index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
                     (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
                 const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
                 const capturesModal = index >= modalRectStart &&
-                    (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean));
+                    (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean) ||
+                        (modals.has(widget.groupId) && (widget.fileId !== 0 || widget.type !== 0)));
                 if (capturesSide || capturesMap || capturesChat || capturesModal || isPauseButtonWidget(manager, widget)) {
                     paths.push(`M${x0 * cssScale} ${y0 * cssScale}h${(x1 - x0) * cssScale}v${(y1 - y0) * cssScale}h${(x0 - x1) * cssScale}z`);
                 }
@@ -316,7 +319,8 @@ export class WidgetsOverlay {
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
-                    widget.itemId !== itemId)) this.menu = undefined;
+                    widget.itemId !== itemId || widget.itemQuantity !== this.menu.count ||
+                    manager.groups.get(widget.groupId)?.mountId !== this.menu.mountId)) this.menu = undefined;
                 else {
                     paths.push(`M${x * cssScale} ${y * cssScale}h${width * cssScale}v${height * cssScale}h-${width * cssScale}z`);
                     if (this.menu.submenu) {

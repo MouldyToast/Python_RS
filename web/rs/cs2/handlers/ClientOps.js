@@ -80,6 +80,11 @@ export function registerClientOps(handlers) {
         ctx.pushInt(ctx.context.getStat?.(skillId)?.baseLevel ?? 1);
     });
     handlers.set(Opcodes.IF_CLOSE, ctx => ctx.context.closeModal?.());
+    handlers.set(Opcodes.RESUME_COUNTDIALOG, ctx => {
+        const text = ctx.popString();
+        const amount = /^[+-]?[0-9]+$/.test(text) ? Number(text) : 0;
+        ctx.context.sendResumeCountDialog?.(amount >= -2147483648 && amount <= 2147483647 ? amount : 0);
+    });
     handlers.set(Opcodes.RESUME_NAMEDIALOG, ctx => ctx.context.sendResumeNameDialog?.(ctx.popString()));
     handlers.set(Opcodes.LOGOUT, ctx => {
         // WidgetActionRouter sends the originating component after its onOp listener.

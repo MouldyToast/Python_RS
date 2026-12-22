@@ -265,6 +265,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
 export function renderWidgetTreeGL(renderer, root, options) {
     const {manager, textures, models, hitRects} = options;
 
+    let drag;
     function draw(widget, parentX, parentY, parentClip, dragging = false) {
         if (widget.hidden) return;
         const {width, height} = widget;
@@ -275,7 +276,10 @@ export function renderWidgetTreeGL(renderer, root, options) {
         if (drawClip.x1 <= drawClip.x0 || drawClip.y1 <= drawClip.y0) return;
         if (!dragging && !options.damage) {
             hitRects.push({widget, x, y, ...clip});
-            if (options.drag?.widget === widget) return;
+            if (options.drag?.widget === widget) {
+                drag = options.drag;
+                return;
+            }
         }
         renderer.clip(drawClip);
         const alpha = dragging && widget.dragRenderBehaviour !== 1
@@ -341,7 +345,6 @@ export function renderWidgetTreeGL(renderer, root, options) {
         }
     }
     draw(root, options.origin?.x ?? 0, options.origin?.y ?? 0, options.clip);
-    const drag = options.drag;
     if (drag) draw(drag.widget, drag.x - drag.widget.x, drag.y - drag.widget.y, options.clip, true);
 }
 

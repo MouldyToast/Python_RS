@@ -478,7 +478,7 @@ def count_dialog(session, title, callback, *, busy=False):
     session.pending_input = InputDialog(session, "count", lambda value: callback(abs(value)))
     if busy:
         _claim_busy(session)
-    _runclientscript(session, 108, title)
+    _runclientscript(session, client_scripts.meslayer_mode7, title)
 
 
 def held_item_reply(session, item, callback, *, slot=None):

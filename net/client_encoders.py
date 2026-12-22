@@ -195,6 +195,10 @@ def close_modal():
     return ClientProt.CLOSE_MODAL, b""
 
 
+def resume_countdialog(amount):
+    return ClientProt.RESUME_P_COUNTDIALOG, struct.pack(">i", amount)
+
+
 def resume_namedialog(name):
     buf = JagBuf()
     buf.pjstr(name)

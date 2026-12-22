@@ -222,6 +222,7 @@ export class OsrsClient {
                 this.widgetManager?.invalidateWidgetRender();
             },
         );
+        this.promptId = undefined;
         this.widgetInventories = new Map();
         this.widgetInventorySizes = new Map();
         this.confirmedBackpack = [];
@@ -610,6 +611,10 @@ export class OsrsClient {
             toggleDisplayFps: () => this.toggleDisplayFps(),
             sendChat: (...args) => this.sendChat?.(...args),
             closeModal: () => this.closeModal?.(),
+            sendResumeCountDialog: amount => {
+                this.sendResumeCountDialog?.(amount, this.promptId);
+                this.promptId = undefined;
+            },
             sendResumeNameDialog: name => this.sendResumeNameDialog?.(name),
             sendResumePauseButton: (uid, slot) => {
                 if (this.sendResumePauseButton?.(uid, slot)) {
@@ -686,6 +691,7 @@ export class OsrsClient {
         };
         widgetManager.onLoadListener = (_id, widget) => this.executeWidgetOnLoad(widget);
         widgetManager.onResizeListener = group => this.widgetTransmitProcessor.runListeners(group, "onResize", () => true);
+        widgetManager.onDialogAbortInvoker = group => this.widgetTransmitProcessor.runListeners(group, "onDialogAbort", () => true);
         widgetManager.onSubChangeListener = group => this.widgetTransmitProcessor.runListeners(group, "onSubChange", () => true);
         widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
     }
@@ -968,7 +974,12 @@ export class OsrsClient {
             if (!this.widgetTransmitProcessor?.holdServerClose(payload.targetUid, close)) await close();
             return;
         }
+        if (payload.action === "trigger_ondialogabort") {
+            this.promptId = undefined;
+            return manager.triggerOnDialogAbort();
+        }
         if (payload.action === "run_script") {
+            if (payload.promptId != null) this.promptId = payload.promptId;
             if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === CLIENT_SETUP_ONLOGIN) {
                 // Login and saved-setting resync run after toplevel_init (901).
                 // 876 resets the panel varc without changing the mounted tab.
@@ -1107,6 +1118,7 @@ export class OsrsClient {
             }
             const group = await manager.openSubInterface(target.uid, payload.groupId, payload.mode);
             if (!group || !current()) return;
+            group.mountId = payload.mountId;
             for (const {scriptId, args = []} of postScripts) {
                 this.runWidgetScopedClientScript(target.uid, scriptId, args, scripts);
             }
@@ -1114,7 +1126,12 @@ export class OsrsClient {
             if (!current() || manager.groups.get(group.groupId) !== group) return;
             for (const uid of payload.hiddenUids ?? []) manager.setHidden(manager.getWidgetByUid(uid), true);
             await prepareWidgetKeyListeners(group, this.clientScripts);
-            if (current() && manager.groups.get(group.groupId) === group) this.startClientTickLoop();
+            if (current() && manager.groups.get(group.groupId) === group) {
+                // Modal layout can depend on inventory transmits and a cache size-check
+                // timer. Keep the first frame and its hit regions together until both run.
+                if (payload.mode === 0) root.pendingModalLayout = true;
+                this.startClientTickLoop();
+            }
         } finally {
             root.mountingSubInterface = false;
         }
@@ -1135,8 +1152,7 @@ export class OsrsClient {
                         await manager.triggerResize();
                     }
                     this.varcPersistence?.tryWriteVarcs();
-                    await this.widgetTransmitProcessor.processWidgetTransmits();
-                    if (this.widgetTickLoop === loop) await this.widgetTransmitProcessor.processWidgetTimers();
+                    await this.flushWidgetEvents(loop);
                 });
             } catch {
                 // enqueueWidgetWork reports script errors and leaves the queue usable.
@@ -1144,6 +1160,16 @@ export class OsrsClient {
             if (this.widgetTickLoop === loop) loop.timeout = setTimeout(step, CLIENT_TICK_MS);
         };
         loop.timeout = setTimeout(step, CLIENT_TICK_MS);
+    }
+
+    async flushWidgetEvents(loop) {
+        const root = this.widgetManager.root;
+        try {
+            await this.widgetTransmitProcessor.processWidgetTransmits();
+            if (this.widgetTickLoop === loop) await this.widgetTransmitProcessor.processWidgetTimers();
+        } finally {
+            if (root?.pendingModalLayout) root.pendingModalLayout = false;
+        }
     }
 
     stopClientTickLoop() {
@@ -1360,6 +1386,7 @@ export class OsrsClient {
         const worldView = this.worldViewManager.getWorldView(packet.worldViewId);
         if (packet.type === "npc_spot" && packet.worldViewId !== undefined && !worldView) return;
         const { type, payload } = decodeServerPacket(packet.type, bytes, {
+            promptId: packet.promptId, mountId: packet.mountId,
             preScripts: packet.preScripts, postScripts: packet.postScripts, transfers: packet.transfers,
             varps: packet.varps, varbits: packet.varbits, hiddenUids: packet.hiddenUids, buildBase: packet.buildBase,
             zone: packet.worldViewId === undefined ? this.locZone : worldView?.locZone,

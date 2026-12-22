@@ -1,6 +1,6 @@
 # WebGL interface lifecycle and remaining interfaces
 
-This is a client handover for `rev243_refactor`, starting at `6bb221c2d3edcfba3dbeaabc25857b2b263e0c1f`. Use revision 243 and OpenRS2 cache 2796. The engine roadmap is separate. [TSPS main at inspection](https://github.com/RSPSApp/tsps/tree/531d0799d8b6608a14c5c3449225305c5540a9cd) is the reference. Refetch it before further changes. Paths starting with `client/` or `server/` below refer to TSPS.
+This is a client handover for `rev243_refactor`, starting at `6bb221c2d3edcfba3dbeaabc25857b2b263e0c1f`. Use revision 243 and OpenRS2 cache 2796. The engine roadmap is separate. [TSPS main at inspection](https://github.com/RSPSApp/tsps/tree/6bd43046386989a73c86cca20d567b7077a39acd) is the reference. Refetch it before further changes. Paths starting with `client/` or `server/` below refer to TSPS.
 
 ## Packet and execution trace
 
@@ -19,13 +19,13 @@ This is a client handover for `rev243_refactor`, starting at `6bb221c2d3edcfba3d
 
 Component numbers are revision-243 group and child pairs. See `api/config/refs.py` and `data/osrs-dumps/symbols/component.sym`. These are the affected controls and entry points found in this audit, not a census of cache groups. Paths in the caller column are relative to `content/` unless prefixed by `api/`. Plugin paths are relative to `server/plugins/`.
 
-The common input gap in the tables means a specific failure. The browser receives an open, but `net/browser_widget_actions.py::record` only saves event ranges for its selected groups or the active chat modal. `allows_action` requires a supported group or explicit route, a live mount and a matching handler. `relay_input` has additional inventory, combat and worn-item routes. These protections must be preserved. A CS2 onOp can still run locally when the server action is rejected. For entries marked by code inspection only, no missing opcode or successful render is inferred.
+The common input gap originally included lost grant ranges. The browser now retains ranges for every mounted group. Input still needs a validated route, a live mount and a matching registration. A local CS2 onOp can run even if the server action is rejected. Code inspection alone does not establish a rendering or opcode failure.
 
 ### 1. Inventory transactions and synchronized values
 
 | Interface and controls | Python_RS caller | TSPS reference | Evidence and gap |
 |---|---|---|---|
-| Bank 12:10 tabs, 12:12 items, 12:47/49 deposit, 15:3 inventory | `interfaces/bank/bank.py::open_bank` | `game/model/container/impl/Bank.ts::open` under elvarg, `objects/BankBooths.plugin.js` | Both panes drew twice. The generic input route excludes 12 and 15. The current drag path handles backpack and equipment. Check bank transmission 95, inventory 93, visible-to-real slot mapping, notes and amount prompts before enabling transactions. |
+| Bank 12:10 tabs, 12:12 items, 12:47/49 deposit, 15:3 inventory | `interfaces/bank/bank.py::open_bank` | `game/model/container/impl/Bank.ts::open` under elvarg, `objects/BankBooths.plugin.js` | Originally display only. Verified native-backed transfers, quantity input, note mode, placeholders, filtered slots, equipment and drag actions in Chromium. See the bank checkpoint below for evidence and limits. |
 | Deposit box 192:24/30/31, 35–39 | `interfaces/bank/deposit_box.py::open_deposit_box` | `objects/BankDepositBooth.plugin.js` | Code inspection. Missing validated 192 action path for carried and worn items and amount changes. |
 | Shared storage 724:10/18 and 725:0 | `interfaces/bank/group_storage.py::open_group_storage` | `interface/GroupStorage.plugin.js`, `interface/groupstorage/{View,Items,Session}.GroupStorage.js` | Code inspection. Both groups outside the action gate. Verify shared updates and release on close or disconnect with two sessions. |
 | Bank slot locks 906:8/10/11 and tutorial highlight 664:9/31/32 | `interfaces/bank/slot_locks.py`, `interfaces/bank/bank_tutorial.py` | `interface/banksettings/DepositLocks.BankSettings.js`, `interface/BankTutorial.plugin.js` | Code inspection. Check actual mount and lock variables first. Nested bank tutorial pauses are outside the chat and sailing continuation routes. |
@@ -35,7 +35,7 @@ The common input gap in the tables means a specific failure. The browser receive
 | Item sets 451:2 and 430:0 | `grand_exchange/item_sets.py::open_sets` | `interface/grandexchange/Sets.GrandExchange.js` | Code inspection. Both groups excluded. Check slot mapping and exchange response in both directions. |
 | Guide prices 464:2/10/12 and 238:0, items kept on death 4:5–10/14–18 | `interfaces/equipment_tab.py::open_prices` and `open_deathkeep` | `interface/PriceChecker.plugin.js`, `interface/ItemsKeptOnDeath.plugin.js` | Launch buttons are routed. Those Python functions only open the panels. Verify actual valuation, risk data and container setup before adding actions. Equipment stats 84:10–20 and side 85:0 have separate validated routing. |
 
-Start with a single bank withdrawal and deposit. Follow one granted slot from `if_set_events` to the existing native registration, reject forged, stale and out-of-range clicks, and compare authoritative inventories after reopen. Preserve modal pair, item, slot, op and session ownership checks. Extending the group set alone cannot establish correctness.
+The initial withdrawal and deposit milestone is complete. Preserve modal pair, item, slot, op and session ownership checks when extending input to the deposit box.
 
 ### 2. Dialogues, portraits and production interfaces
 
@@ -60,10 +60,102 @@ For portraits, trace the TSPS model suppliers into the GL widget renderer before
 - Trace a new missing group by recording native opcode and payload, target, active parent, first failing CS2 ID and program counter, listener identity, effective visibility, rendered rectangle, outbound action and server grant. Compare against TSPS before implementing any missing opcode. Several native encoders including model, angle, position, colour and scroll updates have no generic browser forwarding here. Establish a live caller before extending them. No global native transport replacement is needed.
 - For every change run cold, cached, close during load, replace, reconnect and stale-input cases. Use `python -m tools.verify --full` with the real cache and its browser lock. Keep raid content and the engine refactor separate.
 
-## Verification record
+## Verification record at 35abadab
 
 - Final `python -m tools.verify --full` on 2796 passed 346 Node, 2,061 Python including seven NativeLoginTests, and the separate four-login Chromium integration test. Zero skips. First login, tab changes, equipment, fairy rings, world map, logout, returning welcome and Play, inventory, Escape and mobile bypass ran against the local server.
 - Earlier runs exposed a stale mock, early ticking of a bare frame and one timeout on the account-summary to quests sequence. The fixture now exposes the same tree methods as the manager. The fresh-root tick regression is covered by the original cache assertion. The timeout did not recur in the final suite, one traced cycle or three consecutive rapid cycles through 629:43, 259, 712:3 slots 3/4 and 399. Its cause remains unconfirmed.
 - Additional Chromium 149 SwiftShader probes used real cache assets and isolated saves. Board and Disembark through the actual menu at object 59835 near (3051, 3193) each ran twice. Every transition had two scoped 948 calls, no standalone 948 and one observed opacity peak, with no overlay quad before initialization. Minimap went from 2 back to 0. The active tab changed between 593 and 937. Software rendering sampled few intermediate frames on the cold run. These checks do not measure deck frame latency.
 - Server content functions opened bank, supply shop, cargo, settings 134, map 595 and dialogues twice. Screenshots and mounted state verified presentation. Bank → shop → bank within one batch retained the bank pair. Moving the gameframe 161 → 164 → 161 retained the bank mounts. Actual clicks returned exactly one response per page on both passes for message, NPC, player, choice, destroy confirmation and skill selection. No purchase, withdrawal or cargo transfer is claimed.
 - Regression tests cover non-fade scoped ordering and independent scripts, listener cursors and deduplication, interrupted loads, transfers, resize, VM operations, pause authorization, packet routing and same-page reopens. The extra local probes are separate from the checked-in suite.
+
+## Bank interaction checkpoint
+
+Python_RS started at `35abadabac2f45aaabe3a316884749c7c697e947` on `rev243_refactor`. The bank work uses revision 243, cache 2796 and [TSPS main](https://github.com/RSPSApp/tsps/tree/6bd43046386989a73c86cca20d567b7077a39acd) at `6bd43046386989a73c86cca20d567b7077a39acd`. The traced paths were unchanged from the local TSPS reference `531d0799d8b6608a14c5c3449225305c5540a9cd` through that upstream comparison. The checkout fast-forwarded to `0ef47975938a2cbfa4f8d2481004834fdf7236e4` for delivery. Its 18 scenery and rendering files did not overlap the bank changes. The bank diff was byte-identical across the refresh. The engine checkpoint is unchanged.
+
+### Trace and implementation
+
+1. In TSPS, `BankBooths.plugin.js` takes `openBankFromBooth → openBankFromInteraction → openBank → Bank.open`. Inspect `server/src/main/typescript/elvarg/game/model/container/impl/Bank.ts`. A new bank session resets note mode. The server sets banking status, clears input, sorts tabs, supplies varps and varbits, sends 917, mounts 12 and 15 and grants flags. Follow `PacketSender.sendSubInterface → mountSubInterface` and `ClientProtocol.encodeWidgetOpenSub`, then `Bank.refreshItems → sendBankSnapshot → sendItemContainer`. Compare the toggle registrations in `BankSettings.plugin.js` and the separate restricted flow in `BankTutorial.plugin.js`.
+2. Python's `BankOpenScript.startup` registers generic Bank location and NPC ops. `open_bank` now resets note mode on a fresh writable open before the existing view/varp flush. `if_open_main_side_pair → _open_modals` mounts the panes. Native event ranges, capacity text, side operations, tab compression, worn bonuses, `display_modal_inventories` and `inv_send` remain authoritative. `relay_ticks` mirrors actual mounts and both words of IF_SETEVENTS_V2. It no longer discards grants for mounted groups outside ACTION_INTERFACES. Recording a range alone grants no browser action.
+3. Trace `ServerBinaryDecoder → inboundUi → OsrsClient.mountSubInterface → WidgetManager`. Cache onLoad and `WidgetTransmitProcessor.processWidgetTransmits` create and refresh children. In Python_RS follow `applyServerPacket`, `applyInventoryUpdate` and the existing transmit processor for inventory 95, backpack 93 and worn 94. Preserve the native slot. TSPS flattens separate tabs in `Bank.layout` and resolves the display index in `resolveDisplaySlot`. Python already transmits a single packed bank. A filtered child keeps its original index even when it appears first. Search runs in the cache message layer, with tab reset via the native search button.
+4. `renderWidgetTree` and `WidgetsOverlay` retain clipped hits, capture visible modal content and draw a dragged widget once. `WidgetInputController`, menu utilities, `widgetPrimaryAction` and `WidgetActionRouter` follow the TSPS click/listener and `dispatchWidgetOperation` path. Operate on the original child. Reject changed menus and changed mounts. Allow an onOp to rebuild a matching tab (504) or consume its own confirmation. Strict identity alone lost these operations. The widget queue may also rebuild a child before its listener starts. Within the same interface parent the router resolves the live slot and checks item, quantity, action and listener arguments. A different mount or changed operation cancels dispatch. Static worn buttons take the item displayed by their child. `WidgetFlags` handles ten legacy flag bits and up to 32 V2 operations. Revision 243 also supplies low operations in the separate mask. Target bits cannot authorize Examine 11.
+5. `WidgetInteractionController → interaction/widgetDragHelpers → input/widgetReleaseInput` uses the drag parent depth and snapshots both items before onDragComplete. `outgoing/bank` sends both components. Only standard inventory/equipment retains its local slot prediction. In TSPS, `NetworkBuilder` routes to `Bank.handleDrag → abortingPrompt → dragBankWidget` or `Bank.handleWidgetAction → abortingPrompt → handleBankWidget`. In Python, `relay_input` uses the existing native client and revision-243 IF_BUTTONX and IF_BUTTOND. `net/interface_codecs.py` decodes IF_BUTTON as the component alone and IF_BUTTONX with slot, object and operation. Drag has two separate endpoints in the existing 16-byte format. `PlayerInputProcess._handle_if_button` tries configured, item and ordinary button handlers in order. `_handle_component_pair` resolves the registered drag pair. `script_dsl`, `bank_item_ops`, `bank_reorder`, `bank_transactions` and `bank_storage` retain transaction, interruption and resync ownership.
+6. The browser adapter checks the current writable session, main/side targets, modal and inventory identity, action registration, both permission copies for dynamic slots, item and target identity, mount and increasing request number. The server still validates again at dispatch. Counts from script 108 or confirmation 4212 bind to the original InputDialog. `ClientOps` 3104 parses a signed int and `sendResumeCountDialog` sends native packet 58 through `_handle_resume_countdialog → resume_input`. TRIGGER_ONDIALOGABORT now runs mounted listeners via `WidgetManager`. Supported overlay ops, pause buttons and unrelated action gates stay restricted.
+7. Script 681 previously stopped at 3104. Incinerator script 1317 stopped at instruction 354 on 1110. Traced `WidgetOps.ts` CC/IF_SETMODELANIM and implemented 1110/2110 with frame reset and invalidation only on sequence change. This enables confirmation. Type-6 frame advancement and portrait rendering remain separate work.
+
+### Real browser evidence
+
+Used isolated temporary saves, Chromium 149 with SwiftShader and the actual WebGL bridge connected to the local native server. Test setup supplied known item stacks and positions. Probes observed outbound messages, cache widget state, screenshots and authoritative inventories. Server setup calls opened controlled cases. Mouse and keyboard drove the operations below, including repeated Bank menu opens at Varrock west booth 10583 (3186,3438).
+
+| Area | Observed result |
+| --- | --- |
+| First round trip | Before the fix both clicks left the balances unchanged. With the fix, coins in slot 0 went 100000 → 99999 → 100000 in the bank and 50 → 51 → 50 in the backpack. Both widgets redrew. One action per click. Repeating via the booth used separate mounts and backpack slot 1. |
+| Quantities | Withdraw and deposit 1, 5, 10, typed X, remembered 123, All, withdrawal All-but-1 and bulk inventory deposit. Repeated X with 23 on a fresh page returned to 100049 banked and one carried. Examine 11 returned the nature rune description. |
+| Forms and space | Withdrew ten 1511 as 1512 and deposited them back as logs. With 101 logs and an empty pack, unnoted All moved 28 and left 73. A further hammer could not fit. Fill All added 792 fillers. 800/800 rejected a new stack without losing either rune. Clear-All and confirmation restored 8/800. Depositing one rune then showed 9/800. After a fresh open with note mode previously enabled, the next single withdrawal gave 1511. The backpack and bank held one and 99 respectively. |
+| Tabs and search | Swap, insert, backpack reorder, grid to new tab, two tab icons reordered, tab selection and collapse. Withdrew 1513 from the selected tab. Typing `fire` filtered to item 554 at real slot 7. Clicking the first visible result changed 200 to 199, increased the carried stack by one and left the server on tab 0. |
+| Settings and confirmations | Toggled the inventory deposit button both ways. Placeholder for 2347 produced 13884 × 0. Tested individual release and bulk release through 289:8. Dropping test rune 561 on the incinerator left it intact. Confirming 12:55 child 9 removed bank slot 8 and left the carried rune untouched. |
+| Equipment | Wielded 4151 from the side panel, deposited worn gear via 12:49 and used the individual worn Bank operation on 12:71. |
+| Lifetime | Another operation dismissed an amount prompt. Close restored the inventory. Escape with varbit 4681 enabled cleared pending input and both panes. Rapid bank → supply shop → bank replacement accepted the current action. No world click through blank bank content. After actual logout, same-page login and Play, all saved bank and backpack slots matched. Another transfer pair restored both snapshots. |
+| Other interfaces | Checked 161 → 164 → 161 retention, two cycles of message, NPC, player, choice, confirmation and skill selection. Actual Board and Disembark on 59835 each had two scoped 948 calls, opaque black, minimap 2 → 0 and combat/sailing tabs 593 → 937 → 593. Opened cargo 943/944 from server content aboard and closed with Escape. No cargo or shop transaction claim. |
+
+One cold test opened the bank directly during login. The grid moved between pointer positioning and press. The recorded press hit empty slot 32 and correctly sent no transaction. An early probe also expected a gap after withdrawing a whole stack. Rechecked the actual packed slot identities. A cold booth trace then captured the same displacement from y=220 to y=79 before input. TSPS processes transmits, timers and script events synchronously in the client tick. See also the tab-switch caller of `OsrsClient.flushWidgetEvents` in `WidgetsOverlay.ts`. Here JS5 can suspend those listeners. `mountSubInterface` now marks a modal layout pending until `flushWidgetEvents` finishes the normal transmit and timer pass. The overlay holds presentation and hit testing together, without an extra tick or timeout. On the final cold and repeated booth run, the only observed first-slot rectangle was (175,79)–(211,111) with item 995 and Withdraw-1. No intermediate empty item or displaced row was observed. The missing opcodes and lost tab/confirmation operations were reproduced and retested after their fixes. No recurring script error or duplicate transmission was seen on the corrected paths. These are observed runs, not exhaustive frame or network-race coverage.
+
+### Automated evidence
+
+On 35abadab, `python -m tools.verify --full` passed 354 Node tests, 2,067 Python tests (including all seven NativeLoginTests) and the separate Chromium four-login integration test on 2796. Zero skips, errors or failures. The browser sequence covered first login, Play, Escape, mobile bypass, settings, inventory, equipment, world map and fairy rings. Assertions and timeouts are unchanged. One earlier run passed the journal transitions but missed Shift-click Drop on shark 385 during Play. The trace had no drop packet and the shark stayed in its slot. The subsequent full run and a separate traced Play run passed. The isolated trace showed the cache listener selecting operation 7. The earlier miss remains unexplained.
+
+Two new Python tests passed alone but failed during discovery. Seeding the process-wide stackable cache with an empty set reproduced both. The fixture now isolates that cache while loading revision-243 definitions, following the existing bank tests. The same deliberately seeded run passed all six and restored the previous cache.
+
+The previously intermittent Account Summary → Quest List timeout recurred on first login and on returning Play. Diagnostics showed a valid click on 712:3 slot 3, op mask 1, then a new child before script 1601 ran. The listener returned false and no message was sent. Compared TSPS `widgetInputSetup.collectFromAllRoots`, `widgetClickInput`, `WidgetActionRouter.dispatchWidgetOperation`, `OsrsClient.executeScriptListener` and `widgetActionPayload.resolveTransmitFlagWidget`. The JS client has an asynchronous script queue. The live-child check above handles this difference. A regression test replaces the row during queueing and also rejects different listeners, labels, items and reopened parents. Six additional rapid cycles through summary, quests and tasks returned the expected groups and masks in Chromium.
+
+`tests/test_web_bank.py` replays native grants through the relay and packet dispatcher. It exercises transfer and drag replay, permission disagreement, wrong session, wrong modal, read-only mode, replaced containers, stale prompts, changed items, invalid slots, types, operations and note reset. `tests/test_web_bank.mjs` covers signed input, operation masks, onOp child replacement/removal, drag snapshots and model-sequence changes. The browser probes above are separate from these deterministic tests.
+
+### Boundaries and next responsibility
+
+- **Different server representations.** TSPS can retain internal gaps until reopening. Python's tested packed layout calls `bank_slot_freed → trim_tab` immediately. Changing that invariant would affect native storage and callers. No second layout or bank mutation logic was added in JS. TSPS also accepts some cross-pane drag transfers for which Python has no registered drag pair. Use supported click transfers.
+- **Partial or unverified.** No claim for every toggle, looting bag variant, tab heading drop, per-tab placeholder release, metadata-bearing copies with the same item ID, all screen sizes or every close-during-load race in a live bank. The native item check identifies slot and object ID. Request numbers suppress exact repeats within a connection, while distinct clicks remain distinct. Potion storage selection does not establish working potion transactions. The existing side-operation handlers determine which item-specific actions exist.
+- **Separate interfaces.** Deposit boxes, group storage, slot locks, tutorial highlights, shops and GE retain the status in the inventory above. The shared mechanisms are available for future validated routes. They do not authorize these interfaces.
+- **Next.** Start with deposit box 192. Trace one carried and one worn deposit, amount prompt, cancellation and stale close, then cover the remaining bank-related interfaces. Continue with shops and stock synchronization, cargo transactions and sailing interfaces, GE, dialogue portraits and animated models, production/crafting, then remaining interfaces and lifecycle gaps.
+
+### Bank changes on top of 0ef47975
+
+The table combines Git name-status and numstat with rename detection. A means added and M means modified.
+
+| Change | Path | Added | Removed | Responsibility |
+| --- | --- | ---: | ---: | --- |
+| M | `Python_RS-WebGL-Interfaces.md` | 97 | 5 | Interface inventory, trace and evidence |
+| M | `api/config/refs.py` | 1 | 0 | Name script 108 |
+| M | `api/player_output/ui_api.py` | 1 | 1 | Use the shared count script reference |
+| M | `content/interfaces/bank/bank.py` | 2 | 0 | Reset note mode on fresh open |
+| M | `content/interfaces/bank/bank_reorder.py` | 3 | 3 | Share the tab icon validator |
+| M | `net/browser_server.py` | 30 | 1 | Relay mount and prompt identities, dialog abort, drag and count |
+| M | `net/browser_widget_actions.py` | 136 | 5 | Mirror grants and validate bank requests |
+| M | `net/client_encoders.py` | 4 | 0 | Encode signed count replies |
+| M | `net/native_client_r243.py` | 8 | 2 | Forward drag endpoints and count replies |
+| A | `tests/test_web_bank.mjs` | 151 | 0 | Client input and CS2 regressions |
+| A | `tests/test_web_bank.py` | 149 | 0 | Browser relay and native bank regressions |
+| M | `web/game/OsrsClient.js` | 30 | 3 | Bind mount, prompt and abort lifecycle |
+| M | `web/game/OsrsClientApp.js` | 2 | 0 | Connect outgoing drag and count senders |
+| M | `web/game/widgets/WidgetActionRouter.js` | 38 | 8 | Preserve an operation across its own redraw |
+| M | `web/game/widgets/WidgetInputController.js` | 14 | 5 | Hit selection and stale menu checks |
+| M | `web/game/widgets/WidgetInteractionController.js` | 8 | 5 | Capture drag mount, parent and target |
+| M | `web/game/widgets/input/widgetDragInput.js` | 1 | 1 | Share drop target flag |
+| M | `web/game/widgets/input/widgetReleaseInput.js` | 26 | 8 | Snapshot drag endpoints before CS2 completion |
+| A | `web/game/widgets/interaction/widgetDragHelpers.js` | 8 | 0 | Resolve drag ancestor |
+| M | `web/network/packet/ServerBinaryDecoder.js` | 5 | 2 | Decode dialog abort and browser metadata |
+| A | `web/network/serverConnection/outgoing/bank.js` | 13 | 0 | Send drag and count messages |
+| M | `web/network/serverConnection/outgoing/widgets.js` | 8 | 2 | Identify requests per mount |
+| M | `web/rs/cs2/Opcodes.js` | 3 | 0 | Name count and model opcodes |
+| M | `web/rs/cs2/handlers/ClientOps.js` | 5 | 0 | Handle count input |
+| M | `web/rs/cs2/handlers/WidgetOps.js` | 10 | 1 | Extended actions and model sequences |
+| M | `web/ui/devoverlay/WidgetsOverlay.js` | 8 | 4 | Modal pointer coverage and menu lifetime |
+| A | `web/widgets/WidgetFlags.js` | 8 | 0 | Share flags and operation checks |
+| M | `web/widgets/WidgetManager.js` | 8 | 0 | Invoke dialog abort listeners |
+| M | `web/widgets/gl/widgetsGl/renderWidgetTree.js` | 5 | 2 | Draw drag in the owning layer |
+| M | `web/widgets/menu/utils.js` | 4 | 2 | Filter menu operations |
+
+| Category | Files | Added | Removed | Net |
+| --- | ---: | ---: | ---: | ---: |
+| Production | 27 | 389 | 55 | +334 |
+| Tests | 2 | 300 | 0 | +300 |
+| Documentation | 1 | 97 | 5 | +92 |
+| Data | 0 | 0 | 0 | +0 |

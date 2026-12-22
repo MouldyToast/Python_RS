@@ -1,5 +1,5 @@
 // Cache completion precedes the inventory prediction, as in TSPS widgetReleaseInput.ts.
-import { BACKPACK_INVENTORY_ID } from "../../OsrsClient.js";
+import { BACKPACK_INVENTORY_ID, INVENTORY_GROUP_ID, EQUIPMENT_SIDE_GROUP_ID } from "../../OsrsClient.js";
 import { DRAG_TARGET } from "./widgetDragInput.js";
 
 function resolveInventoryDropTargetSlot(manager, parent, x, y) {
@@ -42,11 +42,29 @@ export function completeInventoryDrag(client, drag, position, {x, y}, target, se
     });
 }
 
-export function completeWidgetDrag(client, drag, position, pointer, parent, send, hit) {
-    if (drag.click) return completeInventoryDrag(client, drag, position, pointer, parent, send, hit);
-    const {widget} = drag;
-    return client.enqueueWidgetWork(() => client.executeScriptListener(widget, widget.onDragComplete, {
-        mouseX: Math.trunc(position.x - drag.parent.x + (drag.parent.widget.scrollX ?? 0)),
-        mouseY: Math.trunc(position.y - drag.parent.y + (drag.parent.widget.scrollY ?? 0)),
-    }, undefined, "onDragComplete"));
+export function completeWidgetDrag(client, drag, position, pointer, parent, send, hit, sendDrag) {
+    const {widget, mountId} = drag;
+    if (drag.click && (widget.groupId === INVENTORY_GROUP_ID || widget.groupId === EQUIPMENT_SIDE_GROUP_ID)) {
+        return completeInventoryDrag(client, drag, position, pointer, parent, send, hit);
+    }
+    // Bank drag scripts can swap both visual items. Snapshot their identities first.
+    const targetItem = hit?.itemId ?? -1;
+    return client.enqueueWidgetWork(async () => {
+        const manager = client.widgetManager;
+        const current = w => manager.getWidgetByUid(w.uid) === w && !manager.isEffectivelyHidden(w.uid);
+        if (!current(widget) || widget.itemId !== drag.itemId || widget.itemQuantity !== drag.count ||
+            manager.groups?.get(widget.groupId)?.mountId !== mountId) return;
+        const target = parent && hit && current(hit) && (hit.itemId ?? -1) === targetItem &&
+            (manager.getWidgetFlags(hit) & DRAG_TARGET) ? hit : undefined;
+        const root = manager.root;
+        await client.executeScriptListener(widget, widget.onDragComplete, {
+            mouseX: Math.trunc(position.x - drag.parent.x + (drag.parent.widget.scrollX ?? 0)),
+            mouseY: Math.trunc(position.y - drag.parent.y + (drag.parent.widget.scrollY ?? 0)),
+            dragTarget: target,
+        }, undefined, "onDragComplete");
+        if (target && root === manager.root && mountId != null && manager.groups.get(widget.groupId)?.mountId === mountId) {
+            sendDrag(widget.id ?? widget.uid, widget.childIndex ?? -1, drag.itemId ?? -1,
+                target.id ?? target.uid, target.childIndex ?? -1, targetItem, mountId);
+        }
+    });
 }

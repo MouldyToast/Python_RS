@@ -1,5 +1,6 @@
 // Widget pointer capture and drag lifecycle adapted from TSPS.
 import { CLIENT_CYCLE_MS, DRAG_TARGET, clampDragTarget } from "./input/widgetDragInput.js";
+import { resolveClickedWidgetParent } from "./interaction/widgetDragHelpers.js";
 import { completeWidgetDrag } from "./input/widgetReleaseInput.js";
 
 import { processWidgetHoldInput } from "./input/widgetHoldInput.js";
@@ -7,20 +8,22 @@ import { processWidgetHoldInput } from "./input/widgetHoldInput.js";
 const cycle = () => Math.floor(performance.now() / CLIENT_CYCLE_MS);
 
 export class WidgetInteractionController {
-    constructor(client, overlay, send) {
+    constructor(client, overlay, send, sendDrag) {
         this.client = client;
         this.overlay = overlay;
         this.send = send;
+        this.sendDrag = sendDrag;
     }
 
     pickUp(event, widget, x, y, click, offset) {
         const manager = this.client.widgetManager;
         if (this.held || !(widget.onDrag || widget.onDragComplete) || !(widget.isDraggable || ((manager.getWidgetFlags(widget) >> 17) & 7))) return;
         const rect = this.overlay.hitRects.find(entry => entry.widget === widget);
-        const parentWidget = widget.dragRenderArea ?? manager.getWidgetByUid(widget.parentUid);
+        const parentWidget = resolveClickedWidgetParent(manager, widget);
         const parent = this.overlay.hitRects.find(entry => entry.widget === parentWidget);
         if (!rect || !parent) return;
         this.held = {
+            mountId: manager.groups?.get(widget.groupId)?.mountId,
             widget, parent, click, x, y, pointerId: event.pointerId, cycle: cycle(),
             startX: rect.x, startY: rect.y, offsetX: offset?.x ?? x - rect.x, offsetY: offset?.y ?? y - rect.y,
             itemId: widget.itemId, count: widget.itemQuantity, dragging: !!offset,
@@ -133,15 +136,15 @@ export class WidgetInteractionController {
             const position = clampDragTarget({...held, x, y}, held.parent);
             const manager = this.client.widgetManager;
             const hit = parent && this.overlay.hitRects.findLast(({widget, x0, x1, y0, y1}) =>
-                widget.parentUid === parent.widget.uid && widget !== held.widget &&
+                widget !== held.widget &&
                 x >= x0 && x < x1 && y >= y0 && y < y1 && (manager.getWidgetFlags(widget) & DRAG_TARGET));
             const visual = this.overlay.drag;
-            void completeWidgetDrag(this.client, held, position, {x, y}, parent, this.send, hit)
+            void completeWidgetDrag(this.client, held, position, {x, y}, parent, this.send, hit?.widget, this.sendDrag)
                 .finally(() => {
                     if (this.overlay.drag !== visual) return;
                     this.overlay.drag = undefined;
                     this.overlay.requestRender();
-                }).catch(() => {});
+                }).catch(error => console.warn("Widget drag failed", error));
         } else if (!cancelled) {
             held.click?.();
         }

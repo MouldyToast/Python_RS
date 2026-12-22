@@ -10,6 +10,8 @@ import { findWidgetAtPoint, processWidgetClickInput, processWidgetPressInput } f
 import { processWidgetShortcutInput } from "./input/widgetShortcutInput.js";
 import { WidgetActionRouter } from "./WidgetActionRouter.js";
 import { WidgetInteractionController } from "./WidgetInteractionController.js";
+import { sendWidgetDrag } from "../../network/serverConnection/outgoing/bank.js";
+import { getDragDepth } from "../../widgets/WidgetFlags.js";
 import { sendInventoryMove } from "../../network/serverConnection/outgoing/widgets.js";
 import { EQUIPMENT_SIDE_GROUP_ID, INVENTORY_GROUP_ID } from "../OsrsClient.js";
 import { getPrimaryWidgetAction } from "./input/widgetPrimaryAction.js";
@@ -32,7 +34,8 @@ export class WidgetInputController {
         this.client = client;
         const router = new WidgetActionRouter(client, getSocket);
         const interaction = new WidgetInteractionController(client, overlay,
-            (...args) => sendInventoryMove(getSocket(), ...args));
+            (...args) => sendInventoryMove(getSocket(), ...args),
+            (...args) => sendWidgetDrag(getSocket(), ...args));
         client.widgetInteraction = interaction;
         const manager = () => client.widgetManager;
         const handleAction = (...args) => {
@@ -48,8 +51,9 @@ export class WidgetInputController {
             if (widget) return overlay.hitRects.find(hit => hit.widget === widget);
         };
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
-            (widget.groupId === INVENTORY_GROUP_ID || widget.groupId === EQUIPMENT_SIDE_GROUP_ID) &&
-            widget.childIndex >= 0 && widget.itemId >= 0 && !widget.hidden);
+            widget.childIndex >= 0 && !widget.hidden && (
+                ((widget.groupId === INVENTORY_GROUP_ID || widget.groupId === EQUIPMENT_SIDE_GROUP_ID) && widget.itemId >= 0)
+                || (getDragDepth(manager().getWidgetFlags(widget)) && widget.actions?.some(Boolean))));
         const contextWidget = event => inventoryItem(event) ?? findWidgetAtPoint(overlay, event,
             node => deriveMenuEntriesForWidget(manager(), node).length > 0);
         const inventoryEntries = widget => {
@@ -85,7 +89,8 @@ export class WidgetInputController {
             const transformed = client.clientPlugins?.transformMenuEntries(rows, {surface: "widget", widget}) ?? rows;
             if (!transformed.length) return;
             const menu = openWidgetMenu(overlay.layoutViewport, widget, transformed, font(), x, y);
-            setMenu({...menu, itemId: widget.itemId, selection: client.clientState.selectedItem});
+            setMenu({...menu, itemId: widget.itemId, count: widget.itemQuantity,
+                mountId: manager().groups?.get(widget.groupId)?.mountId, selection: client.clientState.selectedItem});
         };
         const hoverMenu = (x, y) => {
             const menu = overlay.menu;
@@ -124,6 +129,7 @@ export class WidgetInputController {
                 }
                 if (choice?.onClick) choice.onClick(event);
                 else if (choice?.op !== undefined && menu.widget.itemId === menu.itemId &&
+                    menu.widget.itemQuantity === menu.count && manager().groups?.get(menu.widget.groupId)?.mountId === menu.mountId &&
                     menu.selection === client.clientState.selectedItem) {
                     handleAction(menu.widget, choice.op, choice.opSubIndex, choice.target ?? menu.target);
                 } else client.clearItemSelection();
@@ -161,9 +167,12 @@ export class WidgetInputController {
             }
             const entries = inventoryEntries(item);
             const itemId = item.itemId;
+            const count = item.itemQuantity;
+            const mountId = manager().groups.get(item.groupId)?.mountId;
             const selection = client.clientState.selectedItem;
             interaction.pickUp(event, item, x, y, () => {
-                if (manager().getWidgetByUid(item.uid) === item && item.itemId === itemId &&
+                if (manager().groups.get(item.groupId)?.mountId === mountId && item.itemQuantity === count &&
+                    manager().getWidgetByUid(item.uid) === item && item.itemId === itemId &&
                     selection === client.clientState.selectedItem && !manager().isEffectivelyHidden(item.uid)) useItem(item, entries, x, y);
             });
         });

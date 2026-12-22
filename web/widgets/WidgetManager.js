@@ -229,6 +229,14 @@ export class WidgetManager {
         if (this.rootRequest === request) await this.onInterfaceClose?.(parent.group);
     }
 
+    async triggerOnDialogAbort() {
+        const request = this.rootRequest;
+        for (const group of this.groups.values()) {
+            if (request !== this.rootRequest) return;
+            await this.onDialogAbortInvoker?.(group);
+        }
+    }
+
     async triggerOnSubChange() {
         const root = this.root;
         for (const group of this.groups.values()) {

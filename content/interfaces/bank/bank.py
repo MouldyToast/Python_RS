@@ -51,6 +51,8 @@ def _send_capacity(session):
 
 def open_bank(session, server, *, tutorial=False):
     bank = get_inv(session, INV_BANK)
+    if not tutorial and not is_bank_open(session):
+        session.varps.set_varbit(refs.varbits.bank_withdrawnotes, 0)
     bank_side_view.set_view(session, bank_side_view.VIEW_ITEMS)
     _flush_varps(session)
     if_open_main_side_pair(session, *BANK_MODAL, transparency=-2, read_only=tutorial,
