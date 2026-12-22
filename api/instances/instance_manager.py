@@ -439,6 +439,7 @@ class InstanceManager:
     def _notify_leave(self, player, session, *, logout=False):
         try:
             self._publish("instance_player_leave", player=player, logout=logout,
+                          _error_logger=logger if logout else None,
                           instance=session, key=session.key, instance_id=session.id,
                           owner_id=session.owner)
         except Exception:

@@ -415,9 +415,13 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
 
 
 def clear_route(session):
-    _interrupt_movement(session)
-    _end_walk(session)
-    _reset_route(session)
+    try:
+        _interrupt_movement(session)
+    finally:
+        try:
+            _end_walk(session)
+        finally:
+            _reset_route(session)
 
 
 def _reset_route(session):

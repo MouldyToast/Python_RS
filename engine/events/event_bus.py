@@ -31,15 +31,21 @@ class EventBus:
         OpenRune: eventBus.subscribeUnbound(T::class.java, action)"""
         self._unbound.setdefault(event_type, []).append(handler)
 
-    def publish_unbound(self, event_type, **kwargs):
+    def publish_unbound(self, event_type, *, _error_logger=None, **kwargs):
         """Fire all unbound handlers for this event type.
         OpenRune: eventBus.publish(event: UnboundEvent)
         Returns True if at least one handler fired."""
         handlers = self._unbound.get(event_type)
         if not handlers:
             return False
-        for h in handlers:
-            h(**kwargs)
+        for handler in handlers:
+            try:
+                handler(**kwargs)
+            except Exception:
+                # Teardown must reach every subscriber. Other events propagate.
+                if _error_logger is None:
+                    raise
+                _error_logger.exception("%s handler failed: %r", event_type, handler)
         return True
 
     # ── keyed (single handler per key) ─────────────────────────

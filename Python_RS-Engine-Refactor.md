@@ -8,13 +8,13 @@
 
 ## Current checkpoint
 
-**C1 verified.** The nine [original passes](#completed-work) and the
+**C1 and C2 verified.** The nine [original passes](#completed-work) and the
 [review at cfec4b5](https://github.com/MouldyToast/Python_RS/tree/cfec4b5e3d8a51c790ba0172bcd60d2a2457999c)
 remain the basis for consolidation against [pinned OpenRune][or].
 
-**Next action — C2 only.** Read [PlayerLogoutProcess](engine/process/player_logout_process.py)
-in full and reproduce the failed movement completion during queue_logout
-before editing. Follow [AGENTS.md](AGENTS.md).
+**Next action — C2.1 only.** Read [GroundObjRegistry](engine/game/ground_obj.py)
+in full. Trace the existing zone processor and every delivery caller before
+changing packet timing. Follow [AGENTS.md](AGENTS.md).
 
 ## Roadmap
 
@@ -64,18 +64,34 @@ cancellation or failure handling.
   Unchanged first login and the complete native/WebGL sequence (first login,
   Play, Escape, mobile) passed on rerun. No skips or manual gameplay.
 
-- [ ] **C2. Guarantee logout and isolate cleanup failures (1, 2, 8).**
-  [PlayerLogoutProcess](engine/process/player_logout_process.py) sets the
-  logout reason before cancellation and queues removal afterwards. A failing
-  movement completion left the session offline, registered and absent from
-  the removal queue. Retrying did nothing. Separately, a failed [friend
-  notification](api/social/social.py) stopped later [logout listeners](engine/events/event_bus.py).
+- [x] **C2. Guarantee logout and isolate cleanup failures (1, 2, 8).**
+  Reproduced stranded removal after a movement error and skipped subscribers
+  after a failed friend write. Like OpenRune LogoutTabScript and
+  PlayerLogoutProcess, keep requests separate from final removal. Both
+  buttons, disconnects, failed admission, reconnect and shutdown already
+  converge on [PlayerLogoutProcess](engine/process/player_logout_process.py).
+  It now reserves removal before cancellation and consumes each entry once.
+  Route reset survives throwing callbacks. Preserve Python's instance exit
+  before saving and pet and sailing disposal afterwards. Bots retain their
+  separate lifecycle because they have no transport or account save.
 
-  **Verify** cancellation errors, repeated logout, disconnect, reconnect,
-  shutdown and slot reuse. Exercise movement, dialogue, production, timers,
-  combat, pets, traps and sailing. Ensure later cleanup still runs, saving
-  precedes resource disposal, and removal and close happen once. Preserve
-  ordinary event ordering and startup error reporting.
+  [EventBus](engine/events/event_bus.py) isolates each subscriber only when
+  requested by logout and logout-driven instance leave. Other events retain
+  order and error propagation. Folded the single-use offline notification
+  loop into [SocialPlugin](api/social/social.py). Failed recipients enter
+  the same logout queue. No parallel handlers or changes to world delivery.
+
+  [Failure regressions](tests/test_logout_failures.py) and [pet tests](tests/test_pet_spawn.py)
+  cover cancellation, dialogue, production, timers, listener order, combat,
+  traps, sailing, save order, repeated disconnects, shutdown and slot reuse.
+  Fixed an initial plugin discovery failure by looking up the logout process
+  only after a failed send. A queue fixture exposed a logged error for missing
+  observer state. Guarded that lookup and added a no-error assertion.
+  The sailing logout test now checks both shuffled player orders after a
+  guest-first run exposed a rider-first assumption. Full verification on
+  cache 2796 passed with
+  2,012 regular Python tests, 323 Node tests and the live native/WebGL
+  sequence (first login, Play, Escape, mobile). No skips or manual gameplay.
 
 - [ ] **C2.1. Consolidate world delivery into player output and logout (1, 9).**
   Start after C2 is verified. Trace [GroundObjRegistry](engine/game/ground_obj.py)

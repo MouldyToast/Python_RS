@@ -256,7 +256,8 @@ class PlayerQueueTests(TestCase):
         self.assertEqual(self.events, ["before", "player_tick"])
         self.assertFalse(self.player._timers)
         self.assertEqual(len(self.player._action_queue), 2)
-        logout.process()
+        with self.assertNoLogs("rsprox.logout", level="ERROR"):
+            logout.process()
         self.assertFalse(self.player._action_queue)
 
     def test_logout_during_timer_dispatch_clears_due_and_future_timers(self):

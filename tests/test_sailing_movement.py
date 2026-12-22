@@ -133,6 +133,11 @@ class SailingMovementTests(TestCase):
 
 class SailingCycleTests(IsolatedAsyncioTestCase):
     async def test_boat_update_runs_between_player_main_and_logout(self):
+        for guest_first in (False, True):
+            with self.subTest(guest_first=guest_first):
+                await self.check_boat_update(guest_first)
+
+    async def check_boat_update(self, guest_first):
         from game_server import GameServer
 
         boat = boat_at(3039, 3200, 1536, speed=128)
@@ -180,7 +185,9 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
                     side_effect=lambda _: record.events_pending.append("helm animation")),
               patch("content.skills.sailing.sailing_trim.trim_tick") as trim):
             await GameServer.start_tick_loop(server)
-            await server.game_cycle.run_cycle()
+            with patch.object(server.game_cycle.player_shuffle._random, "shuffle",
+                              side_effect=list.reverse if guest_first else None):
+                await server.game_cycle.run_cycle()
 
         self.assertEqual(rider.pending_root_rebuild, (3040, 3200))
         self.assertEqual(guest.pending_root_rebuild, rider.pending_root_rebuild)
@@ -189,4 +196,5 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         flush.assert_called_once_with(rider)
         trim.assert_called_once_with(rider)
         server.post_tick_process.process.assert_awaited_once_with(
-            [rider, guest], 1, server.npc_world.prepare_updates.return_value)
+            [guest, rider] if guest_first else [rider, guest], 1,
+            server.npc_world.prepare_updates.return_value)

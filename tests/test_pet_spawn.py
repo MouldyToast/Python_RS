@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from api.config.refs import varps
+from api.config.refs import varbits, varps
 from api.player_output.interfaces import InterfaceState
 from content.pets.pet import PetScript, call_follower, save_pet_state
 from content.pets.pet_defs import BY_ITEM_SYM
@@ -13,6 +13,7 @@ from engine.game.npc_world import NpcWorld
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.process.player_logout_process import PlayerLogoutProcess
 from net.client_encoders import opnpct
 from net.player_info import PlayerInfoState
 
@@ -160,6 +161,24 @@ class PetSpawnTest(unittest.TestCase):
         self.assertFalse(self.world.npcs)
         self.assertEqual(save_pet_state(self.player), {})
         self.assertEqual(self.player.varps.get_varp(varps.follower_npc), 0)
+
+    def test_logout_saves_follower_before_disposal(self):
+        self.drop()
+        follower = self.follower()
+        self.player.writer = Mock(is_closing=lambda: False)
+        self.player.fully_ready = True
+        self.player.varps.store.defs[varbits.busy] = (1, 0, 0)
+        snapshots = []
+
+        def save(player):
+            snapshots.append((save_pet_state(player), self.world.get(follower.index)))
+            return True
+
+        logout = PlayerLogoutProcess({7: self.player}, Mock(), SimpleNamespace(save=save), self.bus)
+        with patch("api.instances.instance_manager.get_instance_manager", return_value=None):
+            logout.shutdown()
+        self.assertEqual(snapshots, [({"active_pet_item": self.pet.item}, follower)])
+        self.assertIsNone(self.world.get(follower.index))
 
     def test_reused_slot_does_not_transfer_pet_or_grant_item(self):
         self.drop()

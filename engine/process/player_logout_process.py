@@ -1,4 +1,5 @@
 import logging
+from collections import deque
 
 from api.config.refs import varbits
 from engine.game.movement import clear_route, release_player_tile
@@ -18,7 +19,7 @@ class PlayerLogoutProcess:
         self.player_registry = player_registry
         self.bus = bus
         self.saving_service = saving_service
-        self._queue = []
+        self._queue = deque()
 
     def request_logout(self, session, tick):
         from api.player_output.ui_api import mes
@@ -29,33 +30,40 @@ class PlayerLogoutProcess:
         if last_combat > 0 and tick - last_combat < LOGOUT_COMBAT_TICKS:
             mes(session, "You can't log out until 10 seconds after the end of combat.")
             return
-        send(session, *logout(), "LOGOUT")
+        try:
+            send(session, *logout(), "LOGOUT")
+        except Exception:
+            logger.exception("Logout packet failed for %s", session.username)
         self.queue_logout(session, reason="logout")
 
     def queue_logout(self, session, reason="queued"):
-        from api.player_output.ui_api import clear_chat_dialog, clear_floater, clear_main_input
+        from api.player_output.ui_api import (
+            cancel_input_dialog, clear_chat_dialog, clear_floater, clear_main_input,
+        )
         from api.skills.production_task import cancel_tasks
 
         if getattr(session, "_logout_reason", None) is not None:
             return
         session._logout_reason = reason
         session.logged_in = False
-        exit_player_areas(session)
-        release_player_tile(session)
-        clear_interaction(session)
-        clear_route(session)
-        clear_floater(session)
-        clear_main_input(session)
-        session.open_modal_ifaces = []
-        clear_chat_dialog(session)
-        if getattr(session, "ui", None) is not None:
-            session.ui.clear()
-        cancel_tasks(session)
-        clear_timers(session)
-        pending = getattr(session, "incoming_packets", None)
-        if pending is not None:
-            pending.clear()
+        # Cancellation can call back into logout or raise. Reserve removal first.
         self._queue.append(session)
+        for cleanup in (
+            exit_player_areas, release_player_tile, clear_interaction, clear_route,
+            clear_floater, cancel_input_dialog, clear_main_input, clear_chat_dialog,
+            cancel_tasks, clear_timers,
+        ):
+            try:
+                cleanup(session)
+            except Exception:
+                logger.exception("Logout cleanup %r failed for %s", cleanup, session.username)
+        session.open_modal_ifaces = []
+        for state in (getattr(session, "ui", None), getattr(session, "incoming_packets", None)):
+            if state is not None:
+                try:
+                    state.clear()
+                except Exception:
+                    logger.exception("Logout failed clearing %s for %s", type(state).__name__, session.username)
 
     def save_before_relogin(self, session):
         self.queue_logout(session, reason="replaced")
@@ -78,32 +86,51 @@ class PlayerLogoutProcess:
         self.process()
 
     def process(self):
-        for session in self._queue:
-            self._save(session)
-            if self.bus is not None:
-                try:
-                    self.bus.publish_unbound("session_logout", session=session,
-                                             players=self._players)
-                except Exception:
-                    logger.exception("Logout handler failed for %s", session.username)
-            clear_actions(session)
-            # Discarded tablet and sailing callbacks can no longer release busy.
-            if getattr(session, "varps", None) is not None:
-                session.varps.set_varbit(varbits.busy, 0)
-            current = self._players.get(session.player_index)
-            if current is session:
-                self._players.pop(session.player_index, None)
-                self.player_registry.unregister(session.player_index)
-            elif current is None:
-                self.player_registry.unregister(session.player_index)
+        while self._queue:
+            session = self._queue.popleft()
+            # Instance exit determines the saved tile. Followers and boats still
+            # belong to the session until its snapshot has been taken.
             try:
-                session.writer.close()
+                self._save(session)
             except Exception:
-                pass
+                logger.exception("Logout save failed for %s", session.username)
+            try:
+                if self.bus is not None:
+                    self.bus.publish_unbound("session_logout", _error_logger=logger,
+                                             session=session, players=self._players)
+            except Exception:
+                logger.exception("Logout dispatch failed for %s", session.username)
+            try:
+                clear_actions(session)
+            except Exception:
+                logger.exception("Logout action cleanup failed for %s", session.username)
+            try:
+                if getattr(session, "varps", None) is not None:
+                    session.varps.set_varbit(varbits.busy, 0)
+            except Exception:
+                logger.exception("Logout busy reset failed for %s", session.username)
+
+            index = session.player_index
+            current = self._players.get(index)
+            if current is session:
+                del self._players[index]
+            # Failed admission already unregisters before observer preparation.
+            if current is session or current is None:
+                try:
+                    info = self.player_registry.get_info(index)
+                    owns_slot = current is session or info is getattr(session, "player_info_state", None)
+                    if info is not None and owns_slot:
+                        self.player_registry.unregister(index)
+                except Exception:
+                    logger.exception("Logout unregister failed for %s", session.username)
+            try:
+                if session.writer.is_closing() is not True:
+                    session.writer.close()
+            except Exception:
+                logger.exception("Logout close failed for %s", session.username)
             logger.info(
                 f"Player '{session.username}' removed (index="
                 f"{session.player_index}, reason="
                 f"{session._logout_reason}, "
                 f"ticks_sent={getattr(session, 'ticks_sent', '?')})"
             )
-        self._queue.clear()
