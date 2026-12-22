@@ -67,6 +67,24 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(players, {1: observer})
         leaving.writer.close.assert_called_once()
 
+    async def test_failed_expiry_check_still_runs_player_main_and_retries(self):
+        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        main = AsyncMock()
+        cycle = GameCycle(Mock(), Mock(), Mock(), Mock(), Mock(process=main),
+                          Mock(process=AsyncMock()), {1: player})
+        manager = InstanceManager(Mock(), cycle)
+        room = Mock(id=1, occupants=set())
+        room.is_expired.side_effect = [ValueError("deadline"), False]
+        manager.sessions[1] = room
+        with patch("engine.process.controller_main_process.get_instance_manager",
+                   return_value=manager):
+            with self.assertLogs("rsprox.instances.manager", level="ERROR"):
+                await cycle.run_cycle()
+            main.assert_awaited_once_with(player, 0)
+            await cycle.run_cycle()
+        self.assertEqual(room.is_expired.call_count, 2)
+        main.assert_awaited_with(player, 1)
+
     async def test_due_instance_controller_runs_after_npc_main_before_player_main(self):
         events = []
         player = SimpleNamespace(logged_in=True, fully_ready=True)

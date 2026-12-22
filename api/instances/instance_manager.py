@@ -309,25 +309,36 @@ class InstanceManager:
                         action.callback()
                 except Exception:
                     logger.exception("scheduled instance action failed")
-        self._reconcile_occupants(current_tick)
-        self._tick_timed(current_tick)
-        for session in [s for s in self.sessions.values()
-                        if s.is_expired(current_tick)]:
+
+        # Keep the phase barriers. A failed reconciliation leaves occupancy
+        # uncertain, so skip that instance's remaining work until next tick.
+        failed = set()
+        for phase in (self._reconcile_occupants, self._tick_timer, self._reclaim_expired):
+            for inst_id, session in tuple(self.sessions.items()):
+                if inst_id in failed or self.sessions.get(inst_id) is not session:
+                    continue
+                try:
+                    phase(session, current_tick)
+                except Exception:
+                    failed.add(inst_id)
+                    logger.exception("Instance %s id=%s failed in %s at tick %s",
+                                     session.key, inst_id, phase.__name__, current_tick)
+
+    def _reconcile_occupants(self, session, current_tick):
+        for username in tuple(session.occupants):
+            player = self._resolve(username)
+            if player is None or not session.region.contains(player.cur_x, player.cur_z):
+                self._remove_occupant(session, username, current_tick, player)
+
+    def _tick_timer(self, session, current_tick):
+        if session.state == ACTIVE:
+            self._tick_active_timer(session, current_tick)
+        elif session.state == GRACE:
+            self._tick_grace_timer(session, current_tick)
+
+    def _reclaim_expired(self, session, current_tick):
+        if session.is_expired(current_tick):
             self.destroy(session)
-
-    def _reconcile_occupants(self, current_tick):
-        for session in tuple(self.sessions.values()):
-            for username in tuple(session.occupants):
-                player = self._resolve(username)
-                if player is None or not session.region.contains(player.cur_x, player.cur_z):
-                    self._remove_occupant(session, username, current_tick, player)
-
-    def _tick_timed(self, current_tick):
-        for session in list(self.sessions.values()):
-            if session.state == ACTIVE:
-                self._tick_active_timer(session, current_tick)
-            elif session.state == GRACE:
-                self._tick_grace_timer(session, current_tick)
 
     def _tick_active_timer(self, session, current_tick):
         limit = session.spec.time_limit_ticks
@@ -379,9 +390,11 @@ class InstanceManager:
         ex, ez, elevel = session.spec.exit_coord
         for username in list(session.occupants):
             player = self._resolve(username)
-            self._remove_occupant(session, username, current_tick, player)
+            # Keep membership until the exit succeeds. If movement raises
+            # after updating coordinates, reconciliation handles the leave.
             if player is not None:
                 self._telejump(player, ex, ez, elevel)
+            self._remove_occupant(session, username, current_tick, player)
         if session.is_server_owned:
             if session.state == GRACE:
                 self._reset_server_owned(session, current_tick)
@@ -399,13 +412,15 @@ class InstanceManager:
         except Exception:
             logger.exception(f"instance_ended handler failed "
                              f"for {session.key} id={session.id}")
-        self.npcs.clear(session)
-        self._regions_backend.free(session.region)
-        if self.owner_index.get(session.owner) == session.id:
-            del self.owner_index[session.owner]
-        for username in [u for u, i in self.player_index.items()
-                         if i == session.id]:
-            self.player_index.pop(username, None)
+        try:
+            self.npcs.clear(session)
+            self._regions_backend.free(session.region)
+        finally:
+            if self.owner_index.get(session.owner) == session.id:
+                del self.owner_index[session.owner]
+            for username in [u for u, i in self.player_index.items()
+                             if i == session.id]:
+                self.player_index.pop(username, None)
         ex, ez, elevel = session.spec.exit_coord
         for username in list(session.occupants):
             player = self._resolve(username)

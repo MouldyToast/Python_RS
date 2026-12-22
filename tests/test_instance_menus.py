@@ -155,6 +155,94 @@ class InstanceMenus(TestCase):
         self.assertEqual(events, ["survived"])
         self.assertFalse(self.manager._scheduled)
 
+    def test_failed_reconciliation_skips_timer_until_next_tick(self):
+        session = self.create(self.player)
+        self.server._players[1] = self.player
+        self.player.cur_x, self.player.cur_z = session.region.base_x, session.region.base_z
+        self.manager.finalize_entry(self.player, session)
+        session.spec.time_limit_ticks = 500
+        ticks = Mock()
+        self.bus.subscribe_unbound("instance_time_tick", ticks)
+        other = self.manager.create_server_owned("kbd")
+        other.add_occupant("missing")
+        with patch.object(session.region, "contains", side_effect=ValueError("bounds")):
+            with self.assertLogs("rsprox.instances.manager", level="ERROR"):
+                self.manager.tick_reclaim(101)
+        self.assertFalse(other.occupants)
+        ticks.assert_not_called()
+        self.assertIs(self.manager.session_for_player(self.player), session)
+        self.manager.tick_reclaim(102)
+        self.assertEqual(ticks.call_args.kwargs["elapsed_ticks"], 2)
+
+    def test_timer_failure_does_not_block_grace_reset_or_process_retired_room(self):
+        session = self.create(self.player)
+        self.server._players[1] = self.player
+        self.player.cur_x, self.player.cur_z = session.region.base_x, session.region.base_z
+        self.manager.finalize_entry(self.player, session)
+        session.spec.time_limit_ticks = 500
+        retired = self.manager.create_server_owned("kbd")
+        other = self.manager.create_server_owned("kbd")
+        for room in (retired, other):
+            room.spec.grace_ticks = 1
+            room.enter_grace(100)
+
+        def fail(**kwargs):
+            self.manager.destroy(retired)
+            raise RuntimeError("timer")
+
+        self.bus.subscribe_unbound("instance_time_tick", fail)
+        with self.assertLogs("rsprox.instances.manager", level="ERROR"):
+            self.manager.tick_reclaim(101)
+        self.assertIsNone(self.manager.session_for_id(retired.id))
+        self.assertEqual(retired.state, instance_manager.GRACE)
+        self.assertEqual(other.state, instance_manager.ACTIVE)
+        self.assertTrue(self.manager.npcs.members(other.id))
+
+    def test_grace_exit_retries_only_if_player_is_still_inside(self):
+        session = self.create(self.player)
+        self.server._players[1] = self.player
+        self.player.cur_x, self.player.cur_z = session.region.base_x, session.region.base_z
+        self.manager.finalize_entry(self.player, session)
+        session.spec.grace_ticks = 1
+        session.enter_grace(100)
+        leave = Mock()
+        self.bus.subscribe_unbound("instance_player_leave", leave)
+
+        def move_then_fail(player, x, z, level):
+            telejump(player, x, z, level)
+            raise RuntimeError("after movement")
+
+        for tick, failure in ((101, RuntimeError("before movement")), (102, move_then_fail)):
+            self.jump.side_effect = failure
+            with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
+                self.manager.tick_reclaim(tick)
+            self.assertIn("movement", logs.output[0])
+            self.assertIs(self.manager.session_for_player(self.player), session)
+            leave.assert_not_called()
+            self.regions.free.assert_not_called()
+        self.manager.tick_reclaim(103)
+        self.assertEqual(self.jump.call_count, 2)
+        leave.assert_called_once()
+        self.regions.free.assert_called_once_with(session.region)
+        self.assertIsNone(self.manager.session_for_player(self.player))
+
+    def test_failed_region_release_retires_owner_and_continues_reclaim(self):
+        first = self.create(self.player)
+        self.regions.allocate.return_value = replace(first.region, uid=2, slot=1, base_x=6600)
+        second = self.manager._allocate_session("other", first.spec, "private")
+        for room in (first, second):
+            room.spec.reclaim_ticks = 1
+            room.add_occupant(room.owner)
+            room.remove_occupant(room.owner, 100)
+        self.regions.free.side_effect = [OSError("region release"), None]
+        with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
+            self.manager.tick_reclaim(101)
+        self.assertIn("region release", logs.output[0])
+        self.assertEqual(self.regions.free.call_count, 2)
+        self.assertFalse(self.manager.owner_index)
+        self.assertFalse(self.manager.sessions)
+        self.assertFalse(self.manager.npcs.members(first.id))
+
     def test_destroy_survives_failed_encounter_close(self):
         from api.bosses.runtime.encounter_registry import EncounterRegistry
         from api.bosses.runtime.instance_encounter import InstanceEncounter

@@ -56,8 +56,6 @@ class Shrine:
         self.manager.npcs.members.return_value = [self.npc]
         self.manager.npcs.spawn_at.side_effect = self.spawn
         self.manager.npcs.remove.side_effect = self.remove
-        self.manager._reconcile_occupants = Mock()
-        self.manager._tick_timed = Mock()
         self.manager.sessions = {}
 
         def place_loc(*args):

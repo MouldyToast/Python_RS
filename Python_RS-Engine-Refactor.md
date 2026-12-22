@@ -8,22 +8,11 @@
 
 ## Current checkpoint
 
-**Item 6 in progress — controller callbacks.** At `e380a7a` destroyed rooms
-retained callbacks until due. Following [OpenRune][or] ControllerRegistry
-and ToaEncounter lifetime checks, InstanceManager now drops pending work
-on successful room replacement or teardown and rechecks due work in FIFO
-order. Failed swaps retain callbacks. ToA hazards follow the room and HUD
-updates follow the instance. Removed the region wrapper and HUD ID polling.
-Keep wipe guards, Zulrah encounter closure and Vorkath acid/freeze cleanup
-because their lifetimes differ. All 1,968 Python and 323 Node tests passed
-across runs. Play timed out once in the sidebar, then passed alone and in
-the complete live login sequence.
-
-**Next action — controller failure isolation.** Read
-[controller_main_process.py](engine/process/controller_main_process.py) and
-trace `InstanceManager.tick_reclaim` beyond scheduled callbacks. Test whether
-one failing occupant, timer or expiry handler can stop unrelated instances
-or player main. Compare OpenRune ControllerMainProcess before changing cleanup.
+**Next action — item 7, area transitions.** Read
+[player_main_process.py](engine/process/player_main_process.py) and trace
+Kourend visits and multiway indicators through stationary ticks, instance
+swaps and logout. Compare OpenRune PlayerAreaProcessor and its scripts
+before deciding which transitions can share execution.
 
 ## Roadmap
 
@@ -50,7 +39,14 @@ or player main. Compare OpenRune ControllerMainProcess before changing cleanup.
   target even for PassThru. Cache 2796 lacks server flags, so NPCs default
   to normal movement and block NPCs. All 1,965 Python and 323 Node tests
   passed, plus a two-client native movement and disconnect check.
-- [ ] **6. Controllers** — `engine/process/controller_main_process.py`. Compare instance and encounter scheduling. Check room replacement, teardown and cancellation before sharing execution.
+- [x] **6. Controllers** — Scoped ToA hazards to rooms and HUD work to
+  instances. Removed the region wrapper and HUD polling. Kept wipe, Zulrah
+  and Vorkath guards for distinct encounter lifetimes. Only InstanceManager
+  reconciles occupants, timers and reclaim. Failures skip one session for
+  the tick without deleting paid or public rooms. Grace exits move before
+  leave notification so failed moves can retry. Teardown clears indexes
+  even if region release fails. All 1,973 Python and 323 Node tests passed,
+  including the full live login sequence after an earlier equip timeout.
 - [ ] **7. Area transitions** — `engine/process/player_main_process.py`. Trace existing area checks and coordinate conversion. Test entry, exit, instance swaps, stationary ticks and logout.
 - [ ] **8. Events and discovery** — `engine/events/event_bus.py`. Compare dispatch, registration and resumable handlers. Preserve discovery, handler precedence and duplicate protection.
 - [ ] **9. World cycle** — `engine/game_cycle.py`. Reconcile world scheduling, player processing order and observer updates. Verify clock boundaries, sailing, login and logout with both clients.
