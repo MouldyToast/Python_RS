@@ -14,10 +14,22 @@ NPC loading, Drops, Death Charge, standalone combat and scoped tests use it
 directly. Removed load_plugins. Registration order matched 2c636c9 across
 126 scripts and two bindings. All 1,977 Python and 323 Node tests passed.
 
-**Next action — event dispatch.** Trace [script_dsl.py](api/script/script_dsl.py)
-through EventBus and player input. Compare OpenRune keyed and suspend handlers
-with Slayer and sailing dialogue ownership. Preserve construction wrappers,
-fallback priority and claimable input while checking resumable callers.
+**Numbered interaction dispatch complete.** Reviewed ff219b1 against pinned
+OpenRune Npc/Loc/ObjInteractions, PlayerInteractionProcessor and HistorianAldo.
+NPC clicks, combat and bots via start_npc_op now share [resolve_op](engine/interact/interaction_ops.py)
+with scenery and ground items. Removed duplicate selection. Exact IDs (including
+construction wrappers) win before scenery transitions, then option text.
+Unbound clicks still walk. Doors and transitions can deliberately delegate to
+text handlers. InteractionState retains the key until validation and dispatch.
+Slayer and sailing already use Dialogue for one-shot resume, cancellation and
+target checks, so no new suspend bus was needed. Claimable buttons need the
+handler result and remain separate. Priority tests passed before and after.
+All 1,978 Python and 323 Node tests passed, including live browser login.
+
+**Next action — targeted use dispatch.** Trace OPLOCT in
+[interaction_dispatcher.py](engine/interact/interaction_dispatcher.py) from
+inventory validation through loc_u, loc_u_obj and the runtime loc_u_default
+registration. Check farming and cooking precedence and stale items at arrival.
 
 ## Roadmap
 

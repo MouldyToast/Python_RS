@@ -35,6 +35,27 @@ class InteractionDecisionsTest(unittest.TestCase):
     def click(self):
         self.dispatcher._handle_npc(self.player, 1, {"npc": self.npc, "subop": 0})
 
+    def test_numbered_ops_prefer_type_then_transition_then_text(self):
+        self.dispatcher.defs = SimpleNamespace(locs={}, objs={})
+        for kind, op, target, text in (("npc", 1, 42, "talk-to"),
+                                       ("loc", 1, 12, "op1"),
+                                       ("obj", 3, 12, "take")):
+            event = f"{kind}_op{op}"
+            handlers = [(event + "_text", hash(text))]
+            if kind == "loc":
+                handlers.append(("loc_transition_op1", target))
+            handlers.append((event, target))
+            for name, key in handlers:
+                with self.subTest(handler=name):
+                    self.bus.subscribe(name, key, Mock())
+                    if kind == "npc":
+                        self.click()
+                    else:
+                        self.dispatcher._handle_locobj(
+                            self.player, kind, op, dict(id=target, x=3201, z=3200, subop=0))
+                    pending = self.player.interaction
+                    self.assertEqual((pending.bus_event, pending.bus_key), (name, key))
+
     def test_unbound_option_walks_to_full_footprint_only(self):
         self.click()
         self.assertIsNone(self.player.interaction)

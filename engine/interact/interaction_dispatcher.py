@@ -3,7 +3,9 @@
 import logging
 
 from api.player.actions import cancel_approach, clear_pending_action, replace_action
-from engine.interact.interaction_ops import inventory_source_matches, start_npc_use, visible_player, walk_to
+from engine.interact.interaction_ops import (
+    inventory_source_matches, resolve_op, start_npc_op, start_npc_use, visible_player, walk_to,
+)
 from engine.interact.interaction_state import InteractionState, LocRoute
 from net.protocol import interaction_binding
 
@@ -154,7 +156,6 @@ class InteractionDispatcher:
 
     def _handle_npc(self, session, op, info):
         """Queue an NPC action for the interaction processor."""
-        from engine.interact.interaction_ops import start_npc_op
 
         npc = info["npc"]
         op_text = (npc.defn.ops.get(op) if npc.defn else None) or f"op{op}"
@@ -351,11 +352,11 @@ class InteractionDispatcher:
             session.player_info_state.set_face_square(
                 info["x"], info["z"], target_width, target_length)
 
-        bus_event = None
-        bus_key = None
         if targeted_obj:
             bus_event, bus_key = "obj_t", info["component"]
-        elif self.bus is not None and op == "t":
+        elif self.bus is None:
+            bus_event = bus_key = None
+        elif op == "t":
             if self.bus.contains("loc_u", info["id"]):
                 bus_event, bus_key = "loc_u", info["id"]
             elif self.bus.contains("loc_u_obj", info["obj"]):
@@ -367,17 +368,8 @@ class InteractionDispatcher:
                         dispatcher.send_message(
                             session, "Nothing interesting happens."))
                 bus_event, bus_key = "loc_u_default", 0
-        elif self.bus is not None:
-            event = f"{kind}_op{op}"
-            if self.bus.contains(event, info["id"]):
-                bus_event, bus_key = event, info["id"]
-            elif kind == "loc" and self.bus.contains(f"loc_transition_op{op}", info["id"]):
-                bus_event, bus_key = f"loc_transition_op{op}", info["id"]
-            else:
-                text_event = f"{kind}_op{op}_text"
-                text_key = hash(op_text.lower())
-                if self.bus.contains(text_event, text_key):
-                    bus_event, bus_key = text_event, text_key
+        else:
+            bus_event, bus_key = resolve_op(self.bus, kind, op, info["id"], op_text)
         if bus_event is not None:
             if kind == "loc":
                 target_is_present = self._loc_presence_check(session, info)

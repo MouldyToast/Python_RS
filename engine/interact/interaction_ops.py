@@ -59,14 +59,28 @@ def start_player_approach(session, target, info, players, bus):
         session.ctrl_run = not session.running
 
 
-def start_npc_op(session, npc, world, bus, op, op_text, info, *, client_request=False):
+def resolve_op(bus, kind, op, type_id, op_text):
+    """Select the event now. The interaction processor publishes it after validation."""
     if bus is None:
+        return None, None
+    event = f"{kind}_op{op}"
+    if bus.contains(event, type_id):
+        return event, type_id
+    if kind == "loc":
+        transition = f"loc_transition_op{op}"
+        if bus.contains(transition, type_id):
+            return transition, type_id
+    generic = f"{event}_text"
+    key = hash(op_text.lower())
+    if bus.contains(generic, key):
+        return generic, key
+    return None, None
+
+
+def start_npc_op(session, npc, world, bus, op, op_text, info, *, client_request=False):
+    event, key = resolve_op(bus, "npc", op, npc.type_id, op_text)
+    if event is None:
         return False
-    event, key = f"npc_op{op}", npc.type_id
-    if not bus.contains(event, key):
-        event, key = f"{event}_text", hash(op_text.lower())
-        if not bus.contains(event, key):
-            return False
 
     _queue_npc_op(session, npc, world, op, event, key, info,
                   attack=op_text.lower() == "attack", client_request=client_request)
