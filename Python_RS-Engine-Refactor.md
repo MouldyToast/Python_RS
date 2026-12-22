@@ -8,26 +8,11 @@
 
 ## Current checkpoint
 
-**Item 5 in progress — NPC occupancy.** Reproduced the [overlap check](#npc-occupancy-check)
-at `5ece59f`. Cache 2796 omits both server flags on all 17,005 types. Followed
-[OpenRune][or] NpcServerType defaults (Normal, block NPCs), NpcRegistry,
-NpcMovementProcessor and [StepFactory][step]. PassThru is explicit in
-MossLizardTrap. No per-species overrides inferred.
-
-NpcWorld now tracks overlapping footprints through registration, steps,
-relocation, form changes and removal separately from terrain and observer
-zones. Routes, wandering, combat, pets and Hunter share NPC step rules.
-Removed both Hunter fallback loops. Forced pit and raid steps still bypass
-validation. Combat keeps its target rectangle until player coverage is proven.
-All 28,623 world spawns released cleanly, including 227 shared tiles.
-All 1,958 Python tests passed across runs (one map fixture fixed and rerun)
-and 323 Node tests passed, including live login coverage in Python.
-
-**Next action — player occupancy.** Read [movement.py](engine/game/movement.py)
-and trace login, steps, teleports, sailing and logout against OpenRune
-PlayerRegistry and PlayerMovementProcessor. Players check BLOCK_PLAYERS
-but do not publish BLOCK_NPCS. Test shared tiles, bystanders and combat
-before reconsidering target avoidance.
+**Next action — Item 6, controllers.** Read
+[controller_main_process.py](engine/process/controller_main_process.py) in full.
+Trace instance reclamation and encounter callbacks through room replacement,
+cancellation and teardown. Compare the pinned [OpenRune][or] controller
+processor before deciding which execution rules can be shared.
 
 ## Roadmap
 
@@ -47,7 +32,13 @@ before reconsidering target avoidance.
   NPC lives. Made teardown safe across callback failures and slot reuse.
   Preserved KBD membership across respawns and separate observer zones.
   All 1,952 Python and 323 Node tests passed.
-- [ ] **5. Movement and collision** — `engine/game/step_factory.py`. Trace movement restrictions and occupancy through spawn, steps, teleport and deletion. Check overlapping footprints and actors allowed to pass through.
+- [x] **5. Movement and collision** — Shared counted footprints across NPCs,
+  players and bots, including deck transfers and logout. Routes, wandering,
+  combat, pets and Hunter share NPC step rules. Removed Hunter's duplicate
+  step loops. Forced moves bypass validation. Combat still excludes the
+  target even for PassThru. Cache 2796 lacks server flags, so NPCs default
+  to normal movement and block NPCs. All 1,965 Python and 323 Node tests
+  passed, plus a two-client native movement and disconnect check.
 - [ ] **6. Controllers** — `engine/process/controller_main_process.py`. Compare instance and encounter scheduling. Check room replacement, teardown and cancellation before sharing execution.
 - [ ] **7. Area transitions** — `engine/process/player_main_process.py`. Trace existing area checks and coordinate conversion. Test entry, exit, instance swaps, stationary ticks and logout.
 - [ ] **8. Events and discovery** — `engine/events/event_bus.py`. Compare dispatch, registration and resumable handlers. Preserve discovery, handler precedence and duplicate protection.

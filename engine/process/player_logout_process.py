@@ -1,7 +1,7 @@
 import logging
 
 from api.config.refs import varbits
-from engine.game.movement import clear_route
+from engine.game.movement import clear_route, release_player_tile
 from engine.game.player_queue import clear_actions, clear_timers
 from engine.interact.interaction_state import clear_interaction
 from net.session_codecs import logout
@@ -39,6 +39,7 @@ class PlayerLogoutProcess:
             return
         session._logout_reason = reason
         session.logged_in = False
+        release_player_tile(session)
         clear_interaction(session)
         clear_route(session)
         clear_floater(session)

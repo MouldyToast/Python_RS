@@ -43,6 +43,7 @@ from api.parsers.sym_resolve import load_sym_names
 from api.stats.stats import STAT_HITPOINTS, xp_for_level
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
+from engine.game.movement import occupy_player_tile, release_player_tile
 from engine.game.varbits import PlayerVarps
 from engine.interact.interaction_ops import start_npc_attack
 from engine.interact.interaction_processor import process_interaction
@@ -204,6 +205,7 @@ def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
     b.loc_targets = _scan_locs(server, x, z, level, radius)
 
     server.player_registry.register(idx, pis)
+    occupy_player_tile(b)
     _BOTS.append(b)
     logger.info(f"bot '{name}' at ({x},{z},{level}) index={idx} "
                 f"cb={pis.combat_level} locs={len(b.loc_targets)}")
@@ -386,6 +388,7 @@ def cmd_botclear(session, server, args):
 
     for b in _BOTS:
         b.logged_in = False
+        release_player_tile(b)
         disengage_on_logout(server.npc_world, b)
         server.player_registry.unregister(b.player_index)
     n = len(_BOTS)

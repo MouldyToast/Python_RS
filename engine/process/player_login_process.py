@@ -20,7 +20,7 @@ from api.account.character.quest_completion_varps import QUEST_COMPLETION_VARPS
 from api.player_output.ui_api import if_open_overlay
 from api.player_output.interfaces import InterfaceState, gameframe_flag_packets
 from engine.game.varbits import PlayerVarps, epoch_minute
-from engine.game.movement import sync_run_varp_login, _sync_run_varp
+from engine.game.movement import _sync_run_varp, occupy_player_tile, release_player_tile, sync_run_varp_login
 
 from api.stats.stats import NUM_STATS, send_run_energy, send_stat
 
@@ -429,6 +429,7 @@ class PlayerLoginProcess:
             self.player_registry.register(session.player_index, session.player_info_state)
             session.fully_ready = True
             try:
+                occupy_player_tile(session)
                 self.bus.publish_unbound("session_engine_login",
                                          session=session, players=self._players)
             except Exception:
@@ -440,5 +441,6 @@ class PlayerLoginProcess:
                 asyncio.create_task(self._read_client_packets(session))
                 admitted.append(session)
             else:
+                release_player_tile(session)
                 self.player_registry.unregister(session.player_index)
         return admitted

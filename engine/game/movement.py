@@ -19,7 +19,7 @@ from engine.game.player_queue import queue_action
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
 from engine.interact.interaction_state import cancel_interaction_action, clear_interaction
-from engine.routefinder.collision_flags import BLOCK_PLAYERS
+from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
 from api.config.refs import varps
 from api.player_output.output import _flush_varps
 
@@ -161,6 +161,35 @@ def _end_walk(session, arrived=False):
             walk.on_end(session, arrived)
 
 
+def occupy_player_tile(session):
+    """Publish the admitted player on the walkable scene, including instance decks."""
+    collision = getattr(session, "_collision_ref", None)
+    if collision is None:
+        return
+    position = session.cur_x, session.cur_z, session.cur_level
+    if getattr(session, "_occupied_tile", None) == (collision, position):
+        return
+    release_player_tile(session)
+    collision.change_occupancy(*position, 1, BLOCK_NPCS, 1)
+    session._occupied_tile = collision, position
+
+
+def release_player_tile(session):
+    """Release only this session's contribution, even if a slot has been reused."""
+    tile = getattr(session, "_occupied_tile", None)
+    if tile is not None:
+        collision, position = tile
+        collision.change_occupancy(*position, 1, BLOCK_NPCS, -1)
+        session._occupied_tile = None
+
+
+def _move_player(session, x, z, level):
+    session.cur_x, session.cur_z, session.cur_level = x, z, level
+    # Preparation and logout can also move a player without admitting them.
+    if getattr(session, "_occupied_tile", None) is not None:
+        occupy_player_tile(session)
+
+
 def process_movement(session, map_loader):
     script = getattr(session, "_movement_script", None)
     if script and not script.valid(session):
@@ -272,8 +301,7 @@ def process_movement(session, map_loader):
         route.popleft()
 
     # Update position
-    session.cur_x = current[0]
-    session.cur_z = current[1]
+    _move_player(session, *current, level)
 
     # --- Encode movement: delta-based opcode selection (matching rsprot) ---
     # rsprot PlayerInfo.kt prepareHighResMovement():
@@ -424,10 +452,7 @@ def telejump(session, x, z, level=None):
     """
     old_x, old_z = session.cur_x, session.cur_z
     old_level = session.cur_level
-    session.cur_x = x
-    session.cur_z = z
-    if level is not None:
-        session.cur_level = level
+    _move_player(session, x, z, old_level if level is None else level)
     dx = x - old_x
     dz = z - old_z
     dlevel = session.cur_level - old_level

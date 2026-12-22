@@ -12,6 +12,9 @@ from engine.game.inv import INV_INVENTORY, get_inv
 from game_server import OsrsServer
 from net.player_session import PlayerSession
 from engine.game_cycle import GameCycle
+from engine.game.movement import telejump
+from engine.routefinder.collision_flags import BLOCK_NPCS
+from engine.routefinder.collision_map import CollisionFlagMap
 from engine.process.player_login_process import PlayerLoginProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net.player_registry import PlayerRegistry
@@ -119,7 +122,13 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         logout = PlayerLogoutProcess(players, registry, accounts)
         bus = EventBus()
 
+        collision = arriving._collision_ref = CollisionFlagMap()
+        collision.set(3222, 3218, 0, 0)
+        arriving.player_info_state = Mock()
+
         def fail(session, players):
+            self.assertEqual(collision.get(3222, 3218, 0), BLOCK_NPCS)
+            telejump(session, 3223, 3218)
             session.hp = 1
             raise RuntimeError("incomplete restore")
 
@@ -130,6 +139,9 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         login._pending_logins.append(arriving)
         with self.assertLogs("rsprox.login", level="ERROR"):
             self.assertEqual(login.process(), [])
+        self.assertEqual(arriving.hp, 1)
+        self.assertEqual(collision.get(3222, 3218, 0), 0)
+        self.assertEqual(collision.get(3223, 3218, 0), 0)
         self.assertFalse(registry.infos)
         logout.process()
         accounts.save.assert_not_called()
@@ -142,6 +154,9 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         leaving = self.session("leaving", 1, ready=True)
         arriving = self.session("arriving", 2)
         closed = self.session("closed", 3)
+        collision = arriving._collision_ref = closed._collision_ref = CollisionFlagMap()
+        collision.set(3222, 3218, 0, 0)
+        closed.cur_x = 3223
         closed.writer.is_closing = lambda: True
         players = {1: leaving, 2: arriving, 3: closed}
         registry = PlayerRegistry()
@@ -171,6 +186,7 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         main = Mock(process=AsyncMock())
         cycle = GameCycle(Mock(), Mock(), logout, inputs, main,
                           Mock(process=post_tick), players, login)
+        self.assertEqual(collision.get(3222, 3218, 0), 0)
         await cycle.run_cycle()
         await asyncio.sleep(0)
 
@@ -182,3 +198,7 @@ class CycleLoginTest(unittest.IsolatedAsyncioTestCase):
         inputs.process.assert_not_called()
         main.process.assert_not_awaited()
         reader.assert_awaited_once_with(arriving)
+        self.assertEqual(collision.get(3222, 3218, 0), BLOCK_NPCS)
+        self.assertEqual(collision.get(3223, 3218, 0), 0)
+        logout.shutdown()
+        self.assertEqual(collision.get(3222, 3218, 0), 0)
