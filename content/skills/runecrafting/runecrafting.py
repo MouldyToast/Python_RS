@@ -31,26 +31,10 @@ locs, and a second claimant is a content bug worth a boot failure.
 ════════════════════════════════════════════════════════════════════
 THE loc_u CONTRACT (the applied OPLOCT dispatcher)
 ════════════════════════════════════════════════════════════════════
-Item-on-loc (OPLOCT) rides the full loc-click body with op="t"; the
-bus probe runs, in priority order,
-
-    "loc_u_obj"  keyed by the USED obj id   (plugin owns the item)
-    "loc_u"      keyed by the TARGET loc id (plugin owns the loc)
-    "loc_u_default"                          ("Nothing interesting
-                                              happens." after walking)
-
-Runecrafting owns LOCS (ruins, altars), not items, so everything here
-registers through script_dsl's on_op_loc_u — one handler per loc,
-which inspects info["obj"] and routes. Contract consequences:
-
-  * The used obj id is CLIENT-SUPPLIED and there is no component
-    filter in the dispatcher, so a spell cast on the ruins arrives
-    here too. Every handler verifies the obj is one it accepts AND is
-    still actually held (inv_has) before acting — rsmod objectVerify,
-    done plugin-side.
-  * Once a loc id is claimed, the engine default never fires for it —
-    an accepted-loc/unaccepted-item combination must speak for
-    itself (NOTHING_MSG), or the player gets silence.
+After component targeting, inventory use checks the visible loc (loc_u)
+before the used item (loc_u_obj). The engine replies only when neither
+handler exists. Ruins and altars own the loc, so each handler checks which
+item it accepts and supplies its own NOTHING_MSG for unsupported items.
 
 Multiloc note: the dispatcher resolves the ruins BASE to the
 player's current variant BEFORE the bus probe, so the variant ids are
@@ -324,11 +308,7 @@ class RunecraftingPlugin(SkillPlugin):
         return _exit
 
     def _make_ruins_use(self, node, accepted_ids):
-        """loc_u on the ruins: the used obj must be this altar's
-        talisman or tiara AND still held (the id is client-supplied —
-        rsmod objectVerify, plugin-side per the dispatcher contract).
-        Anything else on a claimed loc must speak for itself: the
-        engine default no longer fires for this key."""
+        """Accept this altar's talisman or tiara and answer other items locally."""
         x, z = node.entrance
 
         def _use(session=None, info=None, **_):

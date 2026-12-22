@@ -8,28 +8,30 @@
 
 ## Current checkpoint
 
-**Item 8 in progress — discovery complete.** Moved PluginScan and
-PluginModule to [plugin_scan.py](engine/events/plugin_scan.py). Server boot,
-NPC loading, Drops, Death Charge, standalone combat and scoped tests use it
-directly. Removed load_plugins. Registration order matched 2c636c9 across
-126 scripts and two bindings. All 1,977 Python and 323 Node tests passed.
+**Item 8 in progress.** PluginScan owns discovery for server boot and scoped
+callers. Removed load_plugins and preserved startup order. NPCs, scenery and
+ground items share resolve_op for numbered actions. Exact IDs and construction
+wrappers precede scenery transitions and option text. Unbound clicks still walk.
+Doors and transitions can delegate explicitly. Dialogue already owns Slayer and
+sailing cancellation and resume checks. Claimable buttons need handler results.
 
-**Numbered interaction dispatch complete.** Reviewed ff219b1 against pinned
-OpenRune Npc/Loc/ObjInteractions, PlayerInteractionProcessor and HistorianAldo.
-NPC clicks, combat and bots via start_npc_op now share [resolve_op](engine/interact/interaction_ops.py)
-with scenery and ground items. Removed duplicate selection. Exact IDs (including
-construction wrappers) win before scenery transitions, then option text.
-Unbound clicks still walk. Doors and transitions can deliberately delegate to
-text handlers. InteractionState retains the key until validation and dispatch.
-Slayer and sailing already use Dialogue for one-shot resume, cancellation and
-target checks, so no new suspend bus was needed. Claimable buttons need the
-handler result and remain separate. Priority tests passed before and after.
-All 1,978 Python and 323 Node tests passed, including live browser login.
+**OPLOCT complete.** Compared 7292d4c with pinned OpenRune OpLocTHandler,
+LocTInteractions, LocUOpScript, LocUInteractions, FarmingScript and BrewingEvents.
+V2 and V3 now dispatch loc_t at valid arrival. Charge obelisks moved there.
+Only inventory use can fall through to loc_u then loc_u_obj. The selected slot
+and placement are rechecked through movement. A miss replies directly without
+registering loc_u_default. Removed patch-to-bin forwarding after verifying all
+eight bins' visible variants in cache 2796. Kept Python's item handlers for
+cooking and crafting where no location handler exists. Tests reproduced both
+the non-inventory bypass and runtime registration before the fix. Verified
+slot changes, charge-orb targeting, bin priority and range cooking. Cache-backed
+checks added a tomato to a bin and cooked a cake. All 1,982 Python and 323 Node tests
+passed, including native login and the live browser sequence.
 
-**Next action — targeted use dispatch.** Trace OPLOCT in
-[interaction_dispatcher.py](engine/interact/interaction_dispatcher.py) from
-inventory validation through loc_u, loc_u_obj and the runtime loc_u_default
-registration. Check farming and cooking precedence and stale items at arrival.
+**Next action — OPNPCT.** Trace [InteractionDispatcher](engine/interact/interaction_dispatcher.py)
+through start_npc_use, npc_t_specific and npc_t. Compare queued inventory use
+and immediate component dispatch with pinned OpenRune. Check cancellation,
+stale slots and NPC replacement before changing precedence.
 
 ## Roadmap
 

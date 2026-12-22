@@ -151,6 +151,19 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             key = EventBus.compose_key(spell.component, inv_component)
             self.assertTrue(self.bus.contains("if_button_t", key))
 
+    def test_charge_orb_reaches_obelisk_without_inventory_item_dispatch(self):
+        player = self.lunar_player()
+        player.ui = InterfaceState()
+        player.cur_x = player.prev_x = player.cur_z = player.prev_z = 3200
+        _get_inv(player)[0] = (567, 1)
+        spell = self.spells.get_obj_spell(self.defs.objs_by_sym["56_charge_water_orb"].id)
+        loc = sym_resolve.resolve_sym("loc", "obelisk_water")
+        self.send_input(player, *client_encoders.oploct(spell.component, -1, -1, loc, 3201, 3200))
+        with patch("content.skills.magic.magic.skill_menu") as menu:
+            process_interaction(player, None, self.bus, self.server.tick)
+            menu.assert_called_once()
+        self.assertIsNone(player.interaction)
+
     def queue_alchemy(self, player, sym, slot):
         spell = self.spells.get_obj_spell(self.defs.objs_by_sym[sym].id)
         inventory = components.inventory_items

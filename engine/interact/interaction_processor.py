@@ -3,7 +3,7 @@
 from api.player.actions import stop_follow
 from engine.game.movement import clear_route, process_movement, set_route
 from engine.game.player_queue import is_delayed
-from engine.interact.interaction_ops import in_op_reach, player_target_present, walk_to
+from engine.interact.interaction_ops import INVENTORY_COMPONENT, in_op_reach, player_target_present, walk_to
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
 from engine.routefinder.line_validator import has_line_of_sight
 from engine.routefinder.reach_strategy import bounds_collide, footprint_distance
@@ -150,7 +150,18 @@ def _publish(session, interaction, bus, tick):
     kwargs["tick"] = tick
     kwargs["interaction"] = interaction
 
-    bus.publish(interaction.bus_event, interaction.bus_key, **kwargs)
+    handled = bus.publish(interaction.bus_event, interaction.bus_key, **kwargs)
+    if handled or interaction.bus_event != "loc_t":
+        return
+
+    # Only inventory targets passed the slot checks before and after movement.
+    info = kwargs["info"]
+    if info["component"] == INVENTORY_COMPONENT:
+        if bus.publish("loc_u", interaction.bus_key, **kwargs):
+            return
+        if bus.publish("loc_u_obj", info["obj"], **kwargs):
+            return
+    kwargs["dispatcher"].send_message(session, "Nothing interesting happens.")
 
 
 def _abort(session, interaction):

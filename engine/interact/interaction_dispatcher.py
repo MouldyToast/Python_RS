@@ -4,14 +4,13 @@ import logging
 
 from api.player.actions import cancel_approach, clear_pending_action, replace_action
 from engine.interact.interaction_ops import (
-    inventory_source_matches, resolve_op, start_npc_op, start_npc_use, visible_player, walk_to,
+    INVENTORY_COMPONENT, inventory_source_matches, resolve_op, start_npc_op, start_npc_use,
+    visible_player, walk_to,
 )
 from engine.interact.interaction_state import InteractionState, LocRoute
 from net.protocol import interaction_binding
 
 logger = logging.getLogger("rsprox.interact")
-
-_INVENTORY_COMPONENT = 149 << 16
 
 
 class InteractionDispatcher:
@@ -85,7 +84,7 @@ class InteractionDispatcher:
             handled = False
             if self.bus is not None:
                 packed_component = info["component"]
-                if packed_component == _INVENTORY_COMPONENT:
+                if packed_component == INVENTORY_COMPONENT:
                     if not inventory_source_matches(session, info):
                         return True
                     if start_npc_use(session, npc, self.npc_world, self.bus, info):
@@ -107,7 +106,7 @@ class InteractionDispatcher:
                     f"{npc.type_id}")
             return True
         if kind == "loc" and op == "t":
-            if info["component"] == _INVENTORY_COMPONENT and not inventory_source_matches(session, info):
+            if info["component"] == INVENTORY_COMPONENT and not inventory_source_matches(session, info):
                 return True
             info["subop"] = 0
         if kind == "obj" and op == "t":
@@ -357,23 +356,13 @@ class InteractionDispatcher:
         elif self.bus is None:
             bus_event = bus_key = None
         elif op == "t":
-            if self.bus.contains("loc_u", info["id"]):
-                bus_event, bus_key = "loc_u", info["id"]
-            elif self.bus.contains("loc_u_obj", info["obj"]):
-                bus_event, bus_key = "loc_u_obj", info["obj"]
-            else:
-                self.bus.subscribe_if_absent(
-                    "loc_u_default", 0,
-                    lambda session=None, dispatcher=None, **_:
-                        dispatcher.send_message(
-                            session, "Nothing interesting happens."))
-                bus_event, bus_key = "loc_u_default", 0
+            bus_event, bus_key = "loc_t", info["id"]
         else:
             bus_event, bus_key = resolve_op(self.bus, kind, op, info["id"], op_text)
         if bus_event is not None:
             if kind == "loc":
                 target_is_present = self._loc_presence_check(session, info)
-                if op == "t" and info.get("component") == _INVENTORY_COMPONENT:
+                if op == "t" and info.get("component") == INVENTORY_COMPONENT:
                     loc_is_present = target_is_present
 
                     def target_is_present():

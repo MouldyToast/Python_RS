@@ -566,15 +566,8 @@ class FarmingPlugin(SkillPlugin):
             oid = self._obj.get(sym)
             if oid is not None:
                 bus.subscribe_if_absent("loc_u_obj", oid, _item_h)
-        # Compost bins route by VARIANT ID, never through bind_verb —
-        # see the COMPOST BINS note at the top of the module. Op1 is
-        # Close / Open / Take depending on the variant the player is
-        # looking at, so the handler resolves it from stored state
-        # rather than from the op text; op5 is always Dump. loc_u
-        # catches every item used on the bin EXCEPT the ones farming
-        # already claims on loc_u_obj (seeds, cans, buckets, tools) —
-        # the dispatcher checks loc_u_obj first, so _on_item_on_patch
-        # forwards those.
+        # Bin variants own every item use before the patch item handlers.
+        # The stored bin state determines whether op1 opens, closes or takes.
         taken = 0
         for vid in self._bin_variants:
             for ev, handler in (("loc_op1", self._on_bin_op),
@@ -1011,20 +1004,8 @@ class FarmingPlugin(SkillPlugin):
     def _on_item_on_patch(self, session=None, info=None, interaction=None,
                           dispatcher=None, **_):
         base = info.get("base_id", info.get("id"))
-        if base in self._bin_by_base:
-            # The dispatcher tries loc_u_obj (keyed on the USED item)
-            # before loc_u (keyed on the target loc), so every item
-            # farming claims for patches — seeds, cans, compost
-            # buckets, rake, spade, secateurs, plant cure — arrives
-            # here even when the player aimed it at a compost bin.
-            return self._on_item_on_bin(session=session, info=info,
-                                        interaction=interaction)
         patch = self._patch_by_base.get(base)
         if patch is None:
-            # Item used on a non-farming loc (e.g. using a rake on a
-            # tree stump). The handler was registered for the item, not
-            # the loc; walk away cleanly so the dispatcher's lazy
-            # "Nothing interesting happens." default fires.
             return
         spot = self._spot(session, patch)
         spot.process(time.time(), self.rng, self._bush_max(spot))

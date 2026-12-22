@@ -4,6 +4,8 @@ from engine.game.movement import clear_route, set_route
 from engine.interact.interaction_state import InteractionState, NpcTarget
 from engine.routefinder.reach_strategy import footprint_distance, reached
 
+INVENTORY_COMPONENT = 149 << 16
+
 
 def visible_player(session, players, index):
     target = players.get(index) if players is not None else None

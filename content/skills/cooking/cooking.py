@@ -139,11 +139,7 @@ class CookingPlugin(SkillPlugin):
         # general-purpose surface carries Cook on op1 (POH stoves put
         # it on op2 and are out of scope with the rest of POH).
         self.registry.bind_verb(bus, "loc", 1, "Cook", self)
-        # The use-item path: one subscription per raw food, keyed by
-        # the used obj id (the applied OPLOCT dispatcher contract:
-        # loc_u_obj -> loc_u -> loc_u_default). Keys are this
-        # plugin's own table keys, so EventBus's duplicate check can
-        # only trip on a genuine double-claim.
+        # A loc handler (such as a compost bin) takes priority over raw food.
         for raw_id in self._nodes:
             bus.subscribe("loc_u_obj", raw_id, self._on_use)
         production_task.bind(bus, "cooking_task")

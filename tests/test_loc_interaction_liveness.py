@@ -4,9 +4,12 @@ from unittest.mock import Mock, patch
 
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
 from api.player_output.interfaces import InterfaceState
+from engine.events.event_bus import EventBus
 from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from net import client_encoders
+from net.protocol_defs_r243 import ClientProt
 
 
 class LocInteractionLivenessTest(unittest.TestCase):
@@ -45,16 +48,50 @@ class LocInteractionLivenessTest(unittest.TestCase):
         self.process()
         self.dispatcher.bus.publish.assert_not_called()
 
-    def test_inventory_item_moved_during_walk_cancels_item_on_loc(self):
+    def queue_use(self, component=149 << 16):
         self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
         self.session.invs = {93: [(946, 1), None]}
-        info = {"id": 42, "x": self.x, "z": self.z, "subop": 0,
-                "component": 149 << 16, "sub": 0, "obj": 946}
+        (opcode, _), payload = client_encoders.oploct(component, 0, 946, 42, self.x, self.z)
         with patch("engine.interact.interaction_dispatcher.walk_to"):
-            self.dispatcher._handle_locobj(self.session, "loc", "t", info)
+            self.assertTrue(self.dispatcher.handle(self.session, opcode, payload))
         self.assertIsNotNone(self.session.interaction)
-        self.session.invs[93][:] = [None, (946, 1)]
 
+    def test_unhandled_use_replies_only_at_valid_arrival_without_registering(self):
+        bus = self.dispatcher.bus = EventBus()
+        message = self.dispatcher.send_message = Mock()
+        self.queue_use()
+        message.assert_not_called()
+        self.process(lambda player, loader: player.invs[93].reverse())
+        message.assert_not_called()
+        self.queue_use()
+        self.process()
+        message.assert_called_once_with(self.session, "Nothing interesting happens.")
+        self.assertEqual(bus.stats(), (0, 0))
+
+    def test_other_components_cannot_invoke_inventory_handlers(self):
+        bus = self.dispatcher.bus = EventBus()
+        handler = Mock()
+        bus.subscribe("loc_u", 42, handler)
+        bus.subscribe("loc_u_obj", 946, handler)
+        self.queue_use(218 << 16)
+        self.process()
+        handler.assert_not_called()
+
+    def test_v2_requires_the_selected_slot_at_click_and_arrival(self):
+        self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
+        self.session.invs = {93: [None, (946, 1)]}
+        self.session.interaction = None
+        # Inventory slot 0, knife on loc 42 at (3201, 3200).
+        payload = bytes.fromhex("b203810c0c00aa0000000095000080")
+        opcode = ClientProt.OPLOCT_V2[0]
+        with patch("engine.interact.interaction_dispatcher.walk_to") as walk:
+            self.dispatcher.handle(self.session, opcode, payload)
+            walk.assert_not_called()
+            self.assertIsNone(self.session.interaction)
+            self.session.invs[93].reverse()
+            self.dispatcher.handle(self.session, opcode, payload)
+            self.assertIsNotNone(self.session.interaction)
+        self.session.invs[93].reverse()
         self.process()
         self.dispatcher.bus.publish.assert_not_called()
 

@@ -880,10 +880,10 @@ class MagicPlugin(PluginScript):
                 self._op_obelisk(session, info, spell, orb, product_id)
 
             try:
-                bus.subscribe("loc_u", loc_id, obelisk_handler)
+                bus.subscribe("loc_t", loc_id, obelisk_handler)
                 orbs_n += 1
             except ValueError:
-                logger.warning(f"magic: loc_u {loc_id} taken — "
+                logger.warning(f"magic: loc_t {loc_id} taken — "
                                f"{orb.sym} off")
 
         logger.info(
@@ -960,7 +960,7 @@ class MagicPlugin(PluginScript):
             self._launch_teleport(session, (tele.x, tele.z, tele.level), standard_defs.FX)
 
     def _op_obelisk(self, session, info, spell, orb, product_id):
-        """loc_u on an obelisk — fires ON ARRIVAL via the OPLOCT
+        """loc_t on an obelisk — fires ON ARRIVAL via the OPLOCT
         walk-to machinery. Any component other than the matching
         charge spell (wrong charge spell, use-item, ...) gets the
         classic line."""

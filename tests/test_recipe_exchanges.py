@@ -617,6 +617,31 @@ class RecipeTests(BankTestCase):
         self.inputs._handle_client_packet(self.player, opcode, payload)
         process_interaction(self.player, None, self.bus, 1)
 
+    def test_compost_bin_precedes_raw_food_and_range_uses_item_handler(self):
+        from content.skills.cooking.cooking import CookingPlugin
+        from content.skills.farming.farming import FarmingPlugin
+
+        cooking = CookingPlugin()
+        cooking.registry = Mock()
+        cooking._nodes = cooking._resolve_nodes(self.server)
+        cooking._on_use = Mock(wraps=cooking._on_use)
+        cooking._register_hooks(self.bus, self.server)
+        raw = next(food.raw_id for food in cooking._nodes.values() if food.byproduct_id)
+        stove = next(loc for loc, surface in cooking._surfaces.items() if surface.kind == "range")
+        farming = FarmingPlugin()
+        farming.registry = Mock()
+        farming._bin_variants.add(7808)
+        farming._on_item_on_bin = Mock(return_value=False)
+        farming._register_hooks(self.bus, self.server)
+        self.backpack[0] = (raw, 1)
+        with patch.object(cooking, "_begin_cooking") as cook:
+            self.use_on_loc(0, 7808)
+            farming._on_item_on_bin.assert_called_once()
+            cooking._on_use.assert_not_called()
+            cook.assert_not_called()
+            self.use_on_loc(0, stove)
+            cook.assert_called_once_with(self.player, cooking._nodes[raw], cooking._surfaces[stove], 1)
+
     def open_gold(self):
         from content.skills.crafting.crafting import CraftingPlugin
 
