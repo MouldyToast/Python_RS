@@ -196,7 +196,7 @@ test("door and tree packets queue geometry only for their own squares", t => {
 test("a loc refresh keeps the square, terrain, and advancing animation buffers", () => {
     const released = [];
     const host = {createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
-        gl: {deleteBuffer: () => assert.fail("resident animation index buffer was discarded")}};
+        gl: {deleteBuffer: buffer => assert.notEqual(buffer, group.indexBuffer), deleteTexture() {}}};
     const group = {buffer: {}, indexBuffer: {}, bytes: 64};
     const track = {key: "fire", group, frames: [], started: 100, timeline: animationTrack([60, 80], 0, null, []),
         locsAnimated: [{level: 0, seqId: 478}], opaqueStart: 0, opaqueCount: 9};
@@ -204,21 +204,20 @@ test("a loc refresh keeps the square, terrain, and advancing animation buffers",
     const oldDoor = {};
     const oldLoc = {};
     const square = Object.assign(Object.create(WebGLMapSquare.prototype), {host, terrainBuffer: terrain,
-        doors: {buffer: oldDoor, bytes: 36}, buffer: oldLoc, tileBytes: 0, locBytes: 36,
+        doors: {nativeScenery: {buffer: oldDoor}, bytes: 36}, nativeScenery: {buffer: oldLoc}, tileBytes: 0, locBytes: 36,
         sceneryAnimations: [track], sceneryBuffers: [group], sceneryStarts: new Map([["fire", 100]])});
     LocAnimated.update(track, 110);
     assert.equal(track.frame, 0);
-    square.refreshDoorGeometry({doors: {geometry: new Float32Array(9)}});
+    square.refreshDoorGeometry({doors: {}});
     assert.equal(square.sceneryAnimations[0], track);
     assert.deepEqual(released, [oldDoor]);
-    square.refreshLocGeometry({geometry: new Float32Array(18), terrainEnd: 0, opaqueEnd: 18,
-        translucentLocations: []}, [{...track, opaqueStart: 9}]);
+    square.refreshLocGeometry({terrainEnd: 0, opaqueEnd: 18}, [{...track, opaqueStart: 9}]);
     const refreshed = square.sceneryAnimations[0];
     assert.equal(refreshed.group, group);
     assert.equal(refreshed.started, 100);
     assert.equal(square.terrainBuffer, terrain);
     assert.deepEqual(released, [oldDoor, oldLoc]);
-    assert.deepEqual(square.opaqueRanges, [[0, 9]]);
+    assert.deepEqual(square.animatedOpaqueStarts, new Set([9]));
     LocAnimated.update(refreshed, 170);
     assert.equal(refreshed.frame, 1);
 });

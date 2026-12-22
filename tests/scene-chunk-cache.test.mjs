@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { sceneryRangeVisible, useLodRange } from "../web/render/SceneryVisibility.js";
-import { SceneBuffer } from "../web/render/buffer/SceneBuffer.js";
+import { SceneBuffer, createModelInfoTextureData } from "../web/render/buffer/SceneBuffer.js";
 import { makeGeometry, SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import { SceneChunkCache } from "../web/render/loader/SceneChunkCache.js";
 
@@ -23,9 +23,26 @@ function assertGeometry(input, actual) {
     const expected = makeGeometry(input.scene, 0, input.layers,
         (x, z, level) => input.scene.planes[level].heights[Math.min(63, x) * 64 + Math.min(63, z)] / 128,
         null, null, undefined, false, {includeTerrain: false, locGroup: "loc"});
-    for (const key of ["geometry", "opaqueEnd", "bounds", "sceneryRanges", "animatedLocations", "translucentLocations"]) {
-        assert.deepEqual(actual[key], expected[key], key);
+    assert.equal(actual.geometry, undefined);
+    assert.deepEqual(actual.animatedLocations, expected.animatedLocations);
+    assert.deepEqual(actual.bounds, expected.bounds);
+    assert.equal(actual.opaqueEnd, expected.opaqueEnd);
+    const {vertices, indices} = actual.nativeScenery;
+    const positions = [];
+    for (const tier of [actual.sceneryDrawRanges, actual.sceneryDrawRangesAlpha]) {
+        for (const {native: {offset, elements}} of [...tier.full, ...tier.ungrouped]) {
+            for (const id of indices.subarray(offset / 4, offset / 4 + elements)) {
+                const a = id * 3;
+                positions.push(vertices[a] >>> 17, vertices[a + 1] & 32767, vertices[a + 2] >>> 17);
+            }
+        }
     }
+    assert.deepEqual(positions, [...expected.geometry].filter((_, i) => i % 9 < 3).map(v => v * 128 + 16384));
+}
+
+function transfer(mesh) {
+    const {vertices, indices} = mesh.nativeScenery;
+    structuredClone(mesh, {transfer: [vertices.buffer, indices.buffer]});
 }
 
 test("ordinary loc-only builds keep unchanged chunks and rebase alpha and animation ranges", t => {
@@ -35,7 +52,7 @@ test("ordinary loc-only builds keep unchanged chunks and rebase alpha and animat
     const cold = loader.buildGeometry(initial);
     assertGeometry(initial, cold);
     assert.equal(pack.mock.callCount(), 3);
-    structuredClone(cold.geometry, {transfer: [cold.geometry.buffer]});
+    transfer(cold);
     assertGeometry(initial, loader.buildGeometry(initial));
     assert.equal(pack.mock.callCount(), 3, "an unchanged square packs zero chunks");
 
@@ -85,7 +102,9 @@ test("model changes invalidate one chunk and instance builds leave the cache unt
     assertGeometry(input, loader.buildGeometry(input));
     assert.equal(pack.mock.callCount(), 4);
     assertGeometry(input, loader.buildGeometry({...input, instance: true}));
-    assert.equal(pack.mock.callCount(), 4);
+    assert.equal(pack.mock.callCount(), 5, "instance packs separately");
+    assertGeometry(input, loader.buildGeometry(input));
+    assert.equal(pack.mock.callCount(), 5);
 });
 
 test("chunk cache keeps the latest squares within its square and byte limits", () => {
@@ -115,11 +134,11 @@ test("normal merging across a chunk edge invalidates the affected neighbor fragm
         3: model,
     };
     const initial = loader.buildGeometry(input);
-    assert.equal(initial.geometry.length, 27, "the shared internal faces are hidden");
+    assert.equal(initial.opaqueEnd, 27, "the shared internal faces are hidden");
     input.scene.planes[0].locations.splice(1, 1);
     const updated = loader.buildGeometry(input);
     assertGeometry(input, updated);
-    assert.equal(updated.geometry.length, 54);
+    assert.equal(updated.opaqueEnd, 54);
     assert.equal(pack.mock.callCount(), 4, "the surviving face repacks, the distant chunk is reused");
 });
 
@@ -127,15 +146,17 @@ test("scenery filters by placement bounds and never redraws a resident animation
     const {filterSceneryRanges} = await import("../web/render/render/draw2.js");
     const {sceneryRangeVisible} = await import("../web/render/SceneryVisibility.js");
     const loader = new SdMapDataLoader();
-    const mesh = loader.buildGeometry(buildInput([[1,1,1], [1,2,1], [1,3,1], [1,4,1], [1,40,1], [2,41,1]]));
-    const square = {x: 3200, z: 3200};
-    const visible = range => sceneryRangeVisible(range, square, {x: 3201, y: 3201}, 25, () => true);
-    assert.equal(mesh.sceneryRanges.length, 5);
-    assert.equal(visible(mesh.translucentLocations[0]), false);
+    const input = buildInput([[2,1,1], [2,2,1], [2,3,1], [2,4,1], [2,40,1]]);
+    input.scene.models[2] = model;
+    const mesh = loader.buildGeometry(input);
+    const map = {x: 3200, z: 3200}, point = {x: 3201, y: 3201};
+    const visible = range => sceneryRangeVisible(range, map, point, 25, () => true);
+    const culling = {map, point, lodDistance: 23};
+    assert.equal(mesh.sceneryDrawRanges.ungrouped.length, 5);
     assert.equal(visible({}), true);
-    mesh.opaqueRanges = [[0,54], [81,54]];
-    assert.deepEqual(filterSceneryRanges(mesh, visible), [[0,54], [81,27]]);
-    assert.deepEqual(filterSceneryRanges(mesh, () => false), []);
+    mesh.animatedOpaqueStarts = new Set([54]);
+    assert.deepEqual(filterSceneryRanges(mesh, visible, undefined, culling).map(c => c.offset), [0,12,36]);
+    assert.deepEqual(filterSceneryRanges(mesh, () => false, undefined, culling), []);
 });
 
 test("the native scenery command submits both props when its bounds cross the cutoff", async () => {
@@ -147,8 +168,8 @@ test("the native scenery command submits both props when its bounds cross the cu
     const loader = new SdMapDataLoader();
     const map = {x:3200,z:3200};
     for (const mesh of [loader.buildGeometry(input), loader.buildGeometry(input)]) {
-        assert.deepEqual(mesh.sceneryDrawRanges.full.map(range => range.spans.length), [2,1]);
-        assert.deepEqual(mesh.sceneryDrawRangesAlpha.lod.map(range => range.spans.length), [2,1]);
+        assert.deepEqual(mesh.sceneryDrawRanges.full.map(range => range.native.instanceCount * range.native.elements / 3), [2,1]);
+        assert.deepEqual(mesh.sceneryDrawRangesAlpha.lod.map(range => range.native.instanceCount * range.native.elements / 3), [2,1]);
         assert.equal(mesh.sceneryDrawRanges.full[0].bounds.min[0] + 32, 24.45);
         mesh.opaqueRanges = [[0, mesh.opaqueEnd]];
         for (const x of [3201, 3200]) {
@@ -156,11 +177,11 @@ test("the native scenery command submits both props when its bounds cross the cu
             const point = {x,y:3201};
             const culling = {map, point, lodDistance:23};
             const visible = range => sceneryRangeVisible(range, map, point, 25, () => true);
-            assert.equal(visible(mesh.sceneryRanges[1]), false);
-            assert.deepEqual(filterSceneryRanges(mesh, visible, undefined, undefined, culling), [[0,54]]);
+            assert.equal(visible({bounds: {min:[-5.5,0,-31], max:[-4.5,1,-30]}}), false);
+            assert.deepEqual(filterSceneryRanges(mesh, visible, undefined, culling).map(c => c.elements), [6]);
             const draws = [];
-            addLocAlphaDraws(mesh, Array(16).fill(0), 0, 0, draws, visible, undefined, () => 0, culling);
-            assert.deepEqual(draws.map(({start, count}) => [start, count]), [[mesh.opaqueEnd,27],[mesh.opaqueEnd+27,27]]);
+            addLocAlphaDraws(mesh, Array(16).fill(0), 0, 0, draws, visible, () => 0, culling, () => {});
+            assert.deepEqual(draws.map(d => d.nativeCommand.elements), [6]);
         }
     }
 });
@@ -175,7 +196,7 @@ test("large repeated models keep their own full command unless draws are minimiz
     input.scene.planes[0].heights[27 * 64 + 2] = 128;
     const loader = new SdMapDataLoader();
     const {sceneryDrawRanges, nativeScenery} = loader.buildGeometry(input);
-    assert.deepEqual(sceneryDrawRanges.full.map(range => range.spans.length), [2,1]);
+    assert.deepEqual(sceneryDrawRanges.full.map(range => range.native.instanceCount * range.native.elements / 3), [3000,1]);
     const command = sceneryDrawRanges.full[0].native;
     assert.equal(command.instanceCount, 2);
     assert.equal(command.contoured, true);
@@ -183,12 +204,12 @@ test("large repeated models keep their own full command unless draws are minimiz
     assert.equal(new Set(nativeScenery.indices.subarray(command.offset / 4, command.offset / 4 + command.elements)).size, 6,
         "the textured and untextured copies of each corner are each stored once");
     const texels = nativeScenery.modelTextureData;
-    assert.equal(texels[0], 1, "draw header points to the first instance texel");
-    assert.deepEqual(Array.from(texels.slice(4, 12)), [3136, 16576, 17, 1, 3392, 16576, 17, 1]);
+    assert.equal(texels[0], 3, "draw header points to the first instance texel");
+    assert.deepEqual(Array.from(texels.slice(12, 20)), [3136, 16576, 17, 1, 3392, 16576, 17, 1]);
     assert.equal(sceneryDrawRanges.full[0].bounds.max[1], 3.55);
-    assert.deepEqual(sceneryDrawRanges.lod.map(range => range.spans.length), [3]);
+    assert.deepEqual(sceneryDrawRanges.lod.map(range => range.native.instanceCount * range.native.elements / 3), [3001]);
     const minimized = loader.buildGeometry({...input, minimizeDrawCalls:true});
-    assert.deepEqual(minimized.sceneryDrawRanges.full.map(range => range.spans.length), [3]);
+    assert.deepEqual(minimized.sceneryDrawRanges.full.map(range => range.native.instanceCount * range.native.elements / 3), [3001]);
 });
 
 test("the model-info texture preserves rounded instance height offsets", () => {
@@ -199,9 +220,10 @@ test("the model-info texture preserves rounded instance height offsets", () => {
     const command = buffer.addSceneryDrawCommand([
         {...model, y: 1, sceneX: 128, range: {start: 0, count: 9}},
         {...model, y: 0.875, sceneX: 256, range: {start: 9, count: 9}},
-    ], Float32Array.from([...first, ...second]), 0, false, true);
+    ], Float32Array.from([...first, ...second]), false, true);
     assert.equal(command.instanceCount, 2);
-    const {vertices, modelTextureData} = buffer.buildLocGeometryData();
+    const {vertices, commands} = SceneBuffer.toFragment(buffer);
+    const modelTextureData = createModelInfoTextureData(commands);
     const [a, b, c] = vertices;
     assert.equal(vertices.byteLength, 12);
     assert.deepEqual([(a >>> 17) - 16384, (b & 32767) - 16384, (c >>> 17) - 16384], [0, 128, 0]);
@@ -252,7 +274,6 @@ test("pre-packed instance scenery and doors use indexed full and distant command
 });
 
 test("far props collapse an interior edge, preserve the shell and rebase cached ranges", async () => {
-    const {selectSceneryRange} = await import("../web/render/SceneryVisibility.js");
     const loader = new SdMapDataLoader();
     const input = buildInput([[1, 1, 1]]);
     // A tetrahedron with two extra points on its sloping face in one 32-unit cell.
@@ -264,21 +285,24 @@ test("far props collapse an interior edge, preserve the shell and rebase cached 
     const square = {x:3200, z:3200};
     for (let i = 0; i < 2; i++) {
         const mesh = loader.buildGeometry(input);
-        const range = mesh.sceneryRanges[0];
-        assert.equal(range.count, 8 * 27);
-        assert.deepEqual(range.lod, {start: 8 * 27, count: 6 * 27});
-        assert.equal(mesh.geometry.length, 14 * 27);
-        assert.equal(selectSceneryRange(range, square, {x:3177,y:3201}, 23), range);
-        assert.equal(selectSceneryRange(range, square, {x:3176.99,y:3201}, 23), range.lod);
-        structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
+        const {full, lod} = mesh.sceneryDrawRanges;
+        assert.equal(full[0].native.elements, 8 * 3);
+        assert.equal(lod[0].native.elements, 6 * 3);
+        assert.equal(lod[0].native.offset, 8 * 12);
+        assert.equal(mesh.nativeScenery.indices.length, 14 * 3);
+        assert.equal(useLodRange(full[0], square, {x:3177,y:3201}, 23), false);
+        assert.equal(useLodRange(full[0], square, {x:3176.99,y:3201}, 23), true);
+        transfer(mesh);
     }
     // Cache the reduction in model space. Two placements must not overlap.
     input.scene.planes[0].locations.push([1, 3, 1, 10, 0, [1]]);
     const pair = new SdMapDataLoader().buildGeometry(input);
-    const [left, right] = pair.sceneryRanges;
-    assert.equal(pair.geometry[right.lod.start] - pair.geometry[left.lod.start], 2);
+    const {vertices, indices} = pair.nativeScenery;
+    const start = pair.sceneryDrawRanges.lod[0].native.offset / 4;
+    const x = i => vertices[indices[i] * 3] >>> 17;
+    assert.equal(x(start + 18) - x(start), 2 * 128);
     input.scene.models[1].faces.length = 7 * 4;
-    assert.equal(new SdMapDataLoader().buildGeometry(input).sceneryRanges[0].lod, undefined);
+    assert.equal(new SdMapDataLoader().buildGeometry(input).sceneryDrawRanges.lod[0].native.elements, 2 * 21);
 });
 
 test("distant floor decorations respect obstruction, clipping and visible floor faces", async () => {
@@ -292,21 +316,18 @@ test("distant floor decorations respect obstruction, clipping and visible floor 
     assert.equal(isLowDetail(plane, 0, 0, {interactive: true}, 10), true);
 });
 
-test("appendFarScenery rebases opaque and alpha fragments without transferring cached storage", () => {
-    const fragment = SceneBuffer.toFragment({
-        vertices: Array(27).fill(1), translucentVertices: Array(27).fill(2), animatedLocations: [],
-        sceneryRanges: [{start: 0, count: 27, farVertices: Array(27).fill(3)}],
-        translucentLocations: [{start: 0, count: 27, farVertices: Array(27).fill(4)}],
-    });
+test("packed alpha and opaque commands rebase without detaching cached storage", () => {
+    const loader = new SdMapDataLoader();
+    const input = buildInput([[1,1,1],[1,10,1]]);
+    input.scene.models[1] = {...model, faces: [...model.faces, ...model.faces], faceOpacities: {1:128}};
     for (let i = 0; i < 2; i++) {
-        const buffer = new SceneBuffer();
-        buffer.appendFragment(fragment, []);
-        const alpha = [];
-        const mesh = buffer.packScenery([], [], [], alpha, []);
-        assert.deepEqual(mesh.sceneryRanges[0].lod, {start: 54, count: 27});
-        assert.deepEqual(alpha[0].lod, {start: 54, count: 27});
-        assert.deepEqual([...mesh.geometry], [1,2,3,4].flatMap(v => Array(27).fill(v)));
-        structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
+        const mesh = loader.buildGeometry(input);
+        for (const [j, tier] of [mesh.sceneryDrawRanges, mesh.sceneryDrawRangesAlpha].entries()) {
+            assert.deepEqual(tier.full.map(r => r.native.offset), [24*j, 48+24*j]);
+            assert.deepEqual(tier.lod.map(r => r.native.offset), [12+24*j, 60+24*j]);
+            assert.deepEqual(tier.full.map(r => r.native.drawId), [2*j, 4+2*j]);
+        }
+        transfer(mesh);
     }
 });
 
@@ -320,7 +341,7 @@ test("addSceneModels reuses opaque faces only inside matching chunks and preserv
         faces: faces.flatMap(face => [...face, 5400]), materials: {0: [3,0,1,2]},
     };
     const build = group => makeGeometry(input.scene, 0, input.layers, (x,z) => (x + z * 2) / 128,
-        null, null, undefined, false, {includeTerrain: false, locGroup: "loc", addSceneModels: group, appendFarSceneModels});
+        null, null, undefined, false, {includeTerrain: false, locGroup: "loc", addSceneModels: group ?? function* (models, add, out) { for (const m of models) add(m, m.index, out); }, appendFarSceneModels});
     const calls = [];
     const grouped = build(function* (models, add, output) {
         yield* addSceneModels(models, (m, index, out) => {
@@ -345,7 +366,7 @@ test("the full square seeds the first loc-only rebuild before its upload is tran
     });
     const full = loader.buildGeometry({...input, locUpdate: undefined, scrollingLayers: new Set()});
     assert.equal(pack.mock.callCount(), 3);
-    structuredClone(full, {transfer: [full.geometry.buffer]});
+    transfer(full);
     input.scene.planes[0].locations.shift();
     assertGeometry(input, loader.buildGeometry(input));
     assert.equal(pack.mock.callCount(), 4, "only the changed chunk was packed again");
@@ -364,15 +385,17 @@ test("stored chunk views share the full upload and survive a restored square's f
     const squareId = (50 << 8) | 50;
     const loader = new SdMapDataLoader();
     const mesh = loader.buildGeometry({...input, locUpdate: undefined, scrollingLayers: new Set()});
-    const chunks = loader.sceneChunkCache.geometryView(squareId, mesh.geometry, mesh.opaqueEnd);
+    const chunks = loader.sceneChunkCache.geometryView(squareId, mesh.nativeScenery.vertices, mesh.nativeScenery.indices);
     assert.equal(chunks.size, 3);
-    assert.equal(loader.sceneChunkCache.geometryView(squareId, mesh.geometry.subarray(1), mesh.opaqueEnd), undefined);
+    assert.equal(loader.sceneChunkCache.geometryView(squareId, mesh.nativeScenery.vertices.subarray(1), mesh.nativeScenery.indices), undefined);
     const hit = structuredClone({mesh, chunks});
-    structuredClone(mesh, {transfer: [mesh.geometry.buffer]});
+    transfer(mesh);
     for (const [key, {fragment}] of hit.chunks) {
-        assert.deepEqual(fragment, loader.sceneChunkCache.chunksOf(squareId).get(key).fragment);
-        for (const view of [fragment.opaque, fragment.alpha, fragment.sceneryRanges[0].farVertices,
-            fragment.translucentLocations[0].farVertices]) assert.equal(view.buffer, hit.mesh.geometry.buffer);
+        const source = loader.sceneChunkCache.chunksOf(squareId).get(key).fragment;
+        assert.deepEqual(fragment.vertices, source.vertices);
+        assert.deepEqual(fragment.indices.map(i => i - fragment.indexBase), source.indices);
+        assert.equal(fragment.vertices.buffer, hit.mesh.nativeScenery.vertices.buffer);
+        assert.equal(fragment.indices.buffer, hit.mesh.nativeScenery.indices.buffer);
     }
     const restored = new SdMapDataLoader();
     restored.sceneChunkCache.store(squareId, hit.chunks);
@@ -395,7 +418,7 @@ test("rigid model signatures are shared across chunks while placement height rem
     heights[1 * 64 + 1] = 128;
     input.heights.set("50,50", {planes: input.scene.planes});
     const updated = loader.buildGeometry(input);
-    assert.deepEqual(updated.geometry, new SdMapDataLoader().buildGeometry(input).geometry);
+    assert.deepEqual(updated.nativeScenery, new SdMapDataLoader().buildGeometry(input).nativeScenery);
     assert.equal(pack.mock.callCount(), 3 + 1 + 3);
 });
 
@@ -449,7 +472,7 @@ test("roof masks cut one upper tile in both terrain and scenery draw lists", asy
     assert.deepEqual(gl.drawn, [mesh.drawRanges[1].offset]);
     const culling = {map, point, lodDistance:23, roofPlaneLimit:3, roofMask};
     const visible = () => true;
-    assert.deepEqual(filterSceneryRanges(map, visible, undefined, undefined, culling), [[54,81]]);
+    assert.deepEqual(filterSceneryRanges(map, visible, undefined, culling).map(c => c.elements), [6,3]);
     cutaway.update(manager, [{x:3202,y:3203,plane:0}]);
     assert.equal(cutaway.revision, 1, "the same mask keeps its revision");
     cutaway.update(manager, undefined);
@@ -495,7 +518,7 @@ test("stock roof cutoff keeps actors' logical plane and filters the loaded upper
     assert.deepEqual(gl.drawn, [mesh.drawRanges[0].offset]);
     const visible = () => true;
     const culling = {map, point, lodDistance: 23, roofPlaneLimit: 0};
-    assert.deepEqual(filterSceneryRanges(map, visible, undefined, undefined, culling), [[0, 27]]);
+    assert.deepEqual(filterSceneryRanges(map, visible, undefined, culling).map(c => c.elements), [3]);
     const host = {mapManager: {visibleMaps: [map], visibleMapCount: 1}, getPlayerRawPlane: () => 0, roofPlaneLimit: 0};
     const ray = {eye: [3204.25, 5, 3203.25], direction: [0, -1, 0], near: 0, far: 10};
     assert.equal(computeTileAt(host, ray), undefined);

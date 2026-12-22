@@ -76,15 +76,19 @@ export function getModelFacesFiltered(model, transparentTextures, transparent) {
     return faces;
 }
 
-function geometryBounds(...ranges) {
+export function mergeBounds(a, b) {
+    if (!a || !b) return a ?? b;
+    return {min: a.min.map((value, axis) => Math.min(value, b.min[axis])),
+        max: a.max.map((value, axis) => Math.max(value, b.max[axis]))};
+}
+
+export function geometryBounds(range, start = 0, count = range.length) {
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-    for (const range of ranges) {
-        for (let vertex = 0; vertex < range.length; vertex += 9) {
-            for (let axis = 0; axis < 3; axis++) {
-                const value = range[vertex + axis];
-                min[axis] = Math.min(min[axis], value);
-                max[axis] = Math.max(max[axis], value);
-            }
+    for (let vertex = start; vertex < start + count; vertex += 9) {
+        for (let axis = 0; axis < 3; axis++) {
+            const value = range[vertex + axis];
+            min[axis] = Math.min(min[axis], value);
+            max[axis] = Math.max(max[axis], value);
         }
     }
     return min[0] === Infinity ? null : {min, max};
@@ -157,88 +161,75 @@ export class SceneBuffer {
         this.vertexCount = 0;
     }
 
-    static toFragment({vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges}) {
-        const opaque = Float32Array.from(vertices);
-        const alpha = Float32Array.from(translucentVertices);
-        let byteLength = opaque.byteLength + alpha.byteLength;
-        for (const [commands, geometry] of [[sceneryRanges, opaque], [translucentLocations, alpha]]) {
-            for (const range of commands) {
-                range.bounds = geometryBounds(geometry.subarray(range.start, range.start + range.count));
-                byteLength += range.restY?.byteLength ?? 0;
-                if (!range.farVertices) continue;
-                range.farVertices = Float32Array.from(range.farVertices);
-                byteLength += range.farVertices.byteLength;
-            }
-        }
-        return {opaque, alpha, animatedLocations, translucentLocations, sceneryRanges,
-            bounds: geometryBounds(opaque, alpha), byteLength};
+    // A cached chunk owns packed SD words and local commands. Neither the
+    // transient face attributes nor decoded models cross the worker boundary.
+    static toFragment(buffer, ranges) {
+        const vertices = buffer.sceneryVertices;
+        const words = vertices ? vertices.words.slice(0, vertices.count * 3) : new Uint32Array();
+        const indices = Uint32Array.from(buffer.sceneryIndices ?? []);
+        return {...ranges, vertices: words, indices, commands: buffer.sceneryCommands ?? [],
+            indexBase: 0, byteLength: words.byteLength + indices.byteLength};
     }
 
     appendFragment(fragment, placementIndices) {
-        (this.sceneryFragments ??= []).push({fragment, placementIndices});
+        const vertexOffset = this.vertexCount;
+        const indexOffset = this.indexCount ?? 0;
+        this.vertexCount += fragment.vertices.length / 3;
+        this.indexCount = indexOffset + fragment.indices.length;
+        (this.sceneryFragments ??= []).push({fragment, placementIndices, vertexOffset, indexOffset});
+        return {vertexOffset, indexOffset};
     }
 
-    packScenery(vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges) {
-        const fragments = this.sceneryFragments ?? [];
-        const opaqueEnd = fragments.reduce((end, {fragment}) => end + fragment.opaque.length, vertices.length);
-        const alphaLength = fragments.reduce((end, {fragment}) => end + fragment.alpha.length, translucentVertices.length);
-        // The upload owns its buffer. Transferring it must not detach cached fragments.
-        const farSize = ranges => {
-            let length = 0;
-            for (const range of ranges) length += range.farVertices?.length ?? 0;
-            return length;
-        };
-        let length = opaqueEnd + alphaLength + farSize(sceneryRanges) + farSize(translucentLocations);
-        for (const {fragment} of fragments) {
-            length += farSize(fragment.sceneryRanges) + farSize(fragment.translucentLocations);
-        }
-        const geometry = new Float32Array(length);
-        geometry.set(vertices);
-        geometry.set(translucentVertices, opaqueEnd);
-        let bounds = geometryBounds(geometry.subarray(0, vertices.length),
-            geometry.subarray(opaqueEnd, opaqueEnd + translucentVertices.length));
-        let opaqueStart = vertices.length, alphaStart = translucentVertices.length;
-        for (const {fragment, placementIndices} of fragments) {
-            geometry.set(fragment.opaque, opaqueStart);
-            geometry.set(fragment.alpha, opaqueEnd + alphaStart);
-            if (fragment.bounds) {
-                if (!bounds) bounds = {min: [...fragment.bounds.min], max: [...fragment.bounds.max]};
-                else for (let axis = 0; axis < 3; axis++) {
-                    bounds.min[axis] = Math.min(bounds.min[axis], fragment.bounds.min[axis]);
-                    bounds.max[axis] = Math.max(bounds.max[axis], fragment.bounds.max[axis]);
+    buildLocGeometryData() {
+        const vertices = new Uint32Array(this.vertexCount * 3);
+        const indices = new Uint32Array(this.indexCount ?? 0);
+        const commands = [], animatedLocations = [];
+        const tiers = () => ({full: [], lod: [], ungrouped: []});
+        const sceneryDrawRanges = tiers(), sceneryDrawRangesAlpha = tiers();
+        let bounds = null, scrollBounds = null;
+        let opaqueEnd = 0, alphaEnd = 0;
+        for (const {fragment, placementIndices, vertexOffset, indexOffset} of this.sceneryFragments ?? []) {
+            vertices.set(fragment.vertices, vertexOffset * 3);
+            const delta = vertexOffset - fragment.indexBase;
+            for (let i = 0; i < fragment.indices.length; i++) indices[indexOffset + i] = fragment.indices[i] + delta;
+            const drawBase = commands.length;
+            for (const command of fragment.commands) commands.push(command);
+            function append(target, source, base) {
+                for (const tier of ["full", "lod", "ungrouped"]) {
+                    for (const range of source[tier]) {
+                        const cmd = range.native;
+                        const native = {...cmd, drawId: cmd.drawId + drawBase, offset: cmd.offset + indexOffset * 4};
+                        if (cmd.segments) native.segments = cmd.segments.map(segment => ({
+                            ...segment, offset: segment.offset + indexOffset * 4,
+                        }));
+                        const copy = {...range, native};
+                        if (tier === "ungrouped") copy.start += base;
+                        target[tier].push(copy);
+                    }
                 }
             }
-            for (const range of fragment.sceneryRanges) {
-                sceneryRanges.push({...range, start: range.start + opaqueStart});
-            }
+            append(sceneryDrawRanges, fragment.opaque, opaqueEnd);
+            append(sceneryDrawRangesAlpha, fragment.alpha, alphaEnd);
             for (const range of fragment.animatedLocations) {
-                animatedLocations.push({...range, index: placementIndices[range.index],
-                    opaqueStart: range.opaqueStart + opaqueStart, translucentStart: range.translucentStart + alphaStart});
+                animatedLocations.push({...range, index: placementIndices?.[range.index] ?? range.index,
+                    opaqueStart: range.opaqueStart + opaqueEnd, translucentStart: range.translucentStart + alphaEnd});
             }
-            for (const range of fragment.translucentLocations) {
-                translucentLocations.push({...range, start: range.start + alphaStart});
-            }
-            opaqueStart += fragment.opaque.length;
-            alphaStart += fragment.alpha.length;
+            opaqueEnd += fragment.opaqueLength;
+            alphaEnd += fragment.alphaLength;
+            bounds = mergeBounds(bounds, fragment.bounds);
+            scrollBounds = mergeBounds(scrollBounds, fragment.scrollBounds);
         }
-        const farStart = opaqueEnd + alphaLength;
-        const alphaStartFar = this.appendFarScenery(geometry, sceneryRanges, farStart, 0);
-        this.appendFarScenery(geometry, translucentLocations, alphaStartFar, opaqueEnd);
-        return {geometry, opaqueEnd, bounds, sceneryRanges};
+        const nativeScenery = commands.length ? {vertices, indices, modelTextureData: createModelInfoTextureData(commands)} : undefined;
+        return {nativeScenery, sceneryDrawRanges, sceneryDrawRangesAlpha, animatedLocations, opaqueEnd,
+            terrainEnd: 0, bounds, scrollBounds};
     }
 
-    createDrawRange(command, geometry, base = 0) {
-        const start = base + command.start;
-        const bounds = command.bounds ?? geometryBounds(geometry.subarray(start, start + command.count));
-        return {...command, bounds};
-    }
-
-    addModelGroup({chunk, models, heightRange, roofTile, planeCullLevel}, geometry, base, lod) {
+    addModelGroup({chunk, models, heightRange, roofTile, planeCullLevel}, geometry, lod) {
         const spans = models.map(model => model.range);
         const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
         for (const span of spans) {
             const selected = lod && span.lod ? span.lod : span;
-            const {bounds} = selected === span ? span : this.createDrawRange(selected, geometry, base);
+            const {bounds} = selected;
             for (let axis = 0; axis < 3; axis++) {
                 min[axis] = Math.min(min[axis], bounds.min[axis]);
                 max[axis] = Math.max(max[axis], bounds.max[axis]);
@@ -250,32 +241,28 @@ export class SceneBuffer {
         }
         // Expanded placements are already in square space, including contoured vertices.
         const margin = 0.05;
-        const range = {chunk, spans, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
+        const range = {chunk, bounds: {min: min.map(value => value - margin), max: max.map(value => value + margin)}};
         if (planeCullLevel !== undefined) Object.assign(range, {roofTile, planeCullLevel});
-        if (heightRange || models.some(model => model.prepacked)) {
-            range.native = this.addSceneryDrawCommand(models, geometry, base, lod, !!heightRange);
-        }
+        range.native = this.addSceneryDrawCommand(models, geometry, lod, !!heightRange);
         return range;
     }
 
-    addSceneryDrawCommand(models, geometry, base, lod, instanced) {
+    addSceneryDrawCommand(models, geometry, lod, instanced) {
         const vertices = this.sceneryVertices ??= new VertexBuffer(Math.min(4096, geometry.length / 9));
         const indices = this.sceneryIndices ??= [];
         const commands = this.sceneryCommands ??= [];
-        const segments = [];
+        const segments = models.some(model => model.prepacked) ? [] : undefined;
         const offset = indices.length * 4;
         const maxHeight = instanced ? Math.max(...models.map(model => model.y)) : 0;
         const first = models[0];
         const modelOrigin = model => [model.sceneX / 128, model.y - maxHeight, model.sceneZ / 128];
-        const source = model => {
-            const span = lod ? model.range.lod ?? model.range : model.range;
-            return geometry.subarray(base + span.start, base + span.start + span.count);
-        };
+        const source = model => lod && model.farVertices ? model.farVertices : geometry;
         const firstSource = source(first);
+        const firstStart = first.range.start;
         const shaderContour = instanced && models.every(model =>
             model.contourGround === ContourGroundType.CENTER_TILE ||
             (model.contourGround === ContourGroundType.VERTEX && model.restY));
-        const vertexY = (model, points, i) => model.restY?.[i / 9] ?? (points[i + 1] - model.y);
+        const vertexY = (model, points, i) => model.restY?.[(i - model.range.start) / 9] ?? (points[i + 1] - model.y);
         const firstOrigin = modelOrigin(first);
         // A native command can share the lit local mesh even when its placements
         // sample different ground heights. Retain merged geometry if corners differ.
@@ -287,15 +274,16 @@ export class SceneBuffer {
             if (model === first) return true;
             const points = source(model);
             const origin = modelOrigin(model);
-            if (points.length !== firstSource.length) return false;
-            for (let i = 0; i < points.length; i += 9) {
-                if (Math.abs(points[i] - origin[0] - (firstSource[i] - firstOrigin[0])) > 1e-6 ||
-                    Math.abs(points[i + 2] - origin[2] - (firstSource[i + 2] - firstOrigin[2])) > 1e-6) return false;
-                const y = shaderContour ? vertexY(model, points, i) - vertexY(first, firstSource, i)
-                    : points[i + 1] - origin[1] - (firstSource[i + 1] - firstOrigin[1]);
+            if (model.range.count !== first.range.count) return false;
+            for (let k = 0; k < model.range.count; k += 9) {
+                const i = model.range.start + k, j = firstStart + k;
+                if (Math.abs(points[i] - origin[0] - (firstSource[j] - firstOrigin[0])) > 1e-6 ||
+                    Math.abs(points[i + 2] - origin[2] - (firstSource[j + 2] - firstOrigin[2])) > 1e-6) return false;
+                const y = shaderContour ? vertexY(model, points, i) - vertexY(first, firstSource, j)
+                    : points[i + 1] - origin[1] - (firstSource[j + 1] - firstOrigin[1]);
                 if (Math.abs(y) > 1e-6) return false;
                 for (let attr = 3; attr < 9; attr++) {
-                    if (points[i + attr] !== firstSource[i + attr]) return false;
+                    if (points[i + attr] !== firstSource[j + attr]) return false;
                 }
             }
             return true;
@@ -303,8 +291,15 @@ export class SceneBuffer {
         for (const model of shared ? [first] : models) {
             const origin = shared ? firstOrigin : [0, 0, 0];
             const data = source(model);
-            segments.push({span: model.range, offset: indices.length * 4, elements: data.length / 9});
-            for (let i = 0; i < data.length; i += 9) {
+            const {start, count} = lod && model.range.lod ? model.range.lod : model.range;
+            segments?.push({span: model.range, offset: indices.length * 4, elements: count / 9});
+            // An unchanged distant mesh can reuse its full-detail indices.
+            if (lod && !model.range.lod && model.firstIndex !== undefined) {
+                for (let i = 0; i < count / 9; i++) indices.push(indices[model.firstIndex + i]);
+                continue;
+            }
+            if (!shared && !lod) model.firstIndex = indices.length;
+            for (let i = start; i < start + count; i += 9) {
                 const r = data[i + 3];
                 const encodedLayer = data[i + 8];
                 const texture = Math.floor(encodedLayer);
@@ -321,7 +316,8 @@ export class SceneBuffer {
             }
         }
         const instances = shared ? models.map(model => ({
-            ...model, heightOffset: shaderContour ? 0 : (maxHeight - model.y) * 128,
+            sceneX: model.sceneX, sceneZ: model.sceneZ, level: model.level, priority: model.priority,
+            planeCullLevel: model.planeCullLevel, interactId: model.interactId, heightOffset: shaderContour ? 0 : (maxHeight - model.y) * 128,
             contourGround: shaderContour ? model.contourGround : ContourGroundType.NONE,
         })) : [{sceneX: 0, sceneZ: 0, heightOffset: 0, level: first.level, priority: first.priority,
             planeCullLevel: first.planeCullLevel, interactId: 0xffff}];
@@ -329,28 +325,6 @@ export class SceneBuffer {
         commands.push({instances});
         return {drawId, offset, elements: indices.length - offset / 4, instanceCount: instances.length,
             contoured: shared && shaderContour, segments};
-    }
-
-    buildLocGeometryData() {
-        if (!this.sceneryCommands?.length) return;
-        return {
-            vertices: this.sceneryVertices.words.slice(0, this.sceneryVertices.count * 3),
-            indices: Uint32Array.from(this.sceneryIndices),
-            modelTextureData: createModelInfoTextureData(this.sceneryCommands),
-        };
-    }
-
-    // Rebase directly into the final upload. Alpha starts are relative to opaqueEnd.
-    appendFarScenery(geometry, ranges, offset, base) {
-        for (const range of ranges) {
-            const far = range.farVertices;
-            if (!far) continue;
-            range.lod = {start: offset - base, count: far.length};
-            geometry.set(far, offset);
-            offset += far.length;
-            delete range.farVertices;
-        }
-        return offset;
     }
 
     *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = true) {
@@ -609,10 +583,9 @@ export class SceneBuffer {
     }
 }
 
-// Keep the expanded floor for ray picking. Only unique terrain vertices are uploaded.
-// Scenery offsets below are relative to the remaining placement buffer.
+// Picking uses floor faces in square space. Scenery has separate, local indices.
 export function indexTerrain(mesh, scene) {
-    const floor = mesh.geometry.slice(0, mesh.terrainEnd);
+    const floor = mesh.floor;
     const indices = new Uint32Array(floor.length / 9);
     const vertices = new VertexBuffer(indices.length);
     for (let i = 0; i < indices.length; i++) {
@@ -631,19 +604,10 @@ export function indexTerrain(mesh, scene) {
             (floor[start + 2] + 32) * 128, hsl, 255, floor[start + 6], floor[start + 7], layer);
     }
     mesh.terrainVertices = vertices.words.slice(0, vertices.count * 3);
-    mesh.geometry = mesh.geometry.slice(mesh.terrainEnd);
-    mesh.opaqueEnd -= mesh.terrainEnd;
-    for (const range of mesh.sceneryRanges ?? []) {
-        range.start -= mesh.terrainEnd;
-        if (range.lod) range.lod.start -= mesh.terrainEnd;
-    }
-    for (const track of mesh.animatedLocations) track.opaqueStart -= mesh.terrainEnd;
-    mesh.terrainEnd = 0;
     for (const range of mesh.drawRanges ?? []) {
         const start = range.offset / 4 * 9;
         range.bounds = geometryBounds(floor.subarray(start, start + range.elements * 9));
     }
-    mesh.floor = floor;
     const far = [];
     const occupied = new Uint8Array(4096);
     for (const plane of scene?.planes ?? []) {

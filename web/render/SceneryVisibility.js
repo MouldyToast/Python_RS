@@ -17,10 +17,6 @@ export function sceneryRangeVisible(range, map, point, distance, inFrustum) {
     return !range.bounds || sceneryBoundsVisible(range.bounds, map.x, map.z, point.x, point.y, distance, inFrustum);
 }
 
-export function selectSceneryRange(range, map, point, lodDistance) {
-    return range.lod && useLodRange(range, map, point, lodDistance) ? range.lod : range;
-}
-
 // Uploads replace the range arrays. Their bounds cover every animation pose.
 const cullBounds = new WeakMap();
 

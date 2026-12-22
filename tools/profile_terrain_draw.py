@@ -80,7 +80,7 @@ def hold_client_config(page, resume_name):
 def renderer_probe(route):
     response = route.fetch()
     source = response.text()
-    marker = "for (const square of mapManager.visibleMaps) {"
+    marker = "for (const square of [...mapManager.visibleMaps, ...deckSquares]) {"
     assert source.count(marker) == 1
     source = source.replace(marker, marker + '\n            const key = `${square.x >> 6},${square.z >> 6}`;')
     marker = "if (square.indexCount) drawTerrain(gl,"
@@ -120,17 +120,6 @@ def renderer_probe(route):
                 window.traceKey = null;
             }
         """)
-    marker = "renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);"
-    assert source.count(marker) == 1
-    source = source.replace(marker, """
-        if (window.omit?.loc && window.omit.key === key) {
-            for (const [start, count] of opaqueRanges) {
-                const before = Math.min(start + count, window.omit.first * 9);
-                const after = Math.max(start, (window.omit.first + window.omit.count) * 9);
-                if (before > start) drawBuffer(square.buffer, before - start, start);
-                if (after < start + count) drawBuffer(square.buffer, start + count - after, after);
-            }
-        } else """ + marker)
     marker = "drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, commands);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
@@ -139,7 +128,7 @@ def renderer_probe(route):
         }
         const selected = commands.flatMap(command => {
             if (!window.omit?.loc || window.omit.key !== key || command.instanceCount !== 1) return [command];
-            const segment = command.segments.find(segment => segment.span.start === window.omit.first * 9);
+            const segment = command.segments?.find(segment => segment.span.start === window.omit.first * 9);
             if (!segment) return [command];
             window.nativeLocSuppressed = true;
             const end = command.offset + command.elements * 4;
@@ -175,7 +164,7 @@ def renderer_probe(route):
                 const groups = alpha ? square.sceneryDrawRangesAlpha : square.sceneryDrawRanges;
                 const range = groups.lod.find(range =>
                     range.chunk[0] === chunk[0] && range.chunk[1] === chunk[1] &&
-                    range.spans.reduce((sum, span) => sum + (span.lod ?? span).count / 9, 0) === vertices);
+                    range.native.elements * range.native.instanceCount === vertices);
                 if (!range) throw Error("Missing TSPS-sized scenery range: " + JSON.stringify({chunk, vertices, alpha}));
                 const tiles = Array.from({length: end - start + 1}, (_, i) => start + i);
                 const eligible = order => order.filter(y => {

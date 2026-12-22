@@ -15,10 +15,10 @@ import { rebuildInstanceGeometry, loadInstanceScene, scheduleInstanceLocUpdate, 
 import {
     appendNpcOverlays, appendPlayerPrayer, beginSceneFrame, prepareWorldFrame, checkFrameInteractions, finishSceneFrame, maskWorldImage, updateMapStreaming,
 } from "./render/render/frame/render.js";
-import { isGeometryMapVisible, renderGeometryPass } from "./render/render/frame/render2.js";
+import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
-import { sceneryBatchVisibility, sceneryRangeVisible, selectSceneryRange } from "./render/SceneryVisibility.js";
+import { sceneryBatchVisibility, sceneryRangeVisible } from "./render/SceneryVisibility.js";
 import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -309,13 +309,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 throw error;
             }
         },
-        createIndexBuffer(buffer, indices) {
-            const indexBuffer = gl.createBuffer();
+        createIndexBuffer(buffer, indices, prepared) {
+            const indexBuffer = prepared ?? gl.createBuffer();
             if (!indexBuffer) throw new Error("Could not allocate map indices.");
-            gl.bindVertexArray(layouts.get(buffer));
+            gl.bindVertexArray(buffer ? layouts.get(buffer) : null);
             try {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+                if (!prepared) gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+                if (!buffer) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
                 return indexBuffer;
             } catch (error) {
                 gl.deleteBuffer(indexBuffer);
@@ -325,8 +326,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
         },
         writeBuffer(buffer, bytes, offset) {
-            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-            gl.bufferSubData(gl.ARRAY_BUFFER, offset, bytes);
+            gl.bindBuffer(gl.COPY_WRITE_BUFFER, buffer);
+            gl.bufferSubData(gl.COPY_WRITE_BUFFER, offset, bytes);
+            gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
         },
     };
 
@@ -1067,7 +1069,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const inFrustum = bounds => frustum.intersectsBox(bounds, offsetX, offsetZ);
             const batch = ranges => moving ? 0 : sceneryBatchVisibility(ranges, square, cullTile,
                 renderDistance, frustum, offsetX, offsetZ);
-            const select = range => moving ? range : selectSceneryRange(range, square, cullTile, lodDistance);
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
             const roofMask = moving ? undefined : renderer.roofCutaway.getMask(square);
             const planeLimit = moving ? 3 : roofPlaneLimit;
@@ -1106,16 +1107,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 if (commands.some(command => command.contoured)) bindActorSquare(square);
                 drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, commands);
             };
-            const drawNative = square.nativeScenery && drawNativeScenery(square);
-            const opaqueRanges = filterSceneryRanges(square, visible, select, batch, culling, drawNative);
-            renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);
-            addLocAlphaDraws(square, matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNative);
-            const doors = square.doors;
-            if (doors?.buffer || doors?.nativeScenery) {
-                const drawNativeDoors = doors.nativeScenery && drawNativeScenery(doors);
-                renderGeometryPass(gl, drawBackend, layouts.get(doors.buffer),
-                    filterSceneryRanges(doors, visible, select, batch, culling, drawNativeDoors));
-                addLocAlphaDraws(doors, matrix, offsetX, offsetZ, translucentDraws, visible, select, batch, culling, drawNativeDoors);
+            for (const geometry of [square, square.doors]) {
+                if (!geometry?.nativeScenery) continue;
+                const drawNative = drawNativeScenery(geometry);
+                const commands = filterSceneryRanges(geometry, visible, batch, culling);
+                if (commands.length) drawNative(commands);
+                addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, translucentDraws, visible, batch, culling, drawNative);
             }
             for (const track of square.locTracks) {
                 if (!roofRangeVisible(track, track.planeCullLevel, planeLimit, roofMask) || !visible(track)) continue;

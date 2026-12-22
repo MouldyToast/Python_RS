@@ -10,7 +10,8 @@ import { getMapSquareId } from "../web/rs/map/MapFileIndex.js";
 function context() {
     const released = [], writes = [], frames = [];
     const host = {
-        mapsToLoad: [], pendingStreamMaps: [], gl: {deleteTexture(texture) { released.push(texture); }},
+        mapsToLoad: [], pendingStreamMaps: [], gl: {deleteTexture(texture) { released.push(texture); }, deleteBuffer(buffer) {released.push(buffer);}},
+        createIndexBuffer: (_buffer, _indices, prepared) => prepared ?? {},
         createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
         writeBuffer(buffer, bytes, offset) { writes.push({buffer, bytes, offset}); },
         mapManager: {getGridMapIdsSnapshot: () => [], isStreamMapReady: () => false},
@@ -28,31 +29,33 @@ function context() {
 test("large square prepares bounded chunks, transfers the buffer and hands the height texture to its replacement", () => {
     const {host, writes, released} = context();
     const storage = new ArrayBuffer(MapGeometryUpload.FRAME_BYTES + 128);
-    const data = {geometry: new Float32Array(storage, 64), floor: new Float32Array(), animatedLocations: [], heightMapTextureData: []};
+    const data = {terrainVertices: new Uint32Array(storage, 64), indices: new Uint32Array(3), floor: new Float32Array(), animatedLocations: [], heightMapTextureData: []};
     assert.equal(WebGLMapSquare.prepareLoad(host, data), false);
     assert.ok(writes.reduce((sum, w) => sum + w.bytes.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES);
     while (!WebGLMapSquare.prepareLoad(host, data)) {}
     let copied = 0;
-    for (const {buffer, bytes, offset} of writes) {
+    for (const {buffer, bytes, offset} of writes.slice(0, -1)) {
         assert.equal(buffer, writes[0].buffer);
         assert.equal(offset, copied);
         assert.equal(bytes.byteOffset, 64 + offset);
         assert.ok(bytes.byteLength <= MapGeometryUpload.CHUNK_BYTES);
         copied += bytes.byteLength;
     }
-    assert.equal(copied, data.geometry.byteLength);
+    assert.equal(copied, data.terrainVertices.byteLength);
+    assert.equal(writes.at(-1).bytes.buffer, data.indices.buffer);
     const original = new WebGLMapSquare(host, data, {heightMapTexture: {}, heightMapTextureData: new Int16Array(1)});
-    const replacement = new WebGLMapSquare(host, {...data, geometry: new Float32Array(9)}, original);
+    const replacement = new WebGLMapSquare(host, {...data, terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, original);
+    assert.equal(original.indexBuffer, writes.at(-1).buffer);
     original.delete(replacement);
     WebGLMapSquare.cancelPreparedLoad(data);
-    assert.deepEqual(released, [writes[0].buffer]);
+    assert.deepEqual(released, [original.indexBuffer, writes[0].buffer]);
     replacement.delete();
-    assert.deepEqual(released, [writes[0].buffer, replacement.buffer, original.heightMapTexture]);
+    assert.deepEqual(released, [original.indexBuffer, writes[0].buffer, replacement.indexBuffer, replacement.terrainBuffer, original.heightMapTexture]);
 });
 
 test("cancelling a partially uploaded square releases its GPU allocation exactly once", async () => {
     const {host, frames, writes, released} = context();
-    const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
+    const data = {terrainVertices: new Uint32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1), indices: new Uint32Array(3)};
     const queued = queueStreamMapData(host, data, () => true);
     await Promise.resolve();
     frames.shift()();
@@ -68,7 +71,7 @@ test("cancelling a partially uploaded square releases its GPU allocation exactly
 test("a superseded queued neighbor never allocates a buffer", async () => {
     const {host, frames, writes} = context();
     let current = true;
-    const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
+    const data = {terrainVertices: new Uint32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1), indices: new Uint32Array(3)};
     const queued = queueStreamMapData(host, data, () => current);
     current = false;
     frames.shift()();
@@ -78,10 +81,10 @@ test("a superseded queued neighbor never allocates a buffer", async () => {
 
 test("a failed GPU write discards the partial square and the next queued square can install", async () => {
     const {host, frames, released} = context();
-    const data = {geometry: new Float32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1)};
+    const data = {terrainVertices: new Uint32Array(MapGeometryUpload.FRAME_BYTES / 4 + 1), indices: new Uint32Array(3)};
     host.writeBuffer = () => { throw new Error("GPU write failed"); };
     const failed = queueStreamMapData(host, data, () => true);
-    const next = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, 1, () => {});
+    const next = queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, () => true, 1, () => {});
     await Promise.resolve();
     frames.shift()();
     await assert.rejects(failed, /GPU write failed/);
@@ -92,22 +95,22 @@ test("a failed GPU write discards the partial square and the next queued square 
     assert.equal(await next, true);
 });
 
-test("indexed terrain preserves UV seams, expanded pick faces and writable scenery offsets", async () => {
+test("indexed terrain preserves UV seams and pick faces independently of packed scenery", async () => {
     const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
     const vertex = (x, u=x) => [x,0,0,-123,0,0,u,0,-1];
     const a=vertex(0), b=vertex(1), c=vertex(2), seam=vertex(0,1), prop=vertex(9);
     const floor = [a,b,c,seam,c,b].flat();
-    const mesh = {geometry:Float32Array.from([...floor,...prop]), terrainEnd:54,
+    const mesh = {floor:Float32Array.from(floor), nativeScenery: {vertices: Uint32Array.from(prop)}, terrainEnd:0,
         opaqueEnd:63, animatedLocations:[{opaqueStart:54, translucentStart:0}]};
     indexTerrain(mesh);
     assert.deepEqual([...mesh.floor], floor);
     assert.deepEqual([...mesh.indices], [0,1,2,3,2,1]);
-    assert.deepEqual([...mesh.geometry], prop);
+    assert.deepEqual(mesh.nativeScenery.vertices, Uint32Array.from(prop));
     assert.equal(mesh.terrainVertices.byteLength, 4 * 12);
     assert.deepEqual([...mesh.terrainVertices.slice(0,3)], [
         ((20480 << 17) | 1024) >>> 0, (122 << 15) | 16576, ((20480 << 17) | (255 << 9) | 48) >>> 0,
     ]);
-    assert.deepEqual([mesh.terrainEnd,mesh.opaqueEnd,mesh.animatedLocations[0].opaqueStart], [0,9,0]);
+    assert.deepEqual([mesh.terrainEnd,mesh.opaqueEnd,mesh.animatedLocations[0].opaqueStart], [0,63,54]);
 });
 
 test("ready maps follow grid order and installation time counts toward the 4 ms budget", async t => {
@@ -117,7 +120,7 @@ test("ready maps follow grid order and installation time counts toward the 4 ms 
     host.mapManager.getGridMapIdsSnapshot = () => [12, 10, 11];
     const installed = [];
     host.mapManager.isStreamMapReady = id => installed.includes(id);
-    const jobs = [11, 10, 12].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
+    const jobs = [11, 10, 12].map(id => queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)},
         () => true, id, () => { installed.push(id); now += 2; }));
     await Promise.resolve();
     assert.equal(frames.shift()(), 2);
@@ -132,7 +135,7 @@ test("an unavailable first square holds neighbors before buffer allocation", asy
     host.mapManager.getGridMapIdsSnapshot = () => [10, 11];
     const installed = [];
     const queue = (id, current = () => true, options) => queueStreamMapData(host,
-        {geometry: new Float32Array(9)}, current, id, () => installed.push(id), options);
+        {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, current, id, () => installed.push(id), options);
     const neighbor = queue(11);
     const staleFirst = queue(10, () => false);
     assert.equal(frames.shift()(), 0);
@@ -157,7 +160,7 @@ test("a resident or known-absent first square opens the upload gate", async () =
         map.gridMapIds = [{mapId: first}, {mapId: neighbor}];
         if (resident) map.terrain.set("50,50", {});
         else map.invalidMapIds.add("50,50");
-        const job = queueStreamMapData(host, {geometry: new Float32Array(9)}, () => true, neighbor, () => {});
+        const job = queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, () => true, neighbor, () => {});
         assert.equal(frames.shift()(), 1);
         assert.equal(await job, true);
     }
@@ -172,7 +175,7 @@ test("the renderer hands worker geometry to the stream and publishes it on uploa
     const heightMapTexture = {};
     map.terrain.set(key, {edge: 0, bytes: 0, heightMapTexture, heightMapTextureData: new Int16Array(1)});
     const data = {
-        geometry: new Float32Array(9), floor: new Float32Array(),
+        terrainVertices: new Uint32Array(9), indices: new Uint32Array(3), floor: new Float32Array(),
         animatedLocations: [], heightMapTextureData: new Int16Array(),
     };
     const enteredQueue = Promise.withResolvers();
@@ -215,7 +218,7 @@ test("a rebase can build its new first square with a retained upload holding the
         hasTerrain: (x, z) => z === 50 && (x === 50 || x === 51),
         async readSquare(x, z) { return {square: [x, z]}; },
         installSquare(key, {square: [x, z]}, current, signal, instance, onQueued) {
-            return queueStreamMapData(host, {geometry: new Float32Array(9)}, current, getMapSquareId(x, z), () => {
+            return queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, current, getMapSquareId(x, z), () => {
                 installed.push(x);
                 map.setMesh(key, {bytes: 0});
             }, {onQueued() {
@@ -254,7 +257,7 @@ test("held frames skip stale data and respect the single-square policy", async (
     initPerformancePolicy(config);
     const installed = [];
     let stale = false;
-    const jobs = [1,2,3].map(id => queueStreamMapData(host, {geometry: new Float32Array(9)},
+    const jobs = [1,2,3].map(id => queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)},
         () => !stale || id !== 1, id, () => installed.push(id)));
     await Promise.resolve();
     stale = true;
@@ -279,7 +282,7 @@ test("a ready deck gets a turn after a full grid budget, in arrival order and sk
     t.mock.method(performance, "now", () => now);
     const installed = [];
     const queue = (id, instance, current = () => true) => queueStreamMapData(host,
-        {geometry: new Float32Array(9)}, current, id, () => { installed.push(id); now += 5; }, {instance});
+        {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, current, id, () => { installed.push(id); now += 5; }, {instance});
     const jobs = [queue(10, false), queue(11, false), queue(12, true, () => false), queue(14, true), queue(13, true)];
     const cache = {endFrame() {}};
     const frame = () => render({renderer: {forceResize() {}, getPlayerRawPlane: () => 0}, draw() {},

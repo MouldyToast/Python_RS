@@ -19,40 +19,23 @@ export class SceneChunkCache {
         return this.squares.get(squareId)?.chunks;
     }
 
-    // IndexedDB clones the upload and its subarray views together. The expanded
-    // WebGL layout is opaque, alpha, far opaque, far alpha (terrain is separate).
-    geometryView(squareId, vertices, opaqueEnd) {
+    // IndexedDB clones the two packed uploads once, including these views.
+    geometryView(squareId, vertices, indices) {
         const chunks = this.chunksOf(squareId);
-        if (!chunks?.size) return;
-        let opaque = 0, alpha = opaqueEnd, far = opaqueEnd;
-        for (const {fragment} of chunks.values()) far += fragment.alpha.length;
-        let farAlpha = far;
-        for (const {fragment} of chunks.values()) {
-            for (const range of fragment.sceneryRanges) farAlpha += range.farVertices?.length ?? 0;
-        }
-        const ranges = (items, translucent) => items.map(range => {
-            if (!range.farVertices) return range;
-            const start = translucent ? farAlpha : far;
-            const end = start + range.farVertices.length;
-            if (translucent) farAlpha = end;
-            else far = end;
-            return {...range, farVertices: vertices.subarray(start, end)};
-        });
+        if (!chunks?.size || !vertices || !indices) return;
         const result = new Map();
-        for (const [key, {signature, fragment}] of chunks) {
-            const nextOpaque = opaque + fragment.opaque.length;
-            const nextAlpha = alpha + fragment.alpha.length;
-            result.set(key, {signature, fragment: {...fragment,
-                opaque: vertices.subarray(opaque, nextOpaque),
-                alpha: vertices.subarray(alpha, nextAlpha),
-                sceneryRanges: ranges(fragment.sceneryRanges, false),
-                translucentLocations: ranges(fragment.translucentLocations, true),
+        for (const [key, chunk] of chunks) {
+            const {fragment, vertexOffset, indexOffset} = chunk;
+            const start = vertexOffset * 3;
+            if (start + fragment.vertices.length > vertices.length ||
+                indexOffset + fragment.indices.length > indices.length) return;
+            result.set(key, {...chunk, fragment: {...fragment,
+                vertices: vertices.subarray(start, start + fragment.vertices.length),
+                indices: indices.subarray(indexOffset, indexOffset + fragment.indices.length),
+                indexBase: vertexOffset,
             }});
-            opaque = nextOpaque;
-            alpha = nextAlpha;
         }
-        // Exclude layouts with extra, non-chunk geometry.
-        if (opaque === opaqueEnd && farAlpha === vertices.length) return result;
+        return result;
     }
 
     store(squareId, chunks) {
@@ -62,13 +45,9 @@ export class SceneChunkCache {
         const buffers = new Set();
         for (const {signature, fragment} of chunks.values()) {
             size += signature.length * 2;
-            if (fragment.opaque && fragment.opaque.buffer === fragment.alpha.buffer) {
-                buffers.add(fragment.opaque.buffer);
-                for (const ranges of [fragment.sceneryRanges, fragment.translucentLocations]) {
-                    for (const range of ranges) {
-                        if (range.restY) buffers.add(range.restY.buffer);
-                    }
-                }
+            if (fragment.vertices) {
+                buffers.add(fragment.vertices.buffer);
+                buffers.add(fragment.indices.buffer);
             } else size += fragment.byteLength;
         }
         for (const buffer of buffers) size += buffer.byteLength;

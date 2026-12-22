@@ -1,3 +1,15 @@
+export function mapGeometrySources(data) {
+    const sources = [];
+    function add(vertices, indices) {
+        if (!vertices?.byteLength || !indices?.byteLength) return;
+        sources.push({data: vertices, index: false}, {data: indices, index: true});
+    }
+    add(data.terrainVertices, data.indices);
+    add(data.doors?.nativeScenery?.vertices, data.doors?.nativeScenery?.indices);
+    add(data.nativeScenery?.vertices, data.nativeScenery?.indices);
+    return sources;
+}
+
 export class MapGeometryUpload {
     static CHUNK_BYTES = 256 * 1024;
     static FRAME_BYTES = 2 * 1024 * 1024;

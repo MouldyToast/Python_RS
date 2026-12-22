@@ -550,7 +550,7 @@ export const renderDataWorker = {
                 }
             }
             if (key && meshMiss) {
-                chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.geometry, result.opaqueEnd);
+                chunks = mapDataLoader.sceneChunkCache.geometryView(squareId, result.nativeScenery?.vertices, result.nativeScenery?.indices);
             }
             const heightMapMiss = heightMapSquares && !result.heightMapTextureData;
             if (heightMapMiss) result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
@@ -578,12 +578,13 @@ export const renderDataWorker = {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];
             }));
-            // On a restored hit the worker's fragments still reference this buffer.
-            // Transferring it would detach the chunks before the first loc update.
-            transfer = [!meshMiss && chunks ? undefined : result.geometry, result.terrainVertices, result.indices, result.floor, result.heightMapTextureData,
-                result.doors?.geometry].filter(Boolean).map(array => array.buffer);
+            transfer = [result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
+                .filter(Boolean).map(array => array.buffer);
             for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
-                if (data) transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
+                if (!data) continue;
+                // Restored chunks alias the packed loc buffers until the next edit.
+                if (meshMiss || !chunks || data !== result.nativeScenery) transfer.push(data.vertices.buffer, data.indices.buffer);
+                transfer.push(data.modelTextureData.buffer);
             }
             transfer.push(
                 ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,

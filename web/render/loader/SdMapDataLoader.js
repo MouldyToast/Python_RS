@@ -8,7 +8,7 @@ import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
 import { ModelHashBuffer, getModelHash, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
 import { SceneChunkCache } from "./SceneChunkCache.js";
-import { ContourGroundType, SceneBuffer, indexTerrain } from "../buffer/SceneBuffer.js";
+import { ContourGroundType, SceneBuffer, geometryBounds, mergeBounds, indexTerrain } from "../buffer/SceneBuffer.js";
 import { finishBuild } from "../../common/utils/BuildSteps.js";
 import { sceneryVisibleOnLevel, squareHeight } from "../../scene_geometry.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
@@ -516,7 +516,7 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, animationPoses = null, transparentTextures,
-    vertexGround = false, {includeTerrain = true, locGroup = "all", allPlanes = false, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false} = {}) {
+    vertexGround = false, {includeTerrain = true, locGroup = "all", allPlanes = false, packByChunk, addSceneModels, appendFarSceneModels, scrollingLayers, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false} = {}) {
     const { locations } = scene.planes[level];
     const buffer = new SceneBuffer();
     const vertices = [];
@@ -531,6 +531,8 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
     }
     const terrainEnd = vertices.length;
+    const floor = addSceneModels && includeTerrain ? Float32Array.from(vertices) : undefined;
+    if (floor) vertices.length = 0;
     const staticLocRanges = [];
     const sceneryRanges = [];
     const translucentVertices = [];
@@ -557,7 +559,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         for (const {vertices: packed, alpha, door, textureIds = door, sceneModel: model, ...placement} of staticLocs) {
             if (locGroup !== "all" && !!door !== (locGroup === "door")) continue;
             const sceneModel = model && {...model, roofTile: roofCutawayGeometry && model.planeCullLevel > 0 ? model.roofTile : undefined};
-            staticLocRanges.push({...placement, first: (vertices.length - terrainEnd) / 9, count: packed.length / 9});
+            staticLocRanges.push({...placement, first: vertices.length / 9, count: packed.length / 9});
             if (sceneModel && roofLocPlanes && (packed.length || alpha?.length)) {
                 markRoofGeometry(roofLocPlanes, sceneModel, placement.shape, placement.sizeX, placement.sizeY);
             }
@@ -882,15 +884,6 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 restY: alphaRestY && Float32Array.from(alphaRestY)});
         }
     }
-    if (packByChunk) {
-        yield* packByChunk(buffer, sceneModels(), addSceneModel, buildModels);
-    } else {
-        const output = {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges};
-        if (addSceneModels) yield* buildModels(sceneModels(), addSceneModel, output);
-        else for (const model of sceneModels()) addSceneModel(model, model.index, output);
-    }
-    const {geometry, opaqueEnd, bounds} = buffer.packScenery(
-        vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges);
     const heightBounds = new Map();
     function getHeightBounds(plane) {
         if (!heightBounds.has(plane)) {
@@ -906,24 +899,56 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
         return heightBounds.get(plane);
     }
-    const buildDrawRanges = (commands, base) => {
-        const models = [];
-        const ranges = commands.map(({sceneModel, localY, restY, ...command}) => {
-            const range = buffer.createDrawRange({...command, ...roofRangeModel(sceneModel, allPlanes)}, geometry, base);
-            if (sceneModel) models.push({...sceneModel, roofTile: range.roofTile, localY, restY, range});
-            return range;
-        });
-        const grouped = createModelGroups(models, buffer, geometry, base, minimizeDrawCalls, getHeightBounds);
-        const groupedRanges = new Set(models.map(model => model.range));
-        return {ranges, grouped: {...grouped, ungrouped: ranges.filter(range => !groupedRanges.has(range))}};
-    };
-    const opaque = buildDrawRanges(sceneryRanges, 0);
-    const alpha = buildDrawRanges(translucentLocations, opaqueEnd);
-    const nativeScenery = buffer.buildLocGeometryData();
-    return {geometry, opaqueEnd, bounds, drawRanges, terrainEnd, staticLocRanges, animatedLocations, nativeScenery, roofLocPlanes,
-        sceneryRanges: opaque.ranges, translucentLocations: alpha.ranges,
-        sceneryDrawRanges: opaque.grouped, sceneryDrawRangesAlpha: alpha.grouped,
-    };
+    const output = {vertices, translucentVertices, animatedLocations, translucentLocations, sceneryRanges};
+    if (!addSceneModels) {
+        // Single poses are transient input to indexAnimationFrames.
+        for (const model of sceneModels()) addSceneModel(model, model.index, output);
+        const geometry = new Float32Array(vertices.length + translucentVertices.length);
+        geometry.set(vertices);
+        geometry.set(translucentVertices, vertices.length);
+        return {geometry, floor: geometry.subarray(0, terrainEnd), terrainEnd, drawRanges, opaqueEnd: vertices.length, bounds: geometryBounds(geometry),
+            sceneryRanges, translucentLocations, animatedLocations, roofLocPlanes};
+    }
+
+    function buildChunk({vertices, translucentVertices, sceneryRanges, translucentLocations, animatedLocations}) {
+        const chunk = new SceneBuffer();
+        function buildDrawRanges(commands, points) {
+            const models = [], ungrouped = [];
+            let bounds = null, scrollBounds = scrollingGeometryBounds(points, scrollingLayers);
+            for (const {sceneModel, localY, restY, farVertices, ...command} of commands) {
+                const range = {...command, ...roofRangeModel(sceneModel, allPlanes),
+                    bounds: geometryBounds(points, command.start, command.count)};
+                bounds = mergeBounds(bounds, range.bounds);
+                if (farVertices) {
+                    range.lod = {start: 0, count: farVertices.length, bounds: geometryBounds(farVertices)};
+                    scrollBounds = mergeBounds(scrollBounds, scrollingGeometryBounds(farVertices, scrollingLayers));
+                }
+                if (sceneModel) models.push({...sceneModel, roofTile: range.roofTile, localY, restY, range, farVertices});
+                else {
+                    // A missing sequence still needs its rest pose. Keep it independently
+                    // addressable so installing an animation hides exactly this placement.
+                    range.native = chunk.addSceneryDrawCommand([{range}], points, false, false);
+                    ungrouped.push(range);
+                }
+            }
+            const grouped = createModelGroups(models, chunk, points, minimizeDrawCalls, getHeightBounds);
+            return {ranges: {...grouped, ungrouped}, bounds, scrollBounds};
+        }
+        const opaque = buildDrawRanges(sceneryRanges, vertices);
+        const alpha = buildDrawRanges(translucentLocations, translucentVertices);
+        return SceneBuffer.toFragment(chunk, {opaque: opaque.ranges, alpha: alpha.ranges, animatedLocations,
+            opaqueLength: vertices.length, alphaLength: translucentVertices.length,
+            bounds: mergeBounds(opaque.bounds, alpha.bounds), scrollBounds: mergeBounds(opaque.scrollBounds, alpha.scrollBounds)});
+    }
+
+    if (packByChunk) {
+        if (vertices.length || translucentVertices.length) buffer.appendFragment(buildChunk(output));
+        yield* packByChunk(buffer, sceneModels(), addSceneModel, buildModels, buildChunk);
+    } else {
+        yield* buildModels(sceneModels(), addSceneModel, output);
+        if (vertices.length || translucentVertices.length) buffer.appendFragment(buildChunk(output));
+    }
+    return {...buffer.buildLocGeometryData(), floor, drawRanges, staticLocRanges, roofLocPlanes};
 }
 
 const MERGE_INSTANCED_FACES = 3000;
@@ -936,7 +961,7 @@ function sceneryModelKey(model) {
     return `${model.modelKey}:${Number(model.doubleSided)}:${model.chunk.join(":")}`;
 }
 
-function createModelGroups(sceneModels, buffer, geometry, base, minimizeDrawCalls, getHeightBounds) {
+function createModelGroups(sceneModels, buffer, geometry, minimizeDrawCalls, getHeightBounds) {
     const merged = new Map(), instanced = new Map(), lod = new Map(), byModel = new Map();
     for (const model of sceneModels) {
         const key = sceneryModelKey(model);
@@ -977,7 +1002,7 @@ function createModelGroups(sceneModels, buffer, geometry, base, minimizeDrawCall
         }
     }
     const drawRanges = (groups, distant) => Array.from(groups.values(),
-        group => buffer.addModelGroup(group, geometry, base, distant));
+        group => buffer.addModelGroup(group, geometry, distant));
     return {full: [...drawRanges(instanced, false), ...drawRanges(merged, false)], lod: drawRanges(lod, true)};
 }
 
@@ -991,8 +1016,7 @@ function rigidModelKey(model) {
     return `${id}:${ids[0]}:${shape}:${angle}`;
 }
 
-// The WebGL upload stores expanded vertices. Reuse the first packed model's
-// face data while preserving the expanded spans consumed by the draw commands.
+// Reuse lit face attributes within one chunk before packing its commands.
 function appendTranslated(target, source, start, count, dx, dy, dz) {
     for (let i = start, end = start + count; i < end; i += 9) {
         target.push(source[i] + dx, source[i + 1] + dy, source[i + 2] + dz,
@@ -1040,8 +1064,8 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
  * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
  * One square keeps only the fragments from its latest loc-only build.
  */
-export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal, minimizeDrawCalls, buildModels = addSceneModels, roofCutawayGeometry, allPlanes, transparentTextures) {
-    const textureSlots = JSON.stringify([!!minimizeDrawCalls, !!roofCutawayGeometry, !!allPlanes,
+export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, addSceneModel, layers, cache, squareId, signal, minimizeDrawCalls, buildModels, roofCutawayGeometry, allPlanes, transparentTextures, buildChunk, scrollingLayers) {
+    const textureSlots = JSON.stringify([!!minimizeDrawCalls, !!roofCutawayGeometry, !!allPlanes, [...scrollingLayers ?? []],
         Array.from(layers, ([id, slot]) => [id, slot, transparentTextures?.has(id)])]);
     const byChunk = new Map();
     for (const model of sceneModels) {
@@ -1084,10 +1108,10 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         if (!fragment) {
             const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: [], sceneryRanges: []};
             yield* buildModels(models, addSceneModel, output, true);
-            fragment = SceneBuffer.toFragment(output);
+            fragment = buildChunk(output);
         }
-        next.set(key, {signature, fragment});
-        sceneBuffer.appendFragment(fragment, models.map(model => model.index));
+        const offsets = sceneBuffer.appendFragment(fragment, models.map(model => model.index));
+        next.set(key, {signature, fragment, ...offsets});
     }
     cache.store(squareId, next);
 }
@@ -1201,16 +1225,15 @@ export class SdMapDataLoader {
         }
         if (locUpdate !== "door") result.objSurfaceHeights = collectObjSurfaceHeights(scene);
         const packByChunk = !instance && locUpdate !== "door"
-            ? (buffer, models, addModel, buildModels) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
-                this.sceneChunkCache, getMapSquareId(...scene.square), signal, minimizeDrawCalls, buildModels, roofCutawayGeometry, allPlanes, transparentTextures)
+            ? (buffer, models, addModel, buildModels, buildChunk) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, addModel, layers,
+                this.sceneChunkCache, getMapSquareId(...scene.square), signal, minimizeDrawCalls, buildModels, roofCutawayGeometry, allPlanes, transparentTextures, buildChunk, scrollingLayers)
             : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, null, transparentTextures, false,
-                {includeTerrain: !locUpdate, locGroup: "loc", allPlanes, packByChunk, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity}));
-            result.scrollBounds = scrollingGeometryBounds(result.geometry.subarray(result.terrainEnd), scrollingLayers);
+                {includeTerrain: !locUpdate, locGroup: "loc", allPlanes, packByChunk, addSceneModels, appendFarSceneModels, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity}));
             if (!locUpdate) {
-                result.terrainBounds = result.bounds;
-                result.terrainScrollBounds = scrollingGeometryBounds(result.geometry.subarray(0, result.terrainEnd), scrollingLayers);
+                result.terrainBounds = geometryBounds(result.floor);
+                result.terrainScrollBounds = scrollingGeometryBounds(result.floor, scrollingLayers);
                 indexTerrain(result, scene);
                 const maxPickLevel = allPlanes || worldEntity ? scene.planes.length - 1 : level;
                 Object.assign(result, buildTerrainPickData(scene, height, maxPickLevel));
@@ -1218,8 +1241,7 @@ export class SdMapDataLoader {
         }
         if (locUpdate !== "loc") {
             result.doors = makeGeometry(scene, level, layers, height, null, null, transparentTextures, false,
-                {includeTerrain: false, locGroup: "door", allPlanes, addSceneModels, appendFarSceneModels, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance});
-            result.doors.scrollBounds = scrollingGeometryBounds(result.doors.geometry, scrollingLayers);
+                {includeTerrain: false, locGroup: "door", allPlanes, addSceneModels, appendFarSceneModels, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance});
         }
         return result;
     }
