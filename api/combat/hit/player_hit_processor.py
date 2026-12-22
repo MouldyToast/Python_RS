@@ -61,12 +61,17 @@ def apply_incoming_hits(server, session, st, tick):
         npc = hit.source
         if world.get(npc.index) is not npc or npc.dead or npc.hp <= 0:
             continue
-        same_life = hit.generation == getattr(npc, "spawn_generation", 0)
+        # OpenRune melee checks the slot and type. Rolled projectile and
+        # typeless damage can outlast a form change, but source effects cannot.
+        same_type = hit.source_type == npc.type_id
+        if hit.hit_type == HitType.MELEE and not same_type:
+            continue
+        same_source = same_type and hit.generation == getattr(npc, "spawn_generation", 0)
         protection = _PROTECT_VARBIT.get(hit.hit_type)
         damage = hit.damage
         protected = protection is not None and session.varps.get_varbit(protection)
         if hit.impact is not None:
-            if (not same_life or npc.level != session.cur_level
+            if (not same_source or npc.level != session.cur_level
                     or (npc.targeting is not None and not npc.targeting.contains(npc, session))):
                 continue
             if protected:
@@ -95,7 +100,7 @@ def apply_incoming_hits(server, session, st, tick):
         if damage > 0 and session.varps.get_varbit(varbits.vengeance_rebound):
             session.varps.set_varbit(varbits.vengeance_rebound, 0)
             reflected = damage * 3 // 4
-            if reflected and same_life:
+            if reflected and same_source:
                 combat = server.combat_system
                 land_hit(combat.npc_combat, combat.seq_durations, session, st, npc, reflected)
                 _msg(session, "Taste vengeance!")
@@ -112,7 +117,7 @@ def apply_incoming_hits(server, session, st, tick):
                 session.hp * HEADBAR_SEGMENTS // session.max_hp)
             replace_active_prayers(session)
             _msg(session, "Your Redemption prayer heals you.")
-        if damage > 0 and session.hp > 0 and same_life:
+        if damage > 0 and session.hp > 0 and same_source:
             from api.mechanics.toxins.player_poison import (
                 try_poison_from_npc)
             try_poison_from_npc(server, session, npc, tick)

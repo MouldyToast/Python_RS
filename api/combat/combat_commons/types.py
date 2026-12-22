@@ -208,9 +208,11 @@ class IncomingHit:
     land_tick: int
     hit_type: int = HitType.MELEE
     impact: HitImpact | None = None
+    source_type: int = field(init=False)
     generation: int = field(init=False)
 
     def __post_init__(self):
+        self.source_type = self.source.type_id
         self.generation = getattr(self.source, "spawn_generation", 0)
 
 

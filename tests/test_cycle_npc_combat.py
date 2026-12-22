@@ -14,7 +14,7 @@ from api.combat.combat_weapon.combat_equipment import PARAM_DEFENCE_MAGIC, PARAM
 from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
 from api.mechanics.toxins.npc_poison import NpcToxins
 from api.combat.combat_commons.types import (
-    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, HitType, IncomingHit, PendingHit,
+    ANIM_PRIO_ATTACK, ANIM_PRIO_DEFEND, CombatState, HitImpact, HitType, IncomingHit, PendingHit,
 )
 from api.player_output.output import _play_npc_anim, _play_player_anim
 from api.stats.stats import STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC
@@ -389,6 +389,87 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.npc.retaliate_queue, [(other.combat.identity, 102)])
         disengage_on_logout(self.npc_world, other)
         self.assertIsNone(self.npc.target_index)
+
+    async def test_transformation_cancels_melee_and_retaliation_before_landing(self):
+        self.prepare_vengeance()
+        self.npc.action_delay = 0
+        self.combat.equipment.weapon_fx.return_value.speed = 4
+        await self.cycle.run_cycle()
+        hit, = self.player.combat.incoming_hits
+        self.assertEqual((hit.hit_type, hit.damage), (HitType.MELEE, 3))
+        self.assertTrue(self.player.combat.player_retaliate_queue)
+        self.assertTrue(self.npc_world.change_type(self.npc, 43))
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 30)
+        self.assertEqual(self.player.varps.get_varbit(2450), 1)
+        self.assertEqual(self.player.combat.action_delay, 0)
+        self.assertFalse(self.player.combat.player_retaliate_queue)
+        self.assertFalse(self.player.combat.incoming_hits)
+
+    def test_incoming_hit_source_at_landing(self):
+        # Distinct rolls identify exactly which hits reached the player.
+        for change, landed in (
+            ("unchanged", [1, 2, 3, 4, 5]),
+            ("transform", [2, 3, 4]),
+            ("respawn", [1, 2, 3, 4]),
+            ("dead", []), ("zero hp", []), ("delete", []), ("reuse", []),
+        ):
+            with self.subTest(change=change):
+                world = self.combat.server.npc_world = NpcWorld()
+                npc = world.spawn(42, 3200, 3200, 0)
+                npc.hp = npc.max_hp = 10
+                player = self.new_player(1)
+                state = player.combat
+                for damage, style in enumerate(
+                        (HitType.MELEE, HitType.RANGED, HitType.MAGIC, HitType.TYPELESS), 1):
+                    state.incoming_hits.append(IncomingHit(npc, damage, 101, style))
+                callback = Mock()
+                effect = EffectInterpreter(self.combat.equipment, player, state, npc, self.defs,
+                                           None, SimpleNamespace(last_ability_name="impact"), 100)
+                effect.run(Hit(Fixed(5), "magic", impact=HitImpact(on_hit=callback)))
+                self.combat.process_player_combat_queue(player, 100)
+                self.assertEqual(len(state.incoming_hits), 5)
+                callback.assert_not_called()
+                if change == "transform":
+                    self.assertTrue(world.change_type(npc, 43))
+                elif change == "respawn":
+                    world.despawn(npc, 1)
+                    world.process_world_main(1)
+                    world.process_tick()
+                    self.assertIs(world.get(npc.index), npc)
+                    self.assertEqual(npc.spawn_generation, 1)
+                elif change == "dead":
+                    npc.dead = True
+                elif change == "zero hp":
+                    npc.hp = 0
+                elif change in ("delete", "reuse"):
+                    world.delete(npc)
+                    if change == "reuse":
+                        world._next_index = npc.index
+                        replacement = world.spawn(42, 3200, 3200, 0)
+                        replacement.hp = 10
+                        self.assertEqual(replacement.index, npc.index)
+                with patch("api.mechanics.toxins.player_poison.try_poison_from_npc") as poison:
+                    self.combat.process_player_combat_queue(player, 101)
+                    self.combat.process_player_combat_queue(player, 102)
+                self.assertEqual([s[1] for s in player.player_info_state.pending_hitsplats], landed)
+                self.assertEqual(player.hp, 30 - sum(landed))
+                self.assertFalse(state.incoming_hits)
+                if change == "unchanged":
+                    callback.assert_called_once_with(player, 101)
+                    self.assertEqual(poison.call_count, 5)
+                else:
+                    callback.assert_not_called()
+                    poison.assert_not_called()
+
+    def test_projectile_damage_cannot_reflect_to_a_different_form(self):
+        self.prepare_vengeance()
+        self.player.combat.incoming_hits.append(IncomingHit(self.npc, 4, 101, HitType.RANGED))
+        self.assertTrue(self.npc_world.change_type(self.npc, 43))
+        self.combat.process_player_combat_queue(self.player, 101)
+        self.assertEqual(self.player.hp, 26)
+        self.assertEqual(self.player.varps.get_varbit(2450), 0)
+        self.assertEqual(self.npc.hp, 10)
 
     async def test_deleting_projectile_source_before_impact_cancels_damage(self):
         self.defs.attack_style = "ranged"

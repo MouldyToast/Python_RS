@@ -8,9 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C7 only.** Read [player_hit_processor.py](api/combat/hit/player_hit_processor.py)
-in full. Trace delayed NPC hits by attack type and compare source validity
-with [pinned OpenRune][or] before editing.
+**Next action — C8 only.** Read [GameServer](game_server.py) in full.
+Trace state shared between worlds from startup through shutdown and compare
+ownership with [pinned OpenRune][or] before editing.
 
 ## Roadmap
 
@@ -50,19 +50,9 @@ cancellation or failure handling.
 
 - [x] **C5 (3)** — Shared scenery and item-on-loc validation now clears only its own route and map flag before or after movement. No separate callers needed migration. Newer walks and unhandled clicks survive. Real pathfinding and full suites passed. [9993966](https://github.com/MouldyToast/Python_RS/commit/9993966c9bfc8a093aef96fec0896aaf4f3a3224)
 
-- [x] **C6 (5)** — Firemaking, Hunter and player combat already share step_away. It now checks BLOCK_PLAYERS like normal movement. Direction order, forced walks and NPC rules remain separate. Overlap, removal and full suites passed.
+- [x] **C6 (5)** — Firemaking, Hunter and player combat already share step_away. It now checks BLOCK_PLAYERS like normal movement. Direction order, forced walks and NPC rules remain separate. Overlap, removal and full suites passed. [082f743](https://github.com/MouldyToast/Python_RS/commit/082f7435b7fe436827ebfb8b31a037f41eb27fa6)
 
-- [ ] **C7. Decide NPC hit validity by attack type (4).**
-  [Incoming hits](api/combat/hit/player_hit_processor.py) retain a deliberate
-  difference from [StandardPlayerHitProcessor](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/player/src/main/kotlin/org/rsmod/api/player/hit/processor/StandardPlayerHitProcessor.kt).
-  Ordinary melee and ranged hits both dealt three damage after same-object
-  respawn or type change and zero after deletion. OpenRune checks source UID
-  and HP for NPC melee specifically. Normal gameplay frequency is unverified.
-
-  **Verify** melee, ranged, magic and scripted impacts across death, deletion,
-  transformation, respawn and slot reuse. Check reflection, poison, impact
-  callbacks and retaliation. Record the intended rule and evidence for each
-  type before changing damage behaviour.
+- [x] **C7 (4)** — All queued NPC hits share IncomingHit. Melee requires the original type. Ranged, magic and typeless rolls survive form changes. Reflection, poison and HitImpact require the original form and life. Lifecycle and full suites passed.
 
 #### P2 — Ownership and duplicate scheduling
 
