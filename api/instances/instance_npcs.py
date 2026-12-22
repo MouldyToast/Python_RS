@@ -110,7 +110,15 @@ class InstanceNpcs:
         del members[npc.index]
         if not members:
             del self._members[session.id]
-        self._world.delete(npc)
+        try:
+            self._world.delete(npc)
+        except Exception:
+            # Keep a failed deletion retryable without reclaiming a slot
+            # already reused by an encounter close handler.
+            if npc.index not in self._owners:
+                self._members.setdefault(session.id, {})[npc.index] = npc
+                self._owners[npc.index] = (npc, session.id)
+            raise
 
     def clear(self, session):
         self._room_groups.pop(session.id, None)

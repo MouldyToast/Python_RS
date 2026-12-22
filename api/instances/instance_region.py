@@ -238,8 +238,9 @@ class InstanceRegionManager:
         if not self.is_active(region):
             logger.warning("Ignoring inactive instance region uid=%s", region.uid)
             return
-        del self._regions[region.uid]
+        # A failed release must remain addressable for teardown to retry.
         self._release(region)
+        del self._regions[region.uid]
 
     def _release(self, region):
         for key in region.zone_keys:

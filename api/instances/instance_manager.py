@@ -257,8 +257,19 @@ class InstanceManager:
             logger.warning("Cannot allocate %s for instance %s: %s", room.region_ids, session.id, error)
             return False
 
-        self.npcs.clear(session)
-        self._regions_backend.free(old_region)
+        # Deleting even one NPC makes restoring the encounter unsafe. Keep
+        # both slots reserved until everyone has moved or been evacuated.
+        try:
+            self.npcs.clear(session)
+            destination = (*region.to_instance(x, z), level)
+            for player in self._players_in(session):
+                self._telejump(player, *destination)
+            self._regions_backend.free(old_region)
+        except Exception:
+            logger.exception("Room change failed for instance %s", session.id)
+            self.destroy(session, replacement=region)
+            return False
+
         session.region = region
         self._discard_stale_actions()
         session.spec.enter_coord = (x, z)
@@ -267,9 +278,6 @@ class InstanceManager:
         session.spec.boss_npcs = list(room.boss_npcs)
         session.spec.npc_spawns = []
 
-        destination = self._enter_coord(session)
-        for player in self._players_in(session):
-            self._telejump(player, *destination)
         return True
 
     # ------------------------------------------------------------------
@@ -401,7 +409,7 @@ class InstanceManager:
         else:
             self.destroy(session)
 
-    def destroy(self, session):
+    def destroy(self, session, *, replacement=None):
         if self.sessions.get(session.id) is not session:
             return
         del self.sessions[session.id]
@@ -412,23 +420,51 @@ class InstanceManager:
         except Exception:
             logger.exception(f"instance_ended handler failed "
                              f"for {session.key} id={session.id}")
+        if self.owner_index.get(session.owner) == session.id:
+            del self.owner_index[session.owner]
+        for username, inst_id in tuple(self.player_index.items()):
+            if inst_id == session.id:
+                del self.player_index[username]
+        players = self._players_in(session)
+        session.occupants.clear()
+        for player in players:
+            self._notify_leave(player, session)
+        regions = [session.region]
+        if replacement is not None:
+            regions.append(replacement)
+        self._finish_destroy(session, players, regions)
+
+    def _finish_destroy(self, session, players, regions):
+        """Only unfinished cleanup may outlive the retired session."""
+        pending = []
+        for player in players:
+            try:
+                self._telejump(player, *session.spec.exit_coord)
+            except Exception:
+                logger.exception("Instance %s exit failed for %s", session.id, player.username)
+                if any(r.contains(player.cur_x, player.cur_z) for r in regions):
+                    pending.append(player)
+
         try:
             self.npcs.clear(session)
-            self._regions_backend.free(session.region)
-        finally:
-            if self.owner_index.get(session.owner) == session.id:
-                del self.owner_index[session.owner]
-            for username in [u for u, i in self.player_index.items()
-                             if i == session.id]:
-                self.player_index.pop(username, None)
-        ex, ez, elevel = session.spec.exit_coord
-        for username in list(session.occupants):
-            player = self._resolve(username)
-            if player is not None:
-                self._notify_leave(player, session)
-                self._telejump(player, ex, ez, elevel)
-        session.occupants.clear()
-        logger.info(f"instance destroyed: id={session.id} key={session.key}")
+            if not pending:
+                while regions:
+                    self._regions_backend.free(regions[-1])
+                    regions.pop()
+        except Exception:
+            logger.exception("Instance %s cleanup failed", session.id)
+
+        if regions:
+            def retry():
+                remaining = [p for p in pending
+                             if self._resolve(self._pid(p)) is p
+                             and self.session_for_player(p) is None
+                             and any(r.contains(p.cur_x, p.cur_z) for r in regions)]
+                self._finish_destroy(session, remaining, regions)
+
+            self.schedule(1, retry)
+        else:
+            logger.info("Instance destroyed: id=%s key=%s", session.id, session.key)
 
     def _reset_server_owned(self, session, current_tick):
         session.reset_state()

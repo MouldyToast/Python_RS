@@ -8,9 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C3 only.** Read [InstanceManager](api/instances/instance_manager.py)
-in full. Trace room replacement and release through existing callbacks and
-occupant movement. Compare with [pinned OpenRune][or] before editing.
+**Next action — C4 only.** Read [Hunter](content/skills/hunter/hunter.py)
+in full. Trace reset and placement cancellation alongside Firemaking and
+compare with [pinned OpenRune][or] before editing.
 
 ## Roadmap
 
@@ -40,20 +40,11 @@ cancellation or failure handling.
 
 - [x] **C1 (1, 9)** — Retired due drops before delivery and isolated scenery expiry failures. [821897a](https://github.com/MouldyToast/Python_RS/commit/821897a3603f84eaca0b68d5512e7c96838ccc7d)
 - [x] **C2 (1, 2, 8)** — Reserved logout before cancellation and isolated cleanup failures while preserving save order. [7683011](https://github.com/MouldyToast/Python_RS/commit/7683011de92a641876a3ce44efd9f1e31047f770)
-- [x] **C2.1 (1, 9)** — Queued ground items and area sounds in player output, replayed visible stacks on entry and routed failed writes through logout.
+- [x] **C2.1 (1, 9)** — Queued ground items and area sounds in player output, replayed visible stacks on entry and routed failed writes through logout. [0627f32](https://github.com/MouldyToast/Python_RS/commit/0627f32cf9f089a6fdb646790235f6f004db532b)
 
 #### P1 — Lifecycle, cancellation and movement
 
-- [ ] **C3. Recover from partial room replacement (6).**
-  [InstanceManager.swap_region](api/instances/instance_manager.py) allocates
-  the next room before [releasing the old one](api/instances/instance_region.py).
-  A release error left the session pointing at an inactive room, the new
-  allocation unclaimed and old callbacks eligible to run.
-
-  **Verify** failure at allocation, NPC cleanup, release and occupant movement.
-  Check both room and session callbacks, occupants, indexes, collision, drops,
-  scenery and region reuse. Prove successful swaps, recovery and teardown
-  leave no leaked allocation or runnable work for a retired room.
+- [x] **C3 (6)** — Kept ToA’s existing swap gate. Failed copies preserve the room. Partial swaps retire both rooms and retry unfinished exits and cleanup. Fault tests and full suites passed.
 
 - [ ] **C4. Respect newer skill actions during Hunter reset (2).**
   [Hunter](content/skills/hunter/hunter.py) registers `_hunter_lay` for
