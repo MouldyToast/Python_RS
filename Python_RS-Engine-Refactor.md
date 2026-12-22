@@ -8,21 +8,13 @@
 
 ## Current checkpoint
 
-**Engine consolidation is planned. No implementation has started.**
-The nine original passes are recorded under [completed work](#completed-work).
-Their checkmarks report the earlier implementations. The open tasks below
-track gaps found in the [reviewed branch at cfec4b5](https://github.com/MouldyToast/Python_RS/tree/cfec4b5e3d8a51c790ba0172bcd60d2a2457999c).
+**C1 verified.** The nine [original passes](#completed-work) and the
+[review at cfec4b5](https://github.com/MouldyToast/Python_RS/tree/cfec4b5e3d8a51c790ba0172bcd60d2a2457999c)
+remain the basis for consolidation against [pinned OpenRune][or].
 
-**Next action when implementation is requested** — Start C1 only. Read
-[GroundObjRegistry.tick](engine/game/ground_obj.py) in full context. Trace
-delayed ammunition through world post-tick and reproduce a failed recipient
-write before editing. Follow [AGENTS.md](AGENTS.md) and stop after one
-verified responsibility.
-
-The review compared [OpenRune at 8151c2e][or] and the original objectives.
-All 102 focused tests passed. The additional reproductions used in-memory
-fixtures and injected failures. They still need committed regression tests.
-The review did not run the full suites or manual gameplay checks.
+**Next action — C2 only.** Read [PlayerLogoutProcess](engine/process/player_logout_process.py)
+in full and reproduce the failed movement completion during queue_logout
+before editing. Follow [AGENTS.md](AGENTS.md).
 
 ## Roadmap
 
@@ -34,19 +26,27 @@ Apply the [verification requirements](#verification-requirements) to each task.
 
 #### P0 — World continuity and logout
 
-- [ ] **C1. Keep world updates running after delivery failure (1, 9).**
-  [Ranged ammunition](api/combat/combat_manager/ranged_ammo.py) schedules a
-  drop. GroundObjRegistry adds it before sending, then retires scheduled work
-  after the loop. A broken pipe left one item and one pending drop. Retrying
-  produced two items. The exception can escape [world post-tick](engine/process/world_post_tick_process.py)
-  and terminate [GameCycle](engine/game_cycle.py). Audit [scenery expiry](engine/game/loc_world.py)
-  too. Callback exceptions can propagate there, though duplication was only
-  reproduced for drops.
+- [x] **C1. Keep world updates running after delivery failure (1, 9).**
+  Reproduced duplicate ammunition after a broken pipe at 018d595.
+  PvN and specials already use [ranged ammunition](api/combat/combat_manager/ranged_ammo.py).
+  Like OpenRune RangedAmmunition and EntityLifecycleProcess, keep world
+  timers independent of observer delivery. [GroundObjRegistry](engine/game/ground_obj.py)
+  retires due work before sending. Immediate loot, skills, inventory, cheats
+  and encounters share the same guarded add/remove delivery. Pickup keeps
+  its separate inventory commit. [Scenery](engine/game/loc_world.py) isolates
+  consumed callbacks without replay or rollback, retaining door, gate, swap
+  and area cancellation rules. Door sounds isolate each recipient too.
+  [Fire expiry](content/skills/firemaking/fires.py) now passes the active list
+  directly for ashes, matching BurnLogEvents' despawn timing. Failed sends
+  log and close only the affected stream. No second scheduler found.
 
-  **Verify** one committed drop across failure and retry, healthy recipients,
-  multiple due drops, a throwing scenery callback and a later healthy cycle.
-  Check expiry, clock advancement, zone cleanup and observer output. Preserve
-  the boundary between world mutation and per-session delivery.
+  [Regression tests](tests/test_world_delivery.py) cover multiple landings,
+  retry, recipient and close failures, throwing expiry, ashes, clock, zone
+  cleanup and subsequent observer output. On cache 2796, all 2,005 regular
+  Python tests and 323 Node tests passed. Live login timed out equipping
+  the scimitar after a drag. No equip request appeared in the trace.
+  Unchanged first login and the complete native/WebGL sequence (first login,
+  Play, Escape, mobile) passed on rerun. No skips or manual gameplay.
 
 - [ ] **C2. Guarantee logout and isolate cleanup failures (1, 2, 8).**
   [PlayerLogoutProcess](engine/process/player_logout_process.py) sets the

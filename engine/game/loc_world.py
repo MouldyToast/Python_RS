@@ -19,6 +19,7 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from net.session_output import send_world_update
 from net.effect_codecs import synth_sound
 from net import zone_codecs as zones
 from engine.routefinder.loc_collision import toggle_loc
@@ -323,7 +324,10 @@ class LocWorld:
         for key, change in due:
             if self._revert_queue.get(key) is change:
                 del self._revert_queue[key]
-                change.expire(all_sessions)
+                try:
+                    change.expire(all_sessions)
+                except Exception:
+                    logger.exception("Scenery expiry failed for %r at tick %s", key, current_tick)
 
     def schedule_revert(self, key, revert_fn, ticks=None, *, tiles, discard=None):
         self.cancel_revert(key)
@@ -372,7 +376,8 @@ class LocWorld:
         for viewer in viewers:
             if viewer.cur_level == level and max(abs(viewer.cur_x - x),
                                                 abs(viewer.cur_z - z)) <= broadcast_radius:
-                _send_sound_area_to(viewer, sound_id, x, z, level, range_tiles=radius, drop_off=0)
+                send_world_update(viewer, _send_sound_area_to, sound_id, x, z, level,
+                                  range_tiles=radius, drop_off=0)
 
     def remove_loc(self, x, z, level, loc_id, shape, angle):
         """Remove a loc world-visibly: collision toggle + _changes

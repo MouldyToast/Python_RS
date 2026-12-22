@@ -28,6 +28,7 @@ import logging
 from dataclasses import dataclass
 
 from net import zone_codecs as zones
+from net.session_output import send_world_update
 
 logger = logging.getLogger("rsprox.ground_obj")
 
@@ -162,17 +163,19 @@ class GroundObjRegistry:
         No OBJ_DEL is sent: the client received the same
         timeUntilDespawn in OBJ_ADD and despawns the item itself on
         the matching tick."""
-        waiting = []
+        due, waiting = [], []
         for drop in self._scheduled_drops:
-            if drop.spawn_tick > current_tick:
+            if drop.spawn_tick <= current_tick:
+                due.append(drop)
+            else:
                 waiting.append(drop)
-                continue
+        self._scheduled_drops = waiting
+        for drop in due:
             observers = [session for session in active
                          if session.username == drop.receiver and session.cur_level == drop.level]
             self.spawn_and_send(observers, drop.obj_id, drop.count, drop.x, drop.z,
                                 level=drop.level, receiver=drop.receiver,
                                 tick=current_tick, meta=drop.meta)
-        self._scheduled_drops = waiting
         expired = [g for g in self._by_uid.values()
                    if g.despawn_tick >= 0 and current_tick >= g.despawn_tick]
         for gobj in expired:
@@ -229,9 +232,8 @@ class GroundObjRegistry:
                         tick=tick, meta=meta, op_flags=op_flags)
         wire_despawn = despawn_ticks if despawn_ticks >= 0 else 0xFFFF
         for session in self._iter_sessions(session_or_players):
-            self.send_obj_add(session, obj_id, count, x, z, level=level,
-                              time_until_despawn=wire_despawn,
-                              op_flags=op_flags)
+            send_world_update(session, self.send_obj_add, obj_id, count, x, z, level=level,
+                              time_until_despawn=wire_despawn, op_flags=op_flags)
         return gobj
 
     def remove_and_send(self, session_or_players, gobj):
@@ -240,7 +242,7 @@ class GroundObjRegistry:
         if not self.delete(gobj):
             return False
         for session in self._iter_sessions(session_or_players):
-            self.send_obj_del(session, gobj.obj_id, gobj.count,
+            send_world_update(session, self.send_obj_del, gobj.obj_id, gobj.count,
                               gobj.x, gobj.z, level=gobj.level)
         return True
 
