@@ -1,7 +1,10 @@
-"""Replay persistent scenery in new zones and send transient changes to retained zones."""
+"""Replay persistent scenery and items in new zones and send transient changes to retained zones."""
 from engine.process.player_build_area_processor import root_position
 from engine.game.zone_updates import zone_key
 from engine.game import loc_world as _lw
+from engine.game.ground_obj import get_ground_objs
+from net import zone_codecs
+from net.session_output import send
 
 ZONE_VIEW_RADIUS = 3          # 7x7 zone grid, OpenRune ZONE_VIEW_RADIUS
 BUILD_AREA_ZONES = 13         # 104-tile build area = 13 zones per axis
@@ -11,7 +14,7 @@ class PlayerZoneUpdateProcessor:
     def __init__(self, loc_world):
         self.loc_world = loc_world
 
-    def process(self, session):
+    def process(self, session, tick=0):
         # Deck events are sent separately in entity context.
         cur = zone_key(*root_position(session))
         if cur != session.last_processed_zone:
@@ -19,12 +22,12 @@ class PlayerZoneUpdateProcessor:
             new_zones = curr_zones - session.visible_zone_keys
             for zk in sorted(new_zones):
                 self._send_zone_reset(session, zk)
-                self._send_zone_persistent(session, zk)
+                self._send_zone_persistent(session, zk, tick)
             old_zones = curr_zones - new_zones
-            self._send_transient(session, old_zones)
+            self._send_transient(session, old_zones, tick)
             session.visible_zone_keys = curr_zones
         else:
-            self._send_transient(session, session.visible_zone_keys)
+            self._send_transient(session, session.visible_zone_keys, tick)
         session.last_processed_zone = cur
 
     def clear_pending_zone_updates(self):
@@ -57,7 +60,7 @@ class PlayerZoneUpdateProcessor:
         zx, zz, level = zk
         _lw._send_zone_reset_to(session, zx << 3, zz << 3, level)
 
-    def _send_zone_persistent(self, session, zk):
+    def _send_zone_persistent(self, session, zk, tick=0):
         """Replay LocWorld._changes filtered to one zone. Follows the
         zone reset, restoring the zone's current dynamic state."""
         for (x, z, level, layer), entry in self.loc_world.visual_changes():
@@ -72,7 +75,26 @@ class PlayerZoneUpdateProcessor:
                 _lw._send_loc_add_to(session, entry["id"], x, z, level,
                                      entry["shape"], entry["angle"])
 
-    def _send_transient(self, session, zones):
+        registry = get_ground_objs()
+        if registry is not None:
+            for obj in registry.in_zone(zk):
+                self._send_obj(session, obj, "obj_add", tick)
+
+    @staticmethod
+    def _send_obj(session, obj, kind, tick):
+        if not obj.visible_to(session.username):
+            return
+        if kind == "obj_del":
+            packet = zone_codecs.obj_del(obj.obj_id, obj.count, *obj.coord_key)
+        else:
+            remaining = 0xFFFF
+            if obj.despawn_tick >= 0:
+                remaining = max(0, obj.despawn_tick - tick)
+            packet = zone_codecs.obj_add(obj.obj_id, obj.count, *obj.coord_key,
+                                         0, remaining, 0, 0, obj.op_flags)
+        send(session, *packet, f"{kind.upper()}({obj.obj_id}x{obj.count})")
+
+    def _send_transient(self, session, zones, tick):
         """Send this tick's queued zone events whose zone is in
         `zones`. Zone membership subsumes the old _session_sees()
         build-area + level check: the visible set is built at the
@@ -90,3 +112,8 @@ class PlayerZoneUpdateProcessor:
                 _lw._send_loc_anim_to(session, p['x'], p['z'], p['level'],
                                       p['shape'], p['angle'],
                                       p['seq_id'])
+            elif kind in ("obj_add", "obj_del"):
+                self._send_obj(session, p["obj"], kind, tick)
+            elif kind == "sound" and id(session) in p["listeners"]:
+                _lw._send_sound_area_to(session, p["sound_id"], p["x"], p["z"], p["level"],
+                                        range_tiles=p["radius"], delay=p["delay"], drop_off=p["drop_off"])

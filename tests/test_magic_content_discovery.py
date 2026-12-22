@@ -57,6 +57,8 @@ from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from engine.events.event_bus import EventBus
 from engine.events.plugin_scan import PluginScan
 from engine.game.ground_obj import GroundObjRegistry
+from engine.game.zone_updates import ZoneUpdateQueue, zone_key
+from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
 from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import set_route
@@ -2101,6 +2103,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.varps.get_varp(892), 0)
 
     def telegrab_player(self):
+        self.zones = self.enterContext(patch("engine.game.loc_world._zone_queue", ZoneUpdateQueue()))
         player = self.mark_player()
         player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
         player.build_center_x, player.build_center_z = player.cur_x, player.cur_z
@@ -2126,6 +2129,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertIn(encode_inv_full(INV_INVENTORY, inv)[:2], packets)
         self.assertIn(player_codecs.update_stat(STAT_MAGIC, 85, xp_for_level(85) + 43), packets)
         self.assertIn(effect_codecs.map_anim(144, 55, 50, 0, 56), packets)
+        self.zones.clear_pending()
         player.packet_writer.reset_mock()
 
         self.tick(player)
@@ -2133,9 +2137,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[2], (27624, 1))
         self.assertEqual(item_meta(inv[2]), {"charges": 17})
         self.assertFalse(ground.find_at(*obj.coord_key))
+        PlayerZoneUpdateProcessor(None)._send_transient(player, {zone_key(*obj.coord_key)}, self.server.tick)
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
-            zone_codecs.obj_del(27624, 1, *obj.coord_key),
             encode_inv_full(INV_INVENTORY, inv)[:2],
+            zone_codecs.obj_del(27624, 1, *obj.coord_key),
         ])
 
     def test_telegrab_full_inventory_checks_whole_stack_before_spending_runes(self):
@@ -2190,7 +2195,9 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     logout.queue_logout(player)
                     logout.process()
                 player.packet_writer.reset_mock()
+                self.zones.clear_pending()
                 process_queues(player)
+                self.assertFalse(self.zones.pending)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(85) * 100 + 4300)
                 self.assertEqual(inv[:2], [(563, 1), (556, 1)])
                 self.assertNotIn((27624, 1), inv)

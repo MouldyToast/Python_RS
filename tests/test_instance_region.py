@@ -35,6 +35,7 @@ class RegionAllocationTests(unittest.TestCase):
         self.assertEqual(loader.collision.get(65, 65, 1), 101)
 
     def test_reused_slot_does_not_inherit_live_or_delayed_drops(self):
+        self.addCleanup(_zone_queue.clear_pending)
         manager = InstanceRegionManager(new_loader())
         ground = manager.ground_objs = GroundObjRegistry()
         first = manager.allocate([257])

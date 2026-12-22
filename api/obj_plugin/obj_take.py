@@ -34,8 +34,6 @@ def take_ground_obj(server, session, obj, *, play_sound=True, repeatable=False):
 
     inv = _get_inv(session)
     inv.apply(planned)
-    if not repeatable:
-        registry.send_obj_del(session, obj.obj_id, obj.count, *obj.coord_key)
     inv_send(session, inv)
     if play_sound:
         _synth_sound(session, SYNTH_PICK2)

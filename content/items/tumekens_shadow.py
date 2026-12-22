@@ -10,9 +10,9 @@ from api.combat.combat_position import edge_distance
 from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW
 from api.obj_charges.obj_charges import Charge
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
-from engine.game.loc_world import _send_sound_area_to
+from engine.game.loc_world import LocWorld
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
-from engine.game.projectile import create_projectile, tile_distance
+from engine.game.projectile import create_projectile
 
 from engine.game.inv import INV_INVENTORY, _get_inv, inv_add_all, inv_count, inv_remove
 from api.player_output.output import (
@@ -198,11 +198,8 @@ def scaled_damage_bonus(bonus, in_toa):
 def _play_area_sound(session, source, sound):
     x, z = source.cur_x, source.cur_z
     level = session.cur_level if source is session else source.level
-    for observer in _observers_of(x, z, level):
-        # The browser currently plays synth packets. Use the area sound for
-        # other listeners and keep one synth for the caster.
-        if observer is not session and tile_distance(observer.cur_x, observer.cur_z, x, z) <= 15:
-            _send_sound_area_to(observer, sound, x, z, level, range_tiles=SOUND_RADIUS, drop_off=0)
+    viewers = (v for v in _observers_of(x, z, level) if v is not session)
+    LocWorld.play_loc_sound(x, z, level, sound, viewers, SOUND_RADIUS)
     _synth_sound(session, sound)
 
 

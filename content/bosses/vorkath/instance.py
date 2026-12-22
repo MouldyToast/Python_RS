@@ -161,9 +161,9 @@ class VorkathInstanceScript(InstanceScript):
     def _award_head(self, player, npc):
         player.vorkath_kills = getattr(player, "vorkath_kills", 0) + 1
         if player.vorkath_kills == 35 or random.randrange(35) == 0:
-            self.server.ground_objs.spawn_and_send(
-                player, VORKATH_HEAD, 1, npc.cur_x, npc.cur_z,
-                level=npc.level, receiver=player.username.lower(),
+            self.server.ground_objs.add(
+                VORKATH_HEAD, 1, npc.cur_x, npc.cur_z,
+                level=npc.level, receiver=player.username,
                 despawn_ticks=200, tick=self._tick())
 
     def _reset_after_kill(self, instance):

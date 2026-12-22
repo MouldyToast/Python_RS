@@ -173,4 +173,4 @@ class RangedSupportDefinitionsTests(unittest.TestCase):
                         105, "test", 11212, 3200, 3201, 0, {"test": 1}, count=1)
                 else:
                     ground.schedule_drop.assert_not_called()
-                ground.spawn_and_send.assert_not_called()
+                ground.add.assert_not_called()

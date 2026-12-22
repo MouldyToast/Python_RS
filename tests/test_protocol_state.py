@@ -205,9 +205,12 @@ assert.throws(() => decodeServerPacket("update_inv_stoptransmit", new Uint8Array
         ])
 
     def test_ground_object_count_and_coordinates(self):
-        from engine.game.ground_obj import GroundObjRegistry
-        GroundObjRegistry.send_obj_add(self.session, 0x1234, 0x11223344, 4, 5, level=2)
-        GroundObjRegistry.send_obj_del(self.session, 0x1234, 0x11223344, 4, 5, level=2)
+        from engine.game.ground_obj import GroundObj
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+        obj = GroundObj(0x1234, 0x11223344, 4, 5, level=2)
+        self.session.username = "observer"
+        for kind in ("obj_add", "obj_del"):
+            PlayerZoneUpdateProcessor._send_obj(self.session, obj, kind, 1)
         self.assertEqual(self.packets, [
             ((37, 17), "8000ffff00011122334420010005801234"),
             ((72, 10), "34120500012022114433"),

@@ -97,7 +97,7 @@ class PlayerPostTickProcess:
                 await self._encode_player(session, tick, npc_updates)
                 if not session.logged_in:
                     continue
-                self.zone_processor.process(session)
+                self.zone_processor.process(session, tick)
                 send_packet(session, *server_tick_end(), f"LOOP_TICK#{tick}:TICK_END")
                 transport = session.writer.transport
                 if transport.get_write_buffer_size() > MAX_PENDING_OUTPUT_BYTES:

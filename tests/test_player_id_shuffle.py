@@ -110,7 +110,7 @@ class PlayerOrderTests(IsolatedAsyncioTestCase):
         self.enterContext(patch("engine.interact.interaction_processor.process_movement"))
         self.enterContext(patch("api.obj_plugin.obj_take.inv_send"))
         self.enterContext(patch("api.obj_plugin.obj_take._synth_sound"))
-        deleted = self.enterContext(patch.object(objects, "send_obj_del"))
+        updates = self.enterContext(patch("engine.game.loc_world._zone_queue"))
         self.enterContext(patch.object(cycle.player_shuffle._random, "shuffle", list.reverse))
         self.enterContext(patch.object(cycle.player_shuffle._random, "randint", return_value=100))
 
@@ -128,7 +128,8 @@ class PlayerOrderTests(IsolatedAsyncioTestCase):
                                           for slot in order])
                 self.assertFalse(objects.find_at(3201, 3200, 0))
                 self.assertTrue(all(p.interaction is None for p in players.values()))
-        self.assertEqual([c.args[0].player_index for c in deleted.call_args_list], [2, 2, 1])
+                self.assertEqual(_get_inv(players[order[0]])[int(tick == 99)], (42, 1))
+        self.assertEqual([c.args[0] for c in updates.queue_obj.call_args_list], ["obj_add", "obj_del"] * 3)
         self.assertEqual(_get_inv(players[1])[0], (42, 1))
         self.assertEqual(_get_inv(players[2])[1], (42, 1))
         logout.queue_logout.assert_not_called()

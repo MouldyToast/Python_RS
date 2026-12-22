@@ -8,10 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C2.1 only.** Read [GroundObjRegistry](engine/game/ground_obj.py)
-in full. Trace the existing zone processor and every delivery caller before
-changing packet timing. Follow [AGENTS.md](AGENTS.md) and compare with
-[pinned OpenRune][or].
+**Next action — C3 only.** Read [InstanceManager](api/instances/instance_manager.py)
+in full. Trace room replacement and release through existing callbacks and
+occupant movement. Compare with [pinned OpenRune][or] before editing.
 
 ## Roadmap
 
@@ -41,42 +40,7 @@ cancellation or failure handling.
 
 - [x] **C1 (1, 9)** — Retired due drops before delivery and isolated scenery expiry failures. [821897a](https://github.com/MouldyToast/Python_RS/commit/821897a3603f84eaca0b68d5512e7c96838ccc7d)
 - [x] **C2 (1, 2, 8)** — Reserved logout before cancellation and isolated cleanup failures while preserving save order. [7683011](https://github.com/MouldyToast/Python_RS/commit/7683011de92a641876a3ce44efd9f1e31047f770)
-
-- [ ] **C2.1. Consolidate world delivery into player output and logout (1, 9).**
-  Start after C2 is verified. Trace [GroundObjRegistry](engine/game/ground_obj.py)
-  and [LocWorld](engine/game/loc_world.py) through [session output](net/session_output.py).
-  C1's temporary `send_world_update` closes the writer directly on failure.
-  Scenery updates already pass through [player post-tick](engine/process/player_post_tick_process.py),
-  which isolates each observer and calls `queue_logout`.
-
-  **OpenRune comparison.** At [the pinned revision][or], ObjRegistry records
-  changes in ZoneUpdateMap, which also queues area sounds. PlayerZoneUpdateProcessor
-  filters private updates and replays persistent objects on zone entry.
-  PlayerPostTickProcess.tryOrDisconnect flags a failed player via forceDisconnect.
-  PlayerLogoutProcess handles that flag in the logout phase. Compare
-  RangedAmmunition and BurnLogEvents with their Python callers and check
-  PostTickDeliveryTest for expiry and new-zone ordering.
-
-  **Migration.** Keep mutation, expiry and C1's retirement of due drops in
-  the registry. Extend [ZoneUpdateQueue](engine/game/zone_updates.py) and
-  [PlayerZoneUpdateProcessor](engine/process/player_zone_update_processor.py)
-  for object adds, deletes, persistent replay and transient area sounds.
-  Reuse existing revision-243 encoders, per-observer error handling and C2
-  logout. Retire `send_world_update` and its direct close after migrating all
-  callers. Keep ordinary `send` failure semantics. Add no parallel queue
-  or replacement wrapper.
-
-  **Verify** recipient selection separately from registry ownership. Cover
-  private ammunition, public ashes, targeted NPC loot, instance supplies,
-  silent teardown, doors and sound range. Check pickup races, inventory
-  overflow, same-tick add/remove, remaining lifetime, zone entry and rebuild.
-  Assert packet order against inventory updates and tick end, no duplicate
-  replay and no stale sounds. Check [WebGL ground item visibility](net/browser_server.py)
-  including sailing. Adapt [C1 regressions](tests/test_world_delivery.py)
-  to inject failures during observer delivery. Prove one committed drop,
-  healthy observer output, continued expiry and clock advancement, zone
-  cleanup and exactly one logout and close even after a second disconnect.
-  Run full verification and both client integrations as required below.
+- [x] **C2.1 (1, 9)** — Queued ground items and area sounds in player output, replayed visible stacks on entry and routed failed writes through logout.
 
 #### P1 — Lifecycle, cancellation and movement
 

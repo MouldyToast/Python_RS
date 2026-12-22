@@ -19,7 +19,6 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from net.session_output import send_world_update
 from net.effect_codecs import synth_sound
 from net import zone_codecs as zones
 from engine.routefinder.loc_collision import toggle_loc
@@ -31,10 +30,6 @@ from api.player_output.output import _send
 logger = logging.getLogger("rsprox.locworld")
 
 
-# Per-tick zone update queue (OpenRune ZoneUpdateMap). Game logic
-# queues events here; GameServer flushes once per player in post-tick
-# via LocWorld.flush_zone_updates(), then clears via
-# LocWorld.clear_pending_zone_updates().
 _zone_queue = ZoneUpdateQueue()
 
 # Default audible radius for area sounds, in tiles. CHOSEN, not
@@ -371,13 +366,12 @@ class LocWorld:
             _send_zone_loc_add(None, loc_id, x, z, level, shape, angle)
 
     @staticmethod
-    def play_loc_sound(x, z, level, sound_id, viewers, radius=0):
+    def play_loc_sound(x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
+                       limit_range=True):
         broadcast_radius = max(15, radius + 1)
-        for viewer in viewers:
-            if viewer.cur_level == level and max(abs(viewer.cur_x - x),
-                                                abs(viewer.cur_z - z)) <= broadcast_radius:
-                send_world_update(viewer, _send_sound_area_to, sound_id, x, z, level,
-                                  range_tiles=radius, drop_off=0)
+        listeners = {id(v) for v in viewers if v.cur_level == level and (
+            not limit_range or max(abs(v.cur_x - x), abs(v.cur_z - z)) <= broadcast_radius)}
+        _zone_queue.queue_sound(x, z, level, sound_id, listeners, radius, delay, drop_off)
 
     def remove_loc(self, x, z, level, loc_id, shape, angle):
         """Remove a loc world-visibly: collision toggle + _changes

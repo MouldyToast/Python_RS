@@ -17,7 +17,8 @@ def give(server, context, drops):
         drop = NpcDeathDropContext(context.hero, obj_id, count, context.drop_coords)
         if any(hook.try_consume(drop) for hook in server.npc_death_hooks.drop_hooks):
             continue
-        get_ground_objs().spawn_and_send(context.hero, obj_id, count, *context.drop_coords)
+        get_ground_objs().add(obj_id, count, *context.drop_coords,
+                              level=context.npc.level, recipients=frozenset({context.hero.username}))
 
 
 def _try_award_pet_drop(session, server, obj_id, npc_name=""):

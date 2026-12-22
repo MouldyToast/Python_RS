@@ -17,6 +17,7 @@ from net.player_info import PlayerInfoState
 
 class GroundObjInteractionTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("engine.game.loc_world._zone_queue"))
         self.registry = GroundObjRegistry()
         self.dispatcher = InteractionDispatcher(
             SimpleNamespace(objs={}), None, ground_objs=self.registry,
@@ -50,7 +51,6 @@ class GroundObjInteractionTest(unittest.TestCase):
                   side_effect=movement),
             patch("api.obj_plugin.obj_take.inv_send"),
             patch("api.obj_plugin.obj_take._synth_sound"),
-            patch.object(self.registry, "send_obj_del"),
         ):
             process_interaction(self.session, None, self.dispatcher.bus, 1)
         self.assertIsNone(self.session.interaction)

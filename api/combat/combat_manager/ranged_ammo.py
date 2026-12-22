@@ -127,8 +127,8 @@ def spend_quiver_shot(session, npc, wearpos, landing_tick=None, *, amount=1, equ
     if dropped:
         ground = get_ground_objs()
         if landing_tick is None:
-            ground.spawn_and_send(session, obj_id, dropped, npc.cur_x, npc.cur_z,
-                                  level=npc.level, receiver=session.username, meta=meta)
+            ground.add(obj_id, dropped, npc.cur_x, npc.cur_z,
+                       level=npc.level, receiver=session.username, meta=meta)
         else:
             ground.schedule_drop(landing_tick, session.username, obj_id, npc.cur_x, npc.cur_z,
                                  npc.level, meta, count=dropped)

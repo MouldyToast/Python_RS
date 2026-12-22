@@ -726,7 +726,7 @@ class ToaInstanceScript(InstanceScript):
     def _clear_crondis_supplies_and_hazards(self, instance, state, *, notify):
         players = self.manager._players_in(instance) if self.manager.session_for_id(instance.id) is instance else ()
         for obj in state["containers"]:
-            self.server.ground_objs.remove_and_send(players if notify else (), obj)
+            self.server.ground_objs.delete(obj, notify=notify)
         state["containers"].clear()
         for player in players:
             crondis_container.remove_all(player)
@@ -742,9 +742,9 @@ class ToaInstanceScript(InstanceScript):
         players = self.manager._players_in(session)
         for sx, sz in crondis_container.SUPPLIES:
             ix, iz = region.to_instance(sx, sz)
-            obj = self.server.ground_objs.spawn_and_send(
-                players, crondis_container.CONTAINER, 1, ix, iz,
-                despawn_ticks=-1, tick=self._tick())
+            obj = self.server.ground_objs.add(
+                crondis_container.CONTAINER, 1, ix, iz,
+                tick=self._tick(), recipients=frozenset(p.username for p in players))
             rs["containers"].append(obj)
         rs["spears"].hide()
 
@@ -1570,5 +1570,5 @@ class ToaInstanceScript(InstanceScript):
 
     def _clear_locust_drops(self, state):
         for drop in state.locust_drops:
-            self.server.ground_objs.delete(drop)
+            self.server.ground_objs.delete(drop, notify=False)
         state.locust_drops.clear()

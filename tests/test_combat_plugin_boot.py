@@ -100,7 +100,7 @@ class CombatBootTests(unittest.TestCase):
         self.server.npc_world.despawn.side_effect = lambda *_: self.order.append("despawn")
         self.server.bus.subscribe_unbound("npc_death", lambda **kw: self.order.append("death"))
         self.ground = self.enterContext(patch.object(loot_delivery, "get_ground_objs")).return_value
-        self.ground.spawn_and_send.side_effect = lambda *_: self.order.append("loot")
+        self.ground.add.side_effect = lambda *_, **kw: self.order.append("loot")
         self.hero = NS(username="hero", cur_x=10, cur_z=10, cur_level=0, combat=CombatState())
         self.npc = NS(type_id=42, name="target", cur_x=11, cur_z=12, level=0, size=1)
         self.defs = NS(respawn_ticks=5, drops_always=None, drops_weighted=None, drop_obj=526)
@@ -115,16 +115,16 @@ class CombatBootTests(unittest.TestCase):
 
     def test_loot_before_despawn_and_event_no_fallback_on_miss(self):
         self.kill()
-        self.ground.spawn_and_send.assert_called_once_with(self.hero, 526, 1, 11, 12)
+        self.ground.add.assert_called_once_with(526, 1, 11, 12, level=0, recipients={"hero"})
         self.assertEqual(self.order, ["loot", "despawn", "death"])
         self.server.drop_table_registry.tables[42] = {"always": []}
         self.kill()
-        self.assertEqual(self.ground.spawn_and_send.call_count, 1)
+        self.assertEqual(self.ground.add.call_count, 1)
         self.assertIsNone(DropTableRegistry().roll(42))
         self.npc.drops_loot = False
         self.server.drop_table_registry.tables.clear()
         self.kill()
-        self.assertEqual(self.ground.spawn_and_send.call_count, 1)
+        self.assertEqual(self.ground.add.call_count, 1)
 
     def test_extra_loot_pet_and_consumption(self):
         pet = next(iter(loot_delivery.BY_ITEM_ID))
@@ -139,7 +139,7 @@ class CombatBootTests(unittest.TestCase):
         with patch.object(loot_delivery, "award_pet_item", return_value="inventory") as award:
             self.kill()
             award.assert_called_once_with(self.hero, self.server, pet)
-        self.ground.spawn_and_send.assert_called_once_with(self.hero, 995, 7, 11, 12)
+        self.ground.add.assert_called_once_with(995, 7, 11, 12, level=0, recipients={"hero"})
 
     def test_suppression_and_priority(self):
         hooks = self.server.npc_death_hooks

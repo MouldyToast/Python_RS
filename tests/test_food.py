@@ -327,6 +327,7 @@ class FoodTests(unittest.TestCase):
                          [self.update(26, 27)])
 
     def test_partial_rewards_drop_only_excess_and_expire_on_tick(self):
+        self.addCleanup(_zone_queue.clear_pending)
         self.server.ground_objs = ground = GroundObjRegistry()
         self.inv[:] = [(385, 1)] * 27 + [None]
         self.inv[0] = (995, 2147483646)
@@ -346,6 +347,7 @@ class FoodTests(unittest.TestCase):
         hunter = HunterPlugin()
         hunter.server = self.server
         self.server.loc_world = Mock()
+        self.addCleanup(_zone_queue.clear_pending)
         self.server.ground_objs = ground = GroundObjRegistry()
         kind = SimpleNamespace(item_id=10008, d=SimpleNamespace(player_anim=5212, take_synth=1))
         x, z = self.player.cur_x, self.player.cur_z
@@ -2838,7 +2840,7 @@ class FoodTests(unittest.TestCase):
         dispatcher.bus = self.server.bus
         packet, payload = client_encoders.opobj(3, 27295, source.x, source.z)
         self.assertTrue(dispatcher.handle(self.player, packet[0], payload))
-        with patch.object(ground, "send_obj_del") as deleted:
+        with patch.object(ground, "delete") as deleted:
             process_interaction(self.player, self.manager._regions_backend._map_loader,
                                 self.server.bus, self.server.tick)
             deleted.assert_not_called()
@@ -4163,6 +4165,10 @@ class FoodTests(unittest.TestCase):
         drop = ground.find_visible(27351, *tile, self.player.username)
         self.assertIn(drop.count, range(4, 7))
         self.assertEqual(drop.despawn_tick, self.server.tick + 200)
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+        self.player.last_processed_zone = zone_key(*tile)
+        self.player.visible_zone_keys = {zone_key(*tile)}
+        PlayerZoneUpdateProcessor(self.server.loc_world).process(self.player, self.server.tick)
         packets = [c.args[1] for c in self.player.packet_writer.send_raw.call_args_list
                    if c.args[0] == ServerProt.OBJ_ADD_SPECIFIC]
         self.assertEqual(len(packets), 1)

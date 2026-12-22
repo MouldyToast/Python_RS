@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from engine.game.movement import process_movement
 from engine.game.ground_obj import GroundObjRegistry
+from engine.game.loc_world import _zone_queue
 from engine.game.proj_types import PROJ_BOLT, ProjAnim
 from net import interface_output, interface_codecs
 from api.player_output.output import _broadcast_proj_anim, _send_npc_spotanim, _send_player_spotanim, _synth_sound
@@ -32,6 +33,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
     def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
         from api.sailing.boat_manager import BoatRecord
         from net.worldentity_info import WorldEntityTracker
+        self.addCleanup(_zone_queue.clear_pending)
         registry = GroundObjRegistry()
         game = SimpleNamespace(ground_objs=registry, entity_defs=SimpleNamespace(objs={}))
         item = registry.add(995, 17, 6435, 35, 1)

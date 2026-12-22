@@ -15,9 +15,8 @@ from content.items.powered_staff import (
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import _send_sound_area_to
+from engine.game.loc_world import LocWorld
 from engine.game.proj_types import ProjAnimType
-from engine.game.projectile import tile_distance
 
 CHARGED = 31113
 UNCHARGED = 31115
@@ -53,10 +52,8 @@ class EyeOfAyak(PoweredStaff):
         return max(53, super().projectile_end(distance))
 
     def send_impact_sound(self, session, target, sound, delay):
-        for observer in _observers_of(target.cur_x, target.cur_z, target.level):
-            if tile_distance(observer.cur_x, observer.cur_z, target.cur_x, target.cur_z) <= 15:
-                _send_sound_area_to(observer, sound, target.cur_x, target.cur_z, target.level,
-                                    delay=delay, range_tiles=10, drop_off=0)
+        viewers = _observers_of(target.cur_x, target.cur_z, target.level)
+        LocWorld.play_loc_sound(target.cur_x, target.cur_z, target.level, sound, viewers, 10, delay=delay)
 
     def roll_accurate_hit(self, session, target, maximum, multiplier=1.0):
         maximum = self.manager.calculate_staff_max_hit(session, target, maximum, multiplier)

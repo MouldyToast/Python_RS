@@ -538,11 +538,9 @@ def cmd_obj(session, server, args):
     obj_id = _resolve_id(server, "obj.sym", args[0], "item",
                           dump="dump.obj")
     count = _int(args[1], "count") if len(args) > 1 else 1
-    # Registry + OBJ_ADD_SPECIFIC - engine/game/ground_obj owns the
-    # wire format now (level 0, public, permanent - as before).
-    server.ground_objs.spawn_and_send(
-        session, obj_id, count, session.cur_x, session.cur_z,
-        tick=server.tick)
+    server.ground_objs.add(
+        obj_id, count, session.cur_x, session.cur_z,
+        tick=server.tick, recipients=frozenset({session.username}))
     _, by_id = _sym(server, "obj.sym")
     _msg(session, f"Dropped {count}x {by_id.get(obj_id, obj_id)} "
                   f"at ({session.cur_x}, {session.cur_z}).")
@@ -556,7 +554,7 @@ def cmd_delobj(session, server, args):
     if not objs:
         raise CommandError("No ground items on this tile")
     for gobj in objs:
-        reg.remove_and_send(session, gobj)
+        reg.delete(gobj)
     _msg(session, f"Removed {len(objs)} ground item(s).")
 
 

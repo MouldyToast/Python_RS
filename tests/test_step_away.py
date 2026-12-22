@@ -98,8 +98,8 @@ class StepAwayTest(BankTestCase):
                     production_task.cancel_others(player)
                 else:
                     self.assertTrue(self.ground.delete(log))
-                    log = self.ground.spawn_and_send(player, 1511, 1, 3204, 3204,
-                                                     receiver=player.username, tick=100)
+                    log = self.ground.add(1511, 1, 3204, 3204,
+                                  receiver=player.username, tick=100)
                 self.bus.publish_unbound("player_tick", session=player, tick=100)
                 player.cur_x = 3204
                 for tick in (101, 102):

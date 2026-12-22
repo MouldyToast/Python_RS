@@ -16,6 +16,7 @@ from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_leve
 from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.ground_obj import GroundObjRegistry
+from engine.game.loc_world import _zone_queue
 from engine.game.inv import INV_BANK, inv_count
 from engine.game.player_queue import delay, process_queues, process_timers
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -83,6 +84,7 @@ class RecipeTests(BankTestCase):
     def test_ground_pickup_restarts_fermentation_after_a_successful_take(self):
         self.mix()
         self.ticks(19)
+        self.addCleanup(_zone_queue.clear_pending)
         registry = self.server.ground_objs = GroundObjRegistry()
         x, z = self.player.cur_x, self.player.cur_z
         self.player.prev_x, self.player.prev_z = x, z

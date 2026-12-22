@@ -238,8 +238,8 @@ class FiremakingPlugin(PluginScript):
         inv[log_slot] = None
         inv_send(session, inv)
 
-        gobj = get_ground_objs().spawn_and_send(
-            session, log.obj_id, 1, x, z, level=level,
+        gobj = get_ground_objs().add(
+            log.obj_id, 1, x, z, level=level,
             receiver=getattr(session, "username", ""),
             despawn_ticks=200,
             tick=self.server.tick,
@@ -284,7 +284,7 @@ class FiremakingPlugin(PluginScript):
 
         x, z, level = gobj.coord_key
         registry = get_ground_objs()
-        if not registry.remove_and_send(session, gobj):
+        if not registry.delete(gobj):
             return
 
         place_fire(self.server, x, z, level, log.fire_loc_id, FIRE_LOC_TYPE,

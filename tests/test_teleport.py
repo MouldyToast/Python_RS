@@ -30,6 +30,7 @@ from engine.events.event_bus import EventBus
 from engine.events.plugin_scan import PluginScan
 from engine.game import teleport
 from engine.game.ground_obj import GroundObjRegistry
+from engine.game.loc_world import _zone_queue
 from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
 from engine.game.movement import telejump
@@ -62,6 +63,7 @@ class TeleportTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(teleport, "_VALIDATORS", []))
         self.bus = EventBus()
+        self.addCleanup(_zone_queue.clear_pending)
         self.ground = GroundObjRegistry()
         self.enterContext(patch("engine.game.ground_obj.get_ground_objs", return_value=self.ground))
         combat = Mock(inv_comp=(149, 0), worn_slot_comps={1: (387, 16), 3: (387, 18)})

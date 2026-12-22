@@ -375,6 +375,9 @@ class DoorAndGateTests(MapTestCase):
         with (patch("api.player_output.output._SESSIONS", {}),
               patch("engine.game.loc_world._send_sound_area_to") as sound):
             self.click(self.player(opened.x, opened.z), opened)
+            sound.assert_not_called()
+            key = (gate.x >> 3, gate.z >> 3, 0)
+            PlayerZoneUpdateProcessor(self.world)._send_transient(listener, {key}, 1)
         sound.assert_called_once()
         self.assertIs(sound.call_args.args[0], listener)
 

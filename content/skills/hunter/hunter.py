@@ -437,8 +437,7 @@ class HunterPlugin(PluginScript):
         inv = _get_inv(session)
         if ground_gobj is not None:
             from engine.game.ground_obj import get_ground_objs
-            if not get_ground_objs().remove_and_send(session,
-                                                     ground_gobj):
+            if not get_ground_objs().delete(ground_gobj):
                 return
         elif slot is not None:
             if not (0 <= slot < len(inv)):
@@ -461,8 +460,8 @@ class HunterPlugin(PluginScript):
 
         # ── private floor item on the target tile ────────────────
         from engine.game.ground_obj import get_ground_objs
-        gobj = get_ground_objs().spawn_and_send(
-            session, rk.item_id, 1, x, z, level=lvl,
+        gobj = get_ground_objs().add(
+            rk.item_id, 1, x, z, level=lvl,
             receiver=getattr(session, "username", ""),
             despawn_ticks=hd.FLOOR_ITEM_TICKS, tick=self.server.tick)
 
@@ -487,7 +486,7 @@ class HunterPlugin(PluginScript):
         x, z, level = gobj.coord_key
         if not self._tile_free(x, z, level):
             return
-        if not get_ground_objs().remove_and_send(session, gobj):
+        if not get_ground_objs().delete(gobj):
             return
 
         self.server.loc_world.place_loc(
@@ -822,8 +821,8 @@ class HunterPlugin(PluginScript):
         self._remove_trap(trap)
         registry = get_ground_objs()
         if style == "portable":
-            registry.spawn_and_send(
-                session, kind.item_id, 1, tx, tz, level=lvl,
+            registry.add(
+                kind.item_id, 1, tx, tz, level=lvl,
                 receiver=trap.owner,
                 despawn_ticks=hd.FLOOR_ITEM_TICKS,
                 tick=self.server.tick)
@@ -836,8 +835,8 @@ class HunterPlugin(PluginScript):
         else:                       # net — rope + net at the net tile
             nx, nz = net_tile
             for obj_id in (self._rope_id, self._netitem_id):
-                registry.spawn_and_send(
-                    session, obj_id, 1, nx, nz, level=lvl,
+                registry.add(
+                    obj_id, 1, nx, nz, level=lvl,
                     receiver=trap.owner,
                     despawn_ticks=hd.FLOOR_ITEM_TICKS,
                     tick=self.server.tick)
@@ -1751,8 +1750,8 @@ class HunterPlugin(PluginScript):
             returns = self._style_returns(trap)
             self._remove_trap(trap)
             for obj_id, amount in returns:
-                registry.spawn_and_send(
-                    None, obj_id, amount, drop_tile[0], drop_tile[1],
+                registry.add(
+                    obj_id, amount, drop_tile[0], drop_tile[1],
                     level=trap.level, receiver=username,
                     despawn_ticks=FLOOR_ITEM_TICKS,
                     tick=self.server.tick)

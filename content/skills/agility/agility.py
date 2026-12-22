@@ -228,11 +228,11 @@ class AgilityPlugin(SkillPlugin):
             from engine.game.ground_obj import get_ground_objs
             reg = get_ground_objs()
             if reg is not None:
-                reg.spawn_and_send(
-                    session, MARK_OF_GRACE, 1,
+                reg.add(
+                    MARK_OF_GRACE, 1,
                     loc[0], loc[1], level=loc[2],
                     receiver=getattr(session, "username", ""),
-                    despawn_ticks=10000,
+                    despawn_ticks=10000, tick=self.server.tick,
                 )
 
 

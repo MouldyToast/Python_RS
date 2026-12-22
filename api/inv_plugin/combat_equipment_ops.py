@@ -273,9 +273,10 @@ def drop_from_inv(ctx, session, inv_slot):
     obj_id, count = obj
     inv[inv_slot] = None
     from engine.game.ground_obj import get_ground_objs
-    get_ground_objs().spawn_and_send(
-        session, obj_id, count, session.cur_x, session.cur_z,
-        level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj))
+    get_ground_objs().add(
+        obj_id, count, session.cur_x, session.cur_z,
+        level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj),
+        recipients=frozenset({session.username}))
     from api.player_output.output import _send_inv, _synth_sound
     _send_inv(session, INV_INVENTORY, inv)
     _synth_sound(session, 2739)   # put_down (rsmod synth.sym)
