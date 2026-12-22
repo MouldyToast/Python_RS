@@ -390,7 +390,8 @@ def step_away(session, collision, *, directions=((-1, 0), (1, 0), (0, -1), (0, 1
     """Request a normal walk to the first open neighbour in preference order."""
     x, z = session.cur_x, session.cur_z
     for dx, dz in directions:
-        if collision is None or can_travel(collision, session.cur_level, x, z, dx, dz):
+        if collision is None or can_travel(
+                collision, session.cur_level, x, z, dx, dz, extra_flag=BLOCK_PLAYERS):
             set_route(session, x + dx, z + dz)
             return
 

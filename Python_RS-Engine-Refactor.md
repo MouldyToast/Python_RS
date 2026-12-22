@@ -8,9 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C6 only.** Read [movement.py](engine/game/movement.py)
-in full. Trace step_away callers and compare candidate selection with
-movement execution and [pinned OpenRune StepFactory][step] before editing.
+**Next action — C7 only.** Read [player_hit_processor.py](api/combat/hit/player_hit_processor.py)
+in full. Trace delayed NPC hits by attack type and compare source validity
+with [pinned OpenRune][or] before editing.
 
 ## Roadmap
 
@@ -48,17 +48,9 @@ cancellation or failure handling.
 
 - [x] **C4 (2)** — Registered box and net resets for production cancellation and removed duplicate clears. Anchored builds still finish or refund after movement. Replacement, payout, logout and full suites passed. [4910482](https://github.com/MouldyToast/Python_RS/commit/49104828afdc7e928f90899711c5f41ba9730a7a)
 
-- [x] **C5 (3)** — Shared scenery and item-on-loc validation now clears only its own route and map flag before or after movement. No separate callers needed migration. Newer walks and unhandled clicks survive. Real pathfinding and full suites passed.
+- [x] **C5 (3)** — Shared scenery and item-on-loc validation now clears only its own route and map flag before or after movement. No separate callers needed migration. Newer walks and unhandled clicks survive. Real pathfinding and full suites passed. [9993966](https://github.com/MouldyToast/Python_RS/commit/9993966c9bfc8a093aef96fec0896aaf4f3a3224)
 
-- [ ] **C6. Align step-away selection with movement (5).**
-  [step_away](engine/game/movement.py) selected west without checking
-  `BLOCK_PLAYERS`. Execution rejected it for two ticks while east was open.
-  Compare [StepFactory][step] and the actual movement validator.
-
-  **Verify** Firemaking, Hunter and player combat with occupied first choice,
-  all sides blocked, overlapping blockers and removal. Preserve caller-specific
-  direction order, forced movement and NPC pass-through rules. Cache 2796
-  lacks server-only flags, so include explicit blocking fixtures.
+- [x] **C6 (5)** — Firemaking, Hunter and player combat already share step_away. It now checks BLOCK_PLAYERS like normal movement. Direction order, forced walks and NPC rules remain separate. Overlap, removal and full suites passed.
 
 - [ ] **C7. Decide NPC hit validity by attack type (4).**
   [Incoming hits](api/combat/hit/player_hit_processor.py) retain a deliberate
@@ -179,4 +171,3 @@ Raid features remain paused.
   Do not append session logs, completed-work sections or historical comparisons.
 
 [or]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338
-[step]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/route/src/main/kotlin/org/rsmod/api/route/StepFactory.kt

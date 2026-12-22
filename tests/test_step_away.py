@@ -16,14 +16,15 @@ from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_count
 from engine.game.loc_world import LocWorld
-from engine.game.movement import process_movement, telejump
+from engine.game.movement import process_movement, step_away, telejump
 from engine.game.player_queue import is_delayed, process_queues
+from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import NpcWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.map.map_loader import GameMapLoader
 from engine.process.player_input_process import PlayerInputProcess
-from engine.routefinder.collision_flags import BLOCK_TILE
+from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_TILE
 from engine.routefinder.collision_map import CollisionFlagMap
 from net import client_encoders
 from net.player_info import PlayerInfoState
@@ -31,7 +32,13 @@ from tests.bank_fixture import BankTestCase
 
 
 WEST, EAST, SOUTH, NORTH = (3203, 3204), (3205, 3204), (3204, 3203), (3204, 3205)
-BLOCKED = (WEST, EAST, SOUTH, NORTH)
+
+
+def step_cases(order):
+    """Exercise every fallback and a fully surrounded player for both blocker types."""
+    for flag in (BLOCK_TILE, BLOCK_PLAYERS):
+        for count, destination in enumerate((*order, (-1, -1))):
+            yield order[:count], flag, destination
 
 
 class StepAwayTest(BankTestCase):
@@ -43,14 +50,14 @@ class StepAwayTest(BankTestCase):
         self.server.varbit_store = self.store
         self.server.combat_system = SimpleNamespace(equip_ctx=SimpleNamespace(server=self.server))
 
-    def setup_tile(self, blocked=()):
+    def setup_tile(self, blocked=(), flag=BLOCK_TILE):
         self.ground = self.enterContext(patch("engine.game.ground_obj._registry", GroundObjRegistry()))
         self.bus = self.server.bus = EventBus()
         HeldOpScript().startup(self.bus, self.server)
         collision = CollisionFlagMap()
         collision.set(3204, 3204, 0, 0)
         for tile in blocked:
-            collision.set(*tile, 0, BLOCK_TILE)
+            collision.set(*tile, 0, flag)
         self.server.loc_world = LocWorld(collision, {})
         interactions = InteractionDispatcher(SimpleNamespace(locs={}), None)
         interactions.bus = self.bus
@@ -243,11 +250,28 @@ class StepAwayTest(BankTestCase):
                     self.assertEqual(begin.call_count, int(not moved))
                 self.assertIsNone(player._hunter_relay)
 
+    def test_west_reopens_only_after_last_player_blocker_leaves(self):
+        player = self.setup_tile()
+        collision = player._collision_ref
+        world = NpcWorld(collision, npc_types={
+            1: NpcTypeData(1, block_walk=1),
+            2: NpcTypeData(2, block_walk=2),
+        })
+        world.spawn(1, *WEST, 0)
+        first = world.spawn(2, *WEST, 0)
+        last = world.spawn(2, *WEST, 0)
+        world.delete(first)
+        step_away(player, collision)
+        self.assert_step(player, EAST)
+        telejump(player, 3204, 3204)
+        world.delete(last)
+        step_away(player, collision)
+        self.assert_step(player, WEST)
+
     def test_fire_tries_north_before_south_and_still_lights_when_blocked(self):
-        for blocked, dest in (((), WEST), ((WEST,), EAST), ((WEST, EAST), NORTH),
-                              ((WEST, EAST, NORTH), SOUTH), (BLOCKED, (-1, -1))):
-            with self.subTest(blocked=blocked):
-                player = self.setup_tile(blocked)
+        for blocked, flag, dest in step_cases((WEST, EAST, NORTH, SOUTH)):
+            with self.subTest(blocked=blocked, flag=flag):
+                player = self.setup_tile(blocked, flag)
                 self.light_logs(player)
                 self.bus.publish_unbound("player_tick", session=player, tick=101)
                 self.assert_step(player, dest)
@@ -537,9 +561,9 @@ class StepAwayTest(BankTestCase):
         self.assertFalse(hunter._engaged)
 
     def test_snare_tries_south_before_north_and_still_sets_when_blocked(self):
-        for blocked, dest in (((WEST, EAST), SOUTH), ((WEST, EAST, SOUTH), NORTH), (BLOCKED, (-1, -1))):
-            with self.subTest(blocked=blocked):
-                player = self.setup_tile(blocked)
+        for blocked, flag, dest in step_cases((WEST, EAST, SOUTH, NORTH)):
+            with self.subTest(blocked=blocked, flag=flag):
+                player = self.setup_tile(blocked, flag)
                 HunterPlugin().startup(self.bus, self.server)
                 _get_inv(player)[0] = (10006, 1)
                 self.send(player, client_encoders.if_buttonx(149 << 16, 2, 0, 10006))
@@ -585,9 +609,14 @@ class StepAwayTest(BankTestCase):
                     self.assertIsNone(_get_inv(player)[1])
 
     def test_net_build_steps_only_a_player_standing_on_the_net(self):
-        for start, dest in (((3204, 3204), WEST), ((3205, 3203), (-1, -1))):
-            with self.subTest(start=start):
-                player = self.setup_tile()
+        for start, blocked, dest in (
+            ((3204, 3204), (), WEST),
+            ((3204, 3204), (WEST,), EAST),
+            ((3204, 3204), (WEST, EAST, SOUTH, NORTH), (-1, -1)),
+            ((3205, 3203), (), (-1, -1)),
+        ):
+            with self.subTest(start=start, blocked=blocked):
+                player = self.setup_tile(blocked, BLOCK_PLAYERS)
                 player.cur_x, player.cur_z = player.prev_x, player.prev_z = start
                 player.stats[STAT_HUNTER][0] = 29
                 HunterPlugin().startup(self.bus, self.server)
@@ -605,9 +634,9 @@ class StepAwayTest(BankTestCase):
         self.server.combat_system = SimpleNamespace(
             equipment=EquipmentDefs(self.server.entity_defs), autocast_slot_to_child={}, seq_durations={},
             npc_combat=None)
-        for blocked, dest in (((WEST, EAST), SOUTH), ((WEST, EAST, SOUTH), NORTH), (BLOCKED, (-1, -1))):
-            with self.subTest(blocked=blocked):
-                player = self.setup_tile(blocked)
+        for blocked, flag, dest in step_cases((WEST, EAST, SOUTH, NORTH)):
+            with self.subTest(blocked=blocked, flag=flag):
+                player = self.setup_tile(blocked, flag)
                 PvNCombatScript().startup(self.bus, self.server)
                 world = self.server.npc_world = NpcWorld(self.server.loc_world.collision)
                 world.spawn(42, 3204, 3204, 0, stationary=True)
