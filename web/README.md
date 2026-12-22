@@ -4,13 +4,13 @@ The standalone page signs in to Python_RS and renders the world in a WebGL canva
 
 ## Run locally
 
-Run the browser launcher from the Python_RS repository root, alongside `main.py`.
+Run the browser launcher from the Python_RS repository root, alongside `main.py`. Follow the [cache setup instructions](../README.md#game-cache) first.
 
 Use the same Python environment you normally run Python_RS with. Stop any previous Python_RS process using port 43594 and any older browser service using port 8080 before starting browser mode.
 
 ```powershell
 python -m pip install "websockets>=15,<17"
-python -m web --cache "C:\path\to\cache-2796" --browser-port 8080
+python -m web --browser-port 8080
 ```
 
 Startup validates the revision-243 cache against cache 2796. The browser endpoint opens after the game server starts. Browser workers build map squares and animation assets on demand from cache groups.
@@ -27,8 +27,7 @@ python -m web.cache_transport --cache "C:\path\to\new-cache" --cache-id <OPENRS2
 Save the output to `web/game-cache.json` and refresh `data/osrs-dumps` to match the archive.
 The command defaults to the active client revision. A new protocol revision also requires
 porting and verifying packet and cache formats. For cache-backed tests, the suite looks for `main_file_cache.dat2` in the
-repository's `.runelite-offline/cache`, then the configured RuneLite and data
-cache directories. Set `PYTHON_RS_TEST_CACHE` to override these locations.
+repository's `cache/`, then `DATA_DIR/cache` for existing installations. Set `PYTHON_RS_TEST_CACHE` to override these locations.
 The integration suite uses Node.js, Pillow and Playwright with Chromium.
 Set `PYTHON_RS_CHROMIUM` to use an existing browser executable.
 
@@ -43,7 +42,7 @@ Python serves browser asset requests on two threads by default. With free-thread
 
 ```powershell
 py -V:3.15t -m pip install cryptography "websockets>=15,<17"
-py -V:3.15t -m web --cache ".runelite-offline/cache"
+py -V:3.15t -m web
 ```
 
 Pass `--asset-workers 1` for serial delivery and `--profile-assets` to log Python queue and worker times in milliseconds.
@@ -57,7 +56,7 @@ Nearby players appear according to the native `PLAYER_INFO` observer set. NPCs u
 To pre-export map squares, install Node.js 22 or newer and run the offline command with cache 2796. No npm packages are needed.
 
 ```sh
-python -m web.export_scene --cache .runelite-offline/cache --output web-assets --square 50,50
+python -m web.export_scene --output web-assets --square 50,50
 ```
 
 Repeat `--square` for more squares. The command defaults to `50,50`. It uses the browser render worker's cache loaders and writes hashed square files with a manifest. Pass `--scene-dir web-assets` when starting the browser server with the cache attached.

@@ -8,8 +8,7 @@ import logging
 from typing import Optional
 
 from config import JavConfig
-from config import DATA_DIR, RUNELITE_HOME
-import os
+from config import DATA_DIR
 
 logger = logging.getLogger("rsprox.http")
 
@@ -126,7 +125,6 @@ class HttpServer:
                 pass
 
     # --- Static data file serving ---
-    # Maps request paths to files in ~/.runelite-offline/data/
     _DATA_FILE_ROUTES = {
         "/rl-api/item/prices.js": "prices.js",
         "/item/stats.ids.min.json": "stats.ids.min.json",
@@ -144,17 +142,11 @@ class HttpServer:
         if filename in self._data_cache:
             return self._data_cache[filename]
 
-        # Load from disk — check project-local data/ first, then legacy path
-        candidates = [
-            os.path.join(str(DATA_DIR), filename),
-            os.path.join(str(RUNELITE_HOME), "data", filename),
-        ]
-        filepath = next((p for p in candidates if os.path.exists(p)), None)
-        if filepath is None:
+        filepath = DATA_DIR / filename
+        if not filepath.is_file():
             return None
 
-        with open(filepath, "rb") as f:
-            data = f.read()
+        data = filepath.read_bytes()
         self._data_cache[filename] = data
         logger.info(f"  Loaded data file: {filename} ({len(data)}B)")
         return data

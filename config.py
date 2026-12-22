@@ -17,11 +17,7 @@ SAVES_DIR = Path(__file__).resolve().parent / "saves" / "players"
                                                 # per-player JSON saves —
                                                 # project-local (api/account)
 
-# RuneLite home directory name — patched into the JAR bytecode so
-# RuneLite stores settings, plugins, screenshots, etc. here instead
-# of ~/.runelite. Change this one constant to relocate everything.
-RUNELITE_HOME_NAME = "Python_RS\\.runelite-offline"
-RUNELITE_HOME = Path(os.path.expanduser("~")) / RUNELITE_HOME_NAME
+CACHE_DIR = Path(__file__).resolve().parent / "cache"
 
 # Project-local data directory — override with DATA_DIR env var.
 # Primary location for npc_spawns.json, music_regions.json,
@@ -32,10 +28,19 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
 ALL_DIRS = [RSPROX_HOME, LOGS_DIR, SAVES_DIR, DATA_DIR]
 
 
+def default_cache_dir() -> Path:
+    """Prefer the project cache, retaining data/cache for existing installs."""
+    fallback = DATA_DIR / "cache"
+    for directory in (CACHE_DIR, fallback):
+        if (directory / "main_file_cache.dat2").is_file():
+            return directory
+    return CACHE_DIR
+
+
 def resolve_dumps_path():
     fallback = Path(__file__).parent / "osrs-dumps"
     override = os.environ.get("OSRS_DUMPS_PATH")
-    candidates = (override, DATA_DIR / "osrs-dumps", fallback, RUNELITE_HOME / "osrs-dumps")
+    candidates = (override, DATA_DIR / "osrs-dumps", fallback)
     return next((Path(path) for path in candidates if path and Path(path).is_dir()), fallback)
 
 
@@ -44,7 +49,6 @@ def data_file_candidates(filename, *, override=None):
         yield Path(override)
     yield DATA_DIR / filename
     yield Path(__file__).parent / filename
-    yield RUNELITE_HOME / "data" / filename
 
 
 with Path(__file__).with_name("web").joinpath("game-cache.json").open(encoding="utf-8") as cache_config:
@@ -56,7 +60,6 @@ CURRENT_REVISION = GAME_CACHE["revision"]
 def require_current_revision(revision: int) -> None:
     if revision != CURRENT_REVISION:
         raise ValueError(f"Only game revision {CURRENT_REVISION} is supported (got {revision})")
-HTTP_SERVER_PORT = 43600
 
 # ── XP rates ───────────────────────────────────────────────────────
 # Applied to the XP AWARDED, never to the level thresholds — the xp

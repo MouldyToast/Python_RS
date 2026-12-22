@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import struct
 
+from config import default_cache_dir
 from net.browser_server import serve_browser
 
 
@@ -38,7 +39,8 @@ def parse_square(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, default=default_cache_dir(),
+                        help="Path to OSRS cache directory (default: project cache/)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--square", type=parse_square, action="append", help="Repeat to export multiple squares")
     args = parser.parse_args()

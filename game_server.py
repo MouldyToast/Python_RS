@@ -596,10 +596,12 @@ async def run_server(cache_dir: str, port: int = 43594, revision: int = CURRENT_
 
 if __name__ == "__main__":
     import argparse
+    from config import default_cache_dir
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
 
     parser = argparse.ArgumentParser(description="OSRS Game Server")
-    parser.add_argument("--cache", required=True, help="Path to cache directory (contains main_file_cache.*)")
+    parser.add_argument("--cache", default=str(default_cache_dir()),
+                        help="Path to OSRS cache directory (default: project cache/)")
     parser.add_argument("--port", type=int, default=43594, help="Server port (default 43594)")
     parser.add_argument("--revision", type=int, choices=(CURRENT_REVISION,), default=CURRENT_REVISION, help="Game revision")
     args = parser.parse_args()

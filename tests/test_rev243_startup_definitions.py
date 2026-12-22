@@ -38,23 +38,21 @@ class StartupSourceTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            local, legacy, home = root / "data", root / "project", root / "home"
+            local, legacy = root / "data", root / "project"
             override = root / "override"
-            for path in (override, local, legacy, home):
-                (path / "osrs-dumps").mkdir(parents=True)
-            (home / "data").mkdir()
-            paths = [override, local, legacy, home / "data"]
+            paths = [override, local, legacy]
             for index, path in enumerate(paths):
+                (path / "osrs-dumps").mkdir(parents=True)
                 (path / "npc_spawns.json").write_text(json.dumps([
                     dict(npc_id=3105, x=3200 + index, z=3200, stationary=True, face_direction=512),
                     dict(npc_id=3105, x=3201, z=3200, level=2)]), encoding="utf-8")
             env = {"OSRS_DUMPS_PATH": str(override / "osrs-dumps"),
                    "NPC_SPAWNS_PATH": str(override / "npc_spawns.json")}
             with (patch.dict("os.environ", env), patch.object(config, "DATA_DIR", local),
-                  patch.object(config, "RUNELITE_HOME", home), patch.object(config, "__file__", str(legacy / "config.py"))):
+                  patch.object(config, "__file__", str(legacy / "config.py"))):
                 for index, path in enumerate(paths):
                     with self.subTest(source=path):
-                        dumps = (home if index == 3 else path) / "osrs-dumps"
+                        dumps = path / "osrs-dumps"
                         self.assertEqual(config.resolve_dumps_path(), dumps)
                         world = NpcWorld()
                         self.assertEqual(load_npc_spawns(world), 2)

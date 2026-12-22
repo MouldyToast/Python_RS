@@ -2,7 +2,7 @@ import logging
 import os
 from pathlib import Path
 
-from config import DATA_DIR, RUNELITE_HOME
+from config import DATA_DIR
 from api.config.refs import components, varbits
 
 from api.combat.combat_weapon.special_attack_energy import add_special_energy
@@ -65,15 +65,8 @@ class CombatSystem:
         self.loader = loader
         dumps_path = Path(loader.path) if loader is not None else None
 
-        # combat data dir: env override -> project DATA_DIR -> ~/.runelite-offline/data
-        candidates = [
-            os.environ.get("COMBAT_DATA_PATH"),
-            DATA_DIR,
-            RUNELITE_HOME / "data",
-        ]
-        data_dir = next((Path(p) for p in candidates
-                         if p and Path(p).exists()),
-                        DATA_DIR)
+        override = os.environ.get("COMBAT_DATA_PATH")
+        data_dir = Path(override) if override and Path(override).is_dir() else DATA_DIR
         logger.info(f"combat: data dir {data_dir}")
 
         from api.parsers.sym_resolve import load_sym_names

@@ -44,7 +44,7 @@ cancellation or failure handling.
 
 #### P1 — Lifecycle, cancellation and movement
 
-- [x] **C3 (6)** — Kept ToA’s existing swap gate. Failed copies preserve the room. Partial swaps retire both rooms and retry unfinished exits and cleanup. Fault tests and full suites passed.
+- [x] **C3 (6)** — Kept ToA’s existing swap gate. Failed copies preserve the room. Partial swaps retire both rooms and retry unfinished exits and cleanup. Fault tests and full suites passed. [ae5c1d0](https://github.com/MouldyToast/Python_RS/commit/ae5c1d0efab701d7a879855442e1c4b8023a11ad)
 
 - [ ] **C4. Respect newer skill actions during Hunter reset (2).**
   [Hunter](content/skills/hunter/hunter.py) registers `_hunter_lay` for
@@ -156,7 +156,8 @@ Recheck the numbered criteria for each item before closing it.
    `python -m tools.verify` for grouped checks.
 3. Run `python -m tools.verify --full` for shared execution, queues,
    movement, persistence, verification tools or broad or uncertain impact.
-   Use revision 243, cache 2796, Python 3.12+ and Node. Set both
+   Use revision 243, [cache 2796](README.md#game-cache) in the project
+   `cache/` directory, Python 3.12+ and Node. Set both
    `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache.
    Keep Playwright isolated from CPU-heavy work.
 4. Login, protocol, tick order and client compatibility require full suites

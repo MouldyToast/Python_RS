@@ -6,7 +6,7 @@ import gc
 import logging
 from pathlib import Path
 
-from config import create_directories
+from config import create_directories, default_cache_dir
 from main import setup_logging, start_server
 from net.browser_server import serve_browser
 from net.crypto import get_modulus_hex
@@ -49,7 +49,8 @@ async def run(cache, port, scene_dir, asset_workers=2):
 
 def main():
     parser = argparse.ArgumentParser(description="Start Python_RS with WebGL")
-    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, default=default_cache_dir(),
+                        help="Path to OSRS cache directory (default: project cache/)")
     parser.add_argument("--browser-port", type=int, default=8080)
     parser.add_argument("--scene-dir", type=Path)
     parser.add_argument("--asset-workers", type=int, default=2,
