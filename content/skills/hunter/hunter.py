@@ -377,6 +377,7 @@ class HunterPlugin(PluginScript):
         on_player_logout(bus, self._on_logout)
 
         production_task.register("_hunter_lay")
+        production_task.register("_hunter_relay")
 
         logger.info(f"HunterPlugin: {len(self._kinds)} portable "
                     f"kind(s), deadfall "
@@ -585,7 +586,7 @@ class HunterPlugin(PluginScript):
         inv[logs_slot] = ((log_id, count - 1) if count > 1 else None)
         inv_send(session, inv)
 
-        self._clear_tasks(session)
+        production_task.cancel_others(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat, 5212, prio=0)
@@ -672,7 +673,7 @@ class HunterPlugin(PluginScript):
         inv_remove(inv, self._netitem_id, 1)
         inv_send(session, inv)
 
-        self._clear_tasks(session)
+        production_task.cancel_others(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         from engine.game.loc_world import _send_loc_anim_to
@@ -1185,7 +1186,7 @@ class HunterPlugin(PluginScript):
         inv[logs_slot] = ((log_id, count - 1) if count > 1 else None)
         inv_send(session, inv)
 
-        self._clear_tasks(session)
+        production_task.cancel_others(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat, 5212, prio=0)
@@ -1726,9 +1727,7 @@ class HunterPlugin(PluginScript):
         from engine.game.ground_obj import get_ground_objs
         username = getattr(session, "username", "")
         traps = self._by_owner.pop(username, None)
-        session._hunter_lay = None
         session._hunter_build = None
-        session._hunter_relay = None
         session._hunter_pursuit = None
         self._release_teased(session)
         if not traps:
@@ -1757,11 +1756,6 @@ class HunterPlugin(PluginScript):
                     tick=self.server.tick)
 
     # ── shared helpers ───────────────────────────────────────────
-
-    def _clear_tasks(self, session):
-        production_task.cancel_others(session)
-        session._hunter_lay = None
-        session._hunter_relay = None
 
     def _has_max_traps(self, session, level):
         """HunterUtils.hasMaxTrapsLaid — 1 + level//20. The +1

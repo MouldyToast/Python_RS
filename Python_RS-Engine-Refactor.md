@@ -8,9 +8,9 @@
 
 ## Current checkpoint
 
-**Next action — C4 only.** Read [Hunter](content/skills/hunter/hunter.py)
-in full. Trace reset and placement cancellation alongside Firemaking and
-compare with [pinned OpenRune][or] before editing.
+**Next action — C5 only.** Read [InteractionProcessor](engine/interact/interaction_processor.py)
+in full. Trace route ownership when scenery changes before and after movement.
+Compare with [pinned OpenRune][or] before editing.
 
 ## Roadmap
 
@@ -46,16 +46,7 @@ cancellation or failure handling.
 
 - [x] **C3 (6)** — Kept ToA’s existing swap gate. Failed copies preserve the room. Partial swaps retire both rooms and retry unfinished exits and cleanup. Fault tests and full suites passed. [ae5c1d0](https://github.com/MouldyToast/Python_RS/commit/ae5c1d0efab701d7a879855442e1c4b8023a11ad)
 
-- [ ] **C4. Respect newer skill actions during Hunter reset (2).**
-  [Hunter](content/skills/hunter/hunter.py) registers `_hunter_lay` for
-  [production cancellation](api/skills/production_task.py) but retains local
-  cancellation for `_hunter_relay`. A stationary reset restarted trap placement
-  after [Firemaking](content/skills/firemaking/firemaking.py) began, cancelling
-  ignition and leaving the log on the ground.
-
-  **Verify** both replacement orders, same-tick deadlines, movement, logout,
-  item replacement and exactly-once XP and inventory effects. Keep anchored
-  builds and refunds separate where their rules differ.
+- [x] **C4 (2)** — Registered box and net resets for production cancellation and removed duplicate clears. Anchored builds still finish or refund after movement. Replacement, payout, logout and full suites passed.
 
 - [ ] **C5. Cancel the route to invalid scenery (3).**
   [Interaction validation](engine/interact/interaction_processor.py) discarded

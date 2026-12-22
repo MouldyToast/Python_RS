@@ -7,14 +7,14 @@ from api.combat.combat_scripts.pvn_combat_script import PvNCombatScript
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.instances.instance_region import InstanceRegionManager
 from api.inv_plugin.held_op_script import HeldOpScript
-from api.skills import production_task
+from api.skills import production_task, skill_xp
 from api.stats.stats import STAT_FIREMAKING, STAT_HUNTER, init_stats
 from content.skills.firemaking.campfire import CampfirePlugin
 from content.skills.firemaking.firemaking import FiremakingPlugin
 from content.skills.hunter.hunter import HunterPlugin, _Trap
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.inv import INV_WORN, _get_inv, get_inv
+from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_count
 from engine.game.loc_world import LocWorld
 from engine.game.movement import process_movement, telejump
 from engine.game.player_queue import is_delayed, process_queues
@@ -108,6 +108,113 @@ class StepAwayTest(BankTestCase):
                 self.assertIs(self.ground.find(1511, 3204, 3204, receiver=player.username), log)
                 self.assertEqual(player.stats[STAT_FIREMAKING][1], 0)
                 self.assertEqual(list(self.server.loc_world.dynamic_locs_at(3204, 3204, 0)), [])
+
+    def reset_trap(self, *, net=False, fire_first=False):
+        player = self.setup_tile()
+        player.prev_x, player.prev_z = player.cur_x, player.cur_z
+        hunter = HunterPlugin()
+        player.stats[STAT_HUNTER][0] = 60
+        if fire_first:
+            self.light_logs(player)
+        hunter.startup(self.bus, self.server)
+        kind = hunter._net_by_young[9341] if net else hunter._kinds["box_trap"]
+        prey = kind if net else hunter._prey_by_npc[2910]
+        self.server.loc_world.loc_add(*NORTH, 0, prey.full_id, 10, 0)
+        trap = _Trap(player.username, "net" if net else "portable", kind,
+                     *NORTH, 0, 10, 0, [(*NORTH, prey.full_id)], [NORTH])
+        trap.state, trap.prey = "collapsed", prey
+        hunter._index_trap(trap)
+        self.send(player, client_encoders.oploc(2, prey.full_id, *NORTH))
+        process_interaction(player, None, self.bus, 100)
+        self.assertIsNotNone(player.interaction)
+        self.server.tick = player.combat.action_delay
+        with patch.object(skill_xp, "stat_advance", wraps=skill_xp.stat_advance) as award:
+            process_interaction(player, None, self.bus, self.server.tick)
+            award.assert_called_once_with(player, STAT_HUNTER, prey.d.xp)
+        self.assertEqual(trap.state, "removed")
+        self.assertGreater(player.stats[STAT_HUNTER][1], 0)
+        self.assertEqual(inv_count(_get_inv(player), prey.item_id if net else 10033), 1)
+        return player, hunter, player._hunter_relay.due_tick
+
+    def test_ignition_replaces_box_and_net_reset_on_same_deadline(self):
+        for net in (False, True):
+            with self.subTest(net=net):
+                player, hunter, due = self.reset_trap(net=net)
+                inv = _get_inv(player)
+                rewards = list(inv)
+                xp = player.stats[STAT_HUNTER][1]
+                FiremakingPlugin().startup(self.bus, self.server)
+                self.server.tick = due - 1
+                player._fm_last_light_tick = due - 2
+                inv[20:22] = [(1511, 1), (590, 1)]
+                rewards[21] = (590, 1)
+                self.send(player, client_encoders.if_buttont(149 << 16, 20, 21, 1511, 590))
+                self.assertEqual(player._fm_task.due_tick, due)
+                self.assertIsNone(player._hunter_relay)
+                with patch.object(skill_xp, "stat_advance", wraps=skill_xp.stat_advance) as award:
+                    for tick in (due, due, due + 1, due + 3):
+                        self.server.tick = tick
+                        self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                    award.assert_called_once_with(player, STAT_FIREMAKING, 40.0)
+                self.assertIsNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+                self.assertGreater(player.stats[STAT_FIREMAKING][1], 0)
+                self.assertEqual(player.stats[STAT_HUNTER][1], xp)
+                self.assertEqual(list(inv), rewards)
+                self.assertFalse(hunter._at)
+
+    def test_reset_replaces_ignition_and_lays_once(self):
+        player, hunter, due = self.reset_trap(fire_first=True)
+        self.assertIsNone(player._fm_task)
+        for tick in (due, due, due + 3, due + 4):
+            self.server.tick = tick
+            self.bus.publish_unbound("player_tick", session=player, tick=tick)
+        self.assertIsNotNone(self.ground.find(1511, 3204, 3204, receiver=player.username))
+        self.assertEqual(player.stats[STAT_FIREMAKING][1], 0)
+        self.assertEqual(inv_count(_get_inv(player), 10008), 0)
+        trap, = hunter._by_owner[player.username]
+        self.assertEqual((trap.x, trap.z), NORTH)
+
+    def test_reset_cannot_spend_a_replacement_item(self):
+        player, hunter, due = self.reset_trap()
+        inv = _get_inv(player)
+        slot = list(inv).index((10008, 1))
+        inv[slot] = (1511, 1)
+        self.bus.publish_unbound("player_tick", session=player, tick=due)
+        self.assertEqual(inv[slot], (1511, 1))
+        inv[slot] = (10008, 1)
+        self.bus.publish_unbound("player_tick", session=player, tick=due + 1)
+        self.assertEqual(inv[slot], (10008, 1))
+        self.assertFalse(hunter._at)
+
+    def test_net_reset_commits_materials_until_build_or_refund(self):
+        for raced in (False, True):
+            with self.subTest(raced=raced):
+                player, hunter, due = self.reset_trap(net=True)
+                inv = _get_inv(player)
+                self.bus.publish_unbound("player_tick", session=player, tick=due)
+                self.assertIsNotNone(player._hunter_build)
+                self.assertEqual([inv_count(inv, item) for item in (954, 303)], [0, 0])
+                player.cur_x += 1
+                production_task.cancel_others(player)
+                if raced:
+                    self.server.loc_world.remove_loc(*NORTH, 0, 9341, 10, 0)
+                for tick in (due + 1, due + 2):
+                    self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                self.assertIsNone(player._hunter_build)
+                self.assertEqual((*NORTH, 0) in hunter._at, not raced)
+                self.assertEqual([inv_count(inv, item) for item in (954, 303)], [int(raced)] * 2)
+
+    def test_logout_cancels_reset_before_teardown(self):
+        from engine.process.player_logout_process import PlayerLogoutProcess
+
+        player, hunter, due = self.reset_trap()
+        logout = PlayerLogoutProcess({player.player_index: player}, Mock(), bus=self.bus)
+        logout.queue_logout(player)
+        self.assertIsNone(player._hunter_relay)
+        logout.process()
+        self.bus.publish_unbound("player_tick", session=player, tick=due)
+        self.assertEqual(inv_count(_get_inv(player), 10008), 1)
+        self.assertFalse(hunter._by_owner)
 
     def test_reset_relay_requires_the_original_standing_tile(self):
         from content.skills.hunter.hunter_defs import RESET_RELAY_TICKS
