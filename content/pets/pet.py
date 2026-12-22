@@ -6,7 +6,7 @@ from typing import Union
 
 from engine.game.npc_display import face_entity
 from api.config.refs import components
-from api.script.script_dsl import on_overlay_button
+from api.script.script_dsl import on_op_npc_u, on_overlay_button
 from content.pets.pet_defs import PetDef
 from engine.events.event_bus import PluginScript
 from engine.interact.interaction_state import NpcTarget
@@ -340,7 +340,7 @@ _register_pet_commands()
 
 # ── Use morph item on follower NPC ────────────────────────────────────
 
-def _handle_morph_item(session, server, npc, info):
+def _handle_morph_item(session, npc, info, *, server, **_):
     """Handle OPNPCT (use item on NPC) for pet morphing.
 
     Two paths:
@@ -351,15 +351,13 @@ def _handle_morph_item(session, server, npc, info):
     from content.pets.pet_defs import (
         MORPH_ITEMS, SKILLING_PET_TRANSFORMS, BY_ITEM_SYM
     )
-    from engine.game.inv import _get_inv, inv_send
+    from engine.game.inv import _get_inv, inv_remove, inv_send
     from api.player_output.ui_api import mes
 
-    obj_id = info.get("obj", -1)
-
-    # Must be the player's active follower
+    if _follower(session, server) is not npc:
+        return
     st = _pet(session)
-    if npc is None or _follower(session, server) is not npc:
-        return  # not our pet — don't consume the event
+    obj_id = info["obj"]
 
     # ── Path 1: morph unlock items (consumed) ────────────────────
     morph_entry = MORPH_ITEMS.get(obj_id)
@@ -375,23 +373,13 @@ def _handle_morph_item(session, server, npc, info):
             mes(session, "You have already unlocked this metamorphosis.")
             return
 
-        # Consume the item
         inv = _get_inv(session)
-        slot = info.get("sub", -1)
-        if slot < 0 or slot >= len(inv) or inv[slot] is None:
+        if not inv_remove(inv, obj_id, slot=info["sub"]):
             return
-        item_id, count = inv[slot]
-        if item_id != obj_id:
-            return
-        if count <= 1:
-            inv[slot] = None
-        else:
-            inv[slot] = (item_id, count - 1)
         inv_send(session, inv)
 
         for vb in varbit_ids:
             pv.set_varbit(vb, 1)
-        pv.flush_changed()
 
         mes(session, "You unlock a new metamorphosis for your pet.")
         logger.info(f"[{session.username}] morph item {obj_id} on "
@@ -418,44 +406,6 @@ def _handle_morph_item(session, server, npc, info):
         return
 
     _replace_follower(session, server, npc, target_def)
-
-
-# ── Deferred: activity-based pet transforms ───────────────────────────
-# These transforms are triggered by skill activities, not OPNPCT.
-# Each needs a hook in the respective skill plugin that calls
-# _do_resource_transform(session, server, target_sym) when the
-# activity occurs while the player has the matching pet out.
-#
-# TODO(hunter):      chinchompa recolor — on catch, check pet group enum_1689
-# TODO(woodcutting): beaver pheasant/fox — forestry event, pet group enum_3754
-# TODO(runecrafting): rift guardian astral — craft at astral altar, pet group enum_1690
-# TODO(runecrafting): rift guardian gotr — Guardians of the Rift, pet group enum_1690
-
-def _do_resource_transform(session, server, target_sym):
-    """Shared helper for activity-based pet transforms.
-    Called from skill plugins when an activity should transform
-    the active pet (e.g. catching a chinchompa). Does NOT consume
-    any item — the activity itself is the trigger."""
-    from content.pets.pet_defs import BY_ITEM_SYM
-
-    target_def = BY_ITEM_SYM.get(target_sym)
-    if target_def is None:
-        return False
-
-    st = _pet(session)
-    npc = _follower(session, server)
-    if npc is None:
-        return False
-
-    # Must be the right metamorph group
-    if not st.form.metamorph_group or target_def.metamorph_group != st.form.metamorph_group:
-        return False
-
-    # Already this form
-    if st.form.item == target_sym:
-        return False
-
-    return _replace_follower(session, server, npc, target_def)
 
 
 # ── Skilling pet drop roll ────────────────────────────────────────────
@@ -635,7 +585,7 @@ def try_soup_port_task(session, server, sailing_level: int) -> bool:
 
 class PetScript(PluginScript):
     def startup(self, bus, server):
-        from content.pets.pet_defs import PET_DEFS, BY_ITEM_ID, BY_NPC_ID
+        from content.pets.pet_defs import PET_DEFS, BY_ITEM_ID, ITEM_MORPH_GROUPS
         self.server = server
 
         # ── held_op5 intercept: summon pet instead of dropping ──────
@@ -648,10 +598,12 @@ class PetScript(PluginScript):
 
             bus.subscribe(f"held_op5", _item_id, _on_drop)
 
-        # ── OPNPC: pick-up and metamorphosis per follower NPC ───────
+        use_item = partial(_handle_morph_item, server=server)
         for pd in PET_DEFS:
             _npc_id = pd.npc_id
             _pickup_op = pd.pickup_op
+            if pd.metamorph_group in ITEM_MORPH_GROUPS:
+                on_op_npc_u(bus, _npc_id, use_item)
 
             def _on_pickup(session, npc, _nid=_npc_id, **_):
                 pickup_pet(session, self.server, npc)
@@ -684,16 +636,6 @@ class PetScript(PluginScript):
 
         # ── Login restore: re-summon pet from save data ─────────────
         bus.subscribe_unbound("player_login", self._on_login)
-
-        # ── OPNPCT: use morph item on follower NPC ─────────────────
-        from content.pets.pet_defs import MORPH_ITEMS
-        inv_component = (149 << 16) | 0   # inventory:items
-        def _on_use_item_on_npc(session, npc=None, info=None, **_):
-            if npc is None or info is None:
-                return
-            _handle_morph_item(session, self.server, npc, info)
-
-        bus.subscribe("npc_t", inv_component, _on_use_item_on_npc)
 
         logger.info(f"PetScript ready: {len(PET_DEFS)} pet defs, "
                     f"{len(BY_ITEM_ID)} items registered")

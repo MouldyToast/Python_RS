@@ -15,23 +15,27 @@ wrappers precede scenery transitions and option text. Unbound clicks still walk.
 Doors and transitions can delegate explicitly. Dialogue already owns Slayer and
 sailing cancellation and resume checks. Claimable buttons need handler results.
 
-**OPLOCT complete.** Compared 7292d4c with pinned OpenRune OpLocTHandler,
-LocTInteractions, LocUOpScript, LocUInteractions, FarmingScript and BrewingEvents.
-V2 and V3 now dispatch loc_t at valid arrival. Charge obelisks moved there.
-Only inventory use can fall through to loc_u then loc_u_obj. The selected slot
-and placement are rechecked through movement. A miss replies directly without
-registering loc_u_default. Removed patch-to-bin forwarding after verifying all
-eight bins' visible variants in cache 2796. Kept Python's item handlers for
-cooking and crafting where no location handler exists. Tests reproduced both
-the non-inventory bypass and runtime registration before the fix. Verified
-slot changes, charge-orb targeting, bin priority and range cooking. Cache-backed
-checks added a tomato to a bin and cooked a cake. All 1,982 Python and 323 Node tests
-passed, including native login and the live browser sequence.
+**OPLOCT complete.** Both packets dispatch loc_t at valid arrival. Obelisks
+use component targeting. Only validated inventory use falls through to loc_u
+then loc_u_obj. Removed runtime default registration and redundant bin forwarding.
+Verified all eight bins, range cooking, stale slots and charge-orb targeting.
 
-**Next action — OPNPCT.** Trace [InteractionDispatcher](engine/interact/interaction_dispatcher.py)
-through start_npc_use, npc_t_specific and npc_t. Compare queued inventory use
-and immediate component dispatch with pinned OpenRune. Check cancellation,
-stale slots and NPC replacement before changing precedence.
+**OPNPCT complete.** Compared 310d236 with pinned OpenRune OpNpcTHandler,
+NpcUOpScript, NpcUInteractions, PetItemUseScript, PetOps and PetMorphs.
+[PetScript](content/pets/pet.py) now binds npc_u by eligible form instead of
+intercepting the inventory component globally. The existing start_npc_use
+path checks reach, NPC life, form, plane and slot. Ownership stays in content.
+Crondis exact pairs win. Component-specific handlers precede generic ones.
+Combat owns its attack approach and Monster Examine retains immediate casting.
+Removed unused transform code. Unlocks use slot-scoped removal and leave
+pending varps for normal delivery. Verified 57 resource forms, 13 unlock forms
+and 110 unbound forms, plus cancellation, slot reuse and handler precedence.
+All 1,986 Python and 323 Node tests passed, including live browser login.
+
+**Next action — claimable input.** Trace configured_button, if_buttonx and
+if_button from [player_input_process.py](engine/process/player_input_process.py)
+through modal and inventory handlers. Verify which clicks must stop fallback
+on stale selections and which handlers deliberately decline an input.
 
 ## Roadmap
 
