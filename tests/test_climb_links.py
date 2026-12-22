@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from api.areas.multiway import MULTIWAY_INDICATOR_VARBIT, update_multiway_indicator
+from api.areas.multiway import MULTIWAY_INDICATOR_VARBIT
 from config import DATA_DIR
 from api.locs.climb_links import DECLARED_LINKS, UP
 from api.player_output.interfaces import InterfaceState
@@ -17,6 +17,7 @@ from engine.game.movement import set_route
 from engine.game.player_queue import is_delayed, process_queues
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.process.player_area_processor import process_player_areas
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ClientProt
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
@@ -79,18 +80,18 @@ class PackedClimbTests(MapTestCase):
 
     def test_wizards_tower_climb_updates_multiway_on_arrival_in_both_directions(self):
         player = self._session(3105, 3162, 0)
-        update_multiway_indicator(player)
+        process_player_areas(player)
         self.assertTrue(player.multiway_active)
 
         self._click(player, 2147, 3104, 3162)
         player.player_info_state.set_sequence.assert_called_once_with(827, 0)
         self.assertEqual(self._position(player), (3105, 3162, 0))
-        update_multiway_indicator(player)
+        process_player_areas(player)
         player.varps.set_varbit.assert_called_once_with(MULTIWAY_INDICATOR_VARBIT, 1)
 
         process_queues(player)
         self.assertEqual(self._position(player), (3104, 9576, 0))
-        update_multiway_indicator(player)
+        process_player_areas(player)
         player.varps.set_varbit.assert_called_with(MULTIWAY_INDICATOR_VARBIT, 0)
 
         player.player_info_state.reset_mock()
@@ -100,7 +101,7 @@ class PackedClimbTests(MapTestCase):
         player.player_info_state.set_sequence.assert_called_once_with(828, 0)
         process_queues(player)
         self.assertEqual(self._position(player), (3105, 3162, 0))
-        update_multiway_indicator(player)
+        process_player_areas(player)
         player.varps.set_varbit.assert_called_with(MULTIWAY_INDICATOR_VARBIT, 1)
 
     def test_route_replacement_at_ladder_start_cancels_climb(self):

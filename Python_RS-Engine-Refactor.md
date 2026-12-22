@@ -8,11 +8,10 @@
 
 ## Current checkpoint
 
-**Next action — item 7, area transitions.** Read
-[player_main_process.py](engine/process/player_main_process.py) and trace
-Kourend visits and multiway indicators through stationary ticks, instance
-swaps and logout. Compare OpenRune PlayerAreaProcessor and its scripts
-before deciding which transitions can share execution.
+**Next action — item 8, events and discovery.** Read
+[event_bus.py](engine/events/event_bus.py) and trace script registration
+through discovery and dispatch. Compare pinned OpenRune event handlers
+before changing precedence, duplicate protection or resumable work.
 
 ## Roadmap
 
@@ -47,7 +46,13 @@ before deciding which transitions can share execution.
   leave notification so failed moves can retry. Teardown clears indexes
   even if region release fails. All 1,973 Python and 323 Node tests passed,
   including the full live login sequence after an earlier equip timeout.
-- [ ] **7. Area transitions** — `engine/process/player_main_process.py`. Trace existing area checks and coordinate conversion. Test entry, exit, instance swaps, stationary ticks and logout.
+- [x] **7. Area transitions** — Replaced separate Kourend and multiway tick
+  checks with one player area processor after interactions. Skip unchanged
+  world tiles but recheck copied zones and instance combat flags independently.
+  Logout clears temporary membership before saving and preserves visits.
+  Combat, wilderness and ToA queries need live positions. Music and house
+  tasks still advance while stationary. All 1,976 Python and 323 Node tests
+  passed, including native startup and the live browser sequence.
 - [ ] **8. Events and discovery** — `engine/events/event_bus.py`. Compare dispatch, registration and resumable handlers. Preserve discovery, handler precedence and duplicate protection.
 - [ ] **9. World cycle** — `engine/game_cycle.py`. Reconcile world scheduling, player processing order and observer updates. Verify clock boundaries, sailing, login and logout with both clients.
 

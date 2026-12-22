@@ -5,6 +5,7 @@ from api.config.refs import varps
 from api.player_output.output import _flush_varps
 from engine.game.player_queue import process_queues, process_timers
 from engine.game.varbits import epoch_minute
+from engine.process.player_area_processor import process_player_areas
 
 logger = logging.getLogger("rsprox.playermain")
 
@@ -49,8 +50,4 @@ class PlayerMainProcess:
         self.combat_system.process_tick(session, tick)
 
         self.music.tick(session)
-
-        from api.areas import record_kourend_visit
-        from api.areas.multiway import update_multiway_indicator
-        record_kourend_visit(session)
-        update_multiway_indicator(session)
+        process_player_areas(session)

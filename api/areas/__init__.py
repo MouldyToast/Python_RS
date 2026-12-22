@@ -24,7 +24,5 @@ def in_zone_aligned_area(session, west, south, east, north):
     return west <= x <= east and south <= z <= north
 
 
-def record_kourend_visit(session):
-    if (session.logged_in and in_zone_aligned_area(session, 1152, 3392, 1919, 4095)
-            and not session.varps.get_varbit(KOUREND_VISITED)):
-        session.varps.set_varbit(KOUREND_VISITED, 1)
+def in_kourend(session):
+    return in_zone_aligned_area(session, 1152, 3392, 1919, 4095)

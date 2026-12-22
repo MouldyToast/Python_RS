@@ -24,6 +24,9 @@ class Player:
     build_center_z: int = 3218
     visible_zone_keys: set = field(default_factory=set)
     last_processed_zone: object = None
+    last_processed_area_coord: tuple[int, int, int] | None = None
+    kourend_active: bool = False
+    multiway_active: bool | None = None
     varps: object = None
     music_mode: int = 2
     music_track: object = None

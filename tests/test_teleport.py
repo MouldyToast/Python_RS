@@ -9,7 +9,6 @@ from unittest.mock import Mock, patch
 from api.account.character.character_applier import CharacterApplier
 from api.account.character.character_repository import CharacterRepository
 from api.account.saver.account_saving_service import AccountSavingService
-from api.areas import record_kourend_visit
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.config.refs import varbits
@@ -38,6 +37,7 @@ from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
 from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_area_processor import process_player_areas
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_main_process import PlayerMainProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -392,7 +392,7 @@ class TeleportTests(unittest.TestCase):
             asyncio.run(main.process(player, 100))
         self.assertEqual(player.varps.get_varbit(4897), 1)
         telejump(player, 3222, 3218, 0)
-        record_kourend_visit(player)
+        process_player_areas(player)
         with TemporaryDirectory() as directory:
             repository = CharacterRepository(Path(directory))
             self.assertTrue(AccountSavingService(repository).save(player))
@@ -407,8 +407,68 @@ class TeleportTests(unittest.TestCase):
                 player = self.player()
                 player.cur_x, player.cur_z = x, z
                 manager.return_value.zone_copy_at.return_value = (144, 424, 0, 3)
-                record_kourend_visit(player)
+                process_player_areas(player)
                 self.assertEqual(player.varps.get_varbit(4897), expected)
+
+    def test_stationary_areas_skip_world_lookup_but_plane_changes_do_not(self):
+        player = self.player()
+        with patch("engine.game.multiway_areas.in_multiway_area", side_effect=[True, False]) as lookup:
+            process_player_areas(player)
+            process_player_areas(player)
+            self.assertEqual(lookup.call_count, 1)
+            self.assertEqual(player.varps.get_varbit(4605), 1)
+            player.cur_level = 1
+            process_player_areas(player)
+            lookup.assert_called_with(player.cur_x, player.cur_z, 1)
+            self.assertEqual(player.varps.get_varbit(4605), 0)
+
+    def test_stationary_instance_rechecks_source_and_combat_flag_independently(self):
+        player = self.player()
+        player.cur_x, player.cur_z = 6432, 32
+        with (patch("api.areas.get_region_manager") as regions,
+              patch("api.instances.instance_manager._manager") as instances):
+            zone = regions.return_value.zone_copy_at
+            room = instances.session_for_player.return_value
+            zone.return_value = None
+            room.spec.multiway = True
+            process_player_areas(player)
+            self.assertEqual(player.varps.get_varbit(4605), 1)
+            self.assertEqual(player.varps.get_varbit(4897), 0)
+            zone.return_value = (144, 424, 0, 3)
+            process_player_areas(player)
+            self.assertTrue(player.kourend_active)
+            self.assertEqual(player.varps.get_varbit(4897), 1)
+            instances.session_for_player.return_value = None
+            process_player_areas(player)
+            self.assertEqual(player.varps.get_varbit(4605), 0)
+            self.assertTrue(player.kourend_active)
+            zone.return_value = None
+            process_player_areas(player)
+            self.assertFalse(player.kourend_active)
+            self.assertEqual(player.varps.get_varbit(4897), 1)
+
+    def test_logout_clears_only_transient_area_bit_before_relogin_save(self):
+        player = self.player()
+        player.cur_x, player.cur_z = 1152, 3392
+        player.varps.set_varbit(varbits.minimap_toggle, 1)
+        with patch("engine.game.multiway_areas.in_multiway_area", return_value=True):
+            process_player_areas(player)
+        self.assertEqual(player.varps.get_varbit(4605), 1)
+        with TemporaryDirectory() as directory:
+            repository = CharacterRepository(Path(directory))
+            logout = PlayerLogoutProcess({1: player}, Mock(), AccountSavingService(repository))
+            with patch("api.player_output.output._flush_varps") as flush:
+                logout.save_before_relogin(player)
+                process_player_areas(player)
+                flush.assert_not_called()
+            self.assertIsNone(player.last_processed_area_coord)
+            self.assertFalse(player.kourend_active)
+            self.assertIsNone(player.multiway_active)
+            restored = self.player()
+            CharacterApplier().apply_varps(restored, repository.load(player.username))
+        self.assertEqual(restored.varps.get_varbit(4605), 0)
+        self.assertEqual(restored.varps.get_varbit(varbits.minimap_toggle), 1)
+        self.assertEqual(restored.varps.get_varbit(4897), 1)
 
     def test_farming_cape_rechecks_visit_before_landing(self):
         player = self.player()
