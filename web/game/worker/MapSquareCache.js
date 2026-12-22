@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 49; // Include authored pick faces for ordinary squares.
+const TERRAIN_FORMAT = 50; // All-plane builds share geometry and validate the selectors actually read.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 10;
 export let MAX_SQUARES = 256;
@@ -9,7 +9,25 @@ export function setMapSquareCacheLimit(limit) {
     MAX_SQUARES = Math.max(1, Math.min(256, limit | 0));
 }
 
-const MAX_BYTES = 256 * 1024 * 1024;
+// Geometry uses the resolved variants in source.variantKey. Minimap floor
+// decorations can read additional selectors, including locs without models.
+export function recordVarReads(vars, run) {
+    const reads = new Map();
+    function read(kind, id, value) {
+        reads.set(`${kind},${id}`, [kind, id, value]);
+        return value;
+    }
+    const result = run({
+        getVarbit: id => read(0, id, vars.getVarbit(id)),
+        getVarp: id => read(1, id, vars.getVarp(id)),
+    });
+    return {result, reads: [...reads.values()]};
+}
+
+export function varReadsMatch(vars, reads) {
+    return reads.every(([kind, id, value]) => (kind === 0 ? vars.getVarbit(id) : vars.getVarp(id)) === value);
+}
+
 const encoder = new TextEncoder();
 
 export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, minimizeDrawCalls, allPlanes, roofCutawayGeometry, instance, worldEntity, minimapVars }) {
@@ -19,13 +37,13 @@ export async function terrainCacheKey({ scene, level, layers, heights, scrolling
     const scrolling = [...scrollingLayers].sort((a, b) => a - b);
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
-        return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, level,
-            scene.smoothTerrain, source.variantKey, minimapVars, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode])}`;
+        return `terrain:${JSON.stringify([TERRAIN_FORMAT, source.squares, allPlanes ? 0 : level,
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode])}`;
     }
     const input = JSON.stringify([TERRAIN_FORMAT, scene, level, minimapVars, textureLayers,
         [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
-    return Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+    return "terrain:" + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 // Ordinary squares contain all loc variants. The renderer applies live vars later.
@@ -42,7 +60,7 @@ function requestResult(request) {
     });
 }
 
-export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = MAX_BYTES) {
+export function createMapSquareCache(storage = globalThis.indexedDB) {
     let opening;
     function open() {
         if (!storage) return Promise.resolve();
@@ -74,62 +92,31 @@ export function createMapSquareCache(storage = globalThis.indexedDB, maxBytes = 
             if (!db) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const result = await requestResult(tx.objectStore("meshes").get(key));
-            if (result) tx.objectStore("sizes").put({ key, ...result.usage, used: Date.now() });
+            if (result) tx.objectStore("sizes").put({ key, used: Date.now() });
             if (result?.chunks) restoreChunks?.(result.chunks);
             return result?.mesh;
         },
         async put(key, mesh, chunks) {
             const db = await open();
             if (!db) return;
-            const { geometry, terrainVertices, floor, indices, heightMapTextureData, doors, nativeScenery, roofLocPlanes, roofTerrainPlanes,
-                tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
-                tileLocIdsByLevel, tileLocTypeRotByLevel, terrainPickTileOffsets, terrainPickVertices, terrainPickPlanes, sceneryTracks, minimapBlobs, terrainBorder, terrainBorderBridges, ...metadata } = mesh;
-            const tileBytes = [tileRenderFlags, bridgeSurfaceFlags, tilePresenceByLevel, tileLocOffsetsByLevel,
-                tileLocIdsByLevel, tileLocTypeRotByLevel, terrainPickTileOffsets, terrainPickVertices, terrainPickPlanes].flat().reduce((total, array) => total + (array?.byteLength ?? 0), 0);
-            const trackGeometry = new Set();
-            const tracks = sceneryTracks?.map(({geometry, ...track}) => {
-                if (geometry) trackGeometry.add(geometry);
-                return track;
-            });
-            const trackBytes = [...trackGeometry].reduce((size, {vertices, indices, ranges}) =>
-                size + vertices.byteLength + indices.byteLength + encoder.encode(JSON.stringify(ranges)).byteLength, 0);
-            const minimapBytes = minimapBlobs?.reduce((total, blob) => total + blob.size, 0) ?? 0;
-            // Chunk vertices share the mesh buffer. Count the additional metadata only.
-            let chunkBytes = 0;
-            for (const {signature, fragment} of chunks?.values() ?? []) {
-                for (const ranges of [fragment.sceneryRanges, fragment.translucentLocations]) {
-                    for (const range of ranges) chunkBytes += range.restY?.byteLength ?? 0;
-                }
-                chunkBytes += signature.length * 2 + encoder.encode(JSON.stringify(fragment,
-                    (_, value) => ArrayBuffer.isView(value) ? undefined : value)).byteLength;
-            }
-            const sceneryBytes = [nativeScenery, doors?.nativeScenery].reduce((total, data) => total +
-                (data ? data.vertices.byteLength + data.indices.byteLength + data.modelTextureData.byteLength : 0), 0);
-            const doorBytes = doors ? doors.geometry.byteLength + (doors.roofLocPlanes?.byteLength ?? 0) : 0;
-            const roofBytes = (roofLocPlanes?.byteLength ?? 0) + (roofTerrainPlanes?.byteLength ?? 0);
-            const bytes = sceneryBytes + roofBytes + chunkBytes + tileBytes + trackBytes + minimapBytes + doorBytes + (geometry?.byteLength ?? 0) + (terrainVertices?.byteLength ?? 0) +
-                (floor?.byteLength ?? 0) + (indices?.byteLength ?? 0) +
-                (heightMapTextureData?.byteLength ?? 0) + (terrainBorder?.byteLength ?? 0) + (terrainBorderBridges?.byteLength ?? 0) + encoder.encode(JSON.stringify({...metadata, sceneryTracks: tracks})).byteLength;
-            if (bytes > maxBytes) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
-            const entries = (await requestResult(sizes.getAll()))
-                .filter(entry => entry.key !== key).sort((a, b) => a.used - b.used);
-            let total = bytes + entries.reduce((sum, entry) => sum + entry.bytes, 0);
-            let excessSquares = key.startsWith("square:")
-                ? entries.filter(entry => entry.key.startsWith("square:")).length + 1 - MAX_SQUARES
-                : 0;
-            for (const entry of entries) {
-                if (total <= maxBytes && excessSquares <= 0) break;
-                const isSquare = entry.key.startsWith("square:");
-                if (total <= maxBytes && !isSquare) continue;
-                meshes.delete(entry.key);
-                sizes.delete(entry.key);
-                total -= entry.bytes;
-                if (isSquare) excessSquares--;
+            meshes.put({mesh, chunks}, key);
+            sizes.put({key, used: Date.now()});
+            // The bridge stores both decoded sources and finished squares. Bound
+            // each set by the current performance preset, without serialising
+            // every mesh a second time on the path to the WebGL upload.
+            const prefix = key.startsWith("square:") ? "square:" : "terrain:";
+            const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
+            const excess = await requestResult(sizes.count(range)) - MAX_SQUARES;
+            if (excess > 0) {
+                const entries = await requestResult(sizes.getAll(range));
+                entries.sort((a, b) => a.used - b.used);
+                for (const entry of entries.slice(0, excess)) {
+                    meshes.delete(entry.key);
+                    sizes.delete(entry.key);
+                }
             }
-            meshes.put({ mesh, chunks, usage: { bytes } }, key);
-            sizes.put({ key, bytes, used: Date.now() });
             // put() clones the data before the worker transfers its buffers.
             await new Promise((resolve, reject) => {
                 tx.oncomplete = resolve;

@@ -58,7 +58,7 @@ export function rebuildInstanceGeometry(host) {
         .catch(error => console.warn("Could not rebuild instance geometry", error));
 }
 
-function scheduleInstanceLocRebuild(host, instance) {
+export function scheduleInstanceLocRebuild(host, instance) {
     clearTimeout(instance.locRebuildTimer);
     instance.locRebuildTimer = setTimeout(() => {
         instance.locRebuildTimer = undefined;

@@ -70,7 +70,7 @@ export class MapManager {
     worldEntityMapIds = new Set();
     static VIEW_JUMP_TILES = 8;
 
-    constructor(center, { clientState, client = {}, signal, parallelism, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0,
+    constructor(center, { clientState, client = {}, signal, parallelism = Infinity, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0,
         canReuseMap = () => true, needsBorderUpdate = () => false }) {
         this.clientState = clientState;
         this.client = client;
@@ -116,12 +116,21 @@ export class MapManager {
             this.isTargetGridReady();
     }
 
+    isViewSquareReady() {
+        return this.isSquareReadyAt(this.viewX, this.viewZ);
+    }
+
+    isSquareReadyAt(tileX, tileZ) {
+        if (this.clientState?.inInstance) return this.client.worldRenderer?.instanceHost?.instance?.applied > 0;
+        return this.isTargetGridReady() && this.isSquareDrawnAt(tileX, tileZ);
+    }
+
     isSquareDrawnAt(tileX, tileZ) {
         if (this.viewJumped || this.jumpedSinceUpdate(tileX, tileZ)) return false;
         const mx = getMapIndexFromTile(tileX), mz = getMapIndexFromTile(tileZ);
         if (!this.hasTerrain(mx, mz)) return true;
         const key = `${mx},${mz}`;
-        return this.activeSquares.has(key) && this.terrain.has(key);
+        return this.invalidMapIds.has(key) || this.activeSquares.has(key) && this.terrain.has(key);
     }
 
     jumpedSinceUpdate(tileX, tileZ) {
@@ -476,7 +485,7 @@ export class MapManager {
 
     async reloadLocGeometry(key, request, getVersion, install) {
         const square = this.terrain.get(key);
-        if (!square || !this.squares.has(key)) {
+        if (!square || !this.recentSquares.has(key)) {
             // An in-flight initial build may already have captured older loc data.
             if (this.targetMapKeys.has(key) || this.windowKey === key) this.refreshGrid();
             return;
@@ -489,14 +498,13 @@ export class MapManager {
         const pending = {controller, group};
         this.pendingLocReloads.set(key, pending);
         const signal = AbortSignal.any([controller.signal, this.signal]);
-        const current = () => !signal.aborted && !this.disposed && this.squares.has(key) &&
+        const current = () => !signal.aborted && !this.disposed && this.recentSquares.has(key) &&
             this.terrain.get(key) === square && getVersion(key) === request.revision;
         try {
-            const resident = this.recentSquares.get(key) ?? this.squares.get(key);
+            const resident = this.recentSquares.get(key);
             const source = await install(key, resident, current, signal, square, group, this.getLocRevision(key));
             if (!current() || !source) return;
             this.retainSquare(key, source);
-            this.squares.set(key, source);
             if (this.activeSquares.has(key)) this.activeSquares.set(key, source);
             this.onDraw();
         } catch (error) {

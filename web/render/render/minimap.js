@@ -7,7 +7,7 @@ export function registerMinimapData(renderer, square, mapData) {
     const client = renderer.osrsClient;
     for (let level = 0; level < 4; level++) {
         const blob = mapData.minimapPalette[level] === client.brightness && mapData.minimapBlobs[level];
-        client.setMinimapImageUrl(square.x >> 6, square.z >> 6, blob ? URL.createObjectURL(blob) : undefined, level);
+        if (blob) client.setMinimapImageUrl(square.x >> 6, square.z >> 6, URL.createObjectURL(blob), level);
     }
 }
 

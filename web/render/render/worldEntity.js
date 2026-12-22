@@ -117,7 +117,7 @@ export function ensureWorldEntityOverlaysLoaded(host, context, now) {
     }
 }
 
-function scheduleWorldEntityLocRebuild(host, id) {
+export function scheduleWorldEntityLocRebuild(host, id) {
     const overlay = host.worldEntityOverlays?.get(id);
     if (overlay) overlay.dirty = true;
     host.scheduleInteractionFrame?.();

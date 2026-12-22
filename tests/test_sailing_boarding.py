@@ -17,7 +17,7 @@ from api.cache.world_entity_repository import WorldEntityType
 from api.sailing.boat_definitions import SailingBoatDefinition
 from api.sailing.boat_manager import BoatRecord
 from api.sailing.boat_part_definitions import BoatStats, SailingBoatParts, SailingPartDefinition
-from api.sailing.boarding import guest_refusal
+from api.sailing.boarding import detach_deck, guest_refusal, moor_boat, reattach_moored_boat
 from api.sailing.sailing_state import (
     BoatLocation, get_sailing_state, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_SAIL, boat_slot_varbit,
     hotspot_varbit,
@@ -45,7 +45,7 @@ from net.protocol import encode_game_click
 from net.client_encoders import if_buttonx, resume_namedialog, resume_pause_button
 from net.interface_codecs import decode_string_dialog
 from net.protocol_defs_r243 import ClientProt, ServerProt
-from net.worldentity_info import WorldEntityTracker
+from net.worldentity_info import WorldEntityTracker, build_worldentity_packets, select_boats
 from tests.fixtures import loaded_dumps
 
 
@@ -64,6 +64,34 @@ class SailingBoardingTests(unittest.TestCase):
         }
         self.record = BoatRecord(1024, boat, self.owner, None, 1, 1, 1, b"", None, lambda _: ())
         self.enterContext(patch.object(current_world(), "live_boats", {1024: self.record}))
+
+    def test_disembark_keeps_owner_scene_and_releases_other_observers(self):
+        owner, other, record = self.owner, self.guest, self.record
+        for player in (owner, other):
+            player.build_center_x, player.build_center_z = self.dock.ret
+            player.player_info_state = PlayerInfoState(1)
+            tracker = player.we_tracker = WorldEntityTracker()
+            tracker.order.append(1024)
+            tracker.last[1024] = record.state.fine_x, record.state.fine_z, 0, 123
+        owner.we_tracker.own_index = 1024
+        other.we_tracker.allocations[1024] = record.allocation
+        moor_boat(owner, record)
+        detach_deck(owner)
+        select_boats(owner)
+        select_boats(other)
+        self.assertEqual(build_worldentity_packets(owner)[0][1], bytes([1, 1, 0]))
+        self.assertEqual(build_worldentity_packets(other)[0][1], bytes([1, 0]))
+        self.assertFalse(owner.player_info_state._we_sections)
+        self.assertIs(reattach_moored_boat(owner, self.dock), record)
+        self.assertEqual(owner.we_tracker.own_index, 1024)
+        select_boats(other)
+        self.assertEqual(other.we_tracker.pending_adds, [1024])
+        moor_boat(owner, record)
+        detach_deck(owner)
+        owner.build_center_x += 160
+        select_boats(owner)
+        self.assertEqual(build_worldentity_packets(owner)[0][1], bytes([1, 0]))
+        self.assertIsNone(reattach_moored_boat(owner, self.dock))
 
     def test_guest_access_checks_capacity_dock_and_owner(self):
         self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats), (None, self.record))

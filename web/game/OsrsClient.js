@@ -73,7 +73,7 @@ import { WidgetManager } from "../widgets/WidgetManager.js";
 import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { escapeLeavesSidePanel, prepareWidgetKeyListeners } from "./widgets/input/widgetKeyboardInput.js";
-import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
+import { FADE_OVERLAY_GROUP, WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
 import { getLevelForXp, SkillId } from "../rs/skill/skills.js";
 import { countTextLines, measureParagraphWidth } from "../widgets/components/TextRenderer.js";
@@ -130,6 +130,7 @@ const GAMEFRAME_SCRIPTS = new Set([
     LOGIN_SCRIPT, 109, 1749, SCRIPT_CHATMENU_OPTIONS, CHATDEFAULT_STOPINPUT_SCRIPT, CHATDEFAULT_RESTOREINPUT_SCRIPT,
     101, 402, // Close search and refresh the travel log.
     227, 915, 917, 2524, // Steel border, side tab and modal.
+    948, // Fade overlay.
     8621, 8709, 8776, 8778, // Boat selection, Captain's Log and sidepanel.
 ]);
 export const SAILING_WIDGET_GROUPS = new Set([934, 935, 936, 937, 939, 941, 942, 943, 944]);
@@ -211,6 +212,8 @@ export class OsrsClient {
         }
     }
 
+    replacedWorldEntities = new Map();
+
     resetSession(npcEcs = new NpcEcs()) {
         clearHintArrow();
         this.soundEffectSystem?.clear();
@@ -221,6 +224,8 @@ export class OsrsClient {
         this.npcEcs = npcEcs;
         this.npcDecoders = new Map();
         for (const id of this.activeWorldEntityIds ?? []) this.worldRenderer?.clearWorldEntityLocs(id);
+        for (const id of this.replacedWorldEntities.keys()) this.worldRenderer?.clearWorldEntityLocs(id);
+        this.replacedWorldEntities.clear();
         this.worldViewManager = new WorldViewManager();
         this.interactionModes = new InteractionModes();
         this.activeWorldEntityIds = [];
@@ -596,7 +601,7 @@ export class OsrsClient {
         widgetManager.scrollbarSpriteArchiveId = this.graphicsDefaults?.scrollBars ?? -1;
         this.clientScripts = new ClientScriptLoader(factory.createIndex(12));
         this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
-            (...args) => this.runWidgetListener(...args));
+            (...args) => this.runWidgetListener(...args), () => this.worldRenderer?.sceneFrameHold?.isHolding);
     }
 
     toggleDisplayFps() {
@@ -965,7 +970,8 @@ export class OsrsClient {
                 this.worldMap?.imageCache?.cancelLoads();
             }
             if (payload.targetUid === INVENTORY_PANE) this.clearItemSelection();
-            await manager.closeSubInterface(payload.targetUid);
+            const close = () => manager.closeSubInterface(payload.targetUid);
+            if (!this.widgetTransmitProcessor?.holdServerClose(payload.targetUid, close)) await close();
             return;
         }
         if (payload.action === "run_script") {
@@ -1069,6 +1075,7 @@ export class OsrsClient {
         const manager = this.widgetManager;
         const target = manager.getWidgetByUid(payload.targetUid);
         if (!target || !manager.groups.has(target.groupId)) return;
+        const isFade = payload.groupId === FADE_OVERLAY_GROUP;
         const isWorldMap = target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID;
         const isOrbs = target.uid === ORBS_TARGET_UID && [160, 895].includes(payload.groupId);
         const isBuffBar = target.uid === BUFF_BAR_TARGET_UID && payload.groupId === BUFF_BAR_GROUP_ID;
@@ -1080,9 +1087,10 @@ export class OsrsClient {
         if (isWorldMap) this.worldMap?.cancelInput();
         if (target.groupId === RESIZABLE_GAMEFRAME_GROUP_ID && target.uid !== CHATBOX_PANE &&
             target.uid !== PM_CHAT_PANE && !isMainModal && !isXpDrops && !isWorldMap &&
-            !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
+            !isFade && !isOrbs && !isBuffBar && !isSailingWidget && !isAllSettings &&
             !manager.isDescendantOf(target, SIDE_MENU_UID)) return;
         if (payload.targetUid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
+        this.widgetTransmitProcessor.onServerOpen(payload.targetUid, payload.groupId);
         const group = await manager.openSubInterface(payload.targetUid, payload.groupId, payload.mode);
         if (!group) return;
         await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
@@ -1392,13 +1400,19 @@ export class OsrsClient {
     handleWorldEntityInfo({oldCount, oldUpdates, newSpawns}) {
         const previous = this.activeWorldEntityIds;
         if (oldCount > previous.length) throw new RangeError("Invalid WORLDENTITY_INFO old count");
-        for (const id of previous.slice(oldCount)) this.despawnWorldEntity(id);
+        this.finishReplacedWorldEntities();
+        const despawn = id => {
+            const replacements = this.replacementsFor(id, newSpawns);
+            if (replacements.length) this.replacedWorldEntities.set(id, {replacements, until: Date.now() + 5000});
+            else this.despawnWorldEntity(id);
+        };
+        for (const id of previous.slice(oldCount)) despawn(id);
 
         const next = [];
         for (const [index, {updateType, positionDelta}] of oldUpdates.entries()) {
             const id = previous[index];
             if (updateType === 0) {
-                this.despawnWorldEntity(id);
+                despawn(id);
                 continue;
             }
             next.push(id);
@@ -1417,6 +1431,7 @@ export class OsrsClient {
         }
 
         for (const spawn of newSpawns) {
+            this.replacedWorldEntities.delete(spawn.entityIndex);
             const entity = this.worldViewManager.getWorldEntity(spawn.entityIndex);
             if (entity) {
                 entity.drawMode = spawn.drawMode;
@@ -1429,7 +1444,27 @@ export class OsrsClient {
 
     handleRebuildWorldEntity(payload) {
         this.worldViewManager.createWorldView(payload);
+        void this.worldRenderer?.loadWorldEntityScene?.(payload.entityIndex);
         this.clearWorldViewNpcs(payload.entityIndex);
+    }
+
+    replacementsFor(entityIndex, newSpawns) {
+        const entity = this.worldViewManager.getWorldEntity(entityIndex);
+        if (!entity) return [];
+        const near = 8 * 128;
+        return newSpawns.filter(spawn => spawn.entityIndex !== entityIndex && spawn.position &&
+            Math.abs(spawn.position.x - entity.position.x) <= near &&
+            Math.abs(spawn.position.z - entity.position.z) <= near).map(spawn => spawn.entityIndex);
+    }
+
+    finishReplacedWorldEntities() {
+        for (const [id, {replacements, until}] of this.replacedWorldEntities) {
+            const drawn = replacements.some(next => this.worldRenderer?.getOverlayMapForEntity?.(next) !== undefined);
+            if (drawn || Date.now() > until) {
+                this.replacedWorldEntities.delete(id);
+                this.despawnWorldEntity(id);
+            }
+        }
     }
 
     despawnWorldEntity(entityIndex) {

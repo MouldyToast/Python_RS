@@ -1,11 +1,12 @@
 import { sceneTileHeight } from "../game/scene/SceneGeometry.js";
 import { WorldEntityAnimator } from "./WorldEntityAnimator.js";
 import { getWorldEntityMovement, pickSeaPoint, projectDeckToWorld } from "./render/worldEntityMotion.js";
-import { applyWorldEntityLoc, clearWorldEntityLocs } from "./render/worldEntity.js";
+import { applyWorldEntityLoc, clearWorldEntityLocs, loadWorldEntityScene, scheduleWorldEntityLocRebuild } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
 import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
-import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
+import { scheduleInstanceLocRebuild } from "./render/instance.js";
+import { scheduleLocReload, onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { computeTileAt, screenToRay } from "./render/interact/menu2.js";
@@ -90,6 +91,24 @@ export class WebGLOsrsRenderer extends GameRenderer {
 
     applyWorldEntityLoc(entityIndex, type, payload, receivedAt) {
         applyWorldEntityLoc(this, entityIndex, type, payload, receivedAt);
+    }
+
+    reloadMultiLocSquare(mapX, mapY, group) {
+        if (this.instanceHost?.instance) scheduleInstanceLocRebuild(this.instanceHost, this.instanceHost.instance);
+        else scheduleLocReload(this, mapX * 64, mapY * 64, group);
+    }
+
+    loadWorldEntityScene(entityIndex) {
+        const view = this.osrsClient.worldViewManager.getWorldView(entityIndex);
+        if (view && this.deckHost) return loadWorldEntityScene(this, view, this.deckHost, performance.now());
+    }
+
+    getOverlayMapForEntity(entityIndex) {
+        return this.worldEntityOverlays.get(entityIndex)?.meshes?.values().next().value;
+    }
+
+    scheduleWorldEntityLocRebuild(entityIndex) {
+        scheduleWorldEntityLocRebuild(this, entityIndex);
     }
 
     clearWorldEntityLocs(entityIndex) {

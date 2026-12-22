@@ -101,10 +101,11 @@ test("floor URLs survive partial loc changes and are revoked on replacement and 
     assert.equal(client.getMinimapImageUrl(49, 51, 1), middle);
     assert.deepEqual(requested, []);
     registerMinimapData(renderer, square, {...build, minimapBlobs: [new Blob(["new"])]});
-    assert.deepEqual(released, [ground, middle]);
-    assert.equal(client.getMinimapImageUrl(49, 51, 1), undefined);
+    assert.deepEqual(released, [ground]);
+    assert.equal(client.getMinimapImageUrl(49, 51, 1), middle, "a ground-only upload keeps other floors");
+    assert.equal(client.getMinimapImageUrl(49, 51, 2), undefined);
     assert.equal(client.getMinimapImageUrl(305, 51, 1), undefined);
-    assert.deepEqual(requested, [[49, 51, 1]]);
+    assert.deepEqual(requested, [[49, 51, 2]]);
     const current = client.getMinimapImageUrl(49, 51);
     client.clearMinimapImageUrls();
     assert.deepEqual(released, [ground, middle, current]);

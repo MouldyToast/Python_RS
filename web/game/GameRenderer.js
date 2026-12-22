@@ -1,4 +1,6 @@
 // Adapted from TSPS. See web/runelite/LICENSE-TSPS.
+import { multiLocVariants, multiLocVarps } from "../render/loc/MultiLocVarps.js";
+import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { Renderer } from "./render/Renderer.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 
@@ -7,6 +9,53 @@ export class GameRenderer extends Renderer {
         super();
         this.osrsClient = osrsClient;
         this.playerRenderState = {fraction: 1};
+    }
+
+    changedVarps = new Set();
+    multiLocBuilds = new WeakMap();
+
+    // Browser ticks carry sparse scenery selectors independently of the queued UI packets.
+    updateSceneryVars(previous, next) {
+        const loader = this.osrsClient.cs2Vm?.varManager?.varBitTypeLoader;
+        for (const kind of ["varps", "varbits"]) {
+            const before = previous[kind] ?? {}, after = next[kind] ?? {};
+            for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+                if ((before[key] ?? 0) === (after[key] ?? 0)) continue;
+                const id = kind === "varps" ? Number(key) : loader?.load(Number(key))?.baseVar;
+                if (id !== undefined) this.onVarpChange(id);
+            }
+        }
+    }
+
+    onVarpChange(varpId) {
+        if (!this.changedVarps.size) queueMicrotask(() => this.reloadMultiLocSquares());
+        this.changedVarps.add(varpId);
+    }
+
+    reloadMultiLocSquares() {
+        const changed = this.changedVarps;
+        this.changedVarps = new Set();
+        const {locTypeLoader, varManager, cs2Vm} = this.osrsClient;
+        const varbitLoader = cs2Vm?.varManager?.varBitTypeLoader;
+        if (!locTypeLoader || !varbitLoader || !this.mapManager) return;
+        const reload = map => {
+            const ids = map.tileLocIdsByLevel;
+            const varps = multiLocVarps(ids, locTypeLoader, varbitLoader);
+            const groups = [...changed].map(id => varps.get(id));
+            const group = groups.includes("full") ? "full" : groups.includes("loc") ? "loc" : undefined;
+            if (!group) return;
+            const variants = multiLocVariants(ids, locTypeLoader, varManager);
+            const built = this.multiLocBuilds.get(map);
+            // The cache bridge keeps the exact snapshot used for the installed mesh.
+            const previous = built?.ids === ids ? built.variants : map.sceneryVars &&
+                multiLocVariants(ids, locTypeLoader, VarManager.fromSceneryVars(map.sceneryVars));
+            if (previous === variants) return;
+            this.multiLocBuilds.set(map, {ids, variants});
+            if (map.worldViewId !== undefined) this.scheduleWorldEntityLocRebuild(map.worldViewId);
+            else this.reloadMultiLocSquare(map.x >> 6, map.z >> 6, group);
+        };
+        for (const map of (this.instanceHost?.instanceTerrain?.meshes ?? this.mapManager.terrain).values()) reload(map);
+        for (const overlay of this.worldEntityOverlays.values()) overlay.meshes?.forEach(reload);
     }
 
     minimapSources = new WeakMap();

@@ -19,6 +19,7 @@ import { textureCoordinates } from "../../rs/model/TextureMapper.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
 import { isRoofLocModelType, isDoorLocType, isLowDetail, getLocPlaneCullLevel, getSceneLocs, isLowDetailInstanceLoc, markRoofGeometry } from "../loc/SceneLocs.js";
+import { recordVarReads } from "../../game/worker/MapSquareCache.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
@@ -60,9 +61,9 @@ export async function loadMinimapData(state, input, imageMissing, signal) {
     await Promise.all([locTypes.init(signal), state.mapElementTypeLoader.init(signal)]);
     const {scene, border} = await loadMinimapScene(state, input, signal);
     const vars = VarManager.fromSceneryVars(minimapVars ?? {});
-    const minimapIcons = scene.planes.map(plane =>
-        extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, vars));
-    const result = {minimapIcons};
+    const {result: minimapIcons, reads} = recordVarReads(vars, tracked => scene.planes.map(plane =>
+        extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked)));
+    const result = {minimapIcons, reads};
     if (imageMissing && !locUpdate) {
         result.minimapBlobs = [];
         result.minimapPalette = [];

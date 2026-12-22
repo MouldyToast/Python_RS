@@ -1,3 +1,4 @@
+import { LoadingMessageOverlay } from "./LoadingMessageOverlay.js";
 import { getUiRenderMetrics, widgetPoint } from "../UiScale.js";
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
@@ -52,6 +53,7 @@ export function planWidgetOverlayRedraw(overlays, previous, signatures, rects, c
 }
 
 export class WidgetsOverlay {
+    loadingMessageOverlay = new LoadingMessageOverlay();
     constructor(canvas, renderCanvas, renderer, textures, models, client) {
         this.canvas = canvas;
         this.renderCanvas = renderCanvas;
@@ -224,6 +226,7 @@ export class WidgetsOverlay {
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.ensureLayout();
         this.updateMinimap(manager, now);
+        if (this.loadingMessageOverlay.update(now, this.client.stateMachine?.getState(), this.client.worldRenderer?.mapManager)) full = true;
         const overlays = (this.client.clientPlugins?.widgetOverlays() ?? []).filter(overlay =>
             manager.rootInterface !== WELCOME_SCREEN_GROUP_ID || !overlay.drawBelowWidgets);
         const clampOverlayRect = ({x, y, w, h}) => {
@@ -322,6 +325,10 @@ export class WidgetsOverlay {
         }
         widgetOverlayAnchorDrawn();
         this.drawWidgetOverlays(overlays, "above", options);
+        if (this.loadingMessageOverlay.sceneLoading) {
+            this.renderer.clip(options.clip);
+            this.loadingMessageOverlay.draw(this.renderer);
+        }
         this.hitRects = hitRects;
         this.canvas.dataset.root = String(manager.rootInterface);
         // Present the canvas after the full pass has replaced the previous root.

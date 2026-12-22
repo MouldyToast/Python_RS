@@ -15,7 +15,7 @@ class WorldEntityTracker:
     SL6a: multi-entity for real. `order` is client slot order
     (insertion order — the capture's three-actives packet is 935,
     944, 911: tracking order, not index order). `own_index` marks
-    the rider's own boat: seeded at embark, torn down by count-trim
+    the rider's own boat: seeded at embark, released to observation
     at disembark, NEVER touched by the per-tick selection scan.
     `pending_adds` / `pending_removals` are filled by select_boats()
     and consumed by build_worldentity_packets() the same tick."""
@@ -68,15 +68,8 @@ def _commit_embark(tracker):
 
 
 def adopt_tracked_boat(session, index):
-    """Re-board of the player's own moored boat: after the disembark
-    count-trim, the observer scan re-added it to the ex-rider's
-    client (priority-1 ADD + rebuild + deck locs + HP NPC snapshot),
-    so the client already has a built scene. Promote the tracked
-    entry to own_index WITHOUT resetting — foreign entries and the
-    diff baseline survive (skiff capture: the board tick carries no
-    WORLDENTITY_INFO at all). Returns False when the entity is not
-    client-tracked (observer scan removed it out of range) — callers
-    fall back to despawn + fresh spawn."""
+    """Promote a tracked deck without resetting its pose or other boats.
+    Out-of-range or replaced allocations need a fresh spawn."""
     tracker = getattr(session, "we_tracker", None)
     record = get_live_boat(index)
     if (tracker is None or record is None or index not in tracker.last
@@ -141,7 +134,7 @@ def select_boats(session):
     if getattr(pis, "_we_pending", None) is not None:
         pis._we_tracked = {tracker.seed[0]} if tracker.seed else set(tracker.order)
         return
-    # Own-disembark tick: the builder count-trims everything (proven
+    # Unreleased ride exit: the builder count-trims everything (proven
     # shape); adding/queueing now would REBUILD entities the client
     # is about to drop. Foreign boats re-enter next tick.
     if own is not None and getattr(session, "sailing_boat", None) is None:
@@ -206,7 +199,7 @@ def build_worldentity_packets(session, *, pending=None):
       - Own embark tick (_we_pending queued): [] — that tick's WE
         INFO is the pending ADD; seed_tracker() staged the
         baseline for delivery.
-      - Own disembark tick (own_index set, sailing_boat gone): the
+      - Unreleased ride exit (own_index set, sailing_boat gone): the
         count=0 packet — rsprot count-trim drops everything the
         client tracks (foreign entries too; select_boats queued
         nothing this tick and the scan re-adds them next tick,
@@ -243,7 +236,7 @@ def build_worldentity_packets(session, *, pending=None):
            for idx, token in tracker.selection.items()):
         select_boats(session)
 
-    # Own disembark: count-trim removal — p1(0), one byte. Proven
+    # Unreleased ride exit: count-trim removal — p1(0), one byte. Proven
     # rider path (incl. the forced-disembark guard).
     if tracker.own_index is not None \
             and getattr(session, "sailing_boat", None) is None:

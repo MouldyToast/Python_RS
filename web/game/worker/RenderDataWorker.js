@@ -34,7 +34,8 @@ import { SceneBuffer, buildNpcGeometry } from "../../render/buffer/SceneBuffer.j
 import { SCENE_BORDER_SIZE, makeGeometry, sceneryOrientations, loadInstanceMinimapData, loadMinimap, loadMinimapData, loadOrdinaryLocTrack, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances, scrollingGeometryBounds } from "../../render/loader/SdMapDataLoader.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
-import { cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
+import { VarManager } from "../../rs/config/vartype/VarManager.js";
+import { varReadsMatch, cacheKey, createMapSquareCache, setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
     // Mip preparation mutates and transfers its input. Keep the cached layer reusable.
@@ -489,10 +490,11 @@ export const renderDataWorker = {
             try {
                 if (!locUpdate) {
                     key = await terrainCacheKey(payload);
-                    result = await mapSquareCache.get(key, stored => {
-                        chunks = stored;
-                        mapDataLoader.sceneChunkCache.store(squareId, stored);
-                    });
+                    result = await mapSquareCache.get(key, stored => { chunks = stored; });
+                    if (result && !varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), result.reads ?? [])) {
+                        result = chunks = undefined;
+                    }
+                    if (chunks) mapDataLoader.sceneChunkCache.store(squareId, chunks);
                 }
             } catch {
                 // Storage is optional. Build the square normally on cache errors.
@@ -534,7 +536,9 @@ export const renderDataWorker = {
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
                 result.sceneryTracks = await sceneryAnimations({...payload, locations: result.animatedLocations}, signal);
             }
-            const minimapImageMissing = !payload.instance && !locUpdate &&
+            // A stored all-plane square is drawable now. The renderer requests
+            // missing minimap floors separately, without blocking publication.
+            const minimapImageMissing = meshMiss && !payload.instance && !locUpdate &&
                 (!result.minimapBlobs?.[level] || result.minimapPalette?.[level] !== getPaletteBrightness());
             if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
                 (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
@@ -542,7 +546,7 @@ export const renderDataWorker = {
                     () => loadMinimapData(workerState, payload, minimapImageMissing, signal), signal));
                 signal.throwIfAborted();
             }
-            if (key && (meshMiss || minimapImageMissing || (source && heightMapMiss))) {
+            if (key && (meshMiss || (source && heightMapMiss))) {
                 // Instance and exported geometry keys do not cover the height map's surface materials.
                 const {heightMapTextureData, ...geometry} = result;
                 try { await mapSquareCache.put(key, source ? result : geometry, chunks); } catch {}

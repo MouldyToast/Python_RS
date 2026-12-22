@@ -1,14 +1,18 @@
 // Timer, chat and var-transmit paths adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+export const FADE_OVERLAY_GROUP = 174;
 const MOUSE_FOLLOWING_TIMERS = new Set([4725]);
 
 export class WidgetTransmitProcessor {
-    constructor(widgetManager, executeScriptListener) {
+    constructor(widgetManager, executeScriptListener, isSceneHeld) {
+        this.isSceneHeld = isSceneHeld;
         this.widgetManager = widgetManager;
         this.executeScriptListener = executeScriptListener;
         this.clear();
     }
 
     clear() {
+        this.fadeDelayed = false;
+        this.heldFadeClose = undefined;
         this.pendingByGroup = new WeakMap();
         this.lastChatCycleByWidget = new WeakMap();
         this.chatCycle = 0;
@@ -115,12 +119,50 @@ export class WidgetTransmitProcessor {
         }
     }
 
+    onServerOpen(targetUid, groupId) {
+        if (groupId === FADE_OVERLAY_GROUP) this.fadeDelayed = false;
+        if (this.heldFadeClose?.targetUid === targetUid) this.heldFadeClose = undefined;
+    }
+
+    holdServerClose(targetUid, close) {
+        if (this.widgetManager.interfaceParents?.get(targetUid)?.group !== FADE_OVERLAY_GROUP ||
+            !this.isFadeWaiting()) return false;
+        this.heldFadeClose = {targetUid, close};
+        return true;
+    }
+
+    isFadeWaiting() {
+        if (this.isSceneHeld?.()) return true;
+        if (!this.fadeDelayed) return false;
+        const group = this.widgetManager.groups.get(FADE_OVERLAY_GROUP);
+        for (const widget of group?.widgets.values() ?? []) {
+            if (widget.onTimer?.[0] > 0 && !this.widgetManager.isEffectivelyHidden(widget.uid)) return true;
+        }
+        return false;
+    }
+
+    async runHeldFadeClose() {
+        const held = this.heldFadeClose;
+        if (!held || this.isFadeWaiting()) return;
+        this.heldFadeClose = undefined;
+        if (this.widgetManager.interfaceParents.get(held.targetUid)?.group === FADE_OVERLAY_GROUP) await held.close();
+    }
+
     async processWidgetTimers() {
+        await this.runHeldFadeClose();
+        const sceneHeld = this.isSceneHeld?.();
         const root = this.widgetManager.root;
         if (!root?.initialized) return;
         for (const group of this.widgetManager.groups.values()) {
             if (this.widgetManager.root !== root) return;
-            await this.runListeners(group, "onTimer", widget => !this.widgetManager.isEffectivelyHidden(widget.uid));
+            await this.runListeners(group, "onTimer", widget => {
+                if (this.widgetManager.isEffectivelyHidden(widget.uid)) return false;
+                if (sceneHeld && widget.uid >>> 16 === FADE_OVERLAY_GROUP) {
+                    this.fadeDelayed = true;
+                    return false;
+                }
+                return true;
+            });
         }
     }
 

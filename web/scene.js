@@ -183,13 +183,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
-        clientState, client: renderer.osrsClient, signal, parallelism: worker.size, readSquare, installSquare, hasTerrain,
+        clientState, client: renderer.osrsClient, signal, readSquare, installSquare, hasTerrain,
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
-        canReuseMap: (key, source, mesh) => mesh.sceneryVars === sceneryVars &&
+        canReuseMap: (key, source, mesh) =>
             mesh.locRevision === (source.locRevision ?? 0) &&
-            mesh.reloadVersion === renderer.locReloadVersions?.get(key),
+            (mesh.reloadVersion === renderer.locReloadVersions?.get(key) ||
+                renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key)),
         needsBorderUpdate,
     });
     const { terrain, recentSquares } = mapManager;
@@ -381,7 +382,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
         const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
             : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
-        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates, sceneryVars]);
+        const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
         return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
@@ -435,7 +436,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             scene = applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
                 build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
-                build.sceneLocUpdates, build.minimapVars]);
+                build.sceneLocUpdates]);
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
@@ -445,6 +446,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         square.locAnimationOverrides = build.locAnimationOverrides;
         square.locRevision = scene.locRevision ?? 0;
+        square.sceneryVars = build.minimapVars;
         square.reloadVersion = reloadVersion;
         // Keep the resident terrain edge. A later terrain stream can install newly loaded borders.
         if (square.edge === build.edge) square.variantKey = build.variantKey;
@@ -990,7 +992,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const eye = view.ray(0, 0).eye;
         const squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
-            : mapManager.isSquareDrawnAt(position.x, position.z);
+            : mapManager.isSquareDrawnAt(position.x + 0.5, position.z + 0.5);
         const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
             !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
         refreshMapGrid = false;
@@ -1325,6 +1327,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return candidates;
     }
 
+    renderer.instanceHost = instanceHost;
+    renderer.deckHost = deckHost;
     renderer.setMapManager(mapManager, scheduleDraw, npcCandidates, playerCandidates);
     renderer.refreshLocGeometry = batch => {
         if (disposed) return;
@@ -1416,12 +1420,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         },
         updateScenery(vars) {
             if (vars === sceneryVars) return;
+            const previous = sceneryVars;
             sceneryVars = instanceHost.sceneryVars = vars;
-            if (instanceHost.instance) {
-                const {templateChunks, regionX, regionY} = instanceHost.instance;
-                void loadInstanceScene(instanceHost, templateChunks, regionX, regionY)
-                    .catch(error => console.warn("Could not refresh instance scenery", error));
-            } else refreshMapWindow();
+            renderer.updateSceneryVars(previous, vars);
         },
         refreshGroundItemMeshes(store) {
             groundItems.updateGroundItemMeshes(store.getAllStacks(), store.types);
@@ -1519,6 +1520,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 renderer.minimapView = undefined;
                 renderer.osrsClient.sceneGeometry = undefined;
                 renderer.refreshLocGeometry = undefined;
+                renderer.instanceHost = undefined;
+                renderer.deckHost = undefined;
                 renderer.setMapManager(undefined);
             }
             mapManager.dispose();

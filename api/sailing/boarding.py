@@ -3,7 +3,7 @@
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_manager import dispose_boat, get_live_boat
 from api.stats.stats import STAT_SAILING, base_level
-from net.worldentity_info import adopt_tracked_boat
+from net.worldentity_info import adopt_tracked_boat, release_tracked_boat
 
 MOORED_RANGE = 15
 
@@ -69,6 +69,10 @@ def detach_deck(session):
 
 def moor_boat(session, record):
     """Leave an idle hull available for reboarding by its owner."""
+    # The same deck becomes the owner's moored boat. Keep its tracked
+    # pose so this tick sends an idle update instead of dropping the scene.
+    release_tracked_boat(session, record)
+    record.visibility_owner = session
     record.rider_session = None
     state = record.state
     state.speed = 0
@@ -90,6 +94,7 @@ def reattach_moored_boat(session, dock):
             or not boat_at_dock(record, dock)
             or not adopt_tracked_boat(session, record.we_index)):
         return None
+    record.visibility_owner = None
     record.rider_session = session
     attach_deck(session, record, steering=record.state)
     session.sailing_moored_boat = session.sailing_moored_slot = None
