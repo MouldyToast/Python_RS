@@ -8,10 +8,207 @@
 
 ## Current checkpoint
 
-**All nine roadmap items are complete.** The final responsibility was
-observer delivery and cleanup. Stop here until a new scope is agreed.
+**Engine consolidation is planned. No implementation has started.**
+The nine original passes are recorded under [completed work](#completed-work).
+Their checkmarks report the earlier implementations. The open tasks below
+track gaps found in the [reviewed branch at cfec4b5](https://github.com/MouldyToast/Python_RS/tree/cfec4b5e3d8a51c790ba0172bcd60d2a2457999c).
+
+**Next action when implementation is requested** — Start C1 only. Read
+[GroundObjRegistry.tick](engine/game/ground_obj.py) in full context. Trace
+delayed ammunition through world post-tick and reproduce a failed recipient
+write before editing. Follow [AGENTS.md](AGENTS.md) and stop after one
+verified responsibility.
+
+The review compared [OpenRune at 8151c2e][or] and the original objectives.
+All 102 focused tests passed. The additional reproductions used in-memory
+fixtures and injected failures. They still need committed regression tests.
+The review did not run the full suites or manual gameplay checks.
 
 ## Roadmap
+
+### Engine consolidation
+
+Work in order. C1–C9 cover engine responsibilities. B1 is a separate client
+follow-up. The item numbers in parentheses refer to the [original objectives](#original-objectives).
+Apply the [verification requirements](#verification-requirements) to each task.
+
+#### P0 — World continuity and logout
+
+- [ ] **C1. Keep world updates running after delivery failure (1, 9).**
+  [Ranged ammunition](api/combat/combat_manager/ranged_ammo.py) schedules a
+  drop. GroundObjRegistry adds it before sending, then retires scheduled work
+  after the loop. A broken pipe left one item and one pending drop. Retrying
+  produced two items. The exception can escape [world post-tick](engine/process/world_post_tick_process.py)
+  and terminate [GameCycle](engine/game_cycle.py). Audit [scenery expiry](engine/game/loc_world.py)
+  too. Callback exceptions can propagate there, though duplication was only
+  reproduced for drops.
+
+  **Verify** one committed drop across failure and retry, healthy recipients,
+  multiple due drops, a throwing scenery callback and a later healthy cycle.
+  Check expiry, clock advancement, zone cleanup and observer output. Preserve
+  the boundary between world mutation and per-session delivery.
+
+- [ ] **C2. Guarantee logout and isolate cleanup failures (1, 2, 8).**
+  [PlayerLogoutProcess](engine/process/player_logout_process.py) sets the
+  logout reason before cancellation and queues removal afterwards. A failing
+  movement completion left the session offline, registered and absent from
+  the removal queue. Retrying did nothing. Separately, a failed [friend
+  notification](api/social/social.py) stopped later [logout listeners](engine/events/event_bus.py).
+
+  **Verify** cancellation errors, repeated logout, disconnect, reconnect,
+  shutdown and slot reuse. Exercise movement, dialogue, production, timers,
+  combat, pets, traps and sailing. Ensure later cleanup still runs, saving
+  precedes resource disposal, and removal and close happen once. Preserve
+  ordinary event ordering and startup error reporting.
+
+#### P1 — Lifecycle, cancellation and movement
+
+- [ ] **C3. Recover from partial room replacement (6).**
+  [InstanceManager.swap_region](api/instances/instance_manager.py) allocates
+  the next room before [releasing the old one](api/instances/instance_region.py).
+  A release error left the session pointing at an inactive room, the new
+  allocation unclaimed and old callbacks eligible to run.
+
+  **Verify** failure at allocation, NPC cleanup, release and occupant movement.
+  Check both room and session callbacks, occupants, indexes, collision, drops,
+  scenery and region reuse. Prove successful swaps, recovery and teardown
+  leave no leaked allocation or runnable work for a retired room.
+
+- [ ] **C4. Respect newer skill actions during Hunter reset (2).**
+  [Hunter](content/skills/hunter/hunter.py) registers `_hunter_lay` for
+  [production cancellation](api/skills/production_task.py) but retains local
+  cancellation for `_hunter_relay`. A stationary reset restarted trap placement
+  after [Firemaking](content/skills/firemaking/firemaking.py) began, cancelling
+  ignition and leaving the log on the ground.
+
+  **Verify** both replacement orders, same-tick deadlines, movement, logout,
+  item replacement and exactly-once XP and inventory effects. Keep anchored
+  builds and refunds separate where their rules differ.
+
+- [ ] **C5. Cancel the route to invalid scenery (3).**
+  [Interaction validation](engine/interact/interaction_processor.py) discarded
+  a replaced loc but kept walking from X 3204 to 3205 towards 3207. Compare
+  OpenRune [PlayerInteractionProcessor][playerinteract] and `clearInteractionRoute`.
+
+  **Verify** replacement before and after movement with real pathfinding,
+  including item-on-loc, transformed scenery, invalid source slots and map
+  flag cleanup. Preserve a newer route, unhandled walk-only clicks, moving
+  targets, approach retries and unreachable feedback.
+
+- [ ] **C6. Align step-away selection with movement (5).**
+  [step_away](engine/game/movement.py) selected west without checking
+  `BLOCK_PLAYERS`. Execution rejected it for two ticks while east was open.
+  Compare [StepFactory][step] and the actual movement validator.
+
+  **Verify** Firemaking, Hunter and player combat with occupied first choice,
+  all sides blocked, overlapping blockers and removal. Preserve caller-specific
+  direction order, forced movement and NPC pass-through rules. Cache 2796
+  lacks server-only flags, so include explicit blocking fixtures.
+
+- [ ] **C7. Decide NPC hit validity by attack type (4).**
+  [Incoming hits](api/combat/hit/player_hit_processor.py) retain a deliberate
+  difference from [StandardPlayerHitProcessor](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/player/src/main/kotlin/org/rsmod/api/player/hit/processor/StandardPlayerHitProcessor.kt).
+  Ordinary melee and ranged hits both dealt three damage after same-object
+  respawn or type change and zero after deletion. OpenRune checks source UID
+  and HP for NPC melee specifically. Normal gameplay frequency is unverified.
+
+  **Verify** melee, ranged, magic and scripted impacts across death, deletion,
+  transformation, respawn and slot reuse. Check reflection, poison, impact
+  callbacks and retaliation. Record the intended rule and evidence for each
+  type before changing damage behaviour.
+
+#### P2 — Ownership and duplicate scheduling
+
+- [ ] **C8. Isolate world-owned state (6, 7, 9).**
+  With two service sets, the first world's controller and post-tick phases
+  ran the second world's scheduled callback and ground drop. Trace
+  [GameServer](game_server.py), instance and region managers, ground items,
+  [zone updates](engine/game/loc_world.py), [boats](api/sailing/boat_manager.py)
+  and [bots](api/cheat/bot.py). Region, zone, boat and bot isolation
+  still need independent checks.
+
+  **Verify** interleaved worlds with overlapping slots, coordinates and names,
+  then shutdown and restart one. Check callbacks, expiry, copied-zone lookup,
+  area flags, zone clearing, sailing and bot cleanup. Migrate affected callers
+  to existing world owners and search for remaining global access.
+
+- [ ] **C9. Review sailing trim timing (1, 2).**
+  [Trim](content/skills/sailing/sailing_trim.py) queues a four-tick loop
+  start and reasserts the player sequence every fourth boost tick through
+  [tick_helm](content/skills/sailing/sailing_helm.py). `register_trim_timer`
+  only logs. Confirm the actual output cadence before merging any work.
+
+  **Verify** player and helm loc animation timing separately, repeated boosts,
+  sail lowering, helm release, boat transfer, disembark and logout. Remove
+  only proven duplicates and unused registration calls.
+
+### Separate client follow-up
+
+- [ ] **B1. Audit browser modal and production replies (8, 9).**
+  [BrowserWidgetActions](net/browser_widget_actions.py) rejected skill menu
+  270, child 15, slot 1 despite an open modal, a granted pause event and a
+  registered [native handler](api/player_output/dialogs.py). The shared bus
+  only handles replies that reach it. Audit configured buttons and other
+  dialogue interfaces for similar gaps before individual skill refactors.
+
+  **Verify** the full browser-to-native path, including event recording,
+  component and slot permissions, quantity selection, configured-button
+  precedence, stale or duplicate replies, protection and closure. Compare
+  with fresh TSPS main and record its full SHA. Exercise both clients and
+  preserve server-side validation.
+
+### Original objectives
+
+These are the [original acceptance criteria](https://github.com/MouldyToast/Python_RS/blob/8e86ed9779e2b5c78497f4ea089694902fa53e2d/Python_RS-Engine-Refactor.md).
+Recheck the relevant criteria when closing each follow-up.
+
+- **1. Queue execution** — `engine/game/player_queue.py`. Identify which callbacks must run during delays, which must wait and which should be cancelled. Check same-tick ordering, modal closure and logout.
+- **2. Resumable actions** — `engine/game/movement.py`. Compare movement scripts, dialogues and production tasks. Check interruption, replacement, stale replies and cleanup exactly once.
+- **3. Interaction decisions** — `engine/interact/interaction_processor.py`. Trace approach and operation before and after movement. Exercise moving targets, missing handlers and unreachable tiles.
+- **4. NPC lifecycle** — `engine/game/npc_world.py`. Follow registration, behaviour, combat, death, respawn and removal. Check that delayed work cannot act on a reused slot.
+- **5. Movement and collision** — `engine/game/step_factory.py`. Trace movement restrictions and occupancy through spawn, steps, teleport and deletion. Check overlapping footprints and actors allowed to pass through.
+- **6. Controllers** — `engine/process/controller_main_process.py`. Compare instance and encounter scheduling. Check room replacement, teardown and cancellation before sharing execution.
+- **7. Area transitions** — `engine/process/player_main_process.py`. Trace existing area checks and coordinate conversion. Test entry, exit, instance swaps, stationary ticks and logout.
+- **8. Events and discovery** — `engine/events/event_bus.py`. Compare dispatch, registration and resumable handlers. Preserve discovery, handler precedence and duplicate protection.
+- **9. World cycle** — `engine/game_cycle.py`. Reconcile world scheduling, player processing order and observer updates. Verify clock boundaries, sailing, login and logout with both clients.
+
+### Verification requirements
+
+1. Confirm branch, current revision and pinned OpenRune
+   `8151c2e9709c64511d3fbdf4f476b2b48786c338`. Read the starting file,
+   trace direct and independent gameplay paths across content, API and engine,
+   and record the caller map, comparison, decisions and plan before edits.
+2. Characterise current behaviour and add regression tests for confirmed
+   defects. Exercise the owner, affected callers, registration, normal and
+   interrupted paths, stale state, rollback and cleanup. Isolate mutable
+   fixtures. Use `python -m unittest` for focused checks and
+   `python -m tools.verify` for grouped checks.
+3. Run `python -m tools.verify --full` for shared execution, queues,
+   movement, persistence, verification tools or broad or uncertain impact.
+   Use revision 243, cache 2796, Python 3.12+ and Node. Set both
+   `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache.
+   Keep Playwright isolated from CPU-heavy work.
+4. Login, protocol, tick order and client compatibility require full suites
+   plus relevant native and browser integration. Confirm both ran. Check
+   first login, Play, Escape and mobile bypass in the live sequence. Verify
+   visual changes in game or with the relevant profiler. Investigate failures,
+   skips and empty selections without weakening coverage.
+5. Search for bypasses again. Record migrated callers, removals, deliberate
+   exceptions, automated and manual coverage and any remaining gaps. Keep
+   unresolved tasks open. Follow AGENTS.md for diff reporting, fetch before
+   publishing, verify the remote commit and files, then stop. For review or
+   documentation only, check evidence, links, consistency and the diff.
+
+### Scope retained after review
+
+Keep item 7's Kourend, multiway, copied-zone and logout behaviour covered.
+No new area hierarchy was justified. Retain specialised movement generators,
+one-shot dialogue replies, combat clocks, active-region NPC simulation and
+encounter guards where lifetimes differ. Avoid adding a coroutine framework,
+plugin unloading or database services without a demonstrated gameplay need.
+Raid features remain paused.
+
+## Completed work
 
 - [x] **1. Queue execution** — Migrated alchemy, locked doors, sail transitions,
   chart completion and facility edits. Logout stops later player phases.
@@ -54,9 +251,9 @@ observer delivery and cleanup. Stop here until a new scope is agreed.
 - [x] **8. Events and discovery** — PluginScan replaced load_plugins and kept
   binding and startup order. Numbered operations share exact, transition and
   text precedence. Targeted item use validates on arrival. Configured buttons
-  can claim input before extended and plain buttons. Native and browser pause
-  replies now use one keyed bus per server for chat, skills, bank, construction,
-  nexus, boats, parties and Teleother. Removed the global map, duplicate
+  can claim input before extended and plain buttons. Pause replies reaching native dispatch
+  use one keyed bus per server for chat, skills, bank, construction, nexus,
+  boats, parties and Teleother. B1 tracks browser input coverage. Removed the global map, duplicate
   confirmation dispatch, unused DSL hooks and an unreachable GE command.
   Party handlers own membership and player lookup. Compared pinned EventBus,
   PluginScriptLoader, ResumePauseButtonHandler, ProtectedAccess and SkillingMenu.
