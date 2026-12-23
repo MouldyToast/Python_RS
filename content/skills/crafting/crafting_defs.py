@@ -99,11 +99,7 @@ ROCK_ID            = 968    # rock (sym: rock, verified rev-239 dump.obj)
 # GEM CUTTING
 # ════════════════════════════════════════════════════════════════
 # Semi-precious gems (opal, jade, red topaz) can shatter into a
-# crushed gem.  The crush formula (from OpenRune GemCuttingCrafting):
-#     base = (5 / 833) * crafting_level
-#     req  = 0.5 - (requirement * 0.0093)
-#     success if random() < base + req
-# On crush: 3.8 xp + crushed_gemstone (1633).
+# crushed gem for 3.8 XP.
 #
 # Amethyst is special: one uncut → multi-product menu (bolt tips,
 # arrowheads, javelin heads, dart tips) at staggered levels.

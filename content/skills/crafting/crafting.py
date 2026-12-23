@@ -13,7 +13,6 @@ from api.player_output.dialogs import (
 from api.player_output.output import _play_player_anim
 from api.player_output.ui_api import MAINMODAL, if_close_sub, if_open_main, mes, run_client_script
 from api.skills.skilling_products import award_skilling_product
-from api.skills.skill_xp import stat_advance
 from api.script.script_dsl import on_main_button, on_op_held_u
 from api.stats.stats import STAT_CRAFTING
 from api.skills import production_task
@@ -382,30 +381,15 @@ class CraftingPlugin(PluginScript):
         if gem is None:
             return
 
-        # Level check
-        level = session.stats[STAT_CRAFTING][0]
-        base_level = gem.gem.level
-        if level < base_level:
+        if session.stats[STAT_CRAFTING][0] < gem.gem.level:
             self._gem_level_msg(session, gem)
-            return
-
-        # Single-product gem with only 1 in inventory: skip menu
-        if len(gem.product_ids) == 1:
-            inv = _get_inv(session)
-            count = inv_count(inv, uncut)
-            if count == 1:
-                self._cut_gem(session, gem, 0, 1)
-                return
-            # Otherwise open the "how many" menu
+        elif len(gem.product_ids) == 1 and inv_count(_get_inv(session), uncut) == 1:
+            self._cut_gem(session, gem, 0, 1)
+        else:
             self._open_gem_menu(session, gem)
-            return
-
-        # Multi-product (amethyst): always open selection menu
-        self._open_gem_menu(session, gem)
 
     def _gem_level_msg(self, session, gem):
         name = self._obj_name(gem.uncut_id).lower()
-        # Pluralise like OpenRune's hasRequirements
         if name.endswith("y"):
             plural = name[:-1] + "ies"
         elif name.endswith("s") or name.endswith("x") or name.endswith("z"):
@@ -429,63 +413,46 @@ class CraftingPlugin(PluginScript):
             on_select=lambda player, slot, quantity: self._cut_gem(player, gem, slot, quantity),
         )
 
-    def _cut_gem(self, session, gem, slot, count):
-        """Start the gem-cutting production loop."""
-        # Check amethyst staggered level
-        level = session.stats[STAT_CRAFTING][0]
-        req = gem.gem.level + (2 * slot) if len(gem.product_ids) > 1 \
-            else gem.gem.level
-        if level < req:
-            mes(session,
-                f"You need a Crafting level of at least {req} to "
-                f"craft that.")
-            return
-
+    @staticmethod
+    def _can_cut_gem(session, gem, slot, *, verbose=False):
+        # Only amethyst has multiple slots, each two levels above the last.
+        required = gem.gem.level + 2 * slot
+        if session.stats[STAT_CRAFTING][0] < required:
+            if verbose:
+                mes(session, f"You need a Crafting level of at least {required} to craft that.")
+            return False
         inv = _get_inv(session)
-        if not inv_has(inv, gem.uncut_id):
-            return
+        return inv_has(inv, CHISEL_ID) and inv_has(inv, gem.uncut_id)
 
-        production_task.start(session, "crafting_task",
-            count=count,
+    def _cut_gem(self, session, gem, slot, count):
+        if not self._can_cut_gem(session, gem, slot, verbose=True):
+            return
+        production_task.start(
+            session, "crafting_task", count=count, anim=gem.gem.anim, cycle=2,
+            guard=lambda player: self._can_cut_gem(player, gem, slot),
             step=lambda player: self._gem_step(player, gem, slot),
-            anim=gem.gem.anim,
-            cycle=2,
-            guard=lambda player: inv_has(_get_inv(player), gem.uncut_id))
+        )
 
     def _gem_step(self, session, gem, slot):
-        """One gem cut. Return False to end the run."""
-        inv = _get_inv(session)
-        if not inv_has(inv, gem.uncut_id):
+        if not self._can_cut_gem(session, gem, slot):
             return False
 
-        req = gem.gem.level + (2 * slot) if len(gem.product_ids) > 1 \
-            else gem.gem.level
-        if session.stats[STAT_CRAFTING][0] < req:
-            return False
+        name = gem.product_names[slot].lower()
+        if gem.gem.crushable and not self._gem_success(session, gem.gem.level):
+            output, xp = (CRUSHED_GEM_ID, 1), CRUSH_XP
+            message = f"You mis-hit the chisel and smash the {name} to pieces!"
+        else:
+            output, xp = gem.product_ids[slot], gem.gem.xp
+            message = "You cut the amethyst." if len(gem.product_ids) > 1 else f"You cut the {name}."
 
-        crushed = gem.gem.crushable and not self._gem_success(session, gem.gem.level)
-        output = (CRUSHED_GEM_ID, 1) if crushed else gem.product_ids[slot]
-        if not inv_exchange(session, self.server, [(gem.uncut_id, 1)], [output]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, xp,
+                                      [(gem.uncut_id, 1)], [output]):
             mes(session, "You need some more free inventory space to do this.")
             return False
-        name = gem.product_names[slot].lower()
-        if crushed:
-            mes(session, f"You mis-hit the chisel and smash the {name} to pieces!")
-            stat_advance(session, STAT_CRAFTING, CRUSH_XP)
-        else:
-            if len(gem.product_ids) > 1:
-                name = "amethyst"
-            mes(session, f"You cut the {name}.")
-            stat_advance(session, STAT_CRAFTING, gem.gem.xp)
+        mes(session, message)
         return True
 
     def _gem_success(self, session, requirement):
-        """Semi-precious gem success check (opal/jade/red topaz).
-        From OpenRune GemCuttingCrafting.successful():
-            base = (5/833) × level
-            req  = 0.5 - (requirement × 0.0093)
-            success if random() < base + req
-        """
         level = session.stats[STAT_CRAFTING][0]
         base = (5.0 / 833.0) * level
         req = 0.5 - (requirement * 0.0093)

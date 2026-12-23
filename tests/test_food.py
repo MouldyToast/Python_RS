@@ -31,7 +31,7 @@ from api.player_output.interfaces import InterfaceState
 from api.player_output.ui_api import MAINMODAL, SIDEMODAL, if_close_sub, if_open_main_modal, translate_target
 from api.stats.stats import (
     STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_PRAYER, STAT_SAILING,
-    STAT_MAGIC, STAT_RANGED, STAT_STRENGTH, init_stats, xp_for_level,
+    STAT_CRAFTING, STAT_MAGIC, STAT_RANGED, STAT_STRENGTH, init_stats, xp_for_level,
 )
 from content.skills.construction.rooms.superior_garden import _pool_drink
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
@@ -280,6 +280,7 @@ class FoodTests(unittest.TestCase):
     def test_crafting_stack_overflow_keeps_gem_and_jewellery_materials(self):
         plugin = CraftingPlugin()
         plugin.server = self.server
+        self.inv[3] = (1755, 1)  # Chisel for the gem cut.
         gem = SimpleNamespace(uncut_id=21347, gem=SimpleNamespace(level=1, crushable=False, xp=3),
                               product_ids=[(21350, 15)], product_names=["arrowtips"])
         jewellery = SimpleNamespace(materials=[(2357, 1)], mould_id=1592, level=1,
@@ -290,7 +291,10 @@ class FoodTests(unittest.TestCase):
         ):
             with self.subTest(product=product):
                 self.inv[:3] = [(material, 1), (product, 2147483647), (1592, 1)]
+                xp = self.player.stats[STAT_CRAFTING][1]
                 self.assertFalse(step())
+                self.assertEqual(self.player.stats[STAT_CRAFTING][1], xp)
+                self.assertEqual(self.inv[1], (product, 2147483647))
                 self.assertEqual(self.inv[0], (material, 1))
                 self.inv[1] = None
                 self.assertTrue(step())

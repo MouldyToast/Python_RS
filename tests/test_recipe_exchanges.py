@@ -1319,6 +1319,79 @@ class RecipeTests(BankTestCase):
             self.use_on_loc(0, stove)
             cook.assert_called_once_with(self.player, cooking._nodes[raw], cooking._surfaces[stove], 1)
 
+    def start_gems(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+
+        plugin = CraftingPlugin()
+        plugin.startup(self.bus, self.server)
+        self.player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
+        return plugin
+
+    def test_gem_repeats_award_cut_and_crush_before_each_message(self):
+        plugin = self.start_gems()
+        self.player.stats[STAT_CRAFTING][0] = 50
+        self.backpack[2] = (1625, 1)
+        self.use(1625, 1755)
+        self.reply(2)
+        initial = self.player.stats[STAT_CRAFTING][1]
+        results = []
+
+        def record(player, message):
+            results.append((message, inv_count(self.backpack, 1609), inv_count(self.backpack, 1633),
+                            player.stats[STAT_CRAFTING][1] - initial))
+
+        with (patch.object(plugin.rng, "random", side_effect=[0.0, 0.999]),
+              patch("content.skills.crafting.crafting.mes", side_effect=record)):
+            self.ticks(1)
+            self.assertEqual(inv_count(self.backpack, 1625), 2)
+            self.ticks(2)
+            self.assertEqual(inv_count(self.backpack, 1625), 1)
+            self.ticks(2)
+        self.assertEqual(results, [
+            ("You cut the opal.", 1, 0, 1500),
+            ("You mis-hit the chisel and smash the opal to pieces!", 1, 1, 1880),
+        ])
+        self.assertEqual(inv_count(self.backpack, 1755), 1)
+        self.assertIsNone(self.player.crafting_task)
+
+    def test_gem_single_cut_stops_before_roll_if_chisel_is_lost(self):
+        plugin = self.start_gems()
+        self.player.stats[STAT_CRAFTING][0] = 50
+        self.use(1755, 1625)
+        self.ticks(1)
+        self.backpack[0] = None
+        xp = self.player.stats[STAT_CRAFTING][1]
+        with patch.object(plugin.rng, "random", return_value=0.0) as roll:
+            self.ticks(1)
+            roll.assert_not_called()
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[1], (1625, 1))
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], xp)
+
+    def test_gem_amethyst_rechecks_selected_level_tool_and_interruption(self):
+        self.start_gems()
+        xp = self.player.stats[STAT_CRAFTING][1]
+        for change in ("before_reply", "boost", "walk", "complete"):
+            with self.subTest(change=change):
+                self.player.stats[STAT_CRAFTING][0] = 89
+                self.use(1755, 21347)
+                if change == "before_reply":
+                    self.backpack[0] = None
+                self.reply(1, slot=3)
+                if change == "before_reply":
+                    self.assertIsNone(getattr(self.player, "crafting_task", None))
+                self.ticks(1)
+                if change == "boost":
+                    self.player.stats[STAT_CRAFTING][0] = 88
+                elif change == "walk":
+                    self.walk_click()
+                self.ticks(2)
+                self.assertIsNone(getattr(self.player, "crafting_task", None))
+                complete = change == "complete"
+                self.assertEqual(inv_count(self.backpack, 21347), 0 if complete else 1)
+                self.assertEqual(inv_count(self.backpack, 25853), 8 if complete else 0)
+                self.assertEqual(self.player.stats[STAT_CRAFTING][1] - xp, 6000 if complete else 0)
+
     def open_gold(self):
         from content.skills.crafting.crafting import CraftingPlugin
 
