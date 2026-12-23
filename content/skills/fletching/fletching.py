@@ -7,6 +7,7 @@ from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
 from api.skills import production_task
+from api.skills.recipe_definitions import item_name, positive_quantity
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FLETCHING
 from content.skills.fletching.fletching_defs import (
@@ -41,7 +42,49 @@ class FletchingPlugin(PluginScript):
 
     # ── registration ────────────────────────────────────────────
 
+    @staticmethod
+    def _validate_recipes(server):
+        for item in (KNIFE, CHISEL, HAMMER, CELASTRUS_BARK, BATTLESTAFF, ACHEY_LOGS,
+                     WOLF_BONES, OGRE_SHAFT, WOLFBONE_TIPS, UNSTRUNG_COMP, BOW_STRING, COMP_OGRE_BOW):
+            item_name(server, item)
+
+        for log_id, (_, recipes) in LOG_BY_ID.items():
+            item_name(server, log_id)
+            if not recipes:
+                raise ValueError(f"Log {log_id} has no products")
+            for recipe in recipes:
+                if recipe.material != log_id:
+                    raise ValueError(f"Log {log_id} cannot consume material {recipe.material}")
+                item_name(server, recipe.product)
+                positive_quantity(recipe.material_qty, f"Log {log_id} cost for {recipe.product}")
+                positive_quantity(recipe.product_qty, f"Log {log_id} yield for {recipe.product}")
+
+        for bow in BOW_STRINGING:
+            for item in (bow.string, bow.unstrung, bow.product):
+                item_name(server, item)
+        for crossbow in XBOW_ASSEMBLY:
+            for item in (crossbow.stock, crossbow.limbs, crossbow.product):
+                item_name(server, item)
+        for tip in BOLT_TIP_CUTTING:
+            item_name(server, tip.gem)
+            item_name(server, tip.product)
+            positive_quantity(tip.product_qty, f"Bolt tip {tip.product}")
+
+        for pair, recipes in AMMO_BY_PAIR.items():
+            if not recipes:
+                raise ValueError(f"Ammo pair {pair} has no products")
+            for ammo in recipes:
+                inputs = frozenset(item for item, _ in ammo.materials)
+                if len(ammo.materials) != 2 or len(inputs) != 2 or inputs != pair:
+                    raise ValueError(f"Ammo {ammo.product} needs two materials matching {pair}")
+                item_name(server, ammo.product)
+                positive_quantity(ammo.product_qty, f"Ammo {ammo.product} yield")
+                for item, count in ammo.materials:
+                    item_name(server, item)
+                    positive_quantity(count, f"Ammo {ammo.product} cost for {item}")
+
     def startup(self, bus, server):
+        self._validate_recipes(server)
         self.server = server
 
         for log_id in LOG_BY_ID:
@@ -86,7 +129,7 @@ class FletchingPlugin(PluginScript):
             title=title,
             mode=MODE_MAKE,
             options=[
-                SkillOption(item_id=recipe.product, label=self._obj_name(recipe.product), recipe=recipe)
+                SkillOption(item_id=recipe.product, label=item_name(self.server, recipe.product), recipe=recipe)
                 for recipe in products
             ],
             on_select=self._start_log_cut,
@@ -104,7 +147,7 @@ class FletchingPlugin(PluginScript):
             mes(session, self.NO_SPACE_MSG)
             return False
         stat_advance(session, self.STAT, recipe.xp)
-        product_name = self._obj_name(recipe.product).lower()
+        product_name = item_name(self.server, recipe.product).lower()
         vowel = product_name[0] in "aeiou" if product_name else False
         if recipe.product_qty > 1:
             msg = (f"You carefully cut the wood into "
@@ -132,7 +175,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many would you like to make?",
             mode=MODE_STRING,
-            options=[SkillOption(item_id=bow.product, label=self._obj_name(bow.product), recipe=bow)],
+            options=[SkillOption(item_id=bow.product, label=item_name(self.server, bow.product), recipe=bow)],
             on_select=self._start_bow_string,
         )
 
@@ -173,7 +216,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=crossbow.product, label=self._obj_name(crossbow.product), recipe=crossbow)],
+            options=[SkillOption(item_id=crossbow.product, label=item_name(self.server, crossbow.product), recipe=crossbow)],
             on_select=self._start_crossbow_assembly,
         )
 
@@ -241,7 +284,7 @@ class FletchingPlugin(PluginScript):
                 session,
                 title=f"How many sets of {ammo.type.set_size}?",
                 mode=MODE_MAKE,
-                options=[SkillOption(item_id=ammo.product, label=self._obj_name(ammo.product), recipe=ammo)],
+                options=[SkillOption(item_id=ammo.product, label=item_name(self.server, ammo.product), recipe=ammo)],
                 max_quantity=self._ammo_sets(ammo, available),
                 on_select=self._start_ammo,
             )
@@ -274,7 +317,7 @@ class FletchingPlugin(PluginScript):
         else:
             attachment, target = "feather", 0
 
-        material = self._obj_name(ammo.materials[target][0]).lower()
+        material = item_name(self.server, ammo.materials[target][0]).lower()
         if count == 1:
             article = "an" if attachment.startswith("a") else "a"
             prefix = "an" if material and material[0] in "aeiou" else "a"
@@ -301,7 +344,7 @@ class FletchingPlugin(PluginScript):
             session,
             title=f"How many sets of {bolt_tip.product_qty} will you make?",
             mode=MODE_CUT,
-            options=[SkillOption(item_id=bolt_tip.product, label=self._obj_name(bolt_tip.product), recipe=bolt_tip)],
+            options=[SkillOption(item_id=bolt_tip.product, label=item_name(self.server, bolt_tip.product), recipe=bolt_tip)],
             on_select=self._start_bolt_tip,
         )
 
@@ -339,7 +382,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=BATTLESTAFF, label=self._obj_name(BATTLESTAFF))],
+            options=[SkillOption(item_id=BATTLESTAFF, label=item_name(self.server, BATTLESTAFF))],
             on_select=self._start_celastrus,
         )
 
@@ -377,7 +420,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many logs do you wish to fletch?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=OGRE_SHAFT, label=self._obj_name(OGRE_SHAFT))],
+            options=[SkillOption(item_id=OGRE_SHAFT, label=item_name(self.server, OGRE_SHAFT))],
             on_select=self._start_ogre_shaft,
         )
 
@@ -407,7 +450,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many bones do you wish to fletch?",
             mode=MODE_CUT,
-            options=[SkillOption(item_id=WOLFBONE_TIPS, label=self._obj_name(WOLFBONE_TIPS))],
+            options=[SkillOption(item_id=WOLFBONE_TIPS, label=item_name(self.server, WOLFBONE_TIPS))],
             on_select=self._start_wolfbone,
         )
 
@@ -438,7 +481,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=UNSTRUNG_COMP, label=self._obj_name(UNSTRUNG_COMP))],
+            options=[SkillOption(item_id=UNSTRUNG_COMP, label=item_name(self.server, UNSTRUNG_COMP))],
             on_select=self._start_comp_create,
         )
 
@@ -468,7 +511,7 @@ class FletchingPlugin(PluginScript):
             session,
             title="How many would you like to make?",
             mode=MODE_STRING,
-            options=[SkillOption(item_id=COMP_OGRE_BOW, label=self._obj_name(COMP_OGRE_BOW))],
+            options=[SkillOption(item_id=COMP_OGRE_BOW, label=item_name(self.server, COMP_OGRE_BOW))],
             on_select=self._start_comp_string,
         )
 
@@ -554,9 +597,3 @@ class FletchingPlugin(PluginScript):
             anim=COMP_OGRE_STRING_ANIM, cycle=2,
             guard=lambda player: (inv_has(_get_inv(player), UNSTRUNG_COMP)
                              and inv_has(_get_inv(player), BOW_STRING)))
-
-    def _obj_name(self, obj_id):
-        defn = self.server.entity_defs.objs.get(obj_id)
-        if defn and defn.name:
-            return defn.name
-        return f"item {obj_id}"

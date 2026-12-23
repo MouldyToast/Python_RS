@@ -48,6 +48,7 @@ __all__ = ["ContainerPlugin"]
 import logging
 
 from api.parsers.sym_resolve import resolve_sym
+from api.skills.recipe_definitions import item_name
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_loc_u_obj
 from engine.events.event_bus import PluginScript
@@ -133,7 +134,7 @@ class ContainerPlugin(PluginScript):
         for empty, full in VESSELS.items():
             eid = resolve_sym("obj", empty)
             self._fill[eid] = resolve_sym("obj", full)
-            self._names[eid] = self._obj_name(server, eid, empty)
+            self._names[eid] = item_name(server, eid).lower()
             on_op_loc_u_obj(bus, eid, self._on_fill)
         self._empty = {}
         for full, empty in EMPTIABLE.items():
@@ -142,13 +143,6 @@ class ContainerPlugin(PluginScript):
             on_op_held(bus, 4, fid, self._on_empty)
         logger.info(f"ContainerPlugin: {len(self._fill)} vessel(s), "
                     f"{len(self._sources)} source loc(s)")
-
-    def _obj_name(self, server, obj_id, sym):
-        defn = server.entity_defs.objs.get(obj_id)
-        if defn is None or not defn.name:
-            raise ValueError(f"ContainerPlugin: obj {sym!r} ({obj_id}) "
-                             f"has no definition/name")
-        return defn.name.lower()
 
     def _on_fill(self, session=None, info=None, **_):
         """A vessel used on some loc. We own the obj id globally, so a

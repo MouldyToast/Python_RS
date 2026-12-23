@@ -9,6 +9,7 @@ from api.player_output.dialogs import SkillOption, bind_make_quantity, init_make
 from api.player_output.ui_api import close_modals, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
+from api.skills.recipe_definitions import item_name, positive_quantity
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_SMITHING
 from api.inv_plugin.inventory_api import inv_exchange
@@ -111,36 +112,31 @@ class SmithingPlugin(SkillPlugin):
 
     def _resolve_data(self, server):
         enums = server.dumps_loader.enums
-        e_level = enums[ENUM_LEVEL]["str_values"]
-        e_bars = enums[ENUM_BARS]["str_values"]
-        e_qty = enums[ENUM_QTY]["str_values"]
 
-        def obj_name(obj_id, sym):
-            defn = server.entity_defs.objs.get(obj_id)
-            if defn is None or not defn.name:
-                raise ValueError(f"SmithingPlugin: obj {sym!r} "
-                                 f"({obj_id}) has no definition/name")
-            return defn.name
+        def product_value(enum_id, symbol):
+            try:
+                value = int(enums[enum_id]["str_values"][symbol])
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f"Smithing enum {enum_id}: missing or invalid {symbol}") from error
+            if enum_id == ENUM_LEVEL:
+                # Bronze dagger and axe are encoded as level zero in cache 2796.
+                if value < 0:
+                    raise ValueError(f"Smithing enum {enum_id}: negative level for {symbol}")
+                return max(1, value)
+            return positive_quantity(value, f"Smithing enum {enum_id}: {symbol}")
 
         for index, bar_sym in BAR_ORDER.items():
             bar_id = resolve_sym("obj", bar_sym)
-            bar_name = obj_name(bar_id, bar_sym)
+            bar_name = item_name(server, bar_id)
             products = {}
             for child, prod_sym in GRID[bar_sym].items():
                 pid = resolve_sym("obj", prod_sym)
-                try:
-                    level = max(1, int(e_level[prod_sym]))
-                    bars = int(e_bars[prod_sym])
-                except KeyError:
-                    raise ValueError(
-                        f"SmithingPlugin: {prod_sym!r} missing from "
-                        f"cache enum 845/846 — grid out of date")
                 products[child] = _Product(
                     obj_id=pid,
-                    name=obj_name(pid, prod_sym),
-                    level=level,
-                    bars=bars,
-                    qty=max(1, int(e_qty.get(prod_sym, 1))))
+                    name=item_name(server, pid),
+                    level=product_value(ENUM_LEVEL, prod_sym),
+                    bars=product_value(ENUM_BARS, prod_sym),
+                    qty=product_value(ENUM_QTY, prod_sym))
                 self._product_children.add(child)
             self._bars[index] = _Bar(
                 index=index,
@@ -152,13 +148,16 @@ class SmithingPlugin(SkillPlugin):
 
         for bar_sym, level, xp, mats in SMELTABLE:
             bar_id = resolve_sym("obj", bar_sym)
+            if not mats:
+                raise ValueError(f"Smelting {bar_sym} requires materials")
             resolved_mats = []
             for mat_sym, count in mats:
                 mid = resolve_sym("obj", mat_sym)
-                resolved_mats.append((mid, count, obj_name(mid, mat_sym)))
+                positive_quantity(count, f"Smelting {bar_sym} cost for {mat_sym}")
+                resolved_mats.append((mid, count, item_name(server, mid)))
             self._smelt.append(_Smelt(
                 obj_id=bar_id,
-                name=obj_name(bar_id, bar_sym),
+                name=item_name(server, bar_id),
                 level=level, xp=xp,
                 materials=tuple(resolved_mats)))
 
@@ -173,10 +172,15 @@ class SmithingPlugin(SkillPlugin):
         self._ammo_mould_id = resolve_sym("obj", AMMO_MOULD)
         self._double_mould_id = resolve_sym("obj", DOUBLE_AMMO_MOULD)
         self._steel_bar_id = resolve_sym("obj", "steel_bar")
-        steel_name = obj_name(self._steel_bar_id, "steel_bar")
+        for tool in (*self._hammer_ids, self._ring_id, *self._gauntlet_ids,
+                     self._ammo_mould_id, self._double_mould_id):
+            item_name(server, tool)
+        positive_quantity(CANNONBALL_QTY, CANNONBALL)
+        positive_quantity(CANNONBALL_DOUBLE_QTY, f"{CANNONBALL} double mould")
+        steel_name = item_name(server, self._steel_bar_id)
         self._cannonball_smelt = _Smelt(
             obj_id=self._cannonball_id,
-            name=obj_name(self._cannonball_id, CANNONBALL),
+            name=item_name(server, self._cannonball_id),
             level=CANNONBALL_LEVEL, xp=CANNONBALL_XP,
             materials=((self._steel_bar_id, 1, steel_name),))
 

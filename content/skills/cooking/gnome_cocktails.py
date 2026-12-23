@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
+from api.skills.recipe_definitions import item_name
 from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
@@ -55,6 +56,7 @@ class GnomeCocktailPlugin(PluginScript):
         self._glass_id = resolve_sym("obj", GLASS_SYM)
         self._cocktails = []
         for recipe in COCKTAILS:
+            garnishes = tuple(resolve_sym("obj", symbol) for symbol in recipe.garnish)
             drink = _Cocktail(
                 cocktail=recipe,
                 button_id=resolve_sym("obj", recipe.button),
@@ -63,10 +65,8 @@ class GnomeCocktailPlugin(PluginScript):
                     (resolve_sym("obj", symbol), amount)
                     for symbol, amount in recipe.ingredients),
                 poured_id=resolve_sym("obj", recipe.poured),
-                garnish_ids=tuple(resolve_sym("obj", symbol)
-                                  for symbol in recipe.garnish),
-                garnish_names=tuple(self._garnish_name(server, symbol)
-                                    for symbol in recipe.garnish))
+                garnish_ids=garnishes,
+                garnish_names=tuple(self._garnish_name(server, item) for item in garnishes))
             self._cocktails.append(drink)
             on_op_held(bus, 1, drink.mixed_id,
                        lambda session=None, drink=drink, **kw:
@@ -85,15 +85,10 @@ class GnomeCocktailPlugin(PluginScript):
         logger.info(f"GnomeCocktailPlugin: {len(COCKTAILS)} "
                     f"cocktail(s)")
 
-    def _garnish_name(self, server, sym):
+    def _garnish_name(self, server, obj_id):
         """Zenyte's guidance-line naming: obj name lowered, with the
         cream pot reading as plain 'cream'."""
-        obj_id = resolve_sym("obj", sym)
-        defn = server.entity_defs.objs.get(obj_id)
-        if defn is None or not defn.name:
-            raise ValueError(f"GnomeCocktailPlugin: obj {sym!r} "
-                             f"({obj_id}) has no definition/name")
-        name = defn.name.lower()
+        name = item_name(server, obj_id).lower()
         return "cream" if "pot" in name else name
 
     def _on_mix_op(self, session=None, slot=None, obj_id=None, **_):

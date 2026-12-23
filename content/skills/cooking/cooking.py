@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
+from api.skills.recipe_definitions import item_name
 from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
@@ -87,13 +88,13 @@ class CookingPlugin(SkillPlugin):
                           if food.burnt else None),
                 byproduct_id=(resolve_sym("obj", food.byproduct)
                               if food.byproduct else None),
-                name=self._obj_name(server, cooked_id, food.cooked),
+                name=item_name(server, cooked_id),
             )
         # Variant _Foods share a FOODS raw, so they resolve here but
         # live OUTSIDE the nodes dict (its duplicate-raw check must
         # keep protecting the base table). _offers() merges them in.
         sinew_id = resolve_sym("obj", SINEW_SYM)
-        sinew_name = self._obj_name(server, sinew_id, SINEW_SYM)
+        sinew_name = item_name(server, sinew_id)
         for entry in nodes.values():
             if entry.food.sinew:
                 # Same food row (level/xp/burn), product = sinew.
@@ -108,7 +109,7 @@ class CookingPlugin(SkillPlugin):
             food=pk, raw_id=pk_raw, cooked_id=pk_cooked,
             burnt_id=resolve_sym("obj", pk.burnt),
             byproduct_id=None,
-            name=self._obj_name(server, pk_cooked, pk.cooked))
+            name=item_name(server, pk_cooked))
         for surf in SURFACES:
             loc_id = resolve_sym("loc", surf.loc)
             if loc_id in self._surfaces:
@@ -120,14 +121,6 @@ class CookingPlugin(SkillPlugin):
             resolve_sym("obj", s) for s in CAPE_SYMS)
         self._gauntlets_id = resolve_sym("obj", GAUNTLETS_SYM)
         return nodes
-
-    @staticmethod
-    def _obj_name(server, obj_id, sym):
-        defn = server.entity_defs.objs.get(obj_id)
-        if defn is None or not defn.name:
-            raise ValueError(f"CookingPlugin: obj {sym!r} ({obj_id}) "
-                             f"has no definition/name")
-        return defn.name
 
     def _register_hooks(self, bus, server):
         # Table 2: the surfaces, kind="loc". Claims every range/fire

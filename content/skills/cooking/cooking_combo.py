@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
+from api.skills.recipe_definitions import item_name
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
@@ -66,21 +67,12 @@ class CookingComboPlugin(PluginScript):
                    resolve_sym("obj", ret) if ret else None)
                   for sym, ret in group)
             for group in combo.inputs)
-        tools = tuple(
-            (resolve_sym("obj", sym), self._obj_name(server, sym))
-            for sym in combo.tools)
+        tool_ids = (resolve_sym("obj", sym) for sym in combo.tools)
+        tools = tuple((item, item_name(server, item)) for item in tool_ids)
         product_id = resolve_sym("obj", combo.product)
         return _Combo(combo=combo, product_id=product_id,
                       inputs=inputs, tool_ids=tools,
-                      name=self._obj_name(server, combo.product))
-
-    def _obj_name(self, server, sym):
-        obj_id = resolve_sym("obj", sym)
-        defn = server.entity_defs.objs.get(obj_id)
-        if defn is None or not defn.name:
-            raise ValueError(f"CookingComboPlugin: obj {sym!r} "
-                             f"({obj_id}) has no definition/name")
-        return defn.name
+                      name=item_name(server, product_id))
 
     @staticmethod
     def _trigger_pairs(recipe):

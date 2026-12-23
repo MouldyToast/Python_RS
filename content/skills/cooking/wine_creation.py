@@ -5,6 +5,7 @@ import random
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
+from api.skills.recipe_definitions import item_name
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.inv_plugin.inventory_api import bank_exchange, inv_exchange
 from api.obj_plugin.obj_take import take_ground_obj
@@ -75,13 +76,14 @@ class WineCreationPlugin(PluginScript):
 
         jug_id = self._jug_id = resolve_sym("obj", JUG_WATER_SYM)
         for definition in WINES:
+            unfermented_id = resolve_sym("obj", definition.unfermented)
             wine = _Wine(
                 recipe=definition,
                 grapes_id=resolve_sym("obj", definition.grapes),
-                unfermented_id=resolve_sym("obj", definition.unfermented),
+                unfermented_id=unfermented_id,
                 good_id=resolve_sym("obj", definition.good),
                 bad_id=resolve_sym("obj", definition.bad),
-                name=self._obj_name(server, definition.unfermented),
+                name=item_name(server, unfermented_id),
             )
             on_op_held_u(bus, wine.grapes_id, jug_id,
                          lambda session, wine=wine, **_: self._on_pair(session, wine))
@@ -90,14 +92,6 @@ class WineCreationPlugin(PluginScript):
                           lambda session, info, wine=wine, **_: self._on_take(session, info, wine))
         production_task.bind(bus, "wine_task")
         logger.info(f"WineCreationPlugin: {len(WINES)} wine(s)")
-
-    def _obj_name(self, server, sym):
-        obj_id = resolve_sym("obj", sym)
-        defn = server.entity_defs.objs.get(obj_id)
-        if defn is None or not defn.name:
-            raise ValueError(f"WineCreationPlugin: obj {sym!r} "
-                             f"({obj_id}) has no definition/name")
-        return defn.name
 
     def _on_pair(self, session, wine):
         inv = _get_inv(session)

@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
+from api.skills.recipe_definitions import item_name
 from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
@@ -58,20 +59,12 @@ class MilkChurningPlugin(PluginScript):
 
         self._ids = [resolve_sym("obj", product.sym) for product in LADDER]
         self._bucket_id = resolve_sym("obj", BUCKET_SYM)
-        self._names = [self._obj_name(server, product.sym) for product in LADDER]
+        self._names = [item_name(server, item) for item in self._ids]
         for loc_sym in CHURN_LOCS:
             on_op_loc(bus, 1, loc_sym, self._on_churn_op)
         production_task.bind(bus, "churn_task")
         logger.info(f"MilkChurningPlugin: {len(CHURN_LOCS)} churn "
                     f"loc(s)")
-
-    def _obj_name(self, server, sym):
-        obj_id = resolve_sym("obj", sym)
-        defn = server.entity_defs.objs.get(obj_id)
-        if defn is None or not defn.name:
-            raise ValueError(f"MilkChurningPlugin: obj {sym!r} "
-                             f"({obj_id}) has no definition/name")
-        return defn.name
 
     def _on_churn_op(self, session=None, dispatcher=None, info=None,
                      **_):

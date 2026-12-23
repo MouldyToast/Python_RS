@@ -6,11 +6,11 @@
 
 ## Current checkpoint
 
-**Open — A1.** Tool checks, ammunition batch sizing and timing, and
-registration are complete. Next compare recipe validation in
-[Smithing][sm] `_resolve_data` with the authored Fletching tables. Trace
-missing symbols, invalid quantities and outputs before proposing any
-common check. Keep A2 pending.
+**Open — A1.** Tool checks, ammunition batch sizing and timing,
+registration and recipe definition validation are complete. Next compare
+selection and quantity replies from Fletching `_on_knife_log` and
+[Smithing][sm] `_open_anvil` through `_smith_product`. Trace the same
+reply handling in jewellery and the workbench. Keep A2 pending.
 
 The [source inventory](#source-inventory-at-the-planning-baseline)
 covers 19 skill directories with 130 tracked Python files. Group E adds
@@ -66,11 +66,52 @@ Read [fletching.py][fl] and [smithing.py][sm] alongside their sibling definition
 | Responsibility | Fletching | Smithing | Review decision |
 |---|---|---|---|
 | Registration | PluginScript registers held item pairs via on_op_held_u. Direct callbacks and partials bind the recipe or ID. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Held pairs and location verbs require different dispatch rules. See the registration result below. |
-| Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Keep source-specific decoding near its definitions. Compare validation of missing items, positive quantities and valid outputs. |
+| Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Share named item and positive count checks before registration. Keep trigger matching and enum joins local. |
 | Selection | Log menus offer products. Ammo may run immediately or ask for sets. | Anvils remember a bar type or use an explicitly selected bar. Furnaces open a skill menu and prioritise cannonballs with a mould and steel. | Keep bar selection and ammunition policy local. Compare the quantity and reply plumbing with jewellery and the workbench. |
 | Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
 | Validation | _on_knife_log checks the knife. _log_cut_step rechecks the knife, material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
 | Payment and reward | _make_ammo scales material costs by batch and XP by produced units. Ogre shafts and wolfbone tips have random yields. | _smith_step awards XP per bar. Failed iron can consume ore with no output or XP. Gold equipment and double moulds change rewards. | Preserve inv_exchange and stat_advance. Keep success rolls, reward units and messages with the recipe. Test a full inventory and a failed exchange. |
+
+#### A1 result — recipe definition validation
+
+Baseline `b25ff82a2f919eec7bc64f07532fa27085e2c981` on rev243_refactor.
+Compared OpenRune `8151c2e9709c64511d3fbdf4f476b2b48786c338`.
+GameServer loads obj.sym, dump.obj and dump.enum before PluginScan.
+Smithing resolves the grid by bar and child. The menu and _can_smith use
+level and bar count, _smith_step exchanges for the declared yield and pays
+XP per bar. Furnace guards index the first material. Fletching's held
+pairs select authored products, with ammo division before exchange.
+inv_plan_exchange rejects nonpositive counts only at payment and does
+not require a named output. Cancellation and task identity cannot repair
+bad definitions. BuildRequirements intentionally ignores zero rows.
+
+Reproduced missing or zero enum 844 yielding one bronze nail instead of
+15, zero bar cost and negative level surviving startup, and invalid log
+costs, yields and missing output 999999 registering all 119 pairs.
+Pinned SmithingData.productMeta omits incomplete joins. AnvilSmithingScript
+divides by barCount and awards numProduced. SmeltingScript and
+CannonBallScript keep ore and mould rules local. FletchingDefinitions
+maps typed objects and defaults absent input amounts to one. FletchingRecipe
+uses input counts as divisors. FletchingAction and SkillingProducts
+transact before XP. Preserve the explicit Python grid and reject malformed
+rows at startup rather than leaving a clickable incomplete recipe.
+
+Both plugins now validate before registration. Shared checks in
+`api/skills/recipe_definitions.py` require named items and positive integer
+counts. Fletching checks trigger agreement and every alternative before
+binding. Smithing requires all three enum values and preserves the two
+level-zero bronze entries as playable at level one. Removed the default
+yield, Fletching label fallback and duplicate strict lookups in Cooking,
+combos, cocktails, churning, wine and containers. Optional display labels,
+packed workbench data, dynamic yields and payment rules remain separate.
+
+Cache 2796 matched all 362 distinct item references and all 468 grid
+values. No data changes. Eight regression tests cover malformed definitions
+and packed grid parity. Additional automated probes exercised 238 ordered
+Fletching paths, all 156 anvil exchanges including XP and hammer retention,
+vessel filling and emptying, and repeated server startup with unchanged
+registrations. Full verification passed 2,105 Python tests, 360 Node tests
+and the live Chromium login journey without skips. No manual playtest.
 
 #### A1 result — registration and handler selection
 
