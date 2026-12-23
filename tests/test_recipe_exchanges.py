@@ -531,6 +531,135 @@ class RecipeTests(BankTestCase):
                 animate.reset_mock()
         self.assertIsNone(self.player.smithing_task)
 
+    def start_fletching(self):
+        from content.skills.fletching.fletching import FletchingPlugin
+
+        plugin = FletchingPlugin()
+        plugin.startup(self.bus, self.server)
+        self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
+        return plugin.STAT
+
+    def test_fletching_requires_held_tool_at_each_payment(self):
+        stat = self.start_fletching()
+        recipes = ((946, 1511, 52, 3), (1755, 1609, 45, 4),
+                   (946, 2862, 2864, 3), (1755, 2859, 2861, 3))
+        for tool, material, product, cycle in recipes:
+            for loss in ("menu", "delay", "repeat"):
+                with self.subTest(tool=tool, material=material, loss=loss):
+                    self.backpack.clear()
+                    self.backpack[2] = (material, 1)
+                    self.use(tool, material)
+                    if loss == "menu":
+                        self.backpack[0] = None
+                    self.reply(2)
+                    self.assertIsNotNone(self.player.fletching_task)
+                    if loss == "delay":
+                        self.ticks(1)
+                    elif loss == "repeat":
+                        self.ticks(cycle)
+                        self.assertEqual(inv_count(self.backpack, material), 1)
+                        self.assertGreater(inv_count(self.backpack, product), 0)
+                        self.assertEqual(inv_count(self.backpack, tool), 1)
+                    self.backpack[0] = None
+                    before = self.backpack[:]
+                    xp = self.player.stats[stat][1]
+                    with patch("content.skills.fletching.fletching.mes") as message:
+                        self.ticks(cycle)
+                        self.assertEqual(self.backpack[:], before)
+                        self.assertEqual(self.player.stats[stat][1], xp)
+                        self.assertIsNone(self.player.fletching_task)
+                        message.assert_not_called()
+
+    def test_fletching_drop_closes_menu_or_cancels_pending_payment(self):
+        from api.combat.combat_weapon.combat_equipment import EquipmentDefs
+        from api.inv_plugin.combat_equipment_ops import EquipCtx
+
+        stat = self.start_fletching()
+        self.server.combat_system.equip_ctx = EquipCtx(
+            EquipmentDefs(self.server.entity_defs), self.server, None, None, None)
+        ground = self.enterContext(patch("engine.game.ground_obj.get_ground_objs"))
+        for tool, material, cycle in ((946, 1511, 3), (1755, 1609, 4)):
+            for elapsed in (0, 1, cycle):
+                with self.subTest(tool=tool, elapsed=elapsed):
+                    self.backpack.clear()
+                    self.backpack[2] = (material, 1)
+                    self.use(material, tool)
+                    if elapsed:
+                        self.reply(2)
+                        self.ticks(elapsed)
+                        self.assertIsNotNone(self.player.fletching_task)
+                    xp = self.player.stats[stat][1]
+                    (opcode, _), data = client_encoders.if_buttonx(149 << 16, 7, 1, tool)
+                    self.inputs._handle_client_packet(self.player, opcode, data)
+                    self.assertEqual(inv_count(self.backpack, tool), 0)
+                    self.assertIsNone(self.player.pending_skill_menu)
+                    self.assertIsNone(getattr(self.player, "fletching_task", None))
+                    self.reply(2)
+                    self.ticks(cycle)
+                    self.assertEqual(inv_count(self.backpack, material), 2 - (elapsed == cycle))
+                    self.assertEqual(self.player.stats[stat][1], xp)
+        self.assertEqual(ground.return_value.add.call_count, 6)
+
+    def test_replaced_fletching_menu_pays_only_current_recipe_twice(self):
+        stat = self.start_fletching()
+        self.use(946, 1511)
+        self.backpack[2:4] = [(946, 1), (1511, 1)]
+        self.backpack[4] = (1609, 1)
+        self.use(1609, 1755)
+        self.reply(2)
+        xp = self.player.stats[stat][1]
+        for count in (1, 2):
+            self.ticks(3)
+            self.assertEqual(inv_count(self.backpack, 45), 12 * (count - 1))
+            self.ticks(1)
+            self.assertEqual(inv_count(self.backpack, 45), 12 * count)
+            self.assertEqual(inv_count(self.backpack, 1609), 2 - count)
+        self.assertGreater(self.player.stats[stat][1], xp)
+        self.assertEqual(inv_count(self.backpack, 1511), 1)
+        self.assertEqual(inv_count(self.backpack, 1755), 1)
+        self.assertIsNone(self.player.fletching_task)
+
+    def test_fletching_restocking_only_gem_cannot_finish_without_chisel(self):
+        from content.interfaces import item_picker
+        from net.protocol_defs_r243 import ClientProt
+
+        stat = self.start_fletching()
+        item_picker.ItemPickerScript().startup(self.bus, self.server)
+        self.inputs.game = self.server
+        self.use(1755, 1609)
+        self.reply(1)
+        self.inputs._handle_client_packet(self.player, ClientProt.CLIENT_CHEAT[0], b"item Opal\0")
+        self.ticks(2)
+        self.inputs._handle_client_packet(self.player, ClientProt.CLIENT_CHEAT[0], b"empty\0")
+        interface, child = item_picker.CANVAS
+        slot = self.player.main_modal_data.items.index(1609)
+        (opcode, _), data = client_encoders.if_buttonx((interface << 16) | child, 1, slot, 1609)
+        self.inputs._handle_client_packet(self.player, opcode, data)
+        self.assertEqual(inv_count(self.backpack, 1755), 0)
+        self.assertEqual(inv_count(self.backpack, 1609), 1)
+        self.assertIsNotNone(self.player.fletching_task)
+        xp = self.player.stats[stat][1]
+        self.ticks(2)
+        self.assertIsNone(self.player.fletching_task)
+        self.assertEqual(inv_count(self.backpack, 1609), 1)
+        self.assertEqual(inv_count(self.backpack, 45), 0)
+        self.assertEqual(self.player.stats[stat][1], xp)
+
+    def test_dragon_crossbow_rechecks_hammer_after_selection(self):
+        stat = self.start_fletching()
+        self.backpack[2] = (2347, 1)
+        self.use(21952, 21918)
+        self.reply(1)
+        self.ticks(1)
+        self.backpack[2] = None
+        xp = self.player.stats[stat][1]
+        with patch("content.skills.fletching.fletching.mes") as message:
+            self.ticks(1)
+            message.assert_called_once_with(self.player, "You need a hammer to do this.")
+        self.assertEqual(self.backpack[:2], [(21952, 1), (21918, 1)])
+        self.assertEqual(self.player.stats[stat][1], xp)
+        self.assertIsNone(self.player.fletching_task)
+
     def test_string_bow_from_inventory_and_quantity_packets(self):
         from content.skills.fletching.fletching import FletchingPlugin
 
@@ -769,7 +898,7 @@ class RecipeTests(BankTestCase):
         self.button(324, 148)
         self.assertEqual(inv_count(self.backpack, 1739), 1)
 
-    def test_anvil_count_close_reopen_and_tool_validation(self):
+    def prepare_anvil(self):
         from api.parsers.component_names import COMPONENT_EVENTS
         from api.skills.skill_registry import SkillRegistry
         from content.skills.smithing.smithing import SmithingPlugin
@@ -780,7 +909,26 @@ class RecipeTests(BankTestCase):
         smithing = SmithingPlugin()
         smithing.startup(self.bus, self.server)
         self.backpack[:4] = [(2347, 1)] + [(2349, 1)] * 3
-        anvil = next(iter(smithing._anvil_ids))
+        return next(iter(smithing._anvil_ids))
+
+    def test_anvil_losing_hammer_between_payments_preserves_second_bar(self):
+        anvil = self.prepare_anvil()
+        self.use_on_loc(1, anvil)
+        self.button(312, 6)
+        self.count_reply(2)
+        self.button(312, 9)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 1205), 1)
+        self.backpack[0] = None
+        with patch("content.skills.smithing.smithing.mes") as message:
+            self.ticks(5)
+            message.assert_called_once_with(self.player, "You need a hammer to work the metal with.")
+        self.assertEqual(inv_count(self.backpack, 2349), 2)
+        self.assertEqual(inv_count(self.backpack, 1205), 1)
+        self.assertIsNone(self.player.smithing_task)
+
+    def test_anvil_count_close_reopen_and_tool_validation(self):
+        anvil = self.prepare_anvil()
 
         def open_anvil():
             self.use_on_loc(1, anvil)

@@ -1,17 +1,15 @@
 # Python_RS skill review and refactor roadmap
 
-**23 December 2026 · rev243_refactor · Source review only**
+**23 December 2026 · rev243_refactor · A1 in progress**
 
 [Python_RS baseline][py] · [Project instructions](AGENTS.md) · [Pinned OpenRune][or]
 
 ## Current checkpoint
 
-**Open — Skills A1, tool checks during repeated production.** Start in
-[Fletching][fl] at `_on_knife_log`. Follow one knife and log selection to
-the first and second payments. Compare bolt tips, crossbow assembly and
-[Smithing][sm] hammer checks. Establish which player actions can remove
-a tool without cancelling the task. Record the trace before changing code.
-No gameplay defect has been reproduced and no migration has been made.
+**Open — A1.** Repeated Fletching tool checks are complete. Next start
+at [Fletching][fl] `_on_ammo`. Trace instant, single-set, partial and
+oversized selections through `_ammo_timed_step` and `_make_ammo` and compare
+reward timing with Smithing and pinned OpenRune. Leave A2 pending.
 
 The [source inventory](#source-inventory-at-the-planning-baseline)
 covers 19 skill directories with 130 tracked Python files. Group E adds
@@ -70,10 +68,53 @@ Read [fletching.py][fl] and [smithing.py][sm] alongside their sibling definition
 | Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Keep source-specific decoding near its definitions. Compare validation of missing items, positive quantities and valid outputs. |
 | Selection | Log menus offer products. Ammo may run immediately or ask for sets. | Anvils remember a bar type or use an explicitly selected bar. Furnaces open a skill menu and prioritise cannonballs with a mould and steel. | Keep bar selection and ammunition policy local. Compare the quantity and reply plumbing with jewellery and the workbench. |
 | Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1 or 2. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
-| Validation | _on_knife_log checks the knife. _log_cut_step checks material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
+| Validation | _on_knife_log checks the knife. _log_cut_step rechecks the knife, material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
 | Payment and reward | _make_ammo scales material costs by batch and XP by produced units. Ogre shafts and wolfbone tips have random yields. | _smith_step awards XP per bar. Failed iron can consume ore with no output or XP. Gold equipment and double moulds change rewards. | Preserve inv_exchange and stat_advance. Keep success rolls, reward units and messages with the recipe. Test a full inventory and a failed exchange. |
 
-**Specific candidate to reproduce.** OpenRune processFletchTick checks requirements and tool presence on repeat. Python log cutting and bolt-tip cutting check their tool at menu entry, while their guards and step functions check other conditions. Remove the knife or chisel while the menu is open, during the first delay and between products. Establish whether another path cancels the task. Compare with losing a Smithing hammer and with Fletching crossbow assembly. Record the observed payment, output, XP and message. This is a source difference, not a confirmed player-visible bug.
+#### A1 result — tool loss at payment
+
+On rev243_refactor at
+`542c0c611d13f77d08ea01ebdf11f0cb5d7f0c5f`, compared OpenRune
+`8151c2e9709c64511d3fbdf4f476b2b48786c338`. Compared menu, first delay and repeat loss before changing payment.
+
+HeldOpScript.use_item closes overlays, verifies slots and tries both
+held_u orders. The registered knife/log handler builds skill_menu.
+_skill_menu_continue resumes the current option and starts fletching_task.
+The player_tick guard checks materials before animation. At payment the
+log, gem, achey and wolfbone steps omitted their held tool before inv_exchange
+and stat_advance. Bark and dragon assembly already recheck with messages.
+Anvil buttons use _can_smith at selection and payment, including worn
+hammers. Preserve these differences. Drop, equip, drag and reuse go through
+if_close → cancel_tasks. Walk and replacement cancel competing work,
+death and logout clear registered tasks, and _finish checks task identity.
+No player trade transfer handler found. The empty command clears all inputs.
+
+OpenRune FletchingTables assigns cutting knives and gem-tip chisels.
+FletchingAction checks hasTool on start and silently at each weak queue
+payment. AnvilSmithingScript checks before payment and before requeue.
+PlayerQueueProcessor decrements once per clock, closes modals for strong
+work and gates protected launches. Keep Python scheduling and recipe IDs.
+
+**Gameplay correction.** In the original server packet test, opening
+`::item Opal` during cutting, then issuing `::empty` and taking only an
+opal from the picker left production active. Tick 4 consumed the gem,
+gave 12 tips and 1.6 XP and reported using a chisel. Normal drop packets
+cancelled in all six knife/chisel cases. Direct removal exposed 12 failures
+across four recipes at the menu, during delay and between products.
+
+All four steps now use inv_has before payment or random yield. Missing
+tools silently end the task without spending material, output or XP.
+Guards still allow the opening animation. No caller migration or scheduler
+change was needed. The four registered paths already share production_task
+and inv_exchange. Dragon assembly and Smithing keep distinct hammer rules
+and messages. OpenRune requires hammers for more crossbows, a separate
+recipe difference. Crafting uncut gems use their own step for B3 review.
+
+**Verification.** 106 automated checks passed across recipe exchanges,
+item catalogues, the Food output-limit control, interaction liveness and
+sailing build lifecycle (19 initially skipped, then passed with cache).
+Includes reversed pairs, menu replacement, opal payments at ticks 4/8,
+dragon hammer loss and anvil repeat loss at tick 10. No manual client run.
 
 **Timing comparison.** OpenRune distinguishes the initial anvil queue from repeat work and has a dedicated cannonball sequence. Trace actual ticks from click to reward before changing delays. For Fletching compare instant ammo, one set, a partial last set and a quantity larger than the available materials. Use an action log with tick, input, menu, animation, inventory delta, XP delta, message and remaining task.
 
@@ -182,7 +223,7 @@ Start in api/stats/stats.py, api/combat/combat_scripts/combat_pvn.py, api/combat
 
 ## Verification and handover
 
-For A1 start with `python -m unittest tests.test_recipe_exchanges.RecipeTests.test_anvil_count_close_reopen_and_tool_validation`.
+For the A1 hammer control use `python -m unittest tests.test_recipe_exchanges.RecipeTests.test_anvil_count_close_reopen_and_tool_validation`.
 This is a Smithing control. It cannot establish Fletching tool-loss behaviour.
 Include `tests/test_loc_interaction_liveness.py` for route changes and
 `tests/test_sailing_build_lifecycle.py` for anchored builds. Shared execution

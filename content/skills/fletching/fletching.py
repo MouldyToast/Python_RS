@@ -163,7 +163,7 @@ class FletchingPlugin(PluginScript):
 
     def _log_cut_step(self, session, recipe):
         inv = _get_inv(session)
-        if not inv_has(inv, recipe.material, recipe.material_qty):
+        if not inv_has(inv, recipe.material, recipe.material_qty) or not inv_has(inv, KNIFE):
             return False
         if session.stats[self.STAT][0] < recipe.level:
             mes(session, self.LEVEL_MSG.format(level=recipe.level))
@@ -428,7 +428,7 @@ class FletchingPlugin(PluginScript):
 
     def _bolt_tip_step(self, session, bolt_tip):
         inv = _get_inv(session)
-        if not inv_has(inv, bolt_tip.gem):
+        if not inv_has(inv, bolt_tip.gem) or not inv_has(inv, CHISEL):
             return False
         if session.stats[self.STAT][0] < bolt_tip.level:
             mes(session, self.LEVEL_MSG.format(level=bolt_tip.level))
@@ -505,7 +505,7 @@ class FletchingPlugin(PluginScript):
     def _ogre_shaft_step(self, session):
         import random
         inv = _get_inv(session)
-        if not inv_has(inv, ACHEY_LOGS):
+        if not inv_has(inv, ACHEY_LOGS) or not inv_has(inv, KNIFE):
             return False
         quantity = random.randint(2, 6)
         costs = [(ACHEY_LOGS, 1)]
@@ -535,7 +535,7 @@ class FletchingPlugin(PluginScript):
     def _wolfbone_step(self, session):
         import random
         inv = _get_inv(session)
-        if not inv_has(inv, WOLF_BONES):
+        if not inv_has(inv, WOLF_BONES) or not inv_has(inv, CHISEL):
             return False
         quantity = random.randint(2, 6)
         costs = [(WOLF_BONES, 1)]
