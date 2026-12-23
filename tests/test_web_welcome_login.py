@@ -506,11 +506,19 @@ class WelcomeLoginTests(unittest.TestCase):
                 ):
                     await page.mouse.click(*await self.widget_point(page, *control))
                     await page.wait_for_function("""group => {
-                        const manager = window.testWidgetsOverlay().client.widgetManager;
+                        const overlay = window.testWidgetsOverlay();
+                        const manager = overlay.client.widgetManager;
                         if (manager.interfaceParents.get((629 << 16) | 43)?.group !== group) return false;
                         if (group !== 712) return true;
+                        // summary_sidepanel_timer_draw replaces the rows after their grants arrive.
+                        const contents = manager.getWidgetByUid((712 << 16) | 2);
+                        if (!contents || contents.onTimer?.length) return false;
                         const rows = manager.getWidgetByUid((712 << 16) | 3)?.children;
-                        return [3, 4].every(slot => rows?.[slot] && (manager.getWidgetOpMask(rows[slot]) & 1));
+                        return [3, 4].every(slot => {
+                            const row = rows?.[slot];
+                            return row && (manager.getWidgetOpMask(row) & 1) &&
+                                overlay.hitRects.some(hit => hit.widget === row);
+                        });
                     }""", arg=group, timeout=10000)
                     self.assertEqual(session.ui.get_overlay_target(group), 629 << 16 | 43)
         await page.mouse.click(*points[-1])
