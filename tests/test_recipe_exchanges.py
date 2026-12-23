@@ -808,13 +808,87 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.player.stats[STAT_PRAYER][1], 1800)
         self.assertEqual(self.player.ecto_tokens, 10)
 
+    def test_slime_pools_override_water_and_animate_only_after_payment(self):
+        from content.items.containers import ContainerPlugin
+
+        ContainerPlugin().startup(self.bus, self.server)
+        plugin = EctofuntusScript()
+        plugin.startup(self.bus, self.server)
+        before = tuple(self.player.stats[STAT_PRAYER])
+        for pool in (17116, 17117, 17118, 17119):
+            with self.subTest(pool=pool):
+                self.backpack[:] = [(385, 1)] * 27 + [(1925, 1)]
+                paid = []
+                with (patch.object(plugin, "_play_anim", side_effect=lambda player, seq:
+                                   paid.append((seq, self.backpack[27]))),
+                      patch("content.skills.prayer.ectofuntus.mes") as message):
+                    self.use_on_loc(27, pool)
+                self.assertEqual(paid, [(4471, (4286, 1))])
+                message.assert_called_once_with(self.player, "You fill the bucket from the pool of slime.")
+                self.assertIsNone(self.player.slime_task)
+                self.assertEqual(tuple(self.player.stats[STAT_PRAYER]), before)
+
+    def test_slime_space_refusal_keeps_the_unpaid_bucket_and_stops(self):
+        plugin = EctofuntusScript()
+        plugin.startup(self.bus, self.server)
+        for repeat in (False, True):
+            with self.subTest(repeat=repeat):
+                # A stacked remainder needs another slot for the filled bucket.
+                self.backpack[:] = [(1925, 2)] + [(385, 1)] * 27
+                if repeat:
+                    self.backpack[0] = (1925, 1)
+                    self.backpack[1] = (1925, 2)
+                    self.use_on_loc(0, 17119)
+                    self.ticks(2)
+                    self.assertEqual(self.backpack[0], (4286, 1))
+                inventory = self.backpack[:]
+                with (patch.object(plugin, "_play_anim") as animate,
+                      patch("content.skills.prayer.ectofuntus.mes") as message,
+                      patch("engine.game.inv.inv_send") as send):
+                    if not repeat:
+                        self.use_on_loc(0, 17119)
+                    self.ticks(4)
+                    self.assertIsNone(self.player.slime_task)
+                    self.assertEqual(self.backpack[:], inventory)
+                    animate.assert_not_called()
+                    send.assert_not_called()
+                    message.assert_called_once_with(self.player, "You don't have enough inventory space.")
+
+    def test_slime_late_loss_walk_and_replacement_cancel_unpaid_repeats(self):
+        plugin = EctofuntusScript()
+        plugin.startup(self.bus, self.server)
+        for reason in ("lost", "walk", "replace"):
+            with self.subTest(reason=reason):
+                self.backpack[:] = [(385, 1)] * 26 + [(1925, 1)] * 2
+                self.use_on_loc(26, 17119)
+                self.ticks(2)
+                self.assertIsNotNone(self.player.slime_task)
+                if reason == "lost":
+                    self.backpack[27] = None
+                elif reason == "walk":
+                    self.walk_click()
+                else:
+                    self.use(1987, 1937)
+                with (patch.object(plugin, "_play_anim") as animate,
+                      patch("content.skills.prayer.ectofuntus.mes") as message):
+                    self.ticks(1)
+                    self.assertIsNone(self.player.slime_task)
+                    self.backpack[27] = (1925, 1)
+                    self.ticks(4)
+                    animate.assert_not_called()
+                    message.assert_not_called()
+                self.assertEqual(inv_count(self.backpack, 4286), 1)
+                self.assertEqual(inv_count(self.backpack, 1925), 1)
+
     def test_slime_pool_fills_immediately_then_every_three_ticks_until_empty(self):
         EctofuntusScript().startup(self.bus, self.server)
         self.backpack[:3] = [(1925, 1)] * 3
-        self.bus.publish("loc_u", 17119, session=self.player, info={"obj": 1925})
-        for expected in (1, 1, 1, 2, 2, 2, 3):
-            self.assertEqual(inv_count(self.backpack, 4286), expected)
-            self.ticks(1)
+        with patch("content.skills.prayer.ectofuntus.mes") as message:
+            self.bus.publish("loc_u", 17119, session=self.player, info={"obj": 1925})
+            for expected in (1, 1, 1, 2, 2, 2, 3):
+                self.assertEqual(inv_count(self.backpack, 4286), expected)
+                self.assertEqual(message.call_count, expected)
+                self.ticks(1)
         self.assertIsNone(self.player.slime_task)
 
     def test_slime_collection_stops_on_floor_change(self):

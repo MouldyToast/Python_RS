@@ -1,4 +1,4 @@
-"""Ectofuntus grinding and worship adapted from OpenRune."""
+"""Ectofuntus grinding, slime collection and worship adapted from OpenRune."""
 
 import logging
 
@@ -178,23 +178,26 @@ class EctofuntusScript(PluginScript):
 
     # ── slime collection ───────────────────────────────────────────
 
-    def _on_pool_use(self, session=None, info=None, **_):
+    def _on_pool_use(self, session, info, **_):
         if info["obj"] != OBJ_BUCKET_EMPTY:
             mes(session, "Nothing interesting happens.")
             return
-        inv = _get_inv(session)
-        if not inv_has(inv, OBJ_BUCKET_EMPTY):
-            mes(session, "You need an empty bucket to "
-                         "collect slime.")
+        if not inv_has(_get_inv(session), OBJ_BUCKET_EMPTY):
+            mes(session, "You need an empty bucket to collect slime.")
             return
         production_task.start(session, "slime_task", step=self._fill_slime,
                               cycle=SLIME_CYCLE, immediate=True)
 
     def _fill_slime(self, session):
-        if not inv_exchange(session, self.server, [(OBJ_BUCKET_EMPTY, 1)], [(OBJ_BUCKET_SLIME, 1)]):
+        filled = inv_exchange(session, self.server, [(OBJ_BUCKET_EMPTY, 1)], [(OBJ_BUCKET_SLIME, 1)])
+        has_bucket = inv_has(_get_inv(session), OBJ_BUCKET_EMPTY)
+        if not filled:
+            if has_bucket:
+                mes(session, "You don't have enough inventory space.")
             return False
         self._play_anim(session, SEQ_SLIME_FILL)
-        return inv_has(_get_inv(session), OBJ_BUCKET_EMPTY)
+        mes(session, "You fill the bucket from the pool of slime.")
+        return has_bucket
 
     # ── worship ────────────────────────────────────────────────────
 
