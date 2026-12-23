@@ -13,7 +13,7 @@ from content.skills.prayer.prayer_defs import (
     SPOTANIM_SACRIFICE, SYNTH_BURY, SYNTH_SCATTER,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_has
+from engine.game.inv import _get_inv, inv_has, inv_send
 
 BURY_DELAY_TICKS = 1
 
@@ -43,24 +43,23 @@ OFFERING_CYCLE = 4
 class BoneBuryScript(PluginScript):
     def startup(self, bus, server):
         self.server = server
-        self.tick = 0
-        bus.subscribe_unbound("start_cycle", self._start_cycle)
         for obj_id in ALL_BONE_DEFS:
             on_op_held(bus, 1, obj_id, self._bury_or_scatter)
         for altar_id in ALTAR_LOCS:
             on_op_loc_u(bus, altar_id, self._on_altar_use)
         production_task.bind(bus, "offering_task")
 
-    def _start_cycle(self, tick):
-        self.tick = tick
-
     def _bury_or_scatter(self, session, slot, obj_id, **_):
-        if getattr(session, "bury_delay_until", 0) > self.tick:
+        tick = self.server.tick
+        if getattr(session, "bury_delay_until", 0) > tick:
             return
 
         bone = ALL_BONE_DEFS[obj_id]
-        if not inv_exchange(session, self.server, [(obj_id, 1)], (), slot=slot):
+        if not inv_exchange(session, self.server, [(obj_id, 1)], (), slot=slot, refresh=False):
             return
+        # A failed inventory write must not allow another payment this tick.
+        session.bury_delay_until = tick + BURY_DELAY_TICKS
+        inv_send(session, _get_inv(session))
 
         if bone.is_ash:
             verb, sequence, sound = "scatter", SEQ_SCATTER, SYNTH_SCATTER
@@ -70,7 +69,6 @@ class BoneBuryScript(PluginScript):
         _synth_sound(session, sound)
         mes(session, f"You {verb} the {bone.name}.")
         stat_advance(session, STAT_PRAYER, bone.xp)
-        session.bury_delay_until = self.tick + BURY_DELAY_TICKS
 
     def _on_altar_use(self, session=None, info=None, **_):
         obj_id = info["obj"]
