@@ -46,7 +46,7 @@ from content.skills.crafting.crafting_defs import (
     SPIN_ITEMS, SPINNING_PLAYER_ANIM, SPINNING_WHEEL_OBJ_ANIM,
     SPINNING_WHEELS,
     WEAVE_ITEMS, WEAVING_ANIM, LOOMS,
-    MOLTEN_GLASS_XP, SODA_ASH_ID, BUCKET_OF_SAND_ID, FURNACES,
+    MOLTEN_GLASS_XP, MOLTEN_GLASS_INPUTS, MOLTEN_GLASS_OUTPUTS, SODA_ASH_ID, FURNACES,
     SEAWEED_ID,
   
     GOLD_JEWELLERY, SILVER_JEWELLERY, JewelleryDef,
@@ -343,10 +343,8 @@ class CraftingPlugin(PluginScript):
         for loc_id in LOOMS:
             bus.subscribe("loc_op2", loc_id, self._on_loom_op)
 
-        # Molten glass: loc_u soda ash or bucket of sand on furnace
-        bus.subscribe("loc_u_obj", SODA_ASH_ID, self._on_furnace_item)
-        bus.subscribe("loc_u_obj", BUCKET_OF_SAND_ID,
-                      self._on_furnace_item)
+        for material, _ in MOLTEN_GLASS_INPUTS:
+            bus.subscribe("loc_u_obj", material, self._on_furnace_item)
 
         # Soda ash: loc_u seaweed on range/fire
         bus.subscribe("loc_u_obj", SEAWEED_ID, self._on_soda_ash_item)
@@ -1198,15 +1196,9 @@ class CraftingPlugin(PluginScript):
         loc_id = info.get("id") if info else None
         if loc_id not in FURNACES:
             return
-        inv = _get_inv(session)
-        if not (inv_has(inv, SODA_ASH_ID) and
-                inv_has(inv, BUCKET_OF_SAND_ID)):
-            mes(session, "You need soda ash and a bucket of sand to "
-                "make molten glass.")
+        if not units_available(_get_inv(session), MOLTEN_GLASS_INPUTS):
+            mes(session, "You need soda ash and a bucket of sand to make molten glass.")
             return
-        self._open_molten_glass_menu(session)
-
-    def _open_molten_glass_menu(self, session):
         skill_menu(
             session,
             title="How many would you like to make?",
@@ -1221,14 +1213,11 @@ class CraftingPlugin(PluginScript):
             step=self._molten_glass_step,
             anim=POTTERY_OVEN_ANIM,
             cycle=2,
-            guard=lambda player: (inv_has(_get_inv(player), SODA_ASH_ID)
-                             and inv_has(_get_inv(player),
-                                         BUCKET_OF_SAND_ID)))
+            guard=lambda player: units_available(_get_inv(player), MOLTEN_GLASS_INPUTS) > 0)
 
     def _molten_glass_step(self, session):
-        costs = [(SODA_ASH_ID, 1), (BUCKET_OF_SAND_ID, 1)]
         if not award_skilling_product(session, self.server, STAT_CRAFTING, MOLTEN_GLASS_XP,
-                                      costs, [(MOLTEN_GLASS_ID, 1)]):
+                                      MOLTEN_GLASS_INPUTS, MOLTEN_GLASS_OUTPUTS):
             return False
         mes(session, "You heat the sand and soda ash in the furnace "
             "to make glass.")

@@ -654,13 +654,12 @@ LOOMS = (787, 8717, 30936, 58651)
 # MOLTEN GLASS
 # ════════════════════════════════════════════════════════════════
 # loc_u: soda ash (1781) or bucket of sand (1783) on Furnace.
-# OR furnace op1 when player has both.
-# Cadence: 2-tick (processWithDelay returns 1).
-# Anim: Animation.SMITH (OpenRune's smelting anim).
-
 MOLTEN_GLASS_XP = 20.0
 SODA_ASH_ID     = 1781
 BUCKET_OF_SAND_ID = 1783
+EMPTY_BUCKET_ID = 1925
+MOLTEN_GLASS_INPUTS = ((BUCKET_OF_SAND_ID, 1), (SODA_ASH_ID, 1))
+MOLTEN_GLASS_OUTPUTS = ((MOLTEN_GLASS_ID, 1), (EMPTY_BUCKET_ID, 1))
 
 # Furnace loc IDs — aligned with smithing_defs.FURNACES (rev-239
 # loc.sym, all locs carrying op2=Smelt or op1=Use with name Furnace/

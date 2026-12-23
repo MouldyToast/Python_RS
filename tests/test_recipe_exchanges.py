@@ -1673,8 +1673,62 @@ class RecipeTests(BankTestCase):
         self.use_on_loc(0, next(iter(FURNACES)))
         self.reply(1)
         self.ticks(2)
-        self.assertEqual(self.backpack[:3], [(1775, 1), (1781, 1), None])
+        self.assertEqual(self.backpack[:3], [(1775, 1), (1781, 1), (1925, 1)])
         self.assertEqual(self.player.stats[STAT_CRAFTING][1], before + MOLTEN_GLASS_XP * 100)
+
+    def test_sand_on_furnace_returns_bucket_before_xp_and_keeps_paid_glass(self):
+        from api.skills.skill_xp import stat_advance
+        from content.skills.crafting.crafting import CraftingPlugin
+        from content.skills.crafting.crafting_defs import FURNACES
+
+        CraftingPlugin().startup(self.bus, self.server)
+        self.backpack[:] = [(1783, 1), (1781, 1)] * 2 + [(385, 1)] * 24
+        before = self.player.stats[STAT_CRAFTING][1]
+        awards = []
+
+        def award(player, stat, xp):
+            awards.append((stat, xp, self.backpack[:2]))
+            return stat_advance(player, stat, xp)
+
+        self.use_on_loc(0, FURNACES[0])
+        self.reply(2)
+        with patch("api.skills.skilling_products.stat_advance", side_effect=award):
+            self.ticks(1)
+            self.assertEqual(self.backpack[:2], [(1783, 1), (1781, 1)])
+            self.assertEqual(awards, [])
+            self.ticks(2)
+            self.assertEqual(awards, [(STAT_CRAFTING, 20, [(1775, 1), (1925, 1)])])
+            self.backpack[3] = None
+            self.ticks(3)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[:4], [(1775, 1), (1925, 1), (1783, 1), None])
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before + 2000)
+
+    def test_molten_glass_aborts_without_partial_payment(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+        from content.skills.crafting.crafting_defs import FURNACES
+
+        CraftingPlugin().startup(self.bus, self.server)
+        before = self.player.stats[STAT_CRAFTING][1]
+        for failure in ("missing sand", "no bucket space", "walk"):
+            with self.subTest(failure=failure):
+                self.backpack[:] = [(1781, 1), (1783, 1)] + [None] * 26
+                self.use_on_loc(0, FURNACES[0])
+                self.reply(1)
+                self.ticks(1)
+                self.assertIsNotNone(self.player.crafting_task)
+                if failure == "missing sand":
+                    self.backpack[1] = None
+                elif failure == "no bucket space":
+                    # A stacked remainder leaves only one output slot.
+                    self.backpack[1:] = [(1783, 2)] + [(385, 1)] * 26
+                else:
+                    self.walk_click()
+                inventory = self.backpack[:]
+                self.ticks(3)
+                self.assertIsNone(self.player.crafting_task)
+                self.assertEqual(self.backpack[:], inventory)
+                self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
 
     def test_soda_ash_cancel_missing_input_and_late_space_loss(self):
         from content.skills.crafting.crafting import CraftingPlugin
