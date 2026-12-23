@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
-from api.skills.recipe_definitions import item_name
+from api.skills.recipe_definitions import item_name, units_available
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
@@ -27,6 +27,12 @@ class _Combo:
     inputs: tuple       # ((( in_id, ret_id_or_None ), ...), ...)
     tool_ids: tuple     # ((tool_id, tool_name), ...)
     name: str           # product obj name, e.g. "Pastry dough"
+
+    def makes_available(self, inv):
+        """Each make consumes one item from each group, regardless of yield."""
+        if all(len(group) == 1 for group in self.inputs):
+            return units_available(inv, ((group[0][0], 1) for group in self.inputs))
+        return min(sum(inv_count(inv, item) for item, _ in group) for group in self.inputs)
 
 
 class CookingComboPlugin(PluginScript):
@@ -89,56 +95,34 @@ class CookingComboPlugin(PluginScript):
                 pairs.add(frozenset((p, o)))
         return pairs
 
-    # ── the trigger ─────────────────────────────────────────────
-
     def _on_pair(self, session, group):
-        """A registered obj pair was used together. Menu or instant
-        make, cooking.py's dispatch shape."""
-        if len(group) == 1 and self._max_makes(session, group[0]) <= 1:
+        inv = _get_inv(session)
+        options = [
+            SkillOption(item_id=recipe.product_id, label=recipe.name, recipe=recipe,
+                        max_quantity=recipe.makes_available(inv))
+            for recipe in group
+        ]
+        if len(options) == 1 and options[0].max_quantity <= 1:
+            # Also dispatch a missing ingredient so the player gets the refusal.
             self._begin_combination(session, group[0], 1)
             return
-        self._open_make_menu(session, group)
-
-    def _max_makes(self, session, recipe):
-        """How many makes the inventory supports (alternatives in an
-        input group pool together)."""
-        inv = _get_inv(session)
-        return min(sum(inv_count(inv, in_id) for in_id, _ in group)
-                   for group in recipe.inputs)
-
-    def _open_make_menu(self, session, entries):
-        title = "How many would you like to make?" if len(entries) == 1 else "What would you like to make?"
-        skill_menu(
-            session,
-            title=title,
-            mode=entries[0].combo.mode,
-            options=[
-                SkillOption(item_id=item.product_id, label=item.name, recipe=item)
-                for item in entries
-            ],
-            on_select=self._begin_combination,
-        )
-
-    # ── the make loop ───────────────────────────────────────────
+        title = "How many would you like to make?" if len(options) == 1 else "What would you like to make?"
+        skill_menu(session, title=title, mode=group[0].combo.mode, options=options,
+                   on_select=self._begin_combination)
 
     def _begin_combination(self, session, recipe, count):
-        """Gate once, then queue the run. The per-make step re-gates,
-        so mid-run drops/level changes are caught too."""
         if not self._gate(session, recipe):
             return
-        # The step's missing-input stop is silent (natural end of a
-        # run); the START of a run messages it — using tomato on a
-        # knife with no bowl must say why nothing happened.
-        if self._max_makes(session, recipe) < 1:
-            mes(session, self.INGREDIENTS_MSG.format(
-                name=recipe.name.lower()))
+        count = min(count, recipe.makes_available(_get_inv(session)))
+        if not count:
+            mes(session, self.INGREDIENTS_MSG.format(name=recipe.name.lower()))
             return
-        production_task.start(session, "cooking_combo_task",
-            count=count, step=lambda player: self._make_step(player, recipe),
+        production_task.start(
+            session, "cooking_combo_task", count=count,
+            step=lambda player: self._make_step(player, recipe),
             anim=recipe.combo.anim, cycle=recipe.combo.delay,
-            guard=lambda player: all(
-                any(inv_has(_get_inv(player), obj) for obj, _ in group)
-                for group in recipe.inputs))
+            guard=lambda player: recipe.makes_available(_get_inv(player)) > 0,
+        )
 
     def _make_step(self, session, recipe):
         if not self._gate(session, recipe):

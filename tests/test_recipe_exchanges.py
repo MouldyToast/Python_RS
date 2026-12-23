@@ -15,6 +15,7 @@ from api.parsers import sym_resolve
 from api.skills import production_task
 from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
 from content.skills.prayer.ectofuntus import EctofuntusScript
+from content.skills.cooking.cooking_combo import CookingComboPlugin
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_BANK, inv_count
@@ -645,7 +646,6 @@ class RecipeTests(BankTestCase):
         self.assertEqual(handler.call_count, 2)
 
     def test_chocolate_grinding_uses_herblore_in_both_orders(self):
-        from content.skills.cooking.cooking_combo import CookingComboPlugin
         from content.skills.herblore.herblore import HerblorePlugin
 
         CookingComboPlugin().startup(self.bus, self.server)
@@ -1650,8 +1650,6 @@ class RecipeTests(BankTestCase):
         self.assertEqual(_get_inv(other)[0], (1985, 1))
 
     def test_flour_and_water_select_dough_by_displayed_slot(self):
-        from content.skills.cooking.cooking_combo import CookingComboPlugin
-
         plugin = CookingComboPlugin()
         plugin.startup(self.bus, self.server)
         self.use(1933, 1929)
@@ -1659,6 +1657,98 @@ class RecipeTests(BankTestCase):
         self.reply(1, slot=1)
         self.ticks(entries[1].combo.delay)
         self.assertEqual(inv_count(self.backpack, entries[1].product_id), 1)
+
+    def test_all_combo_choices_count_one_make_per_complete_set(self):
+        from content.skills.cooking.cooking_combo_defs import COMBOS
+
+        plugin = CookingComboPlugin()
+        plugin.startup(self.bus, self.server)
+        recipes = {recipe for group in plugin._groups.values() for recipe in group}
+        self.assertEqual({recipe.combo for recipe in recipes}, set(COMBOS))
+        for recipe in recipes:
+            with self.subTest(product=recipe.name):
+                # Two complete sets, mixing the first and last alternatives.
+                stock = [(group[index][0], 1) for group in recipe.inputs for index in (0, -1)]
+                self.assertEqual(recipe.makes_available(stock), 2)
+                self.assertEqual(recipe.makes_available(stock[:-1]), 1)
+                self.assertEqual(recipe.makes_available(stock[:-2]), 0)
+
+    def test_dough_pools_water_and_returns_each_vessel_in_recipe_order(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        self.backpack[2:6] = [(1933, 1), (1933, 1), (1929, 1), (1937, 1)]
+        self.use(1921, 1933)  # Bowl first, with a bucket and a jug also held.
+        menu = self.player.pending_skill_menu
+        self.assertEqual([option.max_quantity for option in menu.options], [3] * 4)
+        self.reply(28, slot=1)
+        self.assertEqual(self.player.cooking_combo_task.count, 3)
+        for made, (water, empty) in enumerate(((1937, 1935), (1929, 1925), (1921, 1923)), 1):
+            self.ticks(3)
+            self.assertEqual(inv_count(self.backpack, water), 0)
+            self.assertEqual(inv_count(self.backpack, empty), 1)
+            self.assertEqual(inv_count(self.backpack, 1931), made)
+            self.assertEqual(inv_count(self.backpack, 1953), made)
+        self.assertIsNone(self.player.cooking_combo_task)
+
+    def test_pizza_recounts_toppings_on_reply_and_switches_at_payment(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        self.backpack[2:4] = [(2289, 1), (2140, 1)]
+        self.use(2289, 2142)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+        self.backpack[3] = None
+        self.reply(28)
+        self.assertEqual(self.player.cooking_combo_task.count, 1)
+        self.ticks(1)
+        self.backpack[1] = (2140, 1)
+        self.ticks(1)
+        self.assertIsNone(self.player.cooking_combo_task)
+        self.assertEqual(inv_count(self.backpack, 2293), 1)
+        self.assertEqual(inv_count(self.backpack, 2140), 0)
+        self.assertEqual(inv_count(self.backpack, 2289), 1)
+
+    def test_pie_shortcut_stops_if_last_filling_disappears_before_payment(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        self.use(2140, 2315)
+        self.assertEqual(self.player.cooking_combo_task.count, 1)
+        self.ticks(2)
+        self.backpack[0] = None
+        self.ticks(1)
+        self.assertIsNone(self.player.cooking_combo_task)
+        self.assertEqual(inv_count(self.backpack, 2315), 1)
+        self.assertEqual(inv_count(self.backpack, 2319), 0)
+
+    def test_pineapple_counts_fruit_only_and_rechecks_knife_each_cut(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        self.backpack[2] = (2114, 1)
+        self.use(946, 2114)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+        self.backpack[3] = (2114, 1)
+        self.reply(28)
+        self.assertEqual(self.player.cooking_combo_task.count, 2)
+        self.ticks(1)
+        self.assertEqual(self.backpack[0], (946, 1))
+        self.backpack[0] = None
+        with patch("content.skills.cooking.cooking_combo.mes") as message:
+            self.ticks(1)
+            message.assert_called_once_with(self.player, "You need a knife to do that.")
+        self.assertIsNone(self.player.cooking_combo_task)
+        self.assertEqual(inv_count(self.backpack, 2118), 4)
+        self.assertEqual(inv_count(self.backpack, 2114), 2)
+
+    def test_chopping_without_bowl_refuses_and_walk_cancels_pending_cut(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        with patch("content.skills.cooking.cooking_combo.mes") as message:
+            self.use(1982, 946)
+            message.assert_called_once()
+            self.assertIn("don't have everything", message.call_args.args[1])
+        self.assertIsNone(getattr(self.player, "cooking_combo_task", None))
+        self.backpack[2] = (1923, 1)
+        self.use(1982, 946)
+        self.ticks(1)
+        self.assertIsNotNone(self.player.cooking_combo_task)
+        self.walk_click()
+        self.ticks(3)
+        self.assertIsNone(self.player.cooking_combo_task)
+        self.assertEqual(self.backpack[:3], [(1982, 1), (946, 1), (1923, 1)])
 
     def test_count_prompt_and_skill_menu_replace_each_other(self):
         from api.player_output.ui_api import count_dialog

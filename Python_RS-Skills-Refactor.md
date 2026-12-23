@@ -4,25 +4,21 @@
 
 ## Current checkpoint
 
-**A2 alternative inputs.** Start at [Cooking combinations](content/skills/cooking/cooking_combo.py)
-`_max_makes`. Trace `_on_pair`, menu replies and `_make_step` against pinned
-[PieAssemblyEvents], [PizzaAssemblyEvents] and [SkillingMenu]. Check mixed
-alternatives, returned containers, held tools and stock changes before payment.
+**A2 furnace batches.** Start at [Smithing](content/skills/smithing/smithing.py)
+`_start_smelt`. Trace furnace selection, `_cannonball_batch` and payment against
+[SmeltingScript], [CannonBallScript] and [SkillingMenu]. Check ordinary and
+double moulds, odd steel counts, mould changes after selection and failed iron.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
-- [ ] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) count complete units across repeated costs. Fletching rounds partial sets up and Herblore caps each choice. Pooled inputs, furnace batches and restricted charges remain.
+- [ ] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) count fixed costs. [Cooking combinations](content/skills/cooking/cooking_combo.py) pool alternatives and cap each reply by current stock. Furnace batches and restricted charges remain.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench against [SkillingProducts] and [PlayerQueueProcessor]. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
-### Remaining A2 comparisons
-
-- Compare [Smithing](content/skills/smithing/smithing.py) `_start_smelt` and `_cannonball_batch` with [SmeltingScript] and [CannonBallScript]. Resolve mould-dependent steel costs before counting and recheck at payment.
-- Check mixed restricted stacks, capacity and prompt-time changes in `eye_of_ayak.py`, `warped_sceptre.py`, `tumekens_shadow.py` and `zoryas_tome.py`. Keep charge metadata with the item.
-
 ### Existing owners to check before extracting shared code
 
+- For A2 item charging, check restricted stacks, capacity and prompt-time changes in `eye_of_ayak.py`, `warped_sceptre.py`, `tumekens_shadow.py` and `zoryas_tome.py`. Keep charge metadata with the item.
 - [BuildRequirements](api/skills/build_requirements.py) ignores zero rows. Keep workbench material counts separate from space checks and staged payment.
 - [Inventory API](api/inv_plugin/inventory_api.py) and [inventory planning](engine/game/inv.py) own atomic exchanges. [Skill XP](api/skills/skill_xp.py) and [stats](api/stats/stats.py) apply modifiers and rounding.
 - [Script DSL](api/script/script_dsl.py), [SkillPlugin](api/skills/skill_plugin.py), [SkillRegistry](api/skills/skill_registry.py) and [recipe unlocks](api/skills/recipe_unlocks.py) cover registration and dispatch. Search direct PluginScript and EventBus callers too.
@@ -38,7 +34,7 @@ Complete a whole-skill review even when A has already migrated one common operat
 - [ ] **B2. Smithing** — Compare Fletching and Crafting jewellery. Trace anvil selection, Make-X, furnace priority, iron failure, gold bonuses, ordinary and double moulds. Check current versus explicitly selected bars and stale buttons. Use [AnvilSmithingScript], [SmeltingScript] and [CannonBallScript].
 - [ ] **B3. Crafting** — Compare spinning and weaving with Fletching, gold and silver interfaces with Smithing, and tanning with paid inventory exchanges. Cover alternate inputs, thread rolls, pottery, glass, moulds and payment after prompt replacement. Check [MakeQuantity], [GoldCraftingInterface] and TannerInterface.
 - [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check [HerbloreDefinitions] and AmuletOfChemistryScript.
-- [ ] **B5. Cooking** — Compare cooking.py, cooking_combo.py, milk_churning.py, gnome_cocktails.py and wine_creation.py. Preserve pooled alternatives, burn outputs, returned containers, recipe switching and independent fermentation. Check CookingEvents, WineEvents and assembly scripts.
+- [ ] **B5. Cooking** — Compare cooking.py, cooking_combo.py, milk_churning.py, gnome_cocktails.py and wine_creation.py. Preserve pooled alternatives, burn outputs, returned containers, recipe switching and independent fermentation. Check CookingEvents, WineEvents, [PieAssemblyEvents] and [PizzaAssemblyEvents].
 - [ ] **B6. Firemaking** — Compare firemaking.py, campfire.py and fires.py with Hunter and Cooking. Verify stationary completion, log payment, original fire identity, movement, expiry and replacement. Compare BurnLogEvents and CampfireEvents.
 
 ## C. Gathering, timed resources and interactions
