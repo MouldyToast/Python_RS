@@ -37,8 +37,8 @@ class _Food:
     food: object
     raw_id: int
     cooked_id: int
-    burnt_id: int
-    byproduct_id: int   # None for all but cake
+    burnt_id: int | None
+    byproduct_id: int | None
     name: str           # cooked obj name, e.g. "Lobster"
 
 
@@ -146,10 +146,7 @@ class CookingPlugin(SkillPlugin):
 
     def dispatch(self, session=None, type_id=None, node=None,
                  dispatcher=None, info=None, interaction=None, **_):
-        """A "Cook" click on a surface in our loc table. `node` is the
-        CookSurface the verb router pulled from the registry. No
-        keep_alive: the interaction completes when the menu opens; the
-        production loop takes over from the button click (Smithing)."""
+        """Offer inventory foods allowed on this surface."""
         inv = _get_inv(session)
         cookable = [e for e in self._nodes.values()
                     if inv_has(inv, e.raw_id)
@@ -157,16 +154,7 @@ class CookingPlugin(SkillPlugin):
         if not cookable:
             mes(session, self.NOTHING_MSG.format(surface=node.kind))
             return
-        offers = []
-        for e in cookable:
-            offers.extend(self._offers(session, e, node))
-        if (len(offers) == 1
-                and inv_count(inv, offers[0].raw_id) == 1):
-            # Live shortcut (OpenRune cookInstant): one raw of one
-            # type — and no variant choice — skips the menu.
-            self._begin_cooking(session, offers[0], node, 1)
-            return
-        self._open_cook_menu(session, offers, node)
+        self._select_cook(session, cookable, node)
 
     def dispatch_unknown(self, session=None, type_id=None, verb=None,
                          kind=None, **_):
@@ -188,20 +176,11 @@ class CookingPlugin(SkillPlugin):
         if surface is None:
             mes(session, "Nothing interesting happens.")
             return
-        inv = _get_inv(session)
-        count = inv_count(inv, entry.raw_id)
-        if count <= 0:
-            return
-        offers = self._offers(session, entry, surface)
-        if count == 1 and len(offers) == 1:
-            self._begin_cooking(session, offers[0], surface, 1)
-            return
-        self._open_cook_menu(session, offers, surface)
+        self._select_cook(session, [entry], surface)
 
     def _offers(self, session, entry, surface):
         """The menu rows one raw contributes on this surface: the base
-        entry plus variants. Two variant families exist (roadmap
-        1d/1e):
+        entry plus variants.
 
           karambwan — below KARAMBWAN_CHOICE_LEVEL the rushed poison
               cook is the ONLY row (the base 30+ entry is withheld,
@@ -223,7 +202,15 @@ class CookingPlugin(SkillPlugin):
                 out.append(var)
         return out
 
-    def _open_cook_menu(self, session, entries, surface):
+    def _select_cook(self, session, foods, surface):
+        entries = [option for food in foods for option in self._offers(session, food, surface)]
+        if len(foods) == 1:
+            count = inv_count(_get_inv(session), foods[0].raw_id)
+            if count <= 0:
+                return
+            if count == 1 and len(entries) == 1:
+                self._begin_cooking(session, entries[0], surface, 1)
+                return
         title = "How many would you like to cook?" if len(entries) == 1 else "What would you like to cook?"
         skill_menu(
             session,
@@ -253,19 +240,19 @@ class CookingPlugin(SkillPlugin):
     def _cook_step(self, session, entry, surface):
         if not inv_has(_get_inv(session), entry.raw_id) or not self._gate(session, entry, surface):
             return False
-        burned = entry.burnt_id is not None and self._is_burned(session, entry.food, surface)
-        outputs = [(entry.burnt_id if burned else entry.cooked_id, 1)]
+        if entry.burnt_id is not None and self._is_burned(session, entry.food, surface):
+            product, xp, message = entry.burnt_id, 0, self.BURN_MSG
+        else:
+            product, xp = entry.cooked_id, entry.food.xp
+            message = entry.food.msg or self.SUCCESS_MSG
+
+        outputs = [(product, 1)]
         if entry.byproduct_id is not None:
             outputs.append((entry.byproduct_id, 1))
-        xp = 0 if burned else entry.food.xp
         if not award_skilling_product(session, self.server, self.STAT, xp, [(entry.raw_id, 1)], outputs):
             mes(session, self.FULL_MSG)
             return False
-        name = self._display_name(entry)
-        if burned:
-            mes(session, self.BURN_MSG.format(name=name))
-        else:
-            mes(session, entry.food.msg or self.SUCCESS_MSG.format(name=name))
+        mes(session, message.format(name=self._display_name(entry)))
         return True
 
     def _gate(self, session, entry, surface):

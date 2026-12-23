@@ -255,27 +255,108 @@ class RecipeTests(BankTestCase):
         self.assertEqual(bank_storage.tab_size(self.player, 1), 1)
         self.assertEqual(bank_storage.tab_size(self.player, 2), 0)
 
-    def test_cake_returns_tin_on_burn_and_success_or_keeps_everything(self):
+    def start_cooking(self):
+        from api.skills.skill_registry import SkillRegistry
+        from api.skills.skill_xp import InvisibleLevels
         from content.skills.cooking.cooking import CookingPlugin
 
+        self.enterContext(patch.object(current_world(), "invisible_levels", InvisibleLevels()))
+        self.server.skill_registry = SkillRegistry()
         plugin = CookingPlugin()
-        plugin.server = self.server
-        cake = next(food for food in plugin._resolve_nodes(self.server).values() if food.byproduct_id)
-        surface = next(s for s in plugin._surfaces.values() if s.kind == "range")
-        production_task.bind(self.bus, "cooking_task")
-        for burned, full in [(False, True), (True, False), (False, False)]:
+        plugin.startup(self.bus, self.server)
+        return plugin
+
+    def test_fire_cook_burn_counts_once_then_success_commits_before_xp(self):
+        from api.skills.skill_xp import stat_advance
+        from engine.interact.interaction_ops import resolve_op
+
+        plugin = self.start_cooking()
+        fire = sym_resolve.resolve_sym("loc", "fire_cook")
+        burnt = sym_resolve.resolve_sym("obj", "burnt_shrimp")
+        self.backpack[:2] = [(317, 1), (317, 1)]
+        before = self.player.stats[STAT_COOKING][1]
+        event, key = resolve_op(self.bus, "loc", 1, fire, "Cook")
+        self.assertTrue(self.bus.publish(event, key, session=self.player, info={"id": fire}))
+        self.reply(2)
+        awards = []
+
+        def award(player, stat, xp):
+            awards.append((stat, xp, self.backpack[:2]))
+            return stat_advance(player, stat, xp)
+
+        with (patch.object(plugin, "_is_burned", side_effect=[True, False]),
+              patch("api.skills.skilling_products.stat_advance", side_effect=award)):
+            self.ticks(3)
+            self.assertEqual(self.backpack[:2], [(317, 1), (317, 1)])
+            self.ticks(1)
+            self.assertEqual(self.backpack[:2], [(burnt, 1), (317, 1)])
+            self.assertEqual(awards, [])
+            self.ticks(4)
+        self.assertEqual(awards, [(STAT_COOKING, 30, [(burnt, 1), (315, 1)])])
+        self.assertEqual(self.player.stats[STAT_COOKING][1], before + 3000)
+        self.assertIsNone(self.player.cooking_task)
+
+    def test_one_karambwan_still_requires_choice_and_pays_selected_recipe(self):
+        self.start_cooking()
+        raw = sym_resolve.resolve_sym("obj", "tbwt_raw_karambwan")
+        rushed = sym_resolve.resolve_sym("obj", "tbwt_poorly_cooked_karambwan")
+        before = self.player.stats[STAT_COOKING][1]
+        self.backpack[0] = (raw, 1)
+        self.use_on_loc(0, sym_resolve.resolve_sym("loc", "range"))
+        self.assertEqual(self.player.pending_skill_menu.options[1].item_id, rushed)
+        self.close_modal()
+        self.reply(1, slot=1)
+        self.ticks(4)
+        self.assertEqual(self.backpack[0], (raw, 1))
+        self.use_on_loc(0, sym_resolve.resolve_sym("loc", "range"))
+        self.reply(1, slot=1)
+        self.ticks(4)
+        self.assertEqual(self.backpack[0], (rushed, 1))
+        self.assertEqual(self.player.stats[STAT_COOKING][1], before + 8000)
+        self.assertIsNone(self.player.cooking_task)
+
+    def test_single_food_stops_before_roll_on_loss_drain_or_walk(self):
+        plugin = self.start_cooking()
+        before = self.player.stats[STAT_COOKING][1]
+        for failure in ("missing", "drain", "walk"):
+            with self.subTest(failure=failure), patch.object(plugin, "_is_burned") as roll:
+                self.player.stats[STAT_COOKING][0] = 99
+                self.backpack[0] = (377, 1)
+                self.use_on_loc(0, sym_resolve.resolve_sym("loc", "fire"))
+                self.ticks(3)
+                self.assertIsNotNone(self.player.cooking_task)
+                if failure == "missing":
+                    self.backpack[0] = (317, 1)
+                elif failure == "drain":
+                    self.player.stats[STAT_COOKING][0] = 1
+                else:
+                    self.walk_click()
+                inventory = self.backpack[:]
+                self.ticks(2)
+                roll.assert_not_called()
+                self.assertIsNone(self.player.cooking_task)
+                self.assertEqual(self.backpack[:], inventory)
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before)
+
+    def test_cake_returns_tin_on_burn_and_success_or_keeps_everything(self):
+        plugin = self.start_cooking()
+        cake = next(food for food in plugin._nodes.values() if food.byproduct_id)
+        stove = sym_resolve.resolve_sym("loc", "range")
+        for burned, full in [(False, True), (True, True), (True, False), (False, False)]:
             with self.subTest(burned=burned, full=full):
-                self.backpack[:] = [(cake.raw_id, 1)] + [(385, 1)] * 26 + [None]
+                self.backpack[:] = [(cake.raw_id, 1)] * 2 + [(385, 1)] * 25 + [None]
                 before = self.player.stats[STAT_COOKING][1]
-                plugin._open_cook_menu(self.player, [cake], surface)
+                self.use_on_loc(0, stove)
                 self.reply(1)
                 self.ticks(3)
                 if full:
                     self.backpack[27] = (385, 1)
                 with patch.object(plugin, "_is_burned", return_value=burned):
                     self.ticks(1)
+                self.assertIsNone(self.player.cooking_task)
                 product = cake.burnt_id if burned else cake.cooked_id
                 self.assertEqual(self.backpack[0], (cake.raw_id if full else product, 1))
+                self.assertEqual(self.backpack[1], (cake.raw_id, 1))
                 self.assertEqual(self.backpack[27], (385 if full else cake.byproduct_id, 1))
                 xp = 0 if burned or full else cake.food.xp
                 self.assertEqual(self.player.stats[STAT_COOKING][1], before + xp * 100)
