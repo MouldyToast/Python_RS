@@ -92,21 +92,28 @@ class RecipeDefinitionTests(unittest.TestCase):
                 self.server.entity_defs.objs[item] = SimpleNamespace(name="null")
                 self.reject(plugin, str(item))
 
-    def test_log_cost_output_and_trigger_must_agree(self):
-        name, recipes = fletching.LOG_BY_ID[1511]
-        for change in (dict(material_qty=0), dict(product_qty=-1), dict(product=999999),
-                       dict(material=1521)):
-            bad = replace(recipes[0], **change)
-            with self.subTest(change=change), patch.dict(fletching.LOG_BY_ID, {1511: (name, (bad,))}):
-                self.reject(fletching.FletchingPlugin, "1511|999999")
+    def test_log_cost_output_and_tool_are_checked_before_binding(self):
+        log = fletching.LOG_CUTTING[0]
+        for change in (dict(materials=((1511, 0),)), dict(product_qty=-1),
+                       dict(product=999999), dict(tool=None), dict(materials=())):
+            bad = replace(log, **change)
+            with self.subTest(change=change), patch.object(fletching, "LOG_CUTTING", (bad,)):
+                self.reject(fletching.FletchingPlugin, str(bad.product))
+
+    def test_pairs_follow_materials_and_keep_first_order_and_alternatives(self):
+        log = replace(fletching.LOG_CUTTING[0], materials=((1521, 2),))
+        ammo = fletching.ALL_AMMO[0]
+        other = replace(ammo, materials=ammo.materials[::-1])
+        self.assertEqual(list(fletching.pairs_for(self.server, (log,))), [((946, 1521), [log])])
+        self.assertEqual(list(fletching.pairs_for(self.server, (ammo, other))),
+                         [((52, 314), [ammo, other])])
 
     def test_ammo_alternatives_and_tip_yields_are_checked(self):
-        pair = frozenset((52, 314))
-        ammo, = fletching.AMMO_BY_PAIR[pair]
+        ammo = fletching.ALL_AMMO[0]
         for change in (dict(materials=((52, 1), (314, 0))), dict(product_qty=0),
-                       dict(materials=((52, 1), (946, 1)))):
-            rows = [ammo, replace(ammo, **change)]
-            with self.subTest(change=change), patch.dict(fletching.AMMO_BY_PAIR, {pair: rows}):
+                       dict(materials=((52, 1), (52, 1))), dict(materials=((52, 1),))):
+            rows = (ammo, replace(ammo, **change))
+            with self.subTest(change=change), patch.object(fletching, "ALL_AMMO", rows):
                 self.reject(fletching.FletchingPlugin, "53")
         tip = replace(fletching.BOLT_TIP_CUTTING[0], product_qty=0)
         with patch.object(fletching, "BOLT_TIP_CUTTING", (tip,)):

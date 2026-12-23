@@ -1,9 +1,7 @@
 """
 content/skills/fletching/fletching_defs.py — the Fletching tables.
 
-PURE DATA. No logic, no engine imports. Same contract as
-cooking_defs.py / mining_defs.py / woodcutting_defs.py: reviewable
-against the source table without reading any code.
+Each table builds the same recipe. Registration and payment use its inputs.
 
 Ported from OpenRune-Server (rsmod has no fletching):
     content/skills/fletching/FletchingDefinitions.java
@@ -17,9 +15,6 @@ Ported from OpenRune-Server (rsmod has no fletching):
     _shared/plugins/itemonitem/AmmunitionFletchingItemAction.java
     _shared/plugins/itemonitem/BoltTipFletchingItemAction.java
 
-Every obj/seq ID below machine-checked against rev-239 osrs-dumps
-(symbols/obj.sym, symbols/seq.sym) — zero missing.
-
 Sym spelling notes the check surfaced (OpenRune names do not always
 match the cache):
     * celastrus bark           -> celastrus_wood       (22935)
@@ -32,8 +27,7 @@ match the cache):
     * amethyst dart            -> amethyst_dart         (25849)
     * amethyst dart tip        -> amethyst_dart_tip     (25853)
 
-enum_1809 (skillmulti verb table, confirmed against rev-239
-config/dump.enum):
+enum_1809 (skillmulti verb table):
     22 = "Make"   (default — logs, ammo)
     10 = "String" (bow/xbow stringing)
     12 = "Cut"    (bolt tip cutting)
@@ -43,6 +37,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from api.config import refs
+from api.skills.recipe_definitions import item_name, positive_quantity
+from engine.game.inv import inv_has
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -67,164 +63,6 @@ MODE_STRING  = 10     # "String" — bow / crossbow stringing
 MODE_CUT     = 12     # "Cut"   — bolt tip cutting
 
 
-# ────────────────────────────────────────────────────────────────────
-# 1. Log cutting — knife + log → products
-# ────────────────────────────────────────────────────────────────────
-# Each log tier maps to a list of products the skillmulti menu shows.
-# Slot order: arrow shafts, shortbow(u), longbow(u), xbow stock,
-# shield. Not every tier has all five.
-
-@dataclass(frozen=True)
-class LogProduct:
-    """One row in a log tier's product list."""
-    product: int       # obj id of the output
-    product_qty: int   # how many are made (arrow shafts: 15–105)
-    material: int      # log obj id consumed
-    material_qty: int  # how many logs consumed (shields: 2, rest: 1)
-    level: int
-    xp: float
-
-# (log_id, name, [LogProduct, ...])
-LOG_TIERS = (
-    # ── Normal logs (1511) ──────────────────────────────────────
-    (1511, "Logs", (
-        LogProduct(52,   15, 1511, 1,  1,  5.0),    # arrow shafts ×15
-        LogProduct(50,    1, 1511, 1,  5, 10.0),     # shortbow (u)
-        LogProduct(48,    1, 1511, 1, 10, 10.0),     # longbow (u)
-        LogProduct(9440,  1, 1511, 1,  9,  6.0),     # xbow stock (wood)
-    )),
-    # ── Oak logs (1521) ─────────────────────────────────────────
-    (1521, "Oak logs", (
-        LogProduct(52,   30, 1521, 1, 15, 10.0),     # arrow shafts ×30
-        LogProduct(54,    1, 1521, 1, 20, 16.5),      # oak shortbow (u)
-        LogProduct(56,    1, 1521, 1, 25, 25.0),      # oak longbow (u)
-        LogProduct(9442,  1, 1521, 1, 24, 16.0),      # xbow stock (oak)
-        LogProduct(22251, 1, 1521, 2, 27, 50.0),      # oak shield
-    )),
-    # ── Willow logs (1519) ──────────────────────────────────────
-    (1519, "Willow logs", (
-        LogProduct(52,   45, 1519, 1, 30, 15.0),
-        LogProduct(60,    1, 1519, 1, 35, 33.3),      # willow shortbow (u)
-        LogProduct(58,    1, 1519, 1, 40, 41.5),      # willow longbow (u)
-        LogProduct(9444,  1, 1519, 1, 39, 22.0),      # xbow stock (willow)
-        LogProduct(22254, 1, 1519, 2, 42, 83.0),      # willow shield
-    )),
-    # ── Maple logs (1517) ───────────────────────────────────────
-    (1517, "Maple logs", (
-        LogProduct(52,   60, 1517, 1, 45, 20.0),
-        LogProduct(64,    1, 1517, 1, 50, 50.0),      # maple shortbow (u)
-        LogProduct(62,    1, 1517, 1, 55, 58.3),      # maple longbow (u)
-        LogProduct(9448,  1, 1517, 1, 54, 32.0),      # xbow stock (maple)
-        LogProduct(22257, 1, 1517, 2, 57, 116.5),     # maple shield
-    )),
-    # ── Teak logs (6333) — xbow stock only ──────────────────────
-    (6333, "Teak logs", (
-        LogProduct(9446,  1, 6333, 1, 46, 27.0),      # xbow stock (teak)
-    )),
-    # ── Mahogany logs (6332) — xbow stock only ──────────────────
-    (6332, "Mahogany logs", (
-        LogProduct(9450,  1, 6332, 1, 61, 41.0),      # xbow stock (mahogany)
-    )),
-    # ── Yew logs (1515) ─────────────────────────────────────────
-    (1515, "Yew logs", (
-        LogProduct(52,   75, 1515, 1, 60, 25.0),
-        LogProduct(68,    1, 1515, 1, 65, 67.5),      # yew shortbow (u)
-        LogProduct(66,    1, 1515, 1, 70, 75.0),      # yew longbow (u)
-        LogProduct(9452,  1, 1515, 1, 69, 50.0),      # xbow stock (yew)
-        LogProduct(22260, 1, 1515, 2, 72, 150.0),     # yew shield
-    )),
-    # ── Magic logs (1513) ───────────────────────────────────────
-    (1513, "Magic logs", (
-        LogProduct(52,   90, 1513, 1, 75, 30.0),
-        LogProduct(72,    1, 1513, 1, 80, 83.3),      # magic shortbow (u)
-        LogProduct(70,    1, 1513, 1, 85, 91.5),      # magic longbow (u)
-        LogProduct(21952, 1, 1513, 1, 78, 70.0),      # xbow stock (magic)
-        LogProduct(22263, 1, 1513, 2, 87, 183.0),     # magic shield
-    )),
-    # ── Redwood logs (19669) ────────────────────────────────────
-    (19669, "Redwood logs", (
-        LogProduct(52,  105, 19669, 1, 90, 35.0),     # arrow shafts ×105
-        LogProduct(22266, 1, 19669, 2, 92, 216.0),    # redwood shield
-    )),
-)
-
-# Fast lookup: log_id → (name, products tuple).
-LOG_BY_ID = {log_id: (name, prods) for log_id, name, prods in LOG_TIERS}
-
-
-# ────────────────────────────────────────────────────────────────────
-# 2. Bow / crossbow stringing
-# ────────────────────────────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class BowString:
-    """One bow/crossbow stringing recipe."""
-    product: int       # strung bow / crossbow obj id
-    unstrung: int      # unstrung bow / crossbow (u)
-    string: int        # bow_string (1777) or xbow_string (9438)
-    level: int
-    xp: float
-    anim: int          # per-type stringing animation seq id
-
-BOW_STRINGING = (
-    # ── Bows (bow_string 1777) ──────────────────────────────────
-    # Sym: stringing_shortbow 6678 .. stringing_magic_longbow 6689
-    BowString(841,  50,   1777,  5,  5.0, 6678),   # shortbow
-    BowString(839,  48,   1777, 10, 10.0, 6684),   # longbow
-    BowString(843,  54,   1777, 20, 16.5, 6679),   # oak shortbow
-    BowString(845,  56,   1777, 25, 25.0, 6685),   # oak longbow
-    BowString(849,  60,   1777, 35, 33.3, 6680),   # willow shortbow
-    BowString(847,  58,   1777, 40, 41.5, 6686),   # willow longbow
-    BowString(853,  64,   1777, 50, 50.0, 6681),   # maple shortbow
-    BowString(851,  62,   1777, 55, 58.3, 6687),   # maple longbow
-    BowString(857,  68,   1777, 65, 67.5, 6682),   # yew shortbow
-    BowString(855,  66,   1777, 70, 75.0, 6688),   # yew longbow
-    BowString(861,  72,   1777, 80, 83.3, 6683),   # magic shortbow
-    BowString(859,  70,   1777, 85, 91.5, 6689),   # magic longbow
-    # ── Crossbows (xbow_string 9438) ────────────────────────────
-    # Sym: xbows_stringing_crossbow_bronze 6671 .. _dragon 7961
-    BowString(9174, 9454, 9438,  9,  6.0, 6671),   # bronze crossbow
-    BowString(9176, 9456, 9438, 24, 16.0, 6672),   # blurite crossbow
-    BowString(9177, 9457, 9438, 39, 22.0, 6673),   # iron crossbow
-    BowString(9179, 9459, 9438, 46, 27.0, 6674),   # steel crossbow
-    BowString(9181, 9461, 9438, 54, 32.0, 6675),   # mithril crossbow
-    BowString(9183, 9463, 9438, 61, 41.0, 6676),   # adamant crossbow
-    BowString(9185, 9465, 9438, 69, 50.0, 6677),   # rune crossbow
-    BowString(21902, 21921, 9438, 78, 70.0, 7961),  # dragon crossbow
-)
-
-
-# ────────────────────────────────────────────────────────────────────
-# 3. Crossbow assembly — stock + limbs → unstrung crossbow
-# ────────────────────────────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class XbowAssembly:
-    """One crossbow stock + metal limbs → unstrung crossbow."""
-    product: int       # unstrung crossbow (u) obj id
-    stock: int         # xbow stock obj id
-    limbs: int         # metal limbs obj id
-    level: int
-    xp: float
-    needs_hammer: bool  # True only for dragon
-
-XBOW_ASSEMBLY = (
-    #                            product  stock  limbs  lvl   xp     hammer
-    XbowAssembly(9454,  9440, 9420,  9, 12.0,  False),  # bronze
-    XbowAssembly(9456,  9442, 9422, 24, 32.0,  False),  # blurite
-    XbowAssembly(9457,  9444, 9423, 39, 44.0,  False),  # iron
-    XbowAssembly(9459,  9446, 9425, 46, 54.0,  False),  # steel
-    XbowAssembly(9461,  9448, 9427, 54, 64.0,  False),  # mithril
-    XbowAssembly(9463,  9450, 9429, 61, 82.0,  False),  # adamant
-    XbowAssembly(9465,  9452, 9431, 69, 100.0, False),  # rune
-    XbowAssembly(21921, 21952, 21918, 78, 135.0, True),  # dragon
-)
-
-
-# ────────────────────────────────────────────────────────────────────
-# 4. Ammunition
-# ────────────────────────────────────────────────────────────────────
-
 class AmmoType(Enum):
     # Equal batch sizes must not turn distinct recipe types into Enum aliases.
     ARROW = auto()
@@ -243,102 +81,238 @@ class AmmoType(Enum):
 
 
 @dataclass(frozen=True)
-class Ammo:
-    """Material costs and output per unit, XP per item produced."""
-    type: AmmoType
+class FletchingRecipe:
     product: int
-    product_qty: int          # output per unit
-    materials: tuple          # ((obj_id, qty_per_unit), ...)
+    materials: tuple[tuple[int, int], ...]
     level: int
-    xp: float                 # per single item produced
+    xp: float  # Per item for ammunition, per craft otherwise.
+    product_qty: int = 1
+    tool: int | None = None  # Held, never consumed.
+    anim: int | None = None
+    ammo_type: AmmoType | None = None
+
+    def has_materials(self, inv):
+        return all(inv_has(inv, item, count) for item, count in self.materials)
+
+
+def pairs_for(server, recipes):
+    """Resolve a table before binding. Group alternatives in menu order."""
+    groups = {}
+    for recipe in recipes:
+        source = f"Fletching {recipe.product}"
+        item_name(server, recipe.product)
+        positive_quantity(recipe.product_qty, source)
+        if recipe.tool is not None:
+            item_name(server, recipe.tool)
+        for item, count in recipe.materials:
+            item_name(server, item)
+            positive_quantity(count, f"{source} cost for {item}")
+
+        pair = tuple(item for item, _ in recipe.materials)
+        # Two materials form their own pair even when a tool is also required.
+        if len(pair) == 1 and recipe.tool is not None:
+            pair = (recipe.tool, pair[0])
+        if len(pair) != 2 or pair[0] == pair[1]:
+            raise ValueError(f"{source} needs two distinct trigger items")
+        # HeldOpScript tries both orders. Keep the first row's slot order.
+        key = frozenset(pair)
+        _, choices = groups.setdefault(key, (pair, []))
+        choices.append(recipe)
+    return groups.values()
+
+
+# ────────────────────────────────────────────────────────────────────
+# 1. Log cutting — knife + log → products
+# ────────────────────────────────────────────────────────────────────
+# Rows for the same log appear in menu order.
+def _log(product, log, level, xp, *, logs=1, yield_count=1):
+    return FletchingRecipe(product, ((log, logs),), level, xp, yield_count, KNIFE, ANIM_FLETCH)
+
+
+LOG_CUTTING = (
+    # ── Normal logs (1511) ──────────────────────────────────────
+    _log(52, 1511, 1, 5.0, yield_count=15),    # arrow shafts ×15
+    _log(50, 1511, 5, 10.0),     # shortbow (u)
+    _log(48, 1511, 10, 10.0),     # longbow (u)
+    _log(9440, 1511, 9, 6.0),     # xbow stock (wood)
+    # ── Oak logs (1521) ─────────────────────────────────────────
+    _log(52, 1521, 15, 10.0, yield_count=30),     # arrow shafts ×30
+    _log(54, 1521, 20, 16.5),      # oak shortbow (u)
+    _log(56, 1521, 25, 25.0),      # oak longbow (u)
+    _log(9442, 1521, 24, 16.0),      # xbow stock (oak)
+    _log(22251, 1521, 27, 50.0, logs=2),      # oak shield
+    # ── Willow logs (1519) ──────────────────────────────────────
+    _log(52, 1519, 30, 15.0, yield_count=45),
+    _log(60, 1519, 35, 33.3),      # willow shortbow (u)
+    _log(58, 1519, 40, 41.5),      # willow longbow (u)
+    _log(9444, 1519, 39, 22.0),      # xbow stock (willow)
+    _log(22254, 1519, 42, 83.0, logs=2),      # willow shield
+    # ── Maple logs (1517) ───────────────────────────────────────
+    _log(52, 1517, 45, 20.0, yield_count=60),
+    _log(64, 1517, 50, 50.0),      # maple shortbow (u)
+    _log(62, 1517, 55, 58.3),      # maple longbow (u)
+    _log(9448, 1517, 54, 32.0),      # xbow stock (maple)
+    _log(22257, 1517, 57, 116.5, logs=2),     # maple shield
+    # ── Teak logs (6333) — xbow stock only ──────────────────────
+    _log(9446, 6333, 46, 27.0),      # xbow stock (teak)
+    # ── Mahogany logs (6332) — xbow stock only ──────────────────
+    _log(9450, 6332, 61, 41.0),      # xbow stock (mahogany)
+    # ── Yew logs (1515) ─────────────────────────────────────────
+    _log(52, 1515, 60, 25.0, yield_count=75),
+    _log(68, 1515, 65, 67.5),      # yew shortbow (u)
+    _log(66, 1515, 70, 75.0),      # yew longbow (u)
+    _log(9452, 1515, 69, 50.0),      # xbow stock (yew)
+    _log(22260, 1515, 72, 150.0, logs=2),     # yew shield
+    # ── Magic logs (1513) ───────────────────────────────────────
+    _log(52, 1513, 75, 30.0, yield_count=90),
+    _log(72, 1513, 80, 83.3),      # magic shortbow (u)
+    _log(70, 1513, 85, 91.5),      # magic longbow (u)
+    _log(21952, 1513, 78, 70.0),      # xbow stock (magic)
+    _log(22263, 1513, 87, 183.0, logs=2),     # magic shield
+    # ── Redwood logs (19669) ────────────────────────────────────
+    _log(52, 19669, 90, 35.0, yield_count=105),     # arrow shafts ×105
+    _log(22266, 19669, 92, 216.0, logs=2),    # redwood shield
+)
+
+# ────────────────────────────────────────────────────────────────────
+# 2. Bow / crossbow stringing
+# ────────────────────────────────────────────────────────────────────
+
+BOW_STRINGING = (
+    # ── Bows (bow_string 1777) ──────────────────────────────────
+    # Sym: stringing_shortbow 6678 .. stringing_magic_longbow 6689
+    FletchingRecipe(841, ((50, 1), (1777, 1)), 5, 5.0, anim=6678),   # shortbow
+    FletchingRecipe(839, ((48, 1), (1777, 1)), 10, 10.0, anim=6684),   # longbow
+    FletchingRecipe(843, ((54, 1), (1777, 1)), 20, 16.5, anim=6679),   # oak shortbow
+    FletchingRecipe(845, ((56, 1), (1777, 1)), 25, 25.0, anim=6685),   # oak longbow
+    FletchingRecipe(849, ((60, 1), (1777, 1)), 35, 33.3, anim=6680),   # willow shortbow
+    FletchingRecipe(847, ((58, 1), (1777, 1)), 40, 41.5, anim=6686),   # willow longbow
+    FletchingRecipe(853, ((64, 1), (1777, 1)), 50, 50.0, anim=6681),   # maple shortbow
+    FletchingRecipe(851, ((62, 1), (1777, 1)), 55, 58.3, anim=6687),   # maple longbow
+    FletchingRecipe(857, ((68, 1), (1777, 1)), 65, 67.5, anim=6682),   # yew shortbow
+    FletchingRecipe(855, ((66, 1), (1777, 1)), 70, 75.0, anim=6688),   # yew longbow
+    FletchingRecipe(861, ((72, 1), (1777, 1)), 80, 83.3, anim=6683),   # magic shortbow
+    FletchingRecipe(859, ((70, 1), (1777, 1)), 85, 91.5, anim=6689),   # magic longbow
+    # ── Crossbows (xbow_string 9438) ────────────────────────────
+    # Sym: xbows_stringing_crossbow_bronze 6671 .. _dragon 7961
+    FletchingRecipe(9174, ((9454, 1), (9438, 1)), 9, 6.0, anim=6671),   # bronze crossbow
+    FletchingRecipe(9176, ((9456, 1), (9438, 1)), 24, 16.0, anim=6672),   # blurite crossbow
+    FletchingRecipe(9177, ((9457, 1), (9438, 1)), 39, 22.0, anim=6673),   # iron crossbow
+    FletchingRecipe(9179, ((9459, 1), (9438, 1)), 46, 27.0, anim=6674),   # steel crossbow
+    FletchingRecipe(9181, ((9461, 1), (9438, 1)), 54, 32.0, anim=6675),   # mithril crossbow
+    FletchingRecipe(9183, ((9463, 1), (9438, 1)), 61, 41.0, anim=6676),   # adamant crossbow
+    FletchingRecipe(9185, ((9465, 1), (9438, 1)), 69, 50.0, anim=6677),   # rune crossbow
+    FletchingRecipe(21902, ((21921, 1), (9438, 1)), 78, 70.0, anim=7961),  # dragon crossbow
+)
+
+
+# ────────────────────────────────────────────────────────────────────
+# 3. Crossbow assembly — stock + limbs → unstrung crossbow
+# ────────────────────────────────────────────────────────────────────
+
+XBOW_ASSEMBLY = (
+    FletchingRecipe(9454, ((9440, 1), (9420, 1)), 9, 12.0),  # bronze
+    FletchingRecipe(9456, ((9442, 1), (9422, 1)), 24, 32.0),  # blurite
+    FletchingRecipe(9457, ((9444, 1), (9423, 1)), 39, 44.0),  # iron
+    FletchingRecipe(9459, ((9446, 1), (9425, 1)), 46, 54.0),  # steel
+    FletchingRecipe(9461, ((9448, 1), (9427, 1)), 54, 64.0),  # mithril
+    FletchingRecipe(9463, ((9450, 1), (9429, 1)), 61, 82.0),  # adamant
+    FletchingRecipe(9465, ((9452, 1), (9431, 1)), 69, 100.0),  # rune
+    FletchingRecipe(21921, ((21952, 1), (21918, 1)), 78, 135.0, tool=HAMMER),  # dragon
+)
+
+
+# ────────────────────────────────────────────────────────────────────
+# 4. Ammunition
+# ────────────────────────────────────────────────────────────────────
 
 # ── 4a. Standard arrows (type ARROW, sets=15, timed) ────────────
 
 ARROWS = (
-    Ammo(AmmoType.ARROW,   53, 1, ((52, 1), (314, 1)),        1,  1.0),    # headless
-    Ammo(AmmoType.ARROW,  882, 1, ((39, 1), (53, 1)),         1,  1.333),  # bronze
-    Ammo(AmmoType.ARROW,  884, 1, ((40, 1), (53, 1)),        15,  2.5),    # iron
-    Ammo(AmmoType.ARROW,  886, 1, ((41, 1), (53, 1)),        30,  5.0),    # steel
-    Ammo(AmmoType.ARROW,  888, 1, ((42, 1), (53, 1)),        45,  7.5),    # mithril
-    Ammo(AmmoType.ARROW,  890, 1, ((43, 1), (53, 1)),        60, 10.0),    # adamant
-    Ammo(AmmoType.ARROW, 4160, 1, ((11874, 1), (53, 1)),     52, 10.0),    # broad
-    Ammo(AmmoType.ARROW,  892, 1, ((44, 1), (53, 1)),        75, 12.5),    # rune
-    Ammo(AmmoType.ARROW, 21326, 1, ((21350, 1), (53, 1)),    82, 13.5),    # amethyst
-    Ammo(AmmoType.ARROW, 11212, 1, ((11237, 1), (53, 1)),    90, 15.0),    # dragon
+    FletchingRecipe(53, ((52, 1), (314, 1)), 1, 1.0, ammo_type=AmmoType.ARROW),    # headless
+    FletchingRecipe(882, ((39, 1), (53, 1)), 1, 1.333, ammo_type=AmmoType.ARROW),  # bronze
+    FletchingRecipe(884, ((40, 1), (53, 1)), 15, 2.5, ammo_type=AmmoType.ARROW),    # iron
+    FletchingRecipe(886, ((41, 1), (53, 1)), 30, 5.0, ammo_type=AmmoType.ARROW),    # steel
+    FletchingRecipe(888, ((42, 1), (53, 1)), 45, 7.5, ammo_type=AmmoType.ARROW),    # mithril
+    FletchingRecipe(890, ((43, 1), (53, 1)), 60, 10.0, ammo_type=AmmoType.ARROW),    # adamant
+    FletchingRecipe(4160, ((11874, 1), (53, 1)), 52, 10.0, ammo_type=AmmoType.ARROW),    # broad
+    FletchingRecipe(892, ((44, 1), (53, 1)), 75, 12.5, ammo_type=AmmoType.ARROW),    # rune
+    FletchingRecipe(21326, ((21350, 1), (53, 1)), 82, 13.5, ammo_type=AmmoType.ARROW),    # amethyst
+    FletchingRecipe(11212, ((11237, 1), (53, 1)), 90, 15.0, ammo_type=AmmoType.ARROW),    # dragon
 )
 
 # ── 4b. Bolts — feathered (type BOLT, sets=10, instant) ─────────
 
 BOLTS = (
-    Ammo(AmmoType.BOLT,   877, 1, ((9375, 1), (314, 1)),      9,  0.5),   # bronze
-    Ammo(AmmoType.BOLT,  9139, 1, ((9376, 1), (314, 1)),     24,  1.0),   # blurite
-    Ammo(AmmoType.BOLT,  9140, 1, ((9377, 1), (314, 1)),     39,  1.5),   # iron
-    Ammo(AmmoType.BOLT,  9145, 1, ((9382, 1), (314, 1)),     43,  2.5),   # silver
-    Ammo(AmmoType.BOLT,  9141, 1, ((9378, 1), (314, 1)),     46,  3.5),   # steel
-    Ammo(AmmoType.BOLT,   881, 1, ((47, 1), (314, 1)),       51,  9.5),   # barbed
-    Ammo(AmmoType.BOLT,  9142, 1, ((9379, 1), (314, 1)),     54,  5.0),   # mithril
-    Ammo(AmmoType.BOLT, 11875, 1, ((11876, 1), (314, 1)),    55,  3.0),   # broad
-    Ammo(AmmoType.BOLT,  9143, 1, ((9380, 1), (314, 1)),     61,  7.0),   # adamantite
-    Ammo(AmmoType.BOLT,  9144, 1, ((9381, 1), (314, 1)),     69, 10.0),   # runite
-    Ammo(AmmoType.BOLT, 21905, 1, ((21930, 1), (314, 1)),    84, 12.0),   # dragon
+    FletchingRecipe(877, ((9375, 1), (314, 1)), 9, 0.5, ammo_type=AmmoType.BOLT),   # bronze
+    FletchingRecipe(9139, ((9376, 1), (314, 1)), 24, 1.0, ammo_type=AmmoType.BOLT),   # blurite
+    FletchingRecipe(9140, ((9377, 1), (314, 1)), 39, 1.5, ammo_type=AmmoType.BOLT),   # iron
+    FletchingRecipe(9145, ((9382, 1), (314, 1)), 43, 2.5, ammo_type=AmmoType.BOLT),   # silver
+    FletchingRecipe(9141, ((9378, 1), (314, 1)), 46, 3.5, ammo_type=AmmoType.BOLT),   # steel
+    FletchingRecipe(881, ((47, 1), (314, 1)), 51, 9.5, ammo_type=AmmoType.BOLT),   # barbed
+    FletchingRecipe(9142, ((9379, 1), (314, 1)), 54, 5.0, ammo_type=AmmoType.BOLT),   # mithril
+    FletchingRecipe(11875, ((11876, 1), (314, 1)), 55, 3.0, ammo_type=AmmoType.BOLT),   # broad
+    FletchingRecipe(9143, ((9380, 1), (314, 1)), 61, 7.0, ammo_type=AmmoType.BOLT),   # adamantite
+    FletchingRecipe(9144, ((9381, 1), (314, 1)), 69, 10.0, ammo_type=AmmoType.BOLT),   # runite
+    FletchingRecipe(21905, ((21930, 1), (314, 1)), 84, 12.0, ammo_type=AmmoType.BOLT),   # dragon
 )
 
 # ── 4c. Tipped bolts (type TIPPED_BOLT, sets=10, instant) ───────
 # tip + base bolt → tipped bolt
 
 TIPPED_BOLTS = (
-    Ammo(AmmoType.TIPPED_BOLT,  879, 1, ((45, 1), (877, 1)),     11, 1.6),   # opal
-    Ammo(AmmoType.TIPPED_BOLT, 9335, 1, ((9187, 1), (9139, 1)),  26, 2.4),   # jade
-    Ammo(AmmoType.TIPPED_BOLT,  880, 1, ((46, 1), (9140, 1)),    41, 3.2),   # pearl
-    Ammo(AmmoType.TIPPED_BOLT, 9336, 1, ((9188, 1), (9141, 1)),  48, 3.9),   # red topaz
-    Ammo(AmmoType.TIPPED_BOLT, 9337, 1, ((9189, 1), (9142, 1)),  56, 4.7),   # sapphire
-    Ammo(AmmoType.TIPPED_BOLT, 9338, 1, ((9190, 1), (9142, 1)),  58, 5.5),   # emerald
-    Ammo(AmmoType.TIPPED_BOLT, 9339, 1, ((9191, 1), (9143, 1)),  63, 6.3),   # ruby
-    Ammo(AmmoType.TIPPED_BOLT, 9340, 1, ((9192, 1), (9143, 1)),  65, 7.0),   # diamond
-    Ammo(AmmoType.TIPPED_BOLT, 9341, 1, ((9193, 1), (9144, 1)),  71, 8.2),   # dragonstone
-    Ammo(AmmoType.TIPPED_BOLT, 9342, 1, ((9194, 1), (9144, 1)),  73, 9.4),   # onyx
-    Ammo(AmmoType.TIPPED_BOLT, 21316, 1, ((21338, 1), (11875, 1)), 76, 10.6), # amethyst broad
+    FletchingRecipe(879, ((45, 1), (877, 1)), 11, 1.6, ammo_type=AmmoType.TIPPED_BOLT),   # opal
+    FletchingRecipe(9335, ((9187, 1), (9139, 1)), 26, 2.4, ammo_type=AmmoType.TIPPED_BOLT),   # jade
+    FletchingRecipe(880, ((46, 1), (9140, 1)), 41, 3.2, ammo_type=AmmoType.TIPPED_BOLT),   # pearl
+    FletchingRecipe(9336, ((9188, 1), (9141, 1)), 48, 3.9, ammo_type=AmmoType.TIPPED_BOLT),   # red topaz
+    FletchingRecipe(9337, ((9189, 1), (9142, 1)), 56, 4.7, ammo_type=AmmoType.TIPPED_BOLT),   # sapphire
+    FletchingRecipe(9338, ((9190, 1), (9142, 1)), 58, 5.5, ammo_type=AmmoType.TIPPED_BOLT),   # emerald
+    FletchingRecipe(9339, ((9191, 1), (9143, 1)), 63, 6.3, ammo_type=AmmoType.TIPPED_BOLT),   # ruby
+    FletchingRecipe(9340, ((9192, 1), (9143, 1)), 65, 7.0, ammo_type=AmmoType.TIPPED_BOLT),   # diamond
+    FletchingRecipe(9341, ((9193, 1), (9144, 1)), 71, 8.2, ammo_type=AmmoType.TIPPED_BOLT),   # dragonstone
+    FletchingRecipe(9342, ((9194, 1), (9144, 1)), 73, 9.4, ammo_type=AmmoType.TIPPED_BOLT),   # onyx
+    FletchingRecipe(21316, ((21338, 1), (11875, 1)), 76, 10.6, ammo_type=AmmoType.TIPPED_BOLT), # amethyst broad
 )
 
 # ── 4d. Dragon tipped bolts (same as 4c but base = dragon bolt) ─
 
 DRAGON_TIPPED_BOLTS = (
-    Ammo(AmmoType.TIPPED_BOLT, 21955, 1, ((45, 1), (21905, 1)),   11, 1.6),  # opal dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21957, 1, ((9187, 1), (21905, 1)), 26, 1.6),  # jade dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21959, 1, ((46, 1), (21905, 1)),   41, 3.2),  # pearl dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21961, 1, ((9188, 1), (21905, 1)), 48, 3.9),  # topaz dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21963, 1, ((9189, 1), (21905, 1)), 56, 4.7),  # sapphire dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21965, 1, ((9190, 1), (21905, 1)), 58, 5.5),  # emerald dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21967, 1, ((9191, 1), (21905, 1)), 63, 6.3),  # ruby dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21969, 1, ((9192, 1), (21905, 1)), 65, 7.0),  # diamond dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21971, 1, ((9193, 1), (21905, 1)), 71, 9.4),  # dragonstone dragon
-    Ammo(AmmoType.TIPPED_BOLT, 21973, 1, ((9194, 1), (21905, 1)), 73, 10.6), # onyx dragon
+    FletchingRecipe(21955, ((45, 1), (21905, 1)), 11, 1.6, ammo_type=AmmoType.TIPPED_BOLT),  # opal dragon
+    FletchingRecipe(21957, ((9187, 1), (21905, 1)), 26, 1.6, ammo_type=AmmoType.TIPPED_BOLT),  # jade dragon
+    FletchingRecipe(21959, ((46, 1), (21905, 1)), 41, 3.2, ammo_type=AmmoType.TIPPED_BOLT),  # pearl dragon
+    FletchingRecipe(21961, ((9188, 1), (21905, 1)), 48, 3.9, ammo_type=AmmoType.TIPPED_BOLT),  # topaz dragon
+    FletchingRecipe(21963, ((9189, 1), (21905, 1)), 56, 4.7, ammo_type=AmmoType.TIPPED_BOLT),  # sapphire dragon
+    FletchingRecipe(21965, ((9190, 1), (21905, 1)), 58, 5.5, ammo_type=AmmoType.TIPPED_BOLT),  # emerald dragon
+    FletchingRecipe(21967, ((9191, 1), (21905, 1)), 63, 6.3, ammo_type=AmmoType.TIPPED_BOLT),  # ruby dragon
+    FletchingRecipe(21969, ((9192, 1), (21905, 1)), 65, 7.0, ammo_type=AmmoType.TIPPED_BOLT),  # diamond dragon
+    FletchingRecipe(21971, ((9193, 1), (21905, 1)), 71, 9.4, ammo_type=AmmoType.TIPPED_BOLT),  # dragonstone dragon
+    FletchingRecipe(21973, ((9194, 1), (21905, 1)), 73, 10.6, ammo_type=AmmoType.TIPPED_BOLT), # onyx dragon
 )
 
 # ── 4e. Darts (type DART, sets=10, instant) ─────────────────────
 
 DARTS = (
-    Ammo(AmmoType.DART,   806, 1, ((819, 1), (314, 1)),  10,  1.8),   # bronze
-    Ammo(AmmoType.DART,   807, 1, ((820, 1), (314, 1)),  22,  3.8),   # iron
-    Ammo(AmmoType.DART,   808, 1, ((821, 1), (314, 1)),  37,  7.5),   # steel
-    Ammo(AmmoType.DART,   809, 1, ((822, 1), (314, 1)),  52, 11.2),   # mithril
-    Ammo(AmmoType.DART,   810, 1, ((823, 1), (314, 1)),  67, 15.0),   # adamant
-    Ammo(AmmoType.DART,   811, 1, ((824, 1), (314, 1)),  81, 18.8),   # rune
-    Ammo(AmmoType.DART, 25849, 1, ((25853, 1), (314, 1)), 90, 21.0),  # amethyst
-    Ammo(AmmoType.DART, 11230, 1, ((11232, 1), (314, 1)), 95, 25.0),  # dragon
+    FletchingRecipe(806, ((819, 1), (314, 1)), 10, 1.8, ammo_type=AmmoType.DART),   # bronze
+    FletchingRecipe(807, ((820, 1), (314, 1)), 22, 3.8, ammo_type=AmmoType.DART),   # iron
+    FletchingRecipe(808, ((821, 1), (314, 1)), 37, 7.5, ammo_type=AmmoType.DART),   # steel
+    FletchingRecipe(809, ((822, 1), (314, 1)), 52, 11.2, ammo_type=AmmoType.DART),   # mithril
+    FletchingRecipe(810, ((823, 1), (314, 1)), 67, 15.0, ammo_type=AmmoType.DART),   # adamant
+    FletchingRecipe(811, ((824, 1), (314, 1)), 81, 18.8, ammo_type=AmmoType.DART),   # rune
+    FletchingRecipe(25849, ((25853, 1), (314, 1)), 90, 21.0, ammo_type=AmmoType.DART),  # amethyst
+    FletchingRecipe(11230, ((11232, 1), (314, 1)), 95, 25.0, ammo_type=AmmoType.DART),  # dragon
 )
 
 # ── 4f. Javelins (type JAVELIN, sets=15, timed) ────────────────
 
 JAVELINS = (
-    Ammo(AmmoType.JAVELIN,   825, 1, ((19570, 1), (19584, 1)),  3,  1.0),   # bronze
-    Ammo(AmmoType.JAVELIN,   826, 1, ((19572, 1), (19584, 1)), 17,  2.0),   # iron
-    Ammo(AmmoType.JAVELIN,   827, 1, ((19574, 1), (19584, 1)), 32,  5.0),   # steel
-    Ammo(AmmoType.JAVELIN,   828, 1, ((19576, 1), (19584, 1)), 47,  8.0),   # mithril
-    Ammo(AmmoType.JAVELIN,   829, 1, ((19578, 1), (19584, 1)), 62, 10.0),   # adamant
-    Ammo(AmmoType.JAVELIN,   830, 1, ((19580, 1), (19584, 1)), 77, 12.4),   # rune
-    Ammo(AmmoType.JAVELIN, 21318, 1, ((21352, 1), (19584, 1)), 84, 13.5),   # amethyst
-    Ammo(AmmoType.JAVELIN, 19484, 1, ((19582, 1), (19584, 1)), 92, 15.0),   # dragon
+    FletchingRecipe(825, ((19570, 1), (19584, 1)), 3, 1.0, ammo_type=AmmoType.JAVELIN),   # bronze
+    FletchingRecipe(826, ((19572, 1), (19584, 1)), 17, 2.0, ammo_type=AmmoType.JAVELIN),   # iron
+    FletchingRecipe(827, ((19574, 1), (19584, 1)), 32, 5.0, ammo_type=AmmoType.JAVELIN),   # steel
+    FletchingRecipe(828, ((19576, 1), (19584, 1)), 47, 8.0, ammo_type=AmmoType.JAVELIN),   # mithril
+    FletchingRecipe(829, ((19578, 1), (19584, 1)), 62, 10.0, ammo_type=AmmoType.JAVELIN),   # adamant
+    FletchingRecipe(830, ((19580, 1), (19584, 1)), 77, 12.4, ammo_type=AmmoType.JAVELIN),   # rune
+    FletchingRecipe(21318, ((21352, 1), (19584, 1)), 84, 13.5, ammo_type=AmmoType.JAVELIN),   # amethyst
+    FletchingRecipe(19484, ((19582, 1), (19584, 1)), 92, 15.0, ammo_type=AmmoType.JAVELIN),   # dragon
 )
 
 # Broad ammo obj ids — these require the "Broader fletching" slayer
@@ -350,27 +324,17 @@ BROAD_AMMO_IDS = frozenset((4160, 11875, 21316))
 # 5. Bolt tip cutting — chisel + gem → bolt tips
 # ────────────────────────────────────────────────────────────────────
 
-@dataclass(frozen=True)
-class BoltTipCut:
-    """One bolt tip cutting recipe."""
-    product: int       # bolt tip obj id
-    product_qty: int   # how many tips per gem
-    gem: int           # source gem obj id
-    level: int
-    xp: float
-    anim: int          # gem-cutting animation
-
 BOLT_TIP_CUTTING = (
-    BoltTipCut(   45, 12, 1609, 11,  1.6,  890),  # opal
-    BoltTipCut( 9187, 12, 1611, 26,  2.4,  891),  # jade
-    BoltTipCut(   46,  6,  411, 41,  4.0,  890),  # pearl (smalloysterpearls)
-    BoltTipCut( 9188, 12, 1613, 48,  4.0,  892),  # red topaz
-    BoltTipCut( 9189, 12, 1607, 56,  4.0,  888),  # sapphire
-    BoltTipCut( 9190, 12, 1605, 58,  5.5,  889),  # emerald
-    BoltTipCut( 9191, 12, 1603, 63,  6.0,  887),  # ruby
-    BoltTipCut( 9192, 12, 1601, 65,  7.5,  886),  # diamond
-    BoltTipCut( 9193, 12, 1615, 71,  8.2,  885),  # dragonstone
-    BoltTipCut( 9194, 24, 6573, 73, 33.6, 2717),  # onyx
+    FletchingRecipe(45, ((1609, 1),), 11, 1.6, 12, CHISEL, 890),  # opal
+    FletchingRecipe(9187, ((1611, 1),), 26, 2.4, 12, CHISEL, 891),  # jade
+    FletchingRecipe(46, ((411, 1),), 41, 4.0, 6, CHISEL, 890),  # pearl (smalloysterpearls)
+    FletchingRecipe(9188, ((1613, 1),), 48, 4.0, 12, CHISEL, 892),  # red topaz
+    FletchingRecipe(9189, ((1607, 1),), 56, 4.0, 12, CHISEL, 888),  # sapphire
+    FletchingRecipe(9190, ((1605, 1),), 58, 5.5, 12, CHISEL, 889),  # emerald
+    FletchingRecipe(9191, ((1603, 1),), 63, 6.0, 12, CHISEL, 887),  # ruby
+    FletchingRecipe(9192, ((1601, 1),), 65, 7.5, 12, CHISEL, 886),  # diamond
+    FletchingRecipe(9193, ((1615, 1),), 71, 8.2, 12, CHISEL, 885),  # dragonstone
+    FletchingRecipe(9194, ((6573, 1),), 73, 33.6, 24, CHISEL, 2717),  # onyx
 )
 
 
@@ -380,8 +344,7 @@ BOLT_TIP_CUTTING = (
 
 CELASTRUS_BARK  = 22935   # celastrus_wood
 BATTLESTAFF     = 1391    # battlestaff
-CELASTRUS_LEVEL = 40
-CELASTRUS_XP    = 80.0
+CELASTRUS = FletchingRecipe(BATTLESTAFF, ((CELASTRUS_BARK, 1),), 40, 80.0, tool=KNIFE, anim=ANIM_FLETCH)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -405,37 +368,29 @@ OGRE_ARROW      = 2866    # ogre_arrow
 UNSTRUNG_COMP   = 4825    # unstrung_zogre_bow
 COMP_OGRE_BOW   = 4827    # zogre_bow
 
-OGRE_SHAFT_LEVEL = 5
-OGRE_SHAFT_XP    = 6.4
-WOLFBONE_LEVEL   = 5
-WOLFBONE_XP      = 10.0
-COMP_OGRE_LEVEL  = 30
-COMP_OGRE_XP     = 45.0
-COMP_OGRE_STRING_ANIM = 6685   # stringing_oak_longbow (OpenRune reuses this)
+OGRE_SHAFTS = FletchingRecipe(OGRE_SHAFT, ((ACHEY_LOGS, 1),), 5, 6.4, tool=KNIFE, anim=ANIM_FLETCH)
+WOLFBONE_CUTTING = FletchingRecipe(WOLFBONE_TIPS, ((WOLF_BONES, 1),), 5, 10.0, tool=CHISEL, anim=ANIM_FLETCH)
+COMP_ASSEMBLY = FletchingRecipe(UNSTRUNG_COMP, ((ACHEY_LOGS, 1), (WOLF_BONES, 1)), 30, 45.0, anim=ANIM_FLETCH)
+COMP_STRINGING = FletchingRecipe(COMP_OGRE_BOW, ((UNSTRUNG_COMP, 1), (BOW_STRING, 1)), 30, 45.0, anim=6685)
 
 # Ogre arrow + brutal arrow recipes (all ARROW type, timed).
 # Flighted ogre arrows use 4 feathers per shaft (not 1).
 OGRE_AMMO = (
     # flighted ogre arrow: ogre shaft + 4× feather
-    Ammo(AmmoType.ARROW, 2865, 1, ((2864, 1), (314, 4)),   5, 0.9),
+    FletchingRecipe(2865, ((2864, 1), (314, 4)), 5, 0.9, ammo_type=AmmoType.ARROW),
     # ogre arrow: flighted + wolfbone tips
-    Ammo(AmmoType.ARROW, 2866, 1, ((2865, 1), (2861, 1)),  5, 1.0),
+    FletchingRecipe(2866, ((2865, 1), (2861, 1)), 5, 1.0, ammo_type=AmmoType.ARROW),
     # brutal arrows: flighted + nails
-    Ammo(AmmoType.ARROW, 4773, 1, ((2865, 1), (4819, 1)),  7, 1.4),    # bronze
-    Ammo(AmmoType.ARROW, 4778, 1, ((2865, 1), (4820, 1)), 18, 2.6),    # iron
-    Ammo(AmmoType.ARROW, 4783, 1, ((2865, 1), (1539, 1)), 33, 5.1),    # steel (1539 = nails)
-    Ammo(AmmoType.ARROW, 4788, 1, ((2865, 1), (4821, 1)), 38, 6.5),    # black
-    Ammo(AmmoType.ARROW, 4793, 1, ((2865, 1), (4822, 1)), 49, 7.5),    # mithril
-    Ammo(AmmoType.ARROW, 4798, 1, ((2865, 1), (4823, 1)), 62, 10.2),   # adamant
-    Ammo(AmmoType.ARROW, 4803, 1, ((2865, 1), (4824, 1)), 77, 12.5),   # rune
+    FletchingRecipe(4773, ((2865, 1), (4819, 1)), 7, 1.4, ammo_type=AmmoType.ARROW),    # bronze
+    FletchingRecipe(4778, ((2865, 1), (4820, 1)), 18, 2.6, ammo_type=AmmoType.ARROW),    # iron
+    FletchingRecipe(4783, ((2865, 1), (1539, 1)), 33, 5.1, ammo_type=AmmoType.ARROW),    # steel (1539 = nails)
+    FletchingRecipe(4788, ((2865, 1), (4821, 1)), 38, 6.5, ammo_type=AmmoType.ARROW),    # black
+    FletchingRecipe(4793, ((2865, 1), (4822, 1)), 49, 7.5, ammo_type=AmmoType.ARROW),    # mithril
+    FletchingRecipe(4798, ((2865, 1), (4823, 1)), 62, 10.2, ammo_type=AmmoType.ARROW),   # adamant
+    FletchingRecipe(4803, ((2865, 1), (4824, 1)), 77, 12.5, ammo_type=AmmoType.ARROW),   # rune
 )
 
-# Group alternatives once. The first recipe supplies the registration order.
 ALL_AMMO = ARROWS + BOLTS + TIPPED_BOLTS + DRAGON_TIPPED_BOLTS + DARTS + JAVELINS + OGRE_AMMO
-AMMO_BY_PAIR = {}
-for _ammo in ALL_AMMO:
-    _pair = frozenset(item for item, _ in _ammo.materials)
-    AMMO_BY_PAIR.setdefault(_pair, []).append(_ammo)
 
 
 # ────────────────────────────────────────────────────────────────────

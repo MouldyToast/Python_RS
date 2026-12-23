@@ -768,7 +768,10 @@ class WelcomeLoginTests(unittest.TestCase):
                 break
             await asyncio.sleep(0.1)
         self.assertIsNotNone(getattr(session, "pending_skill_menu", None), trace)
-        self.assertTrue(all(option.recipe.material == 1511 for option in session.pending_skill_menu.options))
+        self.assertEqual(
+            [(option.item_id, option.recipe.materials) for option in session.pending_skill_menu.options],
+            [(product, ((1511, 1),)) for product in (52, 50, 48, 9440)],
+        )
 
         # The server can open skillmulti before the browser applies its widget updates.
         await page.wait_for_function("""() => window.testWidgetsOverlay().hitRects.some(

@@ -851,6 +851,20 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.player.stats[stat][1], xp)
         self.assertIsNone(self.player.fletching_task)
 
+    def test_composite_ogre_assembly_animates_before_third_tick_payment(self):
+        stat = self.start_fletching()
+        xp = self.player.stats[stat][1]
+        self.use(2859, 2862)
+        self.reply(1)
+        self.assertEqual(self.player.fletching_task.anim, 1248)
+        self.ticks(2)
+        self.assertEqual(self.backpack[:2], [(2859, 1), (2862, 1)])
+        self.assertEqual(self.player.stats[stat][1], xp)
+        self.ticks(1)
+        self.assertEqual(self.backpack[:2], [(4825, 1), None])
+        self.assertEqual(self.player.stats[stat][1], xp + 4500)
+        self.assertIsNone(self.player.fletching_task)
+
     def test_string_bow_from_inventory_and_quantity_packets(self):
         from content.skills.fletching.fletching import FletchingPlugin
 

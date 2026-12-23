@@ -7,7 +7,8 @@
 ## Current checkpoint
 
 **Open — A1.** Tool checks, ammunition batch sizing and timing,
-registration and recipe definition validation are complete. Next compare
+registration and recipe definition validation are complete. Fletching now
+derives bindings and payment inputs from one recipe type. Next compare
 selection and quantity replies from Fletching `_on_knife_log` and
 [Smithing][sm] `_open_anvil` through `_smith_product`. Trace the same
 reply handling in jewellery and the workbench. Keep A2 pending.
@@ -22,7 +23,8 @@ requires verified migrations or evidence that the existing owners suffice.
 > Continue the skills refactor in MouldyToast/Python_RS on `rev243_refactor`.
 > Follow AGENTS.md and Python_RS-Skills-Refactor.md. Resume one responsibility
 > from the skills checkpoint. Trace existing handlers and independent callers
-> first, compare pinned OpenRune, record the plan, verify, update the skills
+> first. At each stage compare pinned OpenRune and identify which duplicated
+> structures can be removed. Record the plan, verify, update the skills
 > roadmap, push and stop.
 
 For a review-only request, record findings only within the requested scope.
@@ -40,7 +42,7 @@ TSPS main and record its SHA for browser work.
 ### A1 evidence and test plan
 
 1. Trace `on_op_held_u` → `held_u` → `_on_knife_log` → `skill_menu` →
-   `_skill_menu_continue` → `_start_log_cut`. Check both pair orders and
+   `_skill_menu_continue` → `_start_recipe`. Check both pair orders and
    a replaced menu. Anvil buttons instead reach `_smith_product` with a
    selected bar, child and saved quantity. Preserve both selection paths.
 2. Follow `production_task.start` → `tick` → `_advance` → `_begin` →
@@ -65,12 +67,48 @@ Read [fletching.py][fl] and [smithing.py][sm] alongside their sibling definition
 
 | Responsibility | Fletching | Smithing | Review decision |
 |---|---|---|---|
-| Registration | PluginScript registers held item pairs via on_op_held_u. Direct callbacks and partials bind the recipe or ID. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Held pairs and location verbs require different dispatch rules. See the registration result below. |
-| Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Share named item and positive count checks before registration. Keep trigger matching and enum joins local. |
+| Registration | PluginScript registers held item pairs via on_op_held_u. Partials bind the recipe or its ordered alternatives. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Held pairs and location verbs require different dispatch rules. See the registration result below. |
+| Recipe data | FletchingRecipe supplies costs, tools and outputs. pairs_for resolves and groups rows. | _resolve_data builds products from enums 844–846, symbols and the grid. | Share named item and positive count checks before registration. Keep trigger matching and enum joins local. |
 | Selection | Log menus offer products. Ammo may run immediately or ask for sets. | Anvils remember a bar type or use an explicitly selected bar. Furnaces open a skill menu and prioritise cannonballs with a mould and steel. | Keep bar selection and ammunition policy local. Compare the quantity and reply plumbing with jewellery and the workbench. |
-| Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
+| Scheduling | Two production_task.start sites, _start_recipe and _start_ammo. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation across both skills. |
 | Validation | _on_knife_log checks the knife. _log_cut_step rechecks the knife, material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
 | Payment and reward | _make_ammo scales material costs by batch and XP by produced units. Ogre shafts and wolfbone tips have random yields. | _smith_step awards XP per bar. Failed iron can consume ore with no output or XP. Gold equipment and double moulds change rewards. | Preserve inv_exchange and stat_advance. Keep success rolls, reward units and messages with the recipe. Test a full inventory and a failed exchange. |
+
+#### A1 revisit — definition ownership
+
+Baseline `b2b08db2207c7831fef0783716676173b458e852`. Pinned OpenRune
+`8151c2e9709c64511d3fbdf4f476b2b48786c338` adapts five tables to
+FletchingRecipe. [FletchingDefinitions][fd] pairsFor and byToolAndPrimary derive
+keys from inputs. Material resolves items. FletchingAction checks tools
+and inputs before awarding products. SmithingData still joins bar enums
+separately. Python's plugin walks tables before walking them again to
+bind. HeldOpScript tries both orders. Menu replies carry the recipe to
+production_task, whose guard precedes animation and whose step rechecks
+costs before inv_exchange and XP. Replacement and cancellation own the
+task, never the definition. Immediate ammo also has a direct rollback test.
+
+**Result.** One immutable FletchingRecipe now covers all 143 recipes,
+including five special actions. Removed the plugin validation pass, five
+row classes, redundant log keys and global ammo index. `pairs_for` uses
+the same item and count checks as Smithing while building groups, before
+any handler binds. Held tools stay outside costs. Bow string registration
+retains string-first order. Nine actions share menu option construction,
+the material guard, task start and exchange. Their messages, checks and
+cycles stay local. Ammo keeps its immediate path and per-unit rewards.
+Smithing still needs its own enum joins. No API or engine additions.
+
+**Verification.** The 138 regular rows and 119 ordered registrations
+matched baseline. Compared all 143 products in both click orders through
+inventory packets, menu replies and four ticks with fixed random rolls.
+The first comparison caught missing animation 1248 on composite ogre bow
+assembly. Restored it and added a regression test. All 286 traces then
+matched for menu options, animation, inventory, messages, XP and task
+completion. Two cache 2796 boots retained 119 bindings and one listener.
+All 77 focused tests, 2,107 Python tests and 360 Node tests passed.
+Live Play exposed a test still reading the old single material field.
+Reproduced it and migrated the assertion to verify all four products in
+order and the exact cost of one log each. Focused Play and the complete
+four-login Chromium journey passed on rerun. No skips or manual playtest.
 
 #### A1 result — recipe definition validation
 
@@ -98,7 +136,7 @@ rows at startup rather than leaving a clickable incomplete recipe.
 
 Both plugins now validate before registration. Shared checks in
 `api/skills/recipe_definitions.py` require named items and positive integer
-counts. Fletching checks trigger agreement and every alternative before
+counts. Fletching now derives triggers and checks every alternative before
 binding. Smithing requires all three enum values and preserves the two
 level-zero bronze entries as playable at level one. Removed the default
 yield, Fletching label fallback and duplicate strict lookups in Cooking,
@@ -455,6 +493,7 @@ Counts cover tracked Python files under each skill including definitions and sub
 [stats]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/stats/stats.py
 [fa]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/fletching/src/main/kotlin/org/rsmod/content/skills/fletching/FletchingAction.kt
 [fr]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/fletching/src/main/kotlin/org/rsmod/content/skills/fletching/FletchingRecipe.kt
+[fd]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/fletching/src/main/kotlin/org/rsmod/content/skills/fletching/FletchingDefinitions.kt
 [an]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/AnvilSmithingScript.kt
 [cb]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/CannonBallScript.kt
 [menu]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/utils/src/main/kotlin/org/rsmod/content/skills/SkillingMenu.kt

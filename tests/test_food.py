@@ -46,7 +46,8 @@ from content.items.tumekens_shadow import TumekensShadowChargingPlugin
 from content.skills.thieving.thieving import ThievingPickpocketPlugin
 from content.skills.cooking.cooking_combo import CookingComboPlugin
 from content.skills.crafting.crafting import CraftingPlugin
-from content.skills.fletching.fletching import AMMO_BY_PAIR, FletchingPlugin
+from content.skills.fletching.fletching import FletchingPlugin
+from content.skills.fletching.fletching_defs import ARROWS
 from content.skills.herblore.herblore import HerblorePlugin
 from content.skills.prayer.ectofuntus import EctofuntusScript, OBJ_ECTOTOKEN, OBJ_BUCKET_EMPTY, OBJ_POT_EMPTY
 from content.skills.runecrafting.runecrafting import RunecraftingPlugin
@@ -185,7 +186,7 @@ class FoodTests(unittest.TestCase):
 
     def test_production_output_limit_keeps_all_materials_and_xp_until_retry(self):
         fletching = FletchingPlugin()
-        ammo, = AMMO_BY_PAIR[frozenset((52, 314))]
+        ammo = next(row for row in ARROWS if row.product == 53)
         smithing = SmithingPlugin()
         smithing._hammer_ids = {2347}
         smithing._steel_bar_id = 2353
@@ -201,8 +202,7 @@ class FoodTests(unittest.TestCase):
                               node=SimpleNamespace(name="air", mult_div=None, level=1, xp=5))
         self.player.combat.action_delay = self.server.tick
         cases = (
-            (fletching, [(52, 2), (314, 2)], 53, 2, lambda: fletching._on_ammo(
-                self.player, frozenset((52, 314)))),
+            (fletching, [(52, 2), (314, 2)], 53, 2, lambda: fletching._on_ammo((ammo,), self.player)),
             (fletching, [(52, 20), (314, 20)], 53, 15,
              lambda: fletching._ammo_timed_step(self.player, ammo)),
             (smithing, [(2349, 1), (2347, 1)], 4819, 15,
