@@ -1325,15 +1325,14 @@ class CraftingPlugin(PluginScript):
             mes(session, f"You need a {mould_name} to make that.")
             return
 
-        for mat_id, mat_qty in recipe.materials:
-            if not inv_has(inv, mat_id, mat_qty):
-                mes(session, "You don't have the items needed to "
-                    "make this.")
-                return
+        available = min(inv_count(inv, item) // cost for item, cost in recipe.materials)
+        if not available:
+            mes(session, "You don't have the items needed to make this.")
+            return
 
         self._close_jewellery_iface(session)
         production_task.start(
-            session, "crafting_task", count=make_quantity(session),
+            session, "crafting_task", count=min(make_quantity(session), available),
             step=lambda player: self._jewellery_step(player, recipe),
             anim=JEWELLERY_ANIM, cycle=3,
             guard=lambda player: all(inv_has(_get_inv(player), item, amount)

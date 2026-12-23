@@ -36,13 +36,17 @@ class SkillOption:
     item_id: int
     label: str
     recipe: object = None
+    max_quantity: int = 28
 
 
 @dataclass(frozen=True)
 class _SkillMenu:
     options: tuple[SkillOption, ...]
-    max_quantity: int
     on_select: Callable
+
+    @property
+    def max_quantity(self):
+        return _bounded_quantity(max(option.max_quantity for option in self.options))
 
 
 def _bounded_quantity(amount):
@@ -80,7 +84,7 @@ def bind_make_quantity(bus, interface_name):
     on_main_button(bus, *make_x, prompt)
 
 
-def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
+def skill_menu(session, *, title, mode, options, on_select):
     from api.player_output.ui_api import SUB_MODAL, _open_sub, if_set_events, run_client_script
 
     options = tuple(options)[:len(SKILLMULTI_ITEMS)]
@@ -89,7 +93,8 @@ def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
     item_ids = [option.item_id for option in options]
     item_ids.extend([-1] * (len(SKILLMULTI_ITEMS) - len(options)))
     labels = "|".join([title] + [option.label for option in options])
-    max_quantity = _bounded_quantity(max_quantity)
+    menu = _SkillMenu(options, on_select)
+    max_quantity = menu.max_quantity
     session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 1)
     _flush_varps(session)
     run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
@@ -99,7 +104,7 @@ def skill_menu(session, *, title, mode, options, on_select, max_quantity=28):
                       max_quantity, *item_ids, max_quantity)
     for button in SKILLMULTI_ITEMS[:len(options)]:
         if_set_events(session, button, start=0, end=28, mask=EV_PAUSEBUTTON)
-    session.pending_skill_menu = _SkillMenu(options, max_quantity, on_select)
+    session.pending_skill_menu = menu
 
 
 def _skill_menu_continue(session, child, sub):
@@ -110,8 +115,10 @@ def _skill_menu_continue(session, child, sub):
     if slot is None or slot >= len(menu.options) or not 0 <= sub <= 28:
         return
     if _resume_chat(session, SKILLMULTI_ITEMS[slot], sub):
-        quantity = min(menu.max_quantity, max(1, sub))
-        menu.on_select(session, menu.options[slot].recipe, quantity)
+        option = menu.options[slot]
+        # Unavailable entries still reach content for refusal and retry.
+        quantity = min(option.max_quantity, _bounded_quantity(sub))
+        menu.on_select(session, option.recipe, quantity)
 
 
 def _open_chat_menu(session, interface, *, unclamp, busy=False):

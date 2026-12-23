@@ -239,43 +239,12 @@ class SmithingPlugin(SkillPlugin):
     # ── use-bar-on-anvil (OPLOCt) ──────────────────────────────
 
     def _handle_bar_on_anvil(self, session=None, info=None, **_):
-        """OPLOCt handler: a player used an inventory item on a
-        registered anvil.  If the item is a known bar, force-select it
-        and open the smithing interface; otherwise fall through with
-        the standard message.  The obj id in info is client-supplied,
-        but _open_anvil_for_bar re-checks the inventory before opening
-        so a spoofed id just gets the "need bars" gate."""
         obj_id = info.get("obj") if info else None
         bar = self._bar_by_obj.get(obj_id)
         if bar is None:
             mes(session, "Nothing interesting happens.")
             return
-        self._open_anvil_for_bar(session, bar)
-
-    def _open_anvil_for_bar(self, session, bar):
-        """Open the smithing interface with a specific bar pre-selected.
-        Same as _open_anvil but skips the best-bar scan — the player
-        told us which bar they want."""
-        inv = _get_inv(session)
-        if not self._has_hammer(session, inv):
-            mes(session, "You need a hammer to work the metal with.")
-            return
-        level = session.stats[self.STAT][0]
-        if level < bar.min_level:
-            mes(session,
-                f"You need a Smithing level of at least "
-                f"{bar.min_level} to work {bar.metal} bars.")
-            return
-        if not inv_has(inv, bar.obj_id):
-            mes(session, "You need some metal bars to work with.")
-            return
-
-        self._show_anvil(session, bar)
-
-    def _show_anvil(self, session, bar):
-        session.varps.set_varbit(VARBIT_SMITHING_BAR_TYPE, bar.index)
-        init_make_quantity(session)
-        if_open_main_modal(session, SMITHING_IFACE)
+        self._open_anvil(session, bar)
 
     def _has_hammer(self, session, inv):
         held = {s[0] for s in inv if s is not None}
@@ -284,43 +253,35 @@ class SmithingPlugin(SkillPlugin):
                 held.add(entry[0])
         return bool(held & self._hammer_ids)
 
-    def _open_anvil(self, session):
+    def _selected_bar(self, session, inv, level):
+        current = self._bars.get(session.varps.get_varbit(VARBIT_SMITHING_BAR_TYPE))
+        if current and level >= current.min_level and inv_has(inv, current.obj_id):
+            return current
+        held = [bar for bar in self._bars.values() if inv_has(inv, bar.obj_id)]
+        if not held:
+            return None
+        held.sort(key=lambda bar: bar.min_level)
+        # If none qualify, report the lowest requirement among held bars.
+        return next((bar for bar in reversed(held) if level >= bar.min_level), held[0])
+
+    def _open_anvil(self, session, bar=None):
         inv = _get_inv(session)
         if not self._has_hammer(session, inv):
             mes(session, "You need a hammer to work the metal with.")
             return
         level = session.stats[self.STAT][0]
-
-        # Prefer the current varbit selection if it is still usable,
-        # else the best held bar (OpenRune selectedBar).
-        pick = None
-        current = session.varps.get_varbit(VARBIT_SMITHING_BAR_TYPE)
-        bar = self._bars.get(current)
-        if (bar is not None and inv_has(inv, bar.obj_id)
-                and level >= bar.min_level):
-            pick = bar
-        else:
-            held_underleveled = None
-            for index in sorted(self._bars, reverse=True):
-                b = self._bars[index]
-                if not inv_has(inv, b.obj_id):
-                    continue
-                if level >= b.min_level:
-                    pick = b
-                    break
-                held_underleveled = b
-            if pick is None:
-                if held_underleveled is not None:
-                    mes(session,
-                        f"You need a Smithing level of at least "
-                        f"{held_underleveled.min_level} to work "
-                        f"{held_underleveled.metal} bars.")
-                else:
-                    mes(session, "You need some metal bars to work "
-                                 "with.")
-                return
-
-        self._show_anvil(session, pick)
+        if bar is None:
+            bar = self._selected_bar(session, inv, level)
+        if bar is not None and level < bar.min_level:
+            mes(session, f"You need a Smithing level of at least "
+                         f"{bar.min_level} to work {bar.metal} bars.")
+            return
+        if bar is None or not inv_has(inv, bar.obj_id):
+            mes(session, "You need some metal bars to work with.")
+            return
+        session.varps.set_varbit(VARBIT_SMITHING_BAR_TYPE, bar.index)
+        init_make_quantity(session)
+        if_open_main_modal(session, SMITHING_IFACE)
 
     def _smith_product(self, session, child):
         bar = self._bars.get(
@@ -334,8 +295,9 @@ class SmithingPlugin(SkillPlugin):
         close_modals(session)
         if not self._can_smith(session, bar, product):
             return
+        available = inv_count(_get_inv(session), bar.obj_id) // product.bars
         production_task.start(
-            session, "smithing_task", count=make_quantity(session),
+            session, "smithing_task", count=min(make_quantity(session), available),
             step=lambda player: self._smith_step(player, bar, product),
             cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH, sound=SYNTH_SMITH,
             guard=lambda player: inv_count(_get_inv(player), bar.obj_id) >= product.bars,

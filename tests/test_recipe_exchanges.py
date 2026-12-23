@@ -730,6 +730,23 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.player.stats[stat][1] - xp, 1500)
         self.assertIsNone(self.player.fletching_task)
 
+    def test_log_reply_respects_offered_and_remaining_logs(self):
+        self.start_fletching()
+        for opened, remaining in ((1, 3), (3, 1), (1, 0)):
+            with self.subTest(opened=opened, remaining=remaining):
+                self.backpack.clear()
+                self.backpack[2:opened + 1] = [(1511, 1)] * (opened - 1)
+                self.use(946, 1511)
+                self.backpack[1:4] = [(1511, 1)] * remaining + [None] * (3 - remaining)
+                self.reply(28)
+                if not remaining:
+                    self.assertIsNone(getattr(self.player, "fletching_task", None))
+                else:
+                    self.assertEqual(self.player.fletching_task.count, 1)
+                self.ticks(3)
+                self.assertIsNone(getattr(self.player, "fletching_task", None))
+                self.assertEqual(inv_count(self.backpack, 52), 15 if remaining else 0)
+
     def test_fletching_requires_held_tool_at_each_payment(self):
         stat = self.start_fletching()
         recipes = ((946, 1511, 52, 3), (1755, 1609, 45, 4),
@@ -1115,6 +1132,57 @@ class RecipeTests(BankTestCase):
         smithing.startup(self.bus, self.server)
         self.backpack[:4] = [(2347, 1)] + [(2349, 1)] * 3
         return sym_resolve.resolve_sym("loc", "anvil")
+
+    def test_anvil_prefers_current_then_best_held_bar_and_keeps_saved_count(self):
+        from api.stats.stats import STAT_SMITHING
+        from content.skills.smithing.smithing_defs import VARBIT_SMITHING_BAR_TYPE
+        from engine.interact.interaction_ops import resolve_op
+
+        anvil = self.prepare_anvil()
+        self.player.stats[STAT_SMITHING][0] = 99
+        event, key = resolve_op(self.bus, "loc", 1, anvil, "Smith")
+        self.backpack[4] = (2351, 1)
+        self.use_on_loc(1, anvil)
+        self.button(312, 4)
+        self.close_modal()
+        for expected in (1, 2):
+            self.bus.publish(event, key, session=self.player, info={"id": anvil})
+            self.assertEqual(self.player.open_modal_ifaces, [312])
+            self.assertEqual(self.player.varps.get_varbit(VARBIT_SMITHING_BAR_TYPE), expected)
+            self.assertEqual(self.player.varps.get_varp(2224), 5)
+            self.close_modal()
+            self.backpack[1:4] = [None] * 3
+
+    def test_explicit_bar_and_product_cost_limit_the_run_without_changing_make_x(self):
+        from api.stats.stats import STAT_SMITHING
+        from content.skills.smithing.smithing_defs import VARBIT_SMITHING_BAR_TYPE
+
+        anvil = self.prepare_anvil()
+        self.player.stats[STAT_SMITHING][0] = 99
+        self.backpack[4] = (2351, 1)
+        self.player.varps.set_varbit(VARBIT_SMITHING_BAR_TYPE, 2)
+        self.use_on_loc(1, anvil)
+        self.assertEqual(self.player.varps.get_varbit(VARBIT_SMITHING_BAR_TYPE), 1)
+        self.button(312, 6)
+        self.count_reply(99)
+        self.button(312, 11)  # Bronze scimitar costs two bars.
+        self.assertEqual(self.player.smithing_task.count, 1)
+        self.assertEqual(self.player.varps.get_varp(2224), 28)
+        self.backpack[5] = (2349, 1)
+        self.ticks(10)
+        self.assertEqual(inv_count(self.backpack, 1321), 1)
+        self.assertEqual(inv_count(self.backpack, 2351), 1)
+
+    def test_gold_all_limits_run_to_bars_at_product_click(self):
+        self.open_gold()
+        self.button(446, 64)
+        self.backpack[2:4] = [None, None]
+        self.button(446, 8)
+        self.assertEqual(self.player.crafting_task.count, 1)
+        self.assertEqual(self.player.varps.get_varp(2224), 28)
+        self.backpack[2] = (2357, 1)
+        self.ticks(6)
+        self.assertEqual(inv_count(self.backpack, 1635), 1)
 
     def test_anvil_losing_hammer_between_payments_preserves_second_bar(self):
         anvil = self.prepare_anvil()

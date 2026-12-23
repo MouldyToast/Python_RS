@@ -62,6 +62,10 @@ class WorkbenchTests(TestCase):
         for item, amount in recipe.materials:
             self.assertEqual(inv_add(self.inv, self.server, item, amount * sets), amount * sets)
 
+    def select(self, recipe):
+        category = "kits" if recipe in self.definitions.kits else "hull"
+        wb._select_recipe(self.session, self.plugin, category, recipe, 1)
+
     def ticks(self, count):
         for _ in range(count):
             self.bus.publish_unbound("player_tick", session=self.session)
@@ -103,6 +107,33 @@ class WorkbenchTests(TestCase):
         self.assertEqual((setup[2], setup[4]), (2, 2))
         self.assertEqual(setup[5:12], tuple(r.product for r in definitions.kits))
 
+    def test_reply_cannot_borrow_another_recipes_maximum_after_restock(self):
+        first, second = self.definitions.kits[:2]
+        self.give(first)
+        self.give(second, 3)
+        self.bus.publish("loc_op4", self.definitions.workbenches[0], session=self.session)
+        self.assertEqual(self.session.pending_skill_menu.max_quantity, 3)
+        self.give(first, 2)
+        reply = (270, refs.SKILLMULTI_ITEMS[0].child, 28)
+        dialogs.handle_resume_pausebutton(self.bus, self.session, reply, {})
+        self.assertEqual(self.session.workbench_task.count, 1)
+        self.ticks(first.ticks)
+        self.assertIsNone(self.session.workbench_task)
+        self.assertEqual(inv_count(self.inv, first.product), first.amount)
+
+    def test_unavailable_choice_refreshes_after_restock_then_rechecks_supply(self):
+        recipe = self.definitions.kits[0]
+        self.bus.publish("loc_op4", self.definitions.workbenches[0], session=self.session)
+        self.give(recipe, 2)
+        reply = (270, refs.SKILLMULTI_ITEMS[0].child, 28)
+        dialogs.handle_resume_pausebutton(self.bus, self.session, reply, {})
+        self.assertIsNone(self.session.workbench_task)
+        self.assertEqual(self.session.pending_skill_menu.max_quantity, 2)
+        item, amount = recipe.materials[1]
+        self.assertEqual(inv_remove(self.inv, item, amount), amount)
+        dialogs.handle_resume_pausebutton(self.bus, self.session, reply, {})
+        self.assertEqual(self.session.workbench_task.count, 1)
+
     def test_multi_material_recipe_uses_limiting_ingredient_and_gives_one_set(self):
         recipe = self.definitions.kits[0]
         self.give(recipe, 2)
@@ -126,7 +157,7 @@ class WorkbenchTests(TestCase):
     def test_material_and_tool_loss_after_animation_refuses_atomically(self):
         recipe = self.definitions.kits[0]
         self.give(recipe)
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.ticks(1)
         self.worn[5] = None
         before = self.inv[:]
@@ -135,7 +166,7 @@ class WorkbenchTests(TestCase):
         self.assertIsNone(self.session.workbench_task)
         self.xp.assert_not_called()
         self.worn[5] = (29774, 1)
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.ticks(1)
         item, _ = recipe.materials[-1]
         inv_remove(self.inv, item, 1)
@@ -147,14 +178,14 @@ class WorkbenchTests(TestCase):
     def test_large_part_cycle_and_movement_cancel(self):
         recipe = self.definitions.hull[7]
         self.give(recipe)
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.ticks(4)
         self.xp.assert_not_called()
         self.session.cur_x += 1
         self.ticks(1)
         self.assertEqual(inv_count(self.inv, recipe.product), 0)
         self.assertIsNone(self.session.workbench_task)
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.ticks(5)
         self.assertEqual(inv_count(self.inv, recipe.product), 1)
         self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, recipe.xp)
@@ -168,7 +199,7 @@ class WorkbenchTests(TestCase):
                 self.session.invs[INV_INVENTORY] = self.inv = Inv(INV_INVENTORY, len(self.inv))
                 self.give(recipe)
                 self.session.worldentity_ride = None if change == "board" else (9, 100, 200, 0)
-                wb._start_crafting(self.plugin, self.session, recipe, 1)
+                self.select(recipe)
                 self.ticks(4)
                 if change == "leave":
                     self.session.worldentity_ride = None
@@ -187,7 +218,7 @@ class WorkbenchTests(TestCase):
         while self.inv.has_free_space():
             self.inv[self.inv.first_free()] = (1323, 1)
         before = self.inv[:]
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.assertIsNone(getattr(self.session, wb.TASK_ATTR, None))
         self.assertEqual(self.inv[:], before)
         self.xp.assert_not_called()
@@ -197,7 +228,7 @@ class WorkbenchTests(TestCase):
         self.give(recipe)
         while self.inv.has_free_space():
             self.inv[self.inv.first_free()] = (1323, 1)
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.ticks(recipe.ticks)
         self.assertEqual(inv_count(self.inv, recipe.product), recipe.amount)
         self.assertTrue(all(inv_count(self.inv, item) == 0 for item, _ in recipe.materials))
@@ -207,13 +238,15 @@ class WorkbenchTests(TestCase):
         recipe = self.definitions.hull[5]
         self.give(recipe)
         self.session.stats[STAT_CONSTRUCTION][0] = 74
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.assertIsNone(getattr(self.session, wb.TASK_ATTR, None))
+        wb.mesbox.assert_called_once()
+        wb.mesbox.reset_mock()
         self.session.stats[STAT_CONSTRUCTION][0] = 75
         self.worn[3] = None
         self.bus.publish("loc_op3", self.definitions.workbenches[0], session=self.session)
         wb.mesbox.assert_called_once()
         self.assertIsNone(getattr(self.session, "pending_skill_menu", None))
         self.assertEqual(inv_add(self.inv, self.server, 2347, 1), 1)
-        wb._start_crafting(self.plugin, self.session, recipe, 1)
+        self.select(recipe)
         self.assertIsNotNone(self.session.workbench_task)

@@ -17,7 +17,6 @@ logger = logging.getLogger("rsprox.sailing.workbench")
 
 # Rev243 CS2 2046 and enums 1809/1810/5178: individual crafts vs sets.
 MENU_MODES = {"hull": 36, "kits": 2}
-MAX_QUANTITY = 28
 TASK_ATTR = "workbench_task"
 
 
@@ -65,34 +64,19 @@ def _craft(session, plugin, recipe):
     return True
 
 
-def _start_crafting(plugin, session, recipe, count):
-    """Start the shared loop only after verifying the complete recipe."""
-    reason, _ = _prepare_craft(session, plugin, recipe)
-    if reason:
-        mes(session, _refusal_message(plugin, recipe, reason))
-        return
-    count = min(max(1, count), MAX_QUANTITY, _makeable(_get_inv(session), recipe))
-    workbench = plugin.server.sailing_content.workbench
-    production_task.start(session, TASK_ATTR,
-        count=count, cycle=recipe.ticks, anim=workbench.animation, sound=workbench.sound,
-        guard=lambda player: _prepare_craft(player, plugin, recipe)[0] is None,
-        step=lambda player: _craft(player, plugin, recipe))
-
-
 def _open_skillmulti(plugin, session, category):
     recipes = plugin.server.sailing_content.workbench.recipes(category)
     inv = _get_inv(session)
-    max_quantity = max((_makeable(inv, recipe) for recipe in recipes), default=1)
     skill_menu(
         session,
         title="What would you like to craft?",
         mode=MENU_MODES[category],
         options=[
-            SkillOption(item_id=recipe.product, label=recipe.name, recipe=recipe)
+            SkillOption(item_id=recipe.product, label=recipe.name, recipe=recipe,
+                        max_quantity=_makeable(inv, recipe))
             for recipe in recipes
         ],
         on_select=lambda player, recipe, quantity: _select_recipe(player, plugin, category, recipe, quantity),
-        max_quantity=max_quantity,
     )
 
 
@@ -107,7 +91,15 @@ def _select_recipe(session, plugin, category, recipe, qty):
             mesbox(session, text, callback)
         return
 
-    _start_crafting(plugin, session, recipe, qty)
+    if not qty:
+        _open_skillmulti(plugin, session, category)
+        return
+    count = min(qty, _makeable(_get_inv(session), recipe))
+    workbench = plugin.server.sailing_content.workbench
+    production_task.start(session, TASK_ATTR,
+        count=count, cycle=recipe.ticks, anim=workbench.animation, sound=workbench.sound,
+        guard=lambda player: _prepare_craft(player, plugin, recipe)[0] is None,
+        step=lambda player: _craft(player, plugin, recipe))
 
 
 def _ready(plugin, session):

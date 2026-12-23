@@ -4,33 +4,26 @@
 
 ## Current checkpoint
 
-**A1 is open. Next compare selection and quantity replies.** Start at
-[Fletching](content/skills/fletching/fletching.py) `_on_knife_log`. Follow
-the selected option through [dialogs](api/player_output/dialogs.py)
-`_skill_menu_continue` to `_start_recipe`. Compare [Smithing](content/skills/smithing/smithing.py)
-`_open_anvil` through `_smith_product`, including an explicitly selected bar.
-
-| Compare | What to establish |
-| --- | --- |
-| [Jewellery](content/skills/crafting/crafting.py) and anvils | Follow `bind_make_quantity`, Make-X and the saved count. Check which interface can accept a reply after close, reopen or replacement. |
-| [Shipyard workbench](content/skills/sailing/sailing_shipyard_workbench.py) and Fletching | Follow `_open_skillmulti` through `_select_recipe`. Distinguish the menu maximum from what the selected recipe can still make. |
-| Pinned OpenRune | Compare [SkillingMenu] and [FletchingAction] with [AnvilSmithingScript] and [GoldCraftingInterface]. Both interfaces use [MakeQuantity]. Identify which duplicate handling Python can remove. |
-
-Use [recipe exchanges](tests/test_recipe_exchanges.py) and [workbench tests](tests/test_sailing_workbench.py)
-to check revoked options, stale replies, changed supplies and oversized counts.
-Keep bar choice, ammunition sets and recipe limits with their owners.
-Finish this comparison and stop. Leave A2 pending.
+**A1 is open. Next compare scheduling and validation.** Start at
+[production_task.start](api/skills/production_task.py). Trace the first guard,
+animation, repeat and cleanup through `_advance`, `_begin` and `_finish`.
+Compare [Fletching](content/skills/fletching/fletching.py) `_log_cut_step`
+and `_bolt_tip_step` with [Smithing](content/skills/smithing/smithing.py)
+`_can_smith` and `_smith_step`. Follow [FletchingAction] and [AnvilSmithingScript]
+through [PlayerQueueProcessor] before comparing weak and strong queue ticks.
+Check first and repeat timing, lost tools, depleted supplies and failure
+message order in [recipe exchanges](tests/test_recipe_exchanges.py).
+Stop after scheduling and validation. Leave A2 pending.
 
 ## A. Shared behaviour
 
-- [ ] **A1. Fletching and Smithing comparison.** Tool checks, ammunition batch sizing and reward timing, registration and definition validation are covered. Fletching derives pairs and costs from one recipe type. Smithing resolves its grid from enums. Both reuse item and quantity checks. Finish selection, scheduling, payment and cancellation before closing A1.
+- [ ] **A1. Fletching and Smithing comparison.** Scheduling, payment and cancellation remain. Recipes own tools, costs and ammo sets. Smithing resolves its grid from enums and uses one anvil opening path. Dialogs cap each option and the workbench validates selection once. Restock tests cover run limits and saved Make-X.
 - [ ] **A2. Material availability.** Compare complete makes across skills and item charging. Establish the unit, eligible stacks, repeated costs and alternatives before sharing arithmetic. Preserve menu limits and recheck at payment.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
-### Remaining A1 checks after selection
+### Remaining A1 checks after scheduling
 
-- **Scheduling and validation.** Follow [production_task](api/skills/production_task.py) from guard and first animation through payment, repeats and cleanup. Compare `_log_cut_step` and `_bolt_tip_step` with `_can_smith` and `_smith_step`. Trace strong and weak queues in OpenRune before comparing ticks. Check failure message order.
 - **Payment and rewards.** Check full inventory, failed exchange and retry. Distinguish random ogre yields, XP per bar, failed iron, gold equipment and double moulds. Trace furnace priority and [CannonBallScript] pickup timing independently.
 - **Cancellation.** Compare actual drop, equip, walk, menu replacement, death and logout with direct fixture mutation. Verify that stale callbacks cannot clear newer tasks or award twice.
 
@@ -55,9 +48,9 @@ Finish this comparison and stop. Leave A2 pending.
 
 Complete a whole-skill review even when A has already migrated one common operation. Each entry names its peers and a concrete behaviour that can distinguish correct consolidation from a regression.
 
-- [ ] **B1. Fletching** — Compare Smithing, Crafting and Herblore. Cover log cutting, stringing, assembly, gem tips, ammo, Celastrus and ogre variants. Review shared task starts and recipe-specific steps, tool loss, broad unlocks, reversed pairs, partial batches and random yields. Use FletchingAction and FletchingRecipe. Compare crossbow hammer coverage, ammo shortcuts, animation, timing and XP separately from batch arithmetic.
-- [ ] **B2. Smithing** — Compare Fletching and Crafting jewellery. Trace anvil selection, Make-X, furnace priority, iron failure, gold bonuses, ordinary and double moulds. Check current versus explicitly selected bars and stale buttons. Use AnvilSmithingScript, SmeltingScript and CannonBallScript.
-- [ ] **B3. Crafting** — Compare spinning and weaving with Fletching, gold and silver interfaces with Smithing, and tanning with paid inventory exchanges. Cover alternate inputs, thread rolls, pottery, glass, moulds and payment after prompt replacement. Check MakeQuantity, GoldCraftingInterface and TannerInterface.
+- [ ] **B1. Fletching** — Compare Smithing, Crafting and Herblore. Cover log cutting, stringing, assembly, gem tips, ammo, Celastrus and ogre variants. Review shared task starts and recipe-specific steps, tool loss, broad unlocks, reversed pairs, partial batches and random yields. Use [SkillingMenu], [FletchingAction] and FletchingRecipe. Compare crossbow hammer coverage, ammo shortcuts, animation, timing and XP separately from batch arithmetic.
+- [ ] **B2. Smithing** — Compare Fletching and Crafting jewellery. Trace anvil selection, Make-X, furnace priority, iron failure, gold bonuses, ordinary and double moulds. Check current versus explicitly selected bars and stale buttons. Use [AnvilSmithingScript], SmeltingScript and [CannonBallScript].
+- [ ] **B3. Crafting** — Compare spinning and weaving with Fletching, gold and silver interfaces with Smithing, and tanning with paid inventory exchanges. Cover alternate inputs, thread rolls, pottery, glass, moulds and payment after prompt replacement. Check [MakeQuantity], [GoldCraftingInterface] and TannerInterface.
 - [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check HerbloreDefinitions and AmuletOfChemistryScript.
 - [ ] **B5. Cooking** — Compare cooking.py, cooking_combo.py, milk_churning.py, gnome_cocktails.py and wine_creation.py. Preserve pooled alternatives, burn outputs, returned containers, recipe switching and independent fermentation. Check CookingEvents, WineEvents and assembly scripts.
 - [ ] **B6. Firemaking** — Compare firemaking.py, campfire.py and fires.py with Hunter and Cooking. Verify stationary completion, log payment, original fire identity, movement, expiry and replacement. Compare BurnLogEvents and CampfireEvents.
@@ -106,3 +99,4 @@ Start in api/stats/stats.py, api/combat/combat_scripts/combat_pvn.py, api/combat
 [GoldCraftingInterface]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/crafting/src/main/kotlin/org/rsmod/content/skills/crafting/interfaces/GoldCraftingInterface.kt
 [MakeQuantity]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/crafting/src/main/kotlin/org/rsmod/content/skills/crafting/interfaces/MakeQuantity.kt
 [CannonBallScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/CannonBallScript.kt
+[PlayerQueueProcessor]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerQueueProcessor.kt

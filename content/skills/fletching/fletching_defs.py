@@ -38,7 +38,7 @@ from enum import Enum, auto
 
 from api.config import refs
 from api.skills.recipe_definitions import item_name, positive_quantity
-from engine.game.inv import inv_has
+from engine.game.inv import inv_count
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -91,8 +91,15 @@ class FletchingRecipe:
     anim: int | None = None
     ammo_type: AmmoType | None = None
 
-    def has_materials(self, inv):
-        return all(inv_has(inv, item, count) for item, count in self.materials)
+    def units_available(self, inv):
+        return min(inv_count(inv, item) // cost for item, cost in self.materials)
+
+    def makes_available(self, inv):
+        units = self.units_available(inv)
+        if self.ammo_type is None:
+            return units
+        size = self.ammo_type.set_size
+        return (units + size - 1) // size
 
 
 def pairs_for(server, recipes):

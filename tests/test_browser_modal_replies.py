@@ -63,8 +63,8 @@ class BrowserModalReplies(BankPacketTestCase):
         answers = []
         reply = dict(type="resume_pause_button", uid=pack_combined(*components.skillmulti_a), slot=1)
         for slot, amount in ((1, 1), (0, 1), (28, 5)):
-            dialogs.skill_menu(self.player, mode=0, title="Make?", max_quantity=5,
-                               options=[dialogs.SkillOption(item_id=50, label="Bow", recipe="bow")],
+            dialogs.skill_menu(self.player, mode=0, title="Make?",
+                               options=[dialogs.SkillOption(item_id=50, label="Bow", recipe="bow", max_quantity=5)],
                                on_select=select)
             self.record()
             self.send(dict(reply, slot=29), dict(reply, uid=reply["uid"] + 1))
@@ -175,8 +175,8 @@ class BrowserModalReplies(BankPacketTestCase):
         from tools.profile_terrain_draw import cache_server
 
         select = Mock()
-        dialogs.skill_menu(self.player, mode=0, title="Make?", max_quantity=1,
-                           options=[dialogs.SkillOption(item_id=50, label="Bow", recipe="bow")],
+        dialogs.skill_menu(self.player, mode=0, title="Make?",
+                           options=[dialogs.SkillOption(item_id=50, label="Bow", recipe="bow", max_quantity=1)],
                            on_select=select)
         packets = [packet(kind, payload) for prot, payload in self.output
                    if (kind := _UI_PACKET_TYPES.get(prot[0]))]
