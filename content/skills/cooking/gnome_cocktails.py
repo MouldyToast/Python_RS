@@ -94,7 +94,7 @@ class GnomeCocktailPlugin(PluginScript):
             title="What would you like to mix?",
             mode=MODE_MAKE,
             options=[
-                SkillOption(item_id=drink.button_id, label=drink.cocktail.name, recipe=drink)
+                SkillOption(item_id=drink.button_id, label=drink.cocktail.name, recipe=drink, max_quantity=1)
                 for drink in self._cocktails
             ],
             on_select=lambda player, cocktail, quantity: self._mix(player, cocktail),

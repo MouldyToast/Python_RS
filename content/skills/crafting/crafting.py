@@ -100,6 +100,29 @@ class _Bstaff:
     product_id: int
     name: str                   # display name of the product
 
+    @property
+    def materials(self):
+        return ((self.orb_id, 1), (BATTLESTAFF_ID, 1))
+
+
+def _leather_inputs(item, partner):
+    costs = [(item.material, item.mat_count)]
+    if partner in (STUDS_ID, KEBBIT_CLAWS_ID):
+        costs.append((partner, 1))
+    return costs
+
+
+def _shield_inputs(shield):
+    return ((shield.frame, 1), (shield.leather, 2), (shield.nails, 15))
+
+
+def _spin_count(inv, recipe):
+    return sum(inv_count(inv, material) for material in recipe.materials)
+
+
+def _weave_inputs(recipe):
+    return ((recipe.material, recipe.mat_count),)
+
 
 # ════════════════════════════════════════════════════════════════
 # Plugin
@@ -380,7 +403,9 @@ class CraftingPlugin(PluginScript):
     def _open_gem_menu(self, session, gem):
         single = len(gem.product_ids) == 1
         title = "How many would you like to cut?" if single else "What would you like to make?"
-        options = [SkillOption(item_id=item_id, label=gem.product_names[slot], recipe=slot)
+        available = inv_count(_get_inv(session), gem.uncut_id)
+        options = [SkillOption(item_id=item_id, label=gem.product_names[slot], recipe=slot,
+                               max_quantity=available)
                    for slot, (item_id, _) in enumerate(gem.product_ids)]
         skill_menu(
             session,
@@ -405,7 +430,8 @@ class CraftingPlugin(PluginScript):
         if not self._can_cut_gem(session, gem, slot, verbose=True):
             return
         production_task.start(
-            session, "crafting_task", count=count, anim=gem.gem.anim, cycle=2,
+            session, "crafting_task", count=count, available=inv_count(_get_inv(session), gem.uncut_id),
+            anim=gem.gem.anim, cycle=2,
             guard=lambda player: self._can_cut_gem(player, gem, slot), recheck_guard=True,
             step=lambda player: self._gem_step(player, gem, slot),
         )
@@ -498,14 +524,12 @@ class CraftingPlugin(PluginScript):
             self._make_battlestaff(session, battlestaff, 1)
             return
 
-        self._open_battlestaff_menu(session, battlestaff)
-
-    def _open_battlestaff_menu(self, session, battlestaff):
         skill_menu(
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=battlestaff.product_id, label=battlestaff.name, recipe=battlestaff)],
+            options=[SkillOption(item_id=battlestaff.product_id, label=battlestaff.name, recipe=battlestaff,
+                                 max_quantity=units_available(inv, battlestaff.materials))],
             on_select=self._make_battlestaff,
         )
 
@@ -513,23 +537,20 @@ class CraftingPlugin(PluginScript):
         """Start the battlestaff production loop."""
 
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=units_available(_get_inv(session), battlestaff.materials),
             step=lambda player: self._battlestaff_step(player, battlestaff),
             anim=BATTLESTAFF_ANIM,
             gfx=battlestaff.data.gfx,
             cycle=3,
-            guard=lambda player: (inv_has(_get_inv(player), battlestaff.orb_id)
-                                       and inv_has(_get_inv(player),
-                                                   BATTLESTAFF_ID)))
+            guard=lambda player: units_available(_get_inv(player), battlestaff.materials) > 0)
 
     def _battlestaff_step(self, session, battlestaff):
         level = session.stats[STAT_CRAFTING][0]
         if level < battlestaff.data.level:
             return False
 
-        costs = [(battlestaff.orb_id, 1), (BATTLESTAFF_ID, 1)]
         if not award_skilling_product(session, self.server, STAT_CRAFTING, battlestaff.data.xp,
-                                      costs, [(battlestaff.product_id, 1)]):
+                                      battlestaff.materials, [(battlestaff.product_id, 1)]):
             return False
         orb_name = self._obj_name(battlestaff.orb_id).lower()
         mes(session, f"You attach the battlestaff to the {orb_name}.")
@@ -659,7 +680,8 @@ class CraftingPlugin(PluginScript):
     # ════════════════════════════════════════════════════════════
 
     def _on_leather(self, session, *, partner, items, **_):
-        if partner == NEEDLE_ID and not inv_has(_get_inv(session), THREAD_ID):
+        inv = _get_inv(session)
+        if partner == NEEDLE_ID and not inv_has(inv, THREAD_ID):
             mat_name = self._obj_name(items[0].material).lower()
             mes(session, f"You need some thread to make anything out of {mat_name}.")
             return
@@ -670,7 +692,8 @@ class CraftingPlugin(PluginScript):
             title=title,
             mode=MODE_MAKE,
             options=[
-                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
+                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item,
+                            max_quantity=units_available(inv, _leather_inputs(item, partner)))
                 for item in items
             ],
             on_select=partial(self._start_leather, partner=partner),
@@ -701,16 +724,15 @@ class CraftingPlugin(PluginScript):
             return
         production_task.start(
             session, "crafting_task", count=count, cycle=4,
+            available=units_available(_get_inv(session), _leather_inputs(item, partner)),
             anim=0 if partner == CHISEL_ID else LEATHER_ANIM,
             guard=lambda player: self._can_make_leather(player, item, partner), recheck_guard=True,
             step=lambda player: self._leather_step(player, item, partner),
         )
 
     def _leather_step(self, session, item, partner):
-        costs = [(item.material, item.mat_count)]
-        if partner in (STUDS_ID, KEBBIT_CLAWS_ID):
-            costs.append((partner, 1))
-        elif partner == NEEDLE_ID and self.rng.randint(0, 5) == 0:
+        costs = _leather_inputs(item, partner)
+        if partner == NEEDLE_ID and self.rng.randint(0, 5) == 0:
             costs.append((THREAD_ID, 1))
         if not award_skilling_product(session, self.server, STAT_CRAFTING, item.xp,
                                       costs, [(item.product, 1)]):
@@ -768,9 +790,7 @@ class CraftingPlugin(PluginScript):
 
         # Check all materials
         missing = []
-        for mat_id, mat_qty in ((shield.frame, 1),
-                                (shield.leather, 2),
-                                (shield.nails, 15)):
+        for mat_id, mat_qty in _shield_inputs(shield):
             if not inv_has(inv, mat_id, mat_qty):
                 name = self._obj_name(mat_id)
                 missing.append(f"{mat_qty}x {name}")
@@ -779,15 +799,12 @@ class CraftingPlugin(PluginScript):
                 mes(session, f"You are missing: {m}")
             return
 
-        # Open "how many" menu
-        self._open_leather_shield_menu(session, shield)
-
-    def _open_leather_shield_menu(self, session, shield):
         skill_menu(
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=shield.product, label=self._obj_name(shield.product), recipe=shield)],
+            options=[SkillOption(item_id=shield.product, label=self._obj_name(shield.product), recipe=shield,
+                                 max_quantity=units_available(inv, _shield_inputs(shield)))],
             on_select=self._start_leather_shield,
         )
 
@@ -795,7 +812,7 @@ class CraftingPlugin(PluginScript):
         """Start the leather shield production loop."""
 
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=units_available(_get_inv(session), _shield_inputs(shield)),
             step=lambda player: self._leather_shield_step(player, shield),
             anim=shield.anim,
             cycle=4,
@@ -805,9 +822,8 @@ class CraftingPlugin(PluginScript):
     def _leather_shield_step(self, session, shield):
         if session.stats[STAT_CRAFTING][0] < shield.level or not inv_has(_get_inv(session), HAMMER_ID):
             return False
-        costs = [(shield.frame, 1), (shield.leather, 2), (shield.nails, 15)]
         if not award_skilling_product(session, self.server, STAT_CRAFTING, shield.xp,
-                                      costs, [(shield.product, 1)]):
+                                      _shield_inputs(shield), [(shield.product, 1)]):
             return False
         return True
 
@@ -817,21 +833,16 @@ class CraftingPlugin(PluginScript):
 
     def _on_glassblowing(self, session=None, **_):
         """held_u: glassblowing pipe + molten glass."""
-        inv = _get_inv(session)
-        if not inv_has(inv, MOLTEN_GLASS_ID):
+        available = inv_count(_get_inv(session), MOLTEN_GLASS_ID)
+        if not available:
             return
-
-        # Single glass with only 1 → skip menu for the first product
-        # OpenRune always opens the menu though, so let's match that.
-        self._open_glass_menu(session)
-
-    def _open_glass_menu(self, session):
         skill_menu(
             session,
             title="What would you like to make?",
             mode=MODE_MAKE,
             options=[
-                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
+                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item,
+                            max_quantity=available)
                 for item in self._glass_items
             ],
             on_select=self._start_glass,
@@ -847,7 +858,7 @@ class CraftingPlugin(PluginScript):
             return
 
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=inv_count(_get_inv(session), MOLTEN_GLASS_ID),
             step=lambda player: self._glass_step(player, glass),
             anim=GLASSBLOWING_ANIM,
             cycle=3,
@@ -875,20 +886,17 @@ class CraftingPlugin(PluginScript):
 
     def _on_potters_wheel(self, session=None, info=None, **_):
         """loc op1 'Use' on a potter's wheel."""
-        inv = _get_inv(session)
-        if not inv_has(inv, SOFT_CLAY_ID):
-            mes(session, "You need some soft clay to use the "
-                "potter's wheel.")
+        available = inv_count(_get_inv(session), SOFT_CLAY_ID)
+        if not available:
+            mes(session, "You need some soft clay to use the potter's wheel.")
             return
-        self._open_pottery_shape_menu(session)
-
-    def _open_pottery_shape_menu(self, session):
         skill_menu(
             session,
             title="What would you like to make?",
             mode=MODE_MAKE,
             options=[
-                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
+                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item,
+                            max_quantity=available)
                 for item in POTTERY_SHAPES
             ],
             on_select=self._start_pottery_shape,
@@ -923,13 +931,15 @@ class CraftingPlugin(PluginScript):
         self._open_pottery_fire_menu(session, available)
 
     def _open_pottery_fire_menu(self, session, recipes):
+        inv = _get_inv(session)
         title = "How many would you like to fire?" if len(recipes) == 1 else "What would you like to fire?"
         skill_menu(
             session,
             title=title,
             mode=MODE_MAKE,
             options=[
-                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
+                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item,
+                            max_quantity=inv_count(inv, item.material))
                 for item in recipes
             ],
             on_select=self._start_pottery_fire,
@@ -942,7 +952,7 @@ class CraftingPlugin(PluginScript):
                 f"to make that.")
             return
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=inv_count(_get_inv(session), SOFT_CLAY_ID),
             step=lambda player: self._pottery_shape_step(player, shape),
             anim=POTTERY_WHEEL_ANIM, cycle=5,
             guard=lambda player: inv_has(_get_inv(player), SOFT_CLAY_ID))
@@ -964,7 +974,7 @@ class CraftingPlugin(PluginScript):
                 f"{firing_recipe.level} to fire that.")
             return
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=inv_count(_get_inv(session), firing_recipe.material),
             step=lambda player: self._pottery_fire_step(player, firing_recipe),
             anim=POTTERY_OVEN_ANIM, cycle=6,
             guard=lambda player: inv_has(
@@ -999,12 +1009,14 @@ class CraftingPlugin(PluginScript):
         self._open_spin_menu(session)
 
     def _open_spin_menu(self, session):
+        inv = _get_inv(session)
         skill_menu(
             session,
             title="What would you like to spin?",
             mode=MODE_SPIN,
             options=[
-                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
+                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item,
+                            max_quantity=_spin_count(inv, item))
                 for item in SPIN_ITEMS
             ],
             on_select=self._start_spin,
@@ -1017,7 +1029,7 @@ class CraftingPlugin(PluginScript):
                 f"{spinning_recipe.level} to spin that.")
             return
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=_spin_count(_get_inv(session), spinning_recipe),
             step=lambda player: self._spin_step(player, spinning_recipe),
             anim=SPINNING_PLAYER_ANIM, cycle=5,
             guard=lambda player: any(
@@ -1060,12 +1072,14 @@ class CraftingPlugin(PluginScript):
         self._open_weave_menu(session)
 
     def _open_weave_menu(self, session):
+        inv = _get_inv(session)
         skill_menu(
             session,
             title="What would you like to weave?",
             mode=MODE_WEAVE,
             options=[
-                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
+                SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item,
+                            max_quantity=units_available(inv, _weave_inputs(item)))
                 for item in WEAVE_ITEMS
             ],
             on_select=self._start_weave,
@@ -1078,7 +1092,7 @@ class CraftingPlugin(PluginScript):
                 f"to weave that.")
             return
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=units_available(_get_inv(session), _weave_inputs(weaving_recipe)),
             step=lambda player: self._weave_step(player, weaving_recipe),
             anim=WEAVING_ANIM, cycle=3,
             guard=lambda player: inv_has(
@@ -1087,7 +1101,7 @@ class CraftingPlugin(PluginScript):
     def _weave_step(self, session, weaving_recipe):
         if session.stats[STAT_CRAFTING][0] < weaving_recipe.level:
             return False
-        materials = [(weaving_recipe.material, weaving_recipe.mat_count)]
+        materials = _weave_inputs(weaving_recipe)
         if not award_skilling_product(session, self.server, STAT_CRAFTING, weaving_recipe.xp,
                                       materials, [(weaving_recipe.product, 1)]):
             return False
@@ -1102,20 +1116,22 @@ class CraftingPlugin(PluginScript):
         loc_id = info.get("id") if info else None
         if loc_id not in FURNACES:
             return
-        if not units_available(_get_inv(session), MOLTEN_GLASS_INPUTS):
+        available = units_available(_get_inv(session), MOLTEN_GLASS_INPUTS)
+        if not available:
             mes(session, "You need soda ash and a bucket of sand to make molten glass.")
             return
         skill_menu(
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=MOLTEN_GLASS_ID, label=self._obj_name(MOLTEN_GLASS_ID))],
+            options=[SkillOption(item_id=MOLTEN_GLASS_ID, label=self._obj_name(MOLTEN_GLASS_ID),
+                                 max_quantity=available)],
             on_select=lambda player, _, quantity: self._start_molten_glass(player, quantity),
         )
 
     def _start_molten_glass(self, session, count):
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=units_available(_get_inv(session), MOLTEN_GLASS_INPUTS),
             step=self._molten_glass_step,
             anim=POTTERY_OVEN_ANIM,
             cycle=2,
@@ -1138,20 +1154,22 @@ class CraftingPlugin(PluginScript):
         if anim is None:
             mes(session, "Nothing interesting happens.")
             return
-        if not inv_has(_get_inv(session), SEAWEED_ID):
+        available = inv_count(_get_inv(session), SEAWEED_ID)
+        if not available:
             mes(session, "You need seaweed to make soda ash.")
             return
         skill_menu(
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=SODA_ASH_ID, label=self._obj_name(SODA_ASH_ID))],
+            options=[SkillOption(item_id=SODA_ASH_ID, label=self._obj_name(SODA_ASH_ID),
+                                 max_quantity=available)],
             on_select=lambda player, _, quantity: self._start_soda(player, quantity, anim),
         )
 
     def _start_soda(self, session, count, anim):
         production_task.start(session, "crafting_task",
-            count=count,
+            count=count, available=inv_count(_get_inv(session), SEAWEED_ID),
             step=self._soda_step,
             anim=anim,
             cycle=2,
@@ -1197,7 +1215,7 @@ class CraftingPlugin(PluginScript):
 
         self._close_jewellery_iface(session)
         production_task.start(
-            session, "crafting_task", count=min(make_quantity(session), available),
+            session, "crafting_task", count=make_quantity(session), available=available,
             step=lambda player: self._jewellery_step(player, recipe),
             anim=JEWELLERY_ANIM, cycle=3,
             guard=lambda player: units_available(_get_inv(player), recipe.materials) > 0,

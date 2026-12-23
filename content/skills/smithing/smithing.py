@@ -295,7 +295,7 @@ class SmithingPlugin(SkillPlugin):
             return
         available = units_available(_get_inv(session), ((bar.obj_id, product.bars),))
         production_task.start(
-            session, "smithing_task", count=min(make_quantity(session), available),
+            session, "smithing_task", count=make_quantity(session), available=available,
             step=lambda player: self._smith_step(player, bar, product),
             cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH, sound=SYNTH_SMITH,
             guard=lambda player: self._can_smith(player, bar, product), recheck_guard=True,
@@ -352,13 +352,10 @@ class SmithingPlugin(SkillPlugin):
         if not batch:
             return
         _, _, available = batch
-        count = min(qty, available)
-        if not count:
-            return
         is_cball = smelt.obj_id == self._cannonball_id
         cycle = CANNONBALL_CYCLE if is_cball else PRODUCTION_CYCLE
         production_task.start(session, "smithing_task",
-            count=count,
+            count=qty, available=available,
             step=lambda player: self._smelt_step(player, smelt),
             anim=SEQ_SMELT,
             sound=SYNTH_SMELT,

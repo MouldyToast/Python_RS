@@ -114,16 +114,13 @@ class FletchingPlugin(PluginScript):
         )
 
     def _start_recipe(self, session, recipe, quantity, *, step, cycle):
-        quantity = min(quantity, recipe.makes_available(_get_inv(session)))
-        if not quantity:
-            return
-
         def can_fletch(player):
             # During a run, missing supplies take precedence over a lost boost.
             return self._has_supplies(player, recipe) and self._meets_requirements(player, recipe)
 
         production_task.start(
-            session, "fletching_task", count=quantity, cycle=cycle, anim=recipe.anim,
+            session, "fletching_task", count=quantity, available=recipe.makes_available(_get_inv(session)),
+            cycle=cycle, anim=recipe.anim,
             guard=can_fletch, recheck_guard=True, step=lambda player: step(player, recipe),
         )
 

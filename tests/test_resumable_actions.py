@@ -115,6 +115,19 @@ class ResumableActionTests(TestCase):
             Dialogue(self.player).start(lambda chat: conversation)
         self.assertEqual(self.events, ["closed"])
 
+    def test_empty_run_cannot_replace_a_task_or_pay_immediately(self):
+        current, refused = Mock(), Mock()
+        production_task.start(self.player, "task", step=current, count=1, cycle=1)
+        original = self.player.task
+        for count, available in ((0, 2), (2, 0)):
+            for immediate in (True, False):
+                production_task.start(self.player, "task", step=refused, count=count,
+                                      available=available, cycle=1, immediate=immediate)
+                self.assertIs(self.player.task, original)
+        refused.assert_not_called()
+        production_task.tick(self.player, "task")
+        current.assert_called_once_with(self.player)
+
     def test_replacement_during_cycle_or_guard_owns_next_step(self):
         with patch.object(production_task, "_TASK_ATTRS", []):
             bus = EventBus()

@@ -3408,6 +3408,51 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         self.assertEqual(player.stats[STAT_MAGIC][1], xp)
                     self.assertIsNone(player.magic_task)
 
+    def test_enchant_bolts_recounts_partial_sets_before_spending_runes(self):
+        from content.skills.magic.standard_defs import BOLT_ENCHANTS
+        from engine.game.inv import inv_count
+
+        player = self.charge_player()
+        player.ui = InterfaceState(self.bus)
+        player.varps.store.defs[10670] = self.dumps.varbit_defs[10670]
+        inv = _get_inv(player)
+        objects = self.defs.objs_by_sym
+        bolt = objects[BOLT_ENCHANTS[0].bolt_sym].id
+        product = objects[BOLT_ENCHANTS[0].product_sym].id
+        inv[:4] = [(bolt, 21), (564, 3), (556, 6), None]
+        spell = self.spells.get_obj_spell(objects["50_slayer_dart"].id)
+        self.cast(player, spell.component & 0xffff)
+        self.assertEqual(player.pending_skill_menu.max_quantity, 3)
+        inv[0] = (bolt, 11)
+        uid = 270 << 16 | components.skillmulti_a.child
+        self.send_input(player, *client_encoders.resume_pause_button(uid, 28))
+        self.assertEqual(player.magic_task.count, 2)
+        for _ in range(6):
+            self.tick(player)
+        self.assertIsNone(player.magic_task)
+        self.assertEqual(inv_count(inv, product), 11)
+        self.assertEqual(inv_count(inv, 564), 1)
+        self.assertEqual(inv_count(inv, 556), 2)
+
+    def test_charge_orb_cannot_start_after_losing_the_last_orb(self):
+        player = self.charge_player()
+        player.ui = InterfaceState(self.bus)
+        player.varps.store.defs[10670] = self.dumps.varbit_defs[10670]
+        player.cur_x = player.prev_x = player.cur_z = player.prev_z = 3200
+        inv = _get_inv(player)
+        inv[:4] = [(567, 1), (567, 1), (564, 6), (555, 60)]
+        spell = self.spells.get_obj_spell(self.defs.objs_by_sym["56_charge_water_orb"].id)
+        loc = sym_resolve.resolve_sym("loc", "obelisk_water")
+        self.send_input(player, *client_encoders.oploct(spell.component, -1, -1, loc, 3201, 3200))
+        process_interaction(player, None, self.bus, self.server.tick)
+        self.assertEqual(player.pending_skill_menu.max_quantity, 2)
+        inv[:2] = [None, None]
+        uid = 270 << 16 | components.skillmulti_a.child
+        self.send_input(player, *client_encoders.resume_pause_button(uid, 28))
+        self.assertIsNone(player.pending_skill_menu)
+        self.assertIsNone(getattr(player, "magic_task", None))
+        self.assertEqual(inv[2:4], [(564, 6), (555, 60)])
+
     def test_bolt_menu_enchants_one_selected_batch_after_three_ticks(self):
         from content.skills.magic.standard_defs import BOLT_ENCHANTS
         from engine.game.inv import inv_count

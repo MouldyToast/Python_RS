@@ -31,6 +31,11 @@ def material_totals(materials, *, allow_zero=False):
     return tuple(totals.items())
 
 
+def batches_for(units, size):
+    """Count a final partial ammunition set as one make."""
+    return (units + size - 1) // size
+
+
 def units_available(inv, materials, *, count=inv_count):
     """Complete input units, independent of output space, tools and set size."""
     costs = material_totals(materials)

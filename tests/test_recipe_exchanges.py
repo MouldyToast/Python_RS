@@ -277,6 +277,7 @@ class RecipeTests(BankTestCase):
         before = self.player.stats[STAT_COOKING][1]
         event, key = resolve_op(self.bus, "loc", 1, fire, "Cook")
         self.assertTrue(self.bus.publish(event, key, session=self.player, info={"id": fire}))
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
         self.reply(2)
         awards = []
 
@@ -806,6 +807,24 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.backpack[:3], [(1987, 1), (1937, 1), (1993, 1)])
         self.assertIsNone(self.player.wine_task)
 
+    def test_wine_run_cannot_grow_after_open_or_reply(self):
+        for first, second, remaining in ((1987, 1937, 2), (1937, 1987, 1)):
+            with self.subTest(first=first):
+                self.backpack.clear()
+                self.backpack[2:4] = [(1987, 1), (1937, 1)]
+                self.use(first, second)
+                self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+                if remaining == 1:
+                    self.backpack[3] = None
+                else:
+                    self.backpack[4:6] = [(1987, 1), (1937, 1)]
+                self.reply(28)
+                self.assertEqual(self.player.wine_task.count, remaining)
+                self.backpack[3] = (1937, 1)
+                self.ticks(4)
+                self.assertEqual(inv_count(self.backpack, 1995), remaining)
+                self.assertIsNone(self.player.wine_task)
+
     def test_wine_quantity_packet_and_exact_repeat_ticks(self):
         self.backpack[2:6] = [(1987, 1), (1937, 1)] * 2
         self.use(1987, 1937)
@@ -1020,7 +1039,10 @@ class RecipeTests(BankTestCase):
         churn = MilkChurningPlugin()
         churn.startup(self.bus, self.server)
         self.backpack[:2] = [(6697, 1), (2130, 1)]
-        churn._begin_churning(self.player, 3, 2)
+        self.bus.publish("loc_op1", 11695, session=self.player)
+        self.assertEqual([o.max_quantity for o in self.player.pending_skill_menu.options], [0, 1, 2])
+        self.reply(28, slot=2)
+        self.assertEqual(self.player.churn_task.count, 2)
         self.ticks(8)
         self.assertEqual(self.backpack[:2], [(1985, 1), (2130, 1)])
         self.ticks(17)
@@ -2830,17 +2852,85 @@ class RecipeTests(BankTestCase):
 
         callback = Mock()
         self.wine_menu()
-        recipe = self.player.pending_skill_menu.options[0].recipe
         count_dialog(self.player, "How many?", callback)
         self.reply(1)
         self.ticks(2)
         self.assertEqual(inv_count(self.backpack, 1987), 2)
-        self.wine._open_wine_menu(self.player, recipe)
+        self.wine_menu()
         self.inputs._handle_client_packet(self.player, ClientProt.RESUME_P_COUNTDIALOG[0], (2).to_bytes(4))
         callback.assert_not_called()
         self.reply(1)
         self.ticks(2)
         self.assertEqual(inv_count(self.backpack, 1995), 1)
+
+    def test_crafting_menu_counts_inputs_without_consuming_tools(self):
+        plugin = self.start_crafting()
+        orb = sym_resolve.resolve_sym("obj", "water_orb")
+        staff = sym_resolve.resolve_sym("obj", "water_battlestaff")
+        for first, second, extra, product, ticks in (
+            (1391, orb, [(orb, 1)], staff, 3),
+            (22251, 1743, [(1743, 1)] * 3 + [(22251, 1), (4819, 29), (2347, 1)], 22269, 4),
+            (1785, 1775, [], 1919, 3),
+            (1063, 10113, [(1063, 1)], 10077, 4),
+        ):
+            with self.subTest(product=product):
+                self.backpack.clear()
+                self.backpack[2:2 + len(extra)] = extra
+                self.use(first, second)
+                self.assertEqual(self.player.pending_skill_menu.options[0].max_quantity, 1)
+                self.reply(28)
+                self.assertEqual(self.player.crafting_task.count, 1)
+                self.ticks(ticks)
+                self.assertEqual(inv_count(self.backpack, product), 1)
+                self.assertIsNone(self.player.crafting_task)
+
+    def test_pottery_counts_clay_then_only_the_selected_unfired_shape(self):
+        plugin = self.start_crafting()
+        self.backpack[:2] = [(1761, 1)] * 2
+        plugin._on_potters_wheel(self.player)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+        self.backpack[1] = None
+        self.reply(28)
+        self.assertEqual(self.player.crafting_task.count, 1)
+        self.ticks(5)
+        self.backpack[1:3] = [(1789, 1)] * 2
+        plugin._on_pottery_oven_op(self.player)
+        self.assertEqual([o.max_quantity for o in self.player.pending_skill_menu.options], [1, 2])
+        self.reply(28)
+        self.ticks(6)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[:3], [(1931, 1), (1789, 1), (1789, 1)])
+
+    def test_loom_requires_a_new_offer_after_restock_and_counts_complete_sets(self):
+        plugin = self.start_crafting()
+        self.backpack[:4] = [(5931, 1)] * 4
+        plugin._on_loom_op(self.player)
+        self.assertEqual([o.max_quantity for o in self.player.pending_skill_menu.options], [0, 1, 2, 0])
+        self.backpack[4:16] = [(5933, 1)] * 12
+        self.reply(28, slot=0)
+        self.assertIsNone(getattr(self.player, "crafting_task", None))
+        plugin._on_loom_op(self.player)
+        self.backpack[15] = None
+        self.reply(28, slot=0)
+        self.assertEqual(self.player.crafting_task.count, 1)
+        self.backpack[15] = (5933, 1)
+        self.ticks(6)
+        self.assertEqual(inv_count(self.backpack, 5376), 1)
+        self.assertEqual(inv_count(self.backpack, 5933), 6)
+        self.assertIsNone(self.player.crafting_task)
+
+    def test_spinning_pools_alternatives_only_for_the_selected_recipe(self):
+        plugin = self.start_crafting()
+        self.backpack[:3] = [(9436, 1), (6051, 1), (1779, 1)]
+        plugin._on_spin_wheel_op(self.player)
+        self.assertEqual([o.max_quantity for o in self.player.pending_skill_menu.options], [0, 1, 2, 1, 0])
+        self.backpack[3] = (6043, 1)
+        self.reply(28, slot=2)
+        self.assertEqual(self.player.crafting_task.count, 2)
+        self.ticks(10)
+        self.assertEqual(inv_count(self.backpack, 9438), 2)
+        self.assertEqual(inv_count(self.backpack, 6051), 1)
+        self.assertIsNone(self.player.crafting_task)
 
     def test_wheel_and_loom_keep_their_modes_and_selected_recipes(self):
         from api.player_output import ui_api

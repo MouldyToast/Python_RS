@@ -96,10 +96,9 @@ def _select_recipe(session, plugin, category, recipe, qty):
     if not qty:
         _open_skillmulti(plugin, session, category)
         return
-    count = min(qty, available)
     workbench = plugin.server.sailing_content.workbench
     production_task.start(session, TASK_ATTR,
-        count=count, cycle=recipe.ticks, anim=workbench.animation, sound=workbench.sound,
+        count=qty, available=available, cycle=recipe.ticks, anim=workbench.animation, sound=workbench.sound,
         guard=lambda player: _prepare_craft(player, plugin, recipe)[0] is None,
         step=lambda player: _craft(player, plugin, recipe))
 

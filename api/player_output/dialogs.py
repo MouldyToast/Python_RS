@@ -36,7 +36,7 @@ class SkillOption:
     item_id: int
     label: str
     recipe: object = None
-    max_quantity: int = 28
+    max_quantity: int  # Makes offered for this slot when the menu opened.
 
 
 @dataclass(frozen=True)

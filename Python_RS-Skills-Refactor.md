@@ -4,11 +4,12 @@
 
 ## Current checkpoint
 
-**S2. Quantity from menu to run.** Start at [dialogs.py](api/player_output/dialogs.py)
-`_skill_menu_continue`. Trace `SkillOption.max_quantity` through selection and
-live stock checks in Fletching, Herblore, smelting and the Sailing workbench.
-Compare [SkillingMenu] and [FletchingAction]. Check a replaced menu, zero
-availability, restocking, shrinking stock and partial sets against [recipe tests](tests/test_recipe_exchanges.py).
+**S3. Payment outcome and continuation.** Start at
+[skilling_products.py](api/skills/skilling_products.py) `award_skilling_product`.
+Trace payment through inventory refresh and XP to the task step’s decision
+to repeat. Compare [SkillingProducts] and [SmeltingScript]. Check failed iron,
+the last Prayer offering, late refusal and workbench XP order with
+[recipe tests](tests/test_recipe_exchanges.py) and [workbench tests](tests/test_sailing_workbench.py).
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -51,16 +52,7 @@ Python and Node suites.
 
 - [x] **S1. Delayed step validation.** [Production tasks](api/skills/production_task.py) use `recheck_guard` to repeat the opening check before delayed payment, replacing local checks. Immediate and one-tick steps check once. Keep live smelting batches, churn sources and surface rules in content. [Replacement tests](tests/test_resumable_actions.py) protect the successor and [Lunar casts](tests/test_magic_content_discovery.py) keep runes on target loss.
 
-- [ ] **S2. Quantity from menu to run.**
-  [Dialogs](api/player_output/dialogs.py) cap a reply to its selected `SkillOption`, which defaults to 28.
-  Fletching, Herblore, smelting and the Sailing workbench also cap starts against current supplies.
-  Crafting and Cooking often rely on a later stop.
-  Compare [SkillingMenu] entry counts and custom providers.
-  Reuse [recipe quantities](api/skills/recipe_definitions.py) for fixed costs.
-  Share the smaller of the permitted selection and live makes where the offer is binding.
-  Keep zero-option refusal, Make-X varps, pooled ingredients, partial ammo sets and changing moulds explicit.
-  Exercise stock loss and restock, replaced prompts, reversed pairs, a zero entry alongside a valid one and immediate single makes.
-  Do not change A2’s weapon charge rules.
+- [x] **S2. Quantity from menu to run.** [Dialogs](api/player_output/dialogs.py) require a limit per slot. [Production start](api/skills/production_task.py) caps the selection or Make-X request against live stock, replacing local clamps. Content keeps refusals, pooled inputs and mould choice. [Partial sets](api/skills/recipe_definitions.py) round up. [Wine and loom tests](tests/test_recipe_exchanges.py) prevent restocks from expanding a run or reviving an empty offer.
 
 - [ ] **S3. Payment outcome and continuation.**
   [Skill products](api/skills/skilling_products.py) return a payment boolean.

@@ -69,9 +69,17 @@ def bind(bus, attr):
     bus.subscribe_unbound("player_tick", lambda session, **_: tick(session, attr))
 
 
-def start(session, attr, *, step, cycle, count=None, guard=None, anim=None, sound=None,
+def start(session, attr, *, step, cycle, count=None, available=None, guard=None, anim=None, sound=None,
           gfx=None, animations=(), first_cycle=None, immediate=False, recheck_guard=False):
-    """Use recheck_guard when the opening check also gates delayed payment."""
+    """Cap a selection by current makes before replacing a run or paying immediately.
+
+    Use recheck_guard when the opening check also gates delayed payment.
+    """
+    if available is not None:
+        count = available if count is None else min(count, available)
+    if count is not None and count <= 0:
+        return
+
     task = _Task(step=step, cycle=cycle, count=count, guard=guard, anim=anim, sound=sound,
                  gfx=gfx, animations=animations, first_cycle=first_cycle, immediate=immediate,
                  recheck_guard=recheck_guard,

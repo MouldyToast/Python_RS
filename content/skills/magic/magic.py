@@ -30,6 +30,7 @@ from api.player_output.ui_api import (
 from api.script.script_dsl import modal_open, on_op_held
 from api.spells_autocast.autocast_weapons import set_spellbook
 from api.skills import production_task
+from api.skills.recipe_definitions import batches_for
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import (
     STAT_MAGIC, STAT_DEFENCE, STAT_SMITHING, STAT_COOKING, STAT_CRAFTING, STAT_HITPOINTS,
@@ -92,6 +93,9 @@ class _BoltEnchantment:
     product_id: int
     xp_tenths: int
     spell: MagicSpell
+
+    def batches(self, inv):
+        return batches_for(inv_count(inv, self.bolt_id), standard_defs.BOLT_SET_SIZE)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -751,8 +755,12 @@ class MagicPlugin(PluginScript):
         if session.combat.action_delay > self.server.tick:
             return
         inv = _get_inv(session)
-        available = [recipe for recipe in entries if inv_has(inv, recipe.bolt_id)]
-        if not available:
+        options = [
+            SkillOption(item_id=recipe.product_id, label=self._obj_name(recipe.product_id),
+                        recipe=recipe, max_quantity=batches)
+            for recipe in entries if (batches := recipe.batches(inv))
+        ]
+        if not options:
             mes(session, standard_defs.BOLT_NO_BOLTS_MSG)
             return
         cancel_target(session)
@@ -760,15 +768,13 @@ class MagicPlugin(PluginScript):
             session,
             title=standard_defs.BOLT_MENU_TITLE,
             mode=standard_defs.MODE_ENCHANT,
-            options=[
-                SkillOption(item_id=recipe.product_id, label=self._obj_name(recipe.product_id), recipe=recipe)
-                for recipe in available
-            ],
+            options=options,
             on_select=self._start_bolts,
         )
 
     def _start_bolts(self, session, recipe, quantity):
         production_task.start(session, "magic_task", count=quantity,
+            available=recipe.batches(_get_inv(session)),
             step=lambda player: self._bolt_step(player, recipe),
             anim=standard_defs.BOLT_ANIM, gfx=standard_defs.BOLT_GFX,
             cycle=standard_defs.BOLT_CYCLE,
@@ -960,20 +966,23 @@ class MagicPlugin(PluginScript):
             return
         if session.combat.action_delay > self.server.tick:
             return
-        if not inv_has(_get_inv(session), self._stafforb_id):
+        orbs = inv_count(_get_inv(session), self._stafforb_id)
+        if not orbs:
             mes(session, standard_defs.ORB_NO_ORB_MSG)
             return
         skill_menu(
             session,
             title=standard_defs.ORB_MENU_TITLE,
             mode=standard_defs.MODE_CHARGE,
-            options=[SkillOption(item_id=product_id, label=self._obj_name(product_id), recipe=orb)],
+            options=[SkillOption(item_id=product_id, label=self._obj_name(product_id),
+                                 recipe=orb, max_quantity=orbs)],
             on_select=lambda player, recipe, quantity: self._start_orbs(
                 player, spell, product_id, recipe.gfx, quantity),
         )
 
     def _start_orbs(self, session, spell, product_id, gfx, qty):
         production_task.start(session, "magic_task", count=qty,
+            available=inv_count(_get_inv(session), self._stafforb_id),
             step=lambda player: self._orb_step(player, spell, product_id),
             anim=standard_defs.ORB_ANIM, gfx=gfx, cycle=standard_defs.ORB_CYCLE,
             guard=lambda player: inv_has(_get_inv(player), self._stafforb_id))

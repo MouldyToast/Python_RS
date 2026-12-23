@@ -16,7 +16,7 @@ from api.skills.skill_xp import stat_advance
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
 from engine.events.event_bus import PluginScript
-from engine.game.inv import INV_BANK, _get_inv, get_inv, inv_count, inv_has
+from engine.game.inv import INV_BANK, _get_inv, get_inv, inv_count
 from engine.game.player_queue import set_timer
 
 logger = logging.getLogger("rsprox.skills")
@@ -60,7 +60,7 @@ MODE_MAKE = 22
 @dataclass(frozen=True)
 class _Wine:
     recipe: WineDef
-    grapes_id: int
+    materials: tuple[tuple[int, int], ...]
     unfermented_id: int
     good_id: int
     bad_id: int
@@ -74,18 +74,19 @@ class WineCreationPlugin(PluginScript):
         self.server = server
         self.rng = random.Random()
 
-        jug_id = self._jug_id = resolve_sym("obj", JUG_WATER_SYM)
+        jug_id = resolve_sym("obj", JUG_WATER_SYM)
         for definition in WINES:
             unfermented_id = resolve_sym("obj", definition.unfermented)
+            grapes_id = resolve_sym("obj", definition.grapes)
             wine = _Wine(
                 recipe=definition,
-                grapes_id=resolve_sym("obj", definition.grapes),
+                materials=((jug_id, 1), (grapes_id, 1)),
                 unfermented_id=unfermented_id,
                 good_id=resolve_sym("obj", definition.good),
                 bad_id=resolve_sym("obj", definition.bad),
                 name=item_name(server, unfermented_id),
             )
-            on_op_held_u(bus, wine.grapes_id, jug_id,
+            on_op_held_u(bus, grapes_id, jug_id,
                          lambda session, wine=wine, **_: self._on_pair(session, wine))
             for op in range(1, 6):
                 on_op_obj(bus, op, wine.unfermented_id,
@@ -94,19 +95,16 @@ class WineCreationPlugin(PluginScript):
         logger.info(f"WineCreationPlugin: {len(WINES)} wine(s)")
 
     def _on_pair(self, session, wine):
-        inv = _get_inv(session)
-        possible = units_available(inv, ((wine.grapes_id, 1), (self._jug_id, 1)))
+        possible = units_available(_get_inv(session), wine.materials)
         if possible <= 1:
-            self._begin_winemaking(session, wine, 1)
+            self._begin_winemaking(session, wine, possible)
             return
-        self._open_wine_menu(session, wine)
-
-    def _open_wine_menu(self, session, wine):
         skill_menu(
             session,
             title="How many wines would you like to ferment?",
             mode=MODE_MAKE,
-            options=[SkillOption(item_id=wine.unfermented_id, label=wine.name, recipe=wine)],
+            options=[SkillOption(item_id=wine.unfermented_id, label=wine.name, recipe=wine,
+                                 max_quantity=possible)],
             on_select=self._begin_winemaking,
         )
 
@@ -115,20 +113,17 @@ class WineCreationPlugin(PluginScript):
             mes(session, LEVEL_MSG.format(level=wine.recipe.level))
             return
 
-        def can_squeeze(player):
-            inv = _get_inv(player)
-            return inv_has(inv, self._jug_id) and inv_has(inv, wine.grapes_id)
-
         production_task.start(session, "wine_task",
-            count=count, first_cycle=2, cycle=1, anim=ANIM_MAKE_WINE, gfx=GFX_MAKE_WINE,
-            guard=can_squeeze, step=lambda player: self._squeeze(player, wine))
+            count=count, available=units_available(_get_inv(session), wine.materials),
+            first_cycle=2, cycle=1, anim=ANIM_MAKE_WINE, gfx=GFX_MAKE_WINE,
+            guard=lambda player: units_available(_get_inv(player), wine.materials) > 0,
+            step=lambda player: self._squeeze(player, wine))
 
     def _squeeze(self, session, wine):
         if session.stats[self.STAT][0] < wine.recipe.level:
             mes(session, LEVEL_MSG.format(level=wine.recipe.level))
             return False
-        costs = [(self._jug_id, 1), (wine.grapes_id, 1)]
-        if not inv_exchange(session, self.server, costs, [(wine.unfermented_id, 1)]):
+        if not inv_exchange(session, self.server, wine.materials, [(wine.unfermented_id, 1)]):
             return False
         mes(session, SQUEEZE_MSG)
         self._schedule_fermentation(session, wine)

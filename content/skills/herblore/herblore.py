@@ -284,12 +284,8 @@ class HerblorePlugin(PluginScript):
             self._offer_choices(session, [(recipe, count)], partial(self._begin_mix, step=step))
 
     def _begin_mix(self, session, recipe, count, *, step):
-        count = min(count, self._mix_count(session, recipe))
-        if not count:
-            return
-
         production_task.start(
-            session, "herblore_task", immediate=True, count=count,
+            session, "herblore_task", immediate=True, count=count, available=self._mix_count(session, recipe),
             step=lambda player: step(player, recipe),
             guard=lambda player: self._mix_supply(_get_inv(player), recipe) > 0,
             anim=ANIM_MIX, cycle=CYCLE_MIX,

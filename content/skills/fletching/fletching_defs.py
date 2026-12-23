@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from api.config import refs
-from api.skills.recipe_definitions import item_name, positive_quantity, units_available
+from api.skills.recipe_definitions import batches_for, item_name, positive_quantity, units_available
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -115,8 +115,7 @@ class FletchingRecipe:
         units = units_available(inv, self.materials)
         if self.ammo_type is None:
             return units
-        size = self.ammo_type.set_size
-        return (units + size - 1) // size
+        return batches_for(units, self.ammo_type.set_size)
 
 
 def pairs_for(server, recipes):

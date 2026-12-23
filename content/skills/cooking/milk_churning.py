@@ -12,7 +12,7 @@ from api.skills import production_task
 from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_COOKING
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_has
+from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
@@ -58,20 +58,25 @@ class MilkChurningPlugin(PluginScript):
 
         self._ids = [resolve_sym("obj", product.sym) for product in LADDER]
         self._bucket_id = resolve_sym("obj", BUCKET_SYM)
-        names = [item_name(server, item) for item in self._ids]
-        self._options = tuple(
-            SkillOption(item_id=item, label=names[index], recipe=index)
-            for index, item in enumerate(self._ids[1:], start=1)
-        )
+        self._names = [item_name(server, item) for item in self._ids]
         for loc_sym in CHURN_LOCS:
             on_op_loc(bus, 1, loc_sym, self._on_churn_op)
         production_task.bind(bus, "churn_task")
         logger.info(f"MilkChurningPlugin: {len(CHURN_LOCS)} churn "
                     f"loc(s)")
 
+    def _available(self, inv, target):
+        return sum(inv_count(inv, item) for item in self._ids[:target])
+
     def _on_churn_op(self, session, **_):
+        inv = _get_inv(session)
+        options = [
+            SkillOption(item_id=item, label=self._names[target], recipe=target,
+                        max_quantity=self._available(inv, target))
+            for target, item in enumerate(self._ids[1:], start=1)
+        ]
         skill_menu(session, title="What would you like to make?", mode=MODE_MAKE,
-                   options=self._options, on_select=self._begin_churning)
+                   options=options, on_select=self._begin_churning)
 
     def _has_level(self, session, product):
         if session.stats[self.STAT][0] >= product.level:
@@ -83,10 +88,12 @@ class MilkChurningPlugin(PluginScript):
         product = LADDER[target]
         if not self._has_level(session, product):
             return
-        source = self._quickest(session, target)
-        if source is None:
+        available = self._available(_get_inv(session), target)
+        if not available:
             mes(session, NEED_MILK_MSG.format(name=product.name))
             return
+
+        source = None
 
         # Each cycle pays for the source that determined its duration.
         def churn_cycle(player, completed):
@@ -98,7 +105,8 @@ class MilkChurningPlugin(PluginScript):
             return distance.delay + (2 if completed else 0), distance.anim
 
         production_task.start(session, "churn_task",
-            count=count, cycle=churn_cycle, step=lambda player: self._churn_step(player, source, target))
+            count=count, available=available, cycle=churn_cycle,
+            step=lambda player: self._churn_step(player, source, target))
 
     def _quickest(self, session, target):
         inv = _get_inv(session)

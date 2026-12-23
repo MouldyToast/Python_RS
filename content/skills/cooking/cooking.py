@@ -203,9 +203,10 @@ class CookingPlugin(SkillPlugin):
         return out
 
     def _select_cook(self, session, foods, surface):
+        inv = _get_inv(session)
         entries = [option for food in foods for option in self._offers(session, food, surface)]
         if len(foods) == 1:
-            count = inv_count(_get_inv(session), foods[0].raw_id)
+            count = inv_count(inv, foods[0].raw_id)
             if count <= 0:
                 return
             if count == 1 and len(entries) == 1:
@@ -217,7 +218,8 @@ class CookingPlugin(SkillPlugin):
             title=title,
             mode=MODE_COOK,
             options=[
-                SkillOption(item_id=item.cooked_id, label=item.name, recipe=item)
+                SkillOption(item_id=item.cooked_id, label=item.name, recipe=item,
+                            max_quantity=inv_count(inv, item.raw_id))
                 for item in entries
             ],
             on_select=lambda player, food, quantity: self._begin_cooking(player, food, surface, quantity),
@@ -232,7 +234,7 @@ class CookingPlugin(SkillPlugin):
             return
         anim = ANIM_RANGE if surface.kind == "range" else ANIM_FIRE
         production_task.start(session, "cooking_task",
-            count=count, cycle=COOK_CYCLE,
+            count=count, available=inv_count(_get_inv(session), entry.raw_id), cycle=COOK_CYCLE,
             step=lambda player: self._cook_step(player, entry, surface),
             anim=anim,
             guard=lambda player: inv_has(_get_inv(player), entry.raw_id), recheck_guard=True)

@@ -126,12 +126,12 @@ class CookingComboPlugin(PluginScript):
     def _begin_combination(self, session, recipe, count):
         if not self._gate(session, recipe):
             return
-        count = min(count, recipe.makes_available(_get_inv(session)))
-        if not count:
+        available = recipe.makes_available(_get_inv(session))
+        if not count or not available:
             mes(session, self.INGREDIENTS_MSG.format(name=recipe.name.lower()))
             return
         production_task.start(
-            session, "cooking_combo_task", count=count,
+            session, "cooking_combo_task", count=count, available=available,
             step=lambda player: self._make_step(player, recipe),
             anim=recipe.combo.anim, cycle=recipe.combo.delay,
             guard=lambda player: recipe.makes_available(_get_inv(player)) > 0,
