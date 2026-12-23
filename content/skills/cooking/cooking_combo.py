@@ -11,7 +11,7 @@ from api.script.script_dsl import on_op_held_u
 from api.skills import production_task
 from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_COOKING
-from content.skills.cooking.cooking_combo_defs import COMBOS
+from content.skills.cooking.cooking_combo_defs import COMBOS, CookCombo
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_count, inv_has
 
@@ -20,9 +20,8 @@ logger = logging.getLogger("rsprox.skills")
 
 @dataclass(frozen=True)
 class _Combo:
-    """A CookCombo with every sym turned into an id. Built once at
-    registration; the click path only ever reads this."""
-    combo: object
+    """Resolved combination with ingredients in recipe preference order."""
+    combo: CookCombo
     product_id: int
     inputs: tuple       # ((( in_id, ret_id_or_None ), ...), ...)
     tool_ids: tuple     # ((tool_id, tool_name), ...)
@@ -33,6 +32,20 @@ class _Combo:
         if all(len(group) == 1 for group in self.inputs):
             return units_available(inv, ((group[0][0], 1) for group in self.inputs))
         return min(sum(inv_count(inv, item) for item, _ in group) for group in self.inputs)
+
+    def batch(self, inv):
+        """Choose each ingredient and its empty container together at payment."""
+        costs, outputs = [], []
+        for group in self.inputs:
+            choice = next((pair for pair in group if inv_has(inv, pair[0])), None)
+            if choice is None:
+                return None
+            item, returned = choice
+            costs.append((item, 1))
+            if returned is not None:
+                outputs.append((returned, 1))
+        outputs.append((self.product_id, self.combo.qty_out))
+        return costs, outputs
 
 
 class CookingComboPlugin(PluginScript):
@@ -127,20 +140,11 @@ class CookingComboPlugin(PluginScript):
     def _make_step(self, session, recipe):
         if not self._gate(session, recipe):
             return False
-        inv = _get_inv(session)
-        costs, outputs = [], []
-        for group in recipe.inputs:
-            for item, returned in group:
-                if inv_has(inv, item):
-                    costs.append((item, 1))
-                    if returned is not None:
-                        outputs.append((returned, 1))
-                    break
-            else:
-                return False
-        outputs.append((recipe.product_id, recipe.combo.qty_out))
-        if not award_skilling_product(session, self.server, self.STAT, recipe.combo.xp,
-                                      costs, outputs):
+        batch = recipe.batch(_get_inv(session))
+        if batch is None:
+            return False
+        costs, outputs = batch
+        if not award_skilling_product(session, self.server, self.STAT, recipe.combo.xp, costs, outputs):
             mes(session, self.FULL_MSG)
             return False
         mes(session, recipe.combo.msg)

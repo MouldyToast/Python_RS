@@ -2272,6 +2272,52 @@ class RecipeTests(BankTestCase):
             self.assertEqual(inv_count(self.backpack, 1953), made)
         self.assertIsNone(self.player.cooking_combo_task)
 
+    def test_dough_late_space_loss_keeps_second_payment_and_xp_atomic(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        xp = self.player.stats[STAT_COOKING][1]
+        self.backpack[2:26] = [(1933, 1), (1929, 1)] + [(385, 1)] * 22
+        self.use(1933, 1937)
+        self.reply(2, slot=2)  # Pizza bases return both the pot and the water vessel.
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 2283), 1)
+        self.assertEqual(inv_count(self.backpack, 1935), 1)
+        self.assertEqual(inv_count(self.backpack, 1931), 1)
+        self.backpack[27] = (385, 1)
+        before = self.backpack[:]
+        with patch("content.skills.cooking.cooking_combo.mes") as message:
+            self.ticks(1)
+            message.assert_called_once_with(self.player, CookingComboPlugin.FULL_MSG)
+        self.assertIsNone(self.player.cooking_combo_task)
+        self.assertEqual(self.backpack[:], before)
+        self.assertEqual(self.player.stats[STAT_COOKING][1] - xp, 100)
+
+    def test_tuna_returns_a_bowl_only_for_the_corn_used_at_payment(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        for clicked, paid, bowls in ((5988, 7088, 1), (7088, 5988, 0)):
+            with self.subTest(paid=paid):
+                self.backpack.clear()
+                self.use(clicked, 7086)
+                self.ticks(2)
+                self.backpack[0] = (paid, 1)
+                self.ticks(1)
+                self.assertEqual(inv_count(self.backpack, 7068), 1)
+                self.assertEqual(inv_count(self.backpack, 1923), bowls)
+                self.assertEqual(inv_count(self.backpack, paid), 0)
+                self.assertIsNone(self.player.cooking_combo_task)
+
+    def test_pizza_walk_preserves_first_reward_and_unpaid_ingredients(self):
+        CookingComboPlugin().startup(self.bus, self.server)
+        xp = self.player.stats[STAT_COOKING][1]
+        self.backpack[2:4] = [(2289, 1), (2140, 1)]
+        self.use(2142, 2289)
+        self.reply(2)
+        self.ticks(3)
+        self.walk_click()
+        self.ticks(2)
+        self.assertEqual(self.backpack[:4], [(2293, 1), None, (2289, 1), (2140, 1)])
+        self.assertEqual(self.player.stats[STAT_COOKING][1] - xp, 2600)
+        self.assertIsNone(self.player.cooking_combo_task)
+
     def test_pizza_recounts_toppings_on_reply_and_switches_at_payment(self):
         CookingComboPlugin().startup(self.bus, self.server)
         self.backpack[2:4] = [(2289, 1), (2140, 1)]

@@ -44,7 +44,7 @@ from content.items.skillcapes import SkillcapePlugin
 from content.npcs import poison_scorpion
 from content.items.tumekens_shadow import TumekensShadowChargingPlugin
 from content.skills.thieving.thieving import ThievingPickpocketPlugin
-from content.skills.cooking.cooking_combo import CookingComboPlugin
+from content.skills.cooking.cooking_combo import CookingComboPlugin, _Combo
 from content.skills.crafting.crafting import CraftingPlugin
 from content.skills.fletching.fletching import FletchingPlugin
 from content.skills.fletching.fletching_defs import ARROWS
@@ -261,8 +261,8 @@ class FoodTests(unittest.TestCase):
     def test_combo_duplicate_inputs_and_byproducts_commit_together(self):
         plugin = CookingComboPlugin()
         plugin.server = self.server
-        recipe = SimpleNamespace(inputs=(((995, 1935),), ((995, None),)), product_id=385,
-                                 tool_ids=[], combo=SimpleNamespace(qty_out=1, xp=3, msg="Made", level=1))
+        recipe = _Combo(inputs=(((995, 1935),), ((995, None),)), product_id=385,
+                        tool_ids=(), name="Shark", combo=SimpleNamespace(qty_out=1, xp=3, msg="Made", level=1))
         self.inv[0] = item_stack(995, 1, {"preset": True})
         self.assertFalse(plugin._make_step(self.player, recipe))
         self.assertEqual(item_meta(self.inv[0]), {"preset": True})
