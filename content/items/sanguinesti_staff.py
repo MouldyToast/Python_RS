@@ -4,6 +4,7 @@ from random import random
 
 from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_add_all, inv_send
@@ -14,6 +15,7 @@ from content.items.powered_staff import (
 
 BLOOD_RUNE = 565
 RUNES_PER_CHARGE = 2
+RUNES = ((BLOOD_RUNE, RUNES_PER_CHARGE),)
 
 
 class SanguinestiStaff(PoweredStaff):
@@ -77,13 +79,13 @@ class SanguinestiStaff(PoweredStaff):
             mes(session, "Your Sanguinesti staff is already fully charged.")
             return
         room = self.max_charges - current
-        affordable = min(room, plain_amount(inv, BLOOD_RUNE) // RUNES_PER_CHARGE)
+        affordable = min(room, units_available(inv, RUNES, count=plain_amount))
         if affordable < 1:
             mes(session, "You need two blood runes for each charge.")
             return
 
         def apply_charges(slot, amount):
-            added = min(amount, room, plain_amount(inv, BLOOD_RUNE) // RUNES_PER_CHARGE)
+            added = min(amount, affordable, units_available(inv, RUNES, count=plain_amount))
             if added <= 0:
                 return
             take_plain(inv, BLOOD_RUNE, added * RUNES_PER_CHARGE)

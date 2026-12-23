@@ -5,8 +5,9 @@ from random import random
 
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
+from api.skills.recipe_definitions import units_available
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_send
 
 from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
@@ -92,9 +93,9 @@ class Trident(PoweredStaff):
         if room == 0:
             mes(session, "Your trident cannot hold any more charges.")
             return
-        added = min(room, *(plain_amount(inv, obj) // amount for obj, amount in self.resources))
+        added = min(room, units_available(inv, self.resources, count=plain_amount))
         if added <= 0:
-            if all(inv_count(inv, obj) >= amount for obj, amount in self.resources):
+            if units_available(inv, self.resources):
                 mes(session, PRESET_TEXT)
             else:
                 resource = "Zulrah scales" if self.swamp else "coins"

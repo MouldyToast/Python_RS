@@ -9,6 +9,7 @@ from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_
 from api.combat.combat_position import edge_distance
 from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW
 from api.obj_charges.obj_charges import Charge
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
 from engine.world import current_world
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
@@ -50,6 +51,7 @@ VAROBJ = "tumeken_charges"
 MAX_CHARGES = 20_000
 CHAOS_PER_CHARGE = 5
 SOUL_PER_CHARGE = 2
+RUNES = ((CHAOSRUNE, CHAOS_PER_CHARGE), (SOULRUNE, SOUL_PER_CHARGE))
 
 _MSG_NO_CHARGES = ("Tumeken's Shadow has no charges! You need to "
                    "charge it with soul runes and chaos runes.")
@@ -126,13 +128,13 @@ class TumekensShadowChargingPlugin(PluginScript):
             mes(session, _MSG_FULL)
             return
 
-        max_apply = min(MAX_CHARGES - curr, self._max_rune_charges(inv))
+        max_apply = min(MAX_CHARGES - curr, units_available(inv, RUNES))
         question = (f"How many charges do you want to apply? "
                     f"(Up to {max_apply})")
 
         def apply(selected, count):
             requested = min(count, max_apply)
-            if requested <= 0 or self._max_rune_charges(inv) < requested:
+            if requested <= 0 or units_available(inv, RUNES) < requested:
                 return
             if self.charges.get_charges(session, inv[selected], VAROBJ) != curr:
                 return
@@ -149,13 +151,6 @@ class TumekensShadowChargingPlugin(PluginScript):
         _send_inv(session, INV_INVENTORY, inv)
         mes(session, f"You apply {requested} charges to your "
                      f"Tumeken's shadow.")
-
-    @staticmethod
-    def _max_rune_charges(inv):
-        chaos = inv_count(inv, CHAOSRUNE) // CHAOS_PER_CHARGE
-        soul = inv_count(inv, SOULRUNE) // SOUL_PER_CHARGE
-        return min(chaos, soul)
-
 
     def _check_charges(self, session, obj):
         n = self.charges.get_charges(session, obj, VAROBJ)

@@ -8,12 +8,13 @@ from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_plan_exchange, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_plan_exchange, inv_send
 from engine.game.proj_types import PROJ_MAGIC_SPELL
 
 CHARGED = 28585
@@ -75,10 +76,6 @@ class WarpedSceptre(PoweredStaff):
         noun = "charge" if count == 1 else "charges"
         mes(session, f"Your warped sceptre has {count:,} {noun} remaining.")
 
-    def affordable_charges(self, inv, staff, count=plain_amount):
-        return min(self.max_charges - self.charges_of(staff),
-                   *(count(inv, obj_id) // quantity for obj_id, quantity in RUNES))
-
     def charge_with_runes(self, session, first_slot, second_slot, **_):
         if restricted(_get_inv(session)[second_slot]):
             mes(session, PRESET_TEXT)
@@ -88,12 +85,13 @@ class WarpedSceptre(PoweredStaff):
     def charge(self, session, slot, **_):
         inv = _get_inv(session)
         staff = inv[slot]
-        if self.charges_of(staff) >= self.max_charges:
+        current = self.charges_of(staff)
+        if current >= self.max_charges:
             mes(session, "Your warped sceptre is already fully charged.")
             return
-        most = self.affordable_charges(inv, staff)
+        most = min(self.max_charges - current, units_available(inv, RUNES, count=plain_amount))
         if most <= 0:
-            if self.affordable_charges(inv, staff, inv_count) > 0:
+            if units_available(inv, RUNES):
                 mes(session, PRESET_TEXT)
             else:
                 mes(session, "You don't have enough runes to charge your warped sceptre. "
@@ -101,8 +99,7 @@ class WarpedSceptre(PoweredStaff):
             return
 
         def submit(owned_slot, amount):
-            current = self.charges_of(staff)
-            added = min(amount, self.affordable_charges(inv, staff))
+            added = min(amount, most, units_available(inv, RUNES, count=plain_amount))
             if added <= 0:
                 return
             for obj_id, quantity in RUNES:

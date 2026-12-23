@@ -4,17 +4,16 @@
 
 ## Current checkpoint
 
-**A2 item charging.** Start at [Eye of Ayak](content/items/eye_of_ayak.py)
-`affordable` and `charge`. Trace stack eligibility, capacity and prompt replies
-against [EyeOfAyakCharging] and [TumekensShadowCharging]. Compare
-[Warped sceptre](content/items/warped_sceptre.py), [Tumeken’s shadow](content/items/tumekens_shadow.py)
-and [Zorya’s tome](content/items/zoryas_tome.py). Test mixed restricted stacks,
-item replacement and stock changes before payment. Keep metadata with the item.
+**A3 production and inventory ownership.** Start at [Crafting](content/skills/crafting/crafting.py)
+`_gem_step`. Trace successful and crushed gem exchanges through messages and XP.
+Compare [skill products](api/skills/skilling_products.py) with [SkillingProducts]
+and [PlayerQueueProcessor]. Check insufficient space, interruption, lost boosts
+and the order of inventory updates, messages and XP before consolidating.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
-- [ ] **A2. Material availability.** [Smithing](content/skills/smithing/smithing.py) uses [recipe quantities](api/skills/recipe_definitions.py) for ore and live mould costs. Odd steel cannot fund an extra double batch. Restricted item charges remain.
+- [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench against [SkillingProducts] and [PlayerQueueProcessor]. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 

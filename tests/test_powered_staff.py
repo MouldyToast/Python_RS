@@ -356,3 +356,40 @@ class PoweredStaffTests(WeaponTestCase):
         self.assertEqual(inv[0][0], 22323)
         self.assertEqual(item_meta(inv[0]), {"sanguinesti-staff-charges": 2})
         self.assertEqual(inv[1], (565, 1))
+
+    def test_eye_reply_cannot_spend_more_than_offered_or_charge_a_replacement(self):
+        from api.player_output.ui_api import resume_input
+
+        inv = _get_inv(self.player)
+        restricted = item_stack(560, 20, {"unbankable": True})
+        inv[:4] = [item_stack(eye.UNCHARGED, 1, {"custom": 7}), restricted, (560, 2), (562, 5)]
+        with (patch("api.player_output.ui_api._runclientscript") as prompt,
+              patch("content.items.eye_of_ayak.inv_send") as send,
+              patch("content.items.eye_of_ayak.mes")):
+            self.bus.publish("held_op3", eye.UNCHARGED, session=self.player, slot=0)
+            self.assertIn("(0 - 1)", prompt.call_args.args[-1])
+            inv[0] = item_stack(eye.UNCHARGED, 1, {"custom": 7})
+            resume_input(self.player, "count", 1)
+            send.assert_not_called()
+            self.bus.publish("held_op3", eye.UNCHARGED, session=self.player, slot=0)
+            inv[2] = (560, 10)
+            resume_input(self.player, "count", 5)
+            resume_input(self.player, "count", 5)
+            send.assert_called_once()
+        self.assertIsNone(self.player.pending_input)
+        self.assertEqual(inv[1:4], [restricted, (560, 8), (562, 4)])
+        self.assertEqual(item_meta(inv[0]), {"custom": 7, "eye-of-ayak-charges": 1, eye.MATERIAL_KEY: "runes"})
+
+    def test_warped_top_up_respects_capacity_and_live_eligible_stacks(self):
+        inv = _get_inv(self.player)
+        inv[:3] = [item_stack(CHARGED, 1, {"warped-sceptre": 19998}), (562, 6), (557, 15)]
+        with (patch("api.player_output.ui_api.count_dialog") as prompt,
+              patch("content.items.warped_sceptre.inv_send"),
+              patch("content.items.warped_sceptre.item_statement")):
+            self.bus.publish("held_op4", CHARGED, session=self.player, slot=0)
+            self.assertIn("(0 - 2)", prompt.call_args.args[1])
+            inv[2] = item_stack(557, 15, {"preset": True})
+            inv[3] = (557, 6)
+            prompt.call_args.args[2](10)
+        self.assertEqual(item_meta(inv[0])["warped-sceptre"], 19999)
+        self.assertEqual(inv[1:4], [(562, 4), item_stack(557, 15, {"preset": True}), (557, 1)])

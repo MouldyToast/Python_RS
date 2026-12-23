@@ -31,7 +31,7 @@ def material_totals(materials, *, allow_zero=False):
     return tuple(totals.items())
 
 
-def units_available(inv, materials):
+def units_available(inv, materials, *, count=inv_count):
     """Complete input units, independent of output space, tools and set size."""
     costs = material_totals(materials)
-    return min((inv_count(inv, item) // cost for item, cost in costs), default=0)
+    return min((count(inv, item) // cost for item, cost in costs), default=0)

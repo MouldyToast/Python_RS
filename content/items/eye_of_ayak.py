@@ -8,12 +8,13 @@ from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
     PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.world import current_world
 from engine.game.proj_types import ProjAnimType
@@ -101,10 +102,6 @@ class EyeOfAyak(PoweredStaff):
         mes(session, f"The Eye of Ayak has been charged with {MATERIAL_NAMES[material]}. "
                      f"It currently has {count:,} charges.")
 
-    @staticmethod
-    def affordable(inv, material, count=plain_amount):
-        return min(count(inv, obj) // quantity for obj, quantity in RECIPES[material])
-
     def charge_with_item(self, session, first_slot, second_slot, **_):
         inv = _get_inv(session)
         reagent = inv[second_slot]
@@ -122,15 +119,16 @@ class EyeOfAyak(PoweredStaff):
                          f"be charged with more {MATERIAL_NAMES[held]}. "
                          f"You must fully uncharge it to use {MATERIAL_NAMES[preferred]}.")
             return
-        material = held or preferred or ("tears" if self.affordable(inv, "tears") else "runes")
+        material = held or preferred or ("tears" if plain_amount(inv, DEMON_TEAR) else "runes")
         room = self.max_charges - self.charges_of(item)
         if room <= 0:
             mes(session, "The Eye of Ayak cannot hold any more charges.")
             return
-        most = min(room, self.affordable(inv, material))
+        costs = RECIPES[material]
+        most = min(room, units_available(inv, costs, count=plain_amount))
         if most <= 0:
-            if (self.affordable(inv, material, inv_count) or
-                    (held is None and preferred is None and self.affordable(inv, "tears", inv_count))):
+            if (units_available(inv, costs) or
+                    (held is None and preferred is None and units_available(inv, RECIPES["tears"]))):
                 mes(session, PRESET_TEXT)
             else:
                 mes(session, "You need at least one chaos rune and two death runes or one demon tear "
@@ -138,10 +136,10 @@ class EyeOfAyak(PoweredStaff):
             return
 
         def submit(owned_slot, amount):
-            added = min(amount, room, self.affordable(inv, material))
+            added = min(amount, most, units_available(inv, costs, count=plain_amount))
             if added <= 0:
                 return
-            for obj, quantity in RECIPES[material]:
+            for obj, quantity in costs:
                 take_plain(inv, obj, added * quantity)
             count = self.charges_of(item) + added
             updated = self.with_charges(item, count)

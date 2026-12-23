@@ -146,3 +146,18 @@ class ZoryasTomeTest(WeaponTestCase):
             self.assertFalse(magic_attack(self.server, self.equipment, self.player, self.player.combat, self.npc, 11))
             registry.get_by_component.assert_called_once()
             staff.assert_called_once()
+
+    def test_charge_counts_and_spends_only_eligible_split_stacks(self):
+        inv = Inv(INV_INVENTORY, 5, stack="always")
+        self.player.invs = {INV_INVENTORY: inv}
+        reserved = item_stack(9075, 30, {"untradeable": True})
+        inv[:] = [(tome.UNCHARGED, 1), reserved, (9075, 1), (9075, 3), (561, 4)]
+        plugin = tome.ZoryasTomePlugin()
+        with patch.object(tome, "inv_send") as send, patch.object(tome, "_msg") as message:
+            plugin._charge(self.player, 0, 4)
+            self.assertEqual(tome.charges(inv[0]), 1)
+            self.assertIs(inv[1], reserved)
+            self.assertEqual(inv[2:], [None, (9075, 1), (561, 2)])
+            plugin._charge(self.player, 0, 4)
+            self.assertEqual(message.call_args.args[1], tome.PRESET_TEXT)
+            send.assert_called_once()
