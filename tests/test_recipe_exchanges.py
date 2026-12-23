@@ -1618,6 +1618,98 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.player.varps.get_varp(2224), 1)
         self.assertIsNone(getattr(self.player, "crafting_task", None))
 
+    def open_tanner(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+
+        CraftingPlugin().startup(self.bus, self.server)
+        self.bus.publish("npc_op3", 3231, session=self.player)
+
+    def test_tan_x_empty_requests_spend_nothing_and_allow_retry(self):
+        self.open_tanner()
+        self.backpack[:3] = [(995, 6), (1739, 1), (1739, 1)]
+        before = self.backpack[:]
+        for amount in (0, -2147483648):
+            self.button(324, 133)
+            self.count_reply(amount)
+            self.count_reply(1)
+            self.assertEqual(self.backpack[:], before)
+            self.assertIsNone(self.player.pending_input)
+            self.assertEqual(self.player.open_modal_ifaces, [324])
+        self.button(324, 133)
+        self.count_reply(-2)
+        self.assertEqual(inv_count(self.backpack, 1743), 2)
+        self.assertEqual(inv_count(self.backpack, 995), 0)
+        self.assertEqual(self.player.open_modal_ifaces, [])
+
+    def test_tanning_refusal_cancels_old_prompt_and_rechecks_live_hides(self):
+        self.open_tanner()
+        self.backpack[0] = (995, 2)
+        self.button(324, 132)
+        self.button(324, 149)
+        self.assertIsNone(self.player.pending_input)
+        self.assertEqual(self.player.open_modal_ifaces, [324])
+        self.backpack[1:4] = [(1739, 1)] * 3
+        self.count_reply(2)
+        self.button(324, 141)
+        self.assertEqual(self.player.open_modal_ifaces, [324])
+        self.assertEqual(inv_count(self.backpack, 1739), 3)
+        self.assertEqual(inv_count(self.backpack, 995), 2)
+        self.backpack[4] = (995, 8)
+        self.button(324, 133)
+        self.backpack[1] = None
+        self.count_reply(5)
+        self.assertEqual(inv_count(self.backpack, 1743), 2)
+        self.assertEqual(inv_count(self.backpack, 995), 4)
+        self.assertEqual(self.player.open_modal_ifaces, [])
+
+    def test_tan_x_cannot_charge_after_reopening_delay_or_logout(self):
+        self.open_tanner()
+        self.backpack[:2] = [(995, 1), (1739, 1)]
+        before = self.backpack[:]
+        self.button(324, 132)
+        self.bus.publish("npc_op1", 3231, session=self.player)
+        self.count_reply(1)
+        self.assertEqual(self.backpack[:], before)
+        self.button(324, 132)
+        delay(self.player, 1)
+        self.count_reply(1)
+        self.ticks(1)
+        self.count_reply(1)
+        self.assertEqual(self.backpack[:], before)
+        self.button(324, 132)
+        self.assertIsNotNone(self.player.pending_input)
+        PlayerLogoutProcess({1: self.player}, Mock(), None, self.bus).queue_logout(self.player)
+        self.count_reply(1)
+        self.assertIsNone(self.player.pending_input)
+        self.assertEqual(self.backpack[:], before)
+
+    def test_tan_all_rolls_back_both_inputs_when_output_does_not_fit(self):
+        self.open_tanner()
+        self.backpack[:] = [(995, 7), (1739, 2)] + [(385, 1)] * 26
+        self.backpack.clear_modified()
+        before = self.backpack[:]
+        self.button(324, 125)
+        self.assertEqual(self.backpack[:], before)
+        self.assertFalse(self.backpack.modified)
+        self.assertEqual(self.player.open_modal_ifaces, [324])
+        self.backpack[2] = None
+        self.button(324, 125)
+        self.assertEqual(inv_count(self.backpack, 1743), 2)
+        self.assertEqual(inv_count(self.backpack, 995), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [])
+
+    def test_free_tanning_needs_only_hides_and_tan_five_respects_limit(self):
+        from content.skills.crafting import crafting
+
+        free = crafting.TanLeatherDef(1739, 1741, 0, 1)
+        with patch.object(crafting, "TAN_LEATHERS", (free,)):
+            self.open_tanner()
+            self.backpack[:6] = [(1739, 1)] * 6
+            self.button(324, 140)
+        self.assertEqual(inv_count(self.backpack, 1741), 5)
+        self.assertEqual(inv_count(self.backpack, 1739), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [])
+
     def test_tanning_rechecks_hides_and_payment_after_prompt(self):
         from content.skills.crafting.crafting import CraftingPlugin
 

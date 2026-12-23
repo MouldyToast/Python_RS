@@ -8,10 +8,10 @@ from functools import partial
 
 from api.parsers.sym_resolve import resolve_sym
 from api.player_output.dialogs import (
-    SkillOption, bind_make_quantity, init_make_quantity, make_quantity, production_count_dialog, skill_menu,
+    SkillOption, bind_make_quantity, init_make_quantity, make_quantity, skill_menu,
 )
 from api.player_output.output import _play_player_anim
-from api.player_output.ui_api import MAINMODAL, if_close_sub, if_open_main, mes, run_client_script
+from api.player_output.ui_api import MAINMODAL, count_dialog, if_close_sub, if_open_main, mes, run_client_script
 from api.skills.skilling_products import award_skilling_product
 from api.script.script_dsl import on_main_button, on_op_held_u
 from api.stats.stats import STAT_CRAFTING
@@ -20,7 +20,7 @@ from api.skills.recipe_definitions import units_available
 from engine.events.event_bus import PluginScript
 from content.generic.locs.doors import on_door_op1
 from api.inv_plugin.inventory_api import inv_exchange
-from engine.game.inv import INV_WORN, _get_inv, get_inv, inv_count, inv_has
+from engine.game.inv import INV_WORN, MAX_STACK_SIZE, _get_inv, get_inv, inv_count, inv_has
 
 from content.skills.crafting.crafting_defs import (
 
@@ -361,7 +361,7 @@ class CraftingPlugin(PluginScript):
             on_op_npc(bus, 3, npc_id, self._on_tanner_npc)
 
         for index, leather in enumerate(TAN_LEATHERS):
-            for first_child, quantity in ((124, 28), (140, 5), (148, 1)):
+            for first_child, quantity in ((124, MAX_STACK_SIZE), (140, 5), (148, 1)):
                 on_main_button(bus, TANNING_IFACE, first_child + index,
                                partial(self._tan_leather, leather=leather, count=quantity))
             on_main_button(bus, TANNING_IFACE, 132 + index,
@@ -1333,28 +1333,31 @@ class CraftingPlugin(PluginScript):
                   f"tan_cost_{index}")
 
     def _prompt_tanning(self, session, leather):
-        production_count_dialog(session, "How many would you like to tan?",
-                                partial(self._tan_leather, session, leather))
+        count_dialog(session, "How many would you like to tan?",
+                     partial(self._tan_leather, session, leather))
 
     def _tan_leather(self, session, leather: TanLeatherDef, count):
+        # count_dialog takes the absolute value, including for signed INT_MIN.
+        if not 0 < count <= MAX_STACK_SIZE:
+            return
+
         inv = _get_inv(session)
-        if_close_sub(session, MAINMODAL)
-        hides = inv_count(inv, leather.hide)
-        if hides == 0:
-            mes(session, "You don't have any hides to tan.")
-            return
-
-        coins = inv_count(inv, COINS_ID)
-        affordable = coins // leather.cost if leather.cost > 0 else count
-        actual = min(count, hides, affordable)
-        if actual <= 0:
-            mes(session, "You don't have enough coins.")
-            return
-
-        costs = [(leather.hide, actual)]
+        materials = [(leather.hide, 1)]
         if leather.cost:
-            costs.append((COINS_ID, actual * leather.cost))
-        inv_exchange(session, self.server, costs, [(leather.product, actual)])
+            materials.append((COINS_ID, leather.cost))
+        amount = min(count, units_available(inv, materials))
+        if not amount:
+            if not inv_has(inv, leather.hide):
+                mes(session, "You don't have any hides to tan.")
+            else:
+                mes(session, "You don't have enough coins.")
+            return
+
+        costs = [(item, quantity * amount) for item, quantity in materials]
+        if not inv_exchange(session, self.server, costs, [(leather.product, amount)]):
+            mes(session, "You need some more free inventory space to do this.")
+            return
+        if_close_sub(session, MAINMODAL)
 
     @staticmethod
     def _on_guild_door(session, _info, operate):
