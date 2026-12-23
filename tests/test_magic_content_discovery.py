@@ -173,6 +173,26 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertTrue(self.bus.publish("if_button_t", key, session=player,
                                          tgt_sub=slot, tgt_obj=_get_inv(player)[slot][0]))
 
+    def test_superheat_checks_target_and_shares_gold_cape_bonus(self):
+        from api.stats.stats import STAT_SMITHING
+
+        player = self.lunar_player()
+        player.ui = InterfaceState()
+        player.varps.get_varbit = lambda _: 0
+        player.stats[STAT_SMITHING] = [99, xp_for_level(99) * 100]
+        player.worn[1] = (9795, 1)
+        inv = _get_inv(player)
+        inv[:3] = [(444, 1), (561, 1), (554, 4)]
+        spell = self.spells.get_obj_spell(self.defs.objs_by_sym["43_superheat_item"].id)
+        key = EventBus.compose_key(spell.component, 149 << 16)
+        before = inv[:]
+        self.bus.publish("if_button_t", key, session=player, tgt_sub=0, tgt_obj=440)
+        self.assertEqual(inv[:], before)
+        self.bus.publish("if_button_t", key, session=player, tgt_sub=0, tgt_obj=444)
+        self.assertEqual(inv[:3], [(2357, 1), None, None])
+        self.assertEqual(player.stats[STAT_SMITHING][1], xp_for_level(99) * 100 + 5620)
+        self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(79) * 100 + round(spell.cast_xp * 100))
+
     def test_alchemy_replaces_cast_and_rechecks_delay_at_player_tick(self):
         player = self.lunar_player()
         player.ui = InterfaceState()

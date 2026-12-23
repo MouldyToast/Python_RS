@@ -4,20 +4,23 @@
 
 ## Current checkpoint
 
-**A1 is open. Next compare payment and rewards.** Start at
-[Fletching](content/skills/fletching/fletching.py) `_make` and `_make_ammo`.
-Trace `inv_exchange` and XP through [Smithing](content/skills/smithing/smithing.py)
-`_smith_step` and `_smelt_step`. Compare [FletchingAction] `fletchOnce`,
-[AnvilSmithingScript] `performSmith` and both [SmeltingScript] and
-[CannonBallScript] `performSmelt`. Check full inventory, failed exchange
-and retry in [recipe exchanges](tests/test_recipe_exchanges.py) and
-[output limits](tests/test_food.py). Distinguish random ogre yields, XP per
-bar, failed iron, gold equipment and double moulds. Trace furnace priority
-and cannonball pickup timing independently. Stop after payment and rewards.
+**A1 payment and rewards remains open.** Start at
+[award_skilling_product](api/skills/skilling_products.py). Compare the
+exchange followed by one XP award with pinned [SkillingProducts]. Finish
+migrating equivalent direct calls in Crafting, Cooking, Herblore and
+Runecrafting. Preserve distinct ordering for gem messages, chemistry
+charges, two XP drops, fermentation and workbench inventory updates.
+
+Recheck [Fletching](content/skills/fletching/fletching.py) `_make` against
+[FletchingAction] and [Smithing](content/skills/smithing/smithing.py)
+`_smith_step` and `_smelt_step` against [AnvilSmithingScript], [SmeltingScript]
+and [CannonBallScript]. Verify [payments](tests/test_recipe_exchanges.py),
+[overflow and retry](tests/test_food.py), [Superheat](tests/test_magic_content_discovery.py)
+and the full suites before advancing to cancellation. Keep A2 pending.
 
 ## A. Shared behaviour
 
-- [ ] **A1. Fletching and Smithing comparison.** Payment and cancellation remain. Timed Fletching shares one start and Smithing reuses its product checks before effects. Tick tests cover tool loss, expired requirements and repeat timing. One-tick ammo validates once per set.
+- [ ] **A1. Fletching and Smithing comparison.** Payment migration, verification and cancellation remain. Fletching and Smithing share inventory-first awards. Random yields scale XP, failed iron consumes ore alone and Superheat has separate rune and Magic XP ordering.
 - [ ] **A2. Material availability.** Compare complete makes across skills and item charging. Establish the unit, eligible stacks, repeated costs and alternatives before sharing arithmetic. Preserve menu limits and recheck at payment.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
@@ -103,3 +106,4 @@ Start in api/stats/stats.py, api/combat/combat_scripts/combat_pvn.py, api/combat
 [SmeltingScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/smelting/SmeltingScript.kt
 [CannonBallScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/CannonBallScript.kt
 [PlayerQueueProcessor]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerQueueProcessor.kt
+[SkillingProducts]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/player/src/main/kotlin/org/rsmod/api/player/skilling/SkillingProducts.kt

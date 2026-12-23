@@ -85,11 +85,19 @@ class FletchingRecipe:
     product: int
     materials: tuple[tuple[int, int], ...]
     level: int
-    xp: float  # Per item for ammunition, per craft otherwise.
+    xp: float  # Per ammunition item or per base yield for other recipes.
     product_qty: int = 1
     tool: int | None = None  # Held, never consumed.
     anim: int | None = None
     ammo_type: AmmoType | None = None
+    output_max: int | None = None
+
+    def xp_for(self, made):
+        if self.ammo_type is not None:
+            return self.xp * made
+        if self.output_max is not None:
+            return self.xp * made / self.product_qty
+        return self.xp
 
     def units_available(self, inv):
         return min(inv_count(inv, item) // cost for item, cost in self.materials)
@@ -109,6 +117,9 @@ def pairs_for(server, recipes):
         source = f"Fletching {recipe.product}"
         item_name(server, recipe.product)
         positive_quantity(recipe.product_qty, source)
+        if recipe.output_max is not None:
+            if positive_quantity(recipe.output_max, source) < recipe.product_qty:
+                raise ValueError(f"{source} maximum yield is below its base yield")
         if recipe.tool is not None:
             item_name(server, recipe.tool)
         for item, count in recipe.materials:
@@ -358,13 +369,8 @@ CELASTRUS = FletchingRecipe(BATTLESTAFF, ((CELASTRUS_BARK, 1),), 40, 80.0, tool=
 # 7. Ogre / brutal ammunition + composite ogre bow
 # ────────────────────────────────────────────────────────────────────
 # Ported from OpenRune: OgreAmmunitionFletching, CompOgreBow*.java
-# Ogre shafts and wolfbone tips yield a random 2–6 per craft; the
-# plugin handles the random roll, not the data table.
-#
-# Quest gate: Zogre Flesh Eaters grants access to the MATERIALS
-# (achey logs, wolf bones, ogre bellows, etc.), not to the crafting
-# action itself.  OpenRune does not check quest state in the
-# fletching handler.  Neither do we.
+# FletchingTables and FletchingRecipe.xpFor price the minimum yield of two.
+# A single roll sets both the output and XP for the craft.
 
 ACHEY_LOGS      = 2862    # achey_tree_logs
 WOLF_BONES      = 2859    # wolf_bones
@@ -375,8 +381,8 @@ OGRE_ARROW      = 2866    # ogre_arrow
 UNSTRUNG_COMP   = 4825    # unstrung_zogre_bow
 COMP_OGRE_BOW   = 4827    # zogre_bow
 
-OGRE_SHAFTS = FletchingRecipe(OGRE_SHAFT, ((ACHEY_LOGS, 1),), 5, 6.4, tool=KNIFE, anim=ANIM_FLETCH)
-WOLFBONE_CUTTING = FletchingRecipe(WOLFBONE_TIPS, ((WOLF_BONES, 1),), 5, 10.0, tool=CHISEL, anim=ANIM_FLETCH)
+OGRE_SHAFTS = FletchingRecipe(OGRE_SHAFT, ((ACHEY_LOGS, 1),), 5, 3.2, 2, KNIFE, ANIM_FLETCH, output_max=6)
+WOLFBONE_CUTTING = FletchingRecipe(WOLFBONE_TIPS, ((WOLF_BONES, 1),), 5, 5.0, 2, CHISEL, ANIM_FLETCH, output_max=6)
 COMP_ASSEMBLY = FletchingRecipe(UNSTRUNG_COMP, ((ACHEY_LOGS, 1), (WOLF_BONES, 1)), 30, 45.0, anim=ANIM_FLETCH)
 COMP_STRINGING = FletchingRecipe(COMP_OGRE_BOW, ((UNSTRUNG_COMP, 1), (BOW_STRING, 1)), 30, 45.0, anim=6685)
 

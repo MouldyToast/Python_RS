@@ -505,8 +505,47 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 526), 1)
         self.assertIsNone(self.player.offering_task)
 
-    def test_cannonball_pickup_effects_and_payment_repeat_each_eight_ticks(self):
-        from content.skills.smithing.smithing import SmithingPlugin, SEQ_PICKUP, SEQ_SMELT
+    def test_ogre_xp_follows_one_roll_and_only_a_committed_output(self):
+        stat = self.start_fletching()
+        for tool, material, product, rate in ((946, 2862, 2864, 160), (1755, 2859, 2861, 250)):
+            for amount in (2, 5, 6):
+                with self.subTest(product=product, amount=amount):
+                    self.backpack.clear()
+                    self.backpack[2] = (product, 2147483648 - amount)
+                    xp = self.player.stats[stat][1]
+                    for overflow in (True, False):
+                        self.use(tool, material)
+                        self.reply(1)
+                        with patch("random.randint", return_value=amount) as roll:
+                            self.ticks(3)
+                            roll.assert_called_once_with(2, 6)
+                        self.assertIsNone(self.player.fletching_task)
+                        if overflow:
+                            self.assertEqual(self.backpack[1], (material, 1))
+                            self.assertEqual(self.player.stats[stat][1], xp)
+                            self.backpack[2] = (product, 2147483647 - amount)
+                    self.assertEqual(self.backpack[2], (product, 2147483647))
+                    self.assertIsNone(self.backpack[1])
+                    self.assertEqual(self.player.stats[stat][1] - xp, amount * rate)
+
+    def test_full_anvil_inventory_pays_per_bar_not_per_output(self):
+        from api.stats.stats import STAT_SMITHING
+
+        anvil = self.prepare_anvil()
+        self.player.stats[STAT_SMITHING][0] = 99
+        self.backpack[4:28] = [(946, 1)] * 24
+        xp = self.player.stats[STAT_SMITHING][1]
+        for child, product, count, bars in ((23, 4819, 15, 1), (11, 1321, 1, 2)):
+            self.use_on_loc(next(i for i, item in enumerate(self.backpack) if item == (2349, 1)), anvil)
+            self.button(312, child)
+            self.ticks(5)
+            self.assertEqual(inv_count(self.backpack, product), count)
+            self.assertEqual(self.player.stats[STAT_SMITHING][1] - xp, bars * 1250)
+            xp += bars * 1250
+        self.assertEqual(inv_count(self.backpack, 2349), 0)
+
+    def furnace(self):
+        from content.skills.smithing.smithing import SmithingPlugin
 
         plugin = SmithingPlugin()
         self.server.dumps_loader = self.loader
@@ -514,6 +553,66 @@ class RecipeTests(BankTestCase):
         plugin._resolve_data(self.server)
         production_task.bind(self.bus, "smithing_task")
         self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
+        return plugin
+
+    def test_furnace_prefers_complete_ores_then_pays_double_mould_per_bar(self):
+        plugin = self.furnace()
+        self.backpack[:6] = [(436, 1), (438, 1), (plugin._ammo_mould_id, 1),
+                             (plugin._double_mould_id, 1), (2353, 1), (2353, 1)]
+        plugin.dispatch(self.player, node="furnace")
+        self.assertEqual(self.player.pending_skill_menu.options[0].item_id, 2349)
+        self.reply(1)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 2349), 1)
+        self.backpack[1] = (436, 1)  # Copper alone cannot make bronze.
+        xp = self.player.stats[plugin.STAT][1]
+        plugin.dispatch(self.player, node="furnace")
+        self.reply(1)
+        self.ticks(7)
+        self.assertEqual(inv_count(self.backpack, 2353), 2)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 2353), 0)
+        self.assertEqual(inv_count(self.backpack, 2), 8)
+        self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 5120)
+
+    def test_iron_failure_consumes_only_ore_and_ring_prevents_a_second_roll(self):
+        plugin = self.furnace()
+        self.backpack[:2] = [(440, 1)] * 2
+        xp = self.player.stats[plugin.STAT][1]
+        plugin.rng = Mock()
+        plugin.rng.random.return_value = 0.9
+        plugin.dispatch(self.player, node="furnace")
+        self.reply(2, slot=1)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 440), 1)
+        self.assertEqual(inv_count(self.backpack, 2351), 0)
+        self.assertEqual(self.player.stats[plugin.STAT][1], xp)
+        self.worn[12] = (plugin._ring_id, 1)
+        self.ticks(5)
+        plugin.rng.random.assert_called_once()
+        self.assertEqual(inv_count(self.backpack, 2351), 1)
+        self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 1250)
+
+    def test_gold_bonus_uses_equipment_at_payment_and_does_not_stack(self):
+        plugin = self.furnace()
+        for cape, gloves, reward in ((None, None, 2250), (9795, None, 5620),
+                                     (None, 776, 5620), (9796, 776, 5620)):
+            with self.subTest(cape=cape, gloves=gloves):
+                self.backpack[0] = (444, 1)
+                xp = self.player.stats[plugin.STAT][1]
+                plugin.dispatch(self.player, node="furnace")
+                self.reply(1, slot=4)
+                self.ticks(4)
+                self.worn[1] = (cape, 1) if cape else None
+                self.worn[9] = (gloves, 1) if gloves else None
+                self.ticks(1)
+                self.assertEqual(self.backpack[0], (2357, 1))
+                self.assertEqual(self.player.stats[plugin.STAT][1] - xp, reward)
+
+    def test_cannonball_pickup_effects_and_payment_repeat_each_eight_ticks(self):
+        from content.skills.smithing.smithing import SEQ_PICKUP, SEQ_SMELT
+
+        plugin = self.furnace()
         self.backpack[:3] = [(plugin._ammo_mould_id, 1), (plugin._steel_bar_id, 1),
                              (plugin._steel_bar_id, 1)]
         plugin.dispatch(self.player, node="furnace")

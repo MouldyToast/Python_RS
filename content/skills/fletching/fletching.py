@@ -1,6 +1,7 @@
 __all__ = ["FletchingPlugin"]
 
 import logging
+import random
 from functools import partial
 
 from api.player_output.dialogs import SkillOption, skill_menu
@@ -8,7 +9,7 @@ from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
 from api.skills import production_task
 from api.skills.recipe_definitions import item_name
-from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_FLETCHING
 from content.skills.fletching.fletching_defs import (
     BOW_STRING, FEATHER, HAMMER, MODE_MAKE, MODE_STRING, MODE_CUT,
@@ -16,7 +17,6 @@ from content.skills.fletching.fletching_defs import (
     CELASTRUS, OGRE_SHAFTS, WOLFBONE_CUTTING, COMP_ASSEMBLY, COMP_STRINGING,
     BROAD_AMMO_IDS, AmmoType, VARBIT_BROADER_FLETCHING, pairs_for,
 )
-from api.inv_plugin.inventory_api import inv_exchange
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_has
 
@@ -132,12 +132,21 @@ class FletchingPlugin(PluginScript):
         production_task.start(session, "fletching_task", count=quantity, cycle=cycle,
                               anim=recipe.anim, guard=can_fletch, step=finish)
 
-    def _make(self, session, recipe, quantity=None):
-        output = recipe.product_qty if quantity is None else quantity
-        if not inv_exchange(session, self.server, recipe.materials, [(recipe.product, output)]):
+    def _make(self, session, recipe, batch=1):
+        costs = recipe.materials
+        made = recipe.product_qty
+        if recipe.ammo_type is not None:
+            costs = [(item, count * batch) for item, count in costs]
+            made *= batch
+        elif recipe.output_max is not None:
+            made = random.randint(made, recipe.output_max)
+
+        if not award_skilling_product(session, self.server, self.STAT, recipe.xp_for(made),
+                                      costs, [(recipe.product, made)]):
             mes(session, self.NO_SPACE_MSG)
             return False
-        stat_advance(session, self.STAT, recipe.xp)
+        if recipe.ammo_type is not None:
+            self._ammo_message(session, recipe, batch)
         return True
 
     def _on_knife_log(self, products, session, **_):
@@ -208,7 +217,7 @@ class FletchingPlugin(PluginScript):
         if available <= 0:
             mes(session, self.NO_ITEMS_MSG)
         elif ammo.ammo_type.instant or available <= ammo.ammo_type.set_size:
-            self._make_ammo(session, ammo, available)
+            self._make(session, ammo, available)
         else:
             skill_menu(
                 session,
@@ -221,20 +230,10 @@ class FletchingPlugin(PluginScript):
     def _ammo_timed_step(self, session, ammo):
         available = ammo.units_available(_get_inv(session))
         batch = min(available, ammo.ammo_type.set_size)
-        if not batch or not self._make_ammo(session, ammo, batch):
+        if not batch or not self._make(session, ammo, batch):
             return False
         # A stack can shrink after selection. Stop on the last paid tick.
         return available > batch
-
-    def _make_ammo(self, session, ammo, batch):
-        costs = [(item, batch * quantity) for item, quantity in ammo.materials]
-        produced = batch * ammo.product_qty
-        if not inv_exchange(session, self.server, costs, [(ammo.product, produced)]):
-            mes(session, self.NO_SPACE_MSG)
-            return False
-        stat_advance(session, self.STAT, ammo.xp * produced)
-        self._ammo_message(session, ammo, batch)
-        return True
 
     def _ammo_message(self, session, ammo, count):
         if ammo.ammo_type is AmmoType.JAVELIN:
@@ -271,17 +270,13 @@ class FletchingPlugin(PluginScript):
     # ════════════════════════════════════════════════════════════
 
     def _ogre_shaft_step(self, session, recipe):
-        import random
-        quantity = random.randint(2, 6)
-        if not self._make(session, recipe, quantity):
+        if not self._make(session, recipe):
             return False
         mes(session, "You fletch the logs into ogre arrow shafts.")
         return True
 
     def _wolfbone_step(self, session, recipe):
-        import random
-        quantity = random.randint(2, 6)
-        if not self._make(session, recipe, quantity):
+        if not self._make(session, recipe):
             return False
         mes(session, "You fletch the wolf bone into wolfbone tips.")
         return True

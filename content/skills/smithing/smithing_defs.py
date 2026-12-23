@@ -67,7 +67,7 @@ from api.config import refs
 
 __all__ = [
     "ANVILS", "FURNACES", "BAR_ORDER", "SMITH_XP", "GRID",
-    "SMELTABLE", "GOLD_XP_WITH_GAUNTLETS", "HAMMERS",
+    "SMELTABLE", "gold_smelting_xp", "GOLD_XP_WITH_GAUNTLETS", "HAMMERS",
     "RING_OF_FORGING", "GOLDSMITH_GAUNTLETS",
     "SMITHING_IFACE", "VARBIT_SMITHING_BAR_TYPE",
     "SEQ_SMITH", "SEQ_SMELT", "SEQ_PICKUP", "SYNTH_SMITH", "SYNTH_SMELT",
@@ -272,6 +272,17 @@ SMELTABLE = (
 )
 
 GOLD_XP_WITH_GAUNTLETS = 56.2
+
+
+def gold_smelting_xp(session, gauntlet_id, base_xp):
+    from content.items.skillcapes import is_wearing_cape
+    from engine.game.inv import inv_has
+
+    if inv_has(session.worn or (), gauntlet_id) or is_wearing_cape(session, "smithing"):
+        return GOLD_XP_WITH_GAUNTLETS
+    return base_xp
+
+
 
 # ── cannonball smithing (furnace, ammo mould) ─────────────────
 # 1 steel bar → 4 cannonballs (8 with double ammo mould).

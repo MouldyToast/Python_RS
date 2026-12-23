@@ -61,7 +61,7 @@ from content.skills.magic.magic_defs import (
 )
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 from content.skills.smithing.smithing_defs import (
-    GOLD_XP_WITH_GAUNTLETS, GOLDSMITH_GAUNTLETS, SMELTABLE,
+    gold_smelting_xp, GOLDSMITH_GAUNTLETS, SMELTABLE,
 )
 
 logger = logging.getLogger("rsprox.magic")
@@ -306,12 +306,12 @@ class MagicPlugin(PluginScript):
             gauntlets = by_sym.get(GOLDSMITH_GAUNTLETS)
             gold_bar = by_sym.get("gold_bar")
 
-            def sh_handler(session, op=1, sub=-1, **_):
+            def sh_handler(session, tgt_sub, tgt_obj, **_):
                 self._cast_superheat(
                     session, sh_spell, rows, iron_ore_id, iron_row,
                     steel_row, coal_id,
                     gauntlets.id if gauntlets else -1,
-                    gold_bar.id if gold_bar else -1, op, sub)
+                    gold_bar.id if gold_bar else -1, tgt_sub, tgt_obj)
 
             superheat_ok = self._bind_t(bus, sh_spell.component,
                                         inv_packed, sh_handler,
@@ -629,19 +629,15 @@ class MagicPlugin(PluginScript):
 
     def _cast_superheat(self, session, spell, rows, iron_ore_id,
                         iron_row, steel_row, coal_id, gauntlet_id,
-                        gold_bar_id, op, sub):
-        if op != 1:
-            return
+                        gold_bar_id, slot, target_id):
         st = session.combat
         tick = self.server.tick
         if st.action_delay > tick:
             return
 
         inv = _get_inv(session)
-        slot = sub
-        if not (0 <= slot < len(inv)) or inv[slot] is None:
+        if not (0 <= slot < len(inv)) or inv[slot] is None or inv[slot][0] != target_id:
             return
-        target_id = inv[slot][0]
 
         cancel_target(session)
 
@@ -698,8 +694,8 @@ class MagicPlugin(PluginScript):
 
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         smith_xp = xp
-        if bar_id == gold_bar_id and self._worn(session, gauntlet_id):
-            smith_xp = GOLD_XP_WITH_GAUNTLETS
+        if bar_id == gold_bar_id:
+            smith_xp = gold_smelting_xp(session, gauntlet_id, xp)
         # Skill xp goes through the rate stack, exactly like furnace
         # smelting (smithing.py) — magic cast xp stays raw per the
         # alchemy.py convention.
@@ -708,13 +704,6 @@ class MagicPlugin(PluginScript):
         run_client_script(session, CS2_TOPLEVEL_SIDEBUTTON_SWITCH,
                           SPELLBOOK_SIDE_TAB)
         # No action delay — superheat is spam-castable (gate-only).
-
-    @staticmethod
-    def _worn(session, obj_id):
-        for entry in (getattr(session, "worn", None) or []):
-            if entry is not None and entry[0] == obj_id:
-                return True
-        return False
 
     def _obj_name(self, obj_id):
         defs = getattr(self.server, "entity_defs", None)
