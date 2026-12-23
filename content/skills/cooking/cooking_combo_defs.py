@@ -361,10 +361,7 @@ COMBOS = [
               (_in("egg"), _in("bowl_empty")),
               "You crack the egg into the bowl."),
 
-    # -- 2i chocolate: the grind, then the cake (bar or dust) --
-    CookCombo("chocolate_dust", 1, 0, (_in("chocolate_bar"),),
-              "You grind the chocolate bar into a fine dust.",
-              tools=("pestle_and_mortar",)),
+    # Herblore owns grinding. Cake accepts either bar or dust.
     CookCombo("chocolate_cake", 50, 30,
               (_in("cake"), CHOCOLATE),
               "You add the chocolate to the cake."),

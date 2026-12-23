@@ -100,57 +100,53 @@ RING_OF_FORGING = "ring_of_forging"
 GOLDSMITH_GAUNTLETS = "gauntlets_of_goldsmithing"
 
 # ── anvil / furnace locs ───────────────────────────────────────
-# rev-239 dump.loc: 19 locs carry op1=Smith. Registered: the
-# general-purpose anvils. Left out (quest/minigame variants — they
+# General-purpose anvils use Smith on op1. Left out (quest/minigame variants — they
 # land in the ::skillgaps worklist by design, which is the intended
 # discovery path): elemental_workshop_workbench, ds2_ac_forge_anvil,
 # sw_anvil, camdozaal_anvil (barronite, its own system),
 # pvpa_fake_anvil, chasm_anvil, amenity_anvil_built.
 ANVILS = (
-    "dorics_anvil",                 # 2032
-    "anvil",                        # 2098 — the generic world anvil
-    "viking_anvil",                 # 4307
-    "dwarf_keldagrim_anvil",        # 6151
-    "dorgesh_blacksmith_anvil",     # 22726
-    "brut_anvil",                   # 25350
-    "lovakengj_anvil",              # 28564 (normal bars — the SHAYZIEN
-                                    # work needs the special furnace,
-                                    # not this anvil)
-    "ds2_guild_blacksmith_anvil",   # 31624
-    "darkm_anvil",                  # 39243
-    "lumbridge_anvil",              # 39621
-    "cam_torum_anvil",              # 51502
-    "sangvesti_anvil",              # 61860
+    "dorics_anvil",
+    "anvil",
+    "viking_anvil",
+    "dwarf_keldagrim_anvil",
+    "dorgesh_blacksmith_anvil",
+    "brut_anvil",
+    "lovakengj_anvil",
+    "ds2_guild_blacksmith_anvil",
+    "darkm_anvil",
+    "lumbridge_anvil",
+    "cam_torum_anvil",
+    "sangvesti_anvil",
 )
 
-# Furnaces carry Smelt on op2 (op1 is unset on every standard furnace;
-# the one op1=Smelt loc is 28563 lovakengj_furnace_large_01, the
-# lovakite-only furnace — deferred with Shayzien). Left out:
+# Standard furnaces use Smelt on op2. The Lovakite-only furnace
+# uses op1 and is deferred with Shayzien. Other exclusions include
 # furnace_upass, iznot_clay_forge, zqfurnace_lit,
 # lovaquest_tower_furnace_lit, bcs_furnace_lit (quest areas),
 # furnace_lassar01_default01_shadow (shadow realm), cof_furnace,
 # barracuda_furnace, grimstone_furnace, deepfin_furnace,
 # amenity_furnace_built (newer content, unverified areas).
 FURNACES = (
-    "furnace",                      # 2031 — the generic world furnace
-    "viking_furnace",               # 4305
-    "dwarf_keldagrim_furnace",      # 6190
-    "enakh_new_furnace_lit",        # 11011 (Nardah)
-    "tzhaar_forge",                 # 11979
-    "fairy_furnace",                # 12101 (Zanaris)
-    "swan_furnace",                 # 12656
-    "burgh_furnace_fired",          # 12810
-    "varrock_diary_furnace",        # 16470 (Edgeville)
-    "ahoy_new_furnace",             # 16658 (Port Phasmatys)
-    "fai_falador_furnace",          # 24010
-    "wilderness_resource_furnace",  # 26301
-    "lovakengj_furnace_01",         # 28566 (normal smelting)
-    "brimstone_furnace",            # 34343 (Mount Karuulm)
-    "prif_furnace",                 # 36556
-    "darkm_furnace",                # 39242
-    "furnace_lassar01_default01",   # 48172
-    "furnace3",                     # 50699
-    "cam_torum_furnace",            # 51510
+    "furnace",
+    "viking_furnace",
+    "dwarf_keldagrim_furnace",
+    "enakh_new_furnace_lit",
+    "tzhaar_forge",
+    "fairy_furnace",
+    "swan_furnace",
+    "burgh_furnace_fired",
+    "varrock_diary_furnace",
+    "ahoy_new_furnace",
+    "fai_falador_furnace",
+    "wilderness_resource_furnace",
+    "lovakengj_furnace_01",
+    "brimstone_furnace",
+    "prif_furnace",
+    "darkm_furnace",
+    "furnace_lassar01_default01",
+    "furnace3",
+    "cam_torum_furnace",
 )
 
 # ── bar types (enum_1253 mirror, index → bar sym) ──────────────

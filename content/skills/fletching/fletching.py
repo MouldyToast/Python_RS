@@ -1,6 +1,7 @@
 __all__ = ["FletchingPlugin"]
 
 import logging
+from functools import partial
 
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
@@ -21,7 +22,6 @@ from content.skills.fletching.fletching_defs import (
     UNSTRUNG_COMP, COMP_OGRE_BOW,
     COMP_OGRE_LEVEL, COMP_OGRE_XP, COMP_OGRE_STRING_ANIM,
     OGRE_SHAFT_LEVEL, OGRE_SHAFT_XP, WOLFBONE_LEVEL, WOLFBONE_XP,
-    RANDOM_YIELD_PRODUCTS,
     VARBIT_BROADER_FLETCHING,
 )
 from api.inv_plugin.inventory_api import inv_exchange
@@ -44,63 +44,24 @@ class FletchingPlugin(PluginScript):
     def startup(self, bus, server):
         self.server = server
 
-        # Knife + log
         for log_id in LOG_BY_ID:
-            on_op_held_u(bus, KNIFE, log_id,
-                         self._make_log_handler(log_id))
-
-        # Bow / crossbow stringing
+            on_op_held_u(bus, KNIFE, log_id, partial(self._on_knife_log, log_id=log_id))
         for bow in BOW_STRINGING:
-            on_op_held_u(bus, bow.string, bow.unstrung,
-                         self._make_string_handler(bow))
-
-        # Crossbow assembly (stock + limbs)
+            on_op_held_u(bus, bow.string, bow.unstrung, partial(self._on_string_bow, bow=bow))
         for crossbow in XBOW_ASSEMBLY:
             on_op_held_u(bus, crossbow.stock, crossbow.limbs,
-                         self._make_xbow_handler(crossbow))
-
-        # Ammunition — register every unique material pair.
-        #    Multiple recipes can share a pair (tipped bolts: opal
-        #    tips go on both bronze bolts and dragon bolts, but those
-        #    are different frozenset keys).  Each pair fires _on_ammo.
-        _ammo_pairs = set()
-        for ammo in ALL_AMMO:
-            pair = frozenset(m[0] for m in ammo.materials)
-            if pair in _ammo_pairs:
-                continue
-            _ammo_pairs.add(pair)
-            ids = list(pair)
-            a = ids[0]
-            b = ids[1] if len(ids) > 1 else ids[0]
-            on_op_held_u(bus, a, b,
-                         self._make_ammo_handler(pair))
-
-        # 5. Bolt tip cutting — chisel + gem
+                         partial(self._on_xbow_assembly, crossbow=crossbow))
+        for pair, recipes in AMMO_BY_PAIR.items():
+            (first, _), (second, _) = recipes[0].materials
+            on_op_held_u(bus, first, second, partial(self._on_ammo, pair=pair))
         for bolt_tip in BOLT_TIP_CUTTING:
-            on_op_held_u(bus, CHISEL, bolt_tip.gem,
-                         self._make_bolt_tip_handler(bolt_tip))
+            on_op_held_u(bus, CHISEL, bolt_tip.gem, partial(self._on_bolt_tip, bolt_tip=bolt_tip))
 
-        # Celastrus bark — knife + bark
-        on_op_held_u(bus, KNIFE, CELASTRUS_BARK,
-                     self._on_celastrus)
-
-        # Ogre shafts — knife + achey logs (random 2–6 yield)
-        on_op_held_u(bus, KNIFE, ACHEY_LOGS,
-                     self._on_ogre_shafts)
-
-        # Wolfbone tips — chisel + wolf bones (random 2–6 yield)
-        on_op_held_u(bus, CHISEL, WOLF_BONES,
-                     self._on_wolfbone_tips)
-
-        # Composite ogre bow — achey logs + wolf bones → unstrung
-        #    This overlaps with ogre shafts (knife + achey) but uses
-        #    a DIFFERENT pair (achey + wolf_bones, no knife).
-        on_op_held_u(bus, ACHEY_LOGS, WOLF_BONES,
-                     self._on_comp_ogre_create)
-
-        # 1Comp ogre bow stringing — unstrung + bow string
-        on_op_held_u(bus, UNSTRUNG_COMP, BOW_STRING,
-                     self._on_comp_ogre_string)
+        on_op_held_u(bus, KNIFE, CELASTRUS_BARK, self._on_celastrus)
+        on_op_held_u(bus, KNIFE, ACHEY_LOGS, self._on_ogre_shafts)
+        on_op_held_u(bus, CHISEL, WOLF_BONES, self._on_wolfbone_tips)
+        on_op_held_u(bus, ACHEY_LOGS, WOLF_BONES, self._on_comp_ogre_create)
+        on_op_held_u(bus, UNSTRUNG_COMP, BOW_STRING, self._on_comp_ogre_string)
 
         production_task.bind(bus, "fletching_task")
 
@@ -111,37 +72,7 @@ class FletchingPlugin(PluginScript):
                     f"{len(BOLT_TIP_CUTTING)} bolt tip cuts, "
                     f"celastrus bark")
 
-    # ── handler factories ───────────────────────────────────────
-    # Each returns a closure capturing the data, matching the
-    # on_op_held_u signature: (session, first_obj, first_slot,
-    # second_obj, second_slot, **kw).
-
-    def _make_log_handler(self, log_id):
-        def handler(session=None, **kw):
-            self._on_knife_log(session, log_id)
-        return handler
-
-    def _make_string_handler(self, bow):
-        def handler(session=None, **kw):
-            self._on_string_bow(session, bow)
-        return handler
-
-    def _make_xbow_handler(self, crossbow):
-        def handler(session=None, **kw):
-            self._on_xbow_assembly(session, crossbow)
-        return handler
-
-    def _make_ammo_handler(self, pair):
-        def handler(session=None, first_obj=None, second_obj=None, **kw):
-            self._on_ammo(session, pair, first_obj, second_obj)
-        return handler
-
-    def _make_bolt_tip_handler(self, bolt_tip):
-        def handler(session=None, **kw):
-            self._on_bolt_tip(session, bolt_tip)
-        return handler
-
-    def _on_knife_log(self, session, log_id):
+    def _on_knife_log(self, session, log_id, **_):
         _, products = LOG_BY_ID[log_id]
         inv = _get_inv(session)
         if not inv_has(inv, log_id):
@@ -188,7 +119,7 @@ class FletchingPlugin(PluginScript):
     # BOW / CROSSBOW STRINGING
     # ════════════════════════════════════════════════════════════
 
-    def _on_string_bow(self, session, bow):
+    def _on_string_bow(self, session, bow, **_):
         if session.stats[self.STAT][0] < bow.level:
             kind = "bow" if bow.string == BOW_STRING else "crossbow"
             mes(session, f"You need a Fletching level of "
@@ -227,7 +158,7 @@ class FletchingPlugin(PluginScript):
     # CROSSBOW ASSEMBLY — stock + limbs → unstrung xbow
     # ════════════════════════════════════════════════════════════
 
-    def _on_xbow_assembly(self, session, crossbow):
+    def _on_xbow_assembly(self, session, crossbow, **_):
         if session.stats[self.STAT][0] < crossbow.level:
             mes(session, self.LEVEL_MSG.format(level=crossbow.level))
             return
@@ -279,7 +210,7 @@ class FletchingPlugin(PluginScript):
         size = ammo.type.set_size
         return (units + size - 1) // size
 
-    def _on_ammo(self, session, pair, first_obj, second_obj):
+    def _on_ammo(self, session, pair, **_):
         """Resolve which ammo recipe(s) match the used pair, then
         either instant-make or open a quantity menu."""
         recipes = AMMO_BY_PAIR.get(pair)
@@ -357,7 +288,7 @@ class FletchingPlugin(PluginScript):
     # BOLT TIP CUTTING — chisel + gem
     # ════════════════════════════════════════════════════════════
 
-    def _on_bolt_tip(self, session, bolt_tip):
+    def _on_bolt_tip(self, session, bolt_tip, **_):
         if session.stats[self.STAT][0] < bolt_tip.level:
             mes(session, self.LEVEL_MSG.format(level=bolt_tip.level))
             return

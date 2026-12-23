@@ -193,9 +193,6 @@ BOW_STRINGING = (
     BowString(21902, 21921, 9438, 78, 70.0, 7961),  # dragon crossbow
 )
 
-# Fast lookup: unstrung_id → BowString.
-BOWSTRING_BY_UNSTRUNG = {b.unstrung: b for b in BOW_STRINGING}
-
 
 # ────────────────────────────────────────────────────────────────────
 # 3. Crossbow assembly — stock + limbs → unstrung crossbow
@@ -222,9 +219,6 @@ XBOW_ASSEMBLY = (
     XbowAssembly(9465,  9452, 9431, 69, 100.0, False),  # rune
     XbowAssembly(21921, 21952, 21918, 78, 135.0, True),  # dragon
 )
-
-# Fast lookup: frozenset({stock, limbs}) → XbowAssembly.
-XBOW_BY_PAIR = {frozenset((x.stock, x.limbs)): x for x in XBOW_ASSEMBLY}
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -347,17 +341,6 @@ JAVELINS = (
     Ammo(AmmoType.JAVELIN, 19484, 1, ((19582, 1), (19584, 1)), 92, 15.0),   # dragon
 )
 
-# All ammunition, single flat tuple for iteration during registration.
-ALL_AMMO = ARROWS + BOLTS + TIPPED_BOLTS + DRAGON_TIPPED_BOLTS + DARTS + JAVELINS
-
-# Fast lookup: frozenset of material obj ids → [Ammo, ...].
-# Multiple recipes can share a material pair (e.g. opal tips attach
-# to both bronze bolts and dragon bolts), so the value is a list.
-AMMO_BY_PAIR = {}
-for _a in ALL_AMMO:
-    _key = frozenset(m[0] for m in _a.materials)
-    AMMO_BY_PAIR.setdefault(_key, []).append(_a)
-
 # Broad ammo obj ids — these require the "Broader fletching" slayer
 # unlock. The check is in the plugin (fletching.py), not here.
 BROAD_AMMO_IDS = frozenset((4160, 11875, 21316))
@@ -389,9 +372,6 @@ BOLT_TIP_CUTTING = (
     BoltTipCut( 9193, 12, 1615, 71,  8.2,  885),  # dragonstone
     BoltTipCut( 9194, 24, 6573, 73, 33.6, 2717),  # onyx
 )
-
-# Fast lookup: gem_id → BoltTipCut.
-BOLT_TIP_BY_GEM = {b.gem: b for b in BOLT_TIP_CUTTING}
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -450,16 +430,12 @@ OGRE_AMMO = (
     Ammo(AmmoType.ARROW, 4803, 1, ((2865, 1), (4824, 1)), 77, 12.5),   # rune
 )
 
-# Extend the master ammo tables.
-ALL_AMMO = ALL_AMMO + OGRE_AMMO
-
-# Rebuild AMMO_BY_PAIR to include ogre entries.
-for _a in OGRE_AMMO:
-    _key = frozenset(m[0] for m in _a.materials)
-    AMMO_BY_PAIR.setdefault(_key, []).append(_a)
-
-# Random-yield ogre item IDs (2–6 per craft instead of fixed qty).
-RANDOM_YIELD_PRODUCTS = frozenset((OGRE_SHAFT, WOLFBONE_TIPS))
+# Group alternatives once. The first recipe supplies the registration order.
+ALL_AMMO = ARROWS + BOLTS + TIPPED_BOLTS + DRAGON_TIPPED_BOLTS + DARTS + JAVELINS + OGRE_AMMO
+AMMO_BY_PAIR = {}
+for _ammo in ALL_AMMO:
+    _pair = frozenset(item for item, _ in _ammo.materials)
+    AMMO_BY_PAIR.setdefault(_pair, []).append(_ammo)
 
 
 # ────────────────────────────────────────────────────────────────────

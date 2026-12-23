@@ -531,6 +531,101 @@ class RecipeTests(BankTestCase):
                 animate.reset_mock()
         self.assertIsNone(self.player.smithing_task)
 
+    def test_held_registration_rejects_both_duplicates_and_preserves_slots(self):
+        from api.script.script_dsl import on_op_held_u
+
+        handler = Mock()
+        on_op_held_u(self.bus, 946, 1511, handler)
+        for pair in ((946, 1511), (1511, 946)):
+            with self.assertRaises(ValueError):
+                on_op_held_u(self.bus, *pair, Mock())
+        self.use(1511, 946)
+        handler.assert_called_once_with(session=self.player, first_obj=946, first_slot=1,
+                                        second_obj=1511, second_slot=0)
+        on_op_held_u(self.bus, 1511, 1511, handler)
+        self.use(1511, 1511)
+        self.assertEqual(handler.call_count, 2)
+
+    def test_chocolate_grinding_uses_herblore_in_both_orders(self):
+        from content.skills.cooking.cooking_combo import CookingComboPlugin
+        from content.skills.herblore.herblore import HerblorePlugin
+
+        CookingComboPlugin().startup(self.bus, self.server)
+        HerblorePlugin().startup(self.bus, self.server)
+        for first, second in ((233, 1973), (1973, 233)):
+            with self.subTest(first=first):
+                self.backpack.clear()
+                self.backpack[2] = (1973, 1)
+                self.use(first, second)
+                self.assertIsNone(getattr(self.player, "pending_skill_menu", None))
+                self.assertEqual(inv_count(self.backpack, 1975), 1)
+                self.ticks(2)
+                self.assertEqual(inv_count(self.backpack, 1975), 1)
+                self.ticks(1)
+                self.assertEqual(inv_count(self.backpack, 1975), 2)
+                self.assertEqual(inv_count(self.backpack, 233), 1)
+                self.ticks(3)
+                self.assertIsNone(self.player.herblore_task)
+        self.use(946, 1973)
+        self.assertEqual(self.backpack[1], (1975, 1))
+        self.player.stats[STAT_COOKING] = [99, xp_for_level(99) * 100]
+        for ingredient in (1973, 1975):
+            self.backpack.clear()
+            self.use(1891, ingredient)
+            self.ticks(3)
+            self.assertEqual(inv_count(self.backpack, 1897), 1)
+
+    def test_smithing_duplicate_nodes_fail_before_registration(self):
+        from api.skills.skill_registry import SkillRegistry
+        from content.skills.smithing import smithing
+
+        self.server.dumps_loader = self.loader
+        self.server.skill_registry = SkillRegistry()
+        before = self.bus.stats()
+        for anvils, furnaces in ((("anvil", "anvil"), ()), (("anvil",), ("anvil",)),
+                                 (("anvil",), ("furnace", "furnace"))):
+            with self.subTest(anvils=anvils, furnaces=furnaces), \
+                    patch.multiple(smithing, ANVILS=anvils, FURNACES=furnaces):
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    smithing.SmithingPlugin().startup(self.bus, self.server)
+                self.assertEqual(self.server.skill_registry.tables(), {})
+                self.assertEqual(self.bus.stats(), before)
+
+    def test_skill_registration_keeps_two_discovered_servers_independent(self):
+        from api.parsers.component_names import COMPONENT_EVENTS
+        from api.skills.skill_registry import SkillRegistry
+        from engine.events.event_bus import EventBus
+        from engine.events.plugin_scan import PluginScan
+        from engine.interact.interaction_ops import resolve_op
+
+        self.enterContext(patch.dict(COMPONENT_EVENTS))
+        scan = PluginScan(("content.skills.fletching", "content.skills.smithing"))
+        other = SimpleNamespace(bus=EventBus(), entity_defs=self.server.entity_defs)
+        for server in (self.server, other):
+            server.dumps_loader = self.loader
+            server.skill_registry = SkillRegistry()
+            self.assertEqual(scan.start(server.bus, server), 2)
+        self.use(1511, 946)
+        self.reply(1)
+        other.bus.publish_unbound("player_tick", session=self.new_player("Other")[0])
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 52), 0)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 52), 15)
+        self.backpack[:2] = [(2347, 1), (2349, 1)]
+        for op, verb, symbol in ((1, "Smith", "anvil"), (2, "Smelt", "furnace")):
+            loc = sym_resolve.resolve_sym("loc", symbol)
+            event, key = resolve_op(self.bus, "loc", op, loc, verb)
+            self.assertTrue(self.bus.publish(event, key, session=self.player, info={"id": loc}))
+            if op == 1:
+                self.assertEqual(self.player.open_modal_ifaces, [312])
+                self.close_modal()
+            else:
+                self.assertIsNotNone(self.player.pending_skill_menu)
+        self.bus.publish("loc_op1_text", hash("smith"), session=self.player, info={"id": 999999})
+        self.assertEqual(self.server.skill_registry.unresolved(), [("loc", 999999, "Smith", 1)])
+        self.assertEqual(other.skill_registry.unresolved(), [])
+
     def start_fletching(self):
         from content.skills.fletching.fletching import FletchingPlugin
 
@@ -1005,7 +1100,7 @@ class RecipeTests(BankTestCase):
         smithing = SmithingPlugin()
         smithing.startup(self.bus, self.server)
         self.backpack[:4] = [(2347, 1)] + [(2349, 1)] * 3
-        return next(iter(smithing._anvil_ids))
+        return sym_resolve.resolve_sym("loc", "anvil")
 
     def test_anvil_losing_hammer_between_payments_preserves_second_bar(self):
         anvil = self.prepare_anvil()

@@ -6,11 +6,11 @@
 
 ## Current checkpoint
 
-**Open — A1.** Tool checks and ammunition batch sizing and reward timing
-are complete. Next trace [Fletching][fl] `FletchingPlugin.startup` against
-[Smithing][sm] registration. Compare duplicate pair and handler selection
-with pinned OpenRune, including reversed inputs and a second server boot.
-Keep A2 pending.
+**Open — A1.** Tool checks, ammunition batch sizing and timing, and
+registration are complete. Next compare recipe validation in
+[Smithing][sm] `_resolve_data` with the authored Fletching tables. Trace
+missing symbols, invalid quantities and outputs before proposing any
+common check. Keep A2 pending.
 
 The [source inventory](#source-inventory-at-the-planning-baseline)
 covers 19 skill directories with 130 tracked Python files. Group E adds
@@ -65,12 +65,72 @@ Read [fletching.py][fl] and [smithing.py][sm] alongside their sibling definition
 
 | Responsibility | Fletching | Smithing | Review decision |
 |---|---|---|---|
-| Registration | PluginScript registers held item pairs via on_op_held_u. Several handler factories capture a recipe or ID. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Compare duplicate protection and handler selection. A common base class would need a shared job beyond registration. |
+| Registration | PluginScript registers held item pairs via on_op_held_u. Direct callbacks and partials bind the recipe or ID. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Held pairs and location verbs require different dispatch rules. See the registration result below. |
 | Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Keep source-specific decoding near its definitions. Compare validation of missing items, positive quantities and valid outputs. |
 | Selection | Log menus offer products. Ammo may run immediately or ask for sets. | Anvils remember a bar type or use an explicitly selected bar. Furnaces open a skill menu and prioritise cannonballs with a mould and steel. | Keep bar selection and ammunition policy local. Compare the quantity and reply plumbing with jewellery and the workbench. |
 | Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
 | Validation | _on_knife_log checks the knife. _log_cut_step rechecks the knife, material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
 | Payment and reward | _make_ammo scales material costs by batch and XP by produced units. Ogre shafts and wolfbone tips have random yields. | _smith_step awards XP per bar. Failed iron can consume ore with no output or XP. Gold equipment and double moulds change rewards. | Preserve inv_exchange and stat_advance. Keep success rolls, reward units and messages with the recipe. Test a full inventory and a failed exchange. |
+
+#### A1 result — registration and handler selection
+
+Baseline `ad9106fa3a5f855e7a5bcb8970366b2e6b8ef863` on rev243_refactor.
+Verified OpenRune `8151c2e9709c64511d3fbdf4f476b2b48786c338`.
+GameServer owns the bus and SkillRegistry. PluginScan constructs fresh
+scripts on each start. Fletching binds 119 ordered pairs and one tick
+listener. HeldOpScript closes prior work, verifies both slots, then tries
+the selected order and its reverse. EventBus rejects identical keys only.
+On cache 2796 the full boot had 973 held keys. The sole opposite was
+pestle (233) and chocolate (1973). With two bars, pestle first opened
+Cooking's quantity menu, bar first paid one dust immediately in Herblore.
+
+Pinned HeldScriptEventExtensions checks the opposite key before subscribing.
+HeldUInteractions resolves both orders with slots in registration order.
+FletchingDefinitions groups alternatives before AttachingEvents binds them.
+Herblore's chocolate crushing row and CrushingEvents own the pestle pair,
+rechecking at weak queue payment. CakeEvents handles cake separately.
+
+Smithing uses SkillPlugin → register_table → bind_verb. resolve_op checks
+exact IDs and transitions before Smith/Smelt text. The registry routes by
+ID or records an unknown. OPLOCT tries loc_t, loc_u then loc_u_obj after
+validation. The 12 anvils own loc_u, leaving 19 furnaces available for
+Crafting's item fallback. Modal and event checks protect product buttons.
+A duplicate anvil silently collapsed before register_table. OpenRune
+LocUInteractions checks type before category. AnvilSmithingScript and
+SmeltingScript use category hooks plus explicit exceptions.
+
+**Gameplay correction.** The shared `on_op_held_u` now rejects an existing
+opposite on the same bus. EventBus still rejects exact duplicates. Either
+order now reaches Herblore for chocolate grinding. Removed Cooking's
+duplicate recipe. The former pestle-first menu or three-tick single make
+becomes an immediate grind with three-tick repeats. Herblore checks the
+tool and input again, uses inv_exchange, awards no XP and stops on failure,
+interruption or exhaustion. Knife cutting and both cake inputs remain
+distinct. All production pair registrations use the DSL. Other Cooking and
+Herblore recipe groups, Crafting, Firemaking, Farming, Runecrafting and
+item charging had no reversed conflicts.
+
+**Refactor.** Fletching binds the five recipe families with partials.
+The single ammo index includes ogre rows and keeps the first recipe's
+material order. Removed the five factories, second pair scan and unused
+lookups. Smithing checks both node families before table registration
+and binds anvil targets from the resolved nodes. Removed the parallel
+anvil set and stale numeric location comments. Keep both plugin types.
+Held pairs select a recipe while Smithing routes by location, selected
+bar and active interface. Neither requires a new base class or queue.
+
+**Verification.** Two cache 2796 GameServer boots in one process each had
+972 held pairs, no opposite duplicates, all 119 Fletching bindings and one
+router per Smithing verb. Rechecked the first after the second. All 31
+locations matched both dump and packed cache verbs. Separate packet sweeps
+passed 238 Fletching routes (both orders for 52 menu and 67 ammunition
+pairs). Regression tests cover reversed slots, same-item pairs, duplicate
+keys and locations, chocolate grinding, cake, knife, fallback isolation
+and discovery. Full verification passed 360 Node and 2,097 regular Python
+tests including native login. The live browser test timed out on the first
+music tab selection sequence. Both run_first and the full four-login test
+then passed unchanged on Chromium 149. No skips or manual client run.
+The intermittent music timeout remains outside this registration change.
 
 #### A1 result — tool loss at payment
 

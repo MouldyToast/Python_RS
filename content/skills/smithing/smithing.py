@@ -88,7 +88,6 @@ class SmithingPlugin(SkillPlugin):
         self._double_mould_id = None
         self._steel_bar_id = None
         self._bar_by_obj = {}   # {bar obj_id: _Bar} — reverse lookup for loc_u
-        self._anvil_ids = set() # resolved anvil loc ids for loc_u registration
 
     # ── registration ────────────────────────────────────────────
 
@@ -100,15 +99,12 @@ class SmithingPlugin(SkillPlugin):
         the sym, never a silent wrong item at click time (same
         discipline as the gathering drivers)."""
         nodes = {}
-        for sym in ANVILS:
-            lid = resolve_sym("loc", sym)
-            nodes[lid] = "anvil"
-            self._anvil_ids.add(lid)
-        for sym in FURNACES:
-            loc_id = resolve_sym("loc", sym)
-            if loc_id in nodes:
-                raise ValueError(f"SmithingPlugin: {sym!r} duplicate")
-            nodes[loc_id] = "furnace"
+        for kind, symbols in (("anvil", ANVILS), ("furnace", FURNACES)):
+            for sym in symbols:
+                loc_id = resolve_sym("loc", sym)
+                if loc_id in nodes:
+                    raise ValueError(f"SmithingPlugin: duplicate loc {loc_id} for {sym!r}")
+                nodes[loc_id] = kind
 
         self._resolve_data(server)
         return nodes
@@ -211,8 +207,9 @@ class SmithingPlugin(SkillPlugin):
         # Use-item-on-anvil (OPLOCt): if the item is a bar, force that
         # bar type and open the smithing interface — same as OSRS.
         from api.script.script_dsl import on_op_loc_u
-        for anvil_id in self._anvil_ids:
-            on_op_loc_u(bus, anvil_id, self._handle_bar_on_anvil)
+        for loc_id, kind in self._nodes.items():
+            if kind == "anvil":
+                on_op_loc_u(bus, loc_id, self._handle_bar_on_anvil)
 
     # ── routing entry points ────────────────────────────────────
 

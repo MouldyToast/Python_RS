@@ -202,7 +202,7 @@ class FoodTests(unittest.TestCase):
         self.player.combat.action_delay = self.server.tick
         cases = (
             (fletching, [(52, 2), (314, 2)], 53, 2, lambda: fletching._on_ammo(
-                self.player, frozenset((52, 314)), 52, 314)),
+                self.player, frozenset((52, 314)))),
             (fletching, [(52, 20), (314, 20)], 53, 15,
              lambda: fletching._ammo_timed_step(self.player, ammo)),
             (smithing, [(2349, 1), (2347, 1)], 4819, 15,

@@ -340,8 +340,10 @@ def on_wearpos_change(bus, handler):
 
 
 def on_op_held_u(bus, obj1_id, obj2_id, handler):
-    bus.subscribe("held_u",
-                  EventBus.compose_key(obj1_id, obj2_id), handler)
+    # HeldOpScript tries both orders, preserving the registered slot order.
+    if bus.contains("held_u", EventBus.compose_key(obj2_id, obj1_id)):
+        raise ValueError(f"held_u pair already registered: {obj2_id}, {obj1_id}")
+    bus.subscribe("held_u", EventBus.compose_key(obj1_id, obj2_id), handler)
 
 
 def on_op_loc_u(bus, loc_id, handler):
