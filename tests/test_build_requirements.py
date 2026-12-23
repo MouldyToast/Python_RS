@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.skills.build_requirements import BuildRefusal, BuildRequirements
+from api.skills.recipe_definitions import units_available
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
 from api.sailing.boat_part_definitions import SailingPartDefinition
 from api.sailing.facility_definitions import SailingFacilityDefinition
@@ -14,6 +15,17 @@ from engine.game.inv import INV_INVENTORY, get_inv
 
 
 class BuildRequirementsTests(unittest.TestCase):
+    def test_repeated_costs_share_stock_across_slots_and_only_builds_ignore_zero(self):
+        inv = [(10, 4), None, (10, 5), (11, 8)]
+        costs = ((10, 2), (11, 2), (10, 3))
+        self.assertEqual(units_available(inv, costs), 1)
+        self.assertEqual(units_available(inv, ()), 0)
+        self.assertEqual(BuildRequirements(materials=costs + ((12, 0),)).material_totals(),
+                         ((10, 5), (11, 2)))
+        for invalid in (0, -1, True, 1.5):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                units_available(inv, costs + ((10, invalid),))
+
     def test_multiple_unlocks_levels_and_aggregated_costs(self):
         req = BuildRequirements(((1, 20), (2, 10)), ((10, 2), (10, 3), (11, 1)), (50, 51))
         levels = {1: 20, 2: 10}

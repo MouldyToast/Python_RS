@@ -9,7 +9,7 @@ from api.player_output.dialogs import SkillOption, bind_make_quantity, init_make
 from api.player_output.ui_api import close_modals, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
-from api.skills.recipe_definitions import item_name, positive_quantity
+from api.skills.recipe_definitions import item_name, positive_quantity, units_available
 from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_SMITHING
 from api.inv_plugin.inventory_api import inv_exchange
@@ -298,7 +298,7 @@ class SmithingPlugin(SkillPlugin):
         close_modals(session)
         if not self._can_smith(session, bar, product):
             return
-        available = inv_count(_get_inv(session), bar.obj_id) // product.bars
+        available = units_available(_get_inv(session), ((bar.obj_id, product.bars),))
         production_task.start(
             session, "smithing_task", count=min(make_quantity(session), available),
             step=lambda player: self._smith_step(player, bar, product),

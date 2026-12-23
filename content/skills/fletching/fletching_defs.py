@@ -37,8 +37,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 from api.config import refs
-from api.skills.recipe_definitions import item_name, positive_quantity
-from engine.game.inv import inv_count
+from api.skills.recipe_definitions import item_name, positive_quantity, units_available
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -99,11 +98,8 @@ class FletchingRecipe:
             return self.xp * made / self.product_qty
         return self.xp
 
-    def units_available(self, inv):
-        return min(inv_count(inv, item) // cost for item, cost in self.materials)
-
     def makes_available(self, inv):
-        units = self.units_available(inv)
+        units = units_available(inv, self.materials)
         if self.ammo_type is None:
             return units
         size = self.ammo_type.set_size

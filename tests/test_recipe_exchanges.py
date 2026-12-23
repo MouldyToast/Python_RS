@@ -295,21 +295,20 @@ class RecipeTests(BankTestCase):
     def test_chemistry_last_charge_only_spent_after_successful_exchange(self):
         from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
         from content.skills.herblore.herblore import HerblorePlugin
-        from content.skills.herblore.herblore_defs import FINISHED_POTIONS
 
         plugin = HerblorePlugin()
-        plugin.server = self.server
+        plugin.startup(self.bus, self.server)
         self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
         self.player.varps.set_varbit(plugin._CHEM_VARBIT, 1)
         self.worn[WEARPOS_FRONT] = (21163, 1)
         self.backpack[:2] = [(91, 1), (221, 1)]
         with patch.object(plugin.rng, "randint", return_value=1):
             with patch("engine.game.inv.inv_plan_exchange", return_value=None):
-                plugin._begin_finished(self.player, FINISHED_POTIONS[0], 1)
+                self.use(91, 221)
             self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 1)
             self.assertEqual(self.worn[WEARPOS_FRONT], (21163, 1))
             self.assertEqual(self.backpack[:2], [(91, 1), (221, 1)])
-            plugin._begin_finished(self.player, FINISHED_POTIONS[0], 1)
+            self.use(91, 221)
         self.assertEqual(self.backpack[:2], [(2428, 1), None])
         self.assertIsNone(self.worn[WEARPOS_FRONT])
         self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 0)
@@ -1702,6 +1701,88 @@ class RecipeTests(BankTestCase):
                 self.ticks(ticks)
                 self.assertEqual(inv_count(self.backpack, product), 1)
 
+    def start_herblore(self):
+        from content.skills.herblore.herblore import HerblorePlugin
+
+        herbs = HerblorePlugin()
+        herbs.startup(self.bus, self.server)
+        self.player.stats[herbs.STAT] = [99, xp_for_level(99) * 100]
+        return herbs.STAT
+
+    def test_herblore_options_cap_each_recipe_even_after_restock(self):
+        self.start_herblore()
+        self.backpack[2:7] = [(249, 1), (251, 1)] + [(227, 1)] * 3
+        self.use(227, 249)
+        menu = self.player.pending_skill_menu
+        self.assertEqual([(o.item_id, o.max_quantity) for o in menu.options], [(91, 2), (93, 1)])
+        self.backpack[7] = (251, 1)
+        self.reply(28, slot=1)
+        self.ticks(4)
+        self.assertEqual(inv_count(self.backpack, 93), 1)
+        self.assertEqual(inv_count(self.backpack, 251), 1)
+        self.assertEqual(inv_count(self.backpack, 249), 2)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_finished_potion_recounts_secondary_before_start(self):
+        self.start_herblore()
+        self.backpack[2:4] = [(91, 1), (221, 1)]
+        self.use(221, 91)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+        self.backpack[3] = None
+        self.reply(28)
+        self.assertEqual(inv_count(self.backpack, 121), 1)
+        self.assertIsNone(self.player.herblore_task)
+        self.backpack[3] = (221, 1)
+        self.ticks(4)
+        self.assertEqual(inv_count(self.backpack, 121), 1)
+
+    def test_tar_counts_whole_batches_and_checks_pestle_before_animation(self):
+        stat = self.start_herblore()
+        self.backpack[2:5] = [(249, 1), (249, 1), (233, 1)]
+        self.use(249, 1939, 1, 31)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+        self.reply(28)
+        self.assertEqual(self.player.herblore_task.count, 2)
+        self.assertEqual(inv_count(self.backpack, 10142), 15)
+        self.assertEqual(inv_count(self.backpack, 1939), 16)
+        self.assertEqual(self.backpack[4], (233, 1))
+        xp = self.player.stats[stat][1]
+        self.backpack[4] = None
+        with patch("api.player_output.output._play_player_anim") as animate:
+            self.ticks(4)
+            animate.assert_not_called()
+        self.assertIsNone(self.player.herblore_task)
+        self.assertEqual(inv_count(self.backpack, 1939), 16)
+        self.assertEqual(self.player.stats[stat][1], xp)
+
+    def test_tar_shortage_message_and_one_batch_shortcut(self):
+        self.start_herblore()
+        self.backpack[2:4] = [(233, 1), (249, 1)]
+        with patch("content.skills.herblore.herblore.mes") as message:
+            self.use(1939, 249, 14)
+            message.assert_called_once_with(self.player, "You don't have all the ingredients needed to make this.")
+        self.use(1939, 249, 29)
+        self.assertEqual(inv_count(self.backpack, 10142), 15)
+        self.assertEqual(inv_count(self.backpack, 1939), 14)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_cape_uses_grimy_stock_and_rechecks_worn_cape(self):
+        stat = self.start_herblore()
+        self.worn[1] = (9774, 1)
+        self.backpack[2:6] = [(199, 1), (227, 1), (249, 1), (227, 1)]
+        self.use(199, 227)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
+        self.reply(28)
+        self.assertEqual(inv_count(self.backpack, 91), 1)
+        xp = self.player.stats[stat][1]
+        self.worn[1] = None
+        self.ticks(4)
+        self.assertIsNone(self.player.herblore_task)
+        self.assertEqual(inv_count(self.backpack, 199), 1)
+        self.assertEqual(inv_count(self.backpack, 249), 1)
+        self.assertEqual(inv_count(self.backpack, 227), 2)
+        self.assertEqual(self.player.stats[stat][1], xp)
+
     def test_super_combat_menu_rechecks_all_four_ingredients_on_repeat(self):
         from content.skills.herblore.herblore import HerblorePlugin
 
@@ -1710,6 +1791,7 @@ class RecipeTests(BankTestCase):
         self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
         self.backpack[:8] = [(269, 1), (2436, 1), (2440, 1), (2442, 1)] * 2
         self.use(269, 2436)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 2)
         self.reply(2)
         self.assertEqual(inv_count(self.backpack, 12695), 1)
         self.backpack[7] = None

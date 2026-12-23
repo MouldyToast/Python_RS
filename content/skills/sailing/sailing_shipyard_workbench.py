@@ -8,9 +8,10 @@ from api.player_output.dialogs import choice_dialog, mesbox, SkillOption, skill_
 from api.script.script_dsl import on_op_loc
 from api.skills.skill_xp import stat_advance
 from api.skills import production_task
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import STAT_CONSTRUCTION
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_plan_exchange, inv_send
+from engine.game.inv import _get_inv, inv_plan_exchange, inv_send
 
 logger = logging.getLogger("rsprox.sailing.workbench")
 
@@ -20,11 +21,6 @@ MENU_MODES = {"hull": 36, "kits": 2}
 TASK_ATTR = "workbench_task"
 
 
-def _makeable(inv, recipe):
-    """Number of complete recipe sets, limited by the scarcest ingredient."""
-    return min(inv_count(inv, item) // amount for item, amount in recipe.materials)
-
-
 def _prepare_craft(session, plugin, recipe):
     """Return a refusal or a complete staged inventory exchange."""
     if not has_build_tools(session, plugin.server.sailing_content.workbench):
@@ -32,7 +28,7 @@ def _prepare_craft(session, plugin, recipe):
     if session.stats[STAT_CONSTRUCTION][0] < recipe.level:
         return "level", None
     inv = _get_inv(session)
-    if _makeable(inv, recipe) < 1:
+    if units_available(inv, recipe.materials) < 1:
         return "materials", None
     work = inv_plan_exchange(inv, plugin.server, recipe.materials, [(recipe.product, recipe.amount)])
     if work is None:
@@ -73,7 +69,7 @@ def _open_skillmulti(plugin, session, category):
         mode=MENU_MODES[category],
         options=[
             SkillOption(item_id=recipe.product, label=recipe.name, recipe=recipe,
-                        max_quantity=_makeable(inv, recipe))
+                        max_quantity=units_available(inv, recipe.materials))
             for recipe in recipes
         ],
         on_select=lambda player, recipe, quantity: _select_recipe(player, plugin, category, recipe, quantity),
@@ -94,7 +90,7 @@ def _select_recipe(session, plugin, category, recipe, qty):
     if not qty:
         _open_skillmulti(plugin, session, category)
         return
-    count = min(qty, _makeable(_get_inv(session), recipe))
+    count = min(qty, units_available(_get_inv(session), recipe.materials))
     workbench = plugin.server.sailing_content.workbench
     production_task.start(session, TASK_ATTR,
         count=count, cycle=recipe.ticks, anim=workbench.animation, sound=workbench.sound,

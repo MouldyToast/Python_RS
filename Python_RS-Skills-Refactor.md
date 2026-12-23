@@ -4,31 +4,26 @@
 
 ## Current checkpoint
 
-**A2 material availability.** Start at [FletchingRecipe](content/skills/fletching/fletching_defs.py)
-`units_available` and `makes_available`. Trace ammo selection and payment against
-[Herblore](content/skills/herblore/herblore.py) `_start_complex` and `_complex_step`.
-Compare [FletchingAction], [SkillingMenu] and pinned [HerbloreDefinitions].
-Check partial sets, repeated costs, held tools and inventory changes after selection
-before sharing arithmetic. Use the A2 table for remaining comparisons.
+**A2 alternative inputs.** Start at [Cooking combinations](content/skills/cooking/cooking_combo.py)
+`_max_makes`. Trace `_on_pair`, menu replies and `_make_step` against pinned
+[PieAssemblyEvents], [PizzaAssemblyEvents] and [SkillingMenu]. Check mixed
+alternatives, returned containers, held tools and stock changes before payment.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
-- [ ] **A2. Material availability.** Compare complete makes across skills and item charging. Establish the unit, eligible stacks, repeated costs and alternatives before sharing arithmetic. Preserve menu limits and recheck at payment.
+- [ ] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) count complete units across repeated costs. Fletching rounds partial sets up and Herblore caps each choice. Pooled inputs, furnace batches and restricted charges remain.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench against [SkillingProducts] and [PlayerQueueProcessor]. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
-### A2 comparisons
+### Remaining A2 comparisons
 
-| Paths | Preserve |
-| --- | --- |
-| Fletching ammo and Herblore potions, tar and cape perk | Whole units versus partial sets, one-make shortcuts, missing ingredient feedback and held tools. |
-| Cooking combinations and Smithing | Pool interchangeable ingredients. Resolve bar costs and mould-dependent steel consumption before counting. |
-| Shipyard workbench and [BuildRequirements](api/skills/build_requirements.py) | Check repeated IDs, zero rows and invalid costs. Material totals and space checks serve different purposes. |
-| Item charging in `eye_of_ayak.py`, `warped_sceptre.py`, `tumekens_shadow.py` and `zoryas_tome.py` | Compare mixed restricted stacks, free capacity and prompt-time rechecks. Keep charge metadata with the item. |
+- Compare [Smithing](content/skills/smithing/smithing.py) `_start_smelt` and `_cannonball_batch` with [SmeltingScript] and [CannonBallScript]. Resolve mould-dependent steel costs before counting and recheck at payment.
+- Check mixed restricted stacks, capacity and prompt-time changes in `eye_of_ayak.py`, `warped_sceptre.py`, `tumekens_shadow.py` and `zoryas_tome.py`. Keep charge metadata with the item.
 
 ### Existing owners to check before extracting shared code
 
+- [BuildRequirements](api/skills/build_requirements.py) ignores zero rows. Keep workbench material counts separate from space checks and staged payment.
 - [Inventory API](api/inv_plugin/inventory_api.py) and [inventory planning](engine/game/inv.py) own atomic exchanges. [Skill XP](api/skills/skill_xp.py) and [stats](api/stats/stats.py) apply modifiers and rounding.
 - [Script DSL](api/script/script_dsl.py), [SkillPlugin](api/skills/skill_plugin.py), [SkillRegistry](api/skills/skill_registry.py) and [recipe unlocks](api/skills/recipe_unlocks.py) cover registration and dispatch. Search direct PluginScript and EventBus callers too.
 - Compare [gathering](api/skills/gathering_loc.py), gathering tools and success rates before sharing node logic. Keep mobile NPC identity distinct from scenery.
@@ -94,3 +89,5 @@ Start in api/stats/stats.py, api/combat/combat_scripts/combat_pvn.py, api/combat
 [PlayerQueueProcessor]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerQueueProcessor.kt
 [HerbloreDefinitions]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/herblore/src/main/kotlin/org/rsmod/content/skills/herblore/HerbloreDefinitions.kt
 [SkillingProducts]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/player/src/main/kotlin/org/rsmod/api/player/skilling/SkillingProducts.kt
+[PieAssemblyEvents]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/cooking/src/main/kotlin/org/rsmod/content/skills/cooking/PieAssemblyEvents.kt
+[PizzaAssemblyEvents]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/cooking/src/main/kotlin/org/rsmod/content/skills/cooking/PizzaAssemblyEvents.kt

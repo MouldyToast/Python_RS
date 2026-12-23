@@ -1,4 +1,6 @@
-"""Checks for authored recipes and dump-backed item labels."""
+"""Recipe quantities, material requirements and dump-backed item labels."""
+
+from engine.game.inv import inv_count
 
 
 def item_name(server, obj_id):
@@ -14,3 +16,22 @@ def positive_quantity(value, source):
     if type(value) is not int or value <= 0:
         raise ValueError(f"{source} requires a positive integer quantity, got {value!r}")
     return value
+
+
+def material_totals(materials, *, allow_zero=False):
+    """Combine costs before dividing stock, preserving first-use order."""
+    totals = {}
+    for item, count in materials:
+        if allow_zero and type(count) is int and count == 0:
+            continue
+        if type(count) is int and count < 0:
+            raise ValueError(f"Negative material count for item {item}")
+        positive_quantity(count, f"Material {item}")
+        totals[item] = totals.get(item, 0) + count
+    return tuple(totals.items())
+
+
+def units_available(inv, materials):
+    """Complete input units, independent of output space, tools and set size."""
+    costs = material_totals(materials)
+    return min((inv_count(inv, item) // cost for item, cost in costs), default=0)

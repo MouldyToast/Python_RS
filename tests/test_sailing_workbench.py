@@ -139,8 +139,8 @@ class WorkbenchTests(TestCase):
         self.give(recipe, 2)
         item, amount = recipe.materials[1]
         self.assertEqual(inv_remove(self.inv, item, amount), amount)
-        self.assertEqual(wb._makeable(self.inv, recipe), 1)
         self.bus.publish("loc_op4", self.definitions.workbenches[0], session=self.session)
+        self.assertEqual(self.session.pending_skill_menu.options[0].max_quantity, 1)
         dialogs.handle_resume_pausebutton(self.bus, self.session, (270, refs.SKILLMULTI_ITEMS[0].child, 28), {})
         self.assertIsNone(self.session.pending_skill_menu)
         task = self.session.workbench_task

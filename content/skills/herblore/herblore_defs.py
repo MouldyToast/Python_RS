@@ -211,6 +211,10 @@ class UnfPotion:
     level: int
     xp: float = 0.0
 
+    @property
+    def inputs(self):
+        return (self.herb, 1), (self.base, 1)
+
 
 # Standard unfinished potions (herb + vial of water).
 # Levels match the herb CLEANING level (OpenRune / wiki authority,
@@ -276,6 +280,10 @@ class FinishedPotion:
     four_dose: int      # 4-dose id for amulet of chemistry (-1 = none)
     level: int
     xp: float
+
+    @property
+    def inputs(self):
+        return (self.unf, 1), (self.secondary, 1)
 
 
 # 30 standard finished potions (unf + single secondary → product).
@@ -443,6 +451,10 @@ class HerbTar:
     product: int    # tar product obj id (×15 per make)
     level: int
     xp: float
+
+    @property
+    def inputs(self):
+        return (self.herb, 1), (SWAMP_TAR_ID, TAR_QTY)
 
 
 HERB_TARS = [

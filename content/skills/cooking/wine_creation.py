@@ -5,7 +5,7 @@ import random
 from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
-from api.skills.recipe_definitions import item_name
+from api.skills.recipe_definitions import item_name, units_available
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.inv_plugin.inventory_api import bank_exchange, inv_exchange
 from api.obj_plugin.obj_take import take_ground_obj
@@ -95,8 +95,7 @@ class WineCreationPlugin(PluginScript):
 
     def _on_pair(self, session, wine):
         inv = _get_inv(session)
-        possible = min(inv_count(inv, wine.grapes_id),
-                       inv_count(inv, self._jug_id))
+        possible = units_available(inv, ((wine.grapes_id, 1), (self._jug_id, 1)))
         if possible <= 1:
             self._begin_winemaking(session, wine, 1)
             return

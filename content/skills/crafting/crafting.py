@@ -17,6 +17,7 @@ from api.skills.skill_xp import stat_advance
 from api.script.script_dsl import on_main_button, on_op_held_u
 from api.stats.stats import STAT_CRAFTING
 from api.skills import production_task
+from api.skills.recipe_definitions import units_available
 from engine.events.event_bus import PluginScript
 from content.generic.locs.doors import on_door_op1
 from api.inv_plugin.inventory_api import inv_exchange
@@ -1326,7 +1327,7 @@ class CraftingPlugin(PluginScript):
             mes(session, f"You need a {mould_name} to make that.")
             return
 
-        available = min(inv_count(inv, item) // cost for item, cost in recipe.materials)
+        available = units_available(inv, recipe.materials)
         if not available:
             mes(session, "You don't have the items needed to make this.")
             return
@@ -1336,8 +1337,7 @@ class CraftingPlugin(PluginScript):
             session, "crafting_task", count=min(make_quantity(session), available),
             step=lambda player: self._jewellery_step(player, recipe),
             anim=JEWELLERY_ANIM, cycle=3,
-            guard=lambda player: all(inv_has(_get_inv(player), item, amount)
-                                     for item, amount in recipe.materials),
+            guard=lambda player: units_available(_get_inv(player), recipe.materials) > 0,
         )
 
     def _jewellery_step(self, session, recipe):

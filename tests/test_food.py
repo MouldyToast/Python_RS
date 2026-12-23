@@ -49,6 +49,7 @@ from content.skills.crafting.crafting import CraftingPlugin
 from content.skills.fletching.fletching import FletchingPlugin
 from content.skills.fletching.fletching_defs import ARROWS
 from content.skills.herblore.herblore import HerblorePlugin
+from content.skills.herblore.herblore_defs import HerbTar
 from content.skills.prayer.ectofuntus import EctofuntusScript, OBJ_ECTOTOKEN, OBJ_BUCKET_EMPTY, OBJ_POT_EMPTY
 from content.skills.runecrafting.runecrafting import RunecraftingPlugin
 from content.skills.smithing.smithing import SmithingPlugin
@@ -196,7 +197,7 @@ class FoodTests(unittest.TestCase):
         nails = SimpleNamespace(level=1, obj_id=4819, bars=1, qty=15, name="Bronze nails")
         balls = SimpleNamespace(level=1, obj_id=2, xp=25)
         herblore = HerblorePlugin()
-        tar = SimpleNamespace(herb=249, level=1, product=10142, xp=30)
+        tar = HerbTar(herb=249, level=1, product=10142, xp=30)
         runes = RunecraftingPlugin()
         air = SimpleNamespace(essence_ids=(1436, 7936), product_id=556,
                               node=SimpleNamespace(name="air", mult_div=None, level=1, xp=5))

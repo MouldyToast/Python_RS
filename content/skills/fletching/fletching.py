@@ -8,7 +8,7 @@ from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
 from api.skills import production_task
-from api.skills.recipe_definitions import item_name
+from api.skills.recipe_definitions import item_name, units_available
 from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_FLETCHING
 from content.skills.fletching.fletching_defs import (
@@ -89,7 +89,7 @@ class FletchingPlugin(PluginScript):
 
     def _has_supplies(self, session, recipe, *, opening=False):
         inv = _get_inv(session)
-        if not recipe.units_available(inv):
+        if not units_available(inv, recipe.materials):
             if opening and (recipe in XBOW_ASSEMBLY or recipe in (COMP_ASSEMBLY, COMP_STRINGING)):
                 mes(session, self.NO_ITEMS_MSG)
             return False
@@ -213,7 +213,7 @@ class FletchingPlugin(PluginScript):
             return
 
         inv = _get_inv(session)
-        available = ammo.units_available(inv)
+        available = units_available(inv, ammo.materials)
         if available <= 0:
             mes(session, self.NO_ITEMS_MSG)
         elif ammo.ammo_type.instant or available <= ammo.ammo_type.set_size:
@@ -228,7 +228,7 @@ class FletchingPlugin(PluginScript):
             )
 
     def _ammo_timed_step(self, session, ammo):
-        available = ammo.units_available(_get_inv(session))
+        available = units_available(_get_inv(session), ammo.materials)
         batch = min(available, ammo.ammo_type.set_size)
         if not batch or not self._make(session, ammo, batch):
             return False
