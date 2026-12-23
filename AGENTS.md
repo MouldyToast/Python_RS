@@ -1,7 +1,8 @@
 # Python_RS agent instructions
 
-Read this guide and the [engine roadmap](Python_RS-Engine-Refactor.md) before
-work. The repository roadmap is the only engine refactor checkpoint.
+Read this guide and the [skills roadmap](Python_RS-Skills-Refactor.md) before
+work. Use the skills roadmap as the active refactor checkpoint, including
+for shared API and engine changes arising from a skills review.
 Editing documentation or discussing the plan does not start implementation.
 
 ## One responsibility per session

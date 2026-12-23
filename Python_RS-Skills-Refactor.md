@@ -1,0 +1,252 @@
+# Python_RS skill review and refactor roadmap
+
+**23 December 2026 · rev243_refactor · Source review only**
+
+[Python_RS baseline][py] · [Project instructions](AGENTS.md) · [Pinned OpenRune][or]
+
+## Current checkpoint
+
+**Open — Skills A1, tool checks during repeated production.** Start in
+[Fletching][fl] at `_on_knife_log`. Follow one knife and log selection to
+the first and second payments. Compare bolt tips, crossbow assembly and
+[Smithing][sm] hammer checks. Establish which player actions can remove
+a tool without cancelling the task. Record the trace before changing code.
+No gameplay defect has been reproduced and no migration has been made.
+
+The [source inventory](#source-inventory-at-the-planning-baseline)
+covers 19 skill directories with 130 tracked Python files. Group E adds
+five combat stats. All 24 skill reviews remain open. A checked entry
+requires verified migrations or evidence that the existing owners suffice.
+
+## Reusable session prompt
+
+> Continue the skills refactor in MouldyToast/Python_RS on `rev243_refactor`.
+> Follow AGENTS.md and Python_RS-Skills-Refactor.md. Resume one responsibility
+> from the skills checkpoint. Trace existing handlers and independent callers
+> first, compare pinned OpenRune, record the plan, verify, update the skills
+> roadmap, push and stop.
+
+For a review-only request, record findings only within the requested scope.
+Leave implementation boxes open. For implementation, follow AGENTS.md for
+setup, verification and delivery. Keep revision 243 and cache 2796. Refresh
+TSPS main and record its SHA for browser work.
+
+## A. Establish what can actually be shared
+
+- [ ] **A1. Fletching and Smithing comparison.** Characterise the paired flows below. Compare timing, checks and state changes before proposing a shared operation. Trace any apparent mismatch through packets and cancellation. Record gameplay corrections separately from behaviour-preserving changes.
+- [ ] **A2. Material availability.** Trace fixed-cost calculations across skills and item charging, including aliases and one-unit variants. Define the unit of each result. Reuse an existing implementation if possible. Verify that identical calculations can share one operation across skills without changing menus or batch sizes.
+- [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench. Identify duplicated validation, payment, reward or cancellation rules that remain after accounting for existing helpers. Only migrate proven matches. Give each shared change one owner and record all callers under that entry.
+- [ ] **A4. Registration and definition ownership.** Compare held-item pairs, location verbs, exact IDs, generic fallbacks and interface buttons. Trace definitions from dumps or packed cache through startup. Check duplicate keys, reversed item pairs, missing symbols and multiple server boots. Preserve different entry points where they represent different clicks.
+
+### A1 evidence and test plan
+
+1. Trace `on_op_held_u` → `held_u` → `_on_knife_log` → `skill_menu` →
+   `_skill_menu_continue` → `_start_log_cut`. Check both pair orders and
+   a replaced menu. Anvil buttons instead reach `_smith_product` with a
+   selected bar, child and saved quantity. Preserve both selection paths.
+2. Follow `production_task.start` → `tick` → `_advance` → `_begin` →
+   `_finish`. For delayed recipes the guard runs before animation and
+   the step runs at payment. Immediate work enters `_finish` directly
+   and runs `_begin` there. Verify task identity after replacement.
+3. Compare `_log_cut_step` and `_bolt_tip_step` with `_smith_step`.
+   The anvil guard counts bars, while `_can_smith` runs at selection
+   and payment. OpenRune's `processSmithTask` checks before payment and
+   again before queuing a repeat. Trace its strong opening queue and
+   weak continuation through the processor before comparing elapsed ticks.
+4. Separate direct inventory mutation in a fixture from a real drop,
+   trade or equipment action. Trace cancellation through `cancel_others`,
+   `cancel_tasks`, UI closure, death and logout. Check that a stale
+   callback cannot clear a replacement. If a gap survives, decide whether
+   the recipe can use the current guard or step before changing scheduling.
+
+Keep A1 open for any remaining paired comparisons below. Move to A2 only
+after recording which checks are shared and which depend on the recipe.
+
+Read [fletching.py][fl] and [smithing.py][sm] alongside their sibling definition files. Follow [FletchingAction.kt][fa], [FletchingRecipe.kt][fr], [AnvilSmithingScript.kt][an], [CannonBallScript.kt][cb] and [SkillingMenu.kt][menu]. Compare the actual scripts at the pinned revision before relying on a Python comment.
+
+| Responsibility | Fletching | Smithing | Review decision |
+|---|---|---|---|
+| Registration | PluginScript registers held item pairs via on_op_held_u. Several handler factories capture a recipe or ID. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Compare duplicate protection and handler selection. A common base class would need a shared job beyond registration. |
+| Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Keep source-specific decoding near its definitions. Compare validation of missing items, positive quantities and valid outputs. |
+| Selection | Log menus offer products. Ammo may run immediately or ask for sets. | Anvils remember a bar type or use an explicitly selected bar. Furnaces open a skill menu and prioritise cannonballs with a mould and steel. | Keep bar selection and ammunition policy local. Compare the quantity and reply plumbing with jewellery and the workbench. |
+| Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1 or 2. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
+| Validation | _on_knife_log checks the knife. _log_cut_step checks material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
+| Payment and reward | _make_ammo scales material costs by batch and XP by produced units. Ogre shafts and wolfbone tips have random yields. | _smith_step awards XP per bar. Failed iron can consume ore with no output or XP. Gold equipment and double moulds change rewards. | Preserve inv_exchange and stat_advance. Keep success rolls, reward units and messages with the recipe. Test a full inventory and a failed exchange. |
+
+**Specific candidate to reproduce.** OpenRune processFletchTick checks requirements and tool presence on repeat. Python log cutting and bolt-tip cutting check their tool at menu entry, while their guards and step functions check other conditions. Remove the knife or chisel while the menu is open, during the first delay and between products. Establish whether another path cancels the task. Compare with losing a Smithing hammer and with Fletching crossbow assembly. Record the observed payment, output, XP and message. This is a source difference, not a confirmed player-visible bug.
+
+**Timing comparison.** OpenRune distinguishes the initial anvil queue from repeat work and has a dedicated cannonball sequence. Trace actual ticks from click to reward before changing delays. For Fletching compare instant ammo, one set, a partial last set and a quantity larger than the available materials. Use an action log with tick, input, menu, animation, inventory delta, XP delta, message and remaining task.
+
+### A2 evidence and examples
+
+The candidate operation returns the number of complete makes from fixed
+consumable costs. It has no side effects. Check existing inventory operations
+first. `BuildRequirements.material_totals` combines repeated IDs, ignores
+zero rows and rejects negatives. It does not calculate a batch limit.
+`inv_plan_exchange` separately checks the actual exchange including space.
+Keep quantity caps, prompts, XP, tool eligibility and payment at their
+existing owners unless the trace shows equivalent rules.
+
+| Live path | Current calculation | What to preserve |
+|---|---|---|
+| [Fletching ammo][ammo] | _on_ammo and _ammo_timed_step both take the minimum whole units available across materials. | Instant threshold, set cap, partial last batch and XP per produced unit. |
+| [Herblore complex potions][herb] | The same division determines whether one make can bypass the menu. | Missing-ingredient feedback and the single-make shortcut. |
+| Herblore tar, unfinished and finished potions, and cape perk | Tar divides the stack by TAR_QTY. The potion shortcuts compare unit counts. | Compare the one-make shortcuts. Exclude the pestle from payment. |
+| [Sailing workbench][bench] | _makeable feeds preparation, menu maximum and the selected quantity cap. | Category maximum versus selected recipe maximum. Preserve tool checks, Construction XP and staged space failure. |
+| [Cooking combinations][combo] | _max_makes sums alternatives within each group before taking the limiting group. | Keep pooling explicit. A flat list would incorrectly require every alternative. |
+| [Smithing][sm] | Anvil costs depend on the product. A double mould changes steel consumption and output. | Determine current costs in content. Keep worn tools out of consumable counts. |
+
+**Outside skills.** Trace `content/items/eye_of_ayak.py` (`affordable`),
+`warped_sceptre.py` (`affordable_charges`), `tumekens_shadow.py`
+(`_max_rune_charges`) and `zoryas_tome.py` (`_charge`). These use the same
+division with different eligibility and capacity rules. Compare plain item
+counts, restricted stacks, free charge capacity and prompt-time rechecks.
+Test mixed eligible and restricted stacks before sharing arithmetic.
+Keep the charge update and item metadata with the item handler.
+
+For a fixed recipe needing 2 of A and 3 of B, inventories of 7 A and 8 B support **2 complete makes**. With 1 A the result is zero. If two cost rows consume the same item, establish whether the definition loader already combines them. Check [BuildRequirements.material_totals][requirements] before adding another implementation. Reject invalid quantities at the appropriate data boundary. Never use a menu estimate as permission to pay later.
+
+### Existing ownership to check first
+
+| Owner | Responsibilities to trace |
+|---|---|
+| [dialogs.py][dialogs] | SkillOption, skill_menu, make_quantity, count prompts, grants, stale replies and chat closure. |
+| [production_task.py][production] | Anchor, first cycle, immediate work, guards, animation timing, replacement and failure cleanup. |
+| [inventory_api.py][inventory] and [inv.py][inv] | Plan costs and outputs, apply once, preserve metadata and send updates. The workbench stages a plan and sends after XP. Verify ordering before substituting inv_exchange. |
+| [SkillPlugin][plugin] and [SkillRegistry][registry] | Definition resolution, verb ownership and dispatch. Check direct PluginScript callers too. |
+| [GatheringLocPlugin][gather], gathering_tools.py and success_rate.py | Tool choice, node timers, attempts and depletion. Distinguish mobile NPC targets from scenery. |
+| [skill_xp.py][xp] and [stats.py][stats] | Skill modifiers, combat XP distribution, rounding and stat updates. Keep recipe-specific awards in content. |
+
+### Boundaries already established on this branch
+
+| Prior work | Consequence for the skills review |
+|---|---|
+| Production replies and routes | Reuse mounted interface and permission checks for production replies. Verify a revoked option and a closed or reopened anvil. Scenery and item-on-scenery share route validation. Check target replacement without clearing a newer walk. |
+| Stationary actions and movement | Firemaking and Hunter use `StationaryAction` and `advance_stationary`. Hunter registers both lay and reset for cancellation. Check shared `step_away` separately from anchored builds that finish or refund after movement. |
+| Server registration and Sailing | Verify registration across two servers. Preserve Sailing deck event timing and trim replacement. Trace the workbench separately from helm work. |
+| Logout and delayed hits | Check logout cleanup and delayed hit identity before moving XP or kill credit. A form change and a new NPC life have different consequences. |
+
+For A4 include `api/script/script_dsl.py`, `EventBus.compose_key` and
+`api/skills/recipe_unlocks.py`. Sailing shipyard schematics already call
+`learn_from_item`. Compare unlock sources before applying this to other skills.
+
+OpenRune places its shared skill menu in content/skills/utils. Its anvil script imports quantity operations from Crafting. Use the behaviour and caller relationships as evidence. In Python, keep recipe decisions in content, reusable gameplay operations in the API and shared scheduling or state transitions in the engine. A helper used only within one skill may belong beside that skill.
+
+## B. Production skills
+
+Complete a whole-skill review even when A has already migrated one common operation. Each entry names its peers and a concrete behaviour that can distinguish correct consolidation from a regression.
+
+- [ ] **B1. Fletching** — Compare Smithing, Crafting and Herblore. Cover log cutting, stringing, assembly, gem tips, ammo, Celastrus and ogre variants. Review repeated start and step methods, tool loss, broad unlocks, reversed pairs, partial batches and random yields. Use FletchingAction and FletchingRecipe.
+- [ ] **B2. Smithing** — Compare Fletching and Crafting jewellery. Trace anvil selection, Make-X, furnace priority, iron failure, gold bonuses, ordinary and double moulds. Check current versus explicitly selected bars and stale buttons. Use AnvilSmithingScript, SmeltingScript and CannonBallScript.
+- [ ] **B3. Crafting** — Compare spinning and weaving with Fletching, gold and silver interfaces with Smithing, and tanning with paid inventory exchanges. Cover alternate inputs, thread rolls, pottery, glass, moulds and payment after prompt replacement. Check MakeQuantity, GoldCraftingInterface and TannerInterface.
+- [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check HerbloreDefinitions and AmuletOfChemistryScript.
+- [ ] **B5. Cooking** — Compare cooking.py, cooking_combo.py, milk_churning.py, gnome_cocktails.py and wine_creation.py. Preserve pooled alternatives, burn outputs, returned containers, recipe switching and independent fermentation. Check CookingEvents, WineEvents and assembly scripts.
+- [ ] **B6. Firemaking** — Compare firemaking.py, campfire.py and fires.py with Hunter and Cooking. Verify stationary completion, log payment, original fire identity, movement, expiry and replacement. Compare BurnLogEvents and CampfireEvents.
+
+## C. Gathering, timed resources and interactions
+
+- [ ] **C1. Mining** — Compare Woodcutting and Fishing. Start at MiningPlugin and GatheringLocPlugin. Verify pickaxe eligibility, boosts, success rolls, competing miners, depletion, respawn and side drops. Compare Mining and MiningSideDropsScript.
+- [ ] **C2. Woodcutting** — Compare Mining timers and rewards. Test two cutters, first swing, tree replacement, interruption, axe selection and restoration. Check TreeCutting and WoodcuttingRates. Retain tree-specific depletion rules.
+- [ ] **C3. Fishing** — Compare _FishingAction and _fish with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare Fishing and FishingCatchLogic.
+- [ ] **C4. Hunter** — Compare stationary trap laying with Firemaking and anchored builds with Construction. Trace trap ownership, movement, expiry, catches and logout. Explain which work intentionally survives movement.
+- [ ] **C5. Farming** — Compare patch processing and compost with wine fermentation and world expiry. Trace wall time, offline growth, bin capacity, bucket variants, leprechaun storage and persistence. Check FarmingSaplingsScript and ProduceContainersScript for matching paths.
+- [ ] **C6. Thieving** — Compare stalls with Mining and pickpockets with NPC interactions. Trace guard checks, stun, damage, success rolls, loot capacity, depletion and target replacement. Check ThievingScript and ThievingChestScript where applicable.
+- [ ] **C7. Agility** — Compare agility.py, agility_helpers.py and course scripts with existing movement and route operations. Trace protected crossings, forced movement, interruption, landing, lap credit and marks. Award completion once.
+
+## D. Skills with several owners
+
+- [ ] **D1. Runecrafting** — Compare _craft, altar item use and essence_pouch.py with inventory exchanges and container actions. Check essence priority, multiple outputs, pouch capacity, degradation and interrupted travel. Compare RunecraftAction and EssencePouchScript.
+- [ ] **D2. Prayer** — Compare offering and slime tasks with Cooking and Herblore. Separately trace prayer activation, drain and restoration across interfaces and combat. Verify immediate versus repeated offerings, floor changes and clock boundaries.
+- [ ] **D3. Magic** — Compare alchemy, enchantment, offerings, item and scenery targets, teleport prompts and combat casting. Follow rune payment, charges, XP, delayed effects and target identity. Distinguish cast, arrival and impact. Check DarkLureSpell where applicable.
+- [ ] **D4. Slayer** — Compare slayer.py with dialogue, persistence, NPC death hooks and item effects. Verify assignment, cancellation, task credit, streaks, unlocks and reconnect. Compare SlayerTaskChoiceScript and bracelet scripts.
+- [ ] **D5. Construction** — Compare construction.py and rooms with the Sailing workbench, Smithing and Crafting. Trace tools, material totals, build selection, delayed edits, room identity, removal and house teardown. Preserve valid pending work and reject stale selections.
+- [ ] **D6. Sailing** — Review shipyard and workbench first, then boarding, cargo, helm, charting and task rewards. Compare shared construction and inventory operations, world versus deck positions, owner and guest effects, dock changes and logout. Track separate responsibilities under this entry.
+
+At the pinned revision there is no same-named top-level folder under OpenRune content/skills for Agility, Construction, Hunter or Sailing. Search the rest of the reference for corresponding operations. Record any missing equivalent. Keep Python-specific gameplay where no equivalent exists.
+
+## E. Combat stats outside the skill folders
+
+Start in api/stats/stats.py, api/combat/combat_scripts/combat_pvn.py, api/combat/attack_manager.py and api/combat/combat_manager/special_attack_manager.py. Compare ordinary attacks, special attacks and content overrides. Trace the same damage event across these entries so that one shared fix covers all affected callers.
+
+- [ ] **E1. Attack** — Verify accurate and shared-style XP, eligible damage and rounding.
+- [ ] **E2. Strength** — Verify aggressive and shared-style splits, special hits and zero damage.
+- [ ] **E3. Defence** — Compare defensive melee, longrange and defensive Magic splits.
+- [ ] **E4. Ranged** — Compare standard attacks, multi-hit effects, ammo consumption and XP caps.
+- [ ] **E5. Hitpoints** — Reconcile damage-based XP across combat styles, overkill, misses and secondary hits. Check that death and delayed impacts cannot pay twice.
+
+## F. Close the review
+
+- [ ] **F1. Search for bypasses.** Search content outside skills, including items, interfaces, NPC scripts, shops and transports. Look for direct inventory writes, XP changes, queued callbacks, timers, dialogue state, cancellation and repeated definitions. Trace aliases and indirect registrations. Record separate work for unrelated systems.
+- [ ] **F2. Verify ownership.** For each shared rule, list its live callers, operation owner, retired code and deliberate exceptions. Remove dead registrations only after checking discovery, startup and real dispatch. Resolve duplicate paths or document the concrete blocker.
+- [ ] **F3. Verify integration.** Exercise normal use, refusal, interrupted actions, stale replies, delayed work, logout, reconnect, inventory rollback and cleanup. Compare tick-by-tick results. Apply the impact table in AGENTS.md and record which client paths ran. Record failures, skips, automated coverage and manual gaps. Recheck the current branch before marking complete.
+
+## Verification and handover
+
+For A1 start with `python -m unittest tests.test_recipe_exchanges.RecipeTests.test_anvil_count_close_reopen_and_tool_validation`.
+This is a Smithing control. It cannot establish Fletching tool-loss behaviour.
+Include `tests/test_loc_interaction_liveness.py` for route changes and
+`tests/test_sailing_build_lifecycle.py` for anchored builds. Shared execution
+changes require `python -m tools.verify --full` under AGENTS.md.
+
+Extend coverage in tests/test_recipe_exchanges.py, especially stringing, cannonball timing, anvil reopening, tool validation, inventory rollback and cancelled prompts. Add missing paired tests before moving execution. Other starting points include test_gathering_tools.py, test_fishing_action.py, test_resumable_actions.py, test_build_requirements.py, test_sailing_workbench.py, test_agility_routes.py, test_construction.py, test_magic_content_discovery.py and test_stats.py under tests/. A file name is a starting point, not proof of coverage.
+
+For each completed entry replace the current checkpoint and retain a short result beside its checkbox. Keep the remaining list intact. A session can span multiple skills when they share the selected responsibility. Split large skills by behaviour and keep their parent entry open until every relevant path is covered.
+
+| Checkpoint field | Record |
+|---|---|
+| Baseline | Branch, commit, reference SHA, entry and peers reviewed |
+| Evidence | Input → checks → execution → state changes → cancellation and cleanup |
+| Decision | Reuse, extract, keep local or investigate a gameplay difference |
+| Migration | Callers moved, paths removed and exceptions with reasons |
+| Verification | Before and after traces, tests, skips, regressions and outstanding risks |
+| Next | One concrete starting file, symbol and comparison |
+
+## Source inventory at the planning baseline
+
+Counts cover tracked Python files under each skill including definitions and subpackages. Columns count direct call sites by syntax. They do not measure runtime frequency, indirect calls or the amount of duplication. A zero can indicate delegation to an inherited implementation.
+
+| Skill directory | Python files | production_task.start | skill_menu | inv_exchange | stat_advance |
+|---|---:|---:|---:|---:|---:|
+| agility | 7 | 0 | 0 | 0 | 1 |
+| construction | 28 | 1 | 0 | 0 | 2 |
+| cooking | 9 | 4 | 5 | 7 | 6 |
+| crafting | 3 | 12 | 11 | 17 | 17 |
+| farming | 7 | 0 | 0 | 0 | 6 |
+| firemaking | 6 | 1 | 0 | 0 | 2 |
+| fishing | 3 | 0 | 0 | 0 | 3 |
+| fletching | 3 | 10 | 10 | 10 | 10 |
+| herblore | 3 | 7 | 5 | 8 | 9 |
+| hunter | 3 | 0 | 0 | 0 | 2 |
+| magic | 12 | 4 | 2 | 0 | 1 |
+| mining | 3 | 0 | 0 | 0 | 0 |
+| prayer | 5 | 2 | 0 | 3 | 3 |
+| runecrafting | 4 | 0 | 0 | 2 | 2 |
+| sailing | 22 | 1 | 1 | 1 | 7 |
+| slayer | 3 | 0 | 0 | 0 | 1 |
+| smithing | 3 | 2 | 2 | 3 | 3 |
+| thieving | 3 | 0 | 0 | 1 | 2 |
+| woodcutting | 3 | 0 | 0 | 0 | 0 |
+
+[py]: https://github.com/MouldyToast/Python_RS/tree/218ffafc5f9f2b2aad94e21310ee8d7a09a71128
+[or]: https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338
+[fl]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/content/skills/fletching/fletching.py
+[sm]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/content/skills/smithing/smithing.py
+[ammo]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/content/skills/fletching/fletching.py#L288-L353
+[herb]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/content/skills/herblore/herblore.py#L375-L398
+[bench]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/content/skills/sailing/sailing_shipyard_workbench.py#L24-L98
+[combo]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/content/skills/cooking/cooking_combo.py#L106-L145
+[requirements]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/skills/build_requirements.py
+[dialogs]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/player_output/dialogs.py
+[production]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/skills/production_task.py
+[inventory]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/inv_plugin/inventory_api.py
+[inv]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/engine/game/inv.py
+[plugin]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/skills/skill_plugin.py
+[registry]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/skills/skill_registry.py
+[gather]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/skills/gathering_loc.py
+[xp]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/skills/skill_xp.py
+[stats]: https://github.com/MouldyToast/Python_RS/blob/218ffafc5f9f2b2aad94e21310ee8d7a09a71128/api/stats/stats.py
+[fa]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/fletching/src/main/kotlin/org/rsmod/content/skills/fletching/FletchingAction.kt
+[fr]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/fletching/src/main/kotlin/org/rsmod/content/skills/fletching/FletchingRecipe.kt
+[an]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/AnvilSmithingScript.kt
+[cb]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/CannonBallScript.kt
+[menu]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/utils/src/main/kotlin/org/rsmod/content/skills/SkillingMenu.kt

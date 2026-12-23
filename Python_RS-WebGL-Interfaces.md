@@ -1,6 +1,6 @@
 # WebGL interface lifecycle and remaining interfaces
 
-This is a client handover for `rev243_refactor`, starting at `6bb221c2d3edcfba3dbeaabc25857b2b263e0c1f`. Use revision 243 and OpenRS2 cache 2796. The engine roadmap is separate. [TSPS main at inspection](https://github.com/RSPSApp/tsps/tree/6bd43046386989a73c86cca20d567b7077a39acd) is the reference. Refetch it before further changes. Paths starting with `client/` or `server/` below refer to TSPS.
+This is a client handover for `rev243_refactor`, starting at `6bb221c2d3edcfba3dbeaabc25857b2b263e0c1f`. Use revision 243 and OpenRS2 cache 2796. [TSPS main at inspection](https://github.com/RSPSApp/tsps/tree/6bd43046386989a73c86cca20d567b7077a39acd) is the reference. Refetch it before further changes. Paths starting with `client/` or `server/` below refer to TSPS.
 
 ## Packet and execution trace
 
