@@ -140,6 +140,50 @@ class RecipeTests(BankTestCase):
         self.ticks(20)
         self.assertEqual(self.backpack[0], (1995, 1))
 
+    def test_wine_uses_each_no_fail_level_and_rolls_at_expiry(self):
+        for grapes, threshold, product in ((1987, 68, 1993), (20749, 75, 245)):
+            for level in (threshold - 1, threshold):
+                with self.subTest(grapes=grapes, level=level):
+                    self.player.stats[STAT_COOKING][0] = 99
+                    self.mix(grapes)
+                    self.ticks(19)
+                    self.player.stats[STAT_COOKING][0] = level
+                    xp = self.player.stats[STAT_COOKING][1]
+                    with (patch.object(self.wine.rng, "random", return_value=0.99) as roll,
+                          patch("content.skills.cooking.wine_creation.mes") as message):
+                        self.ticks(2)
+                    if level == threshold:
+                        roll.assert_not_called()
+                        message.assert_not_called()
+                        self.assertEqual(self.backpack[0], (product, 1))
+                        self.assertEqual(self.player.stats[STAT_COOKING][1], xp + 20000)
+                    else:
+                        roll.assert_called_once_with()
+                        message.assert_called_once_with(self.player, "The wine has turned bad.")
+                        self.assertEqual(self.backpack[0], (1991, 1))
+                        self.assertEqual(self.player.stats[STAT_COOKING][1], xp)
+
+    def test_wine_rounds_xp_once_for_both_containers_then_reports_bad_wine_once(self):
+        from api.skills import skill_xp
+
+        self.mix()
+        self.backpack[1] = (1995, 1)
+        self.bank[0] = (1995, 2)
+        self.player.stats[STAT_COOKING][0] = 35
+        xp = self.player.stats[STAT_COOKING][1]
+        # At level 35 the success threshold is 122/256. Each success
+        # contributes 20000.4 centi-XP, so rounding twice loses one unit.
+        with (patch.object(self.wine.rng, "random", side_effect=[0.47, 0.48] * 2),
+              patch.object(skill_xp, "XP_RATE", 1.00002),
+              patch("content.skills.cooking.wine_creation.mes") as message):
+            self.ticks(40)
+        for inv in (self.backpack, self.bank):
+            self.assertEqual(inv_count(inv, 1995), 0)
+            self.assertEqual(inv_count(inv, 1993), 1)
+            self.assertEqual(inv_count(inv, 1991), 1)
+        self.assertEqual(self.player.stats[STAT_COOKING][1] - xp, 40001)
+        message.assert_called_once_with(self.player, "The wine has turned bad.")
+
     def test_full_bank_mixed_rolls_rollback_then_retry_with_placeholder(self):
         self.mix()
         self.bank[0] = (1995, 1)
@@ -151,9 +195,11 @@ class RecipeTests(BankTestCase):
         self.player.stats[STAT_COOKING] = [35, xp_for_level(35) * 100]
         self.wine.rng.random = Mock(side_effect=[0, 0, 1, 1, 0, 1])
         self.open()
-        with patch("engine.game.inv.inv_send") as send:
+        with (patch("engine.game.inv.inv_send") as send,
+              patch("content.skills.cooking.wine_creation.mes") as message):
             self.ticks(20)
             self.assertEqual(send.call_count, 1)
+            message.assert_not_called()
         self.assertEqual(self.bank[:2], [(1995, 2), (995, 1)])
         self.assertEqual(self.backpack[0], (1993, 1))
         self.assertEqual(self.player.stats[STAT_COOKING][1], (xp_for_level(35) + 200) * 100)

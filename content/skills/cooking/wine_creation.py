@@ -26,9 +26,8 @@ GFX_MAKE_WINE = 47
 JUG_WATER_SYM = "jug_water"
 
 FERMENT_TICKS = 20
-MATURE_LEVEL = 68
 WINE_XP = 200
-ROLL_LOW, ROLL_HIGH = 50, 350
+ROLL_LOW, ROLL_HIGH = 50, 256
 
 SQUEEZE_MSG = ("You squeeze the grapes into the jug. The wine "
                "begins to ferment.")
@@ -43,14 +42,15 @@ class WineDef:
     good: str
     bad: str
     level: int
+    no_fail_level: int
 
 
 WINES = [
     WineDef("grapes", "jug_unfermented_wine",
-            "jug_wine", "jug_bad_wine", 35),
+            "jug_wine", "jug_bad_wine", level=35, no_fail_level=68),
     WineDef("zamorak_grapes",
             "jug_unfermented_zamorak_wine",
-            "wine_of_zamorak", "jug_bad_wine", 65),
+            "wine_of_zamorak", "jug_bad_wine", level=65, no_fail_level=75),
 ]
 
 
@@ -142,23 +142,28 @@ class WineCreationPlugin(PluginScript):
         set_timer(session, wine.recipe, FERMENT_TICKS, lambda player: self._ferment(player, wine))
 
     def _ferment(self, session, wine):
-        level = session.stats[self.STAT][0]
-        successes = 0
+        guaranteed = session.stats[self.STAT][0] >= wine.recipe.no_fail_level
+        successes = failures = 0
+        # Each container can roll back independently. Round XP once across both.
         containers = ((_get_inv(session), inv_exchange), (get_inv(session, INV_BANK), bank_exchange))
         for inv, exchange in containers:
             count = inv_count(inv, wine.unfermented_id)
             if not count:
                 continue
             good = count
-            if level < MATURE_LEVEL:
+            if not guaranteed:
                 good = sum(stat_random(session, self.STAT, ROLL_LOW, ROLL_HIGH, self.rng)
                            for _ in range(count))
+            bad = count - good
             outputs = []
             if good:
                 outputs.append((wine.good_id, good))
-            if good < count:
-                outputs.append((wine.bad_id, count - good))
+            if bad:
+                outputs.append((wine.bad_id, bad))
             if exchange(session, self.server, [(wine.unfermented_id, count)], outputs):
                 successes += good
+                failures += bad
         if successes:
             stat_advance(session, self.STAT, WINE_XP * successes)
+        if failures:
+            mes(session, "The wine has turned bad.")
