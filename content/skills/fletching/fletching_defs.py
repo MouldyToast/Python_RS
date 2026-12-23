@@ -33,6 +33,7 @@ enum_1809 (skillmulti verb table):
     12 = "Cut"    (bolt tip cutting)
 """
 
+import random
 from dataclasses import dataclass
 from enum import Enum, auto
 
@@ -65,6 +66,7 @@ MODE_CUT     = 12     # "Cut"   — bolt tip cutting
 class AmmoType(Enum):
     # Equal batch sizes must not turn distinct recipe types into Enum aliases.
     ARROW = auto()
+    OGRE_ARROW = auto()
     BOLT = auto()
     DART = auto()
     JAVELIN = auto()
@@ -76,6 +78,8 @@ class AmmoType(Enum):
 
     @property
     def set_size(self):
+        if self is AmmoType.OGRE_ARROW:
+            return 6
         return 10 if self.instant else 15
 
 
@@ -90,6 +94,15 @@ class FletchingRecipe:
     anim: int | None = None
     ammo_type: AmmoType | None = None
     output_max: int | None = None
+
+    def batch(self, units):
+        """Ammo consumes inputs per unit. A variable yield still costs one recipe."""
+        if self.ammo_type is not None:
+            costs = tuple((item, count * units) for item, count in self.materials)
+            return costs, self.product_qty * units
+        if self.output_max is not None:
+            return self.materials, random.randint(self.product_qty, self.output_max)
+        return self.materials, self.product_qty
 
     def xp_for(self, made):
         if self.ammo_type is not None:
@@ -382,21 +395,21 @@ WOLFBONE_CUTTING = FletchingRecipe(WOLFBONE_TIPS, ((WOLF_BONES, 1),), 5, 5.0, 2,
 COMP_ASSEMBLY = FletchingRecipe(UNSTRUNG_COMP, ((ACHEY_LOGS, 1), (WOLF_BONES, 1)), 30, 45.0, anim=ANIM_FLETCH)
 COMP_STRINGING = FletchingRecipe(COMP_OGRE_BOW, ((UNSTRUNG_COMP, 1), (BOW_STRING, 1)), 30, 45.0, anim=6685)
 
-# Ogre arrow + brutal arrow recipes (all ARROW type, timed).
+# Ogre arrow + brutal arrow recipes (timed sets of six).
 # Flighted ogre arrows use 4 feathers per shaft (not 1).
 OGRE_AMMO = (
     # flighted ogre arrow: ogre shaft + 4× feather
-    FletchingRecipe(2865, ((2864, 1), (314, 4)), 5, 0.9, ammo_type=AmmoType.ARROW),
+    FletchingRecipe(2865, ((2864, 1), (314, 4)), 5, 0.9, ammo_type=AmmoType.OGRE_ARROW),
     # ogre arrow: flighted + wolfbone tips
-    FletchingRecipe(2866, ((2865, 1), (2861, 1)), 5, 1.0, ammo_type=AmmoType.ARROW),
+    FletchingRecipe(2866, ((2865, 1), (2861, 1)), 5, 1.0, ammo_type=AmmoType.OGRE_ARROW),
     # brutal arrows: flighted + nails
-    FletchingRecipe(4773, ((2865, 1), (4819, 1)), 7, 1.4, ammo_type=AmmoType.ARROW),    # bronze
-    FletchingRecipe(4778, ((2865, 1), (4820, 1)), 18, 2.6, ammo_type=AmmoType.ARROW),    # iron
-    FletchingRecipe(4783, ((2865, 1), (1539, 1)), 33, 5.1, ammo_type=AmmoType.ARROW),    # steel (1539 = nails)
-    FletchingRecipe(4788, ((2865, 1), (4821, 1)), 38, 6.5, ammo_type=AmmoType.ARROW),    # black
-    FletchingRecipe(4793, ((2865, 1), (4822, 1)), 49, 7.5, ammo_type=AmmoType.ARROW),    # mithril
-    FletchingRecipe(4798, ((2865, 1), (4823, 1)), 62, 10.2, ammo_type=AmmoType.ARROW),   # adamant
-    FletchingRecipe(4803, ((2865, 1), (4824, 1)), 77, 12.5, ammo_type=AmmoType.ARROW),   # rune
+    FletchingRecipe(4773, ((2865, 1), (4819, 1)), 7, 1.4, ammo_type=AmmoType.OGRE_ARROW),    # bronze
+    FletchingRecipe(4778, ((2865, 1), (4820, 1)), 18, 2.6, ammo_type=AmmoType.OGRE_ARROW),    # iron
+    FletchingRecipe(4783, ((2865, 1), (1539, 1)), 33, 5.1, ammo_type=AmmoType.OGRE_ARROW),    # steel (1539 = nails)
+    FletchingRecipe(4788, ((2865, 1), (4821, 1)), 38, 6.5, ammo_type=AmmoType.OGRE_ARROW),    # black
+    FletchingRecipe(4793, ((2865, 1), (4822, 1)), 49, 7.5, ammo_type=AmmoType.OGRE_ARROW),    # mithril
+    FletchingRecipe(4798, ((2865, 1), (4823, 1)), 62, 10.2, ammo_type=AmmoType.OGRE_ARROW),   # adamant
+    FletchingRecipe(4803, ((2865, 1), (4824, 1)), 77, 12.5, ammo_type=AmmoType.OGRE_ARROW),   # rune
 )
 
 ALL_AMMO = ARROWS + BOLTS + TIPPED_BOLTS + DRAGON_TIPPED_BOLTS + DARTS + JAVELINS + OGRE_AMMO

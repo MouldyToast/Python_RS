@@ -1105,6 +1105,41 @@ class RecipeTests(BankTestCase):
                     self.assertEqual(inv_count(self.backpack, output), 32)
                     animate.assert_not_called()
 
+    def test_ogre_ammo_pays_six_then_partial_set_from_live_feathers(self):
+        stat = self.start_fletching()
+        xp = self.player.stats[stat][1]
+        self.use(314, 2864, 55, 14)
+        self.assertEqual(self.player.pending_skill_menu.max_quantity, 3)
+        self.reply(3)
+        self.ticks(1)
+        self.assertEqual(self.backpack[:3], [(314, 31), (2864, 8), (2865, 6)])
+        self.assertEqual(self.player.stats[stat][1] - xp, 540)
+        self.backpack[0] = (314, 11)
+        self.ticks(1)
+        self.assertEqual(self.backpack[:3], [(314, 3), (2864, 6), (2865, 8)])
+        self.assertEqual(self.player.stats[stat][1] - xp, 720)
+        self.assertIsNone(self.player.fletching_task)
+
+    def test_ogre_and_brutal_arrow_walk_cancels_only_unpaid_set(self):
+        from content.skills.fletching.fletching_defs import OGRE_AMMO
+
+        stat = self.start_fletching()
+        for recipe in OGRE_AMMO:
+            if recipe.materials[0][0] != 2865:
+                continue
+            with self.subTest(product=recipe.product):
+                self.backpack.clear()
+                xp = self.player.stats[stat][1]
+                attachment = recipe.materials[1][0]
+                self.use(2865, attachment, 7, 7)
+                self.reply(2)
+                self.ticks(1)
+                self.walk_click()
+                self.ticks(2)
+                self.assertEqual(self.backpack[:3], [(2865, 1), (attachment, 1), (recipe.product, 6)])
+                self.assertEqual(self.player.stats[stat][1] - xp, round(recipe.xp * 600))
+                self.assertIsNone(self.player.fletching_task)
+
     def test_ammo_reply_recounts_sets_and_respects_smaller_selection(self):
         self.start_fletching()
         self.use(52, 314, 45, 45)

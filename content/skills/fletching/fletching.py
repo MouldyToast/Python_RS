@@ -1,7 +1,6 @@
 __all__ = ["FletchingPlugin"]
 
 import logging
-import random
 from functools import partial
 
 from api.player_output.dialogs import SkillOption, skill_menu
@@ -132,21 +131,14 @@ class FletchingPlugin(PluginScript):
         production_task.start(session, "fletching_task", count=quantity, cycle=cycle,
                               anim=recipe.anim, guard=can_fletch, step=finish)
 
-    def _make(self, session, recipe, batch=1):
-        costs = recipe.materials
-        made = recipe.product_qty
-        if recipe.ammo_type is not None:
-            costs = [(item, count * batch) for item, count in costs]
-            made *= batch
-        elif recipe.output_max is not None:
-            made = random.randint(made, recipe.output_max)
-
+    def _make(self, session, recipe, units=1):
+        costs, made = recipe.batch(units)
         if not award_skilling_product(session, self.server, self.STAT, recipe.xp_for(made),
                                       costs, [(recipe.product, made)]):
             mes(session, self.NO_SPACE_MSG)
             return False
         if recipe.ammo_type is not None:
-            self._ammo_message(session, recipe, batch)
+            self._ammo_message(session, recipe, made)
         return True
 
     def _on_knife_log(self, products, session, **_):
@@ -240,7 +232,7 @@ class FletchingPlugin(PluginScript):
             attachment, target = "javelin head", 1
         elif ammo.ammo_type is AmmoType.TIPPED_BOLT:
             attachment, target = "bolt tip", 1
-        elif ammo.ammo_type is AmmoType.ARROW and ammo.materials[1][0] != FEATHER:
+        elif ammo.ammo_type in (AmmoType.ARROW, AmmoType.OGRE_ARROW) and ammo.materials[1][0] != FEATHER:
             attachment, target = "arrow head", 1
         else:
             attachment, target = "feather", 0
