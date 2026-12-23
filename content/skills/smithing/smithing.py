@@ -413,16 +413,15 @@ class SmithingPlugin(SkillPlugin):
         # on its last payable attempt, including a failed iron roll.
         costs, qty, available = batch
         cannonballs = smelt.obj_id == self._cannonball_id
-        if (not cannonballs and smelt.symbol == "iron_bar"
-                and not inv_has(session.worn or (), self._ring_id) and self.rng.random() >= 0.5):
+        xp = smelt.xp
+        if cannonballs:
+            xp *= costs[0][1]
+        elif (smelt.symbol == "iron_bar" and not inv_has(session.worn or (), self._ring_id)
+              and self.rng.random() >= 0.5):
             if not inv_exchange(session, self.server, costs, ()):
                 return False
             mes(session, "The ore is too impure and you fail to refine it.")
             return available > 1
-
-        xp = smelt.xp
-        if cannonballs:
-            xp *= costs[0][1]
         elif smelt.symbol == "gold_bar":
             xp = gold_smelting_xp(session, self._gauntlet_id, xp)
         if not award_skilling_product(session, self.server, self.STAT, xp, costs, [(smelt.obj_id, qty)]):

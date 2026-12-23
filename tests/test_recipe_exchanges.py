@@ -864,12 +864,55 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 440), 1)
         self.assertEqual(inv_count(self.backpack, 2351), 0)
         self.assertEqual(self.player.stats[plugin.STAT][1], xp)
+        self.ticks(4)
         self.worn[12] = (plugin._ring_id, 1)
-        self.ticks(5)
+        self.ticks(1)
         plugin.rng.random.assert_called_once()
         self.assertIsNone(self.player.smithing_task)
         self.assertEqual(inv_count(self.backpack, 2351), 1)
         self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 1250)
+
+    def test_failed_iron_stops_at_requested_count_or_last_live_ore(self):
+        plugin = self.furnace()
+        xp = self.player.stats[plugin.STAT][1]
+        for requested, remaining in ((1, 1), (2, 0)):
+            with self.subTest(requested=requested):
+                plugin.rng = Mock()
+                plugin.rng.random.return_value = 0.5
+                self.backpack[:3] = [(440, 1), (440, 1), None]
+                self.worn[12] = (plugin._ring_id, 1)
+                plugin.dispatch(self.player, node="furnace")
+                self.reply(requested, slot=1)
+                self.ticks(4)
+                self.assertEqual(inv_count(self.backpack, 440), 2)
+                self.worn[12], self.backpack[2] = None, (plugin._ring_id, 1)
+                if requested == 2:
+                    self.backpack[1] = None
+                with patch("content.skills.smithing.smithing.mes") as message:
+                    self.ticks(1)
+                    self.assertIsNone(self.player.smithing_task)
+                    self.ticks(5)
+                    message.assert_called_once_with(self.player, "The ore is too impure and you fail to refine it.")
+                self.assertEqual(inv_count(self.backpack, 440), remaining)
+                self.assertEqual(inv_count(self.backpack, 2351), 0)
+                self.assertEqual(self.player.stats[plugin.STAT][1], xp)
+                plugin.rng.random.assert_called_once()
+
+    def test_iron_ore_lost_after_animation_cancels_before_roll(self):
+        plugin = self.furnace()
+        plugin.rng = Mock()
+        xp = self.player.stats[plugin.STAT][1]
+        self.backpack[0] = (440, 1)
+        plugin.dispatch(self.player, node="furnace")
+        self.reply(1, slot=1)
+        self.ticks(4)
+        self.backpack[0] = (453, 1)
+        self.ticks(1)
+        self.assertIsNone(self.player.smithing_task)
+        plugin.rng.random.assert_not_called()
+        self.assertEqual(self.backpack[0], (453, 1))
+        self.assertEqual(inv_count(self.backpack, 2351), 0)
+        self.assertEqual(self.player.stats[plugin.STAT][1], xp)
 
     def test_gold_bonus_uses_equipment_at_payment_and_does_not_stack(self):
         plugin = self.furnace()
