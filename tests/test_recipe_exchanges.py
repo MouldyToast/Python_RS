@@ -538,29 +538,126 @@ class RecipeTests(BankTestCase):
                 self.assertEqual(self.player.stats[STAT_COOKING][1], before + xp * 100)
 
     def test_delayed_leather_rechecks_studs_and_rolls_thread_once(self):
-        from content.skills.crafting.crafting import CraftingPlugin
-        from content.skills.crafting.crafting_defs import LEATHER_CATEGORIES, LEATHER_ITEMS
-
-        plugin = CraftingPlugin()
-        plugin.server = self.server
-        production_task.bind(self.bus, "crafting_task")
-        self.player.stats[STAT_CRAFTING] = [99, xp_for_level(99) * 100]
-        self.backpack[:2] = [(1129, 1), (2370, 1)]
-        plugin._start_leather(self.player, LEATHER_ITEMS[2][0], (2, LEATHER_CATEGORIES[2], ()), 1)
+        plugin = self.start_crafting()
+        self.use(1129, 2370)
+        self.reply(1)
         self.ticks(3)
         self.backpack[1] = None
         self.ticks(1)
         self.assertEqual(self.backpack[0], (1129, 1))
-        item = LEATHER_ITEMS[0][0]
+        self.assertIsNone(self.player.crafting_task)
         for roll in (0, 1):
             with self.subTest(roll=roll):
-                self.backpack[:3] = [(item.material, 1), (1733, 1), (1734, 2)]
+                self.backpack[2] = (1734, 2)
                 with patch.object(plugin.rng, "randint", return_value=roll) as rng:
-                    plugin._open_leather_menu(self.player, [item], (0, LEATHER_CATEGORIES[0], ()))
+                    self.use(1741, 1733)
                     self.reply(1)
                     self.ticks(4)
                     rng.assert_called_once_with(0, 5)
-                self.assertEqual(self.backpack[:3], [(item.product, 1), (1733, 1), (1734, 1 + roll)])
+                self.assertEqual(self.backpack[:3], [(1059, 1), (1733, 1), (1734, 1 + roll)])
+
+    def test_leather_partner_is_paid_once_or_retained_as_a_tool(self):
+        plugin = self.start_crafting()
+        with patch.object(plugin.rng, "randint") as roll:
+            for partner, material, slot, product, xp in (
+                (10113, 1063, 0, 10077, 600), (10113, 2491, 4, 10085, 600),
+                (2370, 1095, 1, 1097, 4200), (1755, 7536, 1, 7537, 3250),
+            ):
+                with self.subTest(product=product):
+                    before = self.player.stats[STAT_CRAFTING][1]
+                    self.use(partner, material)
+                    self.reply(1, slot)
+                    self.ticks(3)
+                    self.assertEqual(self.backpack[:2], [(partner, 1), (material, 1)])
+                    self.ticks(1)
+                    self.assertEqual(inv_count(self.backpack, partner), int(partner == 1755))
+                    self.assertEqual(inv_count(self.backpack, product), 1)
+                    self.assertEqual(inv_count(self.backpack, material), 0)
+                    self.assertEqual(self.player.stats[STAT_CRAFTING][1], before + xp)
+                    self.assertIsNone(self.player.crafting_task)
+            roll.assert_not_called()
+
+    def test_leather_rechecks_before_start_and_before_rolling(self):
+        plugin = self.start_crafting()
+        before = self.player.stats[STAT_CRAFTING][1]
+        with patch.object(plugin.rng, "randint") as roll:
+            for lost in (0, 1, 2):
+                for delayed in (False, True):
+                    with self.subTest(lost=lost, delayed=delayed):
+                        self.backpack[2] = (1734, 1)
+                        self.use(1733, 1741)
+                        if delayed:
+                            self.reply(1)
+                            self.ticks(3)
+                        self.backpack[lost] = None
+                        unchanged = list(self.backpack)
+                        if delayed:
+                            self.ticks(1)
+                        else:
+                            self.reply(1)
+                        self.assertIsNone(getattr(self.player, "crafting_task", None))
+                        self.assertEqual(list(self.backpack), unchanged)
+            roll.assert_not_called()
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
+
+    def test_leather_refused_output_keeps_thread_and_material(self):
+        plugin = self.start_crafting()
+        before = self.player.stats[STAT_CRAFTING][1]
+        self.backpack[2] = (1734, 2)
+        self.use(1733, 1741)
+        self.reply(2)
+        unchanged = list(self.backpack)
+        with (patch.object(plugin.rng, "randint", return_value=0) as roll,
+              patch("engine.game.inv.inv_add", return_value=0) as add):
+            self.ticks(4)
+            add.assert_called_once()
+            roll.assert_called_once_with(0, 5)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(list(self.backpack), unchanged)
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
+
+    def test_leather_last_thread_stops_repeat_before_next_animation(self):
+        plugin = self.start_crafting()
+        self.backpack[2:4] = [(1734, 1), (1741, 1)]
+        self.use(1733, 1741)
+        self.reply(2)
+        with (patch.object(plugin.rng, "randint", return_value=0) as roll,
+              patch("api.player_output.output._play_player_anim") as animate):
+            self.ticks(5)
+            animate.assert_called_once()
+            roll.assert_called_once_with(0, 5)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[:4], [(1733, 1), (1059, 1), None, (1741, 1)])
+
+    def test_replacing_leather_run_pays_only_selected_product(self):
+        plugin = self.start_crafting()
+        self.backpack[2] = (1734, 1)
+        self.use(1741, 1733)
+        self.reply(1)
+        with patch.object(plugin.rng, "randint", return_value=1) as roll:
+            self.ticks(3)
+            self.use(1741, 1733)
+            self.reply(1, slot=1)
+            self.ticks(4)
+            roll.assert_called_once_with(0, 5)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[:3], [(1061, 1), (1733, 1), (1734, 1)])
+
+    def test_leather_interrupted_repeat_keeps_first_product_only(self):
+        plugin = self.start_crafting()
+        before = self.player.stats[STAT_CRAFTING][1]
+        self.backpack[2:4] = [(1734, 1), (1741, 1)]
+        self.use(1733, 1741)
+        self.reply(2)
+        with patch.object(plugin.rng, "randint", return_value=1) as roll:
+            self.ticks(7)
+            self.assertIsNotNone(self.player.crafting_task)
+            self.player.cur_x += 1
+            self.ticks(2)
+            roll.assert_called_once_with(0, 5)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[:4], [(1733, 1), (1059, 1), (1734, 1), (1741, 1)])
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before + 1380)
 
     def wear_chemistry(self, charges):
         from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_FRONT
@@ -1998,7 +2095,7 @@ class RecipeTests(BankTestCase):
                 self.assertEqual(self.backpack[:], inventory)
                 self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
 
-    def start_gems(self):
+    def start_crafting(self):
         from content.skills.crafting.crafting import CraftingPlugin
 
         plugin = CraftingPlugin()
@@ -2007,7 +2104,7 @@ class RecipeTests(BankTestCase):
         return plugin
 
     def test_gem_repeats_award_cut_and_crush_before_each_message(self):
-        plugin = self.start_gems()
+        plugin = self.start_crafting()
         self.player.stats[STAT_CRAFTING][0] = 50
         self.backpack[2] = (1625, 1)
         self.use(1625, 1755)
@@ -2034,7 +2131,7 @@ class RecipeTests(BankTestCase):
         self.assertIsNone(self.player.crafting_task)
 
     def test_gem_single_cut_stops_before_roll_if_chisel_is_lost(self):
-        plugin = self.start_gems()
+        plugin = self.start_crafting()
         self.player.stats[STAT_CRAFTING][0] = 50
         self.use(1755, 1625)
         self.ticks(1)
@@ -2048,7 +2145,7 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.player.stats[STAT_CRAFTING][1], xp)
 
     def test_gem_amethyst_rechecks_selected_level_tool_and_interruption(self):
-        self.start_gems()
+        self.start_crafting()
         xp = self.player.stats[STAT_CRAFTING][1]
         for change in ("before_reply", "boost", "walk", "complete"):
             with self.subTest(change=change):

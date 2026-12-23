@@ -35,11 +35,11 @@ from content.skills.crafting.crafting_defs import (
     LIMESTONE_SUCCESS_XP, LIMESTONE_FAIL_XP,
     LIMESTONE_ANIM, LIMESTONE_ID, LIMESTONE_BRICK_ID, ROCK_ID,
 
-    LEATHER_ITEMS, LEATHER_CATEGORIES, LEATHER_ANIM,
+    LEATHER_CATEGORIES, LEATHER_ANIM,
     LEATHER_SHIELDS, LeatherShieldDef,
     GLASS_ITEMS, GlassDef, GLASSBLOWING_ANIM,
     NEEDLE_ID, THREAD_ID, GLASSBLOWING_PIPE_ID, MOLTEN_GLASS_ID,
-    STUDS_ID, IMCANDO_HAMMER_ID, HAMMER_ID,
+    STUDS_ID, KEBBIT_CLAWS_ID, HAMMER_ID,
 
     POTTERY_SHAPES, POTTERY_WHEEL_ANIM, SOFT_CLAY_ID, POTTERS_WHEELS,
     POTTERY_FIRES, POTTERY_OVEN_ANIM, POTTERY_OVENS,
@@ -116,7 +116,6 @@ class CraftingPlugin(PluginScript):
         self._limestone_brick_id = None
         self._rock_id = None
         # S2 resolved tables
-        self._leather_cats = {}  # {trigger_material_id: (cat_index, cat_meta, items)}
         self._leather_shields = {}  # {frozenset(frame,leather): LeatherShieldDef}
         self._glass_items = []   # [_Glass, ...]
         # S3 tables
@@ -142,7 +141,7 @@ class CraftingPlugin(PluginScript):
             f"strings, {len(self._battlestaves)} battlestaves, "
             f"limestone brick")
         logger.info(
-            f"CraftingPlugin S2: {len(self._leather_cats)} leather "
+            f"CraftingPlugin S2: {len(LEATHER_CATEGORIES)} leather "
             f"categories, {len(self._leather_shields)} shields, "
             f"{len(self._glass_items)} glass products")
         logger.info(
@@ -231,12 +230,6 @@ class CraftingPlugin(PluginScript):
     # ── S2 resolve ──────────────────────────────────────────────
 
     def _resolve_s2(self, server):
-        # Leather categories
-        for cat_idx, (items, cat_meta) in enumerate(
-                zip(LEATHER_ITEMS, LEATHER_CATEGORIES)):
-            self._leather_cats[cat_meta.trigger_id] = (
-                cat_idx, cat_meta, items)
-
         # Leather shields — keyed by frozenset(frame, leather) for
         # the held_u trigger pair
         for shield in LEATHER_SHIELDS:
@@ -250,34 +243,10 @@ class CraftingPlugin(PluginScript):
     # ── S2 register ─────────────────────────────────────────────
 
     def _register_s2(self, bus):
-        needle = NEEDLE_ID
-
-        # Leather crafting: needle + each leather material
-        # (cats 0,1,4-9,11 — all the "needle" categories)
-        for trigger_id, (_, cat_meta, _) in self._leather_cats.items():
-            if cat_meta.tool == "needle":
-                on_op_held_u(bus, needle, trigger_id, self._on_leather)
-
-        # Studded (cat 2): studs + leather body/chaps
-        for item in LEATHER_ITEMS[2]:
-            on_op_held_u(bus, STUDS_ID, item.material,
-                         self._on_leather_studs)
-
-        # Spiked vambraces (cat 3): imcando hammer + vambraces
-        for item in LEATHER_ITEMS[3]:
-            on_op_held_u(bus, IMCANDO_HAMMER_ID, item.material,
-                         self._on_leather_spiked)
-
-        # Kebbit (cat 10): chisel + kebbit parts
-        # NOTE: chisel+uncut gem is already registered. The held_u
-        # dispatcher tries both orientations, so the kebbit claws/teeth
-        # IDs (7538, 7536) won't collide with gem IDs. If somehow the
-        # chisel+kebbit pair IS a gem pair, the gem handler will fire
-        # first (registered in S1). This is fine because held_u stops
-        # at the first matching handler.
-        for item in LEATHER_ITEMS[10]:
-            on_op_held_u(bus, CHISEL_ID, item.material,
-                         self._on_leather_kebbit)
+        for partner, items in LEATHER_CATEGORIES:
+            handler = partial(self._on_leather, partner=partner, items=items)
+            for material in dict.fromkeys(item.material for item in items):
+                on_op_held_u(bus, partner, material, handler)
 
         # Leather shields: frame + leather (each shield has unique pair)
         for shield in LEATHER_SHIELDS:
@@ -289,7 +258,7 @@ class CraftingPlugin(PluginScript):
                      self._on_glassblowing)
 
         # Thread + needle hint (from OpenRune ThreadOnNeedleItemAction)
-        on_op_held_u(bus, THREAD_ID, needle, self._on_thread_needle)
+        on_op_held_u(bus, THREAD_ID, NEEDLE_ID, self._on_thread_needle)
 
     # ── S3 resolve ──────────────────────────────────────────────
 
@@ -692,53 +661,12 @@ class CraftingPlugin(PluginScript):
     # LEATHER CRAFTING
     # ════════════════════════════════════════════════════════════
 
-    def _on_leather(self, session=None, first_obj=None,
-                    second_obj=None, **_):
-        """held_u: needle + leather material (cats 0,1,4-9,11)."""
-        mat_id = first_obj if first_obj != NEEDLE_ID else second_obj
-        entry = self._leather_cats.get(mat_id)
-        if entry is None:
-            return
-        _, cat_meta, items = entry
-
-        inv = _get_inv(session)
-        if not inv_has(inv, THREAD_ID):
-            mat_name = self._obj_name(mat_id).lower()
-            mes(session,
-                f"You need some thread to make anything out of "
-                f"{mat_name}.")
+    def _on_leather(self, session, *, partner, items, **_):
+        if partner == NEEDLE_ID and not inv_has(_get_inv(session), THREAD_ID):
+            mat_name = self._obj_name(items[0].material).lower()
+            mes(session, f"You need some thread to make anything out of {mat_name}.")
             return
 
-        self._open_leather_menu(session, items, entry)
-
-    def _on_leather_studs(self, session=None, first_obj=None,
-                          second_obj=None, **_):
-        """held_u: studs + leather body/chaps (cat 2)."""
-        entry = self._leather_cats.get(STUDS_ID)
-        if entry is None:
-            return
-        _, _, items = entry
-        self._open_leather_menu(session, items, entry)
-
-    def _on_leather_spiked(self, session=None, first_obj=None,
-                           second_obj=None, **_):
-        """held_u: imcando hammer + vambraces (cat 3)."""
-        entry = self._leather_cats.get(IMCANDO_HAMMER_ID)
-        if entry is None:
-            return
-        _, _, items = entry
-        self._open_leather_menu(session, items, entry)
-
-    def _on_leather_kebbit(self, session=None, first_obj=None,
-                           second_obj=None, **_):
-        """held_u: chisel + kebbit claws/teeth (cat 10)."""
-        entry = self._leather_cats.get(CHISEL_ID)
-        if entry is None:
-            return
-        _, _, items = entry
-        self._open_leather_menu(session, items, entry)
-
-    def _open_leather_menu(self, session, items, cat_entry):
         title = "How many would you like to make?" if len(items) == 1 else "What would you like to make?"
         skill_menu(
             session,
@@ -748,69 +676,52 @@ class CraftingPlugin(PluginScript):
                 SkillOption(item_id=item.product, label=self._obj_name(item.product), recipe=item)
                 for item in items
             ],
-            on_select=lambda player, item, quantity: self._start_leather(player, item, cat_entry, quantity),
+            on_select=partial(self._start_leather, partner=partner),
         )
 
-    def _start_leather(self, session, item, cat_entry, count):
-        """Start the leather production loop."""
-        cat_idx, cat_meta, _ = cat_entry
-        level = session.stats[STAT_CRAFTING][0]
-        if level < item.level:
-            name = self._obj_name(item.product).lower()
-            mes(session, f"You need a Crafting level of {item.level} "
-                f"to make a {name}.")
-            return
-
+    def _can_make_leather(self, session, item, partner, *, selecting=False):
+        if session.stats[STAT_CRAFTING][0] < item.level:
+            if selecting:
+                name = self._obj_name(item.product).lower()
+                mes(session, f"You need a Crafting level of {item.level} to make a {name}.")
+            return False
         inv = _get_inv(session)
         if not inv_has(inv, item.material, item.mat_count):
-            self._leather_material_msg(session, item)
-            return
-
-        if cat_meta.uses_thread and not inv_has(inv, THREAD_ID):
+            if selecting:
+                self._leather_material_msg(session, item)
+            return False
+        if partner == NEEDLE_ID and not inv_has(inv, THREAD_ID):
             mes(session, "You've run out of thread.")
-            return
-
-        # Determine animation: cat 10 (kebbit) has no craft anim
-        anim = LEATHER_ANIM if cat_meta.tool != "chisel" else 0
-
-        production_task.start(session, "crafting_task",
-            count=count,
-            step=lambda player: self._leather_step(player, item, cat_meta),
-            anim=anim,
-            cycle=4,
-            guard=lambda player: inv_has(
-                _get_inv(player), item.material, item.mat_count))
-
-    def _leather_step(self, session, item, cat_meta):
-        inv = _get_inv(session)
-
-        if not inv_has(inv, item.material, item.mat_count):
             return False
-
-        if cat_meta.uses_thread:
-            if not inv_has(inv, THREAD_ID):
-                mes(session, "You've run out of thread.")
-                return False
-            if not inv_has(inv, NEEDLE_ID):
+        if not inv_has(inv, partner):
+            if partner == NEEDLE_ID:
                 mes(session, "You haven't got any more needles.")
-                return False
-
-        level = session.stats[STAT_CRAFTING][0]
-        if level < item.level:
             return False
+        return True
 
-        if cat_meta.tool in ("chisel", "imcando") and not inv_has(inv, cat_meta.trigger_id):
+    def _start_leather(self, session, item, count, *, partner):
+        if not self._can_make_leather(session, item, partner, selecting=True):
+            return
+        production_task.start(
+            session, "crafting_task", count=count, cycle=4,
+            anim=0 if partner == CHISEL_ID else LEATHER_ANIM,
+            guard=lambda player: self._can_make_leather(player, item, partner),
+            step=lambda player: self._leather_step(player, item, partner),
+        )
+
+    def _leather_step(self, session, item, partner):
+        if not self._can_make_leather(session, item, partner):
             return False
         costs = [(item.material, item.mat_count)]
-        if cat_meta.uses_thread and self.rng.randint(0, 5) == 0:
+        if partner in (STUDS_ID, KEBBIT_CLAWS_ID):
+            costs.append((partner, 1))
+        elif partner == NEEDLE_ID and self.rng.randint(0, 5) == 0:
             costs.append((THREAD_ID, 1))
-        if cat_meta.tool == "studs":
-            costs.append((STUDS_ID, 1))
         if not award_skilling_product(session, self.server, STAT_CRAFTING, item.xp,
                                       costs, [(item.product, 1)]):
+            mes(session, "You need some more free inventory space to do this.")
             return False
-        name = self._obj_name(item.product).lower()
-        mes(session, f"You make a {name}.")
+        mes(session, f"You make a {self._obj_name(item.product).lower()}.")
         return True
 
     def _leather_material_msg(self, session, item):

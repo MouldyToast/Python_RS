@@ -46,12 +46,12 @@ __all__ = [
     "CHISEL_ID", "CRUSHED_GEM_ID", "LIMESTONE_ID", "ROCK_ID",
     "LIMESTONE_BRICK_ID",
 
-    "LeatherItemDef", "LEATHER_ITEMS", "LEATHER_ANIM",
+    "LeatherItemDef", "LEATHER_ANIM",
     "LEATHER_CATEGORIES",
     "LeatherShieldDef", "LEATHER_SHIELDS",
     "GlassDef", "GLASS_ITEMS", "GLASSBLOWING_ANIM",
     "NEEDLE_ID", "THREAD_ID", "GLASSBLOWING_PIPE_ID",
-    "STUDS_ID", "IMCANDO_HAMMER_ID", "HAMMER_ID",
+    "STUDS_ID", "KEBBIT_CLAWS_ID", "HAMMER_ID",
 
     "GOLD_JEWELLERY", "SILVER_JEWELLERY", "JewelleryDef",
     "JEWELLERY_ANIM",
@@ -310,24 +310,9 @@ BROODOO_RECIPES = (
 # ════════════════════════════════════════════════════════════════
 # LEATHER CRAFTING
 # ════════════════════════════════════════════════════════════════
-# 12 categories, each with 1–7 products. Categories are identified
-# by which material item was used with the needle (or chisel for
-# cat 10, studs for cat 2, imcando hammer for cat 3).
-#
-# Thread consumption: 1-in-6 chance per craft (random(5)==0).
-# Thread + needle required for cats 0,1,4–9,11.
-# Cat 2 (studded) requires studs (2370) instead of thread.
-# Cat 3 (spiked) requires imcando hammer (10113) instead.
-# Cat 10 (kebbit) uses chisel (1755), no thread/needle.
-#
-# Production cadence: 4-tick (anim at tick 0, product at tick 3).
-#
-# From OpenRune CraftingDefinitions.java: PRODUCTS/MATERIALS/LEVELS/
-# EXPERIENCE parallel arrays. Every id verified rev-239 dump.obj.
-
 LEATHER_ANIM = 1249     # human_leather_crafting (seq.sym ✓)
 STUDS_ID     = 2370     # studs (dump.obj: studs ✓)
-IMCANDO_HAMMER_ID = 10113  # huntingbeast_claws (dump.obj ✓)
+KEBBIT_CLAWS_ID = 10113  # huntingbeast_claws (dump.obj ✓)
 HAMMER_ID    = 2347     # hammer (dump.obj ✓)
 
 
@@ -348,30 +333,11 @@ class LeatherItemDef:
     xp: float
 
 
-# ── Category definitions ────────────────────────────────────────
-# Each category is a tuple of LeatherItemDefs sharing the same
-# material type.  The trigger material id (what the player uses
-# with the needle) determines the category.
-#
-# trigger_id:  the item the player uses on the needle/tool to start
-# tool:        "needle" | "chisel" | "studs" | "imcando"
-# extra_id:    extra tool required (2370 studs, 10113 imcando) or None
-
-@dataclass(frozen=True)
-class _LeatherCat:
-    """Category metadata for the leather menu router."""
-    trigger_id: int          # the material item id
-    tool: str                # "needle", "chisel", "studs", "imcando"
-    extra_id: int = 0        # extra required tool (studs/imcando), 0=none
-    uses_thread: bool = True # whether thread is consumed (1-in-6)
-
-
-# All 12 categories as (category_meta, items_tuple) pairs.
-# The items are in the order OpenRune shows them in the skill menu.
-
-LEATHER_ITEMS = (
-    # ── Cat 0: Soft leather (needle + leather 1741) ─────────────
-    (
+# Each menu pairs a tool or second ingredient with the listed materials.
+# Needles require thread, with one chance in six to spend it per product.
+LEATHER_CATEGORIES = (
+    # Soft leather (needle + leather 1741)
+    (NEEDLE_ID, (
         LeatherItemDef(1059, 1741, 1,  1, 13.8),   # leather gloves
         LeatherItemDef(1061, 1741, 1,  7, 16.25),  # leather boots
         LeatherItemDef(1167, 1741, 1,  9, 18.5),   # leather cowl
@@ -379,93 +345,73 @@ LEATHER_ITEMS = (
         LeatherItemDef(1129, 1741, 1, 14, 25.0),   # leather body
         LeatherItemDef(1095, 1741, 1, 18, 27.0),   # leather chaps
         LeatherItemDef(1169, 1741, 1, 38, 37.0),   # coif
-    ),
-    # ── Cat 1: Hard leather (needle + hard leather 1743) ────────
-    (
+    )),
+    # Hard leather (needle + hard leather 1743)
+    (NEEDLE_ID, (
         LeatherItemDef(1131, 1743, 1, 28, 35.0),   # hardleather body
-    ),
-    # ── Cat 2: Studded (studs 2370 + leather body/chaps) ────────
-    # NOT needle — uses studs. No thread consumed.
-    (
+    )),
+    # Studded (studs 2370 + leather body/chaps)
+    (STUDS_ID, (
         LeatherItemDef(1133, 1129, 1, 41, 40.0),   # studded body (from leather body)
         LeatherItemDef(1097, 1095, 1, 44, 42.0),   # studded chaps (from leather chaps)
-    ),
-    # ── Cat 3: Spiked vambraces (imcando 10113 + vambraces) ────
-    # NOT needle — uses imcando hammer (huntingbeast claws). No thread.
-    (
+    )),
+    # Spiked vambraces (Kebbit claws 10113 + vambraces)
+    (KEBBIT_CLAWS_ID, (
         LeatherItemDef(10077, 1063, 1, 32, 6.0),   # spiked vambraces
         LeatherItemDef(10079, 1065, 1, 32, 6.0),   # green spiked vambs
         LeatherItemDef(10081, 2487, 1, 32, 6.0),   # blue spiked vambs
         LeatherItemDef(10083, 2489, 1, 32, 6.0),   # red spiked vambs
         LeatherItemDef(10085, 2491, 1, 32, 6.0),   # black spiked vambs
-    ),
-    # ── Cat 4: Green d'hide (needle + green d'hide leather 1745) ─
-    (
+    )),
+    # Green d'hide (needle + green d'hide leather 1745)
+    (NEEDLE_ID, (
         LeatherItemDef(1065, 1745, 1, 57,  62.0),  # green d'hide vambs
         LeatherItemDef(1099, 1745, 2, 60, 124.0),  # green d'hide chaps
         LeatherItemDef(1135, 1745, 3, 63, 186.0),  # green d'hide body
-    ),
-    # ── Cat 5: Blue d'hide (needle + blue d'hide leather 2505) ──
-    (
+    )),
+    # Blue d'hide (needle + blue d'hide leather 2505)
+    (NEEDLE_ID, (
         LeatherItemDef(2487, 2505, 1, 66,  70.0),  # blue d'hide vambs
         LeatherItemDef(2493, 2505, 2, 68, 140.0),  # blue d'hide chaps
         LeatherItemDef(2499, 2505, 3, 71, 210.0),  # blue d'hide body
-    ),
-    # ── Cat 6: Red d'hide (needle + red d'hide leather 2507) ────
-    (
+    )),
+    # Red d'hide (needle + red d'hide leather 2507)
+    (NEEDLE_ID, (
         LeatherItemDef(2489, 2507, 1, 73,  78.0),  # red d'hide vambs
         LeatherItemDef(2495, 2507, 2, 75, 156.0),  # red d'hide chaps
         LeatherItemDef(2501, 2507, 3, 77, 234.0),  # red d'hide body
-    ),
-    # ── Cat 7: Black d'hide (needle + black d'hide leather 2509) ─
-    (
+    )),
+    # Black d'hide (needle + black d'hide leather 2509)
+    (NEEDLE_ID, (
         LeatherItemDef(2491, 2509, 1, 79,  86.0),  # black d'hide vambs
         LeatherItemDef(2497, 2509, 2, 82, 172.0),  # black d'hide chaps
         LeatherItemDef(2503, 2509, 3, 84, 258.0),  # black d'hide body
-    ),
-    # ── Cat 8: Snakeskin (needle + snakeskin 6289) ──────────────
-    (
+    )),
+    # Snakeskin (needle + snakeskin 6289)
+    (NEEDLE_ID, (
         LeatherItemDef(6328, 6289,  6, 45, 30.0),  # snakeskin boots
         LeatherItemDef(6330, 6289,  8, 47, 35.0),  # snakeskin vambs
         LeatherItemDef(6326, 6289,  5, 48, 45.0),  # snakeskin bandana
         LeatherItemDef(6324, 6289, 12, 51, 50.0),  # snakeskin chaps
         LeatherItemDef(6322, 6289, 15, 53, 55.0),  # snakeskin body
-    ),
-    # ── Cat 9: Yak-hide (needle + cured yak-hide 10820) ─────────
-    (
+    )),
+    # Yak-hide (needle + cured yak-hide 10820)
+    (NEEDLE_ID, (
         LeatherItemDef(10824, 10820, 1, 43, 32.0),  # yak-hide legs
         LeatherItemDef(10822, 10820, 2, 46, 32.0),  # yak-hide body
-    ),
-    # ── Cat 10: Kebbit (chisel + kebbit claws/teeth) ────────────
-    # NOT needle — uses chisel. No thread consumed.
-    (
-        LeatherItemDef(7539, 7538, 1, 15, 32.5),   # crab helmet (claws)
-        LeatherItemDef(7537, 7536, 1, 15, 32.5),   # crab gauntlets (teeth)
-    ),
-    # ── Cat 11: Xerician (needle + xerician fabric 13383) ───────
-    (
+    )),
+    # Crab (chisel + fresh shell/claw)
+    (CHISEL_ID, (
+        LeatherItemDef(7539, 7538, 1, 15, 32.5),   # crab helmet (shell)
+        LeatherItemDef(7537, 7536, 1, 15, 32.5),   # crab gauntlets (claw)
+    )),
+    # Xerician (needle + xerician fabric 13383)
+    (NEEDLE_ID, (
         LeatherItemDef(13385, 13383, 3, 14,  66.0),  # xerician hat
         LeatherItemDef(13389, 13383, 4, 17,  88.0),  # xerician robe
         LeatherItemDef(13387, 13383, 5, 22, 110.0),  # xerician top
-    ),
+    )),
 )
-
-# Category metadata — parallel to LEATHER_ITEMS, indexed by category.
-LEATHER_CATEGORIES = (
-    _LeatherCat(1741, "needle"),               # 0: soft leather
-    _LeatherCat(1743, "needle"),               # 1: hard leather
-    _LeatherCat(2370, "studs",  extra_id=2370, uses_thread=False),  # 2: studded
-    _LeatherCat(10113, "imcando", extra_id=10113, uses_thread=False),  # 3: spiked
-    _LeatherCat(1745, "needle"),               # 4: green d'hide
-    _LeatherCat(2505, "needle"),               # 5: blue d'hide
-    _LeatherCat(2507, "needle"),               # 6: red d'hide
-    _LeatherCat(2509, "needle"),               # 7: black d'hide
-    _LeatherCat(6289, "needle"),               # 8: snakeskin
-    _LeatherCat(10820, "needle"),              # 9: yak-hide
-    _LeatherCat(1755, "chisel", uses_thread=False),  # 10: kebbit
-    _LeatherCat(13383, "needle"),              # 11: xerician
-)
-
 
 # ════════════════════════════════════════════════════════════════
 # LEATHER SHIELDS
