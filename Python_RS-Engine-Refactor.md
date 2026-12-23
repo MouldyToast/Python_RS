@@ -8,10 +8,8 @@
 
 ## Current checkpoint
 
-**Next action — B1 only.** Read [BrowserWidgetActions](net/browser_widget_actions.py)
-in full. Trace skill menu 270, child 15, slot 1 from browser input through
-the native dialogue handler. Compare pinned OpenRune and fresh TSPS main
-before editing.
+**Complete.** All listed responsibilities are checked. Stop here until a
+new responsibility is agreed.
 
 ## Roadmap
 
@@ -59,22 +57,11 @@ cancellation or failure handling.
 
 - [x] **C8 (6, 7, 9)** — Bound controllers, regions, encounters, drops, zone delivery, observers, sailing, bots and startup registrations to each server. Removed shared live registries. Deck events retain their own cadence. Two native worlds, restart, full suites and live browser login passed. [cb7e158](https://github.com/MouldyToast/Python_RS/commit/cb7e158fdfffe788ac6cd9d651cf6e25eae10b2c)
 
-- [x] **C9 (1, 2)** — Trim now cancels and replaces its queued start. Kept player repeats at T+3, T+7 and every four ticks thereafter, and the T+4 player and helm start for same-tick observer delivery. Removed the log-only timer hook. Interruptions, full Python and Node suites passed. Live login passed on rerun after intermittent Shift-drop failures.
+- [x] **C9 (1, 2)** — Trim now cancels and replaces its queued start. Kept player repeats at T+3, T+7 and every four ticks thereafter, and the T+4 player and helm start for same-tick observer delivery. Removed the log-only timer hook. Interruptions, full Python and Node suites passed. Live login passed on rerun after intermittent Shift-drop failures. [47eddbe](https://github.com/MouldyToast/Python_RS/commit/47eddbee2dddc478ca99482f3bb4fe5f63f209ab)
 
 ### Separate client follow-up
 
-- [ ] **B1. Audit browser modal and production replies (8, 9).**
-  [BrowserWidgetActions](net/browser_widget_actions.py) rejected skill menu
-  270, child 15, slot 1 despite an open modal, a granted pause event and a
-  registered [native handler](api/player_output/dialogs.py). The shared bus
-  only handles replies that reach it. Audit configured buttons and other
-  dialogue interfaces for similar gaps before individual skill refactors.
-
-  **Verify** the full browser-to-native path, including event recording,
-  component and slot permissions, quantity selection, configured-button
-  precedence, stale or duplicate replies, protection and closure. Compare
-  with fresh TSPS main and record its full SHA. Exercise both clients and
-  preserve server-side validation.
+- [x] **B1 (8, 9)** — Verified the existing 270:15:1 cache script through native production selection. Routed main selections, production buttons, configured views, paired shop, Tele Other and tutorial replies through existing handlers with mount and permission checks. Full suites passed, live login on retry. [TSPS main `25f4d55d5cd7c5589a352c620f6e01d9146fc0b0`](https://github.com/RSPSApp/tsps/tree/25f4d55d5cd7c5589a352c620f6e01d9146fc0b0)
 
 ### Original objectives
 

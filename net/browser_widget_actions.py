@@ -4,12 +4,18 @@ from api.script.script_dsl import modal_open
 from engine.events.event_bus import EventBus
 from engine.game.inv import BLANK_OBJECT, INV_BANK, INV_INVENTORY, INV_LOOTING_BAG, INV_WORN
 from content.interfaces.bank import bank_tabs, bank_worn, bank_reorder, bank_incinerator
+from content.interfaces.tournament_supplies.tournament_supplies import WORN_SLOT_COMPS
 from api.player_output.interfaces import IfEvent, InterfaceState
 from net.interface_codecs import pack_combined, unpack_combined
 from net.packet_framing import JagBuf
 
 
 BANK_PAIR = (interfaces.bankmain, interfaces.bankside)
+SHOP_PAIR = (interfaces.shopmain, interfaces.shopside)
+PRODUCTION_INTERFACES = {
+    interfaces.smithing, interfaces.crafting_gold, interfaces.silver_crafting, interfaces.tanner,
+}
+BANK_HIGHLIGHT = pack_combined(*components.bankmain_bank_highlight)
 BANK_GRIDS = {
     components.bankmain_items: INV_BANK,
     components.bankside_items: INV_INVENTORY,
@@ -101,9 +107,10 @@ class BrowserWidgetActions(InterfaceState):
             target = unpack_combined(buf.g4())
             open_interface = self.open_overlay if buf.g1_alt3() == 1 else self.open_modal
             open_interface(group, *target)
+            if self.main_open(group):
+                self.modal = getattr(session, "open_modal_ifaces", None)
             if group in BANK_PAIR:
                 if group == BANK_PAIR[0]:
-                    self.modal = getattr(session, "open_modal_ifaces", None)
                     self.mount_id += 1
                 return {"mountId": self.mount_id}
         elif packet_type == "run_client_script" and int.from_bytes(payload[-4:], "big") in (
@@ -122,6 +129,16 @@ class BrowserWidgetActions(InterfaceState):
             if self.is_open(group):
                 self.set_events(group, child, -1 if start == 65535 else start,
                                 -1 if end == 65535 else end, (ops << 32) | flags)
+
+    def main_open(self, group):
+        root = 161 if self.top_level == -1 else self.top_level
+        child = FRAME_TARGETS.get(root, {}).get("mainmodal")
+        return child is not None and self.modals.get(pack_combined(root, child)) == group
+
+    def owns_main(self, session, group):
+        return (self.main_open(group) and self.modal is not None
+                and self.modal is getattr(session, "open_modal_ifaces", None)
+                and modal_open(session, (group,)))
 
     def pair_open(self, main_group, side_group):
         root = 161 if self.top_level == -1 else self.top_level
@@ -152,6 +169,14 @@ class BrowserWidgetActions(InterfaceState):
         self.prompt = None
         return True
 
+    def tutorial_open(self, session):
+        # The tutorial deliberately makes both bank panels read-only.
+        return (session is not None and self.overlays.get(BANK_HIGHLIGHT) == interfaces.screenhighlight
+                and session.ui.overlays.get(BANK_HIGHLIGHT) == interfaces.screenhighlight
+                and self.pair_open(*BANK_PAIR) and session.main_modal_read_only
+                and self.modal is session.open_modal_ifaces and tuple(self.modal or ()) == BANK_PAIR
+                and session.logged_in)
+
     def owns_pair(self, session):
         return (self.modal is not None and self.modal is getattr(session, "open_modal_ifaces", None)
                 and modal_open(session, BANK_PAIR) and self.pair_open(*BANK_PAIR)
@@ -178,7 +203,7 @@ class BrowserWidgetActions(InterfaceState):
             return False
         if slot == -1:
             if not bus.contains("if_button", uid) or component in (
-                    components.bankmain_tabs, components.bankmain_bank_tut, components.bankmain_gim_storage,
+                    components.bankmain_tabs, components.bankmain_gim_storage,
                     components.bankmain_locks):
                 return False
             if group == interfaces.bankmain and child in bank_worn.COMP_WORN_SLOTS:
@@ -238,7 +263,29 @@ class BrowserWidgetActions(InterfaceState):
         if not (0 <= uid < 1 << 31 and 1 <= op <= 10 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        ops = OVERLAY_OPS.get((group, child))
+        component = group, child
+        if group == interfaces.screenhighlight:
+            return (self.tutorial_open(session)
+                    and op == 1 and bus.contains("if_button", uid)
+                    and self.granted(session, component, slot, IfEvent.Op1))
+        if (group in SHOP_PAIR and self.pair_open(*SHOP_PAIR) and modal_open(session, SHOP_PAIR)
+                and self.modal is session.open_modal_ifaces):
+            if slot == -1:
+                return op == 1 and bus.contains("if_button", uid)
+            return (bus.contains("if_buttonx", uid)
+                    and self.granted(session, component, slot, IfEvent.Op1 << (op - 1)))
+        if bus.contains("configured_button", uid):
+            if not self.owns_main(session, group) or session.main_modal_data is None:
+                return False
+            if slot == -1:
+                if component == components.tournament_supplies_loadout_apply:
+                    return op == 1
+                return component in WORN_SLOT_COMPS.values() and op == 10
+            return self.granted(session, component, slot, IfEvent.Op1 << (op - 1))
+        if group in PRODUCTION_INTERFACES or group == interfaces.teleport_other:
+            return (slot == -1 and op == 1 and self.owns_main(session, group)
+                    and bus.contains("if_button", uid))
+        ops = OVERLAY_OPS.get(component)
         if ops:
             return slot == -1 and op in ops and self.contains_overlay(group) and bus.contains("if_button", uid)
         if group in (interfaces.fairyrings, interfaces.fairyrings_log):
@@ -306,13 +353,27 @@ class BrowserWidgetActions(InterfaceState):
         return (mounted and self.has_event(group, child, slot, IfEvent.IfScriptTrigger)
                 and bus.contains("if_script_trigger", uid))
 
-    def allows_resume(self, uid, slot, bus):
+    def allows_resume(self, uid, slot, bus, session=None):
         if not (0 <= uid < 1 << 31 and -1 <= slot < 65535):
             return False
         group, child = unpack_combined(uid)
-        if not self.has_event(group, child, slot, IfEvent.PauseButton) or not bus.contains("pause_button", group):
+        if not bus.contains("pause_button", group):
             return False
-        return self.modals.get(CHAT_MODAL) == group or (group in SAILING_INTERFACES and self.is_open(group))
+        # Tele Other uses the same two static buttons for IF_BUTTON and resume.
+        if group == interfaces.teleport_other:
+            return slot == -1 and self.allows_action(uid, 1, slot, bus, session)
+        if not self.has_event(group, child, slot, IfEvent.PauseButton):
+            return False
+        if session is None:
+            return self.modals.get(CHAT_MODAL) == group or (group in SAILING_INTERFACES and self.is_open(group))
+        if self.modals.get(CHAT_MODAL) == group:
+            return (session.ui.modals.get(CHAT_MODAL) == group
+                    and session.ui.has_event(group, child, slot, IfEvent.PauseButton))
+        if group == interfaces.screenhighlight:
+            return self.tutorial_open(session) and session.ui.has_event(group, child, slot, IfEvent.PauseButton)
+        if self.main_open(group):
+            return self.owns_main(session, group) and session.ui.has_event(group, child, slot, IfEvent.PauseButton)
+        return group in SAILING_INTERFACES and self.is_open(group)
 
     def is_open(self, group):
         return self.contains_overlay(group) or self.contains_modal(group)
