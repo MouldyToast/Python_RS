@@ -4,32 +4,22 @@
 
 ## Current checkpoint
 
-**A1 payment and rewards remains open.** Start at
-[award_skilling_product](api/skills/skilling_products.py). Compare the
-exchange followed by one XP award with pinned [SkillingProducts]. Verify
-the migrated Crafting, Cooking, Herblore and Runecrafting callers. Preserve distinct ordering for gem messages, chemistry
-charges, two XP drops, fermentation and workbench inventory updates.
+**A1 cancellation.** Start at [production_task](api/skills/production_task.py)
+`cancel_others` and `cancel_tasks`. Trace [if_close](api/player_output/ui_api.py),
+movement, death and logout into task cleanup. Compare [PlayerQueueProcessor]
+protection, expiry and strong versus weak interruption with [FletchingAction]
+and [AnvilSmithingScript].
 
-Recheck [Fletching](content/skills/fletching/fletching.py) `_make` against
-[FletchingAction] and [Smithing](content/skills/smithing/smithing.py)
-`_smith_step` and `_smelt_step` against [AnvilSmithingScript], [SmeltingScript]
-and [CannonBallScript]. Verify [payments](tests/test_recipe_exchanges.py),
-[overflow and retry](tests/test_food.py), [Superheat](tests/test_magic_content_discovery.py)
-and the full suites before advancing to cancellation. Keep A2 pending.
+Exercise drop, equip, walking, menu replacement, death and logout through
+live handlers as well as direct fixture changes. Verify that stale callbacks
+cannot clear replacement tasks or award products twice. Keep A2 pending.
 
 ## A. Shared behaviour
 
-- [ ] **A1. Fletching and Smithing comparison.** Payment verification and cancellation remain. Fletching and Smithing share inventory-first awards. Random yields scale XP, failed iron consumes ore alone and Superheat has separate rune and Magic XP ordering.
+- [ ] **A1. Fletching and Smithing comparison.** Cancellation remains. [Skill products](api/skills/skilling_products.py) replace duplicate exchange and XP calls following [SkillingProducts]. Overflow and retry tests cover one award per paid batch. Failed iron consumes ore only.
 - [ ] **A2. Material availability.** Compare complete makes across skills and item charging. Establish the unit, eligible stacks, repeated costs and alternatives before sharing arithmetic. Preserve menu limits and recheck at payment.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
-
-### A1 cancellation after payment
-
-Compare [production_task](api/skills/production_task.py) with [PlayerQueueProcessor]
-for protected expiry and strong versus weak interruption. Check actual drop,
-equip, walk, menu replacement, death and logout against direct fixture mutation.
-Verify that stale callbacks cannot clear newer tasks or award twice.
 
 ### A2 comparisons
 
