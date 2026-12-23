@@ -762,19 +762,26 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertIsNotNone(getattr(session, "pending_skill_menu", None), trace)
         self.assertTrue(all(option.recipe.material == 1511 for option in session.pending_skill_menu.options))
 
-        await page.keyboard.down("Shift")
-        await page.mouse.click(*points["385"], button="right")
-        await page.wait_for_function("() => window.testWidgetsOverlay().menu?.entries[0]?.option === 'Drop'", timeout=5000)
-        await page.keyboard.press("Escape")
-        await page.mouse.click(*points["385"])
-        await page.keyboard.up("Shift")
+        # The server can open skillmulti before the browser applies its widget updates.
+        await page.wait_for_function("""() => window.testWidgetsOverlay().hitRects.some(
+            ({widget}) => widget.groupId === 270 && widget.onOp?.length)""", timeout=5000)
         drop = {"uid": 149 << 16, "op": 7, "slot": 3, "itemId": 385, "type": "widget_action"}
-        for _ in range(30):
-            if session.debug_inv[3] is None and drop in trace["widgetPackets"]:
-                break
-            await asyncio.sleep(0.1)
-        self.assertIsNone(session.debug_inv[3], trace)
-        self.assertIn(drop, trace["widgetPackets"])
+        await page.keyboard.down("Shift")
+        try:
+            await page.mouse.click(*points["385"], button="right")
+            await page.wait_for_function(
+                "() => window.testWidgetsOverlay().menu?.entries[0]?.option === 'Drop'", timeout=5000)
+            await page.keyboard.press("Escape")
+            await page.mouse.click(*points["385"])
+            # Releasing Shift rebuilds the actions checked by the queued onOp listener.
+            for _ in range(30):
+                if session.debug_inv[3] is None and drop in trace["widgetPackets"]:
+                    break
+                await asyncio.sleep(0.1)
+            self.assertIsNone(session.debug_inv[3], trace)
+            self.assertIn(drop, trace["widgetPackets"])
+        finally:
+            await page.keyboard.up("Shift")
 
         flipped = await self.click_submenu(page, points["13280"], "Features", "Search")
         self.assertTrue(flipped)
@@ -788,6 +795,8 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertIn(search, trace["widgetPackets"])
 
         await page.mouse.click(*points["946"], button="right")
+        await page.wait_for_function(
+            "() => window.testWidgetsOverlay().menu?.entries[0]?.option === 'Use'", timeout=5000)
         await page.mouse.click(*use)
         await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
         loc = await self.wait_for_scenery(page, """async ([playerX, playerZ]) => {
