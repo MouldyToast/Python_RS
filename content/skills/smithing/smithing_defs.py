@@ -285,7 +285,7 @@ def gold_smelting_xp(session, gauntlet_id, base_xp):
 
 
 # ── cannonball smithing (furnace, ammo mould) ─────────────────
-# 1 steel bar → 4 cannonballs (8 with double ammo mould).
+# Each batch uses 1 steel bar for 4 cannonballs or 2 for 8 with the double mould.
 # Requires ammo mould in inventory (not consumed).
 # obj.sym verified: mcannonball (2), ammo_mould (4),
 # double_ammo_mould (27012).

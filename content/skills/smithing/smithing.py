@@ -9,7 +9,7 @@ from api.player_output.dialogs import SkillOption, bind_make_quantity, init_make
 from api.player_output.ui_api import close_modals, if_open_main_modal, mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
-from api.skills.recipe_definitions import item_name, positive_quantity, units_available
+from api.skills.recipe_definitions import item_name, material_totals, positive_quantity, units_available
 from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_SMITHING
 from api.inv_plugin.inventory_api import inv_exchange
@@ -60,11 +60,8 @@ class _Smelt:
     name: str           # "Bronze bar"
     level: int
     xp: float
-    materials: tuple    # ((obj_id, count, name), ...)
     symbol: str
-
-    def missing_input(self, inv):
-        return next((row for row in self.materials if not inv_has(inv, row[0], row[1])), None)
+    materials: tuple[tuple[int, int], ...] = ()  # Cannonball costs depend on the held mould.
 
 
 def _aan(name):
@@ -158,12 +155,13 @@ class SmithingPlugin(SkillPlugin):
             for mat_sym, count in mats:
                 mid = resolve_sym("obj", mat_sym)
                 positive_quantity(count, f"Smelting {bar_sym} cost for {mat_sym}")
-                resolved_mats.append((mid, count, item_name(server, mid)))
+                item_name(server, mid)
+                resolved_mats.append((mid, count))
             self._smelt.append(_Smelt(
                 obj_id=bar_id,
                 name=item_name(server, bar_id),
                 level=level, xp=xp,
-                materials=tuple(resolved_mats), symbol=bar_sym))
+                materials=material_totals(resolved_mats), symbol=bar_sym))
 
         self._hammer_ids = frozenset(
             resolve_sym("obj", s) for s in HAMMERS)
@@ -180,12 +178,11 @@ class SmithingPlugin(SkillPlugin):
             item_name(server, tool)
         positive_quantity(CANNONBALL_QTY, CANNONBALL)
         positive_quantity(CANNONBALL_DOUBLE_QTY, f"{CANNONBALL} double mould")
-        steel_name = item_name(server, self._steel_bar_id)
         self._cannonball_smelt = _Smelt(
             obj_id=self._cannonball_id,
             name=item_name(server, self._cannonball_id),
             level=CANNONBALL_LEVEL, xp=CANNONBALL_XP,
-            materials=((self._steel_bar_id, 1, steel_name),), symbol=CANNONBALL)
+            symbol=CANNONBALL)
 
         # Reverse lookup: bar obj_id → _Bar, for use-bar-on-anvil.
         self._bar_by_obj = {b.obj_id: b for b in self._bars.values()}
@@ -226,8 +223,6 @@ class SmithingPlugin(SkillPlugin):
         # opens; the production loop takes over from the button click.
         if node == "anvil":
             self._open_anvil(session)
-        elif self._should_cannonball(session):
-            self._open_cannonball(session)
         else:
             self._open_smelt(session)
 
@@ -337,108 +332,106 @@ class SmithingPlugin(SkillPlugin):
         return True
 
     def _open_smelt(self, session):
-        skill_menu(
-            session,
-            title="What would you like to smelt?",
-            mode=MODE_SMELT,
-            options=[
-                SkillOption(item_id=item.obj_id, label=item.name, recipe=item)
-                for item in self._smelt
-            ],
-            on_select=self._start_smelt,
-        )
-
-    # ── furnace: cannonball pre-emption ─────────────────────────
-
-    def _should_cannonball(self, session):
         inv = _get_inv(session)
-        return (inv_has(inv, self._steel_bar_id)
-                and (inv_has(inv, self._ammo_mould_id) or inv_has(inv, self._double_mould_id))
-                and not any(bar.missing_input(inv) is None for bar in self._smelt))
-
-    def _open_cannonball(self, session):
-        smelt = self._cannonball_smelt
-        skill_menu(
-            session,
-            title="How many bars would you like to smith?",
-            mode=MODE_SMELT,
-            options=[SkillOption(item_id=smelt.obj_id, label=smelt.name, recipe=smelt)],
-            on_select=self._start_smelt,
-        )
+        # Keep bar slots stable, including unavailable choices with refusal messages.
+        options = [
+            SkillOption(item_id=bar.obj_id, label=bar.name, recipe=bar,
+                        max_quantity=units_available(inv, bar.materials))
+            for bar in self._smelt
+        ]
+        title = "What would you like to smelt?"
+        batch = self._cannonball_batch(inv)
+        if batch and inv_has(inv, self._steel_bar_id) and not any(o.max_quantity for o in options):
+            costs, _ = batch
+            ball = self._cannonball_smelt
+            title = "How many batches would you like to smith?"
+            options = [SkillOption(item_id=ball.obj_id, label=ball.name, recipe=ball,
+                                   max_quantity=units_available(inv, costs))]
+        skill_menu(session, title=title, mode=MODE_SMELT, options=options, on_select=self._start_smelt)
 
     def _start_smelt(self, session, smelt, qty):
-        if not self._can_smelt(session, smelt):
+        batch = self._checked_batch(session, smelt)
+        if not batch:
+            return
+        _, _, available = batch
+        count = min(qty, available)
+        if not count:
             return
         is_cball = smelt.obj_id == self._cannonball_id
         cycle = CANNONBALL_CYCLE if is_cball else PRODUCTION_CYCLE
         production_task.start(session, "smithing_task",
-            count=qty,
+            count=count,
             step=lambda player: self._smelt_step(player, smelt),
             anim=SEQ_SMELT,
             sound=SYNTH_SMELT,
             cycle=cycle,
             animations=((4, SEQ_PICKUP), (CANNONBALL_CYCLE, SEQ_PICKUP)) if is_cball else (),
-            guard=lambda player: self._can_smelt(player, smelt))
+            guard=lambda player: self._checked_batch(player, smelt) is not None)
 
     # ── furnace: the smelt loop ─────────────────────────────────
 
     def _cannonball_batch(self, inv):
         if inv_has(inv, self._double_mould_id):
-            return 2, CANNONBALL_DOUBLE_QTY
-        return 1, CANNONBALL_QTY
+            return ((self._steel_bar_id, 2),), CANNONBALL_DOUBLE_QTY
+        if inv_has(inv, self._ammo_mould_id):
+            return ((self._steel_bar_id, 1),), CANNONBALL_QTY
+        return None
 
-    def _can_smelt(self, session, smelt):
+    def _checked_batch(self, session, smelt):
         if session.stats[self.STAT][0] < smelt.level:
             mes(session,
                 f"You need a Smithing level of at least {smelt.level} "
                 f"to smelt {smelt.name.lower()}s.")
-            return False
+            return None
         inv = _get_inv(session)
         if smelt.obj_id == self._cannonball_id:
-            if not (inv_has(inv, self._ammo_mould_id)
-                    or inv_has(inv, self._double_mould_id)):
-                mes(session,
-                    "You need an ammo mould to make cannonballs.")
-                return False
-            bars, _ = self._cannonball_batch(inv)
-            if inv_count(inv, self._steel_bar_id) < bars:
-                mes(session,
-                    "You don't have enough steel bars.")
-                return False
-            return True
-        missing = smelt.missing_input(inv)
-        if missing:
-            _, count, name = missing
-            mes(session, f"You need {count} {name.lower()}{'s' if count > 1 else ''} "
+            batch = self._cannonball_batch(inv)
+            if not batch:
+                mes(session, "You need an ammo mould to make cannonballs.")
+                return None
+            costs, qty = batch
+        else:
+            costs, qty = smelt.materials, 1
+
+        available = units_available(inv, costs)
+        if available:
+            return costs, qty, available
+        if smelt.obj_id == self._cannonball_id:
+            mes(session, "You don't have enough steel bars.")
+        else:
+            item, count = next((item, n) for item, n in costs if not inv_has(inv, item, n))
+            name = item_name(self.server, item).lower()
+            mes(session, f"You need {count} {name}{'s' if count > 1 else ''} "
                          f"to smelt {_aan(smelt.name.lower())}.")
-            return False
-        return True
+        return None
 
     def _smelt_step(self, session, smelt):
-        if not self._can_smelt(session, smelt):
+        batch = self._checked_batch(session, smelt)
+        if not batch:
             return False
-        if smelt.obj_id == self._cannonball_id:
-            bars, qty = self._cannonball_batch(_get_inv(session))
-            if not award_skilling_product(session, self.server, self.STAT, smelt.xp * bars,
-                                          [(self._steel_bar_id, bars)], [(smelt.obj_id, qty)]):
-                mes(session, "You need some more free inventory space to do this.")
-                return False
-            mes(session, "You make some cannonballs.")
-            return True
-
-        costs = [(obj, count) for obj, count, _ in smelt.materials]
-        if (smelt.symbol == "iron_bar" and not inv_has(session.worn or (), self._ring_id)
-                and self.rng.random() >= 0.5):
+        # Recount at payment so a changed mould or dwindling stock ends the run
+        # on its last payable attempt, including a failed iron roll.
+        costs, qty, available = batch
+        cannonballs = smelt.obj_id == self._cannonball_id
+        if (not cannonballs and smelt.symbol == "iron_bar"
+                and not inv_has(session.worn or (), self._ring_id) and self.rng.random() >= 0.5):
             if not inv_exchange(session, self.server, costs, ()):
                 return False
             mes(session, "The ore is too impure and you fail to refine it.")
-            return True
+            return available > 1
 
         xp = smelt.xp
-        if smelt.symbol == "gold_bar":
+        if cannonballs:
+            xp *= costs[0][1]
+        elif smelt.symbol == "gold_bar":
             xp = gold_smelting_xp(session, self._gauntlet_id, xp)
-        if not award_skilling_product(session, self.server, self.STAT, xp, costs, [(smelt.obj_id, 1)]):
+        if not award_skilling_product(session, self.server, self.STAT, xp, costs, [(smelt.obj_id, qty)]):
+            if cannonballs:
+                mes(session, "You need some more free inventory space to do this.")
             return False
-        first_mat = smelt.materials[0][2].lower()
-        mes(session, f"You smelt the {first_mat} in the furnace.")
-        return True
+        if cannonballs:
+            mes(session, "You make some cannonballs.")
+        else:
+            first_mat = item_name(self.server, costs[0][0]).lower()
+            mes(session, f"You smelt the {first_mat} in the furnace.")
+        return available > 1

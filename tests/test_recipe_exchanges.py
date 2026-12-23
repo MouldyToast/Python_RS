@@ -575,6 +575,91 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 2), 8)
         self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 5120)
 
+    def test_furnace_limits_each_bar_by_ore_and_recounts_coal_on_reply(self):
+        plugin = self.furnace()
+        self.backpack[:8] = [(440, 1)] * 3 + [(453, 1)] * 5
+        plugin.dispatch(self.player, node="furnace")
+        menu = self.player.pending_skill_menu
+        self.assertEqual([o.max_quantity for o in menu.options], [0, 3, 0, 2, 0, 0, 0, 0])
+        self.backpack[6:8] = [None, None]
+        self.reply(28, slot=3)
+        self.assertEqual(self.player.smithing_task.count, 1)
+        self.backpack[6:8] = [(453, 1)] * 2
+        self.ticks(10)
+        self.assertIsNone(self.player.smithing_task)
+        self.assertEqual(inv_count(self.backpack, 2353), 1)
+        self.assertEqual(inv_count(self.backpack, 453), 3)
+        self.assertEqual(inv_count(self.backpack, 440), 2)
+
+    def test_double_mould_leaves_odd_bar_and_cannot_start_an_incomplete_batch(self):
+        plugin = self.furnace()
+        self.backpack[:4] = [(plugin._double_mould_id, 1)] + [(2353, 1)] * 3
+        plugin.dispatch(self.player, node="furnace")
+        self.assertEqual(self.player.pending_skill_menu.options[0].max_quantity, 1)
+        self.reply(28)
+        self.ticks(8)
+        self.assertIsNone(self.player.smithing_task)
+        self.assertEqual(inv_count(self.backpack, 2353), 1)
+        self.assertEqual(inv_count(self.backpack, 2), 8)
+        plugin.dispatch(self.player, node="furnace")
+        with patch("content.skills.smithing.smithing.mes") as message:
+            self.reply(28)
+            message.assert_called_once_with(self.player, "You don't have enough steel bars.")
+        self.assertIsNone(self.player.smithing_task)
+
+    def test_mould_change_at_reply_caps_runs_in_both_directions(self):
+        plugin = self.furnace()
+        single, double = plugin._ammo_mould_id, plugin._double_mould_id
+        for before, after, limit, balls in ((single, double, 4, 16), (double, single, 2, 8)):
+            with self.subTest(before=before):
+                self.backpack.clear()
+                self.backpack[:5] = [(before, 1)] + [(2353, 1)] * 4
+                plugin.dispatch(self.player, node="furnace")
+                self.assertEqual(self.player.pending_skill_menu.max_quantity, limit)
+                self.backpack[0] = (after, 1)
+                self.reply(28)
+                self.assertEqual(self.player.smithing_task.count, 2)
+                self.ticks(16)
+                self.assertIsNone(self.player.smithing_task)
+                self.assertEqual(inv_count(self.backpack, 2), balls)
+                self.assertEqual(inv_count(self.backpack, 2353), 4 - balls // 4)
+                self.assertEqual(self.backpack[0], (after, 1))
+
+    def test_cannonball_payment_uses_current_mould_or_stops_without_spending(self):
+        plugin = self.furnace()
+        for mould, bars, spent in ((plugin._double_mould_id, 3, 2),
+                                  (plugin._double_mould_id, 1, 0), (None, 2, 0)):
+            with self.subTest(mould=mould, bars=bars):
+                self.backpack.clear()
+                self.backpack[0] = (plugin._ammo_mould_id, 1)
+                self.backpack[1:1 + bars] = [(2353, 1)] * bars
+                xp = self.player.stats[plugin.STAT][1]
+                plugin.dispatch(self.player, node="furnace")
+                self.reply(28)
+                self.ticks(7)
+                self.backpack[0] = (mould, 1) if mould else None
+                self.ticks(1)
+                self.assertIsNone(self.player.smithing_task)
+                self.assertEqual(inv_count(self.backpack, 2353), bars - spent)
+                self.assertEqual(inv_count(self.backpack, 2), 4 * spent)
+                self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 2560 * spent)
+
+    def test_restock_requires_fresh_selection_and_walk_cancels_payment(self):
+        plugin = self.furnace()
+        self.backpack[:2] = [(440, 1), (453, 1)]
+        plugin.dispatch(self.player, node="furnace")
+        self.assertEqual(self.player.pending_skill_menu.options[3].max_quantity, 0)
+        self.backpack[2] = (453, 1)
+        self.reply(1, slot=3)
+        self.assertIsNone(getattr(self.player, "smithing_task", None))
+        plugin.dispatch(self.player, node="furnace")
+        self.reply(1, slot=3)
+        self.ticks(4)
+        self.walk_click()
+        self.ticks(5)
+        self.assertIsNone(self.player.smithing_task)
+        self.assertEqual(self.backpack[:3], [(440, 1), (453, 1), (453, 1)])
+
     def test_iron_failure_consumes_only_ore_and_ring_prevents_a_second_roll(self):
         plugin = self.furnace()
         self.backpack[:2] = [(440, 1)] * 2
@@ -582,7 +667,8 @@ class RecipeTests(BankTestCase):
         plugin.rng = Mock()
         plugin.rng.random.return_value = 0.9
         plugin.dispatch(self.player, node="furnace")
-        self.reply(2, slot=1)
+        self.reply(28, slot=1)
+        self.assertEqual(self.player.smithing_task.count, 2)
         self.ticks(5)
         self.assertEqual(inv_count(self.backpack, 440), 1)
         self.assertEqual(inv_count(self.backpack, 2351), 0)
@@ -590,6 +676,7 @@ class RecipeTests(BankTestCase):
         self.worn[12] = (plugin._ring_id, 1)
         self.ticks(5)
         plugin.rng.random.assert_called_once()
+        self.assertIsNone(self.player.smithing_task)
         self.assertEqual(inv_count(self.backpack, 2351), 1)
         self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 1250)
 
