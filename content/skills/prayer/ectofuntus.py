@@ -2,17 +2,17 @@
 
 import logging
 
-from api.inv_plugin.inventory_api import inv_exchange, inv_grant
+from api.inv_plugin.inventory_api import inv_exchange, inv_grant, inv_replace_one
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     on_op_loc, on_op_loc_u, on_op_held,
 )
-from api.player_output.output import _play_player_anim, _synth_sound
+from api.player_output.output import _play_player_anim
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_PRAYER, base_level
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
-from engine.game.inv import _get_inv, inv_send, inv_has, inv_count
+from engine.game.inv import _get_inv, inv_has
 
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
 
@@ -63,9 +63,12 @@ class EctofuntusScript(PluginScript):
         bus.subscribe_if_absent(
             "loc_op2", LOC_TRAPDOOR_OPEN, self._trapdoor_close)
 
-        # ── bonemeal pot "Empty" (iop1 on bonemeal pots) ──────────
-        for bm_id in BONEMEAL_POTS:
-            on_op_held(bus, 1, bm_id, self._empty_bonemeal)
+        # Some bonemeal pots have no grinding recipe but still offer Empty.
+        for name, obj in server.entity_defs.objs_by_sym.items():
+            if name.startswith("pot_bonemeal") or obj.id == OBJ_BUCKET_SLIME:
+                for op, label in obj.iops.items():
+                    if label == "Empty":
+                        on_op_held(bus, op, obj.id, self._empty_container)
 
         production_task.bind(bus, "slime_task")
 
@@ -227,18 +230,15 @@ class EctofuntusScript(PluginScript):
                      f"(+{bone_def.xp * ECTO_XP_MULT if bone_def else 0} xp, "
                      f"tokens={tokens})")
 
-    # ── bonemeal pot "Empty" iop1 ──────────────────────────────────
-
-    def _empty_bonemeal(self, session, slot=-1, obj_id=-1, **_):
+    def _empty_container(self, session, slot, obj_id, **_):
         inv = _get_inv(session)
-        if not (0 <= slot < len(inv)):
+        if not inv.matches(slot, obj_id) or inv[slot][1] <= 0:
             return
-        entry = inv[slot]
-        if entry is None or entry[0] != obj_id:
+        bucket = obj_id == OBJ_BUCKET_SLIME
+        if not inv_replace_one(session, slot, obj_id, OBJ_BUCKET_EMPTY if bucket else OBJ_POT_EMPTY):
+            mes(session, "You don't have enough inventory space.")
             return
-        inv[slot] = (OBJ_POT_EMPTY, 1)
-        inv_send(session, inv)
-        mes(session, "You empty the pot.")
+        mes(session, "You empty the bucket." if bucket else "You empty the pot.")
 
     # ── trapdoor ───────────────────────────────────────────────────
 

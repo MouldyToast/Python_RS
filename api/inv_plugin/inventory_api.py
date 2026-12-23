@@ -21,6 +21,21 @@ def inv_exchange(session, server, costs, outputs, *, slot=None):
     return True
 
 
+def inv_replace_one(session, slot, obj_id, replacement):
+    """Return one non-stackable item in the selected slot unless a remainder occupies it."""
+    inv = inventory._get_inv(session)
+    planned = inventory.inv_plan_removal(inv, [(obj_id, 1)], slot=slot)
+    if planned is None:
+        return False
+    target = slot if planned[slot] is None else planned.first_free()
+    if target is None:
+        return False
+    planned[target] = (replacement, 1)
+    inv.apply(planned)
+    inventory.inv_send(session, inv)
+    return True
+
+
 def bank_exchange(session, server, costs, outputs):
     bank = inventory.get_inv(session, inventory.INV_BANK)
     if not exchange_banked_items(session, server, bank, costs, outputs):

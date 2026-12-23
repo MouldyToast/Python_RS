@@ -33,6 +33,7 @@ from net.player_info import PlayerInfoState
 from net.protocol import encode_if_set_events, encode_inv_full, encode_inv_partial, encode_varp
 
 from tests.bank_fixture import BankPacketTestCase
+from tests.fixtures import item_definitions
 
 
 class PrayerPacketTests(BankPacketTestCase):
@@ -230,12 +231,12 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
             world, Mock(), logout, inputs, PlayerMainProcess(self.bus, combat, Mock(), Mock()),
             Mock(process=AsyncMock()), {1: player}, bus=self.bus, combat_system=combat,
         )
-        server = SimpleNamespace(bus=self.bus, combat_system=combat)
+        server = SimpleNamespace(bus=self.bus, combat_system=combat, entity_defs=item_definitions())
         combat.equip_ctx = SimpleNamespace(server=server)
         PluginScan(("api.inv_plugin", "content.skills.prayer")).start(self.bus, server)
 
-    def click(self, slot, item):
-        packet, payload = client_encoders.if_buttonx(149 << 16, 2, slot, item)
+    def click(self, slot, item, *, op=2):
+        packet, payload = client_encoders.if_buttonx(149 << 16, op, slot, item)
         self.player.incoming_packets.append((packet[0], payload))
 
     def assert_result(self, slot, sequence, sound, message, centi_xp, *, before=()):
@@ -286,6 +287,71 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Defence level of 70", script._check_requirements(self.player, piety))
         self.player.stats[STAT_DEFENCE] = [5, threshold]
         self.assertIsNone(script._check_requirements(self.player, piety))
+
+    def test_empty_registered_for_all_pots_and_slime_only_on_the_dump_option(self):
+        pots = {obj.id for obj in item_definitions().objs.values()
+                if obj.sym_name.startswith("pot_bonemeal")}
+        self.assertEqual(len(pots), 33)
+        for obj_id in pots | {4286}:
+            with self.subTest(obj_id=obj_id):
+                self.assertEqual(item_definitions().objs[obj_id].iops[4], "Empty")
+                self.assertFalse(self.bus.contains("held_op1", obj_id))
+                self.inv[3] = (obj_id, 1)
+                self.assertTrue(self.bus.publish("held_op4", obj_id, session=self.player,
+                                                 slot=3, obj_id=obj_id))
+                self.assertEqual(self.inv[3], (1925 if obj_id == 4286 else 1931, 1))
+
+    async def test_empty_keeps_clicked_slot_and_stale_repeat_only_resyncs(self):
+        self.inv[0] = self.inv[3] = (4255, 1)
+        self.inv.clear_modified()
+        self.click(3, 4255, op=6)
+        self.click(3, 4255, op=6)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.inv[0], (4255, 1))
+        self.assertIsNone(self.inv[1])
+        self.assertEqual(self.inv[3], (1931, 1))
+        self.assertEqual([c.args for c in self.player.packet_writer.send_raw.call_args_list], [
+            encode_inv_partial(INV_INVENTORY, self.inv, [3])[:2],
+            social_codecs.game_message("You empty the pot."),
+            encode_inv_full(INV_INVENTORY, self.inv)[:2],
+        ])
+
+    async def test_empty_slime_keeps_remainder_and_returns_one_bucket(self):
+        self.inv[3] = item_stack(4286, 2, {"source": 7})
+        self.inv.clear_modified()
+        self.click(3, 4286, op=6)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.inv[3], (4286, 1))
+        self.assertEqual(item_meta(self.inv[3]), {"source": 7})
+        self.assertEqual(self.inv[1], (1925, 1))
+        self.assertEqual([c.args for c in self.player.packet_writer.send_raw.call_args_list], [
+            encode_inv_partial(INV_INVENTORY, self.inv, [1, 3])[:2],
+            social_codecs.game_message("You empty the bucket."),
+        ])
+
+    async def test_full_backpack_refuses_stack_but_can_empty_a_single_pot(self):
+        self.inv[:] = [(4255, 1)] * len(self.inv)
+        stack = self.inv[3] = item_stack(4255, 2, {"source": 7})
+        self.inv.clear_modified()
+        self.click(3, 4255, op=6)
+        await self.cycle.run_cycle()
+        self.assertIs(self.inv[3], stack)
+        self.assertFalse(self.inv.modified)
+        self.player.packet_writer.send_raw.assert_called_once_with(
+            *social_codecs.game_message("You don't have enough inventory space."), context="MESSAGE_GAME")
+        self.click(2, 4255, op=6)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.inv[2], (1931, 1))
+        self.assertIs(self.inv[3], stack)
+
+    def test_empty_rejects_stale_and_zero_count_slots_without_feedback(self):
+        self.inv[0] = (4255, 1)
+        self.inv[3] = (4255, 0)
+        self.inv.clear_modified()
+        for slot in (-1, 1, 3, 4, len(self.inv)):
+            self.bus.publish("held_op4", 4255, session=self.player, slot=slot, obj_id=4255)
+        self.assertFalse(self.inv.modified)
+        self.player.packet_writer.send_raw.assert_not_called()
 
     def test_loader_preserves_remaining_stack_and_refuses_a_second_load(self):
         self.inv[0] = item_stack(526, 2, {"source": 7})
