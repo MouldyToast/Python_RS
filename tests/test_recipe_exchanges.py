@@ -293,26 +293,106 @@ class RecipeTests(BankTestCase):
                     rng.assert_called_once_with(0, 5)
                 self.assertEqual(self.backpack[:3], [(item.product, 1), (1733, 1), (1734, 1 + roll)])
 
-    def test_chemistry_last_charge_only_spent_after_successful_exchange(self):
-        from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
+    def wear_chemistry(self, charges):
+        from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_FRONT
+        from api.inv_plugin.combat_equipment_ops import EquipCtx
         from content.skills.herblore.herblore import HerblorePlugin
 
         plugin = HerblorePlugin()
         plugin.startup(self.bus, self.server)
+        self.server.combat_system.equip_ctx = EquipCtx(
+            EquipmentDefs(self.server.entity_defs), self.server, None, None, None)
         self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
-        self.player.varps.set_varbit(plugin._CHEM_VARBIT, 1)
+        self.player.varps.set_varbit(plugin._CHEM_VARBIT, charges)
         self.worn[WEARPOS_FRONT] = (21163, 1)
-        self.backpack[:2] = [(91, 1), (221, 1)]
-        with patch.object(plugin.rng, "randint", return_value=1):
+        self.player.player_info_state.worn_objs[WEARPOS_FRONT] = 21163
+        return plugin
+
+    def test_chemistry_last_charge_only_spent_after_successful_exchange(self):
+        from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
+        from api.skills import skill_xp
+
+        plugin = self.wear_chemistry(1)
+        xp = self.player.stats[plugin.STAT][1]
+        events = []
+        add_xp = skill_xp._add_xp
+
+        def award(player, stat, amount):
+            events.append(("xp", self.backpack[0], self.worn[WEARPOS_FRONT]))
+            add_xp(player, stat, amount)
+
+        def message(player, text):
+            events.append((text, player.stats[plugin.STAT][1] - xp, self.worn[WEARPOS_FRONT]))
+
+        with (patch.object(plugin.rng, "randint", return_value=1),
+              patch.object(skill_xp, "_add_xp", side_effect=award),
+              patch("content.skills.herblore.herblore.mes", side_effect=message)):
             with patch("engine.game.inv.inv_plan_exchange", return_value=None):
                 self.use(91, 221)
             self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 1)
             self.assertEqual(self.worn[WEARPOS_FRONT], (21163, 1))
             self.assertEqual(self.backpack[:2], [(91, 1), (221, 1)])
+            self.assertEqual(events, [])
+            self.assertIsNone(self.player.herblore_task)
             self.use(91, 221)
         self.assertEqual(self.backpack[:2], [(2428, 1), None])
         self.assertIsNone(self.worn[WEARPOS_FRONT])
         self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 0)
+        self.assertIsNone(self.player.player_info_state.worn_objs[WEARPOS_FRONT])
+        self.assertEqual(events, [
+            ("xp", (2428, 1), (21163, 1)),
+            ("You mix the eye of newt into your potion.", 2500, None),
+            ("Your amulet of chemistry crumbles away.", 2500, None),
+        ])
+
+    def test_chemistry_fresh_amulet_only_spends_on_bonus_at_repeat_tick(self):
+        plugin = self.wear_chemistry(0)
+        xp = self.player.stats[plugin.STAT][1]
+        self.backpack[2:6] = [(91, 1), (221, 1)] * 2
+        self.use(221, 91)
+        with patch.object(plugin.rng, "randint", side_effect=[2, 1]) as roll:
+            self.reply(3)
+            self.ticks(3)
+            self.assertEqual(inv_count(self.backpack, 121), 1)
+            self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 0)
+            self.ticks(1)
+            self.assertEqual(inv_count(self.backpack, 2428), 1)
+            self.walk_click()
+            self.ticks(4)
+            self.assertEqual(roll.call_count, 2)
+        self.assertIsNone(self.player.herblore_task)
+        self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 4)
+        self.assertEqual(self.player.stats[plugin.STAT][1] - xp, 5000)
+        self.assertEqual(inv_count(self.backpack, 91), 1)
+
+    def test_chemistry_repeat_after_crumble_makes_an_ordinary_potion(self):
+        plugin = self.wear_chemistry(1)
+        self.backpack[2:4] = [(91, 1), (221, 1)]
+        self.use(91, 221)
+        with patch.object(plugin.rng, "randint", return_value=1) as roll:
+            self.reply(2)
+            self.assertEqual(inv_count(self.backpack, 2428), 1)
+            self.ticks(4)
+            self.assertEqual(inv_count(self.backpack, 121), 1)
+            roll.assert_called_once_with(1, 20)
+        self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 0)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_chemistry_skips_ineligible_output_and_expired_boost(self):
+        plugin = self.wear_chemistry(2)
+        with patch.object(plugin.rng, "randint", return_value=2) as roll:
+            self.use(105, 241)
+            self.assertEqual(inv_count(self.backpack, 187), 1)
+            roll.assert_not_called()
+            self.backpack[2:4] = [(91, 1), (221, 1)]
+            self.use(91, 221)
+            self.reply(2)
+            self.player.stats[plugin.STAT][0] = 2
+            self.ticks(4)
+            roll.assert_called_once_with(1, 20)
+        self.assertIsNone(self.player.herblore_task)
+        self.assertEqual(inv_count(self.backpack, 121), 1)
+        self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 2)
 
     def test_recipe_steps_require_all_materials_and_commit_once(self):
         from content.skills.crafting import crafting_defs as craft

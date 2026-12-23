@@ -15,6 +15,7 @@ from api.skills.skilling_products import award_skilling_product
 from api.skills.skill_xp import stat_advance
 from api.skills import production_task
 from api.stats.stats import STAT_HERBLORE
+from api.inv_plugin.combat_equipment_ops import _update_appearance
 from api.inv_plugin.inventory_api import inv_exchange
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_has, inv_send
@@ -24,8 +25,8 @@ from content.skills.herblore.herblore_defs import (
     PESTLE_ID, KNIFE_ID, VIAL_WATER_ID,
     CLEANING_HERBS, CLEAN_BY_GRIMY,
     GRINDING_RECIPES, GRIND_BY_ITEM,
-    UnfPotion, UNF_POTIONS, UNF_BY_HERB, HERB_IDS, SPECIAL_BASE_IDS,
-    FINISHED_POTIONS, FINISHED_BY_ITEM, FINISHED_EXCLUDE,
+    UnfPotion, UNF_POTIONS, UNF_BY_HERB,
+    FINISHED_POTIONS,
     COMPLEX_POTIONS,
     HerbTar, HERB_TARS, SWAMP_TAR_ID, TAR_QTY,
     BARBARIAN_MIXES, BarbarianMix,
@@ -40,8 +41,6 @@ class HerblorePlugin(PluginScript):
 
     # ── amulet of chemistry ────────────────────────────────────
     _AMULET_ID = 21163          # amulet_of_chemistry
-    _AMULET_IMBUED_ID = 29988   # amulet_of_chemistry_imbued_uncharged
-    _AMULET_IDS = frozenset((_AMULET_ID,))
     _CHEM_CHANCE = 20           # 1-in-20 = 5%
     _CHEM_MAX_CHARGES = 5
     _CHEM_VARBIT = 16173        # charges_alchemists_amulet_quantity
@@ -300,29 +299,34 @@ class HerblorePlugin(PluginScript):
     def _finished_step(self, session, potion):
         if session.stats[self.STAT][0] < potion.level:
             return False
-        amulet = session.worn[WEARPOS_FRONT] if potion.four_dose > 0 else None
-        charges = 0
-        if amulet and amulet[0] in self._AMULET_IDS:
-            charges = session.varps.get_varbit(self._CHEM_VARBIT)
-        extra_dose = charges > 0 and self.rng.randint(1, self._CHEM_CHANCE) == 1
+        amulet = session.worn[WEARPOS_FRONT]
+        extra_dose = (potion.four_dose > 0 and amulet is not None
+                      and amulet[0] == self._AMULET_ID
+                      and self.rng.randint(1, self._CHEM_CHANCE) == 1)
         product = potion.four_dose if extra_dose else potion.product
-        if not inv_exchange(session, self.server, potion.inputs, [(product, 1)]):
+        if not award_skilling_product(session, self.server, self.STAT, potion.xp,
+                                      potion.inputs, [(product, 1)]):
             return False
-        if extra_dose:
-            session.varps.set_varbit(self._CHEM_VARBIT, charges - 1)
-            _flush_varps(session)
-            if charges == 1:
-                session.worn[WEARPOS_FRONT] = None
-                inv_send(session, session.worn)
-                mes(session, "Your amulet of chemistry crumbles away.")
-        if potion.xp > 0:
-            stat_advance(session, self.STAT, potion.xp)
-        sec_name = self._item_name(potion.secondary)
-        mes(session, f"You mix the {sec_name} into your potion.")
-        if extra_dose and charges > 1:
-            mes(session, "Your amulet of chemistry helps you "
-                "create a 4-dose potion.")
+
+        bonus_message = self._spend_chemistry_charge(session) if extra_dose else None
+        mes(session, f"You mix the {self._item_name(potion.secondary)} into your potion.")
+        if bonus_message:
+            mes(session, bonus_message)
         return True
+
+    def _spend_chemistry_charge(self, session):
+        # Zero starts a full allowance on the first amulet and after a crumble.
+        charges = session.varps.get_varbit(self._CHEM_VARBIT) or self._CHEM_MAX_CHARGES
+        remaining = min(charges, self._CHEM_MAX_CHARGES) - 1
+        session.varps.set_varbit(self._CHEM_VARBIT, remaining)
+        _flush_varps(session)
+        if remaining:
+            return "Your amulet of chemistry helps you create a 4-dose potion."
+
+        session.worn[WEARPOS_FRONT] = None
+        inv_send(session, session.worn)
+        _update_appearance(self.server.combat_system.equip_ctx, session)
+        return "Your amulet of chemistry crumbles away."
 
     # ── complex potions (multi-input) ───────────────────────────
 

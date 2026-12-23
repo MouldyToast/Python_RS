@@ -4,17 +4,16 @@
 
 ## Current checkpoint
 
-**A3 Herblore finished potions.** Start at [Herblore](content/skills/herblore/herblore.py)
-`_finished_step`. Trace ordinary and extra doses against FinishedPotionsEvents,
-AmuletOfChemistryScript and [SkillingProducts]. Verify failed exchanges,
-interruption and last-charge removal, including inventory, equipment, XP
-and message order.
+**A3 Herblore cape unfinished potions.** Start at [Herblore](content/skills/herblore/herblore.py)
+`_cape_unfinished_potion_step`. Compare CleaningHerbsEvents, UnfinishedPotionsEvents
+and [SkillingProducts]. Check cape loss, boost expiry, interruption and failed
+payment. Verify separate XP rounding for cleaning and mixing before combining awards.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
 - [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
-- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) now award both cut and crushed gems before chat. Crafting rechecks the chisel and level before rolling. Review remaining Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and workbench paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and update order relative to XP.
+- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) replaced direct XP for gem cuts and finished potions. Failed brews preserve charges. Herblore still uses 16173 (Alchemist’s amulet) because cache 2796 lacks OpenRune’s custom 64498. Review remaining Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and workbench paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
 ### Existing owners to check before extracting shared code

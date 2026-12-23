@@ -53,9 +53,7 @@ __all__ = [
     "CleanHerb", "CLEANING_HERBS", "CLEAN_BY_GRIMY",
     "GrindRecipe", "GRINDING_RECIPES", "GRIND_BY_ITEM",
     "UnfPotion", "UNF_POTIONS", "UNF_BY_HERB",
-    "HERB_IDS", "SPECIAL_BASE_IDS",
     "FinishedPotion", "FINISHED_POTIONS",
-    "FINISHED_BY_ITEM", "FINISHED_EXCLUDE",
     "ComplexPotion", "COMPLEX_POTIONS",
     "HerbTar", "HERB_TARS", "SWAMP_TAR_ID", "TAR_QTY",
     "MODE_MAKE",
@@ -251,11 +249,6 @@ UNF_BY_HERB = {}
 for _u in UNF_POTIONS:
     UNF_BY_HERB.setdefault(_u.herb, []).append(_u)
 
-# Sets for routing exclusion: these items should be dispatched
-# to the unf-potion handler, NOT the finished-potion handler.
-HERB_IDS = frozenset(u.herb for u in UNF_POTIONS)
-SPECIAL_BASE_IDS = frozenset(u.base for u in UNF_POTIONS if u.base != VIAL_WATER_ID)
-
 
 # ══════════════════════════════════════════════════════════════
 # Phase 3: Finished Potions (unf + secondary → 3-dose product)
@@ -263,20 +256,10 @@ SPECIAL_BASE_IDS = frozenset(u.base for u in UNF_POTIONS if u.base != VIAL_WATER
 
 @dataclass(frozen=True)
 class FinishedPotion:
-    """One unfinished potion + secondary → finished potion recipe.
-
-    unf/secondary/product are obj ids. four_dose is the 4-dose
-    variant id for the amulet of chemistry proc (Phase 6A);
-    -1 means no 4-dose variant exists (weapon poisons, blamish oil).
-
-    Multi-input potions (bastion, battlemage, super combat, forgotten
-    brew, super antifire) are NOT in this table — they go in H4's
-    COMPLEX_POTIONS list due to their unique input requirements.
-    Same for dose-variant potions (stamina, divine, anti-venom).
-    """
+    """A fixed pair of ingredients. A positive four_dose enables chemistry."""
     unf: int            # unfinished potion obj id
     secondary: int      # secondary ingredient obj id
-    product: int        # 3-dose finished potion obj id
+    product: int        # normal output
     four_dose: int      # 4-dose id for amulet of chemistry (-1 = none)
     level: int
     xp: float
@@ -324,31 +307,11 @@ FINISHED_POTIONS = [
     FinishedPotion(               109, 26368,   26342, 26340,  85, 190.0),   # ancient brew
 ]
 
-# Index: {item_id: [FinishedPotion, ...]}  for every item that
-# participates in a finished potion recipe (both unf and secondary).
-# The finished-potion dispatcher uses this to find candidates when
-# any two items are used together.
-FINISHED_BY_ITEM = {}
-for _fp in FINISHED_POTIONS:
-    FINISHED_BY_ITEM.setdefault(_fp.unf, []).append(_fp)
-    FINISHED_BY_ITEM.setdefault(_fp.secondary, []).append(_fp)
-
-# Items that should NOT be dispatched through the finished-potion
-# path (they belong to unf-potion, grinding, or tar paths).
-FINISHED_EXCLUDE = (
-    HERB_IDS
-    | {VIAL_WATER_ID, PESTLE_ID, KNIFE_ID}
-    | SPECIAL_BASE_IDS
-    | {1939}    # swamp_tar — reserved for herb tar (H4)
-)
-
-
 # ══════════════════════════════════════════════════════════════
 # Phase 3 addendum: Bastion + Battlemage (simple 2-input recipes
 # using cadantine_blood_unf — NOT multi-input despite OpenRune
 # listing them with 3 inputs; wiki confirms 2-input pattern)
 # ══════════════════════════════════════════════════════════════
-# These are appended to FINISHED_POTIONS and indexes at import time.
 _BASTION_BATTLEMAGE = [
     FinishedPotion(             22443,   245,   22464, 22461,  80, 155.0),  # bastion
     FinishedPotion(             22443,  3138,   22452, 22449,  80, 155.0),  # battlemage
@@ -356,9 +319,6 @@ _BASTION_BATTLEMAGE = [
     # (OpenRune says 79 for battlemage — flagged for truing).
 ]
 FINISHED_POTIONS.extend(_BASTION_BATTLEMAGE)
-for _fp in _BASTION_BATTLEMAGE:
-    FINISHED_BY_ITEM.setdefault(_fp.unf, []).append(_fp)
-    FINISHED_BY_ITEM.setdefault(_fp.secondary, []).append(_fp)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -525,9 +485,6 @@ _GUTHIX_BALANCE = [
     FinishedPotion(             7658, 7650,  7666, -1, 22, 25.0),  # 1-dose
 ]
 FINISHED_POTIONS.extend(_GUTHIX_BALANCE)
-for _fp in _GUTHIX_BALANCE:
-    FINISHED_BY_ITEM.setdefault(_fp.unf, []).append(_fp)
-    FINISHED_BY_ITEM.setdefault(_fp.secondary, []).append(_fp)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -556,9 +513,6 @@ _SANFEW_SERUM = [
     FinishedPotion(            10923, 10937, 10931, -1, 65, 96.0),   # 1-dose
 ]
 FINISHED_POTIONS.extend(_SANFEW_SERUM)
-for _fp in _SANFEW_SERUM:
-    FINISHED_BY_ITEM.setdefault(_fp.unf, []).append(_fp)
-    FINISHED_BY_ITEM.setdefault(_fp.secondary, []).append(_fp)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -619,8 +573,7 @@ COMPLEX_POTIONS.extend(_EXT_ANTIVENOM)
 
 # ── Anti-venom+ (torstol + anti-venom 4-dose) ─────────────────
 # Zenyte ANTI_VENOM_PLUS_4: torstol(269) + antivenom4(12905) → antivenom+4(12913)
-# Level 94, xp 125. torstol is in HERB_IDS but ComplexPotion trigger
-# pairs bypass FINISHED_EXCLUDE, so (269, 12905) registers cleanly.
+# Level 94, xp 125.
 _ANTI_VENOM_PLUS = [
     ComplexPotion(
         inputs=((269, 1), (12905, 1)),
