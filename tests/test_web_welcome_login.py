@@ -802,11 +802,21 @@ class WelcomeLoginTests(unittest.TestCase):
         self.assertTrue(any(item and item[0] == 9174 for item in session.debug_inv), trace)
         self.assertIn(search, trace["widgetPackets"])
 
-        await page.mouse.click(*points["946"], button="right")
-        await page.wait_for_function(
-            "() => window.testWidgetsOverlay().menu?.entries[0]?.option === 'Use'", timeout=5000)
-        await page.mouse.click(*use)
-        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+        async def select_knife():
+            await page.mouse.click(*points["946"], button="right")
+            await page.wait_for_function(
+                "() => window.testWidgetsOverlay().menu?.entries[0]?.option === 'Use'", timeout=5000)
+            await page.mouse.click(*use)
+            await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
+
+        async def use_knife_at(loc_id, x, z, timeout):
+            await select_knife()
+            target = await self.wait_for_scenery(page,
+                "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
+                [loc_id, x, z], timeout=timeout)
+            await self.use_knife(page, trace, target["point"], loc_id, x, z)
+
+        await select_knife()
         loc = await self.wait_for_scenery(page, """async ([playerX, playerZ]) => {
             const scene = window.testCurrentScene();
             const canvas = document.querySelector("#map");
@@ -835,13 +845,7 @@ class WelcomeLoginTests(unittest.TestCase):
         loc_world.place_loc(3208, 3219, 0, 1187, 10, 2)
         await page.wait_for_function("""() => window.testCurrentScene()?.testLocAnchors(3208, 3219)
             ?.base.some(([id, packed]) => id === 1187 && packed === 138)""", timeout=40000)
-        point = await self.wait_for_scenery(page,
-            "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
-            [1187, 3208, 3219], timeout=30)
-        await page.mouse.click(*points["946"], button="right")
-        await page.mouse.click(*use)
-        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        await self.use_knife(page, trace, point, 1187, 3208, 3219)
+        await use_knife_at(1187, 3208, 3219, timeout=30)
         loc_world.remove_loc(3208, 3219, 0, 1187, 10, 2)
         await page.wait_for_function("""() => {
             const tile = window.testCurrentScene()?.testLocAnchors(3208, 3219);
@@ -867,13 +871,7 @@ class WelcomeLoginTests(unittest.TestCase):
 
         # The ordinary cache 2777 placement, outside the instance fireplace fixture.
         telejump(session, 3208, 3220, 0)
-        await page.mouse.click(*points["946"], button="right")
-        await page.mouse.click(*use)
-        await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-        fireplace = await self.wait_for_scenery(page,
-            "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
-            [24970, 3205, 3221], timeout=30)
-        await self.use_knife(page, trace, fireplace, 24970, 3205, 3221)
+        await use_knife_at(24970, 3205, 3221, timeout=30)
         # The normal rebuild path can stop a default animation and restore it.
         shapes = await page.evaluate("() => window.testCurrentScene().testLocAnchors(3205, 3221).base")
         packed = next(packed for loc_id, packed in shapes if loc_id == 24970)
@@ -902,13 +900,7 @@ class WelcomeLoginTests(unittest.TestCase):
             async with asyncio.timeout(10):
                 while session.interaction is not None or session.target_x >= 0:
                     await asyncio.sleep(0.05)
-            await page.mouse.click(*points["946"], button="right")
-            await page.mouse.click(*use)
-            await page.wait_for_function("() => window.testWidgetsOverlay().client.clientState.selectedItem?.itemId === 946")
-            point = await self.wait_for_scenery(page,
-                "([id, x, z]) => window.testCurrentScene()?.testLocPoint(id, x, z)",
-                [loc_id, x, z], timeout=40)
-            await self.use_knife(page, trace, point, loc_id, x, z)
+            await use_knife_at(loc_id, x, z, timeout=40)
         # Apply a looping sequence to the rotated destination slot in the instance.
         # Cache 2777's source rotation is rotated by the template, as in the pick index.
         x, z = region.base_x + 13, region.base_z + 2
@@ -1009,11 +1001,25 @@ class WelcomeLoginTests(unittest.TestCase):
         return result["flipped"]
 
     async def wait_for_scenery(self, page, expression, args, timeout):
+        hovered = None
         async with asyncio.timeout(timeout):
             while True:
                 result = await page.evaluate(expression, args)
                 if result is not None:
-                    return result
+                    # The camera and pickable meshes can change after a teleport.
+                    # Confirm the live hover before committing the only click.
+                    point = result["point"]
+                    hit = result["hit"]
+                    if point != hovered:
+                        await page.mouse.move(*point)
+                        hovered = point
+                    elif await page.evaluate("""([id, x, z]) => {
+                        const client = window.testWidgetsOverlay().client;
+                        const entry = client.menuActiveSimpleEntries.find(row => row.option === "Use");
+                        return client.clientState.selectedItem?.itemId === 946 && entry?.locName &&
+                            entry.targetId === id && entry.tile.x === x && entry.tile.y === z;
+                    }""", [hit["interactId"], hit["tileX"], hit["tileY"]]):
+                        return result
                 await asyncio.sleep(0.2)
 
     @staticmethod
@@ -1160,7 +1166,7 @@ def instrument_http(handle):
                     const x = Math.round(point[0] + left), y = Math.round(point[1] + top);
                     if (document.elementFromPoint(x, y) !== canvas) continue;
                     const [hit] = await this.testLocsAt(x, y);
-                    if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return [x, y];
+                    if (hit?.interactId === id && hit.tileX === worldX && hit.tileY === worldZ) return {point: [x, y], hit};
                 }
             }
         },

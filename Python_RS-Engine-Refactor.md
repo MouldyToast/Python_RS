@@ -11,6 +11,27 @@
 **Complete.** All listed responsibilities are checked. Stop here until a
 new responsibility is agreed.
 
+### Browser verification follow-up — knife on scenery
+
+**Complete.** The failed Play trace lacked the flower's `inventory_use_on`.
+The test saved its screen point before selecting the knife. The exact
+miss did not recur under instrumentation. Camera motion was observed
+during a later instance pick. All five interactions now select first,
+recheck the screen point and match the live Use entry by loc and tile
+before one click. Packet and server log assertions and timeouts remain.
+
+Traced InputManager → checkInteractions → MenuAction → OsrsClient →
+browser_server → native OPLOCT → InteractionDispatcher. Pinned OpenRune
+OpLocTHandler receives an already selected target. TSPS main
+`77be4ffd3b47905a22248a15fdc614cf8034f472` picks against the current
+view and sends the chosen loc and tile. No gameplay callers needed migration.
+
+Focused Play and full verification passed with cache 2796 (360 Node,
+2,082 Python and the four-login browser sequence, zero skips).
+If this recurs, inspect the Play trace and run
+`python -m tools.verify tests.test_web_welcome_login.WelcomeLoginTests.run_play`
+to isolate the failed interaction.
+
 ## Roadmap
 
 ### Engine consolidation
