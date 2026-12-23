@@ -71,34 +71,35 @@ class BoneBuryScript(PluginScript):
         stat_advance(session, STAT_PRAYER, bone.xp)
 
     def _on_altar_use(self, session=None, info=None, **_):
-        obj_id = info["obj"]
-        bdef = ALL_BONE_DEFS.get(obj_id)
-        if bdef is None:
+        bone = ALL_BONE_DEFS.get(info["obj"])
+        if bone is None or bone.is_ash:
             mes(session, "You can only offer bones to the gods.")
             return
 
-        if not self._can_act(session) or not inv_has(_get_inv(session), obj_id):
+        if not self._can_act(session) or not inv_has(_get_inv(session), bone.obj_id):
             return
         chaos = (info["id"] == 411 and
                  (session.cur_x, session.cur_z, session.cur_level) == CHAOS_ALTAR_TILE)
         production_task.start(session, "offering_task",
             immediate=True, cycle=OFFERING_CYCLE, guard=self._can_act,
-            step=lambda player: self._offer(player, obj_id, bdef, chaos))
+            step=lambda player: self._offer(player, bone, chaos))
 
-    def _offer(self, session, obj_id, bone, chaos):
+    def _offer(self, session, bone, chaos):
         inv = _get_inv(session)
-        if not inv_has(inv, obj_id):
+        if chaos and not inv_has(inv, bone.obj_id):
             return False
+        spared = chaos and random.randint(0, 1) == 0
+        if not spared and not inv_exchange(session, self.server, [(bone.obj_id, 1)], ()):
+            return False
+
         _play_player_anim(session, session.combat, SEQ_BONE_SACRIFICE, ANIM_PRIO_ATTACK)
         _send_player_spotanim(session, SPOTANIM_SACRIFICE)
-        if chaos and random.randint(0, 1) == 0:
+        if spared:
             mes(session, "The Dark Lord spares your sacrifice but still rewards you for your efforts.")
         else:
-            if not inv_exchange(session, self.server, [(obj_id, 1)], ()):
-                return False
             mes(session, "The gods are very pleased with your offering.")
         stat_advance(session, STAT_PRAYER, bone.xp * ALTAR_XP_MULT)
-        return inv_has(inv, obj_id)
+        return inv_has(inv, bone.obj_id)
 
     @staticmethod
     def _can_act(session):
