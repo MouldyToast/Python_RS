@@ -40,7 +40,7 @@ config/dump.enum):
 """
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, auto
 
 from api.config import refs
 
@@ -232,33 +232,29 @@ XBOW_BY_PAIR = {frozenset((x.stock, x.limbs)): x for x in XBOW_ASSEMBLY}
 # ────────────────────────────────────────────────────────────────────
 
 class AmmoType(Enum):
-    """Batch behaviour.
-    sets  — how many items are made/consumed per production unit.
-    instant — True means the entire batch fires on one tick with no
-              animation delay; False means one batch per tick with
-              the fletching animation.
-    """
-    ARROW       = (15, False)
-    BOLT        = (10, True)
-    DART        = (10, True)
-    JAVELIN     = (15, False)
-    TIPPED_BOLT = (10, True)
+    # Equal batch sizes must not turn distinct recipe types into Enum aliases.
+    ARROW = auto()
+    BOLT = auto()
+    DART = auto()
+    JAVELIN = auto()
+    TIPPED_BOLT = auto()
 
-    def __init__(self, sets, instant):
-        self.sets = sets
-        self.instant = instant
+    @property
+    def instant(self):
+        return self in (AmmoType.BOLT, AmmoType.DART, AmmoType.TIPPED_BOLT)
+
+    @property
+    def set_size(self):
+        return 10 if self.instant else 15
 
 
 @dataclass(frozen=True)
 class Ammo:
-    """One ammunition recipe.
-    materials is ((obj_id, qty_per_set), ...) — e.g. headless arrows
-    need one arrowhead and one headless arrow per unit.
-    """
+    """Material costs and output per unit, XP per item produced."""
     type: AmmoType
     product: int
-    product_qty: int          # per-set output (usually 1)
-    materials: tuple          # ((obj_id, qty_per_set), ...)
+    product_qty: int          # output per unit
+    materials: tuple          # ((obj_id, qty_per_unit), ...)
     level: int
     xp: float                 # per single item produced
 

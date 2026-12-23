@@ -48,8 +48,8 @@ class RecipeTests(BankTestCase):
         self.wine = WineCreationPlugin()
         self.wine.startup(self.bus, self.server)
 
-    def use(self, first, second):
-        self.backpack[:2] = [(first, 1), (second, 1)]
+    def use(self, first, second, first_count=1, second_count=1):
+        self.backpack[:2] = [(first, first_count), (second, second_count)]
         (opcode, _), payload = client_encoders.if_buttont(149 << 16, 0, 1, first, second)
         self.inputs._handle_client_packet(self.player, opcode, payload)
 
@@ -534,10 +534,106 @@ class RecipeTests(BankTestCase):
     def start_fletching(self):
         from content.skills.fletching.fletching import FletchingPlugin
 
+        self.server.dumps_loader = self.loader
         plugin = FletchingPlugin()
         plugin.startup(self.bus, self.server)
         self.player.stats[plugin.STAT] = [99, xp_for_level(99) * 100]
         return plugin.STAT
+
+    def test_ammo_immediate_payments_use_limiting_stack_and_correct_message(self):
+        stat = self.start_fletching()
+        cases = (
+            (819, 314, 23, 806, 4140, "feathers"),
+            (9375, 314, 21, 877, 1050, "feathers"),
+            (45, 877, 22, 879, 3520, "bolt tips"),
+            (52, 314, 15, 53, 1500, "feathers"),
+            (39, 53, 3, 882, 400, "arrow heads"),
+            (19570, 19584, 7, 825, 700, "javelin heads"),
+        )
+        for first, second, units, output, reward, label in cases:
+            with self.subTest(output=output):
+                self.backpack.clear()
+                xp = self.player.stats[stat][1]
+                with patch("content.skills.fletching.fletching.mes") as message:
+                    self.use(first, second, units + 5, units)
+                    message.assert_called_once()
+                    self.assertTrue(message.call_args.args[1].startswith(f"You attach {label} to {units} "))
+                self.assertIsNone(getattr(self.player, "pending_skill_menu", None))
+                self.assertIsNone(getattr(self.player, "fletching_task", None))
+                self.assertEqual(inv_count(self.backpack, first), 5)
+                self.assertEqual(inv_count(self.backpack, second), 0)
+                self.assertEqual(inv_count(self.backpack, output), units)
+                self.assertEqual(self.player.stats[stat][1] - xp, reward)
+
+    def test_timed_ammo_caps_oversized_reply_and_pays_partial_set_once(self):
+        stat = self.start_fletching()
+        for first, second, output, rate in ((314, 52, 53, 100), (19584, 19572, 826, 200)):
+            with self.subTest(output=output):
+                self.backpack.clear()
+                xp = self.player.stats[stat][1]
+                self.use(first, second, 37, 32)
+                self.assertEqual(self.player.pending_skill_menu.max_quantity, 3)
+                self.reply(28)
+                self.assertEqual(self.player.fletching_task.count, 3)
+                self.assertEqual(self.player.stats[stat][1], xp)
+                with patch("api.player_output.output._play_player_anim") as animate, \
+                     patch("content.skills.fletching.fletching.mes") as message:
+                    for tick, made in enumerate((15, 30, 32), 1):
+                        self.ticks(1)
+                        self.assertEqual(inv_count(self.backpack, first), 37 - made)
+                        self.assertEqual(inv_count(self.backpack, second), 32 - made)
+                        self.assertEqual(inv_count(self.backpack, output), made)
+                        self.assertEqual(self.player.stats[stat][1] - xp, made * rate)
+                        self.assertEqual(message.call_count, tick)
+                    self.assertIsNone(self.player.fletching_task)
+                    self.backpack[1] = (second, 5)
+                    self.ticks(1)
+                    self.assertEqual(inv_count(self.backpack, output), 32)
+                    animate.assert_not_called()
+
+    def test_ammo_reply_recounts_sets_and_respects_smaller_selection(self):
+        self.start_fletching()
+        self.use(52, 314, 45, 45)
+        self.backpack[0] = (52, 15)
+        self.reply(3)
+        self.assertEqual(self.player.fletching_task.count, 1)
+        self.ticks(1)
+        self.assertIsNone(self.player.fletching_task)
+        self.backpack.clear()
+        self.use(52, 314, 45, 45)
+        self.reply(1)
+        self.ticks(2)
+        self.assertEqual(inv_count(self.backpack, 53), 15)
+        self.assertIsNone(self.player.fletching_task)
+
+    def test_ammo_shrinking_stack_ends_on_last_payable_tick(self):
+        stat = self.start_fletching()
+        xp = self.player.stats[stat][1]
+        self.use(52, 314, 45, 45)
+        self.reply(3)
+        self.ticks(1)
+        self.backpack[0] = (52, 2)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 53), 17)
+        self.assertEqual(self.player.stats[stat][1] - xp, 1700)
+        self.assertIsNone(self.player.fletching_task)
+
+    def test_ammo_replacement_and_failed_payment_stop_without_extra_xp(self):
+        stat = self.start_fletching()
+        xp = self.player.stats[stat][1]
+        self.use(52, 314, 31, 31)
+        self.reply(3)
+        self.ticks(1)
+        self.use(52, 314, 16, 16)
+        self.ticks(1)
+        self.assertEqual(inv_count(self.backpack, 53), 15)
+        self.reply(2)
+        self.backpack[2] = (53, 2147483647)
+        before = self.backpack[:]
+        self.ticks(2)
+        self.assertEqual(self.backpack[:], before)
+        self.assertEqual(self.player.stats[stat][1] - xp, 1500)
+        self.assertIsNone(self.player.fletching_task)
 
     def test_fletching_requires_held_tool_at_each_payment(self):
         stat = self.start_fletching()

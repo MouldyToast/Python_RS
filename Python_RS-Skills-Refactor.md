@@ -6,10 +6,11 @@
 
 ## Current checkpoint
 
-**Open — A1.** Repeated Fletching tool checks are complete. Next start
-at [Fletching][fl] `_on_ammo`. Trace instant, single-set, partial and
-oversized selections through `_ammo_timed_step` and `_make_ammo` and compare
-reward timing with Smithing and pinned OpenRune. Leave A2 pending.
+**Open — A1.** Tool checks and ammunition batch sizing and reward timing
+are complete. Next trace [Fletching][fl] `FletchingPlugin.startup` against
+[Smithing][sm] registration. Compare duplicate pair and handler selection
+with pinned OpenRune, including reversed inputs and a second server boot.
+Keep A2 pending.
 
 The [source inventory](#source-inventory-at-the-planning-baseline)
 covers 19 skill directories with 130 tracked Python files. Group E adds
@@ -67,7 +68,7 @@ Read [fletching.py][fl] and [smithing.py][sm] alongside their sibling definition
 | Registration | PluginScript registers held item pairs via on_op_held_u. Several handler factories capture a recipe or ID. | SkillPlugin resolves anvil and furnace nodes, binds Smith and Smelt verbs, accepts bar-on-anvil input and binds product buttons. | Both use discovery. Compare duplicate protection and handler selection. A common base class would need a shared job beyond registration. |
 | Recipe data | LOG_BY_ID, BOW_STRINGING, XBOW_ASSEMBLY and AMMO_BY_PAIR supply authored recipes. | _resolve_data builds products from enums 844–846, symbols and the grid. | Keep source-specific decoding near its definitions. Compare validation of missing items, positive quantities and valid outputs. |
 | Selection | Log menus offer products. Ammo may run immediately or ask for sets. | Anvils remember a bar type or use an explicitly selected bar. Furnaces open a skill menu and prioritise cannonballs with a mould and steel. | Keep bar selection and ammunition policy local. Compare the quantity and reply plumbing with jewellery and the workbench. |
-| Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1 or 2. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
+| Scheduling | Ten production_task.start sites. Logs use 3 ticks, stringing 2, tips 4, timed ammo 1. | Two start sites. Anvils and ordinary smelting use 5 ticks. Cannonballs use a separate cycle with pickup animations. | Both already use production_task. Verify first effect, first payment, repeat delay and last animation before reducing wrappers. |
 | Validation | _on_knife_log checks the knife. _log_cut_step rechecks the knife, material and level. Crossbow assembly can check a hammer again. | _can_smith rechecks hammer, level and bars. _can_smelt checks all ingredients and adjusts steel costs for double moulds. | Compare when a check runs and which failure message wins. A guard before animation and a check at payment protect different moments. |
 | Payment and reward | _make_ammo scales material costs by batch and XP by produced units. Ogre shafts and wolfbone tips have random yields. | _smith_step awards XP per bar. Failed iron can consume ore with no output or XP. Gold equipment and double moulds change rewards. | Preserve inv_exchange and stat_advance. Keep success rolls, reward units and messages with the recipe. Test a full inventory and a failed exchange. |
 
@@ -116,7 +117,72 @@ sailing build lifecycle (19 initially skipped, then passed with cache).
 Includes reversed pairs, menu replacement, opal payments at ticks 4/8,
 dragon hammer loss and anvil repeat loss at tick 10. No manual client run.
 
-**Timing comparison.** OpenRune distinguishes the initial anvil queue from repeat work and has a dedicated cannonball sequence. Trace actual ticks from click to reward before changing delays. For Fletching compare instant ammo, one set, a partial last set and a quantity larger than the available materials. Use an action log with tick, input, menu, animation, inventory delta, XP delta, message and remaining task.
+#### A1 result — ammunition batch sizing and reward timing
+
+At `5e7ec2aa2f5e808265bcc501e5ad64b1e3670015` on rev243_refactor,
+rechecked OpenRune `8151c2e9709c64511d3fbdf4f476b2b48786c338`.
+HeldOpScript tries both IF_BUTTONT orders after closing competing tasks.
+All 67 distinct pairs route through held_u to _on_ammo. Level and broad
+unlock gate selection. Instant or at most one set pays directly. Otherwise
+skill_menu → pause reply → _start_ammo → player_tick → _ammo_timed_step
+recounts inputs. Both routes use _make_ammo → inv_exchange → stat_advance
+→ message. No independent ammunition producer found. Smithing consumes
+bars per product or mould cycle, with separate eligibility and XP per bar.
+
+Packet trace before edits (tick 0 is use or reply, no animation throughout).
+23 dart tips and 28 feathers paid 23 darts and 41.4 XP immediately. 15
+shafts paid 15 headless arrows and 15 XP immediately. For 32 shafts and
+37 feathers the menu offered 28 sets. Reply 28 paid 15/15/2 on ticks
+1/2/3 and left 25 pending until tick 4. Arrow messages reported javelin
+heads on feathers. 17 javelins paid 15/2 on ticks 1/2. Equal enum values
+alias both timed types and all three instant types.
+
+Pinned AttachingEvents → openFletchMenu → SkillingMenu uses ceiling sets.
+FletchingRecipe counts per-unit inputs and scales partial XP. startFletching
+caps again and processFletchTick pays via transaction then stops on exhaustion.
+
+**Changes.** Selection, reply and payment now call `_ammo_units` for the
+limiting number of whole units. `_ammo_sets` rounds up to include a partial
+set. Menu and reply cap the requested sets independently, retaining the
+dialog limit of 28. A shrinking stack ends the task on its last paid tick.
+Later replenishment cannot revive it. Removed duplicate inventory scans
+and the redundant one-tick guard. A failed exchange stops before XP or
+success chat. A new held pair cancels the previous task through if_close.
+The five ammo types now have separate identities so the message names
+the correct attachment. No shared API, registration or scheduler changes.
+
+**Packet trace after the change.** Tick 0 denotes the input or menu reply.
+None of these Python paths plays an animation. Costs apply to each input.
+XP here uses the fixture's normal rate.
+
+| Input | Menu and reply | Payment ticks | Units consumed and produced per payment | XP per payment | Message subject | Sets left after each payment |
+|---|---|---|---|---|---|---|
+| 23 bronze dart tips, 28 feathers | Direct | 0 | 23 | 41.4 | Feathers on dart tips | 0 |
+| 22 opal tips, 27 bolts | Direct | 0 | 22 | 35.2 | Bolt tips on bolts | 0 |
+| 15 shafts, 20 feathers | Direct | 0 | 15 | 15 | Feathers on shafts | 0 |
+| 32 shafts, 37 feathers | Max 3, reply 28 | 1, 2, 3 | 15, 15, 2 | 15, 15, 2 | Feathers on shafts | 2, 1, 0 |
+| 17 bronze heads, 22 javelin shafts | Max 2, reply 28 | 1, 2 | 15, 2 | 15, 2 | Javelin heads on shafts | 1, 0 |
+
+**Retained differences.** Python intentionally keeps the existing full-stack
+instant action and direct single-set shortcut in this refactor. Pinned
+FletchingTables and openFletchMenu issue one set of up to 10 per click for
+instant recipes and offer menus even for one timed set. PlayerQueueProcessor
+decrements weak work once per clock and waits for access. Arrow rows take
+two ticks and javelins one, with repeat delay plus one for requeue countdown.
+Python paid both every tick before and after this change. The apparent
+two-tick javelin path was unreachable. Keep animation and XP data separate
+from batch arithmetic, including bronze arrows (Python 1.333 per item,
+reference 19.5 per 15). Smithing stays separate. Python anvils pay on
+ticks 5/10, cannonballs on 8/16 with pickup every fourth tick. The reference
+anvil opens with a strong delay of 3 plus countdown and repeats weakly
+with equipment modifiers. CannonBallScript caps by mould and has its own
+delayed effects. Neither uses partial ammunition sets.
+
+**Verification.** 98 focused tests passed without skips (recipe exchanges,
+output overflow and retry, location liveness and sailing builds). A separate
+packet sweep passed all 67 recipes in both orders with broad unlock enabled,
+checking outputs, remaining materials, XP and cleanup. No manual client run.
+A1 remains open for the other paired comparisons.
 
 ### A2 evidence and examples
 
@@ -130,7 +196,7 @@ existing owners unless the trace shows equivalent rules.
 
 | Live path | Current calculation | What to preserve |
 |---|---|---|
-| [Fletching ammo][ammo] | _on_ammo and _ammo_timed_step both take the minimum whole units available across materials. | Instant threshold, set cap, partial last batch and XP per produced unit. |
+| [Fletching ammo][ammo] | _ammo_units counts whole units at menu, reply and payment. _ammo_sets rounds up for partial sets. | Instant threshold, set cap, partial last batch and XP per produced unit. |
 | [Herblore complex potions][herb] | The same division determines whether one make can bypass the menu. | Missing-ingredient feedback and the single-make shortcut. |
 | Herblore tar, unfinished and finished potions, and cape perk | Tar divides the stack by TAR_QTY. The potion shortcuts compare unit counts. | Compare the one-make shortcuts. Exclude the pestle from payment. |
 | [Sailing workbench][bench] | _makeable feeds preparation, menu maximum and the selected quantity cap. | Category maximum versus selected recipe maximum. Preserve tool checks, Construction XP and staged space failure. |

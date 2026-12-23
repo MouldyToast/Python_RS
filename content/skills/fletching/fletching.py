@@ -9,7 +9,7 @@ from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FLETCHING
 from content.skills.fletching.fletching_defs import (
-    KNIFE, CHISEL, BOW_STRING, HAMMER,
+    KNIFE, CHISEL, BOW_STRING, HAMMER, FEATHER,
     ANIM_FLETCH, MODE_MAKE, MODE_STRING, MODE_CUT,
     LOG_BY_ID,
     BOW_STRINGING,
@@ -268,22 +268,16 @@ class FletchingPlugin(PluginScript):
     # ════════════════════════════════════════════════════════════
     # AMMUNITION
     # ════════════════════════════════════════════════════════════
-    #
-    # OpenRune flow (AmmunitionFletchingItemAction.java):
-    #
-    #   Instant types (bolts, darts, tipped bolts):
-    #       ALWAYS skip dialogue. amount = min(stack_a, stack_b).
-    #       Process in sets of type.sets, all at once, until
-    #       materials are exhausted.
-    #
-    #   Non-instant types (arrows, javelins):
-    #       If EITHER stack ≤ type.sets → skip dialogue, process
-    #       min(stacks) items at once (same path as instant).
-    #       Otherwise → open "How many sets of N?" menu, then
-    #       process one set per tick cycle for the chosen count.
-    #
-    #   Arrows: 1-tick cadence, no animation.
-    #   Javelins: 2-tick cadence, with ANIM_FLETCH on tick 1.
+
+    @staticmethod
+    def _ammo_units(session, ammo):
+        inv = _get_inv(session)
+        return min(inv_count(inv, item) // cost for item, cost in ammo.materials)
+
+    @staticmethod
+    def _ammo_sets(ammo, units):
+        size = ammo.type.set_size
+        return (units + size - 1) // size
 
     def _on_ammo(self, session, pair, first_obj, second_obj):
         """Resolve which ammo recipe(s) match the used pair, then
@@ -292,17 +286,9 @@ class FletchingPlugin(PluginScript):
         if not recipes:
             return
 
-        # All 58 pairs map to exactly one recipe (verified), but
-        # the defensive loop handles hypothetical future additions.
-        ammo = None
-        for r in recipes:
-            if session.stats[self.STAT][0] >= r.level:
-                ammo = r
-                break
-        if ammo is None:
-            ammo = recipes[0]
-
-        if session.stats[self.STAT][0] < ammo.level:
+        level = session.stats[self.STAT][0]
+        ammo = next((recipe for recipe in recipes if level >= recipe.level), recipes[0])
+        if level < ammo.level:
             mes(session, self.LEVEL_MSG.format(level=ammo.level))
             return
 
@@ -314,33 +300,28 @@ class FletchingPlugin(PluginScript):
                              "make broad ammunition.")
                 return
 
-        inv = _get_inv(session)
-        for mat_id, mat_qty in ammo.materials:
-            if not inv_has(inv, mat_id):
-                mes(session, self.NO_ITEMS_MSG)
-                return
-
-        # Available material count (minimum across all inputs).
-        available = min(inv_count(inv, m[0]) // m[1]
-                        for m in ammo.materials)
-
+        available = self._ammo_units(session, ammo)
         if available <= 0:
             mes(session, self.NO_ITEMS_MSG)
-        elif ammo.type.instant or available <= ammo.type.sets:
+        elif ammo.type.instant or available <= ammo.type.set_size:
             self._make_ammo(session, ammo, available)
         else:
             skill_menu(
                 session,
-                title=f"How many sets of {ammo.type.sets}?",
+                title=f"How many sets of {ammo.type.set_size}?",
                 mode=MODE_MAKE,
                 options=[SkillOption(item_id=ammo.product, label=self._obj_name(ammo.product), recipe=ammo)],
+                max_quantity=self._ammo_sets(ammo, available),
                 on_select=self._start_ammo,
             )
 
     def _ammo_timed_step(self, session, ammo):
-        inv = _get_inv(session)
-        available = min(inv_count(inv, item) // quantity for item, quantity in ammo.materials)
-        return available > 0 and self._make_ammo(session, ammo, min(available, ammo.type.sets))
+        available = self._ammo_units(session, ammo)
+        batch = min(available, ammo.type.set_size)
+        if not batch or not self._make_ammo(session, ammo, batch):
+            return False
+        # A stack can shrink after selection. Stop on the last paid tick.
+        return available > batch
 
     def _make_ammo(self, session, ammo, batch):
         costs = [(item, batch * quantity) for item, quantity in ammo.materials]
@@ -353,57 +334,24 @@ class FletchingPlugin(PluginScript):
         return True
 
     def _ammo_message(self, session, ammo, count):
-        """Chat message for ammunition making.
-        OpenRune: FletchingDefinitions.getProcessMessage — per-type
-        format using the material name. Names already ending in 's'
-        or '(unf)' are not re-pluralised."""
-        at = ammo.type
-
-        def _plural(name, n):
-            """Append 's' only when needed."""
-            if n <= 1:
-                return name
-            if name.endswith("s") or name.endswith(")"):
-                return name
-            return name + "s"
-
-        def _an(name):
-            """'a'/'an' by first letter."""
-            return "an" if name and name[0] in "aeiou" else "a"
-
-        if at == AmmoType.DART:
-            mat = self._obj_name(ammo.materials[0][0]).lower()
-            if count == 1:
-                mes(session, f"You attach a feather to "
-                             f"{_an(mat)} {mat}.")
-            else:
-                mes(session, f"You attach feathers to {count} "
-                             f"{_plural(mat, count)}.")
-        elif at == AmmoType.JAVELIN:
-            mat = self._obj_name(ammo.materials[1][0]).lower()
-            if count == 1:
-                mes(session, f"You attach a javelin head to "
-                             f"{_an(mat)} {mat}.")
-            else:
-                mes(session, f"You attach javelin heads to {count} "
-                             f"{_plural(mat, count)}.")
-        elif at == AmmoType.TIPPED_BOLT:
-            mat = self._obj_name(ammo.materials[1][0]).lower()
-            if count == 1:
-                mes(session, f"You attach a bolt tip to "
-                             f"{_an(mat)} {mat}.")
-            else:
-                mes(session, f"You attach bolt tips to {count} "
-                             f"{_plural(mat, count)}.")
+        if ammo.type is AmmoType.JAVELIN:
+            attachment, target = "javelin head", 1
+        elif ammo.type is AmmoType.TIPPED_BOLT:
+            attachment, target = "bolt tip", 1
+        elif ammo.type is AmmoType.ARROW and ammo.materials[1][0] != FEATHER:
+            attachment, target = "arrow head", 1
         else:
-            # ARROW, BOLT: "feather → material[0]"
-            mat = self._obj_name(ammo.materials[0][0]).lower()
-            if count == 1:
-                mes(session, f"You attach a feather to "
-                             f"{_an(mat)} {mat}.")
-            else:
-                mes(session, f"You attach feathers to {count} "
-                             f"{_plural(mat, count)}.")
+            attachment, target = "feather", 0
+
+        material = self._obj_name(ammo.materials[target][0]).lower()
+        if count == 1:
+            article = "an" if attachment.startswith("a") else "a"
+            prefix = "an" if material and material[0] in "aeiou" else "a"
+            mes(session, f"You attach {article} {attachment} to {prefix} {material}.")
+        else:
+            if not material.endswith(("s", ")")):
+                material += "s"
+            mes(session, f"You attach {attachment}s to {count} {material}.")
 
     # ════════════════════════════════════════════════════════════
     # BOLT TIP CUTTING — chisel + gem
@@ -637,12 +585,12 @@ class FletchingPlugin(PluginScript):
                 _get_inv(player), bolt_tip.gem))
 
     def _start_ammo(self, session, ammo, quantity):
-        arrow = ammo.type == AmmoType.ARROW
-        production_task.start(session, "fletching_task", count=quantity,
-            step=lambda player: self._ammo_timed_step(player, ammo),
-            anim=None if arrow else ANIM_FLETCH, cycle=1 if arrow else 2,
-            guard=lambda player: all(inv_has(_get_inv(player), obj, amount)
-                                     for obj, amount in ammo.materials))
+        sets = min(quantity, self._ammo_sets(ammo, self._ammo_units(session, ammo)))
+        if sets:
+            # Both timed families pay on each player tick. The step rechecks
+            # the live stacks, including a partial final set, before exchange.
+            production_task.start(session, "fletching_task", count=sets, cycle=1,
+                step=lambda player: self._ammo_timed_step(player, ammo))
 
     def _start_celastrus(self, session, _, quantity):
         production_task.start(session, "fletching_task", count=quantity,
