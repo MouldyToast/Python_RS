@@ -5,12 +5,11 @@ from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
 from api.skills.recipe_definitions import item_name
-from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills import production_task
-from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from engine.world import current_world
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_COOKING
@@ -258,14 +257,14 @@ class CookingPlugin(SkillPlugin):
         outputs = [(entry.burnt_id if burned else entry.cooked_id, 1)]
         if entry.byproduct_id is not None:
             outputs.append((entry.byproduct_id, 1))
-        if not inv_exchange(session, self.server, [(entry.raw_id, 1)], outputs):
+        xp = 0 if burned else entry.food.xp
+        if not award_skilling_product(session, self.server, self.STAT, xp, [(entry.raw_id, 1)], outputs):
             mes(session, self.FULL_MSG)
             return False
         name = self._display_name(entry)
         if burned:
             mes(session, self.BURN_MSG.format(name=name))
         else:
-            stat_advance(session, self.STAT, entry.food.xp)
             mes(session, entry.food.msg or self.SUCCESS_MSG.format(name=name))
         return True
 

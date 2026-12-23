@@ -83,12 +83,11 @@ from api.player_output.ui_api import mes
 from api.script.script_dsl import (on_op_loc_u, on_player_login,
                                    on_wearpos_change)
 from api.skills.skill_plugin import SkillPlugin, waiting_for_action
-from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_RUNECRAFT
 from content.skills.runecrafting.runecrafting_defs import (ALTARS,
                                                            PLAIN_TIARA,
                                                            RC_CAPES)
-from api.inv_plugin.inventory_api import inv_exchange
 from engine.game.inv import _get_inv, inv_count, inv_has
 from engine.game.movement import telejump
 
@@ -280,10 +279,10 @@ class RunecraftingPlugin(SkillPlugin):
             return
         essence = sum(count for _, count in costs)
         mult = 1 if node.mult_div is None else math.floor(level / node.mult_div) + 1
-        if not inv_exchange(session, self.server, costs, [(entry.product_id, essence * mult)]):
+        if not award_skilling_product(session, self.server, self.STAT, essence * node.xp,
+                                      costs, [(entry.product_id, essence * mult)]):
             mes(session, "You need some more free inventory space to do this.")
             return
-        stat_advance(session, self.STAT, essence * node.xp)
         mes(session, self.BIND_MSG.format(product=node.name))
         # No keep_alive: one batch per click, loop ends here.
 
@@ -337,9 +336,9 @@ class RunecraftingPlugin(SkillPlugin):
                              "here.")
                 return
             costs = [(plain_tiara_id, 1), (tal_id, 1)]
-            if not inv_exchange(session, self.server, costs, [(out_id, 1)]):
+            if not award_skilling_product(session, self.server, self.STAT, tiara_xp,
+                                          costs, [(out_id, 1)]):
                 return
-            stat_advance(session, self.STAT, tiara_xp)
             mes(session, self.TIARA_MSG)
         return _use
 

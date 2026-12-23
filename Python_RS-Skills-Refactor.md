@@ -6,9 +6,8 @@
 
 **A1 payment and rewards remains open.** Start at
 [award_skilling_product](api/skills/skilling_products.py). Compare the
-exchange followed by one XP award with pinned [SkillingProducts]. Finish
-migrating equivalent direct calls in Crafting, Cooking, Herblore and
-Runecrafting. Preserve distinct ordering for gem messages, chemistry
+exchange followed by one XP award with pinned [SkillingProducts]. Verify
+the migrated Crafting, Cooking, Herblore and Runecrafting callers. Preserve distinct ordering for gem messages, chemistry
 charges, two XP drops, fermentation and workbench inventory updates.
 
 Recheck [Fletching](content/skills/fletching/fletching.py) `_make` against
@@ -20,7 +19,7 @@ and the full suites before advancing to cancellation. Keep A2 pending.
 
 ## A. Shared behaviour
 
-- [ ] **A1. Fletching and Smithing comparison.** Payment migration, verification and cancellation remain. Fletching and Smithing share inventory-first awards. Random yields scale XP, failed iron consumes ore alone and Superheat has separate rune and Magic XP ordering.
+- [ ] **A1. Fletching and Smithing comparison.** Payment verification and cancellation remain. Fletching and Smithing share inventory-first awards. Random yields scale XP, failed iron consumes ore alone and Superheat has separate rune and Magic XP ordering.
 - [ ] **A2. Material availability.** Compare complete makes across skills and item charging. Establish the unit, eligible stacks, repeated costs and alternatives before sharing arithmetic. Preserve menu limits and recheck at payment.
 - [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.

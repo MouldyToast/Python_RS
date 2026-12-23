@@ -12,6 +12,7 @@ from api.player_output.dialogs import (
 )
 from api.player_output.output import _play_player_anim
 from api.player_output.ui_api import MAINMODAL, if_close_sub, if_open_main, mes, run_client_script
+from api.skills.skilling_products import award_skilling_product
 from api.skills.skill_xp import stat_advance
 from api.script.script_dsl import on_main_button, on_op_held_u
 from api.stats.stats import STAT_CRAFTING
@@ -519,9 +520,9 @@ class CraftingPlugin(PluginScript):
                     entry = e
                     break
 
-        if not inv_exchange(session, self.server, [(string_id, 1), (unstrung_id, 1)], [(entry.product_id, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, AMULET_STRING_XP,
+                                      [(string_id, 1), (unstrung_id, 1)], [(entry.product_id, 1)]):
             return
-        stat_advance(session, STAT_CRAFTING, AMULET_STRING_XP)
         mes(session, "You string the amulet.")
 
     # ════════════════════════════════════════════════════════════
@@ -585,9 +586,9 @@ class CraftingPlugin(PluginScript):
             return False
 
         costs = [(battlestaff.orb_id, 1), (BATTLESTAFF_ID, 1)]
-        if not inv_exchange(session, self.server, costs, [(battlestaff.product_id, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, battlestaff.data.xp,
+                                      costs, [(battlestaff.product_id, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, battlestaff.data.xp)
         orb_name = self._obj_name(battlestaff.orb_id).lower()
         mes(session, f"You attach the battlestaff to the {orb_name}.")
         return True
@@ -619,15 +620,15 @@ class CraftingPlugin(PluginScript):
         prob = LIMESTONE_BASE_SUCCESS + (level * per_level)
         success = self.rng.random() <= prob
         product = self._limestone_brick_id if success else self._rock_id
-        if not inv_exchange(session, self.server, [(LIMESTONE_ID, 1)], [(product, 1)]):
+        xp = LIMESTONE_SUCCESS_XP if success else LIMESTONE_FAIL_XP
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, xp,
+                                      [(LIMESTONE_ID, 1)], [(product, 1)]):
             return
         if success:
-            stat_advance(session, STAT_CRAFTING, LIMESTONE_SUCCESS_XP)
             mes(session,
                 "You use the chisel on the limestone and carve it "
                 "into a building block.")
         else:
-            stat_advance(session, STAT_CRAFTING, LIMESTONE_FAIL_XP)
             mes(session,
                 "You use the chisel on the limestone but fail to "
                 "carve it into a building block.")
@@ -655,9 +656,9 @@ class CraftingPlugin(PluginScript):
                 f"craft snelms.")
             return
 
-        if not inv_exchange(session, self.server, [(shell_id, 1)], [(recipe[1], 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, SNELM_XP,
+                                      [(shell_id, 1)], [(recipe[1], 1)]):
             return
-        stat_advance(session, STAT_CRAFTING, SNELM_XP)
         mes(session, "You craft the shell into a snelm.")
 
     # ════════════════════════════════════════════════════════════
@@ -706,9 +707,9 @@ class CraftingPlugin(PluginScript):
         if remaining:
             mes(session, "You need eight nails to make a broodoo shield.")
             return
-        if not inv_exchange(session, self.server, costs, [(recipe[1], 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, BROODOO_XP,
+                                      costs, [(recipe[1], 1)]):
             return
-        stat_advance(session, STAT_CRAFTING, BROODOO_XP)
         mes(session, "You craft the mask into a broodoo shield.")
 
     # ════════════════════════════════════════════════════════════
@@ -829,9 +830,9 @@ class CraftingPlugin(PluginScript):
             costs.append((THREAD_ID, 1))
         if cat_meta.tool == "studs":
             costs.append((STUDS_ID, 1))
-        if not inv_exchange(session, self.server, costs, [(item.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, item.xp,
+                                      costs, [(item.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, item.xp)
         name = self._obj_name(item.product).lower()
         mes(session, f"You make a {name}.")
         return True
@@ -923,9 +924,9 @@ class CraftingPlugin(PluginScript):
         if session.stats[STAT_CRAFTING][0] < shield.level or not inv_has(_get_inv(session), HAMMER_ID):
             return False
         costs = [(shield.frame, 1), (shield.leather, 2), (shield.nails, 15)]
-        if not inv_exchange(session, self.server, costs, [(shield.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, shield.xp,
+                                      costs, [(shield.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, shield.xp)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -977,9 +978,9 @@ class CraftingPlugin(PluginScript):
         if level < glass.level:
             return False
 
-        if not inv_exchange(session, self.server, [(MOLTEN_GLASS_ID, 1)], [(glass.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, glass.xp,
+                                      [(MOLTEN_GLASS_ID, 1)], [(glass.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, glass.xp)
         name = self._obj_name(glass.product).lower()
         vowel = name[0] in "aeiou"
         mes(session,
@@ -1067,9 +1068,9 @@ class CraftingPlugin(PluginScript):
     def _pottery_shape_step(self, session, shape):
         if session.stats[STAT_CRAFTING][0] < shape.level:
             return False
-        if not inv_exchange(session, self.server, [(SOFT_CLAY_ID, 1)], [(shape.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, shape.xp,
+                                      [(SOFT_CLAY_ID, 1)], [(shape.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, shape.xp)
         name = self._obj_name(shape.product).replace("Unfired ", "").lower()
         mes(session, f"You make the clay into a {name}.")
         return True
@@ -1090,9 +1091,9 @@ class CraftingPlugin(PluginScript):
     def _pottery_fire_step(self, session, firing_recipe):
         if session.stats[STAT_CRAFTING][0] < firing_recipe.level:
             return False
-        if not inv_exchange(session, self.server, [(firing_recipe.material, 1)], [(firing_recipe.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, firing_recipe.xp,
+                                      [(firing_recipe.material, 1)], [(firing_recipe.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, firing_recipe.xp)
         name = self._obj_name(firing_recipe.material).replace("Unfired ", "").lower()
         mes(session, f"You remove the {name} from the oven.")
         return True
@@ -1153,9 +1154,9 @@ class CraftingPlugin(PluginScript):
             return False
         if session.stats[STAT_CRAFTING][0] < spinning_recipe.level:
             return False
-        if not inv_exchange(session, self.server, [(mat_id, 1)], [(spinning_recipe.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, spinning_recipe.xp,
+                                      [(mat_id, 1)], [(spinning_recipe.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, spinning_recipe.xp)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1205,9 +1206,9 @@ class CraftingPlugin(PluginScript):
         if session.stats[STAT_CRAFTING][0] < weaving_recipe.level:
             return False
         materials = [(weaving_recipe.material, weaving_recipe.mat_count)]
-        if not inv_exchange(session, self.server, materials, [(weaving_recipe.product, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, weaving_recipe.xp,
+                                      materials, [(weaving_recipe.product, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, weaving_recipe.xp)
         return True
 
     # ════════════════════════════════════════════════════════════
@@ -1248,9 +1249,9 @@ class CraftingPlugin(PluginScript):
 
     def _molten_glass_step(self, session):
         costs = [(SODA_ASH_ID, 1), (BUCKET_OF_SAND_ID, 1)]
-        if not inv_exchange(session, self.server, costs, [(MOLTEN_GLASS_ID, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, MOLTEN_GLASS_XP,
+                                      costs, [(MOLTEN_GLASS_ID, 1)]):
             return False
-        stat_advance(session, STAT_CRAFTING, MOLTEN_GLASS_XP)
         mes(session, "You heat the sand and soda ash in the furnace "
             "to make glass.")
         return True
@@ -1345,9 +1346,9 @@ class CraftingPlugin(PluginScript):
             return False
         if session.stats[STAT_CRAFTING][0] < recipe.level:
             return False
-        if not inv_exchange(session, self.server, recipe.materials, [(recipe.product, recipe.product_qty)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, recipe.xp,
+                                      recipe.materials, [(recipe.product, recipe.product_qty)]):
             return False
-        stat_advance(session, STAT_CRAFTING, recipe.xp)
         return True
 
     def _on_tanner_npc(self, session=None, info=None, **_):

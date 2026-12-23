@@ -9,7 +9,7 @@ from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held
-from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.gnome_cocktail_defs import (ADD_INGREDS,
                                                         COCKTAILS,
@@ -106,11 +106,10 @@ class GnomeCocktailPlugin(PluginScript):
     def _mix(self, session, drink):
         recipe = drink.cocktail
         costs = [*drink.ingredient_ids, (self._shaker_id, 1)]
-        if session.stats[self.STAT][0] < recipe.level or not inv_exchange(
-                session, self.server, costs, [(drink.mixed_id, 1)]):
+        if session.stats[self.STAT][0] < recipe.level or not award_skilling_product(
+                session, self.server, self.STAT, recipe.mix_xp, costs, [(drink.mixed_id, 1)]):
             mes(session, FAIL_MSG)
             return
-        stat_advance(session, self.STAT, recipe.mix_xp)
         heat = ", (heat it)," if not recipe.garnish_at_pour else ""
         names = drink.garnish_names
         if len(names) == 1:
@@ -140,8 +139,8 @@ class GnomeCocktailPlugin(PluginScript):
 
     def _garnish(self, session, drink, costs, outputs, message):
         costs.extend((obj_id, 1) for obj_id in drink.garnish_ids)
-        if not inv_exchange(session, self.server, costs, outputs):
+        if not award_skilling_product(session, self.server, self.STAT, drink.cocktail.pour_xp,
+                                      costs, outputs):
             mes(session, NEED_GARNISH_MSG)
             return
-        stat_advance(session, self.STAT, drink.cocktail.pour_xp)
         mes(session, message)

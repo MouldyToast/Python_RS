@@ -9,11 +9,10 @@ from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held_u
 from api.skills import production_task
-from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_COOKING
 from content.skills.cooking.cooking_combo_defs import COMBOS
 from engine.events.event_bus import PluginScript
-from api.inv_plugin.inventory_api import inv_exchange
 from engine.game.inv import _get_inv, inv_count, inv_has
 
 logger = logging.getLogger("rsprox.skills")
@@ -156,10 +155,10 @@ class CookingComboPlugin(PluginScript):
             else:
                 return False
         outputs.append((recipe.product_id, recipe.combo.qty_out))
-        if not inv_exchange(session, self.server, costs, outputs):
+        if not award_skilling_product(session, self.server, self.STAT, recipe.combo.xp,
+                                      costs, outputs):
             mes(session, self.FULL_MSG)
             return False
-        stat_advance(session, self.STAT, recipe.combo.xp)
         mes(session, recipe.combo.msg)
         return True
 

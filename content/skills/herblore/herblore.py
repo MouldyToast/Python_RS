@@ -9,6 +9,7 @@ from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u
+from api.skills.skilling_products import award_skilling_product
 from api.skills.skill_xp import stat_advance
 from api.skills import production_task
 from api.stats.stats import STAT_HERBLORE
@@ -160,9 +161,9 @@ class HerblorePlugin(PluginScript):
                 f"You need a Herblore level of {herb.level} "
                 f"to clean this herb.")
             return False
-        if not inv_exchange(session, self.server, [(herb.grimy, 1)], [(herb.clean, 1)]):
+        if not award_skilling_product(session, self.server, self.STAT, herb.xp,
+                                      [(herb.grimy, 1)], [(herb.clean, 1)]):
             return False
-        stat_advance(session, self.STAT, herb.xp)
         return True
 
     # ── pestle grinding ─────────────────────────────────────────
@@ -206,11 +207,10 @@ class HerblorePlugin(PluginScript):
         if recipe.qty_max > 0:
             qty = self.rng.randint(recipe.qty, recipe.qty_max)
         costs = [(recipe.item, 1)]
-        if not inv_exchange(session, self.server, costs, [(recipe.product, qty)]):
+        if not award_skilling_product(session, self.server, self.STAT, recipe.xp,
+                                      costs, [(recipe.product, qty)]):
             mes(session, "You need some more free inventory space to do this.")
             return False
-        if recipe.xp > 0:
-            stat_advance(session, self.STAT, recipe.xp)
         # Message
         if use_knife:
             mes(session, "You cut the chocolate bar into tiny pieces.")
@@ -279,10 +279,9 @@ class HerblorePlugin(PluginScript):
     def _unfinished_potion_step(self, session, potion):
         if session.stats[self.STAT][0] < potion.level:
             return False
-        if not inv_exchange(session, self.server, [(potion.herb, 1), (potion.base, 1)], [(potion.unf, 1)]):
+        if not award_skilling_product(session, self.server, self.STAT, potion.xp,
+                                      [(potion.herb, 1), (potion.base, 1)], [(potion.unf, 1)]):
             return False
-        if potion.xp > 0:
-            stat_advance(session, self.STAT, potion.xp)
         herb_name = self._item_name(potion.herb)
         base_name = self._item_name(potion.base)
         mes(session, f"You put the {herb_name} into the {base_name}.")
@@ -424,10 +423,9 @@ class HerblorePlugin(PluginScript):
     def _complex_step(self, session, potion):
         if session.stats[self.STAT][0] < potion.level:
             return False
-        if not inv_exchange(session, self.server, potion.inputs, [(potion.product, 1)]):
+        if not award_skilling_product(session, self.server, self.STAT, potion.xp,
+                                      potion.inputs, [(potion.product, 1)]):
             return False
-        if potion.xp > 0:
-            stat_advance(session, self.STAT, potion.xp)
         first_name = self._item_name(potion.inputs[0][0])
         mes(session, f"You mix the {first_name} into your potion.")
         return True
@@ -502,11 +500,10 @@ class HerblorePlugin(PluginScript):
         if session.stats[self.STAT][0] < tar.level:
             return False
         costs = [(tar.herb, 1), (SWAMP_TAR_ID, TAR_QTY)]
-        if not inv_exchange(session, self.server, costs, [(tar.product, TAR_QTY)]):
+        if not award_skilling_product(session, self.server, self.STAT, tar.xp,
+                                      costs, [(tar.product, TAR_QTY)]):
             mes(session, "You need some more free inventory space to do this.")
             return False
-        if tar.xp > 0:
-            stat_advance(session, self.STAT, tar.xp)
         name = self._item_name(tar.product)
         mes(session, f"You mix the {name}.")
         return True
@@ -518,10 +515,9 @@ class HerblorePlugin(PluginScript):
             mes(session, f"You need a Herblore level of at least "
                 f"{bm.level} to combine the potion with the fish eggs.")
             return
-        if not inv_exchange(session, self.server, [(bm.potion, 1), (bm.ingredient, 1)], [(bm.product, 1)]):
+        if not award_skilling_product(session, self.server, self.STAT, bm.xp,
+                                      [(bm.potion, 1), (bm.ingredient, 1)], [(bm.product, 1)]):
             return
-        if bm.xp > 0:
-            stat_advance(session, self.STAT, bm.xp)
         _play_player_anim(session, session.combat, ANIM_MIX, prio=0)
         mes(session, "You combine your potion with the fish eggs.")
 
