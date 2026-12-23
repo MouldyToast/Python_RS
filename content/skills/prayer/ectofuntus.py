@@ -154,26 +154,21 @@ class EctofuntusScript(PluginScript):
             mes(session, "You need to grind the bones already "
                          "inside the grinder first.")
             return
-        if stored == 0:
-            mes(session, "There's no bonemeal in the bin "
-                         "right now.")
-            return
-
-        inv = _get_inv(session)
-        if not inv_has(inv, OBJ_POT_EMPTY):
-            mes(session, "You need an empty pot to collect "
-                         "the bonemeal.")
-            return
-
-        bdef = BONEMEAL_BY_BONE.get(stored)
-        if bdef is None:
+        recipe = BONEMEAL_BY_BONE.get(stored)
+        if recipe is None:
             session.ecto_bone_id = 0
+            mes(session, "There's no bonemeal in the bin right now.")
             return
 
-        if not inv_exchange(session, self.server, [(OBJ_POT_EMPTY, 1)], [(bdef.bonemeal_id, 1)]):
+        if not inv_exchange(session, self.server, [(OBJ_POT_EMPTY, 1)], [(recipe.bonemeal_id, 1)]):
+            if inv_has(_get_inv(session), OBJ_POT_EMPTY):
+                mes(session, "You don't have enough inventory space.")
+            else:
+                mes(session, "You need an empty pot to collect the bonemeal.")
             return
-        self._play_anim(session, SEQ_BONEMEAL_COLLECT)
+
         session.ecto_bone_id = 0
+        self._play_anim(session, SEQ_BONEMEAL_COLLECT)
         mes(session, "You collect the ground bonemeal.")
 
     # ── slime collection ───────────────────────────────────────────
