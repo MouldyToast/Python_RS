@@ -22,6 +22,8 @@ from content.generic.locs.doors import on_door_op1
 from api.inv_plugin.inventory_api import inv_exchange
 from engine.game.inv import INV_WORN, MAX_STACK_SIZE, _get_inv, get_inv, inv_count, inv_has
 
+from content.skills.cooking.cooking_defs import ANIM_FIRE, ANIM_RANGE, SURFACES
+from content.skills.firemaking.campfire_defs import CAMPFIRE_LOCS, CONVERTIBLE_FIRES
 from content.skills.crafting.crafting_defs import (
 
     GEMS, GemDef, CRUSH_XP, CHISEL_ID, CRUSHED_GEM_ID,
@@ -117,7 +119,7 @@ class CraftingPlugin(PluginScript):
         self._leather_cats = {}  # {trigger_material_id: (cat_index, cat_meta, items)}
         self._leather_shields = {}  # {frozenset(frame,leather): LeatherShieldDef}
         self._glass_items = []   # [_Glass, ...]
-        # S3 tables (raw ids, no sym resolution needed)
+        # S3 tables
         self._pottery_fire_by_mat = {}  # {unfired_id: PotteryFireDef}
         self._spin_by_mat = {}   # {material_id: SpinDef}
         self._weave_by_mat = {}  # {material_id: WeaveDef}
@@ -292,6 +294,14 @@ class CraftingPlugin(PluginScript):
     # ── S3 resolve ──────────────────────────────────────────────
 
     def _resolve_s3(self):
+        # Player-lit fires also work even when they have no Cook option.
+        self._soda_anims = {
+            resolve_sym("loc", surface.loc): ANIM_RANGE if surface.kind == "range" else ANIM_FIRE
+            for surface in SURFACES
+        }
+        for fire in (*CONVERTIBLE_FIRES, *CAMPFIRE_LOCS):
+            self._soda_anims[resolve_sym("loc", fire)] = ANIM_FIRE
+
         # Pottery firing: index by unfired material id
         for firing_recipe in POTTERY_FIRES:
             self._pottery_fire_by_mat[firing_recipe.material] = firing_recipe
@@ -1229,32 +1239,22 @@ class CraftingPlugin(PluginScript):
     # ════════════════════════════════════════════════════════════
 
     def _on_soda_ash_item(self, session=None, info=None, **_):
-        """loc_u: seaweed on a range or fire."""
-        inv = _get_inv(session)
-        if not inv_has(inv, SEAWEED_ID):
+        anim = self._soda_anims.get(info.get("id")) if info else None
+        if anim is None:
+            mes(session, "Nothing interesting happens.")
+            return
+        if not inv_has(_get_inv(session), SEAWEED_ID):
             mes(session, "You need seaweed to make soda ash.")
             return
-        # Determine anim from loc name: "Fire" → 897, else → 896
-        loc_id = info.get("id") if info else None
-        anim = 897  # default fire
-        if loc_id is not None:
-            loc_def = self.server.entity_defs.locs.get(loc_id)
-            if loc_def and loc_def.name and loc_def.name.lower() != "fire":
-                anim = 896
-        session._soda_anim = anim
-        self._open_soda_menu(session)
-
-    def _open_soda_menu(self, session):
         skill_menu(
             session,
             title="How many would you like to make?",
             mode=MODE_MAKE,
             options=[SkillOption(item_id=SODA_ASH_ID, label=self._obj_name(SODA_ASH_ID))],
-            on_select=lambda player, _, quantity: self._start_soda(player, quantity),
+            on_select=lambda player, _, quantity: self._start_soda(player, quantity, anim),
         )
 
-    def _start_soda(self, session, count):
-        anim = getattr(session, "_soda_anim", 897)
+    def _start_soda(self, session, count, anim):
         production_task.start(session, "crafting_task",
             count=count,
             step=self._soda_step,
@@ -1263,7 +1263,8 @@ class CraftingPlugin(PluginScript):
             guard=lambda player: inv_has(_get_inv(player), SEAWEED_ID))
 
     def _soda_step(self, session):
-        if not inv_exchange(session, self.server, [(SEAWEED_ID, 1)], [(SODA_ASH_ID, 1)]):
+        if not award_skilling_product(session, self.server, STAT_CRAFTING, 0,
+                                      [(SEAWEED_ID, 1)], [(SODA_ASH_ID, 1)]):
             return False
         mes(session, "You heat the seaweed and create soda ash.")
         return True

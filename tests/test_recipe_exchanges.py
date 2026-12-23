@@ -1510,6 +1510,68 @@ class RecipeTests(BankTestCase):
             self.use_on_loc(0, stove)
             cook.assert_called_once_with(self.player, cooking._nodes[raw], cooking._surfaces[stove], 1)
 
+    def test_soda_ash_requires_heat_and_pays_on_second_tick_before_glass(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+        from content.skills.crafting.crafting_defs import FURNACES, MOLTEN_GLASS_XP
+
+        CraftingPlugin().startup(self.bus, self.server)
+        before = self.player.stats[STAT_CRAFTING][1]
+        self.backpack[:3] = [(401, 1), (401, 1), (1783, 1)]
+        self.use_on_loc(0, 7808)  # Compost bin
+        self.assertIsNone(getattr(self.player, "pending_skill_menu", None))
+        self.use_on_loc(0, sym_resolve.resolve_sym("loc", "range"))
+        self.reply(2)
+        self.ticks(1)
+        self.assertEqual(self.player.crafting_task.anim, 896)
+        self.assertEqual(self.backpack[0], (401, 1))
+        self.ticks(2)
+        self.assertEqual(self.backpack[:2], [(1781, 1), (401, 1)])
+        self.ticks(1)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(self.backpack[:2], [(1781, 1), (1781, 1)])
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
+        self.use_on_loc(0, next(iter(FURNACES)))
+        self.reply(1)
+        self.ticks(2)
+        self.assertEqual(self.backpack[:3], [(1775, 1), (1781, 1), None])
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before + MOLTEN_GLASS_XP * 100)
+
+    def test_soda_ash_cancel_missing_input_and_late_space_loss(self):
+        from content.skills.crafting.crafting import CraftingPlugin
+
+        CraftingPlugin().startup(self.bus, self.server)
+        before = self.player.stats[STAT_CRAFTING][1]
+        self.backpack[0] = (401, 1)
+        self.use_on_loc(0, sym_resolve.resolve_sym("loc", "range"))
+        self.close_modal()
+        self.reply(1)
+        self.assertIsNone(getattr(self.player, "crafting_task", None))
+
+        self.use_on_loc(0, sym_resolve.resolve_sym("loc", "forestry_fire"))
+        self.reply(1)
+        self.ticks(2)
+        self.assertEqual(self.backpack[0], (1781, 1))
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
+
+        for target, failure in (("roving_fire", "walk"), ("fire", "missing"), ("fire_cook", "full")):
+            with self.subTest(target=target):
+                self.backpack[0] = (401, 2)
+                self.use_on_loc(0, sym_resolve.resolve_sym("loc", target))
+                self.reply(2)
+                self.ticks(1)
+                self.assertEqual(self.player.crafting_task.anim, 897)
+                if failure == "walk":
+                    self.walk_click()
+                elif failure == "missing":
+                    self.backpack[0] = None
+                else:
+                    self.backpack[1:] = [(385, 1)] * 27
+                inventory = self.backpack[:]
+                self.ticks(3)
+                self.assertIsNone(self.player.crafting_task)
+                self.assertEqual(self.backpack[:], inventory)
+                self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
+
     def start_gems(self):
         from content.skills.crafting.crafting import CraftingPlugin
 

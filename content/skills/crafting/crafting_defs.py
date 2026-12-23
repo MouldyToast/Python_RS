@@ -695,10 +695,9 @@ FURNACES = (
 # loc_u: seaweed (401) on Range/Fire → skillmulti "how many" menu.
 # Cadence: 2-tick. No xp — just transforms seaweed to soda ash.
 # Anim: range uses STOVE anim, fire uses FIRE anim (same as cooking).
-# We re-use the cooking surface table for range/fire IDs.
+# Use Cooking surfaces and Firemaking fires, including player-lit fires.
 
 SEAWEED_ID = 401
-# No xp from OpenRune's SodaAshCrafting — just a transform.
 
 
 # ════════════════════════════════════════════════════════════════
