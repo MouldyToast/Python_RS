@@ -4,16 +4,16 @@
 
 ## Current checkpoint
 
-**A3 Prayer Ectofuntus worship payments.** Start at [Ectofuntus](content/skills/prayer/ectofuntus.py)
-`_worship`. Compare EctoWorshipEvents, [SkillingProducts] and [PlayerQueueProcessor].
-Check bonemeal selection, empty containers, token credit, XP order and repeated
-clicks in the same tick.
+**A3 Crafting molten glass payments.** Start at [Crafting](content/skills/crafting/crafting.py)
+`_molten_glass_step`. Compare FacilityCraftingScript, the GlassSmelting row
+and [SkillingProducts]. Reconcile the empty bucket output with the soda ash
+integration test. Check late input loss, space refusal and XP order.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
 - [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
-- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem, potion, workbench, cocktail and soda ash awards. Seaweed pays atomically on Cooking surfaces and Firemaking fires at tick two without XP. Cooking combinations select live ingredients and their containers together. Late space loss cancels only the unpaid make. Cocktail garnish returns the shaker on either side of heating. Cape mixes grant cleaning XP only. Workbench sets commit once before XP and refresh inventory afterwards. Workbench space loss cancels without spending. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately before rounding XP. [Inventory](api/inv_plugin/inventory_api.py) handles Prayer payments and clicked container returns. Tanning closes only on successful exchange. Failed iron keeps an input-only exchange. Each paid failure counts once without a bar or XP. Ring and ore are checked at payment. Fletching recipes calculate costs and yield together. Ogre ammo pays in sixes, including partial sets limited by live feathers. Check remaining Crafting, Cooking, Smithing and Prayer paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
+- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem, potion, workbench, cocktail and soda ash awards. Seaweed pays atomically on Cooking surfaces and Firemaking fires at tick two without XP. Cooking combinations select live ingredients and their containers together. Late space loss cancels only the unpaid make. Cocktail garnish returns the shaker on either side of heating. Cape mixes grant cleaning XP only. Workbench sets commit once before XP and refresh inventory afterwards. Workbench space loss cancels without spending. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately before rounding XP. [Inventory](api/inv_plugin/inventory_api.py) handles Prayer payments and clicked container returns. Worship uses recipe order and pot XP. One attempt per tick returns both empties before animation, XP and token credit. Tanning closes only on successful exchange. Failed iron keeps an input-only exchange. Each paid failure counts once without a bar or XP. Ring and ore are checked at payment. Fletching recipes calculate costs and yield together. Ogre ammo pays in sixes, including partial sets limited by live feathers. Check remaining Crafting, Cooking, Smithing and Prayer paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
 ### Existing owners to check before extracting shared code
@@ -49,7 +49,7 @@ Complete a whole-skill review even when A has already migrated one common operat
 ## D. Skills with several owners
 
 - [ ] **D1. Runecrafting** — Compare _craft, altar item use and essence_pouch.py with inventory exchanges and container actions. Check essence priority, multiple outputs, pouch capacity, degradation and interrupted travel. Compare RunecraftAction and EssencePouchScript.
-- [ ] **D2. Prayer** — Compare offering and slime tasks with Cooking and Herblore. Separately trace prayer activation, drain and restoration across interfaces and combat. Verify immediate versus repeated offerings, floor changes and clock boundaries.
+- [ ] **D2. Prayer** — Compare offering and slime tasks with Cooking and Herblore. Separately trace prayer activation, drain and restoration across interfaces and combat. Verify immediate versus repeated offerings, floor changes and clock boundaries. Compare grinder coverage, ZealotRobes input saves and pending token persistence with EctoShared.
 - [ ] **D3. Magic** — Compare alchemy, enchantment, offerings, item and scenery targets, teleport prompts and combat casting. Follow rune payment, charges, XP, delayed effects and target identity. Distinguish cast, arrival and impact. Check DarkLureSpell where applicable.
 - [ ] **D4. Slayer** — Compare slayer.py with dialogue, persistence, NPC death hooks and item effects. Verify assignment, cancellation, task credit, streaks, unlocks and reconnect. Compare SlayerTaskChoiceScript and bracelet scripts.
 - [ ] **D5. Construction** — Compare construction.py and rooms with the Sailing workbench, Smithing and Crafting. Trace tools, material totals, build selection, delayed edits, room identity, removal and house teardown. Preserve valid pending work and reject stale selections.

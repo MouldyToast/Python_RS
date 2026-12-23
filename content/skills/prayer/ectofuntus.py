@@ -14,10 +14,8 @@ from api.skills import production_task
 from api.skills.skill_xp import stat_advance
 from engine.game.inv import _get_inv, inv_has
 
-from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
-
 from content.skills.prayer.ectofuntus_defs import (
-    BONEMEAL_BY_BONE, BONEMEAL_POTS, ECTO_XP_MULT,
+    BONEMEAL_BY_BONE, WORSHIP_XP,
     LOC_BIN, LOC_ECTOFUNTUS, LOC_GRINDER_HANDLE, LOC_GRINDER_LOADER,
     LOC_TRAPDOOR_CLOSED, LOC_TRAPDOOR_OPEN,
     NPC_GHOST_DISCIPLE,
@@ -202,33 +200,27 @@ class EctofuntusScript(PluginScript):
 
     def _worship(self, session, **_):
         tick = self.server.tick
-        if getattr(session, "ecto_worship_tick", 0) == tick:
+        if getattr(session, "ecto_worship_tick", None) == tick:
             return
         session.ecto_worship_tick = tick
 
-        inv = _get_inv(session)
-        meal = next((item[0] for item in inv if item and item[0] in BONEMEAL_POTS), None)
-        outputs = [(OBJ_POT_EMPTY, 1), (OBJ_BUCKET_EMPTY, 1)]
-        if meal is None or not inv_exchange(session, self.server, [(OBJ_BUCKET_SLIME, 1), (meal, 1)], outputs):
+        held = {item[0] for item in _get_inv(session) if item and item[1] > 0}
+        meal = next((pot for pot in WORSHIP_XP if pot in held), None)
+        if meal is None or OBJ_BUCKET_SLIME not in held:
             mes(session, "You need a bucket of slime and some bonemeal to do this.")
             return
-        bm_def = BONEMEAL_POTS[meal]
+
+        costs = [(OBJ_BUCKET_SLIME, 1), (meal, 1)]
+        outputs = [(OBJ_POT_EMPTY, 1), (OBJ_BUCKET_EMPTY, 1)]
+        if not inv_exchange(session, self.server, costs, outputs):
+            mes(session, "You don't have enough inventory space.")
+            return
+
         self._play_anim(session, SEQ_ECTO_PRAY)
-
-        # Award 4× XP
-        bone_def = ALL_BONE_DEFS.get(bm_def.bone_id)
-        if bone_def is not None:
-            stat_advance(session, STAT_PRAYER,
-                         bone_def.xp * ECTO_XP_MULT)
-
-        # Accumulate ecto-tokens
-        tokens = getattr(session, "ecto_tokens", 0) + 5
-        session.ecto_tokens = tokens
-
-        logger.debug(f"[{session.username}] worshipped ectofuntus "
-                     f"with {bm_def.name} "
-                     f"(+{bone_def.xp * ECTO_XP_MULT if bone_def else 0} xp, "
-                     f"tokens={tokens})")
+        xp = stat_advance(session, STAT_PRAYER, WORSHIP_XP[meal])
+        session.ecto_tokens = getattr(session, "ecto_tokens", 0) + 5
+        logger.debug("[%s] worshipped Ectofuntus with pot %s (+%s xp, tokens=%s)",
+                     session.username, meal, xp, session.ecto_tokens)
 
     def _empty_container(self, session, slot, obj_id, **_):
         inv = _get_inv(session)

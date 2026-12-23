@@ -13,7 +13,7 @@ from engine.packet_handler_registry import PacketHandlerRegistry
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.parsers import sym_resolve
 from api.skills import production_task
-from api.stats.stats import STAT_COOKING, STAT_CRAFTING, init_stats, xp_for_level
+from api.stats.stats import STAT_COOKING, STAT_CRAFTING, STAT_PRAYER, init_stats, xp_for_level
 from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.cooking.cooking_combo import CookingComboPlugin
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
@@ -587,6 +587,68 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 1937), 1)
         self.ticks(19)
         self.assertEqual(inv_count(self.backpack, 1993), 1)
+
+    def test_worship_uses_recipe_order_once_per_tick_including_tick_zero(self):
+        EctofuntusScript().startup(self.bus, self.server)
+        self.backpack[:4] = [(4261, 1), (4256, 1), (4286, 1), (4286, 1)]
+        for tick, xp in ((0, 2100), (1, 30900)):
+            self.server.tick = tick
+            for _ in range(2):
+                self.assertTrue(self.bus.publish("loc_op1", 16648, session=self.player))
+            self.assertEqual(self.player.stats[STAT_PRAYER][1], xp)
+            self.assertEqual(self.player.ecto_tokens, 5 * (tick + 1))
+            self.assertEqual(inv_count(self.backpack, 4261), 1 - tick)
+            self.assertEqual(inv_count(self.backpack, 4256), 0)
+            for empty in (1931, 1925):
+                self.assertEqual(inv_count(self.backpack, empty), tick + 1)
+        self.bus.publish("npc_op1", 2988, session=self.player)
+        self.assertEqual(inv_count(self.backpack, 4278), 10)
+        self.assertEqual(self.player.ecto_tokens, 0)
+
+    def test_worship_commits_both_empties_before_animation_xp_and_credit(self):
+        from api.skills.skill_xp import stat_advance
+
+        plugin = EctofuntusScript()
+        plugin.startup(self.bus, self.server)
+        self.server.tick = 1
+        self.backpack[:2] = [(4286, 1), (30975, 1)]  # Alan's bonemeal
+        self.player.ecto_tokens = 5
+        self.player.xp_rate = 2
+
+        def award(player, stat, xp):
+            self.assertEqual(self.backpack[:2], [(1931, 1), (1925, 1)])
+            animate.assert_called_once_with(player, 1651)
+            self.assertEqual(player.ecto_tokens, 5)
+            return stat_advance(player, stat, xp)
+
+        with patch.object(plugin, "_play_anim") as animate, \
+             patch("content.skills.prayer.ectofuntus.stat_advance", side_effect=award):
+            self.bus.publish("loc_op1", 16648, session=self.player)
+        self.assertEqual(self.player.stats[STAT_PRAYER][1], 2400)
+        self.assertEqual(self.player.ecto_tokens, 10)
+
+    def test_worship_refusal_keeps_inputs_and_credit_until_next_tick(self):
+        plugin = EctofuntusScript()
+        plugin.startup(self.bus, self.server)
+        self.player.ecto_tokens = 5
+        for tick, items in enumerate(([(4255, 1)], [(4286, 1), (4268, 1)],
+                                      [(4286, 2), (4255, 1)] + [(385, 1)] * 26), 1):
+            self.server.tick = tick
+            self.backpack.clear()
+            self.backpack[:len(items)] = items
+            before = self.backpack[:]
+            with patch.object(plugin, "_play_anim") as animate:
+                self.bus.publish("loc_op1", 16648, session=self.player)
+                self.assertEqual(self.backpack[:], before)
+                self.backpack[:2] = [(4286, 1), (4255, 1)]
+                self.bus.publish("loc_op1", 16648, session=self.player)
+                animate.assert_not_called()
+            self.assertEqual(self.player.stats[STAT_PRAYER][1], 0)
+            self.assertEqual(self.player.ecto_tokens, 5)
+        self.server.tick += 1
+        self.bus.publish("loc_op1", 16648, session=self.player)
+        self.assertEqual(self.player.stats[STAT_PRAYER][1], 1800)
+        self.assertEqual(self.player.ecto_tokens, 10)
 
     def test_slime_pool_fills_immediately_then_every_three_ticks_until_empty(self):
         EctofuntusScript().startup(self.bus, self.server)
