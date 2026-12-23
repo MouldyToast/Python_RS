@@ -11,13 +11,15 @@ def inv_grant(session, server, items):
     return True
 
 
-def inv_exchange(session, server, costs, outputs, *, slot=None):
+def inv_exchange(session, server, costs, outputs, *, slot=None, refresh=True):
+    """Commit atomically. Callers deferring the refresh must send it after their own updates."""
     inv = inventory._get_inv(session)
     planned = inventory.inv_plan_exchange(inv, server, costs, outputs, slot=slot)
     if planned is None:
         return False
     inv.apply(planned)
-    inventory.inv_send(session, inv)
+    if refresh:
+        inventory.inv_send(session, inv)
     return True
 
 

@@ -48,8 +48,8 @@ class WorkbenchTests(TestCase):
         self.worn = get_inv(self.session, INV_WORN)
         self.worn[3] = (25644, 1)
         self.worn[5] = (29774, 1)
-        self.xp = self.enterContext(patch.object(wb, "stat_advance"))
-        self.enterContext(patch.object(wb, "inv_send"))
+        self.xp = self.enterContext(patch("api.skills.skilling_products.stat_advance"))
+        self.send = self.enterContext(patch("engine.game.inv.inv_send"))
         self.enterContext(patch.object(wb, "mes"))
         self.enterContext(patch.object(wb, "mesbox"))
         self.enterContext(patch.object(ui_api, "_send_now"))
@@ -211,6 +211,58 @@ class WorkbenchTests(TestCase):
                 self.assertIsNone(self.session.workbench_task)
                 self.assertEqual(inv_count(self.inv, recipe.product), int(change == "sail"))
         self.xp.assert_called_once_with(self.session, STAT_CONSTRUCTION, recipe.xp)
+
+    def test_space_lost_during_animation_cancels_without_spending_or_replay(self):
+        recipe = self.definitions.kits[-1]
+        self.give(recipe, 2)
+        self.select(recipe)
+        self.ticks(1)
+        while self.inv.has_free_space():
+            self.inv[self.inv.first_free()] = (1323, 1)
+        self.inv.clear_modified()
+        before = self.inv[:]
+        self.ticks(recipe.ticks - 1)
+        self.assertIsNone(self.session.workbench_task)
+        self.assertEqual(self.inv[:], before)
+        self.assertFalse(self.inv.modified)
+        self.inv[-1] = self.inv[-2] = None
+        self.ticks(recipe.ticks)
+        self.xp.assert_not_called()
+        self.send.assert_not_called()
+        wb.mes.assert_not_called()
+
+    def test_reopening_and_level_loss_cancel_before_payment(self):
+        recipe = self.definitions.hull[5]
+        self.give(recipe)
+        before = self.inv[:]
+        self.select(recipe)
+        self.ticks(1)
+        self.bus.publish("loc_op4", self.definitions.workbenches[1], session=self.session)
+        self.assertIsNone(self.session.workbench_task)
+        self.ticks(recipe.ticks)
+        self.select(recipe)
+        self.ticks(1)
+        self.session.stats[STAT_CONSTRUCTION][0] = recipe.level - 1
+        self.ticks(recipe.ticks - 1)
+        self.assertIsNone(self.session.workbench_task)
+        self.assertEqual(self.inv[:], before)
+        self.xp.assert_not_called()
+        self.send.assert_not_called()
+
+    def test_each_set_commits_before_xp_then_refreshes_and_reports_once(self):
+        recipe = self.definitions.kits[0]
+        self.give(recipe, 2)
+        events = []
+        self.xp.side_effect = lambda *_: events.append(("xp", inv_count(self.inv, recipe.product)))
+        self.send.side_effect = lambda *_: events.append("inventory")
+        wb.mes.side_effect = lambda *_: events.append("message")
+        wb._select_recipe(self.session, self.plugin, "kits", recipe, 2)
+        self.ticks(2 * recipe.ticks + 1)
+        self.assertEqual(events, [
+            ("xp", recipe.amount), "inventory", "message",
+            ("xp", 2 * recipe.amount), "inventory", "message",
+        ])
+        self.assertIsNone(self.session.workbench_task)
 
     def test_full_inventory_exchange_cannot_lose_materials(self):
         recipe = self.definitions.kits[-1]
