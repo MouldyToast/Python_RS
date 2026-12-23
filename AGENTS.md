@@ -16,8 +16,9 @@ Editing documentation or discussing the plan does not start implementation.
    interruption, failure and cleanup. Search the whole repository for
    equivalent handling, including registrations, callbacks, inheritance,
    aliases, direct state access and tests. Compare real scripts and processors
-   at the pinned OpenRune revision. Record the map, decisions and ordered
-   plan briefly in the checkpoint before editing code or tests.
+   at the pinned OpenRune revision. Identify what OpenRune lets us simplify
+   at each stage. Put a brief working map, decisions and ordered plan in
+   the current checkpoint before editing code or tests.
 3. **Consolidate.** Follow the selected responsibility across files. Reuse
    existing operations. Keep gameplay in content, reusable operations in the
    API and shared execution in the engine. Migrate every affected caller and
@@ -28,7 +29,7 @@ Editing documentation or discussing the plan does not start implementation.
    constraints. Limit content changes to caller migration. Leave unrelated
    features for later. Raid features remain paused.
 5. **Verify and hand over.** Use the checks below. Update the roadmap with
-   the result and one next action. Push verified changes with the roadmap,
+   one next action using the maintenance rules below. Push verified changes,
    verify the remote files and stop before starting another item.
 
 Use OpenRune selectively. Prefer lightweight Python and require a live caller
@@ -52,11 +53,28 @@ duplicate code and registrations in this item. Keep gameplay choices in
 content. Retain distinct mechanisms when concrete behaviour requires them.
 Verify the affected gameplay paths and search again for bypasses.
 
-Before checking off an item, record in the roadmap what migrated, what was
-removed, what stayed separate and why, and the checks supporting those
-decisions. Explain zero migrations with evidence from the gameplay paths.
-Keep the item open while relevant mechanisms remain unreviewed or needed
-migrations are outstanding. Give the next session a specific starting point.
+## Roadmap maintenance
+
+Keep one current checkpoint in [the skills roadmap](Python_RS-Skills-Refactor.md).
+Before every push that updates the roadmap, review the whole handover.
+
+- Replace the working map and plan with the next open responsibility,
+  starting file and symbol, comparison target and outstanding checks.
+  Keep only decisions, risks and blockers that affect remaining work.
+- Update each affected checkbox in place. For partial work, keep it open
+  and state what remains. Close it only after all relevant paths have been
+  reviewed and required migrations verified. Keep one short result beside
+  it naming the owner, retired duplication, necessary exceptions and
+  decisive check. If nothing moved, state which behaviour justified that.
+- Remove superseded instructions, completed investigation notes, old
+  checkpoints and stale references. Preserve unrelated open work, current
+  reference pins and constraints. Remove the next action when all work is done.
+- Put session details in the delivery report. Use Git for history. Do not
+  append session reports, commit lists, resolved debugging narratives,
+  test totals or per-file change logs to the roadmap.
+- Check the diff for lost tasks, accidental status changes, duplicate
+  guidance and broken links. A new session should be able to start from
+  the checkpoint without reconstructing previous sessions.
 
 ## Setup and reference
 
