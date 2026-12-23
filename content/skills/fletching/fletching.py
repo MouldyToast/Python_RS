@@ -11,7 +11,7 @@ from api.skills.recipe_definitions import item_name
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FLETCHING
 from content.skills.fletching.fletching_defs import (
-    BOW_STRING, FEATHER, MODE_MAKE, MODE_STRING, MODE_CUT,
+    BOW_STRING, FEATHER, HAMMER, MODE_MAKE, MODE_STRING, MODE_CUT,
     LOG_CUTTING, BOW_STRINGING, XBOW_ASSEMBLY, ALL_AMMO, BOLT_TIP_CUTTING,
     CELASTRUS, OGRE_SHAFTS, WOLFBONE_CUTTING, COMP_ASSEMBLY, COMP_STRINGING,
     BROAD_AMMO_IDS, AmmoType, VARBIT_BROADER_FLETCHING, pairs_for,
@@ -45,16 +45,23 @@ class FletchingPlugin(PluginScript):
                 argument = choices if alternatives else choices[0]
                 bindings.append((pair[::-1] if reverse else pair, partial(handler, argument)))
 
+        def single(rows, step, cycle, *, mode=MODE_MAKE, title="How many would you like to make?",
+                   reverse=False):
+            bind(rows, partial(self._open_recipe, step=step, cycle=cycle, mode=mode, title=title),
+                 reverse=reverse)
+
         bind(LOG_CUTTING, self._on_knife_log, alternatives=True)
-        bind(BOW_STRINGING, self._on_string_bow, reverse=True)  # String first.
-        bind(XBOW_ASSEMBLY, self._on_xbow_assembly)
         bind(ALL_AMMO, self._on_ammo, alternatives=True)
-        bind(BOLT_TIP_CUTTING, self._on_bolt_tip)
-        bind((CELASTRUS,), self._on_celastrus)
-        bind((OGRE_SHAFTS,), self._on_ogre_shafts)
-        bind((WOLFBONE_CUTTING,), self._on_wolfbone_tips)
-        bind((COMP_ASSEMBLY,), self._on_comp_ogre_create)
-        bind((COMP_STRINGING,), self._on_comp_ogre_string)
+        single(BOW_STRINGING, self._string_step, 2, mode=MODE_STRING, reverse=True)
+        single(XBOW_ASSEMBLY, self._xbow_asm_step, 2)
+        single(BOLT_TIP_CUTTING, self._bolt_tip_step, 4, mode=MODE_CUT,
+               title="How many sets of {quantity} will you make?")
+        single((CELASTRUS,), self._make, 4)
+        single((OGRE_SHAFTS,), self._ogre_shaft_step, 3, title="How many logs do you wish to fletch?")
+        single((WOLFBONE_CUTTING,), self._wolfbone_step, 3, mode=MODE_CUT,
+               title="How many bones do you wish to fletch?")
+        single((COMP_ASSEMBLY,), self._comp_create_step, 3)
+        single((COMP_STRINGING,), self._comp_string_step, 2, mode=MODE_STRING)
 
         for pair, handler in bindings:
             on_op_held_u(bus, *pair, handler)
@@ -64,6 +71,66 @@ class FletchingPlugin(PluginScript):
     def _option(self, inv, recipe):
         return SkillOption(item_id=recipe.product, label=item_name(self.server, recipe.product),
                            recipe=recipe, max_quantity=recipe.makes_available(inv))
+
+    def _meets_requirements(self, session, recipe):
+        if session.stats[self.STAT][0] < recipe.level:
+            if recipe in BOW_STRINGING:
+                kind = "bow" if recipe.materials[1][0] == BOW_STRING else "crossbow"
+                mes(session, f"You need a Fletching level of {recipe.level} to string that {kind}.")
+            elif recipe is CELASTRUS:
+                mes(session, f"You need a Fletching level of at least {recipe.level} to do that.")
+            else:
+                mes(session, self.LEVEL_MSG.format(level=recipe.level))
+            return False
+        if recipe.product in BROAD_AMMO_IDS and not session.varps.get_varbit(VARBIT_BROADER_FLETCHING):
+            mes(session, "You have not unlocked the ability to make broad ammunition.")
+            return False
+        return True
+
+    def _has_supplies(self, session, recipe, *, opening=False):
+        inv = _get_inv(session)
+        if not recipe.units_available(inv):
+            if opening and (recipe in XBOW_ASSEMBLY or recipe in (COMP_ASSEMBLY, COMP_STRINGING)):
+                mes(session, self.NO_ITEMS_MSG)
+            return False
+        if recipe.tool is None or inv_has(inv, recipe.tool):
+            return True
+        if recipe.tool == HAMMER:
+            mes(session, self.HAMMER_MSG)
+        elif recipe is CELASTRUS:
+            mes(session, "You need a knife to fletch this.")
+        return False
+
+    def _open_recipe(self, recipe, session, *, step, cycle, mode, title, **_):
+        if not self._meets_requirements(session, recipe):
+            return
+        if not self._has_supplies(session, recipe, opening=True):
+            return
+        skill_menu(
+            session,
+            title=title.format(quantity=recipe.product_qty),
+            mode=mode,
+            options=[self._option(_get_inv(session), recipe)],
+            on_select=partial(self._start_recipe, step=step, cycle=cycle),
+        )
+
+    def _start_recipe(self, session, recipe, quantity, *, step, cycle):
+        quantity = min(quantity, recipe.makes_available(_get_inv(session)))
+        if not quantity:
+            return
+
+        def can_fletch(player):
+            # During a run, missing supplies take precedence over a lost boost.
+            return self._has_supplies(player, recipe) and self._meets_requirements(player, recipe)
+
+        # One-tick ammo sets have no interval between the guard and payment.
+        def finish(player):
+            if cycle > 1 and not can_fletch(player):
+                return False
+            return step(player, recipe)
+
+        production_task.start(session, "fletching_task", count=quantity, cycle=cycle,
+                              anim=recipe.anim, guard=can_fletch, step=finish)
 
     def _make(self, session, recipe, quantity=None):
         output = recipe.product_qty if quantity is None else quantity
@@ -91,12 +158,6 @@ class FletchingPlugin(PluginScript):
         )
 
     def _log_cut_step(self, session, recipe):
-        inv = _get_inv(session)
-        if not recipe.units_available(inv) or not inv_has(inv, recipe.tool):
-            return False
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, self.LEVEL_MSG.format(level=recipe.level))
-            return False
         if not self._make(session, recipe):
             return False
         product_name = item_name(self.server, recipe.product).lower()
@@ -114,32 +175,7 @@ class FletchingPlugin(PluginScript):
     # BOW / CROSSBOW STRINGING
     # ════════════════════════════════════════════════════════════
 
-    def _on_string_bow(self, bow, session, **_):
-        if session.stats[self.STAT][0] < bow.level:
-            kind = "bow" if bow.materials[1][0] == BOW_STRING else "crossbow"
-            mes(session, f"You need a Fletching level of "
-                         f"{bow.level} to string that {kind}.")
-            return
-        inv = _get_inv(session)
-        if not bow.units_available(inv):
-            return
-        skill_menu(
-            session,
-            title="How many would you like to make?",
-            mode=MODE_STRING,
-            options=[self._option(inv, bow)],
-            on_select=partial(self._start_recipe, step=self._string_step, cycle=2),
-        )
-
     def _string_step(self, session, bow):
-        inv = _get_inv(session)
-        if not bow.units_available(inv):
-            return False
-        if session.stats[self.STAT][0] < bow.level:
-            kind = "bow" if bow.materials[1][0] == BOW_STRING else "crossbow"
-            mes(session, f"You need a Fletching level of "
-                         f"{bow.level} to string that {kind}.")
-            return False
         if not self._make(session, bow):
             return False
         kind = "bow" if bow.materials[1][0] == BOW_STRING else "crossbow"
@@ -150,35 +186,7 @@ class FletchingPlugin(PluginScript):
     # CROSSBOW ASSEMBLY — stock + limbs → unstrung xbow
     # ════════════════════════════════════════════════════════════
 
-    def _on_xbow_assembly(self, crossbow, session, **_):
-        if session.stats[self.STAT][0] < crossbow.level:
-            mes(session, self.LEVEL_MSG.format(level=crossbow.level))
-            return
-        inv = _get_inv(session)
-        if not crossbow.units_available(inv):
-            mes(session, self.NO_ITEMS_MSG)
-            return
-        if crossbow.tool is not None and not inv_has(inv, crossbow.tool):
-            mes(session, self.HAMMER_MSG)
-            return
-        skill_menu(
-            session,
-            title="How many would you like to make?",
-            mode=MODE_MAKE,
-            options=[self._option(inv, crossbow)],
-            on_select=partial(self._start_recipe, step=self._xbow_asm_step, cycle=2),
-        )
-
     def _xbow_asm_step(self, session, crossbow):
-        inv = _get_inv(session)
-        if not crossbow.units_available(inv):
-            return False
-        if crossbow.tool is not None and not inv_has(inv, crossbow.tool):
-            mes(session, self.HAMMER_MSG)
-            return False
-        if session.stats[self.STAT][0] < crossbow.level:
-            mes(session, self.LEVEL_MSG.format(level=crossbow.level))
-            return False
         if not self._make(session, crossbow):
             return False
         mes(session, "You attach the stock to the limbs and create "
@@ -192,17 +200,8 @@ class FletchingPlugin(PluginScript):
     def _on_ammo(self, recipes, session, **_):
         level = session.stats[self.STAT][0]
         ammo = next((recipe for recipe in recipes if level >= recipe.level), recipes[0])
-        if level < ammo.level:
-            mes(session, self.LEVEL_MSG.format(level=ammo.level))
+        if not self._meets_requirements(session, ammo):
             return
-
-        # Broad ammo requires the "Broader fletching" slayer reward
-        # (varbit 3208 = slayer_ammo_unlocked, bit 7 of varp 1076).
-        if ammo.product in BROAD_AMMO_IDS:
-            if session.varps.get_varbit(VARBIT_BROADER_FLETCHING) == 0:
-                mes(session, "You have not unlocked the ability to "
-                             "make broad ammunition.")
-                return
 
         inv = _get_inv(session)
         available = ammo.units_available(inv)
@@ -216,7 +215,7 @@ class FletchingPlugin(PluginScript):
                 title=f"How many sets of {ammo.ammo_type.set_size}?",
                 mode=MODE_MAKE,
                 options=[self._option(inv, ammo)],
-                on_select=self._start_ammo,
+                on_select=partial(self._start_recipe, step=self._ammo_timed_step, cycle=1),
             )
 
     def _ammo_timed_step(self, session, ammo):
@@ -261,196 +260,42 @@ class FletchingPlugin(PluginScript):
     # BOLT TIP CUTTING — chisel + gem
     # ════════════════════════════════════════════════════════════
 
-    def _on_bolt_tip(self, bolt_tip, session, **_):
-        if session.stats[self.STAT][0] < bolt_tip.level:
-            mes(session, self.LEVEL_MSG.format(level=bolt_tip.level))
-            return
-        inv = _get_inv(session)
-        if not bolt_tip.units_available(inv):
-            return
-        if not inv_has(inv, bolt_tip.tool):
-            return
-        skill_menu(
-            session,
-            title=f"How many sets of {bolt_tip.product_qty} will you make?",
-            mode=MODE_CUT,
-            options=[self._option(inv, bolt_tip)],
-            on_select=partial(self._start_recipe, step=self._bolt_tip_step, cycle=4),
-        )
-
     def _bolt_tip_step(self, session, bolt_tip):
-        inv = _get_inv(session)
-        if not bolt_tip.units_available(inv) or not inv_has(inv, bolt_tip.tool):
-            return False
-        if session.stats[self.STAT][0] < bolt_tip.level:
-            mes(session, self.LEVEL_MSG.format(level=bolt_tip.level))
-            return False
         if not self._make(session, bolt_tip):
             return False
         mes(session, "You use your chisel to fletch small bolt tips.")
         return True
 
     # ════════════════════════════════════════════════════════════
-    # CELASTRUS BARK
-    # ════════════════════════════════════════════════════════════
-
-    def _on_celastrus(self, recipe, session, **_):
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, f"You need a Fletching level of at least "
-                         f"{recipe.level} to do that.")
-            return
-        inv = _get_inv(session)
-        if not recipe.units_available(inv):
-            return
-        if not inv_has(inv, recipe.tool):
-            mes(session, "You need a knife to fletch this.")
-            return
-        skill_menu(
-            session,
-            title="How many would you like to make?",
-            mode=MODE_MAKE,
-            options=[self._option(inv, recipe)],
-            on_select=partial(self._start_recipe, step=self._celastrus_step, cycle=4),
-        )
-
-    def _celastrus_step(self, session, recipe):
-        inv = _get_inv(session)
-        if not recipe.units_available(inv):
-            return False
-        if not inv_has(inv, recipe.tool):
-            mes(session, "You need a knife to fletch this.")
-            return False
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, f"You need a Fletching level of at least "
-                         f"{recipe.level} to do that.")
-            return False
-        return self._make(session, recipe)
-
-    # ════════════════════════════════════════════════════════════
     # OGRE CONTENT
     # ════════════════════════════════════════════════════════════
 
-    def _on_ogre_shafts(self, recipe, session, **_):
-        """Knife + achey logs → ogre arrow shafts (random 2–6)."""
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, self.LEVEL_MSG.format(level=recipe.level))
-            return
-        inv = _get_inv(session)
-        if not recipe.units_available(inv) or not inv_has(inv, recipe.tool):
-            return
-        skill_menu(
-            session,
-            title="How many logs do you wish to fletch?",
-            mode=MODE_MAKE,
-            options=[self._option(inv, recipe)],
-            on_select=partial(self._start_recipe, step=self._ogre_shaft_step, cycle=3),
-        )
-
     def _ogre_shaft_step(self, session, recipe):
         import random
-        inv = _get_inv(session)
-        if not recipe.units_available(inv) or not inv_has(inv, recipe.tool):
-            return False
         quantity = random.randint(2, 6)
         if not self._make(session, recipe, quantity):
             return False
         mes(session, "You fletch the logs into ogre arrow shafts.")
         return True
 
-    def _on_wolfbone_tips(self, recipe, session, **_):
-        """Chisel + wolf bones → wolfbone arrowheads (random 2–6)."""
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, self.LEVEL_MSG.format(level=recipe.level))
-            return
-        inv = _get_inv(session)
-        if not recipe.units_available(inv) or not inv_has(inv, recipe.tool):
-            return
-        skill_menu(
-            session,
-            title="How many bones do you wish to fletch?",
-            mode=MODE_CUT,
-            options=[self._option(inv, recipe)],
-            on_select=partial(self._start_recipe, step=self._wolfbone_step, cycle=3),
-        )
-
     def _wolfbone_step(self, session, recipe):
         import random
-        inv = _get_inv(session)
-        if not recipe.units_available(inv) or not inv_has(inv, recipe.tool):
-            return False
         quantity = random.randint(2, 6)
         if not self._make(session, recipe, quantity):
             return False
         mes(session, "You fletch the wolf bone into wolfbone tips.")
         return True
 
-    def _on_comp_ogre_create(self, recipe, session, **_):
-        """Achey logs + wolf bones → unstrung comp bow."""
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, self.LEVEL_MSG.format(level=recipe.level))
-            return
-        inv = _get_inv(session)
-        if not recipe.units_available(inv):
-            mes(session, self.NO_ITEMS_MSG)
-            return
-        skill_menu(
-            session,
-            title="How many would you like to make?",
-            mode=MODE_MAKE,
-            options=[self._option(inv, recipe)],
-            on_select=partial(self._start_recipe, step=self._comp_create_step, cycle=3),
-        )
-
     def _comp_create_step(self, session, recipe):
-        inv = _get_inv(session)
-        if not recipe.units_available(inv):
-            return False
         if not self._make(session, recipe):
             return False
         mes(session, "You carefully cut the wood into an unstrung "
                      "composite bow.")
         return True
 
-    def _on_comp_ogre_string(self, recipe, session, **_):
-        """Unstrung comp bow + bow string → comp ogre bow."""
-        if session.stats[self.STAT][0] < recipe.level:
-            mes(session, self.LEVEL_MSG.format(level=recipe.level))
-            return
-        inv = _get_inv(session)
-        if not recipe.units_available(inv):
-            mes(session, self.NO_ITEMS_MSG)
-            return
-        skill_menu(
-            session,
-            title="How many would you like to make?",
-            mode=MODE_STRING,
-            options=[self._option(inv, recipe)],
-            on_select=partial(self._start_recipe, step=self._comp_string_step, cycle=2),
-        )
-
     def _comp_string_step(self, session, recipe):
-        inv = _get_inv(session)
-        if not recipe.units_available(inv):
-            return False
         if not self._make(session, recipe):
             return False
         mes(session, "You carefully cut the wood into a composite "
                      "ogre bow.")
         return True
-
-    def _start_recipe(self, session, recipe, quantity, *, step, cycle):
-        quantity = min(quantity, recipe.makes_available(_get_inv(session)))
-        if not quantity:
-            return
-        production_task.start(session, "fletching_task", count=quantity,
-            step=lambda player: step(player, recipe),
-            anim=recipe.anim, cycle=cycle,
-            guard=lambda player: recipe.units_available(_get_inv(player)))
-
-    def _start_ammo(self, session, ammo, quantity):
-        sets = min(quantity, ammo.makes_available(_get_inv(session)))
-        if sets:
-            # Both timed families pay on each player tick. The step rechecks
-            # the live stacks, including a partial final set, before exchange.
-            production_task.start(session, "fletching_task", count=sets, cycle=1,
-                step=lambda player: self._ammo_timed_step(player, ammo))

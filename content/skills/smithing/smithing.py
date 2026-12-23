@@ -300,7 +300,7 @@ class SmithingPlugin(SkillPlugin):
             session, "smithing_task", count=min(make_quantity(session), available),
             step=lambda player: self._smith_step(player, bar, product),
             cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH, sound=SYNTH_SMITH,
-            guard=lambda player: inv_count(_get_inv(player), bar.obj_id) >= product.bars,
+            guard=lambda player: self._can_smith(player, bar, product),
         )
 
     def _can_smith(self, session, bar, product):
@@ -378,8 +378,7 @@ class SmithingPlugin(SkillPlugin):
             sound=SYNTH_SMELT,
             cycle=cycle,
             animations=((4, SEQ_PICKUP), (CANNONBALL_CYCLE, SEQ_PICKUP)) if is_cball else (),
-            guard=lambda player: inv_count(
-                _get_inv(player), smelt.materials[0][0]) >= smelt.materials[0][1])
+            guard=lambda player: self._can_smelt(player, smelt))
 
     # ── furnace: the smelt loop ─────────────────────────────────
 

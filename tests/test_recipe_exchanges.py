@@ -747,6 +747,145 @@ class RecipeTests(BankTestCase):
                 self.assertIsNone(getattr(self.player, "fletching_task", None))
                 self.assertEqual(inv_count(self.backpack, 52), 15 if remaining else 0)
 
+    def test_fletching_first_and_repeat_receipts_follow_each_recipe_cycle(self):
+        self.start_fletching()
+        for first, second, product, cycle, yield_count in (
+            (946, 1511, 52, 3, 15), (1755, 1609, 45, 4, 12), (946, 22935, 1391, 4, 1),
+            (50, 1777, 841, 2, 1), (9440, 9420, 9454, 2, 1), (4825, 1777, 4827, 2, 1),
+        ):
+            with self.subTest(product=product):
+                self.backpack.clear()
+                self.backpack[2] = (second, 1)
+                if first not in (946, 1755):
+                    self.backpack[3] = (first, 1)
+                self.use(first, second)
+                self.reply(2)
+                for tick in range(1, 2 * cycle + 1):
+                    self.ticks(1)
+                    self.assertEqual(inv_count(self.backpack, product), tick // cycle * yield_count)
+                self.assertIsNone(self.player.fletching_task)
+
+    def test_anvil_animates_once_per_cycle_and_pays_on_fifth_tick(self):
+        from content.skills.smithing.smithing import SEQ_SMITH
+
+        anvil = self.prepare_anvil()
+        self.use_on_loc(1, anvil)
+        self.button(312, 6)
+        self.count_reply(2)
+        self.button(312, 9)
+        with patch("api.player_output.output._play_player_anim") as animate:
+            for tick in range(1, 11):
+                self.ticks(1)
+                if tick in (1, 6):
+                    animate.assert_called_once_with(self.player, self.player.combat, SEQ_SMITH, prio=0)
+                else:
+                    animate.assert_not_called()
+                animate.reset_mock()
+                self.assertEqual(inv_count(self.backpack, 1205), tick // 5)
+        self.assertIsNone(self.player.smithing_task)
+
+    def test_fletching_lost_tool_stops_before_first_or_repeat_animation(self):
+        self.start_fletching()
+        for tool, material, cycle in ((946, 1511, 3), (1755, 1609, 4)):
+            for elapsed in (0, cycle):
+                with self.subTest(tool=tool, elapsed=elapsed):
+                    self.backpack.clear()
+                    self.backpack[2] = (material, 1)
+                    self.use(tool, material)
+                    self.reply(2)
+                    self.ticks(elapsed)
+                    self.backpack[0] = None
+                    with patch("api.player_output.output._play_player_anim") as animate:
+                        self.ticks(1)
+                        animate.assert_not_called()
+                    self.assertIsNone(self.player.fletching_task)
+                    self.assertEqual(inv_count(self.backpack, material), 1 if elapsed else 2)
+
+    def test_fletching_expired_level_blocks_animation_and_ogre_payment(self):
+        stat = self.start_fletching()
+        self.use(946, 1511)
+        self.reply(1, slot=1)
+        self.player.stats[stat][0] = 1
+        with patch("api.player_output.output._play_player_anim") as animate, \
+             patch("content.skills.fletching.fletching.mes") as message:
+            self.ticks(3)
+            animate.assert_not_called()
+            message.assert_called_once_with(self.player, "You need a Fletching level of 5 to do that.")
+        self.assertIsNone(self.player.fletching_task)
+        for first, second in ((946, 2862), (1755, 2859), (2862, 2859), (4825, 1777)):
+            with self.subTest(first=first):
+                self.player.stats[stat][0] = 99
+                self.use(first, second)
+                self.reply(1)
+                self.ticks(1)
+                self.assertIsNotNone(self.player.fletching_task)
+                before = self.backpack[:]
+                xp = self.player.stats[stat][1]
+                self.player.stats[stat][0] = 1
+                self.ticks(2)
+                self.assertIsNone(self.player.fletching_task)
+                self.assertEqual(self.backpack[:], before)
+                self.assertEqual(self.player.stats[stat][1], xp)
+
+    def test_timed_broad_arrows_recheck_unlock_and_level_per_set(self):
+        from content.skills.fletching.fletching_defs import VARBIT_BROADER_FLETCHING
+
+        stat = self.start_fletching()
+        for level, unlock in ((51, 1), (52, 0)):
+            with self.subTest(level=level):
+                self.backpack.clear()
+                self.player.stats[stat][0] = 52
+                self.player.varps.set_varbit(VARBIT_BROADER_FLETCHING, 1)
+                self.use(11874, 53, 30, 30)
+                self.reply(2)
+                self.ticks(1)
+                self.assertEqual(inv_count(self.backpack, 4160), 15)
+                self.player.stats[stat][0] = level
+                self.player.varps.set_varbit(VARBIT_BROADER_FLETCHING, unlock)
+                xp = self.player.stats[stat][1]
+                self.ticks(1)
+                self.assertIsNone(self.player.fletching_task)
+                self.assertEqual(inv_count(self.backpack, 4160), 15)
+                self.assertEqual(self.player.stats[stat][1], xp)
+
+    def test_anvil_checks_hammer_before_level_and_bars_before_effects(self):
+        from api.stats.stats import STAT_SMITHING
+
+        anvil = self.prepare_anvil()
+        self.player.stats[STAT_SMITHING][0] = 99
+        self.use_on_loc(1, anvil)
+        self.button(312, 11)
+        self.player.stats[STAT_SMITHING][0] = 1
+        self.backpack[:3] = [None] * 3
+        with patch("api.player_output.output._play_player_anim") as animate, \
+             patch("api.player_output.output._synth_sound") as sound, \
+             patch("content.skills.smithing.smithing.mes") as message:
+            self.ticks(5)
+            message.assert_called_once_with(self.player, "You need a hammer to work the metal with.")
+            animate.assert_not_called()
+            sound.assert_not_called()
+        self.assertIsNone(self.player.smithing_task)
+
+    def test_furnace_rechecks_secondary_ore_before_repeat_effects(self):
+        from engine.interact.interaction_ops import resolve_op
+
+        self.prepare_anvil()
+        self.backpack[:4] = [(436, 1), (438, 1)] * 2
+        furnace = sym_resolve.resolve_sym("loc", "furnace")
+        event, key = resolve_op(self.bus, "loc", 2, furnace, "Smelt")
+        self.bus.publish(event, key, session=self.player, info={"id": furnace})
+        self.reply(2)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 2349), 1)
+        self.backpack[3] = None
+        with patch("api.player_output.output._play_player_anim") as animate, \
+             patch("api.player_output.output._synth_sound") as sound:
+            self.ticks(1)
+            animate.assert_not_called()
+            sound.assert_not_called()
+        self.assertIsNone(self.player.smithing_task)
+        self.assertEqual(inv_count(self.backpack, 436), 1)
+
     def test_fletching_requires_held_tool_at_each_payment(self):
         stat = self.start_fletching()
         recipes = ((946, 1511, 52, 3), (1755, 1609, 45, 4),
