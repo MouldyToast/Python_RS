@@ -4,16 +4,16 @@
 
 ## Current checkpoint
 
-**A3 Prayer burial and scattering.** Start at [Prayer](content/skills/prayer/prayer.py)
-`_bury_or_scatter`. Compare PrayerBuryEvents and [SkillingProducts]. Trace
-selected-slot payment, cooldowns, failed removal and XP. Check repeated clicks
-and compare altar offerings before sharing consumption rules.
+**A3 Prayer container emptying.** Start at [Ectofuntus](content/skills/prayer/ectofuntus.py)
+`_empty_bonemeal`. Compare EctoBonemealEvents and existing held container
+handlers. Check selected-slot replacement, stack remainders, earlier free
+slots and full-inventory rollback before replacing the direct write.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
 - [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
-- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem and potion awards. Cape mixes award cleaning XP only. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately, then rounds XP once and reports only committed failures. Check remaining Crafting, Cooking, Smithing, Fletching, Prayer and workbench paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
+- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem and potion awards. Cape mixes award cleaning XP only. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately, then rounds XP once and reports only committed failures. Prayer uses inv_exchange for clicked bones and ashes, paid altar offerings and grinder loads. Failed payments grant nothing and chaos saves still award XP. Check remaining Crafting, Cooking, Smithing, Fletching, Prayer and workbench paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
 ### Existing owners to check before extracting shared code

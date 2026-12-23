@@ -98,18 +98,8 @@ class EctofuntusScript(PluginScript):
             mes(session, "You need a Prayer level of at least 70 to grind superior dragon bones.")
             return
 
-        inv = _get_inv(session)
-        slot = None
-        for i, e in enumerate(inv):
-            if e is not None and e[0] == bone_id:
-                slot = i
-                break
-        if slot is None:
+        if not inv_exchange(session, self.server, [(bone_id, 1)], ()):
             return
-
-        _, count = inv[slot]
-        inv[slot] = (bone_id, count - 1) if count > 1 else None
-        inv_send(session, inv)
 
         self._play_anim(session, SEQ_BONE_DUMP)
         session.ecto_bone_status = 1

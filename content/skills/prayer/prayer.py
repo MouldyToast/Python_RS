@@ -1,6 +1,7 @@
 import random
 
 from api.combat.combat_commons import ANIM_PRIO_ATTACK
+from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_loc_u
@@ -12,7 +13,7 @@ from content.skills.prayer.prayer_defs import (
     SPOTANIM_SACRIFICE, SYNTH_BURY, SYNTH_SCATTER,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_has, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_has
 
 BURY_DELAY_TICKS = 1
 
@@ -41,6 +42,7 @@ OFFERING_CYCLE = 4
 
 class BoneBuryScript(PluginScript):
     def startup(self, bus, server):
+        self.server = server
         self.tick = 0
         bus.subscribe_unbound("start_cycle", self._start_cycle)
         for obj_id in ALL_BONE_DEFS:
@@ -57,10 +59,8 @@ class BoneBuryScript(PluginScript):
             return
 
         bone = ALL_BONE_DEFS[obj_id]
-        inv = _get_inv(session)
-        if not inv_remove(inv, obj_id, slot=slot):
+        if not inv_exchange(session, self.server, [(obj_id, 1)], (), slot=slot):
             return
-        inv_send(session, inv)
 
         if bone.is_ash:
             verb, sequence, sound = "scatter", SEQ_SCATTER, SYNTH_SCATTER
@@ -96,9 +96,8 @@ class BoneBuryScript(PluginScript):
         if chaos and random.randint(0, 1) == 0:
             mes(session, "The Dark Lord spares your sacrifice but still rewards you for your efforts.")
         else:
-            if not inv_remove(inv, obj_id):
+            if not inv_exchange(session, self.server, [(obj_id, 1)], ()):
                 return False
-            inv_send(session, inv)
             mes(session, "The gods are very pleased with your offering.")
         stat_advance(session, STAT_PRAYER, bone.xp * ALTAR_XP_MULT)
         return inv_has(inv, obj_id)

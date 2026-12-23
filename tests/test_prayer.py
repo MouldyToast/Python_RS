@@ -1,7 +1,7 @@
 from collections import deque
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.config.gameframe_loader import GameframeLoader
@@ -11,7 +11,7 @@ from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, init_stats, xp_for_level
 from content.interfaces import welcome_screen
 from content.interfaces.gameframe import move_gameframe
 from content.interfaces.prayer_plugin import PrayerTabScript
-from content.skills.prayer.ectofuntus import EctofuntusScript
+from content.skills.prayer.ectofuntus_defs import LOC_GRINDER_LOADER
 from content.skills.prayer.prayer_defs import ALL_BONE_DEFS, PRAYERS_BY_BIT
 from engine.events.event_bus import EventBus
 from engine.events.plugin_scan import PluginScan
@@ -287,15 +287,33 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
         self.player.stats[STAT_DEFENCE] = [5, threshold]
         self.assertIsNone(script._check_requirements(self.player, piety))
 
+    def test_loader_preserves_remaining_stack_and_refuses_a_second_load(self):
+        self.inv[0] = item_stack(526, 2, {"source": 7})
+        for _ in range(2):
+            self.bus.publish("loc_u", LOC_GRINDER_LOADER, session=self.player, info={"obj": 526})
+        self.assertEqual(self.player.ecto_bone_status, 1)
+        self.assertEqual(self.player.ecto_bone_id, 526)
+        self.assertEqual(self.inv[0], (526, 1))
+        self.assertEqual(item_meta(self.inv[0]), {"source": 7})
+        self.assertEqual(self.inv[3], (526, 1))
+
+    def test_loader_requires_a_payable_bone_before_storing_it(self):
+        self.inv[0] = (526, 0)
+        self.inv[3] = None
+        self.bus.publish("loc_u", LOC_GRINDER_LOADER, session=self.player, info={"obj": 526})
+        self.assertFalse(getattr(self.player, "ecto_bone_id", 0))
+        self.assertFalse(getattr(self.player, "ecto_bone_status", 0))
+        self.player.packet_writer.send_raw.assert_not_called()
+
     def test_superior_bones_loader_checks_earned_prayer_before_consumption(self):
-        loader = EctofuntusScript()
+        info = {"obj": 22124}
         self.inv[1] = (22124, 1)
         xp = xp_for_level(70) * 100
         self.player.stats[STAT_PRAYER] = [80, xp - 1]
-        loader._on_loader_use(self.player, {"obj": 22124})
+        self.bus.publish("loc_u", LOC_GRINDER_LOADER, session=self.player, info=info)
         self.assertEqual(self.inv[1], (22124, 1))
         self.player.stats[STAT_PRAYER] = [1, xp]
-        loader._on_loader_use(self.player, {"obj": 22124})
+        self.bus.publish("loc_u", LOC_GRINDER_LOADER, session=self.player, info=info)
         self.assertIsNone(self.inv[1])
         self.assertEqual(self.player.ecto_bone_id, 22124)
 
@@ -479,6 +497,29 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
     def test_all_definitions_have_a_first_inventory_option(self):
         for item in ALL_BONE_DEFS:
             self.assertTrue(self.bus.contains("held_op1", item), item)
+
+    def test_failed_held_payment_does_not_fall_back_or_start_cooldown(self):
+        self.bus.publish("held_op1", 526, session=self.player, slot=4, obj_id=526)
+        self.assertEqual(self.inv[0], (526, 1))
+        self.assertEqual(self.inv[4], (25766, 1))
+        self.assertIsNone(self.player.player_info_state.pending_seq)
+        self.player.packet_writer.send_raw.assert_not_called()
+        self.bus.publish("held_op1", 25766, session=self.player, slot=4, obj_id=25766)
+        self.assertIsNone(self.inv[4])
+        self.assertEqual(self.player.stats[STAT_PRAYER], [1, 1000])
+
+    def test_chaos_save_rewards_once_then_consumes_last_bone_on_repeat(self):
+        self.player.cur_x, self.player.cur_z, self.player.cur_level = 2947, 3820, 0
+        self.inv[0] = None
+        with patch("content.skills.prayer.prayer.random.randint", side_effect=[0, 1]):
+            self.bus.publish("loc_u", 411, session=self.player, info={"id": 411, "obj": 526})
+            self.assertEqual(self.inv[3], (526, 1))
+            self.assertEqual(self.player.stats[STAT_PRAYER], [1, 1575])
+            for tick in range(1, 5):
+                self.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+        self.assertIsNone(self.inv[3])
+        self.assertEqual(self.player.stats[STAT_PRAYER], [1, 3150])
+        self.assertIsNone(self.player.offering_task)
 
     def test_altar_still_offers_immediately_then_every_four_ticks(self):
         self.bus.publish("loc_u", 409, session=self.player, info={"id": 409, "obj": 526})
