@@ -2,7 +2,7 @@
 
 import logging
 
-from api.inv_plugin.inventory_api import inv_exchange, inv_grant, inv_replace_one
+from api.inv_plugin.inventory_api import inv_exchange, inv_replace_one
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     on_op_loc, on_op_loc_u, on_op_held,
@@ -12,7 +12,7 @@ from api.player_output.ui_api import mes
 from api.stats.stats import STAT_PRAYER, base_level
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
-from engine.game.inv import _get_inv, inv_has
+from engine.game.inv import _get_inv, inv_has, inv_send
 
 from content.skills.prayer.ectofuntus_defs import (
     BONEMEAL_BY_BONE, WORSHIP_XP,
@@ -250,10 +250,12 @@ class EctofuntusScript(PluginScript):
             mes(session, "You haven't got any unclaimed "
                          "ecto-tokens right now.")
             return
-        if not inv_grant(session, self.server, [(OBJ_ECTOTOKEN, tokens)]):
+        if not inv_exchange(session, self.server, (), [(OBJ_ECTOTOKEN, tokens)], refresh=False):
             mes(session, "You need some more free inventory space to do this.")
             return
+        # A failed inventory write must not leave paid tokens claimable.
         session.ecto_tokens = 0
+        inv_send(session, _get_inv(session))
         mes(session, f"The ghost disciple hands you "
                      f"{tokens} ecto-token{'s' if tokens != 1 else ''}.")
 
