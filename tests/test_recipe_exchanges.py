@@ -2096,6 +2096,72 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 1939), 14)
         self.assertIsNone(self.player.herblore_task)
 
+    def test_cape_water_recipes_pay_only_cleaning_xp_after_exchange(self):
+        from api.skills import skill_xp
+        from content.skills.herblore.herblore_defs import CLEANING_HERBS, UNF_POTIONS, VIAL_WATER_ID
+
+        stat = self.start_herblore()
+        self.worn[1] = (13342, 1)
+        water = {p.herb: p for p in UNF_POTIONS if p.base == VIAL_WATER_ID}
+        self.assertEqual(len(water), 14)
+        with patch.object(skill_xp, "XP_RATE", 1.125):
+            for herb in CLEANING_HERBS:
+                if herb.clean not in water:
+                    continue
+                with self.subTest(grimy=herb.grimy):
+                    potion = water[herb.clean]
+                    self.assertEqual(potion.xp, 0)
+                    self.backpack.clear()
+                    xp = self.player.stats[stat][1]
+                    with patch.object(skill_xp, "_add_xp", wraps=skill_xp._add_xp) as award:
+                        self.use(VIAL_WATER_ID, herb.grimy)
+                    amount = round(herb.xp * 1.125 * 100)
+                    award.assert_called_once_with(self.player, stat, amount)
+                    self.assertEqual(self.player.stats[stat][1], xp + amount)
+                    self.assertEqual(self.backpack[:2], [(potion.unf, 1), None])
+                    self.assertIsNone(self.player.herblore_task)
+
+    def test_cape_requires_back_slot_and_keeps_payment_atomic(self):
+        stat = self.start_herblore()
+        xp = self.player.stats[stat][1]
+        self.worn[3] = (9774, 1)
+        self.use(199, 227)
+        self.assertEqual(self.backpack[:2], [(199, 1), (227, 1)])
+        self.worn[3] = None
+        self.worn[1] = (9775, 1)
+        with patch("engine.game.inv.inv_plan_exchange", return_value=None) as plan:
+            self.use(199, 227)
+            plan.assert_called_once()
+        self.assertEqual(self.backpack[:2], [(199, 1), (227, 1)])
+        self.assertEqual(self.player.stats[stat][1], xp)
+        self.assertIsNone(self.player.herblore_task)
+
+    def test_cape_rechecks_reply_boost_and_walk_before_repeat(self):
+        stat = self.start_herblore()
+        for change in ("cape", "boost", "walk", "complete"):
+            with self.subTest(change=change):
+                self.backpack.clear()
+                self.worn[1] = (13280, 1)
+                self.player.stats[stat][0] = 5
+                xp = self.player.stats[stat][1]
+                self.backpack[2:4] = [(201, 1), (227, 1)]
+                self.use(201, 227)
+                if change == "cape":
+                    self.worn[1] = None
+                self.reply(2)
+                self.ticks(3)
+                self.assertEqual(inv_count(self.backpack, 93), 0 if change == "cape" else 1)
+                if change == "boost":
+                    self.player.stats[stat][0] = 4
+                elif change == "walk":
+                    self.walk_click()
+                self.ticks(1)
+                made = {"cape": 0, "boost": 1, "walk": 1, "complete": 2}[change]
+                self.assertEqual(inv_count(self.backpack, 93), made)
+                self.assertEqual(inv_count(self.backpack, 201), 2 - made)
+                self.assertEqual(self.player.stats[stat][1], xp + 380 * made)
+                self.assertIsNone(getattr(self.player, "herblore_task", None))
+
     def test_cape_uses_grimy_stock_and_rechecks_worn_cape(self):
         stat = self.start_herblore()
         self.worn[1] = (9774, 1)

@@ -2,30 +2,30 @@ __all__ = ["HerblorePlugin"]
 
 import logging
 import random
+from dataclasses import replace
 from functools import partial
 
 from api.player_output.dialogs import SkillOption, skill_menu
-from api.combat.combat_weapon.combat_equipment import WEARPOS_FRONT
+from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK, WEARPOS_FRONT
 from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN
 from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u
 from api.skills.recipe_definitions import units_available
 from api.skills.skilling_products import award_skilling_product
-from api.skills.skill_xp import stat_advance
 from api.skills import production_task
 from api.stats.stats import STAT_HERBLORE
 from api.inv_plugin.combat_equipment_ops import _update_appearance
-from api.inv_plugin.inventory_api import inv_exchange
 from engine.events.event_bus import PluginScript
 from engine.game.inv import _get_inv, inv_has, inv_send
+from content.items.skillcapes import CAPES
 from content.skills.herblore.herblore_defs import (
     ANIM_MIX, ANIM_GRIND, ANIM_CUT, SOUND_CUT,
     CYCLE_CLEAN, CYCLE_GRIND, CYCLE_MIX,
     PESTLE_ID, KNIFE_ID, VIAL_WATER_ID,
-    CLEANING_HERBS, CLEAN_BY_GRIMY,
+    CLEANING_HERBS,
     GRINDING_RECIPES, GRIND_BY_ITEM,
-    UnfPotion, UNF_POTIONS, UNF_BY_HERB,
+    UnfPotion, UNF_POTIONS,
     FINISHED_POTIONS,
     COMPLEX_POTIONS,
     HerbTar, HERB_TARS, SWAMP_TAR_ID, TAR_QTY,
@@ -45,7 +45,8 @@ class HerblorePlugin(PluginScript):
     _CHEM_MAX_CHARGES = 5
     _CHEM_VARBIT = 16173        # charges_alchemists_amulet_quantity
 
-    _CAPE_IDS = frozenset((9774, 9775, MAX_CAPE, MAX_CAPE_WORN))
+    # Cosmetic max cape variants do not grant this perk.
+    _CAPE_IDS = (*CAPES["herblore"], MAX_CAPE, MAX_CAPE_WORN)
 
     def __init__(self):
         self.server = None
@@ -85,11 +86,13 @@ class HerblorePlugin(PluginScript):
                              lambda session, base_id=potion.base, **_:
                              self._choose_unfinished_potion(session, base_id))
 
+        water = {p.herb: p for p in UNF_POTIONS if p.base == VIAL_WATER_ID}
         for herb in CLEANING_HERBS:
-            if herb.clean in UNF_BY_HERB:
+            if herb.clean in water:
+                recipe = replace(water[herb.clean], grimy=herb.grimy, xp=herb.xp)
                 on_op_held_u(bus, herb.grimy, VIAL_WATER_ID,
-                             lambda session, herb=herb, **_:
-                             self._cape_unfinished_potion(session, herb.grimy, herb.clean))
+                             lambda session, recipe=recipe, **_:
+                             self._offer_mix(session, recipe, self._unfinished_potion_step))
 
         registered_pairs = set()
         for potion in FINISHED_POTIONS:
@@ -257,10 +260,21 @@ class HerblorePlugin(PluginScript):
             return 0
         return units_available(inv, recipe.inputs)
 
+    def _require_herblore_cape(self, session):
+        cape = session.worn[WEARPOS_BACK]
+        if cape and cape[0] in self._CAPE_IDS:
+            return True
+        mes(session, "You need to clean this herb first.")
+        return False
+
     def _mix_count(self, session, recipe):
+        needs_cape = isinstance(recipe, UnfPotion) and recipe.grimy is not None
+        if needs_cape and not self._require_herblore_cape(session):
+            return 0
         target = "this" if isinstance(recipe, HerbTar) else "this potion"
         if session.stats[self.STAT][0] < recipe.level:
-            mes(session, f"You need a Herblore level of {recipe.level} to make {target}.")
+            action = "clean this herb" if needs_cape else f"make {target}"
+            mes(session, f"You need a Herblore level of {recipe.level} to {action}.")
             return 0
         count = self._mix_supply(_get_inv(session), recipe)
         if not count:
@@ -286,6 +300,8 @@ class HerblorePlugin(PluginScript):
         )
 
     def _unfinished_potion_step(self, session, potion):
+        if potion.grimy is not None and not self._require_herblore_cape(session):
+            return False
         if session.stats[self.STAT][0] < potion.level:
             return False
         if not award_skilling_product(session, self.server, self.STAT, potion.xp,
@@ -370,75 +386,6 @@ class HerblorePlugin(PluginScript):
             return
         _play_player_anim(session, session.combat, ANIM_MIX, prio=0)
         mes(session, "You combine your potion with the fish eggs.")
-
-    # ── herblore cape perk ──────────────────────────────────────
-
-    def _cape_unfinished_potion(self, session, grimy_id, clean_id):
-        """Grimy herb on vial of water while wearing herblore cape.
-        Auto-clean then make unfinished potion in one step."""
-        worn = getattr(session, "worn", None) or []
-        has_cape = any(w is not None and w[0] in self._CAPE_IDS
-                       for w in worn)
-        if not has_cape:
-            mes(session, "You need to clean this herb first.")
-            return
-        herb_info = CLEAN_BY_GRIMY.get(grimy_id)
-        if herb_info is None:
-            return
-        if session.stats[self.STAT][0] < herb_info.level:
-            mes(session, f"You need a Herblore level of "
-                f"{herb_info.level} to clean this herb.")
-            return
-        unf_list = UNF_BY_HERB.get(clean_id)
-        if not unf_list:
-            return
-        # Filter to vial-of-water recipes only (cape perk is
-        # standard herbs, not coconut milk or blood vial)
-        vial_recipes = [u for u in unf_list
-                        if u.base == VIAL_WATER_ID]
-        if not vial_recipes:
-            return
-        potion = vial_recipes[0]
-        inputs = ((grimy_id, 1), (VIAL_WATER_ID, 1))
-        available = units_available(_get_inv(session), inputs)
-        if not available:
-            return
-
-        def begin(player, recipe, quantity):
-            count = min(quantity, units_available(_get_inv(player), inputs))
-            if count:
-                production_task.start(
-                    player, "herblore_task", immediate=True, count=count,
-                    step=lambda current: self._cape_unfinished_potion_step(current, herb_info, recipe),
-                    guard=lambda current: units_available(_get_inv(current), inputs) > 0,
-                    anim=ANIM_MIX, cycle=CYCLE_MIX,
-                )
-
-        self._offer_choices(session, [(potion, available)], begin)
-
-    def _cape_unfinished_potion_step(self, session, herb_info, potion):
-        """One cape-perk step: clean grimy, add to vial, award
-        cleaning xp + unfinished potion xp (if any)."""
-        inv = _get_inv(session)
-        if (not inv_has(inv, herb_info.grimy)
-                or not inv_has(inv, VIAL_WATER_ID)):
-            return False
-        if session.stats[self.STAT][0] < herb_info.level:
-            return False
-        # Verify cape is still worn
-        worn = getattr(session, "worn", None) or []
-        if not any(w is not None and w[0] in self._CAPE_IDS
-                   for w in worn):
-            mes(session, "You need to clean this herb first.")
-            return False
-        if not inv_exchange(session, self.server, [(herb_info.grimy, 1), (VIAL_WATER_ID, 1)], [(potion.unf, 1)]):
-            return False
-        stat_advance(session, self.STAT, herb_info.xp)
-        if potion.xp > 0:
-            stat_advance(session, self.STAT, potion.xp)
-        herb_name = self._item_name(herb_info.clean)
-        mes(session, f"You put the {herb_name} into the vial of water.")
-        return True
 
     def _item_name(self, obj_id):
         """Get the obj name from entity_defs, lowercased for messages."""

@@ -52,7 +52,7 @@ __all__ = [
     "PESTLE_ID", "KNIFE_ID", "VIAL_WATER_ID",
     "CleanHerb", "CLEANING_HERBS", "CLEAN_BY_GRIMY",
     "GrindRecipe", "GRINDING_RECIPES", "GRIND_BY_ITEM",
-    "UnfPotion", "UNF_POTIONS", "UNF_BY_HERB",
+    "UnfPotion", "UNF_POTIONS",
     "FinishedPotion", "FINISHED_POTIONS",
     "ComplexPotion", "COMPLEX_POTIONS",
     "HerbTar", "HERB_TARS", "SWAMP_TAR_ID", "TAR_QTY",
@@ -189,29 +189,18 @@ MODE_MAKE = 22
 
 @dataclass(frozen=True)
 class UnfPotion:
-    """One clean herb + base vial → unfinished potion recipe.
-
-    herb/base/unf are obj ids. Level is the minimum Herblore level
-    to create the unfinished potion (matches herb cleaning level per
-    OSRS wiki and OpenRune; Zenyte uses the first finished potion
-    level instead — wiki/OpenRune are more accurate).
-
-    xp: 0 on live per wiki. OpenRune gives small xp (2-14 matching
-    cleaning xp) — this is flagged for live-capture truing but we
-    use 0 to match wiki.
-
-    base is typically VIAL_WATER_ID (227). Special-base potions use
-    vial_of_blood (22446) or coconut_milk (5935).
-    """
+    """The cape substitutes a grimy input and awards only the cleaning XP."""
     herb: int       # clean herb obj id
     base: int       # base vial obj id (227 / 22446 / 5935)
     unf: int        # unfinished potion obj id
     level: int
     xp: float = 0.0
+    grimy: int | None = None
 
     @property
     def inputs(self):
-        return (self.herb, 1), (self.base, 1)
+        herb = self.herb if self.grimy is None else self.grimy
+        return (herb, 1), (self.base, 1)
 
 
 # Standard unfinished potions (herb + vial of water).
@@ -242,12 +231,6 @@ UNF_POTIONS = [
     UnfPotion(            259,  5935,  5951,  79),  # irit_leaf + coconut_milk → unfinished_antidote++
     UnfPotion(           2398,  5935,  5939,  82),  # nightshade + coconut_milk → unfinished_weapon_poison++
 ]
-
-# Index: {herb_id: [UnfPotion, ...]}  (a herb can map to multiple
-# unf potions — e.g. toadflax → toadflaxvial AND antidote+_unf)
-UNF_BY_HERB = {}
-for _u in UNF_POTIONS:
-    UNF_BY_HERB.setdefault(_u.herb, []).append(_u)
 
 
 # ══════════════════════════════════════════════════════════════

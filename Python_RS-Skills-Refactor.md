@@ -4,16 +4,16 @@
 
 ## Current checkpoint
 
-**A3 Herblore cape unfinished potions.** Start at [Herblore](content/skills/herblore/herblore.py)
-`_cape_unfinished_potion_step`. Compare CleaningHerbsEvents, UnfinishedPotionsEvents
-and [SkillingProducts]. Check cape loss, boost expiry, interruption and failed
-payment. Verify separate XP rounding for cleaning and mixing before combining awards.
+**A3 Cooking wine fermentation.** Start at [Wine creation](content/skills/cooking/wine_creation.py)
+`_ferment`. Compare WineEvents and WineFermentationTest with [SkillingProducts].
+Trace backpack and bank exchanges, expiry and XP rounding. Check mixed success,
+rollback, interrupted squeezing and logout before changing reward ownership.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
 - [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
-- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) replaced direct XP for gem cuts and finished potions. Failed brews preserve charges. Herblore still uses 16173 (Alchemist’s amulet) because cache 2796 lacks OpenRune’s custom 64498. Review remaining Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and workbench paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
+- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem and potion awards. Cape mixes reuse the unfinished step and grant only cleaning XP after payment. Check remaining Crafting, Cooking, Smithing, Fletching, Prayer and workbench paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
 ### Existing owners to check before extracting shared code
@@ -32,7 +32,7 @@ Complete a whole-skill review even when A has already migrated one common operat
 - [ ] **B1. Fletching** — Compare Smithing, Crafting and Herblore. Cover log cutting, stringing, assembly, gem tips, ammo, Celastrus and ogre variants. Review shared task starts and recipe-specific steps, tool loss, broad unlocks, reversed pairs, partial batches and random yields. Use [SkillingMenu], [FletchingAction] and FletchingRecipe. Compare crossbow hammer coverage, ammo shortcuts, animation, timing and XP separately from batch arithmetic.
 - [ ] **B2. Smithing** — Compare Fletching and Crafting jewellery. Trace anvil selection, Make-X, furnace priority, iron failure, gold bonuses, ordinary and double moulds. Check current versus explicitly selected bars and stale buttons. Use [AnvilSmithingScript], [SmeltingScript] and [CannonBallScript].
 - [ ] **B3. Crafting** — Compare spinning and weaving with Fletching, gold and silver interfaces with Smithing, and tanning with paid inventory exchanges. Cover alternate inputs, thread rolls, pottery, glass, moulds and payment after prompt replacement. Check [MakeQuantity], [GoldCraftingInterface] and TannerInterface.
-- [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check [HerbloreDefinitions] and AmuletOfChemistryScript.
+- [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check [HerbloreDefinitions] and AmuletOfChemistryScript. Charge storage uses 16173 (Alchemist’s amulet) because cache 2796 lacks OpenRune’s custom 64498.
 - [ ] **B5. Cooking** — Compare cooking.py, cooking_combo.py, milk_churning.py, gnome_cocktails.py and wine_creation.py. Preserve pooled alternatives, burn outputs, returned containers, recipe switching and independent fermentation. Check CookingEvents, WineEvents, [PieAssemblyEvents] and [PizzaAssemblyEvents].
 - [ ] **B6. Firemaking** — Compare firemaking.py, campfire.py and fires.py with Hunter and Cooking. Verify stationary completion, log payment, original fire identity, movement, expiry and replacement. Compare BurnLogEvents and CampfireEvents.
 
