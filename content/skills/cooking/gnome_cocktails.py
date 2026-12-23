@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from api.parsers.sym_resolve import resolve_sym
 from api.skills.recipe_definitions import item_name
-from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.dialogs import SkillOption, skill_menu
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held
@@ -71,12 +70,10 @@ class GnomeCocktailPlugin(PluginScript):
             on_op_held(bus, 1, drink.mixed_id,
                        lambda session=None, drink=drink, **kw:
                        self._pour(session, drink))
-        self._ingreds = []
         for step in ADD_INGREDS:
             drink = self._cocktails[step.cocktail]
             source_id = resolve_sym("obj", step.src)
             result_id = resolve_sym("obj", step.dst)
-            self._ingreds.append((source_id, result_id, drink))
             on_op_held(bus, 1, source_id,
                        lambda session=None, source_id=source_id, result_id=result_id, drink=drink,
                               **kw:
@@ -129,13 +126,15 @@ class GnomeCocktailPlugin(PluginScript):
             return
         costs = [(drink.mixed_id, 1), (self._glass_id, 1)]
         if drink.cocktail.garnish_at_pour:
-            self._garnish(session, drink, costs, [(self._shaker_id, 1), (drink.poured_id, 1)], POUR_GARNISH_MSG)
-        elif inv_exchange(session, self.server, costs, [(drink.poured_id, 1)]):
+            outputs = [(self._shaker_id, 1), (drink.poured_id, 1)]
+            self._garnish(session, drink, costs, outputs, POUR_GARNISH_MSG)
+        elif award_skilling_product(session, self.server, self.STAT, 0, costs, [(drink.poured_id, 1)]):
             mes(session, POUR_MSG)
 
     def _add_ingreds(self, session, src_id, dst_id, drink):
         if inv_has(_get_inv(session), src_id):
-            self._garnish(session, drink, [(src_id, 1)], [(dst_id, 1), (self._shaker_id, 1)], INGREDS_MSG)
+            outputs = [(dst_id, 1), (self._shaker_id, 1)]
+            self._garnish(session, drink, [(src_id, 1)], outputs, INGREDS_MSG)
 
     def _garnish(self, session, drink, costs, outputs, message):
         costs.extend((obj_id, 1) for obj_id in drink.garnish_ids)

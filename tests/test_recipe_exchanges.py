@@ -302,6 +302,7 @@ class RecipeTests(BankTestCase):
         plugin.startup(self.bus, self.server)
         drink = next(drink for drink in plugin._cocktails if drink.cocktail.garnish_at_pour)
         items = [(obj, 1) for obj, qty in drink.ingredient_ids for _ in range(qty)]
+        before = self.player.stats[STAT_COOKING][1]
         self.backpack[:len(items) + 1] = [(plugin._shaker_id, 1), *items]
         self.bus.publish("held_op1", plugin._shaker_id, session=self.player)
         self.reply(0, slot=plugin._cocktails.index(drink))
@@ -309,10 +310,74 @@ class RecipeTests(BankTestCase):
         self.backpack[1] = (plugin._glass_id, 1)
         self.bus.publish("held_op1", drink.mixed_id, session=self.player)
         self.assertEqual(self.backpack[:2], [(drink.mixed_id, 1), (plugin._glass_id, 1)])
+        self.assertEqual(self.player.stats[STAT_COOKING][1], before + 900)
         for i, garnish in enumerate(drink.garnish_ids, 2):
             self.backpack[i] = (garnish, 1)
         self.bus.publish("held_op1", drink.mixed_id, session=self.player)
         self.assertEqual(self.backpack[:2], [(plugin._shaker_id, 1), (drink.poured_id, 1)])
+        self.assertEqual(self.player.stats[STAT_COOKING][1], before + 5900)
+
+    def test_cocktail_mix_cancel_and_full_pour_keep_inputs_and_xp(self):
+        from content.skills.cooking.gnome_cocktails import GnomeCocktailPlugin
+
+        plugin = GnomeCocktailPlugin()
+        plugin.startup(self.bus, self.server)
+        before = self.player.stats[STAT_COOKING][1]
+        drink = plugin._cocktails[0]
+        items = [(plugin._shaker_id, 1), *drink.ingredient_ids]
+        self.backpack[:len(items)] = items
+        self.bus.publish("held_op1", plugin._shaker_id, session=self.player)
+        self.close_modal()
+        self.reply(1)
+        self.assertEqual(self.backpack[:len(items)], items)
+        # Stacked inputs leave only one slot for the drink and returned shaker.
+        full = [(drink.mixed_id, 1), (plugin._glass_id, 2), (drink.garnish_ids[0], 2)] + [(385, 1)] * 25
+        self.backpack[:] = full
+        self.bus.publish("held_op1", drink.mixed_id, session=self.player)
+        self.assertEqual(self.backpack[:], full)
+        self.assertEqual(self.player.stats[STAT_COOKING][1], before)
+
+    def test_cocktail_garnish_returns_shaker_before_or_after_zero_xp_heat(self):
+        from content.skills.cooking.cooking import CookingPlugin
+        from content.skills.cooking.gnome_cocktails import GnomeCocktailPlugin
+
+        plugin = GnomeCocktailPlugin()
+        plugin.startup(self.bus, self.server)
+        cooking = CookingPlugin()
+        cooking.server = self.server
+        foods = cooking._resolve_nodes(self.server)
+        surface = next(s for s in cooking._surfaces.values() if s.kind == "range")
+        production_task.bind(self.bus, "cooking_task")
+
+        def heat(raw, cooked):
+            cooking._begin_cooking(self.player, foods[raw], surface, 1)
+            self.ticks(3)
+            self.assertEqual(self.backpack[0], (raw, 1))
+            self.ticks(1)
+            self.assertEqual(self.backpack[0], (cooked, 1))
+
+        for mixed, poured, source, result, xp in ((9574, 9575, 9575, 9576, 160),
+                                                  (9571, 9572, 9573, 9518, 170)):
+            with self.subTest(mixed=mixed):
+                self.backpack.clear()
+                before = self.player.stats[STAT_COOKING][1]
+                drink = next(d for d in plugin._cocktails if d.mixed_id == mixed)
+                self.backpack[0] = (mixed, 1)
+                self.bus.publish("held_op1", mixed, session=self.player)
+                self.assertEqual(self.backpack[0], (mixed, 1))
+                self.backpack[1] = (plugin._glass_id, 1)
+                self.bus.publish("held_op1", mixed, session=self.player)
+                self.assertEqual(self.backpack[:2], [(poured, 1), None])
+                if poured != source:
+                    heat(poured, source)
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before)
+                self.backpack[1:3] = [(item, 1) for item in drink.garnish_ids]
+                self.bus.publish("held_op1", source, session=self.player)
+                self.assertEqual(self.backpack[:3], [(result, 1), (plugin._shaker_id, 1), None])
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before + xp * 100)
+                if result != drink.button_id:
+                    heat(result, drink.button_id)
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before + xp * 100)
 
     def test_delayed_leather_rechecks_studs_and_rolls_thread_once(self):
         from content.skills.crafting.crafting import CraftingPlugin

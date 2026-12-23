@@ -4,17 +4,16 @@
 
 ## Current checkpoint
 
-**A3 Cooking cocktail payments.** Start at [Gnome cocktails](content/skills/cooking/gnome_cocktails.py)
-`_pour`. Trace mixing, pouring and garnishing against [SkillingProducts],
-[PieAssemblyEvents] and [PizzaAssemblyEvents]. Check returned containers,
-intermediate products, space failure and which stage earns XP. No direct
-cocktail script was found in pinned OpenRune.
+**A3 Crafting soda ash payments.** Start at [Crafting](content/skills/crafting/crafting.py)
+`_soda_step`. Trace seaweed selection through the queued exchange and compare
+[SkillingProducts], [PlayerQueueProcessor] and FacilityCraftingScript's glass
+inputs. Check zero XP, interrupted heating, missing seaweed and space refusal.
 
 ## A. Shared behaviour
 
 - [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
 - [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
-- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem, potion and workbench awards. Cape mixes grant cleaning XP only. Workbench sets commit once before XP and refresh inventory afterwards. Late space loss cancels without spending. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately before rounding XP. [Inventory](api/inv_plugin/inventory_api.py) handles Prayer payments and clicked container returns. Tanning closes only on successful exchange. Check remaining Crafting, Cooking, Smithing, Fletching and Prayer paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
+- [ ] **A3. Production and inventory ownership.** [Skill products](api/skills/skilling_products.py) own gem, potion, workbench and cocktail awards. Both intermediate pours now use zero-XP products. Garnish returns the shaker before or after heating, verified in both orders. Cape mixes grant cleaning XP only. Workbench sets commit once before XP and refresh inventory afterwards. Late space loss cancels without spending. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately before rounding XP. [Inventory](api/inv_plugin/inventory_api.py) handles Prayer payments and clicked container returns. Tanning closes only on successful exchange. Check remaining Crafting, Cooking, Smithing, Fletching and Prayer paths against [SkillingProducts] and [PlayerQueueProcessor]. Preserve staged payment and XP order.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
 ### Existing owners to check before extracting shared code
