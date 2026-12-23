@@ -58,38 +58,37 @@ class MilkChurningPlugin(PluginScript):
 
         self._ids = [resolve_sym("obj", product.sym) for product in LADDER]
         self._bucket_id = resolve_sym("obj", BUCKET_SYM)
-        self._names = [item_name(server, item) for item in self._ids]
+        names = [item_name(server, item) for item in self._ids]
+        self._options = tuple(
+            SkillOption(item_id=item, label=names[index], recipe=index)
+            for index, item in enumerate(self._ids[1:], start=1)
+        )
         for loc_sym in CHURN_LOCS:
             on_op_loc(bus, 1, loc_sym, self._on_churn_op)
         production_task.bind(bus, "churn_task")
         logger.info(f"MilkChurningPlugin: {len(CHURN_LOCS)} churn "
                     f"loc(s)")
 
-    def _on_churn_op(self, session=None, dispatcher=None, info=None,
-                     **_):
-        skill_menu(
-            session,
-            title="What would you like to make?",
-            mode=MODE_MAKE,
-            options=[
-                SkillOption(item_id=self._ids[index], label=self._names[index], recipe=index)
-                for index in range(1, len(LADDER))
-            ],
-            on_select=self._begin_churning,
-        )
+    def _on_churn_op(self, session, **_):
+        skill_menu(session, title="What would you like to make?", mode=MODE_MAKE,
+                   options=self._options, on_select=self._begin_churning)
+
+    def _has_level(self, session, product):
+        if session.stats[self.STAT][0] >= product.level:
+            return True
+        mes(session, LEVEL_MSG.format(level=product.level, name=product.name))
+        return False
 
     def _begin_churning(self, session, target, count):
         product = LADDER[target]
-        if session.stats[self.STAT][0] < product.level:
-            mes(session, LEVEL_MSG.format(level=product.level,
-                                          name=product.name))
+        if not self._has_level(session, product):
             return
-        if self._quickest(session, target) is None:
+        source = self._quickest(session, target)
+        if source is None:
             mes(session, NEED_MILK_MSG.format(name=product.name))
             return
 
-        source = None
-
+        # Each cycle pays for the source that determined its duration.
         def churn_cycle(player, completed):
             nonlocal source
             source = self._quickest(player, target)
@@ -109,18 +108,18 @@ class MilkChurningPlugin(PluginScript):
         return None
 
     def _churn_step(self, session, source, target):
-        if not inv_has(_get_inv(session), self._ids[source]):
-            return False
+        source_id = self._ids[source]
         product = LADDER[target]
-        if session.stats[self.STAT][0] < product.level:
-            mes(session, LEVEL_MSG.format(level=product.level, name=product.name))
+        if not inv_has(_get_inv(session), source_id) or not self._has_level(session, product):
             return False
+
+        ingredient = LADDER[source]
         outputs = [(self._ids[target], 1)]
         if source == 0:
             outputs.append((self._bucket_id, 1))
-        if not award_skilling_product(session, self.server, self.STAT, product.xp - LADDER[source].xp,
-                                      [(self._ids[source], 1)], outputs):
+        if not award_skilling_product(session, self.server, self.STAT, product.xp - ingredient.xp,
+                                      [(source_id, 1)], outputs):
             mes(session, FULL_MSG)
             return False
-        mes(session, CHURN_MSG.format(source=LADDER[source].name, name=product.name))
+        mes(session, CHURN_MSG.format(source=ingredient.name, name=product.name))
         return True

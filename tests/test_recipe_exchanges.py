@@ -361,6 +361,83 @@ class RecipeTests(BankTestCase):
                 xp = 0 if burned or full else cake.food.xp
                 self.assertEqual(self.player.stats[STAT_COOKING][1], before + xp * 100)
 
+    def test_churn_routes_pay_only_the_difference_after_both_outputs_fit(self):
+        from api.skills.skill_xp import stat_advance
+        from content.skills.cooking.milk_churning import MilkChurningPlugin
+
+        MilkChurningPlugin().startup(self.bus, self.server)
+        for loc, source, slot, product, ticks, xp in (
+            (11695, 1927, 0, 2130, 8, 18),
+            (11696, 1927, 1, 6697, 16, 41),
+            (25720, 1927, 2, 1985, 25, 64),
+            (35937, 2130, 1, 6697, 8, 23),
+            (11695, 2130, 2, 1985, 16, 46),
+            (11696, 6697, 2, 1985, 8, 23),
+        ):
+            with self.subTest(source=source, product=product):
+                self.backpack[:] = [(source, 1)] + [(385, 1)] * 27
+                expected = [(product, 1)] + [(385, 1)] * 27
+                if source == 1927:
+                    self.backpack[27] = None
+                    expected[27] = (1925, 1)
+                before = self.player.stats[STAT_COOKING][1]
+                self.assertTrue(self.bus.publish("loc_op1", loc, session=self.player))
+                self.reply(1, slot=slot)
+                self.ticks(ticks - 1)
+                self.assertEqual(self.backpack[0], (source, 1))
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before)
+                awards = []
+
+                def award(player, stat, amount):
+                    awards.append((stat, amount, self.backpack[:]))
+                    return stat_advance(player, stat, amount)
+
+                with patch("api.skills.skilling_products.stat_advance", side_effect=award):
+                    self.ticks(1)
+                self.assertEqual(awards, [(STAT_COOKING, xp, expected)])
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before + xp * 100)
+                self.assertIsNone(self.player.churn_task)
+
+    def test_churn_rechecks_level_and_bucket_space_without_switching_source(self):
+        from content.skills.cooking.milk_churning import MilkChurningPlugin
+
+        MilkChurningPlugin().startup(self.bus, self.server)
+        before = self.player.stats[STAT_COOKING][1]
+        for failure in ("level at selection", "level at payment", "bucket space"):
+            with self.subTest(failure=failure):
+                self.backpack[:] = [(1927, 1)] + [(385, 1)] * 26 + [None]
+                self.player.stats[STAT_COOKING][0] = 47 if failure == "level at selection" else 48
+                self.bus.publish("loc_op1", 11695, session=self.player)
+                self.reply(2, slot=2)
+                if failure == "level at selection":
+                    self.assertIsNone(getattr(self.player, "churn_task", None))
+                else:
+                    self.ticks(24)
+                    self.assertIsNotNone(self.player.churn_task)
+                    if failure == "level at payment":
+                        self.player.stats[STAT_COOKING][0] = 47
+                    else:
+                        self.backpack[27] = (6697, 1)
+                inventory = self.backpack[:]
+                self.ticks(30)
+                self.assertIsNone(getattr(self.player, "churn_task", None))
+                self.assertEqual(self.backpack[:], inventory)
+                self.assertEqual(self.player.stats[STAT_COOKING][1], before)
+
+    def test_churn_uses_live_source_when_cycle_begins(self):
+        from content.skills.cooking.milk_churning import MilkChurningPlugin
+
+        MilkChurningPlugin().startup(self.bus, self.server)
+        self.backpack[0] = (1927, 1)
+        before = self.player.stats[STAT_COOKING][1]
+        self.bus.publish("loc_op1", 11695, session=self.player)
+        self.reply(1, slot=2)
+        self.backpack[1] = (6697, 1)
+        self.ticks(8)
+        self.assertEqual(self.backpack[:2], [(1927, 1), (1985, 1)])
+        self.assertEqual(self.player.stats[STAT_COOKING][1], before + 2300)
+        self.assertIsNone(self.player.churn_task)
+
     def test_churn_cannot_replace_butter_with_milk_during_short_cycle(self):
         from content.skills.cooking.milk_churning import MilkChurningPlugin
 
