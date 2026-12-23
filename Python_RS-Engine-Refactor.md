@@ -8,9 +8,10 @@
 
 ## Current checkpoint
 
-**Next action — C9 only.** Read [sailing_trim.py](content/skills/sailing/sailing_trim.py)
-in full. Trace the player sequence and helm loc animation through tick_helm
-and observer output. Compare with [pinned OpenRune][or] before editing.
+**Next action — B1 only.** Read [BrowserWidgetActions](net/browser_widget_actions.py)
+in full. Trace skill menu 270, child 15, slot 1 from browser input through
+the native dialogue handler. Compare pinned OpenRune and fresh TSPS main
+before editing.
 
 ## Roadmap
 
@@ -58,15 +59,7 @@ cancellation or failure handling.
 
 - [x] **C8 (6, 7, 9)** — Bound controllers, regions, encounters, drops, zone delivery, observers, sailing, bots and startup registrations to each server. Removed shared live registries. Deck events retain their own cadence. Two native worlds, restart, full suites and live browser login passed. [cb7e158](https://github.com/MouldyToast/Python_RS/commit/cb7e158fdfffe788ac6cd9d651cf6e25eae10b2c)
 
-- [ ] **C9. Review sailing trim timing (1, 2).**
-  [Trim](content/skills/sailing/sailing_trim.py) queues a four-tick loop
-  start and reasserts the player sequence every fourth boost tick through
-  [tick_helm](content/skills/sailing/sailing_helm.py). `register_trim_timer`
-  only logs. Confirm the actual output cadence before merging any work.
-
-  **Verify** player and helm loc animation timing separately, repeated boosts,
-  sail lowering, helm release, boat transfer, disembark and logout. Remove
-  only proven duplicates and unused registration calls.
+- [x] **C9 (1, 2)** — Trim now cancels and replaces its queued start. Kept player repeats at T+3, T+7 and every four ticks thereafter, and the T+4 player and helm start for same-tick observer delivery. Removed the log-only timer hook. Interruptions, full Python and Node suites passed. Live login passed on rerun after intermittent Shift-drop failures.
 
 ### Separate client follow-up
 

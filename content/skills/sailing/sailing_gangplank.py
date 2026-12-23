@@ -961,13 +961,10 @@ class SailingGangplankScript(PluginScript):
                 handle_sail_unset(session, dispatcher, info))
 
         # Sail trim (oploc1 "Trim" — enabled by wind gust)
-        from content.skills.sailing.sailing_trim import (
-            handle_trim, register_trim_timer,
-        )
+        from content.skills.sailing.sailing_trim import handle_trim
         on_op_loc_generic(bus, 1, "Trim",
             lambda session, dispatcher, info, **_:
                 handle_trim(session, info, self.server))
-        register_trim_timer(bus, server)
 
         register_sailing_panel(bus)
 

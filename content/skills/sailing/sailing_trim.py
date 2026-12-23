@@ -21,7 +21,7 @@ Install: content/skills/sailing/sailing_trim.py
 import logging
 
 from api.config import refs
-from engine.game.player_queue import queue_action
+from engine.game.player_queue import cancel_action, queue_action
 from api.player_output.ui_api import mes, run_client_script
 from api.player_output.output import _synth_sound
 from api.sailing.boat_scene import instance_coord as _instance_coord, sail_block as _we_sail_block
@@ -34,6 +34,7 @@ from content.skills.sailing.sailing_defs import (
 )
 
 logger = logging.getLogger("rsprox.sailing.trim")
+_TRIM_LOOP_START = "sailing_trim_loop_start"
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -183,18 +184,16 @@ def handle_trim(session, info, server):
     session._trim_boost_ticks = 0
     session._trim_boost_duration = mast.boost_ticks
 
-    # 6. Trim loop anim after ~4 ticks (capture: tick 360 = trim+4)
-    def _start_trim_loop(s):
-        if not getattr(s, "_trim_boosting", False):
+    # Player main publishes the helm loc to tracked boats on T+4. Moving
+    # this to tick_helm would miss that tick's observer event promotion.
+    def _start_trim_loop(rider):
+        if (rider.sailing_boat is not boat or not boat.at_helm
+                or rider.sailing_region is not region or not rider._trim_boosting):
             return
-        pis = s.player_info_state
-        pis.set_sequence(sail.trim_loop_player)
-        _reg = getattr(s, "sailing_region", None)
-        if _reg is not None:
-            _we_sail_block(s, _reg, [
-                ("anim", s.sailing_boat_type.helm_tile, sail.trim_loop_loc),
-            ])
-    queue_action(session, 4, _start_trim_loop)
+        rider.player_info_state.set_sequence(sail.trim_loop_player)
+        _we_sail_block(rider, region, [("anim", boat_type.helm_tile, sail.trim_loop_loc)])
+
+    queue_action(session, 4, _start_trim_loop, key=_TRIM_LOOP_START)
 
     logger.info(f"[{session.username}] TRIM: sails trimmed, "
                 f"boost {mast.boost_ticks} ticks, xp={mast.trim_xp}")
@@ -237,8 +236,7 @@ def _end_boost(session):
 # ═══════════════════════════════════════════════════════════════════
 
 def trim_tick(session):
-    """Per-tick trim state machine. Call from the sailing navigation
-    tick (sailing_boat.py integrate or the helm keepalive loop)."""
+    """Advance trim after boat movement, including the click tick."""
     boat = getattr(session, "sailing_boat", None)
     if boat is None or not boat.at_helm:
         return
@@ -250,7 +248,7 @@ def trim_tick(session):
     if getattr(session, "_trim_boosting", False):
         _tick_wind_vfx(session)
         session._trim_boost_ticks += 1
-        # Re-send trim loop anim every ~4 ticks (capture pattern)
+        # T+3, T+7, ... are player-only repeats, distinct from the T+4 start.
         if session._trim_boost_ticks % 4 == 0:
             sail = session.sailing_boat_type.sail
             pis = session.player_info_state
@@ -293,20 +291,7 @@ def trim_tick(session):
 def cancel_trim(session):
     """Cancel any active gust or boost (called on lower sails,
     disembark, stop-navigating). Silent — no messages."""
+    cancel_action(session, _TRIM_LOOP_START)
     session._trim_gust_active = False
     session._trim_boosting = False
     session._trim_cooldown = TRIM_COOLDOWN_TICKS
-
-
-# ═══════════════════════════════════════════════════════════════════
-# REGISTRATION
-# ═══════════════════════════════════════════════════════════════════
-
-def register_trim_timer(bus, server):
-    """Wire the trim tick into the sailing loop. The gust timer
-    runs as part of the per-tick sailing integration, not as a
-    separate event bus subscription — trim_tick() is called by
-    the helm keepalive or boat integrate loop."""
-    # No bus subscription needed — trim_tick is called explicitly.
-    # This function exists as a hook point for future wiring.
-    logger.info("Sailing trim: registered (tick-driven, no bus sub)")

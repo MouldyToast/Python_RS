@@ -3,7 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from api.sailing.boat_movement import tick_boat
 from content.skills.sailing import sailing_helm as helm
@@ -132,3 +132,134 @@ class SailingHelmTests(TestCase):
         self.assertEqual([op[2] for op in ops if op[0] == "anim"], list(self.sail.anim_half_loop))
         self.use_button(2)
         self.assertEqual(self.ops.call_args.args[2][0][-1], self.sail.opflags_trim)
+
+    def prepare_trim(self):
+        from api.sailing.boat_manager import BoatRecord
+        from content.skills.sailing.sailing_gangplank import SailingGangplankScript
+        from engine.events.event_bus import EventBus
+        from engine.packet_handler_registry import PacketHandlerRegistry
+        from engine.world import WorldState, world_scope
+        from net.player_info import PlayerInfoState
+
+        world = WorldState()
+        self.enterContext(world_scope(world))
+        session = self.session
+        session.build_center_x, session.build_center_z = 3046, 3187
+        session.player_info_state = PlayerInfoState(1)
+        session.player_info_state.needs_appearance = False
+        session.varps.set_varp = Mock()
+        self.values[VB_SIDEPANEL_MOVE_MODE] = MOVE_MODE_FULL
+        self.record = world.live_boats[1] = BoatRecord(
+            1, self.boat, session, session.sailing_region, 2, 1, 1, b"", b"", Mock())
+        self.bus = EventBus()
+        server = MagicMock(packet_registry=PacketHandlerRegistry())
+        mast = SimpleNamespace(trim_xp=64, boost_ticks=9)
+        server.sailing_content.boat_parts[2].fitted_part.return_value = (4, mast)
+        with (patch("content.skills.sailing.sailing_charting.register_charting"),
+              patch("content.skills.sailing.sailing_spyglass.register_spyglass")):
+            SailingGangplankScript().startup(self.bus, server)
+        self.sent = self.enterContext(patch("api.sailing.boat_scene._send_now"))
+        for target in ("api.player_output.output._send", "api.skills.skill_xp.stat_advance",
+                       "api.sailing.boat_manager._flush_varps", "content.skills.sailing.sailing_trim.mes",
+                       "content.skills.sailing.sailing_trim._synth_sound"):
+            self.enterContext(patch(target))
+
+    def trim(self):
+        self.session._trim_gust_active = True
+        self.assertTrue(self.bus.publish("loc_op1_text", hash("trim"), session=self.session,
+                                         dispatcher=None, info={}))
+
+    def test_trim_player_and_tracked_helm_output(self):
+        from api.sailing.boat_manager import integrate_boats
+        from net.player_masks import EXT_SEQUENCE, encode_sequence, pending_blocks
+        from net.worldentity_info import WorldEntityTracker, select_boats
+
+        self.prepare_trim()
+        tracker = WorldEntityTracker()
+        tracker.order.append(1)
+        tracker.allocations[1] = self.record.allocation
+        tracker.last[1] = (self.boat.fine_x, self.boat.fine_z, 0, 0)
+        observer = SimpleNamespace(build_center_x=3046, build_center_z=3187,
+                                   we_tracker=tracker, player_info_state=SimpleNamespace())
+        pis = self.session.player_info_state
+        sail = self.sail
+        player, rider, tracked = {}, [], []
+        for tick in range(11):
+            process_queues(self.session)
+            if tick == 0:
+                self.trim()
+            integrate_boats([self.session], tick, after_move=helm.tick_helm)
+            select_boats(observer)
+            if EXT_SEQUENCE in (blocks := pending_blocks(pis, None)):
+                player[tick] = blocks[EXT_SEQUENCE]
+            pis.clear_pending()
+            prefix = f"WE_LOC_ANIM({sail.trim_loop_loc}@"
+            rider.extend(tick for call in self.sent.call_args_list if call.args[-1].startswith(prefix))
+            self.sent.reset_mock()
+            tracked.extend(tick for _, packets in observer.player_info_state._we_events
+                           for _, _, context in packets if context.startswith(prefix))
+        self.assertEqual(player, {tick: encode_sequence((seq, 0)) for tick, seq in (
+            (0, sail.trim_start_player), (3, sail.trim_loop_player), (4, sail.trim_loop_player),
+            (7, sail.trim_loop_player), (9, sail.trim_end_player))})
+        self.assertEqual(rider, [4])
+        self.assertEqual(tracked, [4])
+        self.assertFalse(self.session._trim_boosting)
+
+    def test_lowering_and_retrimming_cannot_replay_the_previous_start(self):
+        self.prepare_trim()
+        self.trim()
+        process_queues(self.session)
+        helm.handle_sail_unset(self.session, None, {})
+        helm.handle_sail_set(self.session, None, {})
+        self.trim()
+        self.sent.reset_mock()
+        for _ in range(3):
+            process_queues(self.session)
+        self.sent.assert_not_called()
+        process_queues(self.session)
+        self.assertTrue(any(f"WE_LOC_ANIM({self.sail.trim_loop_loc}@" in call.args[-1]
+                            for call in self.sent.call_args_list))
+
+    def assert_trim_cancelled(self, leave, *args):
+        from content.skills.sailing.sailing_trim import _TRIM_LOOP_START
+        from engine.game.player_queue import has_action
+
+        self.trim()
+        self.assertTrue(has_action(self.session, _TRIM_LOOP_START))
+        leave(self.session, *args)
+        self.assertFalse(has_action(self.session, _TRIM_LOOP_START))
+        self.assertFalse(self.session._trim_boosting)
+
+    def test_trim_cancelled_on_release(self):
+        self.prepare_trim()
+        self.assert_trim_cancelled(helm._stop_navigating, {})
+
+    def test_trim_cancelled_on_transfer(self):
+        from content.skills.sailing.sailing_static_ship_hooks import _release_helm
+
+        self.prepare_trim()
+        self.assert_trim_cancelled(_release_helm)
+
+    def test_trim_cancelled_on_disembark(self):
+        from content.skills.sailing.sailing_gangplank import _clear_boat_state
+        from net.worldentity_info import WorldEntityTracker
+
+        self.prepare_trim()
+        self.session.we_tracker = WorldEntityTracker()
+        self.session.sailing_dock = None
+        with patch("content.skills.sailing.sailing_gangplank._flush_varps"):
+            self.assert_trim_cancelled(_clear_boat_state)
+        self.assertIsNone(self.session.sailing_boat)
+
+    def test_logout_retires_pending_trim_start(self):
+        from engine.process.player_logout_process import PlayerLogoutProcess
+
+        self.prepare_trim()
+        self.trim()
+        self.session.player_index = 1
+        self.session.writer = Mock()
+        logout = PlayerLogoutProcess({1: self.session}, Mock(), bus=self.bus)
+        logout.queue_logout(self.session)
+        logout.process()
+        self.assertIsNone(self.session.sailing_boat)
+        self.assertFalse(self.session._action_queue)
