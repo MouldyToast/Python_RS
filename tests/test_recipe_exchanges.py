@@ -1422,6 +1422,58 @@ class RecipeTests(BankTestCase):
         self.ticks(6)
         self.assertEqual(inv_count(self.backpack, 1635), 1)
 
+    def test_death_discards_anvil_prompt_and_product_buttons(self):
+        from api.stats.stats import STAT_SMITHING
+
+        self.use_on_loc(1, self.prepare_anvil())
+        self.button(312, 6)
+        self.assertIsNotNone(self.player.pending_input)
+        xp = self.player.stats[STAT_SMITHING][1]
+        player_death(self.player, self.player.combat)
+        self.count_reply(3)
+        self.button(312, 9)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 2349), 3)
+        self.assertEqual(inv_count(self.backpack, 1205), 0)
+        self.assertEqual(self.player.stats[STAT_SMITHING][1], xp)
+        self.assertIsNone(self.player.pending_input)
+        self.assertFalse(self.player.open_modal_ifaces)
+
+    def test_equipping_first_dagger_cancels_anvil_repeat(self):
+        from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_RIGHTHAND
+        from api.inv_plugin.combat_equipment_ops import EquipCtx
+        from api.stats.stats import STAT_SMITHING
+
+        self.server.combat_system.equip_ctx = EquipCtx(
+            EquipmentDefs(self.server.entity_defs), self.server, None, None, None)
+        self.use_on_loc(1, self.prepare_anvil())
+        self.button(312, 4)
+        self.button(312, 9)
+        self.ticks(5)
+        self.assertIsNotNone(self.player.smithing_task)
+        xp = self.player.stats[STAT_SMITHING][1]
+        (opcode, _), data = client_encoders.if_buttonx(149 << 16, 3, 1, 1205)
+        with patch("api.inv_plugin.combat_equipment_ops.after_equipment_change"):
+            self.inputs._handle_client_packet(self.player, opcode, data)
+        self.assertEqual(self.worn[WEARPOS_RIGHTHAND][0], 1205)
+        self.assertIsNone(self.player.smithing_task)
+        self.ticks(10)
+        self.assertEqual(inv_count(self.backpack, 2349), 2)
+        self.assertEqual(self.player.stats[STAT_SMITHING][1], xp)
+
+    def test_logout_stops_fletching_before_payment(self):
+        stat = self.start_fletching()
+        self.use(946, 1511)
+        self.reply(1)
+        self.ticks(2)
+        self.assertIsNotNone(self.player.fletching_task)
+        xp = self.player.stats[stat][1]
+        PlayerLogoutProcess({1: self.player}, Mock(), None, self.bus).queue_logout(self.player)
+        self.ticks(3)
+        self.assertIsNone(self.player.fletching_task)
+        self.assertEqual(inv_count(self.backpack, 1511), 1)
+        self.assertEqual(self.player.stats[stat][1], xp)
+
     def test_anvil_losing_hammer_between_payments_preserves_second_bar(self):
         anvil = self.prepare_anvil()
         self.use_on_loc(1, anvil)
@@ -1506,11 +1558,10 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.backpack[:], before)
         self.assertEqual(self.player.stats[STAT_COOKING][1], xp_for_level(99) * 100)
 
-    def test_walk_cancels_menu_before_route_advances(self):
+    def walk_click(self):
         from net.packet_framing import JagBuf
         from net.protocol_defs_r243 import ClientProt
 
-        self.wine_menu()
         self.player.running = False
         move = JagBuf()
         move.p2(3204)
@@ -1518,6 +1569,20 @@ class RecipeTests(BankTestCase):
         move.p1_alt1(0)
         self.inputs._handle_client_packet(self.player, ClientProt.MOVE_GAMECLICK[0], bytes(move.data[:move.pos]))
         self.assertEqual(self.player.target_x, 3204)
+
+    def test_walk_cancels_first_anvil_payment_before_moving(self):
+        self.use_on_loc(1, self.prepare_anvil())
+        self.button(312, 9)
+        self.ticks(4)
+        self.assertIsNotNone(self.player.smithing_task)
+        self.walk_click()
+        self.assertIsNone(self.player.smithing_task)
+        self.ticks(5)
+        self.assertEqual(inv_count(self.backpack, 2349), 3)
+
+    def test_walk_cancels_menu_before_route_advances(self):
+        self.wine_menu()
+        self.walk_click()
         self.reply(2)
         self.ticks(3)
         self.assertEqual(inv_count(self.backpack, 1987), 2)

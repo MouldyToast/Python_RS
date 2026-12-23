@@ -4,21 +4,18 @@
 
 ## Current checkpoint
 
-**A1 cancellation.** Start at [production_task](api/skills/production_task.py)
-`cancel_others` and `cancel_tasks`. Trace [if_close](api/player_output/ui_api.py),
-movement, death and logout into task cleanup. Compare [PlayerQueueProcessor]
-protection, expiry and strong versus weak interruption with [FletchingAction]
-and [AnvilSmithingScript].
-
-Exercise drop, equip, walking, menu replacement, death and logout through
-live handlers as well as direct fixture changes. Verify that stale callbacks
-cannot clear replacement tasks or award products twice. Keep A2 pending.
+**A2 material availability.** Start at [FletchingRecipe](content/skills/fletching/fletching_defs.py)
+`units_available` and `makes_available`. Trace ammo selection and payment against
+[Herblore](content/skills/herblore/herblore.py) `_start_complex` and `_complex_step`.
+Compare [FletchingAction], [SkillingMenu] and pinned [HerbloreDefinitions].
+Check partial sets, repeated costs, held tools and inventory changes after selection
+before sharing arithmetic. Use the A2 table for remaining comparisons.
 
 ## A. Shared behaviour
 
-- [ ] **A1. Fletching and Smithing comparison.** Cancellation remains. [Skill products](api/skills/skilling_products.py) replace duplicate exchange and XP calls following [SkillingProducts]. Overflow and retry tests cover one award per paid batch. Failed iron consumes ore only.
+- [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
 - [ ] **A2. Material availability.** Compare complete makes across skills and item charging. Establish the unit, eligible stacks, repeated costs and alternatives before sharing arithmetic. Preserve menu limits and recheck at payment.
-- [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
+- [ ] **A3. Production and inventory ownership.** Compare Crafting, Cooking, Herblore, Smithing, Fletching, Prayer and the workbench against [SkillingProducts] and [PlayerQueueProcessor]. Consolidate equivalent validation, payment, reward and cancellation rules. Preserve workbench inventory staging and update order relative to XP.
 - [ ] **A4. Registration and definition ownership.** Trace dumps and packed cache through discovery to held pairs, location verbs, interface buttons and fallbacks. Check missing symbols, reversed or duplicate keys and two server boots. Compare unlock sources with shipyard schematics and `learn_from_item`.
 
 ### A2 comparisons
@@ -45,7 +42,7 @@ Complete a whole-skill review even when A has already migrated one common operat
 - [ ] **B1. Fletching** — Compare Smithing, Crafting and Herblore. Cover log cutting, stringing, assembly, gem tips, ammo, Celastrus and ogre variants. Review shared task starts and recipe-specific steps, tool loss, broad unlocks, reversed pairs, partial batches and random yields. Use [SkillingMenu], [FletchingAction] and FletchingRecipe. Compare crossbow hammer coverage, ammo shortcuts, animation, timing and XP separately from batch arithmetic.
 - [ ] **B2. Smithing** — Compare Fletching and Crafting jewellery. Trace anvil selection, Make-X, furnace priority, iron failure, gold bonuses, ordinary and double moulds. Check current versus explicitly selected bars and stale buttons. Use [AnvilSmithingScript], [SmeltingScript] and [CannonBallScript].
 - [ ] **B3. Crafting** — Compare spinning and weaving with Fletching, gold and silver interfaces with Smithing, and tanning with paid inventory exchanges. Cover alternate inputs, thread rolls, pottery, glass, moulds and payment after prompt replacement. Check [MakeQuantity], [GoldCraftingInterface] and TannerInterface.
-- [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check HerbloreDefinitions and AmuletOfChemistryScript.
+- [ ] **B4. Herblore** — Compare cleaning, unfinished potions, complex potions, tar and mixes against Fletching and Cooking. Test one versus many, partial quantities, boosts expiring and chemistry charges spent only on success. Check [HerbloreDefinitions] and AmuletOfChemistryScript.
 - [ ] **B5. Cooking** — Compare cooking.py, cooking_combo.py, milk_churning.py, gnome_cocktails.py and wine_creation.py. Preserve pooled alternatives, burn outputs, returned containers, recipe switching and independent fermentation. Check CookingEvents, WineEvents and assembly scripts.
 - [ ] **B6. Firemaking** — Compare firemaking.py, campfire.py and fires.py with Hunter and Cooking. Verify stationary completion, log payment, original fire identity, movement, expiry and replacement. Compare BurnLogEvents and CampfireEvents.
 
@@ -95,4 +92,5 @@ Start in api/stats/stats.py, api/combat/combat_scripts/combat_pvn.py, api/combat
 [SmeltingScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/smelting/SmeltingScript.kt
 [CannonBallScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/CannonBallScript.kt
 [PlayerQueueProcessor]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerQueueProcessor.kt
+[HerbloreDefinitions]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/herblore/src/main/kotlin/org/rsmod/content/skills/herblore/HerbloreDefinitions.kt
 [SkillingProducts]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/player/src/main/kotlin/org/rsmod/api/player/skilling/SkillingProducts.kt
