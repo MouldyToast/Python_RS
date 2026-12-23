@@ -1360,29 +1360,18 @@ class MagicPlugin(PluginScript):
         if st.action_delay > tick:
             return
         ld = lunar_defs
-        inv = _get_inv(session)
-        cooking_lvl = session.stats[STAT_COOKING][0]
-        has_pie = False
-        for raw_id, cooked_id, req_lvl, xp in ld.BAKE_PIE_TABLE:
-            if req_lvl > cooking_lvl:
-                continue
-            if inv_has(inv, raw_id):
-                has_pie = True
-                break
-        if not has_pie:
+        if not self._has_bakeable_pie(session):
             mes(session, "You have no pies for which you have a "
                          "level to cook.")
             return
         cancel_target(session)
 
-        def step(s, _spell=spell):
-            return self._bake_pie_step(s, _spell)
-
-        production_task.start(session, "magic_task",
-            count=28, step=step,
+        production_task.start(
+            session, "magic_task", count=28, cycle=ld.BAKE_PIE_CYCLE,
             anim=ld.BAKE_PIE_ANIM, gfx=ld.BAKE_PIE_GFX,
-            cycle=ld.BAKE_PIE_CYCLE,
-            guard=lambda s: self._has_bakeable_pie(s))
+            guard=self._has_bakeable_pie, recheck_guard=True,
+            step=lambda player: self._bake_pie_step(player, spell),
+        )
 
     def _has_bakeable_pie(self, session):
         ld = lunar_defs
@@ -1424,27 +1413,21 @@ class MagicPlugin(PluginScript):
         if st.action_delay > tick:
             return
         ld = lunar_defs
-        inv = _get_inv(session)
-        has_item = any(
-            slot is not None and slot[0] in ld.STRING_JEWEL_TABLE
-            for slot in inv)
-        if not has_item:
-            mes(session, "You have no unstrung amulets left "
-                         "to string.")
+
+        def has_amulet(player):
+            return any(slot is not None and slot[0] in ld.STRING_JEWEL_TABLE
+                       for slot in _get_inv(player))
+
+        if not has_amulet(session):
+            mes(session, "You have no unstrung amulets left to string.")
             return
         cancel_target(session)
-
-        def step(s, _spell=spell):
-            return self._string_jewel_step(s, _spell)
-
-        production_task.start(session, "magic_task",
-            count=28, step=step,
+        production_task.start(
+            session, "magic_task", count=28, cycle=ld.STRING_JEWEL_CYCLE,
             anim=ld.STRING_JEWEL_ANIM, gfx=ld.STRING_JEWEL_GFX,
-            cycle=ld.STRING_JEWEL_CYCLE,
-            guard=lambda s: any(
-                slot is not None
-                and slot[0] in lunar_defs.STRING_JEWEL_TABLE
-                for slot in _get_inv(s)))
+            guard=has_amulet, recheck_guard=True,
+            step=lambda player: self._string_jewel_step(player, spell),
+        )
 
     def _string_jewel_step(self, session, spell):
         ld = lunar_defs

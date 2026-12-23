@@ -298,7 +298,7 @@ class SmithingPlugin(SkillPlugin):
             session, "smithing_task", count=min(make_quantity(session), available),
             step=lambda player: self._smith_step(player, bar, product),
             cycle=PRODUCTION_CYCLE, anim=SEQ_SMITH, sound=SYNTH_SMITH,
-            guard=lambda player: self._can_smith(player, bar, product),
+            guard=lambda player: self._can_smith(player, bar, product), recheck_guard=True,
         )
 
     def _can_smith(self, session, bar, product):
@@ -320,8 +320,6 @@ class SmithingPlugin(SkillPlugin):
         return True
 
     def _smith_step(self, session, bar, product):
-        if not self._can_smith(session, bar, product):
-            return False
         costs = [(bar.obj_id, product.bars)]
         if not award_skilling_product(session, self.server, self.STAT, product.bars * bar.xp,
                                       costs, [(product.obj_id, product.qty)]):

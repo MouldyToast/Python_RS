@@ -4,14 +4,11 @@
 
 ## Current checkpoint
 
-**S1. Delayed step validation.** Read [production_task.py](api/skills/production_task.py)
-in full, starting with `_begin` and `_finish`. Trace the local `finish` callback
-in [Fletching](content/skills/fletching/fletching.py) `_start_recipe`. Compare
-[Smithing](content/skills/smithing/smithing.py) `_can_smith` and
-[Crafting](content/skills/crafting/crafting.py) `_can_cut_gem` and `_can_make_leather`
-with [FletchingAction], [AnvilSmithingScript], [CraftingWorker] and [PlayerQueueProcessor].
-Characterise loss of a tool, boost or input between animation and payment,
-then check same-tick payment and replacement during validation.
+**S2. Quantity from menu to run.** Start at [dialogs.py](api/player_output/dialogs.py)
+`_skill_menu_continue`. Trace `SkillOption.max_quantity` through selection and
+live stock checks in Fletching, Herblore, smelting and the Sailing workbench.
+Compare [SkillingMenu] and [FletchingAction]. Check a replaced menu, zero
+availability, restocking, shrinking stock and partial sets against [recipe tests](tests/test_recipe_exchanges.py).
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -52,20 +49,7 @@ Python and Node suites.
 
 ### Production
 
-- [ ] **S1. Delayed step validation.**
-  `production_task._begin` checks the guard before animation.
-  For delayed tasks `_finish` calls the step directly.
-  Fletching, anvil Smithing, gem cutting and sewing each repeat the same eligibility check in content.
-  Let the runner own when a matching check repeats.
-  Keep the predicate in content.
-  Evaluate it once when start and payment coincide.
-  A refusal or replacement must prevent the old step, roll, XP and next animation without clearing its successor.
-  Trace all `production_task.start` callers, including immediate Herblore mixes and Prayer offerings.
-  Cooking checks raw stock before animation and surface eligibility again at payment.
-  Churning chooses its source in the cycle callback.
-  Smelting recalculates the live mould batch.
-  Preserve these different checks and avoid repeating side effects.
-  Use [recipe tests](tests/test_recipe_exchanges.py) and [replacement tests](tests/test_resumable_actions.py).
+- [x] **S1. Delayed step validation.** [Production tasks](api/skills/production_task.py) use `recheck_guard` to repeat the opening check before delayed payment, replacing local checks. Immediate and one-tick steps check once. Keep live smelting batches, churn sources and surface rules in content. [Replacement tests](tests/test_resumable_actions.py) protect the successor and [Lunar casts](tests/test_magic_content_discovery.py) keep runes on target loss.
 
 - [ ] **S2. Quantity from menu to run.**
   [Dialogs](api/player_output/dialogs.py) cap a reply to its selected `SkillOption`, which defaults to 28.

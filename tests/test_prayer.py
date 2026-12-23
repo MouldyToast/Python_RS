@@ -231,9 +231,9 @@ class PrayerInventoryTests(unittest.IsolatedAsyncioTestCase):
             world, Mock(), logout, inputs, PlayerMainProcess(self.bus, combat, Mock(), Mock()),
             Mock(process=AsyncMock()), {1: player}, bus=self.bus, combat_system=combat,
         )
-        server = SimpleNamespace(bus=self.bus, combat_system=combat, entity_defs=item_definitions())
-        combat.equip_ctx = SimpleNamespace(server=server)
-        PluginScan(("api.inv_plugin", "content.skills.prayer")).start(self.bus, server)
+        self.cycle.entity_defs = item_definitions()
+        combat.equip_ctx = SimpleNamespace(server=self.cycle)
+        PluginScan(("api.inv_plugin", "content.skills.prayer")).start(self.bus, self.cycle)
 
     def click(self, slot, item, *, op=2):
         packet, payload = client_encoders.if_buttonx(149 << 16, op, slot, item)

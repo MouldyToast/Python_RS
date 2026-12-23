@@ -3374,6 +3374,40 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         _get_inv(player)[:4] = [(565, 30), (556, 30), (554, 30), None]
         return player
 
+    def test_lunar_production_rechecks_target_before_spending_runes(self):
+        for sym, raw, product, ticks, runes, changes in (
+            ("65_bake_pie", 2321, 2325, 3, [(9075, 1), (555, 4), (554, 5)], ("none", "removed", "drained")),
+            ("80_string_jewelry", 1673, 1692, 4, [(9075, 2), (555, 5), (557, 10)], ("none", "removed")),
+        ):
+            spell = self.spells.get_obj_spell(self.defs.objs_by_sym[sym].id)
+            for change in changes:
+                with self.subTest(spell=sym, change=change):
+                    player = self.cure_player(severity=0)
+                    player.stats[STAT_MAGIC] = [80, xp_for_level(80) * 100]
+                    player.stats[STAT_COOKING] = [10, xp_for_level(10) * 100]
+                    inv = _get_inv(player)
+                    inv[:4] = [*runes, (raw, 1)]
+                    xp = player.stats[STAT_MAGIC][1]
+                    self.cast(player, spell.component & 0xffff)
+                    for _ in range(ticks - 1):
+                        self.tick(player)
+                    self.assertIsNotNone(player.magic_task)
+                    self.assertEqual(inv[:4], [*runes, (raw, 1)])
+                    if change == "removed":
+                        inv[3] = None
+                    elif change == "drained":
+                        player.stats[STAT_COOKING][0] = 9
+                    before = inv[:]
+                    self.tick(player)
+                    if change == "none":
+                        self.assertEqual(inv[:4], [None, None, None, (product, 1)])
+                        self.assertGreater(player.stats[STAT_MAGIC][1], xp)
+                        self.tick(player)
+                    else:
+                        self.assertEqual(inv[:], before)
+                        self.assertEqual(player.stats[STAT_MAGIC][1], xp)
+                    self.assertIsNone(player.magic_task)
+
     def test_bolt_menu_enchants_one_selected_batch_after_three_ticks(self):
         from content.skills.magic.standard_defs import BOLT_ENCHANTS
         from engine.game.inv import inv_count

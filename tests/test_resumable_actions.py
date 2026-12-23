@@ -138,6 +138,67 @@ class ResumableActionTests(TestCase):
                     current.assert_called_once_with(self.player)
                     self.assertIsNone(self.player.task)
 
+    def test_payment_rechecks_only_across_a_delay(self):
+        for first, repeat, immediate, recheck, checks in (
+            (1, 3, False, True, [1, 2, 4]),
+            (2, 1, False, True, [1, 2, 3]),
+            (2, 3, True, True, [0, 3]),
+            (2, 3, False, False, [1, 3]),
+        ):
+            with self.subTest(first=first, immediate=immediate, recheck=recheck):
+                tick = 0
+                guards, payments = [], []
+
+                def guard(player):
+                    guards.append(tick)
+                    return True
+
+                def pay(player):
+                    payments.append(tick)
+                    return True
+
+                production_task.start(self.player, "task", first_cycle=first, cycle=repeat,
+                                      immediate=immediate, count=2, guard=guard,
+                                      recheck_guard=recheck, step=pay)
+                for tick in range(1, first + repeat + 2):
+                    production_task.tick(self.player, "task")
+                self.assertEqual(guards, checks)
+                self.assertEqual(payments, [0, repeat] if immediate else [first, first + repeat])
+                self.assertIsNone(self.player.task)
+
+    def test_payment_guard_replacement_cannot_pay_or_clear_the_new_task(self):
+        for result in (True, False):
+            with self.subTest(result=result):
+                stale, current = Mock(), Mock()
+
+                def guard(player):
+                    if player.task.elapsed == 1:
+                        return True
+                    production_task.start(player, "task", cycle=1, count=1, step=current)
+                    return result
+
+                production_task.start(self.player, "task", cycle=2, guard=guard,
+                                      recheck_guard=True, step=stale)
+                production_task.tick(self.player, "task")
+                production_task.tick(self.player, "task")
+                stale.assert_not_called()
+                current.assert_not_called()
+                production_task.tick(self.player, "task")
+                current.assert_called_once_with(self.player)
+                self.assertIsNone(self.player.task)
+
+    def test_payment_guard_error_stops_before_step_and_repeat(self):
+        guard = Mock(side_effect=[True, ValueError("invalid payment")])
+        step = Mock()
+        production_task.start(self.player, "task", cycle=2, guard=guard,
+                              recheck_guard=True, step=step)
+        production_task.tick(self.player, "task")
+        with self.assertLogs("rsprox.skills", level="ERROR"):
+            production_task.tick(self.player, "task")
+        production_task.tick(self.player, "task")
+        step.assert_not_called()
+        self.assertIsNone(self.player.task)
+
     def test_failed_guard_does_not_leave_a_runnable_step(self):
         step = Mock()
         production_task.start(self.player, "task", cycle=2, step=step,

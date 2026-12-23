@@ -235,10 +235,10 @@ class CookingPlugin(SkillPlugin):
             count=count, cycle=COOK_CYCLE,
             step=lambda player: self._cook_step(player, entry, surface),
             anim=anim,
-            guard=lambda player: inv_has(_get_inv(player), entry.raw_id))
+            guard=lambda player: inv_has(_get_inv(player), entry.raw_id), recheck_guard=True)
 
     def _cook_step(self, session, entry, surface):
-        if not inv_has(_get_inv(session), entry.raw_id) or not self._gate(session, entry, surface):
+        if not self._gate(session, entry, surface):
             return False
         if entry.burnt_id is not None and self._is_burned(session, entry.food, surface):
             product, xp, message = entry.burnt_id, 0, self.BURN_MSG

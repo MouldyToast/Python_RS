@@ -406,14 +406,11 @@ class CraftingPlugin(PluginScript):
             return
         production_task.start(
             session, "crafting_task", count=count, anim=gem.gem.anim, cycle=2,
-            guard=lambda player: self._can_cut_gem(player, gem, slot),
+            guard=lambda player: self._can_cut_gem(player, gem, slot), recheck_guard=True,
             step=lambda player: self._gem_step(player, gem, slot),
         )
 
     def _gem_step(self, session, gem, slot):
-        if not self._can_cut_gem(session, gem, slot):
-            return False
-
         name = gem.product_names[slot].lower()
         if gem.gem.crushable and not self._gem_success(session, gem.gem.level):
             output, xp = (CRUSHED_GEM_ID, 1), CRUSH_XP
@@ -705,13 +702,11 @@ class CraftingPlugin(PluginScript):
         production_task.start(
             session, "crafting_task", count=count, cycle=4,
             anim=0 if partner == CHISEL_ID else LEATHER_ANIM,
-            guard=lambda player: self._can_make_leather(player, item, partner),
+            guard=lambda player: self._can_make_leather(player, item, partner), recheck_guard=True,
             step=lambda player: self._leather_step(player, item, partner),
         )
 
     def _leather_step(self, session, item, partner):
-        if not self._can_make_leather(session, item, partner):
-            return False
         costs = [(item.material, item.mat_count)]
         if partner in (STUDS_ID, KEBBIT_CLAWS_ID):
             costs.append((partner, 1))

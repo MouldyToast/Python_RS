@@ -122,14 +122,10 @@ class FletchingPlugin(PluginScript):
             # During a run, missing supplies take precedence over a lost boost.
             return self._has_supplies(player, recipe) and self._meets_requirements(player, recipe)
 
-        # One-tick ammo sets have no interval between the guard and payment.
-        def finish(player):
-            if cycle > 1 and not can_fletch(player):
-                return False
-            return step(player, recipe)
-
-        production_task.start(session, "fletching_task", count=quantity, cycle=cycle,
-                              anim=recipe.anim, guard=can_fletch, step=finish)
+        production_task.start(
+            session, "fletching_task", count=quantity, cycle=cycle, anim=recipe.anim,
+            guard=can_fletch, recheck_guard=True, step=lambda player: step(player, recipe),
+        )
 
     def _make(self, session, recipe, units=1):
         costs, made = recipe.batch(units)

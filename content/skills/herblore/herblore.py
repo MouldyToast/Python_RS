@@ -157,9 +157,6 @@ class HerblorePlugin(PluginScript):
     def _clean_step(self, session, herb):
         """One herb: remove grimy, add clean, award xp.
         Return False to stop the run."""
-        inv = _get_inv(session)
-        if not inv_has(inv, herb.grimy):
-            return False
         if session.stats[self.STAT][0] < herb.level:
             mes(session,
                 f"You need a Herblore level of {herb.level} "
@@ -200,9 +197,8 @@ class HerblorePlugin(PluginScript):
     def _grind_step(self, session, recipe, use_knife):
         """One grind: remove input, add product, award xp, message.
         Return False to stop."""
-        inv = _get_inv(session)
         tool = KNIFE_ID if use_knife else PESTLE_ID
-        if not inv_has(inv, recipe.item) or not inv_has(inv, tool):
+        if not inv_has(_get_inv(session), tool):
             return False
         if recipe.level > 0 and session.stats[self.STAT][0] < recipe.level:
             return False
@@ -361,9 +357,6 @@ class HerblorePlugin(PluginScript):
     def _tar_step(self, session, tar):
         """One tar make: remove 1 herb + 15 swamp tar, add 15 tar
         product, xp, message. Pestle required but not consumed."""
-        inv = _get_inv(session)
-        if not inv_has(inv, PESTLE_ID):
-            return False
         if session.stats[self.STAT][0] < tar.level:
             return False
         if not award_skilling_product(session, self.server, self.STAT, tar.xp,
