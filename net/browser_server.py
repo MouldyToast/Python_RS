@@ -27,7 +27,7 @@ from api.combat.combat_commons.bas_anim_data import resolve_bas
 from api.config.refs import client_scripts, components, interfaces
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
-from config import CURRENT_REVISION, RSPROX_HOME
+from config import CURRENT_REVISION, PROJECT_ROOT, RSPROX_HOME
 from content.interfaces import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
@@ -43,7 +43,7 @@ from net.session_codecs import decode_active_world
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
 
-WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
+WEB_ROOT = PROJECT_ROOT / "web"
 ASSETS = {
     "/game/plugins/ClientPluginManager.js": ("game/plugins/ClientPluginManager.js", "text/javascript; charset=utf-8"),
     "/game/plugins/immersiveroofs/ImmersiveRoofsPlugin.js": ("game/plugins/immersiveroofs/ImmersiveRoofsPlugin.js", "text/javascript; charset=utf-8"),
@@ -1595,7 +1595,7 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--upstream-port", type=int, default=43594)
     parser.add_argument("--modulus-file", type=Path, default=RSPROX_HOME / "modulus.txt")
-    parser.add_argument("--scene-dir", type=Path, default=Path("web-assets"), help="Directory written by web.export_scene")
+    parser.add_argument("--scene-dir", type=Path, default=PROJECT_ROOT / "web-assets", help="Directory written by web.export_scene")
     args = parser.parse_args()
     try:
         modulus = int(args.modulus_file.read_text().strip(), 16)

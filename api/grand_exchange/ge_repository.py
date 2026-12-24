@@ -10,12 +10,13 @@ import logging
 import os
 
 from api.grand_exchange.ge_offer import GEOffer, STATUS_EMPTY, COLLECTION_INVS, GE_SLOTS
+from config import DATA_DIR
 from engine.game.inv import get_inv
 
 logger = logging.getLogger("rsprox.content.ge")
 
-GE_DATA_DIR  = "data"
-GE_DATA_FILE = os.path.join(GE_DATA_DIR, "grand_exchange.json")
+GE_DATA_DIR = DATA_DIR
+GE_DATA_FILE = GE_DATA_DIR / "grand_exchange.json"
 
 
 # ── offer book (global, cross-session) ────────────────────────────

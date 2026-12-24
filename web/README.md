@@ -41,7 +41,7 @@ python -m unittest discover -s tests -v
 Python serves browser asset requests on two threads by default. With free-threaded Python 3.15 on Windows, install the dependencies for that interpreter and launch with:
 
 ```powershell
-py -V:3.15t -m pip install cryptography "websockets>=15,<17"
+py -V:3.15t -m pip install "websockets>=15,<17"
 py -V:3.15t -m web
 ```
 

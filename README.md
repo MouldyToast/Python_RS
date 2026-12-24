@@ -1,5 +1,13 @@
 # Python_RS
 
+## Server keys on the experimental Python branch
+
+Each checkout keeps its server files in `rsprox-py/` beside `config.py`, regardless of the launch directory. On startup the server loads an existing unencrypted PKCS #1 or PKCS #8 `key.pem` there, or generates a new PKCS #8 key if absent. It writes the matching public modulus to `rsprox-py/modulus.txt`. Keep the private key out of Git.
+
+The server no longer searches the old home-directory location. A fresh checkout generates its own key. Update any external proxy or client that uses a fixed modulus. Replace any key that was previously committed. The integrated WebGL client receives the modulus automatically.
+
+Free-threaded Python can run independent RSA operations in parallel. The same code works serially when the GIL is enabled. This implementation uses input blinding and verifies the result of each private operation. Python integer arithmetic has variable timing, and this experimental implementation has not been independently reviewed for side-channel resistance.
+
 ## Game cache
 
 Run `python start.py` or `python -m web` for [WebGL](web/README.md). Run `python main.py` for the native server with RSProx.

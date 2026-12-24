@@ -82,6 +82,17 @@ class NativeLoginTests(unittest.IsolatedAsyncioTestCase):
         writer.close()
         await writer.wait_closed()
 
+    async def test_concurrent_players_and_relogin_before_logout_drain(self):
+        first, second = await asyncio.gather(self.connect("one"), self.connect("two"))
+        self.assertNotEqual(first.player_index, second.player_index)
+        previous = self.players[first.player_index]
+        previous.fully_ready = True
+        self.logout.queue_logout(previous)
+        again = await self.connect("one")
+        self.logout.process()
+        self.assertEqual(set(self.players), {again.player_index, second.player_index})
+        self.assertEqual(self.players[again.player_index].password_hash, previous.password_hash)
+
     async def test_simultaneous_login_accepts_one_connection(self):
         results = await asyncio.gather(self.connect(), self.connect(), return_exceptions=True)
         self.assertEqual([r.code for r in results if isinstance(r, LoginRejected)], [5])

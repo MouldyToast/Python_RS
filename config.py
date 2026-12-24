@@ -10,20 +10,13 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 # Directory layout
 # ---------------------------------------------------------------------------
-RSPROX_HOME = Path(os.path.expanduser("~")) / "Python_RS" / "rsprox-py"
+PROJECT_ROOT = Path(__file__).resolve().parent
+RSPROX_HOME = PROJECT_ROOT / "rsprox-py"
 RSA_KEY_FILE = RSPROX_HOME / "key.pem"
 LOGS_DIR = RSPROX_HOME / "logs"
-SAVES_DIR = Path(__file__).resolve().parent / "saves" / "players"
-                                                # per-player JSON saves —
-                                                # project-local (api/account)
-
-CACHE_DIR = Path(__file__).resolve().parent / "cache"
-
-# Project-local data directory — override with DATA_DIR env var.
-# Primary location for npc_spawns.json, music_regions.json,
-# rsmod_npcs.toml, prices.js, osrs-dumps/, etc.
-DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
-    else Path(__file__).resolve().parent / "data"
+SAVES_DIR = PROJECT_ROOT / "saves" / "players"
+CACHE_DIR = PROJECT_ROOT / "cache"
+DATA_DIR = Path(os.environ.get("DATA_DIR") or PROJECT_ROOT / "data")
 
 ALL_DIRS = [RSPROX_HOME, LOGS_DIR, SAVES_DIR, DATA_DIR]
 
@@ -38,7 +31,7 @@ def default_cache_dir() -> Path:
 
 
 def resolve_dumps_path():
-    fallback = Path(__file__).parent / "osrs-dumps"
+    fallback = PROJECT_ROOT / "osrs-dumps"
     override = os.environ.get("OSRS_DUMPS_PATH")
     candidates = (override, DATA_DIR / "osrs-dumps", fallback)
     return next((Path(path) for path in candidates if path and Path(path).is_dir()), fallback)
@@ -48,10 +41,10 @@ def data_file_candidates(filename, *, override=None):
     if override:
         yield Path(override)
     yield DATA_DIR / filename
-    yield Path(__file__).parent / filename
+    yield PROJECT_ROOT / filename
 
 
-with Path(__file__).with_name("web").joinpath("game-cache.json").open(encoding="utf-8") as cache_config:
+with (PROJECT_ROOT / "web" / "game-cache.json").open(encoding="utf-8") as cache_config:
     GAME_CACHE = json.load(cache_config)
 
 CURRENT_REVISION = GAME_CACHE["revision"]
