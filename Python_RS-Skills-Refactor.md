@@ -4,13 +4,12 @@
 
 ## Current checkpoint
 
-**S6. Interruption and replacement.** Start at
-[production_task.py](api/skills/production_task.py) `bind`. Trace registration,
-`cancel_others` and direct clears through interface close, death and logout.
-Compare [PlayerQueueProcessor], [BurnLogEvents] and [AlchemyScript]. Check
-listener order, replacement inside a callback, exceptions and repeated boots.
-Include [Fishing](tests/test_fishing_action.py) when testing weak cancellation
-through ordinary close, overlay actions and task replacement.
+**S7. Target and position at completion.** Start at
+[interaction_state.py](engine/interact/interaction_state.py) `InteractionState.target_is_present`.
+Follow the target through movement and Agility `_finish`. Compare
+[PlayerMovementProcessor], [CampfireEvents] and [SpellTeleportScript].
+Check the S7 callers below for floor changes, same-tile replacements,
+local deck positions, interrupted crossings and refunds.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -65,15 +64,7 @@ Python and Node suites.
 
 - [x] **S5. Gathering attempts.** [Player](api/player/player.py) owns both deadlines. [Swings](api/skills/gathering_attempt.py) refresh on roll ticks. [Mining] rearms immediately and [TreeCutting] on the next pass. Farmed trees retain a single stump transition. [Fishing] replaces interaction polling with an interruptible weak queue. From tick zero, [tree rolls](tests/test_gathering_attempt.py) fall on 3, 7, 11 and [ordinary catches](tests/test_fishing_action.py) on 5, 9, 13 per [weak queue timing].
 
-- [ ] **S6. Interruption and replacement.**
-  Trace `production_task.bind`, `register`, `cancel_others` and direct task clears through [interface close](api/player_output/ui_api.py), [death](api/combat/death/player_death.py) and [logout](engine/process/player_logout_process.py).
-  Magic and Construction advance tasks inside their own listeners.
-  Firemaking and Hunter share `StationaryAction` but register and arm it separately.
-  Alchemy uses a named deadline.
-  Compare [PlayerQueueProcessor], [BurnLogEvents] and [AlchemyScript].
-  Consolidate equal cancellation paths.
-  Retain overlay versus ordinary close, listener order, trap reset order and removal of due actions before callbacks run.
-  Test replacement in a callback, exception, death, logout and two server boots with [queue tests](tests/test_player_queue.py).
+- [x] **S6. Interruption and replacement.** [Production tasks](api/skills/production_task.py) track one active name per player. Shared bindings replace global registration and manual advancement. [Overlay close](api/player_output/ui_api.py) preserves the [Fishing queue](tests/test_fishing_action.py). Keep Degrime’s stages, [Alchemy’s deadline](content/skills/magic/alchemy.py), Hunter’s anchored refunds and Python’s ignition timing when comparing [BurnLogEvents]. [Replacement tests](tests/test_resumable_actions.py) verify listener order and recovery after exceptions. [Death and logout](tests/test_magic_content_discovery.py) prevent queued casts from paying.
 
 - [ ] **S7. Target and position at completion.**
   Follow [target identity](engine/interact/interaction_state.py) and [movement](engine/game/movement.py) into Agility `_finish`, Hunter pit jumps, campfire `_process_tend`, Construction `_site_current`, Sailing `_facility_edit_current` and Magic teleport arrival.

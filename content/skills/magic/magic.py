@@ -188,10 +188,10 @@ class MagicPlugin(PluginScript):
         self._register_utility(bus, registry, by_sym)
         on_op_held(bus, 1, "death_charge_scroll", read_rite)
 
-        production_task.register("magic_task")
-        production_task.register("degrime_pending")
         bus.subscribe_unbound("dialog_close", self._end_home_teleport)
         bus.subscribe_unbound("session_logout", self._end_home_teleport)
+        bus.subscribe_unbound("player_tick", self._tick_home_teleport)
+        production_task.bind(bus, "magic_task")
         bus.subscribe_unbound("player_tick", self._player_tick)
         bus.subscribe_unbound("session_engine_login", self._reset_spell_timers)
 
@@ -557,7 +557,7 @@ class MagicPlugin(PluginScript):
                 session.player_info_state.set_sequence(-1)
             _send_player_spotanim(session, -1)
 
-    def _tick_home_teleport(self, session):
+    def _tick_home_teleport(self, session, **_):
         cast = getattr(session, "magic_home_tele", None)
         if cast is None:
             return
@@ -801,8 +801,6 @@ class MagicPlugin(PluginScript):
         return True
 
     def _player_tick(self, session=None, **_):
-        self._tick_home_teleport(session)
-        production_task.tick(session, "magic_task")
         self._tick_dream(session)
         self._tick_degrime(session)
         self._tick_spellbook_swap(session)
@@ -1625,7 +1623,7 @@ class MagicPlugin(PluginScript):
         if getattr(session.interaction, "pathing_target", None) is not None:
             clear_route(session)
         cancel_target(session)
-        production_task.cancel_tasks(session)
+        production_task.interrupt(session, keep_weak=True)
 
     def _begin_cast(self, session, spell):
         self._interrupt_for_cast(session)
@@ -2110,7 +2108,8 @@ class MagicPlugin(PluginScript):
 
         stop_follow(session)
         origin = session.cur_x, session.cur_z, session.cur_level
-        session.degrime_pending = spell, origin, True
+        if not production_task.replace(session, "degrime_pending", (spell, origin, True), keep_weak=True):
+            return
         _play_player_anim(session, session.combat, arceuus_defs.DEGRIME_PREPARE_ANIM, prio=0)
         prepare = arceuus_defs.DEGRIME_PREPARE_TICKS + 1
         delay(session, prepare)
@@ -2123,7 +2122,7 @@ class MagicPlugin(PluginScript):
         spell, origin, preparing = pending
         moved = origin != (session.cur_x, session.cur_z, session.cur_level)
         if moved or session.hp <= 0 or session.combat.dying_ticks >= 0 or not session.logged_in:
-            session.degrime_pending = None
+            production_task.cancel(session, "degrime_pending")
             return
         if is_delayed(session):
             return
@@ -2135,7 +2134,7 @@ class MagicPlugin(PluginScript):
             delay(session, arceuus_defs.DEGRIME_CAST_TICKS)
             return
 
-        session.degrime_pending = None
+        production_task.cancel(session, "degrime_pending")
         _add_xp(session, STAT_MAGIC, round(spell.cast_xp * 100))
         inv = _get_inv(session)
         herb_xp = 0

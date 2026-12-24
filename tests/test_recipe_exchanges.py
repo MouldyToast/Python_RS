@@ -34,7 +34,6 @@ from tests.bank_fixture import BankTestCase
 class RecipeTests(BankTestCase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.enterContext(patch("engine.game.inv._STACKABLE", None))
         self.server.combat_system = SimpleNamespace(inv_comp=(149, 0))
         HeldOpScript().startup(self.bus, self.server)

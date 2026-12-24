@@ -23,15 +23,15 @@ class ResumableActionTests(TestCase):
 
         def replace(session, tick):
             self.assertIsNone(session.task)
-            session.task = production_task.StationaryAction(tile, tick + 1, finish)
+            production_task.start_stationary(session, "task", tile, tick + 1, finish)
             raise ValueError("failed after replacement")
 
-        player.task = production_task.StationaryAction(tile, 3, replace)
-        production_task.advance_stationary(player, 2, attr="task")
+        production_task.start_stationary(player, "task", tile, 3, replace)
+        production_task.tick(player, "task", 2)
         with self.assertRaisesRegex(ValueError, "failed after replacement"):
-            production_task.advance_stationary(player, 4, attr="task")
+            production_task.tick(player, "task", 4)
         for tick in (4, 5, 6):
-            production_task.advance_stationary(player, tick, attr="task")
+            production_task.tick(player, "task", tick)
         finish.assert_called_once_with(player, 5)
         self.assertIsNone(player.task)
 
@@ -117,6 +117,63 @@ class ResumableActionTests(TestCase):
             Dialogue(self.player).start(lambda chat: conversation)
         self.assertEqual(self.events, ["closed"])
 
+    def test_replacement_runs_at_its_own_listener_on_each_bus(self):
+        for _ in range(2):
+            bus = EventBus()
+            player = SimpleNamespace(username="maker", cur_x=1, cur_z=2, cur_level=0)
+            events = []
+            production_task.bind(bus, "first")
+            bus.subscribe_unbound("player_tick", lambda **_: events.append("middle"))
+            production_task.bind(bus, "last")
+
+            def finish(actor, tick):
+                events.append(("last", tick))
+                production_task.start(actor, "first", cycle=1, step=lambda _: events.append("next"))
+
+            def hand_off(actor):
+                events.append("first")
+                production_task.start_stationary(actor, "last", (1, 2, 0), 8, finish)
+                return True
+
+            production_task.start(player, "first", cycle=1, step=hand_off)
+            bus.publish_unbound("player_tick", session=player, tick=8)
+            self.assertEqual(events, ["first", "middle", ("last", 8)])
+            production_task.cancel(player, "last")
+            bus.publish_unbound("player_tick", session=player, tick=9)
+            self.assertEqual(events[-2:], ["next", "middle"])
+            self.assertIsNone(player.first)
+            self.assertIsNone(player.last)
+
+    def test_failed_dialog_close_still_interrupts_work(self):
+        from api.player_output.ui_api import if_close
+        from engine.game.player_queue import weak_queue, has_action
+
+        bus = EventBus()
+        bus.subscribe_unbound("dialog_close", Mock(side_effect=ConnectionError))
+        step = Mock()
+        production_task.start(self.player, "task", step=step, cycle=1)
+        weak_queue(self.player, "catch", 1, step)
+        with self.assertRaises(ConnectionError):
+            if_close(self.player, bus)
+        self.assertFalse(has_action(self.player, "catch"))
+        production_task.tick(self.player, "task")
+        step.assert_not_called()
+
+    def test_replacement_from_animation_stops_stale_payment(self):
+        self.player.combat = Mock(dying_ticks=-1)
+        successor, stale = Mock(), Mock()
+
+        def replace(player, *_args, **_kwargs):
+            production_task.start(player, "next_task", step=successor, cycle=1)
+
+        with patch("api.player_output.output._play_player_anim", side_effect=replace):
+            for effects in ({"anim": 1}, {"animations": ((1, 2),)}):
+                production_task.start(self.player, "task", step=stale, cycle=1, **effects)
+                production_task.tick(self.player, "task")
+                production_task.tick(self.player, "next_task")
+        stale.assert_not_called()
+        self.assertEqual(successor.call_count, 2)
+
     def test_empty_run_cannot_replace_a_task_or_pay_immediately(self):
         current, refused = Mock(), Mock()
         production_task.start(self.player, "task", step=current, count=1, cycle=1)
@@ -131,27 +188,26 @@ class ResumableActionTests(TestCase):
         current.assert_called_once_with(self.player)
 
     def test_replacement_during_cycle_or_guard_owns_next_step(self):
-        with patch.object(production_task, "_TASK_ATTRS", []):
-            bus = EventBus()
-            production_task.bind(bus, "task")
-            for stage in ("cycle", "guard", "immediate"):
-                with self.subTest(stage=stage):
-                    stale, current = Mock(), Mock()
+        bus = EventBus()
+        production_task.bind(bus, "task")
+        for stage in ("cycle", "guard", "immediate"):
+            with self.subTest(stage=stage):
+                stale, current = Mock(), Mock()
 
-                    def replace(player, *args):
-                        production_task.start(player, "task", cycle=1, step=current, count=1)
-                        return None if stage == "cycle" else True
+                def replace(player, *args):
+                    production_task.start(player, "task", cycle=1, step=current, count=1)
+                    return None if stage == "cycle" else True
 
-                    production_task.start(self.player, "task", step=stale,
-                                          cycle=replace if stage == "cycle" else 1,
-                                          guard=replace, immediate=stage == "immediate")
-                    if stage != "immediate":
-                        bus.publish_unbound("player_tick", session=self.player)
-                    stale.assert_not_called()
-                    current.assert_not_called()
+                production_task.start(self.player, "task", step=stale,
+                                      cycle=replace if stage == "cycle" else 1,
+                                      guard=replace, immediate=stage == "immediate")
+                if stage != "immediate":
                     bus.publish_unbound("player_tick", session=self.player)
-                    current.assert_called_once_with(self.player)
-                    self.assertIsNone(self.player.task)
+                stale.assert_not_called()
+                current.assert_not_called()
+                bus.publish_unbound("player_tick", session=self.player)
+                current.assert_called_once_with(self.player)
+                self.assertIsNone(self.player.task)
 
     def test_payment_result_alone_cannot_request_another_cycle(self):
         from engine.game.inv import ExchangeResult

@@ -105,7 +105,7 @@ def _select_recipe(session, plugin, category, recipe, qty):
 
 def _ready(plugin, session):
     # Reopening or changing workbench categories stops the previous craft.
-    setattr(session, TASK_ATTR, None)
+    production_task.cancel(session, TASK_ATTR)
     if has_build_tools(session, plugin.server.sailing_content.workbench):
         return True
     mesbox(session, "You need a hammer and a saw to use this workbench.", None)

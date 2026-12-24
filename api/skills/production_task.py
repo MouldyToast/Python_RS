@@ -1,48 +1,53 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from api.sailing.boat_manager import local_position
-from engine.game.player_queue import clear_weak_actions
+from engine.game.player_queue import cancel_action, clear_weak_actions
 
 _log = logging.getLogger("rsprox.skills")
-_TASK_ATTRS: list[str] = []
+ALCHEMY_QUEUE = "alchemy"
 
 
-def register(attr: str):
-    if attr not in _TASK_ATTRS:
-        _TASK_ATTRS.append(attr)
+def cancel(session, attr=None):
+    """A local teardown (such as leaving a house) can only cancel its own run."""
+    active = getattr(session, "_production_attr", None)
+    if attr is None:
+        attr = active
+    if attr is not None:
+        setattr(session, attr, None)
+        if active == attr:
+            session._production_attr = None
 
 
-def cancel_others(session, keep: str = ""):
-    clear_weak_actions(session)
-    cancel_tasks(session, keep)
+def interrupt(session, *, keep_weak=False):
+    cancel(session)
+    cancel_action(session, ALCHEMY_QUEUE)
+    if not keep_weak:
+        clear_weak_actions(session)
 
 
-def cancel_tasks(session, keep=""):
-    for attr in _TASK_ATTRS:
-        if attr != keep and getattr(session, attr, None) is not None:
-            setattr(session, attr, None)
+def replace(session, attr, task, *, keep_weak=False):
+    """Track the active listener on the player, independently of plugin discovery."""
+    if (getattr(session, "_logout_reason", None) is not None
+            or getattr(getattr(session, "combat", None), "dying_ticks", -1) >= 0):
+        return False
+    interrupt(session, keep_weak=keep_weak)
+    session._production_attr = attr
+    setattr(session, attr, task)
+    return True
 
 
 @dataclass(slots=True)
-class StationaryAction:
-    """A ground action can start on either side of the player_tick pass."""
+class _StationaryAction:
     anchor: tuple[int, int, int]
     due_tick: int
     finish: Callable
 
 
-def advance_stationary(session, tick, *, attr):
-    action = getattr(session, attr, None)
-    if action is None:
-        return
-    if action.anchor != (session.cur_x, session.cur_z, session.cur_level):
-        setattr(session, attr, None)
-    elif tick >= action.due_tick:
-        # Consume before dispatch so a failure or replacement cannot replay it.
-        setattr(session, attr, None)
-        action.finish(session, tick)
+def start_stationary(session, attr, anchor, due_tick, finish):
+    replace(session, attr, _StationaryAction(anchor, due_tick, finish))
 
 
 @dataclass(kw_only=True)
@@ -65,8 +70,7 @@ class _Task:
 
 
 def bind(bus, attr):
-    register(attr)
-    bus.subscribe_unbound("player_tick", lambda session, **_: tick(session, attr))
+    bus.subscribe_unbound("player_tick", partial(tick, task_attr=attr))
 
 
 def start(session, attr, *, step, cycle, count=None, available=None, guard=None, anim=None, sound=None,
@@ -85,24 +89,30 @@ def start(session, attr, *, step, cycle, count=None, available=None, guard=None,
                  gfx=gfx, animations=animations, first_cycle=first_cycle, immediate=immediate,
                  recheck_guard=recheck_guard,
                  anchor=local_position(session))
-    cancel_others(session, keep=attr)
-    setattr(session, attr, task)
-    if task.immediate:
+    if replace(session, attr, task) and task.immediate:
         _finish(session, attr, task)
 
 
-def tick(session, task_attr):
-    task = getattr(session, task_attr, None)
-    if task is None:
+def tick(session, task_attr, tick=None, **_):
+    if getattr(session, "_production_attr", None) != task_attr:
         return
-    if task.anchor != local_position(session):
-        setattr(session, task_attr, None)
+    task = getattr(session, task_attr)
+    if isinstance(task, _StationaryAction):
+        if task.anchor != (session.cur_x, session.cur_z, session.cur_level):
+            cancel(session, task_attr)
+        elif tick >= task.due_tick:
+            # Remove before dispatch so a failure or replacement cannot replay it.
+            cancel(session, task_attr)
+            task.finish(session, tick)
         return
     try:
+        if task.anchor != local_position(session):
+            cancel(session, task_attr)
+            return
         _advance(session, task_attr, task)
     except Exception:
         if getattr(session, task_attr, None) is task:
-            setattr(session, task_attr, None)
+            cancel(session, task_attr)
         raise
 
 
@@ -114,7 +124,7 @@ def _advance(session, task_attr, task):
             if getattr(session, task_attr, None) is not task:
                 return
             if cycle is None:
-                setattr(session, task_attr, None)
+                cancel(session, task_attr)
                 return
             task.duration, task.anim = cycle
         else:
@@ -125,6 +135,8 @@ def _advance(session, task_attr, task):
         if task.elapsed == when:
             from api.player_output.output import _play_player_anim
             _play_player_anim(session, session.combat, anim, prio=0)
+            if getattr(session, task_attr, None) is not task:
+                return
     if task.elapsed >= task.duration:
         _finish(session, task_attr, task)
 
@@ -136,7 +148,7 @@ def _guard_allows(session, attr, task):
     if getattr(session, attr, None) is not task:
         return False
     if not allowed:
-        setattr(session, attr, None)
+        cancel(session, attr)
         return False
     return True
 
@@ -152,7 +164,7 @@ def _begin(session, attr, task):
         _synth_sound(session, task.sound)
     if task.gfx is not None:
         _send_player_spotanim(session, task.gfx)
-    return True
+    return getattr(session, attr, None) is task
 
 
 def _finish(session, attr, task):
@@ -173,4 +185,4 @@ def _finish(session, attr, task):
         task.cycle_index += 1
         task.elapsed = 0
     else:
-        setattr(session, attr, None)
+        cancel(session, attr)

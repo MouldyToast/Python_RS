@@ -2,7 +2,6 @@ __all__ = ["FiremakingPlugin"]
 
 import logging
 import random
-from functools import partial
 
 from api.skills import production_task
 from api.combat.combat_commons.combat_effects import is_frozen
@@ -102,8 +101,7 @@ class FiremakingPlugin(PluginScript):
                 on_op_held_u(bus, log_id, tool_id, self._on_use)
                 registrations += 1
 
-        production_task.register("_fm_task")
-        bus.subscribe_unbound("player_tick", partial(production_task.advance_stationary, attr="_fm_task"))
+        production_task.bind(bus, "_fm_task")
 
         logger.info(
             f"FiremakingPlugin: {len(self._logs)} log(s), "
@@ -220,10 +218,6 @@ class FiremakingPlugin(PluginScript):
             _mes(session, MSG_CANT_HERE)
             return
 
-        # ── start the action ─────────────────────────────────────
-        # Cancel any active production run (cooking, smithing, etc.)
-        production_task.cancel_others(session, keep="_fm_task")
-
         # 1. Remove logs from inventory, spawn as floor item
         from engine.game.inv import _get_inv, inv_send
         inv = _get_inv(session)
@@ -271,8 +265,8 @@ class FiremakingPlugin(PluginScript):
             else:
                 delay = self.rng.choice(SLOW_DELAY_OPTIONS)
 
-        session._fm_task = production_task.StationaryAction(
-            gobj.coord_key, current_tick + delay,
+        production_task.start_stationary(
+            session, "_fm_task", gobj.coord_key, current_tick + delay,
             lambda player, tick: self._light(player, log, gobj, tick))
 
     def _light(self, session, log, gobj, tick):

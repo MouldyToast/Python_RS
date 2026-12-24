@@ -121,7 +121,6 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             magic_rune_manager=self.runes, spell_attack_manager=manager, spell_attack_registry=attacks,
             spell_attack_repo=SpellAttackRepository(attacks),
         )
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
 
         self.server.packet_registry = PacketHandlerRegistry()
         self.bus = self.server.bus = EventBus()
@@ -213,6 +212,52 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[1][0], 995)
         self.assertEqual(inv[2], (561, 1))
         self.assertEqual(player.action_delay, 107)
+
+    def test_protected_alchemy_click_does_not_interrupt_a_run(self):
+        player = self.lunar_player()
+        player.ui = InterfaceState()
+        step = Mock(return_value=False)
+        production_task.start(player, "magic_task", cycle=1, step=step)
+        delay(player, 2)
+        with patch("content.skills.magic.alchemy._send_inv") as resend:
+            self.queue_alchemy(player, "21_low_alchemy", 0)
+            resend.assert_called_once()
+        self.tick(player)
+        step.assert_called_once_with(player)
+        self.assertFalse(ui_api.has_modal(player))
+
+    def test_queued_alchemy_and_production_replace_each_other_and_stop_on_death(self):
+        from api.combat.death.player_death import player_death
+        from engine.game.player_queue import has_action, weak_queue
+
+        for cause in ("death", "production", "logout"):
+            with self.subTest(cause=cause):
+                player = self.lunar_player()
+                player.ui = InterfaceState()
+                player.varps.get_varbit = lambda _: 0
+                inv = _get_inv(player)
+                inv[:3] = [(946, 1), (561, 1), (554, 5)]
+                before = list(inv), player.stats[STAT_MAGIC][1]
+                player.action_delay = self.server.tick + 1
+                stale = Mock()
+                production_task.start(player, "magic_task", cycle=1, step=stale)
+                weak_queue(player, "catch", 1, stale)
+                self.queue_alchemy(player, "21_low_alchemy", 0)
+                self.assertIsNone(player.magic_task)
+                self.assertFalse(has_action(player, "catch"))
+                self.assertTrue(ui_api.has_modal(player))
+                if cause == "death":
+                    player_death(player, player.combat)
+                    production_task.start(player, "magic_task", cycle=1, step=stale, immediate=True)
+                elif cause == "logout":
+                    PlayerLogoutProcess(self.server._players, Mock()).queue_logout(player)
+                else:
+                    production_task.start(player, "magic_task", cycle=1, step=lambda _: False)
+                self.assertFalse(ui_api.has_modal(player))
+                self.server.tick += 1
+                self.tick(player)
+                stale.assert_not_called()
+                self.assertEqual((list(inv), player.stats[STAT_MAGIC][1]), before)
 
     def test_alchemy_close_or_changed_slot_prevents_payment(self):
         player = self.lunar_player()
@@ -838,7 +883,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     elif case == "plane":
                         player.cur_level += 1
                     elif case == "production":
-                        production_task.cancel_others(player, keep="cooking_task")
+                        production_task.start(player, "cooking_task", step=self.fail, cycle=1)
                     elif case == "close":
                         self.send_input(player, *client_encoders.close_modal())
                     elif case == "dead":
@@ -1344,6 +1389,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 player.varps.set_varbit(VARBIT_SPELLBOOK, 0)
                 inv = _get_inv(player)
                 inv[:5] = [(563, 2), (555, 2), (554, 2), (1963, 1), (1963, 1)]
+                production_task.start(player, "magic_task", step=self.fail, cycle=1)
+                task = player.magic_task
                 if reason == "dying":
                     player.combat.dying_ticks = 0
                 elif reason == "dead":
@@ -1357,7 +1404,6 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif reason == "banana":
                     inv[3:5] = [None, None]
                 before = list(inv)
-                player.magic_task = task = object()
                 player.combat.target_index = 9
                 player.interaction = action = SimpleNamespace(pathing_target=object())
                 set_route(player, player.cur_x + 1, player.cur_z)
@@ -4573,7 +4619,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         target = self.lunar_player(1, index=2)
         caster.interaction = object()
         caster.combat.target_index = 9
-        caster.magic_task = object()
+        production_task.start(caster, "magic_task", step=self.fail, cycle=1)
         self.cast(caster, 145, target)
         self.assertEqual((caster.hp, target.hp), (2, 6))
         self.assertIsNone(caster.interaction)
@@ -4708,7 +4754,8 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def test_vengeance_other_interrupts_and_shares_only_the_casters_cooldown(self):
         caster = self.vengeance_player()
         target = self.vengeance_player(2)
-        caster.magic_task = caster.interaction = object()
+        caster.interaction = object()
+        production_task.start(caster, "magic_task", step=self.fail, cycle=1)
         caster.combat.target_index = 9
         self.cast(caster, 146, target)
         self.cast(caster, 146, target)

@@ -375,8 +375,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         for upg_id in UPGRADE_LOCS:
             bus.subscribe("loc_op4", upg_id, self._upgrade_clicked)
 
-        production_task.register("poh_build_task")
         bus.subscribe_unbound("player_tick", self._house_tick)
+        production_task.bind(bus, "poh_build_task")
         bus.subscribe_unbound("map_build_complete", self._on_map_built)
         bus.subscribe_unbound("session_login", self._on_session_login)
 
@@ -509,7 +509,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         mounted = getattr(session, "open_modal_ifaces", None)
         if not saving and mounted in ([ROOM_LIST[0]], [FURNITURE_CONTENTS[0]]):
             close_modals(session)
-        session.poh_build_task = None
+        production_task.cancel(session, "poh_build_task")
         session.poh_active = None
         if active.pending_load and not saving:
             if_close_sub(session, OVERLAY_ATMOSPHERE, "poh_loading")
@@ -1411,7 +1411,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         if (active.pending_load and getattr(session, "browser_client", False)
                 and active.region.contains(session.build_center_x, session.build_center_z)):
             self._on_map_built(session)
-        production_task.tick(session, "poh_build_task")
 
     def _hammer_swing(self, session, task):
         if task.nails != -1 and not getattr(session, "poh_free_build", False):

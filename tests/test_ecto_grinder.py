@@ -2,7 +2,6 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from api.skills import production_task
 from content.skills.prayer.ectofuntus import EctofuntusScript
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv, inv_count
@@ -10,7 +9,6 @@ from engine.game.inv import _get_inv, inv_count
 
 class GrinderTests(TestCase):
     def setUp(self):
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.enterContext(patch("engine.game.inv._STACKABLE", set()))
         self.send = self.enterContext(patch("content.skills.prayer.ectofuntus.inv_send"))
         self.message = self.enterContext(patch("content.skills.prayer.ectofuntus.mes"))

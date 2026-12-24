@@ -54,9 +54,9 @@ class LogoutFailures(unittest.TestCase):
         player.pending_chat.close.side_effect = ValueError("chat")
         player.floater_cleanup = Mock(side_effect=ValueError("floater"))
         player.incoming_packets = [1]
-        player._production = object()
+        production_task.start(player, "_production", step=self.fail, cycle=1)
         set_timer(player, "timer", 1, Mock())
-        with patch.object(production_task, "_TASK_ATTRS", ["_production"]), self.assertLogs("rsprox.logout", "ERROR"):
+        with self.assertLogs("rsprox.logout", "ERROR"):
             self.logout.queue_logout(player, "disconnect")
         self.assertFalse(player.logged_in)
         self.assertEqual(player._logout_reason, "disconnect")
@@ -75,6 +75,20 @@ class LogoutFailures(unittest.TestCase):
         player.writer.close.assert_called_once()
         self.assertFalse(self.players)
         self.assertFalse(self.registry.infos)
+
+    def test_logout_callbacks_cannot_start_or_pay_tasks(self):
+        step = Mock()
+
+        def restart(session, **_):
+            production_task.start(session, "craft", step=step, cycle=1, immediate=True)
+            production_task.start_stationary(session, "lay", (3222, 3218, 0), 1, step)
+
+        self.bus.subscribe_unbound("session_logout", restart)
+        self.logout.queue_logout(self.leaving)
+        self.logout.process()
+        self.assertIsNone(getattr(self.leaving, "craft", None))
+        self.assertIsNone(getattr(self.leaving, "lay", None))
+        step.assert_not_called()
 
     def test_broken_logout_packet_still_retires_once(self):
         player = self.leaving

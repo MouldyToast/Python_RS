@@ -3,7 +3,7 @@ from net import script_codecs as script_packets
 import logging
 from functools import partial
 
-from engine.game.player_queue import cancel_action, clear_timer, has_action, is_delayed, queue_action, set_timer
+from engine.game.player_queue import clear_timer, has_action, is_delayed, queue_action, set_timer
 
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
@@ -143,7 +143,6 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None,
          f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
 
 
-ALCHEMY_QUEUE = "alchemy"
 MAIN_MODAL_SETUP = "main_modal_setup"
 
 
@@ -566,6 +565,8 @@ def has_chat_dialog(session):
 
 
 def has_modal(session):
+    from api.skills.production_task import ALCHEMY_QUEUE
+
     return (bool(getattr(session, "open_modal_ifaces", None) or session.ui.modals)
             or has_action(session, ALCHEMY_QUEUE)
             or has_chat_dialog(session))
@@ -577,15 +578,14 @@ def if_close_modals(session):
 
 
 def if_close(session, bus=None, *, from_overlay=False):
-    from api.skills.production_task import cancel_others, cancel_tasks
+    from api.skills.production_task import interrupt
 
-    if bus is not None:
-        bus.publish_unbound("dialog_close", session=session)
-    if from_overlay:
-        cancel_tasks(session)
-        if not has_modal(session):
-            return
-    else:
-        cancel_others(session)
-    cancel_action(session, ALCHEMY_QUEUE)
-    if_close_modals(session)
+    try:
+        if bus is not None:
+            bus.publish_unbound("dialog_close", session=session)
+        # A queued cast counts as a modal until interruption removes it.
+        close = not from_overlay or has_modal(session)
+    finally:
+        interrupt(session, keep_weak=from_overlay)
+    if close:
+        if_close_modals(session)

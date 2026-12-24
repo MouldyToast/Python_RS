@@ -40,7 +40,7 @@ class PlayerLogoutProcess:
         from api.player_output.ui_api import (
             cancel_input_dialog, clear_chat_dialog, clear_floater, clear_main_input,
         )
-        from api.skills.production_task import cancel_tasks
+        from api.skills.production_task import interrupt
 
         if getattr(session, "_logout_reason", None) is not None:
             return
@@ -51,7 +51,7 @@ class PlayerLogoutProcess:
         for cleanup in (
             exit_player_areas, release_player_tile, clear_interaction, clear_route,
             clear_floater, cancel_input_dialog, clear_main_input, clear_chat_dialog,
-            cancel_tasks, clear_timers,
+            interrupt, clear_timers,
         ):
             try:
                 cleanup(session)

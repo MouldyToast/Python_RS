@@ -2,7 +2,6 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from api.skills import production_task
 from content.skills.prayer.ectofuntus import EctofuntusScript
 from engine.events.event_bus import EventBus
 from engine.game.inv import MAX_STACK_SIZE, _get_inv, inv_count
@@ -10,7 +9,6 @@ from engine.game.inv import MAX_STACK_SIZE, _get_inv, inv_count
 
 class EctoClaimTests(TestCase):
     def setUp(self):
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.enterContext(patch("engine.game.inv._STACKABLE", {4278}))
         self.message = self.enterContext(patch("content.skills.prayer.ectofuntus.mes"))
         self.player = SimpleNamespace(invs={}, username="Disciple", writer=Mock(), packet_writer=Mock())

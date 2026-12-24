@@ -2,7 +2,6 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from api.skills import production_task
 from api.stats.stats import STAT_PRAYER
 from content.skills.prayer import prayer
 from engine.events.event_bus import EventBus
@@ -11,7 +10,6 @@ from engine.game.inv import _get_inv, inv_count
 
 class AltarOfferingTests(TestCase):
     def setUp(self):
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.bus = EventBus()
         prayer.BoneBuryScript().startup(self.bus, SimpleNamespace())
         self.player = SimpleNamespace(

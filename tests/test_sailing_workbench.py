@@ -32,7 +32,6 @@ class WorkbenchTests(TestCase):
 
     def setUp(self):
         self.enterContext(patch("engine.game.inv._STACKABLE", None))
-        self.enterContext(patch("api.skills.production_task._TASK_ATTRS", []))
         self.server = SimpleNamespace(cache=self.cache, obj_types=self.types,
                                       dumps_loader=SimpleNamespace(path=self.dumps),
                                       sailing_content=SimpleNamespace(workbench=self.definitions))
@@ -42,7 +41,7 @@ class WorkbenchTests(TestCase):
         self.plugin.startup(self.bus, self.server)
         self.session = SimpleNamespace(
             username="fixture", ui=InterfaceState(self.bus), invs={}, stats={STAT_CONSTRUCTION: [99, 0]},
-            varps=Mock(), cur_x=100, cur_z=200, combat=Mock(),
+            varps=Mock(), cur_x=100, cur_z=200, combat=Mock(dying_ticks=-1),
         )
         self.inv = get_inv(self.session, INV_INVENTORY)
         self.worn = get_inv(self.session, INV_WORN)

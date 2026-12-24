@@ -3,7 +3,8 @@ __all__ = ["AlchemyPlugin"]
 import logging
 from functools import partial
 
-from api.player.actions import cancel_target
+from api.player.actions import replace_action
+from api.skills.production_task import ALCHEMY_QUEUE
 from api.player_output.output import (
     _play_player_anim, _send_player_spotanim, _synth_sound,
 )
@@ -12,8 +13,8 @@ from engine.game.inv import INV_INVENTORY, _get_inv
 from api.player_output.output import _send_inv
 from engine.events.event_bus import EventBus, PluginScript
 from api.spells_runes.magic_runes import Source, Validation
-from engine.game.player_queue import process_tick_action, queue_at_tick
-from api.player_output.ui_api import ALCHEMY_QUEUE, mes, run_client_script
+from engine.game.player_queue import is_delayed, process_tick_action, queue_at_tick
+from api.player_output.ui_api import mes, run_client_script
 
 logger = logging.getLogger("rsprox.magic")
 
@@ -121,7 +122,10 @@ class AlchemyPlugin(PluginScript):
         if tgt_obj is None or tgt_obj < 0 or tgt_sub is None or tgt_sub < 0:
             self._resend_inv(session)
             return
-        cancel_target(session)
+        if is_delayed(session) or session.combat.dying_ticks >= 0 or not session.logged_in:
+            self._resend_inv(session)
+            return
+        replace_action(session, self.server.bus)
         self._cast_alchemy(session, spell, alch, tgt_sub, tgt_obj)
 
     # ── cast pipeline (ProtectedAccess.castAlchemy, 1:1 order) ──────

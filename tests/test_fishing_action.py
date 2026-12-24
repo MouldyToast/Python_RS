@@ -392,9 +392,26 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         player_death(self.player, self.player.combat)
         await self.assert_cast_stopped()
 
+    async def test_overlay_close_preserves_due_catch_until_an_action_replaces_it(self):
+        from api.player_output.ui_api import if_close
+        from api.skills import production_task
+
+        self.click_spot(3)
+        await self.advance(5)
+        if_close(self.player, self.bus, from_overlay=True)
+        await self.advance(6)
+        self.assertEqual(self.rolls, [5])
+        self.assertTrue(has_action(self.player, CATCH_QUEUE))
+        production_task.start_stationary(self.player, "lay", (3200, 3200, 0), 10, self.fail)
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
+        if_close(self.player, self.bus, from_overlay=True)
+        self.assertIsNone(self.player.lay)
+        await self.advance(12)
+        self.assertEqual(self.rolls, [5])
+
     async def test_ordinary_close_and_task_start_cancel_before_roll(self):
         from api.player_output.ui_api import if_close
-        from api.skills.production_task import cancel_others
+        from api.skills import production_task
 
         self.click_spot(3)
         await self.advance(5)
@@ -402,7 +419,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.click_spot(3)
         await self.advance(10)
-        cancel_others(self.player)
+        production_task.start(self.player, "cooking_task", step=self.fail, cycle=1)
         self.assertFalse(has_action(self.player, CATCH_QUEUE))
         await self.advance(16)
         self.assertEqual(self.rolls, [])

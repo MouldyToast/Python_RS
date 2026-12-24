@@ -46,7 +46,6 @@ def step_cases(order):
 class StepAwayTest(BankTestCase):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.enterContext(patch.object(current_world(), "zone_updates"))
         self.server.tick = 100
         self.server.varbit_store = self.store
@@ -104,7 +103,7 @@ class StepAwayTest(BankTestCase):
                 if cause == "move":
                     player.cur_x += 1
                 elif cause == "cancel":
-                    production_task.cancel_others(player)
+                    production_task.interrupt(player)
                 else:
                     self.assertTrue(self.ground.delete(log))
                     log = self.ground.add(1511, 1, 3204, 3204,
@@ -204,7 +203,7 @@ class StepAwayTest(BankTestCase):
                 self.assertIsNotNone(player._hunter_build)
                 self.assertEqual([inv_count(inv, item) for item in (954, 303)], [0, 0])
                 player.cur_x += 1
-                production_task.cancel_others(player)
+                production_task.interrupt(player)
                 if raced:
                     self.server.loc_world.remove_loc(*NORTH, 0, 9341, 10, 0)
                 for tick in (due + 1, due + 2):

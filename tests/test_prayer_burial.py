@@ -12,7 +12,6 @@ from engine.game.inv import _get_inv
 
 class BurialTests(TestCase):
     def setUp(self):
-        self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.server = SimpleNamespace(bus=EventBus(), tick=0)
         self.ctx = SimpleNamespace(server=self.server)
         self.player = SimpleNamespace(
@@ -31,7 +30,7 @@ class BurialTests(TestCase):
 
     def test_bury_and_scatter_share_one_payment_per_input_tick(self):
         self.inv[:3] = [(526, 1), (526, 1), (25766, 1)]
-        self.player.offering_task = object()
+        production_task.start(self.player, "offering_task", step=self.fail, cycle=1)
         self.click(1, 526)
         self.click(2, 25766)
         self.assertIsNone(self.player.offering_task)

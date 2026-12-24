@@ -373,11 +373,11 @@ class HunterPlugin(PluginScript):
             logger.warning(f"HunterPlugin: {errors} sym error(s) — "
                            f"partial functionality")
 
-        bus.subscribe_unbound("player_tick", self._tick)
+        production_task.bind(bus, "_hunter_lay")
+        bus.subscribe_unbound("player_tick", self._tick_build_and_pursuit)
+        production_task.bind(bus, "_hunter_relay")
+        bus.subscribe_unbound("player_tick", self._tick_traps)
         on_player_logout(bus, self._on_logout)
-
-        production_task.register("_hunter_lay")
-        production_task.register("_hunter_relay")
 
         logger.info(f"HunterPlugin: {len(self._kinds)} portable "
                     f"kind(s), deadfall "
@@ -457,8 +457,6 @@ class HunterPlugin(PluginScript):
                 return
             inv_send(session, inv)
 
-        production_task.cancel_others(session, keep="_hunter_lay")
-
         # ── private floor item on the target tile ────────────────
         from engine.game.ground_obj import get_ground_objs
         gobj = get_ground_objs().add(
@@ -473,8 +471,8 @@ class HunterPlugin(PluginScript):
         _synth_sound(session, rk.d.setup_synth)
         _mes(session, hd.MSG_BEGIN_LAY)
 
-        session._hunter_lay = production_task.StationaryAction(
-            (session.cur_x, session.cur_z, lvl), self.server.tick + hd.SETUP_TICKS,
+        production_task.start_stationary(
+            session, "_hunter_lay", (session.cur_x, session.cur_z, lvl), self.server.tick + hd.SETUP_TICKS,
             lambda player, tick: self._finish_lay(player, rk, gobj))
 
     def _finish_lay(self, session, rk, gobj):
@@ -586,7 +584,7 @@ class HunterPlugin(PluginScript):
         inv[logs_slot] = ((log_id, count - 1) if count > 1 else None)
         inv_send(session, inv)
 
-        production_task.cancel_others(session)
+        production_task.interrupt(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat, 5212, prio=0)
@@ -673,7 +671,7 @@ class HunterPlugin(PluginScript):
         inv_remove(inv, self._netitem_id, 1)
         inv_send(session, inv)
 
-        production_task.cancel_others(session)
+        production_task.interrupt(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         from engine.game.loc_world import _send_loc_anim_to
@@ -732,9 +730,7 @@ class HunterPlugin(PluginScript):
         if (session.cur_x, session.cur_z, session.cur_level) == (nx, nz, bt.level):
             step_away(session, lw.collision)
 
-    def _tick(self, session=None, tick=None, **_):
-        production_task.advance_stationary(session, tick, attr="_hunter_lay")
-
+    def _tick_build_and_pursuit(self, session, tick, **_):
         # Anchored builds continue if the player moves.
         bt = getattr(session, "_hunter_build", None)
         if bt is not None and tick >= bt.done_tick:
@@ -749,8 +745,7 @@ class HunterPlugin(PluginScript):
         if getattr(session, "_hunter_pursuit", None) is not None:
             self._process_pursuit(session, tick)
 
-        production_task.advance_stationary(session, tick, attr="_hunter_relay")
-
+    def _tick_traps(self, session, tick, **_):
         traps = self._by_owner.get(getattr(session, "username", ""))
         if not traps:
             return
@@ -1186,7 +1181,7 @@ class HunterPlugin(PluginScript):
         inv[logs_slot] = ((log_id, count - 1) if count > 1 else None)
         inv_send(session, inv)
 
-        production_task.cancel_others(session)
+        production_task.interrupt(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat, 5212, prio=0)
@@ -1627,8 +1622,9 @@ class HunterPlugin(PluginScript):
                 else:
                     self._begin_net(player, kind, tree_x, tree_z, lvl, now, quiet=True)
 
-            session._hunter_relay = production_task.StationaryAction(
-                (session.cur_x, session.cur_z, lvl), tick + hd.RESET_RELAY_TICKS, relay)
+            production_task.start_stationary(
+                session, "_hunter_relay", (session.cur_x, session.cur_z, lvl),
+                tick + hd.RESET_RELAY_TICKS, relay)
 
     def _player_trap_anim(self, session, trap):
         """CheckPlacedTrap/DismantlePlacedTrap: snare + nets use the
@@ -1691,7 +1687,7 @@ class HunterPlugin(PluginScript):
     def _remove_trap(self, trap):
         """HunterTrap.remove(): pull the live locs, restore the map
         defaults (boulder / young sapling), unindex, mark removed.
-        Owner-list pruning happens in _tick / logout / _prune."""
+        Owner-list pruning happens in _tick_traps / logout / _prune."""
         if trap.state == "removed":
             return
         if trap.engagement is not None:

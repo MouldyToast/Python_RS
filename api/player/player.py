@@ -42,6 +42,7 @@ class Player:
     # Transient map-clock deadlines shared across attacks and skills.
     action_delay: int = -1
     skill_anim_delay: int = -1
+    _production_attr: str | None = None
     _autocast_defensive: object = None
     _path: object = None
     _route: object = None
