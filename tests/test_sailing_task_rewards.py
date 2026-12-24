@@ -238,6 +238,22 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(self.backpack[1], (34377, 2))
         self.assertEqual(self.backpack[2], (995, 800))
 
+    def test_paid_bag_roll_is_cleared_even_if_refresh_fails(self):
+        self.backpack[0], self.backpack[1] = (34385, 2), (995, 0x7fffffff - 100)
+        with patch.object(tasks.random, "random", return_value=0.5):
+            self.click(0)
+        pending = tasks._reward_state(self.session).pending_bags
+        self.assertEqual(pending, {34385: (995, 8000)})
+        self.backpack[1] = None
+        with patch("engine.game.inv.inv_send", side_effect=ConnectionError), self.assertRaises(ConnectionError):
+            self.click(0)
+        self.assertEqual(self.backpack[:2], [(34385, 1), (995, 8000)])
+        self.assertFalse(pending)
+        with patch.object(tasks.random, "random", return_value=0.0) as roll:
+            self.click(0)
+        roll.assert_called_once()
+        self.assertIsNone(self.backpack[0])
+
     def test_coin_roll_preserved_at_stack_cap_across_relog(self):
         self.backpack[0], self.backpack[1] = (34385, 2), (995, 0x7fffffff - 100)
         with patch.object(tasks.random, "random", return_value=0.5):

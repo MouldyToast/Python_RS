@@ -54,7 +54,7 @@ class ToxicBlowpipePlugin(PluginScript):
             previous = (state.dart_id, state.dart_count) if swapping else None
             state = replace(state, dart_id=material_id, dart_count=(0 if swapping else state.dart_count) + added)
         planned = inv_plan_exchange(inv, self.server, [(material_id, added)],
-                                    [previous] if previous else [], slot=second_slot)
+                                    [previous] if previous else [], slot=second_slot).inventory
         if planned is None:
             _msg(session, "You need more inventory space to swap the loaded darts.")
             return

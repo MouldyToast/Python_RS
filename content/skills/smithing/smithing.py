@@ -25,6 +25,8 @@ from content.skills.smithing.smithing_defs import (
 
 logger = logging.getLogger("rsprox.skills")
 
+NO_SPACE_MSG = "You need some more free inventory space to do this."
+
 MODE_SMELT = 13                 # enum_1809 op text "Smelt"; quantity
                                 # row on (enum_5178 default true),
                                 # free X on (enum_1810 default true)
@@ -322,8 +324,8 @@ class SmithingPlugin(SkillPlugin):
     def _smith_step(self, session, bar, product):
         costs = [(bar.obj_id, product.bars)]
         if not award_skilling_product(session, self.server, self.STAT, product.bars * bar.xp,
-                                      costs, [(product.obj_id, product.qty)]):
-            mes(session, "You need some more free inventory space to do this.")
+                                      costs, [(product.obj_id, product.qty)],
+                                      full_message=NO_SPACE_MSG):
             return False
         mes(session, f"You hammer the {bar.metal} to make "
                      f"{_aan(product.name.lower())}.")
@@ -419,9 +421,8 @@ class SmithingPlugin(SkillPlugin):
             return available > 1
         elif smelt.symbol == "gold_bar":
             xp = gold_smelting_xp(session, self._gauntlet_id, xp)
-        if not award_skilling_product(session, self.server, self.STAT, xp, costs, [(smelt.obj_id, qty)]):
-            if cannonballs:
-                mes(session, "You need some more free inventory space to do this.")
+        if not award_skilling_product(session, self.server, self.STAT, xp, costs, [(smelt.obj_id, qty)],
+                                      full_message=NO_SPACE_MSG if cannonballs else None):
             return False
         if cannonballs:
             mes(session, "You make some cannonballs.")

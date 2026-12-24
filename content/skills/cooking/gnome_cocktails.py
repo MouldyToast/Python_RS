@@ -15,10 +15,11 @@ from content.skills.cooking.gnome_cocktail_defs import (ADD_INGREDS,
                                                         GLASS_SYM,
                                                         SHAKER_SYM)
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_has
+from engine.game.inv import ExchangeResult, _get_inv, inv_has
 
 logger = logging.getLogger("rsprox.skills")
 
+FULL_MSG = "You don't have enough inventory space."
 FAIL_MSG = ("You either don't have all the ingredients, or the "
             "cooking level required (or both) to make this.")
 NEED_GLASS_MSG = ("You need an empty cocktail glass to pour the "
@@ -103,9 +104,14 @@ class GnomeCocktailPlugin(PluginScript):
     def _mix(self, session, drink):
         recipe = drink.cocktail
         costs = [*drink.ingredient_ids, (self._shaker_id, 1)]
-        if session.stats[self.STAT][0] < recipe.level or not award_skilling_product(
-                session, self.server, self.STAT, recipe.mix_xp, costs, [(drink.mixed_id, 1)]):
+        if session.stats[self.STAT][0] < recipe.level:
             mes(session, FAIL_MSG)
+            return
+        result = award_skilling_product(session, self.server, self.STAT, recipe.mix_xp,
+                                        costs, [(drink.mixed_id, 1)], full_message=FULL_MSG)
+        if not result:
+            if result is ExchangeResult.MISSING_INPUT:
+                mes(session, FAIL_MSG)
             return
         heat = ", (heat it)," if not recipe.garnish_at_pour else ""
         names = drink.garnish_names
@@ -128,7 +134,8 @@ class GnomeCocktailPlugin(PluginScript):
         if drink.cocktail.garnish_at_pour:
             outputs = [(self._shaker_id, 1), (drink.poured_id, 1)]
             self._garnish(session, drink, costs, outputs, POUR_GARNISH_MSG)
-        elif award_skilling_product(session, self.server, self.STAT, 0, costs, [(drink.poured_id, 1)]):
+        elif award_skilling_product(session, self.server, self.STAT, 0, costs, [(drink.poured_id, 1)],
+                                    full_message=FULL_MSG):
             mes(session, POUR_MSG)
 
     def _add_ingreds(self, session, src_id, dst_id, drink):
@@ -138,8 +145,9 @@ class GnomeCocktailPlugin(PluginScript):
 
     def _garnish(self, session, drink, costs, outputs, message):
         costs.extend((obj_id, 1) for obj_id in drink.garnish_ids)
-        if not award_skilling_product(session, self.server, self.STAT, drink.cocktail.pour_xp,
-                                      costs, outputs):
+        result = award_skilling_product(session, self.server, self.STAT, drink.cocktail.pour_xp,
+                                        costs, outputs, full_message=FULL_MSG)
+        if result is ExchangeResult.MISSING_INPUT:
             mes(session, NEED_GARNISH_MSG)
-            return
-        mes(session, message)
+        elif result:
+            mes(session, message)

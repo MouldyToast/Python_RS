@@ -15,7 +15,7 @@ def prepare_take(server, session, obj):
         return None
 
     item = item_stack(obj.obj_id, obj.count, obj.meta)
-    planned = inv_plan_exchange(_get_inv(session), server, (), [item])
+    planned = inv_plan_exchange(_get_inv(session), server, (), [item]).inventory
     if planned is None:
         _msg(session, MSG_INVSPACE)
         return None

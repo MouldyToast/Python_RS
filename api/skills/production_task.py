@@ -47,7 +47,7 @@ def advance_stationary(session, tick, *, attr):
 
 @dataclass(kw_only=True)
 class _Task:
-    step: Callable
+    step: Callable[[object], bool]
     cycle: int | Callable[[object, int], tuple[int, int] | None]
     count: int | None = None
     guard: Callable | None = None
@@ -61,7 +61,7 @@ class _Task:
     anchor: tuple
     duration: int = 0
     elapsed: int = 0
-    done: int = 0
+    cycle_index: int = 0
 
 
 def bind(bus, attr):
@@ -73,7 +73,8 @@ def start(session, attr, *, step, cycle, count=None, available=None, guard=None,
           gfx=None, animations=(), first_cycle=None, immediate=False, recheck_guard=False):
     """Cap a selection by current makes before replacing a run or paying immediately.
 
-    Use recheck_guard when the opening check also gates delayed payment.
+    A step returns True only to request another cycle. A paid final step can
+    return False. Use recheck_guard if the opening check also gates delayed payment.
     """
     if available is not None:
         count = available if count is None else min(count, available)
@@ -109,7 +110,7 @@ def _advance(session, task_attr, task):
     task.elapsed += 1
     if task.elapsed == 1:
         if callable(task.cycle):
-            cycle = task.cycle(session, task.done)
+            cycle = task.cycle(session, task.cycle_index)
             if getattr(session, task_attr, None) is not task:
                 return
             if cycle is None:
@@ -117,7 +118,7 @@ def _advance(session, task_attr, task):
                 return
             task.duration, task.anim = cycle
         else:
-            task.duration = task.first_cycle if task.done == 0 and task.first_cycle else task.cycle
+            task.duration = task.first_cycle if task.cycle_index == 0 and task.first_cycle else task.cycle
         if not task.immediate and not _begin(session, task_attr, task):
             return
     for when, anim in task.animations:
@@ -161,14 +162,15 @@ def _finish(session, attr, task):
                 return
         elif task.recheck_guard and task.elapsed > 1 and not _guard_allows(session, attr, task):
             return
-        ok = task.step(session)
+        repeat = task.step(session)
     except Exception:
         _log.exception("[%s] production step failed", session.username)
-        ok = False
+        repeat = False
     if getattr(session, attr, None) is not task:
         return
-    task.done += 1
-    if not ok or (task.count is not None and task.done >= task.count):
-        setattr(session, attr, None)
-    else:
+    # A truthy payment result alone does not request another cycle.
+    if repeat is True and (task.count is None or task.cycle_index + 1 < task.count):
+        task.cycle_index += 1
         task.elapsed = 0
+    else:
+        setattr(session, attr, None)

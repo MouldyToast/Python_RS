@@ -11,7 +11,7 @@ from api.skills import production_task
 from api.skills.recipe_definitions import units_available
 from api.stats.stats import STAT_CONSTRUCTION
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_plan_exchange
+from engine.game.inv import ExchangeResult, _get_inv, inv_plan_exchange
 
 logger = logging.getLogger("rsprox.sailing.workbench")
 
@@ -35,12 +35,12 @@ def _prepare_craft(session, plugin, recipe):
     if reason:
         return reason, 0
     inv = _get_inv(session)
-    available = units_available(inv, recipe.materials)
-    if not available:
+    plan = inv_plan_exchange(inv, plugin.server, recipe.materials, [(recipe.product, recipe.amount)])
+    if plan.result is ExchangeResult.MISSING_INPUT:
         return "materials", 0
-    if inv_plan_exchange(inv, plugin.server, recipe.materials, [(recipe.product, recipe.amount)]) is None:
+    if plan.result is ExchangeResult.NO_SPACE:
         return "room", 0
-    return None, available
+    return None, units_available(inv, recipe.materials)
 
 
 def _refusal_message(plugin, recipe, reason):

@@ -126,8 +126,7 @@ class MilkChurningPlugin(PluginScript):
         if source == 0:
             outputs.append((self._bucket_id, 1))
         if not award_skilling_product(session, self.server, self.STAT, product.xp - ingredient.xp,
-                                      [(source_id, 1)], outputs):
-            mes(session, FULL_MSG)
+                                      [(source_id, 1)], outputs, full_message=FULL_MSG):
             return False
         mes(session, CHURN_MSG.format(source=ingredient.name, name=product.name))
         return True

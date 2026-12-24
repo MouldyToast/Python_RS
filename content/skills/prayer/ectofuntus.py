@@ -12,7 +12,7 @@ from api.player_output.ui_api import mes
 from api.stats.stats import STAT_PRAYER, base_level
 from api.skills import production_task
 from api.skills.skill_xp import stat_advance
-from engine.game.inv import _get_inv, inv_has, inv_send
+from engine.game.inv import ExchangeResult, _get_inv, inv_has, inv_send
 
 from content.skills.prayer.ectofuntus_defs import (
     BONEMEAL_BY_BONE, WORSHIP_XP,
@@ -99,12 +99,14 @@ class EctofuntusScript(PluginScript):
             mes(session, "You need a Prayer level of at least 70 to grind superior dragon bones.")
             return
 
-        if not inv_exchange(session, self.server, [(bone_id, 1)], ()):
+        if not inv_exchange(session, self.server, [(bone_id, 1)], (), refresh=False):
             return
 
-        self._play_anim(session, SEQ_BONE_DUMP)
+        # Record each paid grinder transition before any fallible output.
         session.ecto_bone_status = 1
         session.ecto_bone_id = bone_id
+        inv_send(session, _get_inv(session))
+        self._play_anim(session, SEQ_BONE_DUMP)
         bdef = BONEMEAL_BY_BONE[bone_id]
         mes(session, f"You put the {bdef.name} in the loader.")
 
@@ -160,14 +162,17 @@ class EctofuntusScript(PluginScript):
             mes(session, "There's no bonemeal in the bin right now.")
             return
 
-        if not inv_exchange(session, self.server, [(OBJ_POT_EMPTY, 1)], [(recipe.bonemeal_id, 1)]):
-            if inv_has(_get_inv(session), OBJ_POT_EMPTY):
-                mes(session, "You don't have enough inventory space.")
-            else:
-                mes(session, "You need an empty pot to collect the bonemeal.")
+        result = inv_exchange(session, self.server, [(OBJ_POT_EMPTY, 1)],
+                              [(recipe.bonemeal_id, 1)], refresh=False)
+        if result is ExchangeResult.MISSING_INPUT:
+            mes(session, "You need an empty pot to collect the bonemeal.")
+            return
+        if result is ExchangeResult.NO_SPACE:
+            mes(session, "You don't have enough inventory space.")
             return
 
         session.ecto_bone_id = 0
+        inv_send(session, _get_inv(session))
         self._play_anim(session, SEQ_BONEMEAL_COLLECT)
         mes(session, "You collect the ground bonemeal.")
 
@@ -184,15 +189,14 @@ class EctofuntusScript(PluginScript):
                               cycle=SLIME_CYCLE, immediate=True)
 
     def _fill_slime(self, session):
-        filled = inv_exchange(session, self.server, [(OBJ_BUCKET_EMPTY, 1)], [(OBJ_BUCKET_SLIME, 1)])
-        has_bucket = inv_has(_get_inv(session), OBJ_BUCKET_EMPTY)
-        if not filled:
-            if has_bucket:
+        result = inv_exchange(session, self.server, [(OBJ_BUCKET_EMPTY, 1)], [(OBJ_BUCKET_SLIME, 1)])
+        if not result:
+            if result is ExchangeResult.NO_SPACE:
                 mes(session, "You don't have enough inventory space.")
             return False
         self._play_anim(session, SEQ_SLIME_FILL)
         mes(session, "You fill the bucket from the pool of slime.")
-        return has_bucket
+        return inv_has(_get_inv(session), OBJ_BUCKET_EMPTY)
 
     # ── worship ────────────────────────────────────────────────────
 

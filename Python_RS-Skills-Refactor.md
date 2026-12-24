@@ -4,12 +4,12 @@
 
 ## Current checkpoint
 
-**S3. Payment outcome and continuation.** Start at
-[skilling_products.py](api/skills/skilling_products.py) `award_skilling_product`.
-Trace payment through inventory refresh and XP to the task step’s decision
-to repeat. Compare [SkillingProducts] and [SmeltingScript]. Check failed iron,
-the last Prayer offering, late refusal and workbench XP order with
-[recipe tests](tests/test_recipe_exchanges.py) and [workbench tests](tests/test_sailing_workbench.py).
+**S4. Start and resume an interaction delay.** Start at
+[skill_plugin.py](api/skills/skill_plugin.py) `waiting_for_action`. Trace who
+sets the deadline and keeps each interaction alive in Farming, Thieving,
+Hunter and Runecrafting. Compare [PlayerInteractionProcessor], [FarmingScript],
+[ThievingScript] and [RunecraftAction]. Check the exact due tick, another
+action’s delay, stale targets and replacement on either side of movement.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -54,18 +54,7 @@ Python and Node suites.
 
 - [x] **S2. Quantity from menu to run.** [Dialogs](api/player_output/dialogs.py) require a limit per slot. [Production start](api/skills/production_task.py) caps the selection or Make-X request against live stock, replacing local clamps. Content keeps refusals, pooled inputs and mould choice. [Partial sets](api/skills/recipe_definitions.py) round up. [Wine and loom tests](tests/test_recipe_exchanges.py) prevent restocks from expanding a run or reviving an empty offer.
 
-- [ ] **S3. Payment outcome and continuation.**
-  [Skill products](api/skills/skilling_products.py) return a payment boolean.
-  A task step returns whether the run may continue.
-  Failed iron spends ore and may continue.
-  A final Prayer offering can award XP and stop.
-  [Cooking combinations](content/skills/cooking/cooking_combo.py) select costs and returned containers together.
-  Compare [SkillingProducts] and [SmeltingScript].
-  Keep [inventory planning](engine/game/inv.py) as the sole fit and removal calculation.
-  Trace `inv_plan_exchange` through [inventory refresh](api/inv_plugin/inventory_api.py), XP and messages.
-  Distinguish missing input from space refusal only where a caller needs that result.
-  Test late refusal, last paid unit, failed output, output-write failure and workbench XP before refresh.
-  Never retry an already committed step.
+- [x] **S3. Payment outcome and continuation.** [Inventory planning](engine/game/inv.py) and [skill products](api/skills/skilling_products.py) share `ExchangeResult`, replacing input rechecks and blanket space errors. Only an explicit `True` requests a [repeat](api/skills/production_task.py). Failed iron can continue and the final offering stops after XP. [Write failures](tests/test_sailing_workbench.py) preserve workbench XP before refresh. Clear paid grinder and bag claims before output to prevent replay.
 
 ### Interactions and time
 

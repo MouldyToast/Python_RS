@@ -264,12 +264,16 @@ class FoodTests(unittest.TestCase):
         recipe = _Combo(inputs=(((995, 1935),), ((995, None),)), product_id=385,
                         tool_ids=(), name="Shark", combo=SimpleNamespace(qty_out=1, xp=3, msg="Made", level=1))
         self.inv[0] = item_stack(995, 1, {"preset": True})
-        self.assertFalse(plugin._make_step(self.player, recipe))
+        with patch("api.player_output.ui_api._message") as message:
+            self.assertFalse(plugin._make_step(self.player, recipe))
+            message.assert_not_called()
         self.assertEqual(item_meta(self.inv[0]), {"preset": True})
         self.inv[0] = item_stack(995, 3, {"preset": True})
         self.inv[1:27] = [(385, 1)] * 26
         before = self.inv[:]
-        self.assertFalse(plugin._make_step(self.player, recipe))
+        with patch("api.player_output.ui_api._message") as message:
+            self.assertFalse(plugin._make_step(self.player, recipe))
+            message.assert_called_once_with(self.player, plugin.FULL_MSG)
         self.assertEqual(self.inv[:], before)
         self.inv[26] = None
         self.assertTrue(plugin._make_step(self.player, recipe))
@@ -406,6 +410,9 @@ class FoodTests(unittest.TestCase):
         self.inv[0] = (22521, 2)
         self.inv[1] = (995, 2147483646)
         self.inv.clear_modified()
+        with patch("content.skills.thieving.thieving.mes") as message:
+            plugin._held_open_one(session=self.player, obj_id=22521, slot=2)
+            message.assert_not_called()
         plugin._held_open_all(session=self.player, obj_id=22521)
         self.assertFalse(self.inv.modified)
         self.assertEqual(self.inv[:2], [(22521, 2), (995, 2147483646)])

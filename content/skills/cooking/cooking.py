@@ -251,8 +251,8 @@ class CookingPlugin(SkillPlugin):
         outputs = [(product, 1)]
         if entry.byproduct_id is not None:
             outputs.append((entry.byproduct_id, 1))
-        if not award_skilling_product(session, self.server, self.STAT, xp, [(entry.raw_id, 1)], outputs):
-            mes(session, self.FULL_MSG)
+        if not award_skilling_product(session, self.server, self.STAT, xp,
+                                      [(entry.raw_id, 1)], outputs, full_message=self.FULL_MSG):
             return False
         mes(session, message.format(name=self._display_name(entry)))
         return True

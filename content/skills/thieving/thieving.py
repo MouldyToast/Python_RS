@@ -16,7 +16,7 @@ from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin, waiting_for_action
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_THIEVING
-from engine.game.inv import (_get_inv, inv_add, inv_add_all, inv_count,
+from engine.game.inv import (ExchangeResult, _get_inv, inv_add, inv_add_all, inv_count,
                              inv_has_space, inv_send)
 from engine.routefinder.line_validator import has_line_of_sight
 
@@ -508,9 +508,10 @@ class ThievingPickpocketPlugin(SkillPlugin):
         n = 1 if single else have
         lo, hi = self._pouches[obj_id]
         coins = sum(self.rng.randint(lo, hi) for _ in range(n))
-        if not inv_exchange(session, self.server, [(obj_id, n)], [(self._coins_id, coins)], slot=slot):
-            mes(session, "You don't have enough inventory space to "
-                         "do that.")
+        result = inv_exchange(session, self.server, [(obj_id, n)], [(self._coins_id, coins)], slot=slot)
+        if not result:
+            if result is ExchangeResult.NO_SPACE:
+                mes(session, "You don't have enough inventory space to do that.")
             return True
         if n > 1:
             mes(session, f"You open {n} coin pouches and take out "

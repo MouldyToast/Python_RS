@@ -18,7 +18,7 @@ from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.cooking.cooking_combo import CookingComboPlugin
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.inv import INV_BANK, inv_count
+from engine.game.inv import INV_BANK, ExchangePlan, ExchangeResult, inv_count
 from engine.game.player_queue import delay, process_queues, process_timers
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -492,7 +492,9 @@ class RecipeTests(BankTestCase):
         # Stacked inputs leave only one slot for the drink and returned shaker.
         full = [(drink.mixed_id, 1), (plugin._glass_id, 2), (drink.garnish_ids[0], 2)] + [(385, 1)] * 25
         self.backpack[:] = full
-        self.bus.publish("held_op1", drink.mixed_id, session=self.player)
+        with patch("api.player_output.ui_api._message") as message:
+            self.bus.publish("held_op1", drink.mixed_id, session=self.player)
+            message.assert_called_once_with(self.player, "You don't have enough inventory space.")
         self.assertEqual(self.backpack[:], full)
         self.assertEqual(self.player.stats[STAT_COOKING][1], before)
 
@@ -694,7 +696,8 @@ class RecipeTests(BankTestCase):
         with (patch.object(plugin.rng, "randint", return_value=1),
               patch.object(skill_xp, "_add_xp", side_effect=award),
               patch("content.skills.herblore.herblore.mes", side_effect=message)):
-            with patch("engine.game.inv.inv_plan_exchange", return_value=None):
+            refused = ExchangePlan(ExchangeResult.NO_SPACE, None)
+            with patch("engine.game.inv.inv_plan_exchange", return_value=refused):
                 self.use(91, 221)
             self.assertEqual(self.player.varps.get_varbit(plugin._CHEM_VARBIT), 1)
             self.assertEqual(self.worn[WEARPOS_FRONT], (21163, 1))
@@ -806,6 +809,50 @@ class RecipeTests(BankTestCase):
         self.ticks(19)
         self.assertEqual(self.backpack[:3], [(1987, 1), (1937, 1), (1993, 1)])
         self.assertIsNone(self.player.wine_task)
+
+    def test_product_result_distinguishes_missing_input_from_a_refused_second_output(self):
+        from api.skills.skilling_products import award_skilling_product
+
+        def award():
+            return award_skilling_product(self.player, self.server, STAT_COOKING, 1,
+                                          [(1987, 1), (1987, 1)], [(1935, 1), (2283, 1)])
+
+        self.backpack[:] = [(1987, 1), None] + [(385, 1)] * 26
+        with (patch("engine.game.inv.inv_send") as send,
+              patch("api.skills.skilling_products.stat_advance") as xp):
+            for quantity, result in ((1, ExchangeResult.MISSING_INPUT), (3, ExchangeResult.NO_SPACE)):
+                self.backpack[0] = (1987, quantity)
+                self.backpack.clear_modified()
+                before = self.backpack[:]
+                self.assertIs(award(), result)
+                self.assertEqual(self.backpack[:], before)
+                self.assertFalse(self.backpack.modified)
+                send.assert_not_called()
+                xp.assert_not_called()
+            self.backpack[2] = None
+            self.assertIs(award(), ExchangeResult.SUCCESS)
+            self.assertEqual(self.backpack[:3], [(1987, 1), (1935, 1), (2283, 1)])
+            send.assert_called_once()
+            xp.assert_called_once_with(self.player, STAT_COOKING, 1)
+
+    def test_failed_inventory_output_stops_ordinary_production_after_one_commit(self):
+        plugin = self.start_crafting()
+        self.backpack[2] = (1625, 1)
+        self.use(1625, 1755)
+        self.reply(2)
+        before = self.player.stats[STAT_CRAFTING][1]
+        with (patch.object(plugin, "_gem_success", return_value=True),
+              patch("engine.game.inv.inv_send", side_effect=ConnectionError) as send,
+              patch("content.skills.crafting.crafting.mes") as message,
+              self.assertLogs("rsprox.skills", level="ERROR")):
+            self.ticks(2)
+        self.ticks(4)
+        self.assertIsNone(self.player.crafting_task)
+        self.assertEqual(inv_count(self.backpack, 1625), 1)
+        self.assertEqual(inv_count(self.backpack, 1609), 1)
+        self.assertEqual(self.player.stats[STAT_CRAFTING][1], before)
+        send.assert_called_once()
+        message.assert_not_called()
 
     def test_wine_run_cannot_grow_after_open_or_reply(self):
         for first, second, remaining in ((1987, 1937, 2), (1937, 1987, 1)):
@@ -2751,7 +2798,7 @@ class RecipeTests(BankTestCase):
         self.assertEqual(inv_count(self.backpack, 1931), 1)
         self.backpack[27] = (385, 1)
         before = self.backpack[:]
-        with patch("content.skills.cooking.cooking_combo.mes") as message:
+        with patch("api.player_output.ui_api._message") as message:
             self.ticks(1)
             message.assert_called_once_with(self.player, CookingComboPlugin.FULL_MSG)
         self.assertIsNone(self.player.cooking_combo_task)
@@ -3053,7 +3100,8 @@ class RecipeTests(BankTestCase):
         self.assertEqual(self.backpack[:2], [(199, 1), (227, 1)])
         self.worn[3] = None
         self.worn[1] = (9775, 1)
-        with patch("engine.game.inv.inv_plan_exchange", return_value=None) as plan:
+        refused = ExchangePlan(ExchangeResult.MISSING_INPUT, None)
+        with patch("engine.game.inv.inv_plan_exchange", return_value=refused) as plan:
             self.use(199, 227)
             plan.assert_called_once()
         self.assertEqual(self.backpack[:2], [(199, 1), (227, 1)])

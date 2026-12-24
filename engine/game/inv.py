@@ -27,6 +27,8 @@ __all__ = [
     "INV_SIZES",
     "INV_STACK",
     "INV_WORN",
+    "ExchangePlan",
+    "ExchangeResult",
     "Inv",
     "InventorySelection",
     "InventoryTargets",
@@ -50,7 +52,9 @@ __all__ = [
 
 import logging
 from copy import deepcopy
+from enum import Enum, auto
 from pathlib import Path
+from typing import NamedTuple
 
 from api.sailing.cargo import INV_CARGO_HOLD
 from engine.game.item import item_meta, item_stack
@@ -453,19 +457,35 @@ def inv_plan_removal(inv, costs, *, slot=None):
     return planned
 
 
-def inv_plan_exchange(inv, server, costs, outputs, *, slot=None):
+class ExchangeResult(Enum):
+    """Only success is truthy for callers that need no refusal detail."""
+    SUCCESS = auto()
+    MISSING_INPUT = auto()
+    NO_SPACE = auto()
+
+    def __bool__(self):
+        return self is ExchangeResult.SUCCESS
+
+
+class ExchangePlan(NamedTuple):
+    result: ExchangeResult
+    inventory: Inv | None
+
+
+def inv_plan_exchange(inv, server, costs, outputs, *, slot=None) -> ExchangePlan:
+    """Only a complete exchange exposes a copy that can be applied."""
     planned = inv_plan_removal(inv, costs, slot=slot)
     if planned is None:
-        return None
+        return ExchangePlan(ExchangeResult.MISSING_INPUT, None)
     for item in outputs:
         obj_id, count = item
         if count <= 0 or inv_add(planned, server, obj_id, count, meta=item_meta(item)) != count:
-            return None
-    return planned
+            return ExchangePlan(ExchangeResult.NO_SPACE, None)
+    return ExchangePlan(ExchangeResult.SUCCESS, planned)
 
 
 def inv_add_all(inv, server, items):
-    planned = inv_plan_exchange(inv, server, (), items)
+    planned = inv_plan_exchange(inv, server, (), items).inventory
     if planned is None:
         return False
     inv.apply(planned)
@@ -503,7 +523,7 @@ def inv_has(inv, obj_id, count=1):
 
 
 def inv_has_space(inv, server, obj_id, count=1):
-    return inv_plan_exchange(inv, server, (), [(obj_id, count)]) is not None
+    return inv_plan_exchange(inv, server, (), [(obj_id, count)]).inventory is not None
 
 
 def _transmitted(session):

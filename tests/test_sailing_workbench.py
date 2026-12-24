@@ -264,6 +264,23 @@ class WorkbenchTests(TestCase):
         ])
         self.assertIsNone(self.session.workbench_task)
 
+    def test_failed_refresh_after_xp_stops_without_replaying_the_paid_set(self):
+        recipe = self.definitions.kits[0]
+        self.give(recipe, 2)
+        wb._select_recipe(self.session, self.plugin, "kits", recipe, 2)
+        self.send.side_effect = ConnectionError
+        with self.assertLogs("rsprox.skills", level="ERROR"):
+            self.ticks(recipe.ticks)
+        self.send.side_effect = None
+        self.ticks(recipe.ticks * 2)
+        self.assertIsNone(self.session.workbench_task)
+        self.assertEqual(inv_count(self.inv, recipe.product), recipe.amount)
+        for item, amount in recipe.materials:
+            self.assertEqual(inv_count(self.inv, item), amount)
+        self.xp.assert_called_once()
+        self.send.assert_called_once()
+        wb.mes.assert_not_called()
+
     def test_full_inventory_exchange_cannot_lose_materials(self):
         recipe = self.definitions.kits[-1]
         self.give(recipe, 2)  # one plank freed, other ingredients still held

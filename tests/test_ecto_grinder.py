@@ -12,7 +12,7 @@ class GrinderTests(TestCase):
     def setUp(self):
         self.enterContext(patch.object(production_task, "_TASK_ATTRS", []))
         self.enterContext(patch("engine.game.inv._STACKABLE", set()))
-        self.send = self.enterContext(patch("engine.game.inv.inv_send"))
+        self.send = self.enterContext(patch("content.skills.prayer.ectofuntus.inv_send"))
         self.message = self.enterContext(patch("content.skills.prayer.ectofuntus.mes"))
         self.player = SimpleNamespace(invs={})
         self.inv = _get_inv(self.player)
@@ -45,6 +45,26 @@ class GrinderTests(TestCase):
         self.assertEqual(self.player.ecto_bone_id, 0)
         self.animate.assert_called_once_with(self.player, 1650)
         self.send.assert_called_once()
+
+    def test_failed_refresh_cannot_charge_two_bones_or_collect_twice(self):
+        self.inv[:4] = [(526, 1), (526, 1), (1931, 1), (1931, 1)]
+        self.send.side_effect = ConnectionError
+        with self.assertRaises(ConnectionError):
+            self.bus.publish("loc_u", 16654, session=self.player, info={"obj": 526})
+        self.send.side_effect = None
+        self.bus.publish("loc_u", 16654, session=self.player, info={"obj": 526})
+        self.assertEqual(inv_count(self.inv, 526), 1)
+        self.assertEqual(self.player.ecto_bone_status, 1)
+        self.bus.publish("loc_op1", 16655, session=self.player)
+        self.send.side_effect = ConnectionError
+        with self.assertRaises(ConnectionError):
+            self.bus.publish("loc_op1", 16656, session=self.player)
+        self.send.side_effect = None
+        self.bus.publish("loc_op1", 16656, session=self.player)
+        self.assertEqual(inv_count(self.inv, 4255), 1)
+        self.assertEqual(inv_count(self.inv, 1931), 1)
+        self.assertEqual(self.player.ecto_bone_id, 0)
+        self.assertEqual(self.send.call_count, 2)
 
     def test_full_bin_exchange_preserves_grind_and_pots_for_retry(self):
         self.player.ecto_bone_id = 526

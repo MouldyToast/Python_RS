@@ -144,8 +144,8 @@ class CookingComboPlugin(PluginScript):
         if batch is None:
             return False
         costs, outputs = batch
-        if not award_skilling_product(session, self.server, self.STAT, recipe.combo.xp, costs, outputs):
-            mes(session, self.FULL_MSG)
+        if not award_skilling_product(session, self.server, self.STAT, recipe.combo.xp,
+                                      costs, outputs, full_message=self.FULL_MSG):
             return False
         mes(session, recipe.combo.msg)
         return True

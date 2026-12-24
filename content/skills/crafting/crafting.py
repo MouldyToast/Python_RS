@@ -20,7 +20,7 @@ from api.skills.recipe_definitions import units_available
 from engine.events.event_bus import PluginScript
 from content.generic.locs.doors import on_door_op1
 from api.inv_plugin.inventory_api import inv_exchange
-from engine.game.inv import INV_WORN, MAX_STACK_SIZE, _get_inv, get_inv, inv_count, inv_has
+from engine.game.inv import ExchangeResult, INV_WORN, MAX_STACK_SIZE, _get_inv, get_inv, inv_count, inv_has
 
 from content.skills.cooking.cooking_defs import ANIM_FIRE, ANIM_RANGE, SURFACES
 from content.skills.firemaking.campfire_defs import CAMPFIRE_LOCS, CONVERTIBLE_FIRES
@@ -65,6 +65,8 @@ from content.skills.crafting.crafting_defs import (
 )
 
 logger = logging.getLogger("rsprox.skills")
+
+NO_SPACE_MSG = "You need some more free inventory space to do this."
 
 MODE_MAKE = 22                # enum_1809 "Make"
 MODE_CUT  = 12                # enum_1809 "Cut"
@@ -446,8 +448,8 @@ class CraftingPlugin(PluginScript):
             message = "You cut the amethyst." if len(gem.product_ids) > 1 else f"You cut the {name}."
 
         if not award_skilling_product(session, self.server, STAT_CRAFTING, xp,
-                                      [(gem.uncut_id, 1)], [output]):
-            mes(session, "You need some more free inventory space to do this.")
+                                      [(gem.uncut_id, 1)], [output],
+                                      full_message=NO_SPACE_MSG):
             return False
         mes(session, message)
         return True
@@ -735,8 +737,8 @@ class CraftingPlugin(PluginScript):
         if partner == NEEDLE_ID and self.rng.randint(0, 5) == 0:
             costs.append((THREAD_ID, 1))
         if not award_skilling_product(session, self.server, STAT_CRAFTING, item.xp,
-                                      costs, [(item.product, 1)]):
-            mes(session, "You need some more free inventory space to do this.")
+                                      costs, [(item.product, 1)],
+                                      full_message=NO_SPACE_MSG):
             return False
         mes(session, f"You make a {self._obj_name(item.product).lower()}.")
         return True
@@ -822,10 +824,9 @@ class CraftingPlugin(PluginScript):
     def _leather_shield_step(self, session, shield):
         if session.stats[STAT_CRAFTING][0] < shield.level or not inv_has(_get_inv(session), HAMMER_ID):
             return False
-        if not award_skilling_product(session, self.server, STAT_CRAFTING, shield.xp,
-                                      _shield_inputs(shield), [(shield.product, 1)]):
-            return False
-        return True
+        result = award_skilling_product(session, self.server, STAT_CRAFTING, shield.xp,
+                                        _shield_inputs(shield), [(shield.product, 1)])
+        return result is ExchangeResult.SUCCESS
 
     # ════════════════════════════════════════════════════════════
     # GLASSBLOWING
@@ -1048,10 +1049,9 @@ class CraftingPlugin(PluginScript):
             return False
         if session.stats[STAT_CRAFTING][0] < spinning_recipe.level:
             return False
-        if not award_skilling_product(session, self.server, STAT_CRAFTING, spinning_recipe.xp,
-                                      [(mat_id, 1)], [(spinning_recipe.product, 1)]):
-            return False
-        return True
+        result = award_skilling_product(session, self.server, STAT_CRAFTING, spinning_recipe.xp,
+                                        [(mat_id, 1)], [(spinning_recipe.product, 1)])
+        return result is ExchangeResult.SUCCESS
 
     # ════════════════════════════════════════════════════════════
     # WEAVING
@@ -1102,10 +1102,9 @@ class CraftingPlugin(PluginScript):
         if session.stats[STAT_CRAFTING][0] < weaving_recipe.level:
             return False
         materials = _weave_inputs(weaving_recipe)
-        if not award_skilling_product(session, self.server, STAT_CRAFTING, weaving_recipe.xp,
-                                      materials, [(weaving_recipe.product, 1)]):
-            return False
-        return True
+        result = award_skilling_product(session, self.server, STAT_CRAFTING, weaving_recipe.xp,
+                                        materials, [(weaving_recipe.product, 1)])
+        return result is ExchangeResult.SUCCESS
 
     # ════════════════════════════════════════════════════════════
     # MOLTEN GLASS
@@ -1227,10 +1226,9 @@ class CraftingPlugin(PluginScript):
             return False
         if session.stats[STAT_CRAFTING][0] < recipe.level:
             return False
-        if not award_skilling_product(session, self.server, STAT_CRAFTING, recipe.xp,
-                                      recipe.materials, [(recipe.product, recipe.product_qty)]):
-            return False
-        return True
+        result = award_skilling_product(session, self.server, STAT_CRAFTING, recipe.xp,
+                                        recipe.materials, [(recipe.product, recipe.product_qty)])
+        return result is ExchangeResult.SUCCESS
 
     def _on_tanner_npc(self, session=None, info=None, **_):
         """NPC op on a tanner — open the tanning interface."""
@@ -1269,7 +1267,7 @@ class CraftingPlugin(PluginScript):
 
         costs = [(item, quantity * amount) for item, quantity in materials]
         if not inv_exchange(session, self.server, costs, [(leather.product, amount)]):
-            mes(session, "You need some more free inventory space to do this.")
+            mes(session, NO_SPACE_MSG)
             return
         if_close_sub(session, MAINMODAL)
 

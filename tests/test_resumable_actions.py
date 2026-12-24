@@ -151,6 +151,34 @@ class ResumableActionTests(TestCase):
                     current.assert_called_once_with(self.player)
                     self.assertIsNone(self.player.task)
 
+    def test_payment_result_alone_cannot_request_another_cycle(self):
+        from engine.game.inv import ExchangeResult
+
+        for result in ExchangeResult:
+            with self.subTest(result=result):
+                step = Mock(return_value=result)
+                production_task.start(self.player, "task", step=step, cycle=1, immediate=True)
+                production_task.tick(self.player, "task")
+                step.assert_called_once_with(self.player)
+                self.assertIsNone(self.player.task)
+
+    def test_output_error_after_replacement_never_replays_or_clears_the_successor(self):
+        paid, successor = Mock(), Mock(return_value=False)
+
+        def pay(player):
+            paid(player)
+            production_task.start(player, "task", step=successor, cycle=1)
+            raise ConnectionError
+
+        production_task.start(self.player, "task", step=pay, cycle=1, count=2)
+        with self.assertLogs("rsprox.skills", level="ERROR"):
+            production_task.tick(self.player, "task")
+        production_task.tick(self.player, "task")
+        production_task.tick(self.player, "task")
+        paid.assert_called_once_with(self.player)
+        successor.assert_called_once_with(self.player)
+        self.assertIsNone(self.player.task)
+
     def test_payment_rechecks_only_across_a_delay(self):
         for first, repeat, immediate, recheck, checks in (
             (1, 3, False, True, [1, 2, 4]),

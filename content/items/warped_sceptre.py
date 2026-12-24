@@ -124,7 +124,7 @@ class WarpedSceptre(PoweredStaff):
         if amount <= 0:
             return
         refunds = [(obj_id, amount * quantity) for obj_id, quantity in RUNES]
-        if inv_plan_exchange(inv, self.server, (), refunds) is None:
+        if inv_plan_exchange(inv, self.server, (), refunds).inventory is None:
             self.refund_space_message(session)
             return
 

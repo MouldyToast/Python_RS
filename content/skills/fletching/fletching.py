@@ -127,8 +127,7 @@ class FletchingPlugin(PluginScript):
     def _make(self, session, recipe, units=1):
         costs, made = recipe.batch(units)
         if not award_skilling_product(session, self.server, self.STAT, recipe.xp_for(made),
-                                      costs, [(recipe.product, made)]):
-            mes(session, self.NO_SPACE_MSG)
+                                      costs, [(recipe.product, made)], full_message=self.NO_SPACE_MSG):
             return False
         if recipe.ammo_type is not None:
             self._ammo_message(session, recipe, made)

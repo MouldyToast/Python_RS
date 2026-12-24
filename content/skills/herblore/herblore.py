@@ -17,7 +17,7 @@ from api.skills import production_task
 from api.stats.stats import STAT_HERBLORE
 from api.inv_plugin.combat_equipment_ops import _update_appearance
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_has, inv_send
+from engine.game.inv import ExchangeResult, _get_inv, inv_has, inv_send
 from content.items.skillcapes import CAPES
 from content.skills.herblore.herblore_defs import (
     ANIM_MIX, ANIM_GRIND, ANIM_CUT, SOUND_CUT,
@@ -34,6 +34,8 @@ from content.skills.herblore.herblore_defs import (
 )
 
 logger = logging.getLogger("rsprox.skills")
+
+NO_SPACE_MSG = "You need some more free inventory space to do this."
 
 
 class HerblorePlugin(PluginScript):
@@ -155,17 +157,14 @@ class HerblorePlugin(PluginScript):
         )
 
     def _clean_step(self, session, herb):
-        """One herb: remove grimy, add clean, award xp.
-        Return False to stop the run."""
         if session.stats[self.STAT][0] < herb.level:
             mes(session,
                 f"You need a Herblore level of {herb.level} "
                 f"to clean this herb.")
             return False
-        if not award_skilling_product(session, self.server, self.STAT, herb.xp,
-                                      [(herb.grimy, 1)], [(herb.clean, 1)]):
-            return False
-        return True
+        result = award_skilling_product(session, self.server, self.STAT, herb.xp,
+                                        [(herb.grimy, 1)], [(herb.clean, 1)])
+        return result is ExchangeResult.SUCCESS
 
     # ── pestle grinding ─────────────────────────────────────────
 
@@ -208,8 +207,8 @@ class HerblorePlugin(PluginScript):
             qty = self.rng.randint(recipe.qty, recipe.qty_max)
         costs = [(recipe.item, 1)]
         if not award_skilling_product(session, self.server, self.STAT, recipe.xp,
-                                      costs, [(recipe.product, qty)]):
-            mes(session, "You need some more free inventory space to do this.")
+                                      costs, [(recipe.product, qty)],
+                                      full_message=NO_SPACE_MSG):
             return False
         # Message
         if use_knife:
@@ -356,8 +355,8 @@ class HerblorePlugin(PluginScript):
         if session.stats[self.STAT][0] < tar.level:
             return False
         if not award_skilling_product(session, self.server, self.STAT, tar.xp,
-                                      tar.inputs, [(tar.product, TAR_QTY)]):
-            mes(session, "You need some more free inventory space to do this.")
+                                      tar.inputs, [(tar.product, TAR_QTY)],
+                                      full_message=NO_SPACE_MSG):
             return False
         name = self._item_name(tar.product)
         mes(session, f"You mix the {name}.")

@@ -11,16 +11,18 @@ def inv_grant(session, server, items):
     return True
 
 
-def inv_exchange(session, server, costs, outputs, *, slot=None, refresh=True):
-    """Commit atomically. Callers deferring the refresh must send it after their own updates."""
+def inv_exchange(session, server, costs, outputs, *, slot=None, refresh=True) -> inventory.ExchangeResult:
+    """Commit once. A refresh error propagates after payment.
+
+    Defer the refresh when a paid claim must be cleared before sending.
+    """
     inv = inventory._get_inv(session)
-    planned = inventory.inv_plan_exchange(inv, server, costs, outputs, slot=slot)
-    if planned is None:
-        return False
-    inv.apply(planned)
-    if refresh:
-        inventory.inv_send(session, inv)
-    return True
+    result, planned = inventory.inv_plan_exchange(inv, server, costs, outputs, slot=slot)
+    if planned is not None:
+        inv.apply(planned)
+        if refresh:
+            inventory.inv_send(session, inv)
+    return result
 
 
 def inv_replace_one(session, slot, obj_id, replacement):

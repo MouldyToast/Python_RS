@@ -280,8 +280,8 @@ class RunecraftingPlugin(SkillPlugin):
         essence = sum(count for _, count in costs)
         mult = 1 if node.mult_div is None else math.floor(level / node.mult_div) + 1
         if not award_skilling_product(session, self.server, self.STAT, essence * node.xp,
-                                      costs, [(entry.product_id, essence * mult)]):
-            mes(session, "You need some more free inventory space to do this.")
+                                      costs, [(entry.product_id, essence * mult)],
+                                      full_message="You need some more free inventory space to do this."):
             return
         mes(session, self.BIND_MSG.format(product=node.name))
         # No keep_alive: one batch per click, loop ends here.

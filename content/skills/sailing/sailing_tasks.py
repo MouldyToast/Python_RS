@@ -728,7 +728,7 @@ def _roll_bag(catalog, item_id):
 
 def _open_reward_bag(session, slot, obj_id, *, server, **_):
     from api.player_output.ui_api import has_chat_dialog, mes
-    from engine.game.inv import get_inv
+    from engine.game.inv import ExchangeResult, get_inv, inv_send
 
     backpack = get_inv(session, INV_INVENTORY)
     catalog = server.sailing_content.port_task_rewards
@@ -753,11 +753,13 @@ def _open_reward_bag(session, slot, obj_id, *, server, **_):
     reward = pending.get(obj_id)
     if reward is None or not _valid_bag_roll(catalog, obj_id, reward):
         reward = _roll_bag(catalog, obj_id)
-    if not inv_exchange(session, server, [(obj_id, 1)], [reward], slot=slot):
+    result = inv_exchange(session, server, [(obj_id, 1)], [reward], slot=slot, refresh=False)
+    if result is ExchangeResult.NO_SPACE:
         pending[obj_id] = reward
         mes(session, "Not enough space in your inventory.")
-        return
-    pending.pop(obj_id, None)
+    elif result:
+        pending.pop(obj_id, None)
+        inv_send(session, backpack)
 
 
 def _claim_rewards(chat, server):
