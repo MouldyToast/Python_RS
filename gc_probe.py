@@ -2,6 +2,9 @@
 Place this file alongside main.py in the checkout you want to measure.
 
     py -V:3.15t gc_probe.py web --cache cache
+    py -V:3.15t gc_probe.py world --cache cache
+
+world runs the revision-243 loader offline once and writes gc-world-*.txt.
 
 All arguments after main/web go to that launcher. Stop with Ctrl+C. Share
 only the timestamped gc-*.txt file at the printed path. No GC tuning.
@@ -446,7 +449,421 @@ class Probe:
         return remove
 
 
+def process_memory():
+    """Return a sampler for current RSS, peak RSS and private commit, in bytes."""
+    if sys.platform == 'win32':
+        import ctypes as c
+        from ctypes import wintypes as w
+
+        class Counters(c.Structure):
+            # PROCESS_MEMORY_COUNTERS_EX, including pointer-sized fields on Win64.
+            _fields_ = [('cb', w.DWORD), ('PageFaultCount', w.DWORD)] + [
+                (name, c.c_size_t) for name in (
+                    'PeakWorkingSetSize', 'WorkingSetSize', 'QuotaPeakPagedPoolUsage',
+                    'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage',
+                    'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage',
+                    'PrivateUsage')]
+
+        kernel = c.WinDLL('kernel32', use_last_error=True)
+        kernel.GetCurrentProcess.restype = w.HANDLE
+        handle = kernel.GetCurrentProcess()
+        query = kernel.K32GetProcessMemoryInfo
+        query.argtypes = [w.HANDLE, c.POINTER(Counters), w.DWORD]
+        query.restype = w.BOOL
+        info = Counters()
+        info.cb = c.sizeof(info)
+
+        def sample():
+            if not query(handle, c.byref(info), info.cb):
+                raise c.WinError(c.get_last_error())
+            return info.WorkingSetSize, info.PeakWorkingSetSize, info.PrivateUsage
+
+        return sample
+
+    def sample():
+        values = {}
+        if sys.platform.startswith('linux'):
+            for line in Path('/proc/self/status').read_text().splitlines():
+                key, _, value = line.partition(':')
+                if key in ('VmRSS', 'VmHWM'):
+                    values[key] = int(value.split()[0]) * 1024
+        return values.get('VmRSS'), values.get('VmHWM'), None
+
+    return sample
+
+
+class WorldIssue(Exception):
+    """A single archive entry that cannot be counted as a prepared square."""
+
+
+class WorldProbe:
+    """One sequential loader. Keep timings and counts, never decoded buffers."""
+    columns = 'read unpack split terrain tiles locs place defs checks rest'.split()
+
+    def __init__(self):
+        self.phases = Phases()
+        self.totals = Counter()
+        self.counts = Counter()
+        self.crcs = {}
+        self.xs, self.zs = set(), set()
+        self.durations = []
+        self.slowest = []
+        self.failures = []
+        self.gc_pause = Metric()
+        self.generations = Counter()
+        self.gc_start = None
+
+    def collect(self, phase, info):
+        now = perf_counter()
+        if phase == 'start':
+            self.gc_start = now
+        elif self.gc_start is not None:
+            self.gc_pause.add((now - self.gc_start) * 1000)
+            self.gc_start = None
+            self.generations[info['generation']] += 1
+            self.counts['collected'] += info['collected']
+            self.counts['uncollectable'] += info['uncollectable']
+
+    def begin(self):
+        p = self.phases
+        p.times = Counter()
+        p.current = 'rest'
+        self.step = 'selection'
+        self.start = p.since = perf_counter()
+
+    def finish(self):
+        self.phases.switch('rest')
+        elapsed = (self.phases.since - self.start) * 1000
+        self.totals.update(self.phases.times)
+        return elapsed
+
+    def hook(self, owner, method, name, check=None):
+        original = getattr(owner, method)
+        p = self.phases
+
+        @wraps(original)
+        def timed(*args, **kwargs):
+            self.step = name
+            parent = p.switch(name)
+            try:
+                result = original(*args, **kwargs)
+                if check:
+                    p.switch('checks')
+                    check(result, *args, **kwargs)
+                return result
+            finally:
+                p.switch(parent)
+
+        p.replace(owner, method, timed)
+
+    def attach(self, cache):
+        from api.cache import cache_store
+        from engine.map import map_loader
+
+        # The report captures failures, including short reads, without flooding stderr.
+        for logger in (cache_store.logger, map_loader.logger):
+            self.phases.replace(logger, 'disabled', True)
+        self.hook(cache, 'read_group', 'read', self.check_read)
+        self.hook(cache_store, 'decompress', 'unpack', self.check_reference)
+        self.hook(map_loader, 'decompress', 'unpack', self.check_unpack)
+        self.hook(map_loader, 'split_group_files', 'split', self.check_files)
+        self.hook(map_loader, 'load_loc_types', 'defs')
+        self.hook(map_loader, 'decode_terrain', 'terrain')
+        self.hook(map_loader, 'decode_locs', 'locs')
+        self.loader = loader = map_loader.GameMapLoader(cache)
+        self.hook(loader, '_apply_terrain', 'tiles', self.terrain_applied)
+        self.hook(loader, '_apply_locs', 'place', self.locs_applied)
+        if not loader._ensure_loc_types():
+            raise ValueError('No location definitions in archive 2 group 6')
+
+    def check_reference(self, data, raw):
+        """Capture the CRC column skipped by ArchiveIndex, from its own unpack."""
+        from struct import unpack_from
+        from api.cache.cache_store import read_smart2or4
+
+        if not data or len(data) < 8 or data[0] != 7 or data[5] != 4:
+            raise ValueError(f'Unsupported reference layout in 255/{self.archive}')
+        count, pos = read_smart2or4(data, 6)
+        ids = []
+        group = 0
+        for _ in range(count):
+            delta, pos = read_smart2or4(data, pos)
+            group += delta
+            ids.append(group)
+        for group, crc in zip(ids, unpack_from(f'>{count}I', data, pos)):
+            self.crcs[self.archive, group] = crc
+
+    def check_read(self, raw, archive, group):
+        from api.cache.cache_store import container_size
+        from zlib import crc32
+
+        if archive == 255:
+            from hashlib import sha256
+            from config import GAME_CACHE
+            if not raw or sha256(raw).hexdigest() != GAME_CACHE['referenceHashes'][str(group)]:
+                raise ValueError(f'Missing or mismatched reference 255/{group}, expected cache 2796')
+            self.archive = group
+            return
+        if raw is None:
+            raise WorldIssue('missing_group', f'cannot read {archive}/{group}')
+        if len(raw) < 5:
+            raise WorldIssue('malformed', 'short container')
+        if raw[0] not in (0, 1, 2):
+            raise WorldIssue('unsupported', f'compression={raw[0]}')
+        end = container_size(raw)
+        if len(raw) - end not in (0, 2) or crc32(memoryview(raw)[:end]) != self.crcs[archive, group]:
+            raise WorldIssue('malformed', f'container length or CRC mismatch {archive}/{group}')
+
+    @staticmethod
+    def check_unpack(data, raw):
+        expected = int.from_bytes(raw[5:9] if raw[0] else raw[1:5], 'big')
+        if data is None or len(data) != expected:
+            raise WorldIssue('malformed', 'decompression or size mismatch')
+
+    def check_files(self, files, data, ids):
+        from engine.routefinder.collision_flags import LEVEL_COUNT, MAP_SQUARE_SIZE
+
+        if not files or len(files) != len(ids):
+            raise WorldIssue('malformed', 'invalid file table')
+        if len(ids) > 1:
+            trailer = 1 + 4 * len(ids) * data[-1]
+            if sum(map(len, files.values())) + trailer != len(data):
+                raise WorldIssue('malformed', 'split size mismatch')
+        if self.group is None:  # Location definitions, not a map.
+            return
+        if len(ids) == 38 and all(len(f) == 3 for f in files.values()):
+            raise WorldIssue('non_map', '38 three-byte files')
+        if len(files[0]) < LEVEL_COUNT * MAP_SQUARE_SIZE ** 2 * 2:
+            raise WorldIssue('malformed', 'short terrain')
+        locs = files[1]
+        if locs in (b'', b'\x00'):
+            self.counts['empty_scenery'] += 1
+            self.empty = True
+        elif not locs.endswith(b'\x00\x00'):
+            raise WorldIssue('malformed', 'unterminated scenery')
+
+    def terrain_applied(self, count, *args):
+        self.counts['terrain_applied'] += 1
+        self.counts['terrain_tiles'] += count
+        self.terrain_done = True
+
+    def locs_applied(self, count, base_x, base_z, tiles, locs):
+        from engine.map.map_loader import _bridge_level
+
+        self.counts['scenery_applied'] += 1
+        if not locs:
+            self.counts['empty_scenery'] += 1
+            self.empty = True
+        self.counts['decoded_locs'] += len(locs)
+        self.counts['placements'] += count
+        # Count actual placements, including repeated keys. Only inspect bridge
+        # and definition exclusions if the production loader skipped something.
+        wall_shapes = (0, 1, 2, 3, 9)
+        if count == len(locs):
+            self.counts['walls'] += sum(loc[4] in wall_shapes for loc in locs)
+        else:
+            missing = 0
+            for loc_id, x, z, level, shape, _ in locs:
+                if _bridge_level(tiles, x, z, level) < 0:
+                    continue
+                if loc_id not in self.loader._loc_types:
+                    missing += 1
+                elif shape in wall_shapes:
+                    self.counts['walls'] += 1
+            if missing:
+                raise WorldIssue('incomplete', f'{missing} missing location definitions')
+        self.scenery_done = True
+
+    def square(self, group, ids):
+        import struct
+        from api.instances.instance_region import in_instance_area
+        from engine.routefinder.collision_flags import MAP_SQUARE_SIZE
+
+        self.group = group
+        mx, mz = divmod(group, 256)
+        self.terrain_done = self.scenery_done = self.empty = False
+        c = self.counts
+        c['terrain_file'] += 0 in ids
+        c['scenery_file'] += 1 in ids
+        c['paired'] += 0 in ids and 1 in ids
+        self.begin()
+        reason = ''
+        try:
+            if not 0 <= group <= 0xffff:
+                raise WorldIssue('unsupported', 'outside packed coordinates')
+            if in_instance_area(mx * MAP_SQUARE_SIZE):
+                raise WorldIssue('instance', 'reserved coordinates')
+            if 0 not in ids or 1 not in ids:
+                raise WorldIssue('missing_file', f'terrain={0 in ids} scenery={1 in ids}')
+            self.loader.load_square(mx, mz)
+            if not self.terrain_done or not (self.scenery_done or self.empty):
+                raise WorldIssue('incomplete', 'loader returned before completion')
+            status = 'ok'
+        except WorldIssue as exc:
+            status, reason = exc.args
+        except (IndexError, KeyError, ValueError, OSError, OverflowError, struct.error) as exc:
+            status, reason = 'malformed', f'{type(exc).__name__}: {exc}'
+        elapsed = self.finish() - self.phases.times['checks']
+        c[status] += 1
+        if status == 'ok':
+            self.xs.add(mx)
+            self.zs.add(mz)
+            self.durations.append(elapsed)
+            self.slowest.append((elapsed, group))
+            self.slowest.sort(reverse=True)
+            del self.slowest[10:]
+        else:
+            if status != 'non_map' and (mx, mz) in self.loader._loaded_squares:
+                c['marked_without_completion'] += 1
+            if status in ('instance', 'non_map', 'unsupported'):
+                c['skipped'] += 1
+            else:
+                c['failed'] += 1
+                if len(self.failures) < 10:
+                    self.failures.append(group)
+        detail = 'empty' if self.empty else ''
+        if reason:
+            detail = f'{self.step} {reason}'
+        times = ' '.join(f'{self.phases.times[k]:.4f}' for k in self.columns)
+        return f'{group} {mx} {mz} {status} {elapsed:.4f} {times} {detail}'.rstrip()
+
+    def snapshot(self, label):
+        rss, peak, private = self.memory()
+        if label == 'initial':
+            self.initial = rss
+
+        def mib(value):
+            return '-' if value is None else f'{value / 1048576:.2f}'
+
+        growth = rss - self.initial if rss is not None and self.initial is not None else None
+        line = (f'{label} MiB rss={mib(rss)} peak_rss={mib(peak)} '
+                f'growth={mib(growth)} private_commit={mib(private)}')
+        if hasattr(self, 'loader'):
+            line += (f' zones={self.loader.collision.zone_count} '
+                     f'placements={self.counts["placements"]} raw={mib(self.cache._group_cache_bytes)}')
+        return line
+
+    def summary(self, elapsed):
+        loader, cache, c = self.loader, self.cache, self.counts
+        keys = loader._loc_keys_by_square
+        water = loader._water_tiles
+        yield (f'archive5={len(loader._maps_index.group_file_ids)} valid_static={c["ok"]} '
+               f'decoded={c["ok"]} skipped={c["skipped"]} failed={c["failed"]}')
+        yield ' '.join(f'{k}={c[k]}' for k in (
+            'terrain_file', 'scenery_file', 'paired', 'terrain_applied', 'scenery_applied',
+            'empty_scenery', 'non_map',
+            'instance', 'unsupported', 'missing_file', 'missing_group', 'malformed',
+            'incomplete', 'marked_without_completion'))
+        if self.failures:
+            yield 'First failed group IDs ' + ' '.join(map(str, self.failures))
+        yield (f'wall_ms={elapsed:.2f} setup_ms={self.setup:.2f} '
+               f'loader_ms={sum(self.totals.values()) - self.totals["checks"]:.2f} '
+               f'outside_timers_ms={elapsed - sum(self.totals.values()):.2f}')
+        yield 'Exclusive ms ' + ' '.join(f'{k}={self.totals[k]:.3f}' for k in self.columns)
+        if self.durations:
+            from statistics import median
+            yield (f'Valid square bounds mx={min(self.xs)}..{max(self.xs)} '
+                   f'mz={min(self.zs)}..{max(self.zs)}')
+            d = self.durations
+            d.sort()
+            yield (f'Success ms min={d[0]:.3f} median={median(d):.3f} '
+                   f'p95={d[ceil(len(d)*.95)-1]:.3f} p99={d[ceil(len(d)*.99)-1]:.3f} max={d[-1]:.3f}')
+            yield 'Slowest group=ms ' + ' '.join(f'{g}={ms:.2f}' for ms, g in self.slowest)
+        yield (f'zones={loader.collision.zone_count} terrain_tiles={c["terrain_tiles"]} '
+               f'loc_types={len(loader._loc_types)} decoded_locs={c["decoded_locs"]} '
+               f'placements={c["placements"]} walls={c["walls"]}')
+        yield (f'static_locs={len(loader.static_locs)} loc_angles={len(loader.loc_angles)} '
+               f'_loc_keys_by_square={len(keys)} indexed_keys={sum(map(len, keys.values()))} '
+               f'water_bitsets={len(water)} water_payload_bytes={sum(map(len, water.values()))}')
+        yield (f'raw_groups={len(cache._group_cache)} raw_payload_bytes={cache._group_cache_bytes} '
+               f'budget_bytes={cache.group_cache_budget} hits={cache.group_cache_hits} '
+               f'misses={cache.group_cache_misses}')
+        yield ('Shallow estimates in bytes (dicts only, exclude keys and values) '
+               + ' '.join(f'{name}={sys.getsizeof(index)}' for name, index in (
+                   ('zones', loader.collision._zones), ('static_locs', loader.static_locs),
+                   ('loc_angles', loader.loc_angles), ('_loc_keys_by_square', keys),
+                   ('water', water), ('raw', cache._group_cache))))
+        yield (f'GC generations_0/1/2={"/".join(str(self.generations[g]) for g in range(3))} '
+               f'collected={c["collected"]} uncollectable={c["uncollectable"]} '
+               f'pause_total_ms={self.gc_pause.total:.3f} max_ms={self.gc_pause.peak:.3f} '
+               '(overlaps wall time)')
+
+    def run(self, directory, report):
+        from api.cache.cache_store import CacheStore
+        from api.instances.instance_region import INSTANCE_AREA_MIN_X
+        from config import CACHE_ID, CURRENT_REVISION
+
+        def show(line):
+            print(line, file=report, flush=True)
+            print(line, flush=True)
+
+        self.memory = process_memory()
+        gil = getattr(sys, '_is_gil_enabled', lambda: True)()
+        show(f'Python_RS world revision={CURRENT_REVISION} cache={CACHE_ID} {sys.platform} '
+             f'{sys.version.split()[0]} GIL={int(gil)} GC={gc.isenabled()} thresholds={gc.get_threshold()}')
+        show(f'Static tile x=0..{INSTANCE_AREA_MIN_X-1} instance x={INSTANCE_AREA_MIN_X}..16383 '
+             'z=0..16383 planes=0..3')
+        show(self.snapshot('initial'))
+        self.group = None
+        with self.phases.restore as cleanup:
+            gc.callbacks.append(self.collect)
+            cleanup.callback(gc.callbacks.remove, self.collect)
+            self.begin()
+            start = self.start
+            self.cache = CacheStore(directory)
+            cleanup.callback(self.cache.close)
+            self.attach(self.cache)
+            groups = self.loader._maps_index.group_file_ids
+            if not groups:
+                raise ValueError('Empty maps index')
+            self.setup = self.finish()
+            show(self.snapshot(f'setup groups={len(groups)}'))
+            layouts = Counter(tuple(ids) for ids in groups.values())
+            for ids, n in layouts.items():
+                print(f'Index files={ids} groups={n}', file=report)
+            del layouts
+            show('Setup exclusive ms ' + ' '.join(
+                f'{k}={self.phases.times[k]:.3f}' for k in self.columns))
+            print('group mx mz status loader_ms', *self.columns, 'detail', file=report)
+            for i, group in enumerate(sorted(groups), 1):
+                print(self.square(group, groups[group]), file=report)
+                if i % 200 == 0:
+                    show(self.snapshot(f'{i}/{len(groups)} failed={self.counts["failed"]}'))
+            elapsed = (perf_counter() - start) * 1000
+        # Hooks and file handles released. The actual world and cache are still live.
+        self.crcs.clear()
+        show(self.snapshot('retained'))
+        for line in self.summary(elapsed):
+            show(line)
+        return int(bool(self.counts['failed'] or self.counts['unsupported'] or not self.durations))
+
+
+def world_main(argv):
+    import argparse
+    from config import LOGS_DIR
+
+    parser = argparse.ArgumentParser(prog='gc_probe.py world',
+                                     description='Sequential offline static map diagnostic')
+    parser.add_argument('--cache', type=Path, required=True)
+    args = parser.parse_args(argv)
+    path = Path(LOGS_DIR) / f'gc-world-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('x', encoding='utf-8') as report:
+        print(f'World report: {path}', flush=True)
+        try:
+            result = WorldProbe().run(args.cache, report)
+        except (KeyboardInterrupt, Exception) as exc:
+            message = f'ABORTED {type(exc).__name__}: {exc}'
+            print(message, file=report)
+            print(message, file=sys.stderr)
+            return 130 if isinstance(exc, KeyboardInterrupt) else 1
+    print(f'World report: {path}')
+    return result
+
+
 def main():
+    if sys.argv[1:2] == ['world']:
+        return world_main(sys.argv[2:])
     if len(sys.argv) < 2 or sys.argv[1] not in ('main', 'web'):
         print(__doc__)
         return 0 if sys.argv[1:] in ([], ['-h'], ['--help']) else 2

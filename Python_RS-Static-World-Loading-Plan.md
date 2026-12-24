@@ -1,6 +1,7 @@
 # Python_RS static world loading plan
 
-**Status** — Investigation complete. Implementation and performance validation are pending.  
+**Status** — Stage 1 diagnostics implemented. Windows measurements pending.
+
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
 
@@ -8,7 +9,7 @@
 
 Prepare eligible static world squares before accepting players. Keep player build-area updates focused on visibility and protocol output. Continue applying dynamic scenery, actor occupancy and instance changes during gameplay.
 
-**Start with Stage 1.** Establish which archive groups belong to the revision-243 world and what the existing indexes retain. Before enabling eager loading, remove the instance operations that scan all scenery. Otherwise, every instance creation or teardown could become more expensive as the prepared world grows.
+**Stage 1.** Establish which archive groups belong to the revision-243 world and what the existing indexes retain. Before enabling eager loading, remove the instance operations that scan all scenery. Otherwise, every instance creation or teardown could become more expensive as the prepared world grows.
 
 ## Evidence from the investigation
 
@@ -59,12 +60,50 @@ flowchart TD
 
 ### Stage 1 — Establish coverage and correctness
 
-- [ ] Inventory terrain groups, paired scenery files, empty scenery, missing files, non-map groups and malformed inputs. Check the boundary between static and instance coordinates.
-- [ ] Record allocated zones, placement counts, wall entries, water bitsets, raw group-cache usage, peak memory and retained memory. Keep these measurements separate from normal tick timing.
-- [ ] Define comparison fixtures for walkable and absent zones, roofs, bridges, water, doors, stairs, projectile blocking, multi-tile objects and walls crossing square edges.
-- [ ] Capture the expected result for each fixture. Where current loading order produces inconsistent results, use explicit collision rules to resolve the discrepancy.
+**Checkpoint** — The [offline probe](gc_probe.py) and [synthetic fixtures](tests/test_static_world.py) are ready. The owner’s Windows baseline is pending. Production still loads one square at a time on demand.
 
-**Completion check** — The eligible world set is explainable, unsupported groups are accounted for and the owner has a repeatable local comparison procedure.
+- [x] Inventory the revision-243 index, distinguish non-map data and define static eligibility.
+- [x] Instrument loading, placement indexes, cache retention, memory growth and cyclic GC.
+- [x] Exercise walkable and absent zones, roofs, bridges, water, doors, gates, stairs, projectile masks, multi-tile objects, neighbouring squares, failed loads and retries.
+- [ ] Review the local report for actual file availability, empty scenery, failures, timings, peak and retained memory. Decide whether storage work must precede eager loading.
+
+#### Run from the project root in PowerShell
+
+```powershell
+git switch rev243_pure_python
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t gc_probe.py world --cache cache
+```
+
+Upload the single `rsprox-py\logs\gc-world-<timestamp>-<pid>.txt` printed by the command. Check for Python 3.15.2 and `GIL=0` in the header. No GC or GIL settings change. For comparisons, use a fresh process, the same interpreter and cache, and record whether the OS file cache was warm. There is no network, browser, server or game cycle. The existing gameplay command remains `py -V:3.15t gc_probe.py web --cache cache`. Run the small fixtures separately with `py -V:3.15t -m unittest tests.test_static_world`.
+
+#### Coverage and eligibility
+
+The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/2796/archives/255/groups/5.dat) matches the [pinned reference hash](web/game-cache.json). It declares **2,964 groups**. Of these, **2,963** have files 0–4 with square coordinates spanning X 15–65 and Z 19–196. These are candidate bounds with gaps. The [existing fixed-cache audit](tests/test_cache_2796_maps.py) identifies group 25287 as 38 three-byte files and expects 5,069,551 decoded scenery records before filtering. Those are comparison values, not results of a new full-world run.
+
+- Enumerate the index in ascending ID order. Disk index length includes holes. Do not count holes as missing maps. Unpack the two 8-bit coordinates and exclude the [instance area](api/instances/instance_region.py) starting at tile X 6400 (square X 100). Both tile axes are 14-bit. OpenRune’s 25286 cutoff is unnecessary here.
+- Check archive 5 and 2 reference hashes before trusting their group CRCs. Reject mismatched references. Check each container, decompression length and file split. Identify the non-map group by its payload layout. A short terrain file alone indicates malformed data. Terrain needs at least 32,768 bytes for four 64×64 planes. File 1 must exist. A zero-byte file or single zero terminator is empty. A nonzero single byte is malformed.
+- File counts describe the index, including non-map entries. Each group gets one row. `valid_static` and `decoded` count completed squares only. `skipped` includes non-map, reserved and unsupported groups. `failed` includes missing groups/files, malformed data and incomplete placements. Errors and unsupported groups give a nonzero exit. An aborted report is partial. Review any failures before using totals because applied terrain or placements can survive a later failure in this isolated process.
+
+#### Reading the measurements
+
+| Field | Interpretation |
+|---|---|
+| `wall_ms` | Elapsed from cache setup through the last group, including checks, progress and row writes. Excludes final summary and process teardown. |
+| `setup_ms` | Included in wall time. Loads the maps index and location definitions once before the first square. |
+| `loader_ms` | Sum of exclusive phases except `checks`. The cumulative value includes setup and unsuccessful attempts. Per-square statistics and the ten slowest IDs use successful rows only. Median averages the middle pair. P95 and p99 use nearest rank. |
+| `read unpack split` | Production group reads, decompression and group splitting, including nested calls during setup. |
+| `terrain tiles locs place defs rest` | Terrain decode, collision application, scenery decode, scenery placement with collision and indexes, definition loading excluding timed children, and remaining timed work including wrapper overhead. |
+| `checks outside_timers_ms` | Validation and counting inside hooks, then time outside measured blocks such as reporting. Together with `loader_ms` they account for wall time up to rounding. GC pauses overlap these times. |
+| `rss peak_rss growth private_commit` | Windows working set, process lifetime peak working set, change from initial working set and private committed memory in MiB. Sampled before cache setup, after definitions, every 200 groups and at completion. Retained memory keeps the world, definitions and raw cache live after hooks and handles close. No forced collection or heap tracing. |
+| Counts and sizes | Placements and walls count applications, including duplicate keys. Dictionary counts are unique entries. Square buckets and their key references are separate. Water and raw group payload bytes exclude container overhead. Shallow dictionary estimates exclude keys, values and nested allocations. Do not add them to RSS. |
+
+#### Confirmed defects and the Stage 2 decision
+
+1. A wall at the east edge adds west-facing movement and projectile bits in the next square. Later coloured terrain calls `set` there and erases both. A two-tile object also loses its neighbouring footprint while the roof bit survives. Reversing lazy order preserves both masks. The fixture applies all terrain before scenery in both orders and obtains the same correct masks. Preserve this rule during Stages 3–4.
+2. `load_square` inserts into `_loaded_squares` before reading. Missing data, missing scenery and exceptions can all suppress retries. `marked_without_completion` records unsuccessful map attempts already marked by the loader, including those interrupted by probe checks. The two characterisation assertions should change when Stage 3 fixes readiness and Stage 4 fixes ordering.
+
+**Before Stage 2**, reconcile the local group totals, investigate failures, compare peak and retained growth with available memory and rank exclusive phase costs. Use those results to decide when storage changes are needed. The global instance copy and teardown scans remain untouched and must be bounded before production preload.
 
 ### Stage 2 — Bound instance work to the requested area
 
@@ -133,4 +172,4 @@ Move essential parts of this stage before Stage 4 if the Stage 1 inventory indic
 
 ## Handover boundaries
 
-This is a plan for future authorised work. No implementation or benchmarks were performed for this document. The owner will run all performance testing locally. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+Stage 1 is diagnostic only. No production changes or performance benchmarks were made. The owner will run all performance testing locally. Keep revision 243 as the sole target and leave unrelated systems unchanged.
