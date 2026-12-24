@@ -6,17 +6,17 @@ from dataclasses import dataclass, field
 from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
+from api.skills.gathering_attempt import gathering_attempt
 from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
-from engine.world import current_world
 from api.skills.success_rate import stat_random
 from engine.game.inv import _get_inv, inv_add, inv_send
+from engine.world import current_world
 
 logger = logging.getLogger("rsprox.skills")
 
 GATHER_CYCLE = 3         # rsmod: actionDelay = mapClock + 3
-ANIM_CYCLE = 4           # rsmod: skillAnimDelay = mapClock + 4
 
 
 @dataclass(frozen=True)
@@ -119,7 +119,7 @@ class _NodeTimers:
 class GatheringLocPlugin(SkillPlugin):
     TABLE_KIND = "loc"
     OP_TEXT = ()            # every verb the table's locs actually use
-    OPS = (1,)              # op1 only — see the OP SLOTS note above
+    OPS = (1,)
     TOOLS = ()
     NODES = ()
 
@@ -189,11 +189,7 @@ class GatheringLocPlugin(SkillPlugin):
         return nodes
 
     def _register_hooks(self, bus, server):
-        # The REGISTRY owns bus registration, not the plugin: skill op
-        # verbs are shared across skills in rev-239 ("Cut" is redwood
-        # AND farming vines) and EventBus.subscribe raises on duplicate
-        # keys. bind_verb installs one handler per (op, verb) and routes
-        # by type id.
+        # Shared verbs have one registry handler that routes by type id.
         for op in self.OPS:
             for verb in self.OP_TEXT:
                 self.registry.bind_verb(bus, "loc", op, verb, self)
@@ -204,9 +200,8 @@ class GatheringLocPlugin(SkillPlugin):
 
     # ── routing entry points ────────────────────────────────────
 
-    def dispatch(self, session=None, type_id=None, node=None,
-                 dispatcher=None, info=None, interaction=None, **_):
-        self._gather(session, dispatcher, info, node, interaction)
+    def dispatch(self, session, node, info, interaction, **_):
+        self._gather(session, info, node, interaction)
 
     def dispatch_unknown(self, session=None, type_id=None, verb=None,
                          kind=None, **_):
@@ -218,9 +213,8 @@ class GatheringLocPlugin(SkillPlugin):
 
     # ── the loop ────────────────────────────────────────────────
 
-    def _gather(self, session, dispatcher, info, entry, interaction=None):
+    def _gather(self, session, info, entry, interaction):
         node = entry.node
-        st = session.combat
         tick = self.server.tick
 
         world = self.server.loc_world
@@ -249,30 +243,21 @@ class GatheringLocPlugin(SkillPlugin):
                 _synth_sound(session, self.FULL_SOUND)
             return
 
-        if st.action_delay < tick:
-            st.action_delay = tick + GATHER_CYCLE
-            st.skill_anim_delay = tick + ANIM_CYCLE
-            _play_player_anim(session, st, tool.anim, prio=0)
-            mes(session, self.SWING_MSG)
-            if interaction is not None:
-                interaction.keep_alive()
-            return
+        def swing(roll_due):
+            gathered = False
+            if roll_due:
+                low, high = entry.rates.get(tool.obj_id, (0, 0))
+                gathered = stat_random(
+                    session, self.STAT, low, high, self.rng,
+                    current_world().invisible_levels.get(session, self.STAT))
+                session.combat.action_delay = tick + self._cycle_ticks(tool)
+            return self._finish_swing(session, info, entry, inv, tick, gathered)
 
-        if st.skill_anim_delay <= tick:
-            if st.action_delay == tick:
-                st.skill_anim_delay = tick + 1
-            else:
-                st.skill_anim_delay = tick + ANIM_CYCLE
-                _play_player_anim(session, st, tool.anim, prio=0)
+        gathering_attempt(session, interaction, tick, tool, self.SWING_MSG,
+                          cycle=GATHER_CYCLE, on_tick=swing)
 
-        gathered = False
-        if st.action_delay == tick:
-            low, high = entry.rates.get(tool.obj_id, (0, 0))
-            gathered = stat_random(
-                session, self.STAT, low, high, self.rng,
-                current_world().invisible_levels.get(session, self.STAT))
-            st.action_delay = tick + self._cycle_ticks(tool)
-
+    def _finish_swing(self, session, info, entry, inv, tick, gathered):
+        node = entry.node
         key = (info["x"], info["z"], session.cur_level, entry.loc_id)
         if node.despawn_time is not None:
             spent = self.timers.swing(key, tick, node.despawn_time)
@@ -316,10 +301,7 @@ class GatheringLocPlugin(SkillPlugin):
             self.timers.clear(key)
             self._ore_counts.pop(key, None)
             self._deplete(session, info, entry, node)
-            return          # node is gone — the loop ends with it
-
-        if interaction is not None:
-            interaction.keep_alive()
+        return not deplete
 
     def _deplete(self, session, info, entry, node):
         ticks = node.respawn
@@ -334,12 +316,7 @@ class GatheringLocPlugin(SkillPlugin):
             _synth_sound(session, self.DEPLETE_SOUND)
 
     def _cycle_ticks(self, tool):
-        """Ticks per gather cycle for `tool`; reseeds action_delay
-        after each roll (see the Edit 6 call site). Default is the
-        fixed GATHER_CYCLE. Mining overrides this for the
-        dragon/crystal-tier pickaxes' random 2-tick cycles (OpenRune
-        pickaxeActionDelay); Woodcutting inherits the default and is
-        unaffected."""
+        """Mining can shorten the next cycle with a faster pickaxe."""
         return GATHER_CYCLE
 
     def _skill_name(self):

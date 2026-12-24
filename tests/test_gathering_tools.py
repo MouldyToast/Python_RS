@@ -45,14 +45,15 @@ class GatheringToolTests(BankTestCase):
         self.player.stats[plugin.STAT][0] = 41
         self.backpack[0] = (11920, 1)
         self.worn[3] = (1275, 1)
-        with patch("api.skills.gathering_loc._play_player_anim") as animate:
-            self.bus.publish("loc_op1_text", hash("mine"), session=self.player, info=info)
+        interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("mine"))
+        with patch("api.skills.gathering_attempt._play_player_anim") as animate:
+            self.bus.publish("loc_op1_text", hash("mine"), session=self.player, info=info, interaction=interaction)
             animate.assert_called_once_with(self.player, self.player.combat, 624, prio=0)
         self.assertEqual(self.player.combat.action_delay, 103)
         self.worn[3] = None
         self.server.tick = 103
         with patch("api.skills.gathering_loc.stat_random") as roll:
-            self.bus.publish("loc_op1_text", hash("mine"), session=self.player, info=info)
+            self.bus.publish("loc_op1_text", hash("mine"), session=self.player, info=info, interaction=interaction)
             roll.assert_not_called()
 
     def test_farming_and_woodcutting_share_blessed_axe_requirement(self):

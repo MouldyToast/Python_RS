@@ -77,10 +77,10 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.roll = self.start_patch(
             "stat_random", side_effect=self.record_roll,
         )
-        self.start_patch("_play_player_anim", side_effect=lambda _s, _st, anim, **_:
+        self.start_patch("api.skills.gathering_attempt._play_player_anim", side_effect=lambda _s, _st, anim, **_:
                          self.animations.append((self.cycle.tick, anim)))
-        self.start_patch("mes", side_effect=lambda _s, message:
-                         self.messages.append(message))
+        for module in ("api.skills.gathering_attempt", "content.skills.fishing.fishing"):
+            self.start_patch(f"{module}.mes", side_effect=lambda _s, message: self.messages.append(message))
         self.xp = self.start_patch("stat_advance")
         self.start_patch("inv_send")
         self.start_patch("_synth_sound")

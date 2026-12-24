@@ -4,12 +4,11 @@
 
 ## Current checkpoint
 
-**S5. Gathering attempts.** Start at [gathering_loc.py](api/skills/gathering_loc.py)
-`GatheringLocPlugin._gather`. Trace Mining and Woodcutting through the first
-swing and repeat rolls, then compare Fishing `_fish` with [Mining],
-[TreeCutting], [Fishing] and [FishingCatchLogic]. Check missed ticks, competing
-cutters, animation collisions, moving spots and reused NPCs. Keep gathering
-rewards in S9.
+**S6. Interruption and replacement.** Start at
+[production_task.py](api/skills/production_task.py) `bind`. Trace registration,
+`cancel_others` and direct clears through interface close, death and logout.
+Compare [PlayerQueueProcessor], [BurnLogEvents] and [AlchemyScript]. Check
+listener order, replacement inside a callback, exceptions and repeated boots.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -61,17 +60,7 @@ Python and Node suites.
 
 - [x] **S4. Start and resume an interaction delay.** [action_due](api/skills/skill_plugin.py) replaces local clock checks and Farming’s separate repeat path for patches, bins, stalls, pickpockets, trap operations and altars. [Interaction state](engine/interact/interaction_state.py) owns the wait independently of Fishing’s reach cancellation. Missed ticks restart. [Regression tests](tests/test_skill_interaction_delay.py) cover foreign cooldowns, replacement traps and both movement passes.
 
-- [ ] **S5. Gathering attempts.**
-  [GatheringLocPlugin](api/skills/gathering_loc.py) drives Mining and Woodcutting.
-  [Fishing](content/skills/fishing/fishing.py) repeats tool selection, animation deferral, roll scheduling and keep-alive in `_fish`.
-  Reuse [tools](api/skills/gathering_tools.py) and [success rates](api/skills/success_rate.py).
-  Scenery uses combat deadlines and equality for a roll.
-  Fishing uses `interaction.action_state` and a due-or-late check.
-  Setting action state also changes cancellation and out-of-range behaviour.
-  Compare [Mining], [TreeCutting], [Fishing] and [FishingCatchLogic].
-  OpenRune carries the spot UID across catch attempts.
-  Test missed ticks, colliding roll and animation, first swing, moving or reused NPCs and two cutters.
-  Keep fish choice, axe and pick delays, shared tree lifetime and depletion in their owners.
+- [x] **S5. Gathering attempts.** [Gathering attempts](api/skills/gathering_attempt.py) replace separate opening, animation and continuation logic. [Mining and Woodcutting](tests/test_gathering_attempt.py) restart missed swings on the combat clock and retain pick speed and shared tree lifetime. [Fishing](tests/test_fishing_action.py) keeps an interruptible cast, validates the spot and rolls once when late. Both defer a coincident animation one tick.
 
 - [ ] **S6. Interruption and replacement.**
   Trace `production_task.bind`, `register`, `cancel_others` and direct task clears through [interface close](api/player_output/ui_api.py), [death](api/combat/death/player_death.py) and [logout](engine/process/player_logout_process.py).
@@ -104,7 +93,7 @@ Python and Node suites.
 ### Inventory, rewards and experience
 
 - [ ] **S9. Gathering rewards.**
-  `_gather` and `_fish` add items, award XP, call [pet content](content/pets/pet.py) and refresh independently.
+  [Scenery](api/skills/gathering_loc.py) `_finish_swing` and [Fishing](content/skills/fishing/fishing.py) `_catch` add items, award XP, call [pet content](content/pets/pet.py) and refresh independently.
   Fishing removes bait before adding the catch.
   OpenRune [Fishing] spends bait after a successful award.
   [Mining] and [TreeCutting] also use [SkillingProducts].
@@ -189,9 +178,9 @@ Review each skill end to end after S and A. Check content rules, integration and
 
 ## C. Gathering, timed resources and interactions
 
-- [ ] **C1. Mining** — Compare Woodcutting and Fishing. Start at MiningPlugin and GatheringLocPlugin. Verify pickaxe eligibility, boosts, success rolls, competing miners, depletion, respawn and side drops. Compare Mining and MiningSideDropsScript.
+- [ ] **C1. Mining** — Compare Woodcutting and Fishing. Start at MiningPlugin and GatheringLocPlugin. Check [tool selection](api/skills/gathering_tools.py) and [success rates](api/skills/success_rate.py). Verify pickaxe eligibility, boosts, success rolls, competing miners, depletion, respawn and side drops. Compare Mining and MiningSideDropsScript.
 - [ ] **C2. Woodcutting** — Compare Mining timers and rewards. Test two cutters, first swing, tree replacement, interruption, axe selection and restoration. Check TreeCutting and WoodcuttingRates. Retain tree-specific depletion rules.
-- [ ] **C3. Fishing** — Compare _FishingAction and _fish with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare Fishing and FishingCatchLogic.
+- [ ] **C3. Fishing** — Compare `_fish` and `_catch` with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare [Fishing] and [FishingCatchLogic].
 - [ ] **C4. Hunter** — Compare stationary trap laying with Firemaking and anchored builds with Construction. Trace trap ownership, movement, expiry, catches and logout. Explain which work intentionally survives movement.
 - [ ] **C5. Farming** — Compare patch processing and compost with wine fermentation and world expiry. Trace wall time, offline growth, bin capacity, bucket variants, leprechaun storage and persistence. Check FarmingSaplingsScript and ProduceContainersScript for matching paths.
 - [ ] **C6. Thieving** — Compare stalls with Mining and pickpockets with NPC interactions. Trace guard checks, stun, damage, success rolls, loot capacity, depletion and target replacement. Check [ThievingScript] and ThievingChestScript where applicable.
