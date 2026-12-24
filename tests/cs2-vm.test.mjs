@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
+import { OsrsClient } from "../web/game/OsrsClient.js";
+import { triggeredOpPayload } from "../web/game/widgets/widgetActionPayload.js";
+import { processWidgetShortcutInput } from "../web/game/widgets/input/widgetShortcutInput.js";
+import { Cs2Vm, ExecutionState, ScriptArgMagic, EVENT_OPBASE } from "../web/rs/cs2/Cs2Vm.js";
 import { Opcodes } from "../web/rs/cs2/Opcodes.js";
 import { Script } from "../web/rs/cs2/Script.js";
 
@@ -111,19 +114,253 @@ test("stack and instruction limits keep diagnostics and unwind the batch before 
 
 test("a nested quiet stop unwinds callers and flushes queued resizes before operations once", () => {
     const actions = [];
-    const widget = {uid: 10, onResize: [3]};
+    const widget = {uid: 10, onResize: [3], actions: [null, "Use"]};
     const child = script(2, [CC_CALLONRESIZE, CC_CALLONRESIZE, -1], [0, 1, 0]);
     const caller = script(1, [ICONST, CC_TRIGGEROP, INVOKE, -1], [2, 0, 2, 0]);
     const vm = fixture({
-        loadScript: () => child,
-        triggerWidgetResize: (w, depth) => actions.push(["resize", w.uid, depth]),
-        triggerWidgetOp: (w, op) => actions.push(["op", w.uid, op]),
+        loadScript: id => id === 2 ? child : script(3, [RETURN], [0]),
+        onScriptPre(id) {
+            if (id === 3) actions.push(["resize", vm.activeWidget.uid, vm.eventDepth]);
+        },
+        sendWidgetOp: (w, op) => actions.push(["op", w.uid, op]),
     });
     vm.activeWidget = widget;
     vm.dotWidget = {uid: 11};
     vm.run(caller);
     assert.deepEqual(actions, [["resize", 10, 1], ["op", 10, 2]]);
     assert.deepEqual(vm.runningScriptIds(), []);
-    vm.run(script(3, [RETURN], [0]));
+    vm.run(script(4, [RETURN], [0]));
     assert.equal(actions.length, 2);
+});
+
+test("a cached context follows the current INVOKE frame and restores a nested event", () => {
+    const root = {uid: 101, onLoad: [1, 42]}, dot = {uid: 102};
+    const nested = {uid: 999, id: 501, fileId: -1, childIndex: 3,
+        onOp: [3, ScriptArgMagic.WIDGET_ID, ScriptArgMagic.OP_INDEX, ScriptArgMagic.OP_SUBINDEX, EVENT_OPBASE]};
+    const scripts = new Map([
+        [1, script(1, [ILOAD, INVOKE, ILOAD, RETURN], [0, 2, 0, 0], {localIntCount: 1})],
+        [2, script(2, [9000, ILOAD, RETURN], [0, 0, 0], {localIntCount: 1, intArgCount: 1})],
+        [3, script(3, [9001, ILOAD, ILOAD, ILOAD, OLOAD, RETURN], [0, 0, 1, 2, 0, 0],
+            {localIntCount: 3, localObjCount: 1})],
+    ]);
+    const trace = [];
+    const vm = fixture({
+        loadScript: id => scripts.get(id),
+        onScriptPre(id, caller) { trace.push([id, caller?.intStackSize]); },
+        onScriptFinished(id) { trace.push(-id); },
+    });
+    vm.handlers.set(9000, ctx => {
+        assert.equal(ctx, vm.cachedHandlerContext);
+        assert.notEqual(ctx, vm);
+        assert.equal(ctx.cs2Vm, vm);
+        assert.equal(vm.currentMaxOpcount, Cs2Vm.ONLOAD_MAX_OPCOUNT);
+        ctx.setDotWidget(dot);
+        const outer = ctx.eventContext;
+        assert.equal(ctx.invokeEventHandler(nested, "onOp", {opIndex: 4, opSubIndex: 2, targetName: "Use"}), true);
+        assert.equal(ctx.eventContext, outer);
+        assert.equal(ctx.activeWidget, root);
+        assert.equal(ctx.dotWidget, dot);
+        assert.equal(ctx.currentScriptId, 2);
+        assert.equal(ctx.currentPc, 0);
+        assert.equal(vm.executionState, ExecutionState.RUNNING);
+    });
+    vm.handlers.set(9001, ctx => {
+        assert.equal(ctx.currentScriptId, 3);
+        assert.equal(ctx.dotWidget, nested);
+        assert.equal(ctx.eventContext.componentIndex, 3);
+        assert.equal(ctx.widgetManager.depth, 1);
+    });
+    vm.invokeEventHandler(root, "onLoad");
+    assert.deepEqual(trace, [[1, undefined], [2, 1], [3, undefined], -3, -2, -1]);
+    assert.deepEqual([...vm.intStack.slice(0, vm.intStackSize)], [501, 4, 2, 42, 42]);
+    assert.equal(vm.popString(), "Use");
+    assert.equal(vm.opcount, 13);
+    assert.equal(vm.activeWidget, undefined);
+    assert.equal(vm.dotWidget, undefined);
+    const context = vm.cachedHandlerContext, queues = [vm.pendingResizeQueue, vm.pendingTriggerOpQueue];
+    vm.context.varManager = {key: "replacement"};
+    vm.run(script(4, [RETURN], [0]));
+    assert.equal(vm.cachedHandlerContext, context);
+    assert.equal(context.varManager.key, "replacement");
+    assert.equal(vm.pendingResizeQueue, queues[0]);
+    assert.equal(vm.pendingTriggerOpQueue, queues[1]);
+    assert.equal(vm.opcount, 1);
+});
+
+test("failure unwinds INVOKE, drains resize, op and close before layout, then publishes unique vars", async () => {
+    const trace = [];
+    const widget = {uid: 3, onResize: [3], actions: ["Use"]};
+    const vm = fixture({
+        loadScript: id => id === 2 ? script(2, [9000, Opcodes.IF_CLOSE, -1], [0, 0, 0]) :
+            script(3, [9001, RETURN], [0, 0]),
+        sendWidgetOp(w, op) { trace.push(["send", w.uid, op]); },
+        sendIfClose() { trace.push("close"); },
+    });
+    Object.assign(vm.widgetManager, {
+        interfaceParents: new Map([[1, {type: 0}], [2, {type: 1}], [3, {type: 3}]]),
+        meslayerContinueWidget: widget,
+        async closeSubInterface(uid) { trace.push(["close", uid]); },
+        invalidateWidgetRender(w) { trace.push(["invalidate", w.uid]); },
+        endBatch() { trace.push(["layout", vm.isRunning()]); this.depth--; },
+    });
+    vm.onVarpChange = id => trace.push(["p", id, vm.widgetManager.depth]);
+    vm.onVarcChange = id => trace.push(["c", id, vm.widgetManager.depth]);
+    vm.handlers.set(9000, ctx => {
+        vm.queueVarcChange(1);
+        vm.queueVarpChange(2);
+        ctx.queueTriggerOp(widget, 1);
+        ctx.queueResize(widget);
+        ctx.deferIfClose();
+    });
+    vm.handlers.set(9001, () => {
+        trace.push(["resize", vm.eventDepth, vm.isRunning()]);
+        vm.queueVarpChange(3);
+        vm.queueVarpChange(2);
+        vm.queueVarcChange(1);
+    });
+    await assert.rejects(vm.run(script(1, [INVOKE, -1], [2, 0])), /script 2 at instruction 2/);
+    assert.deepEqual(trace, [["resize", 1, true], ["send", 3, 1], "close", ["close", 1], ["close", 3],
+        ["invalidate", 3], ["layout", false], ["p", 2, 0], ["p", 3, 0], ["c", 1, 0]]);
+    assert.equal(vm.widgetManager.meslayerContinueWidget, undefined);
+    assert.equal(vm.executionState, ExecutionState.ABORTED);
+    assert.deepEqual(vm.lastError.callStack.map(({scriptId, pc}) => [scriptId, pc]), [[1, 0], [2, 2]]);
+    assert.equal(vm.eventDepth, 0);
+    assert.deepEqual(vm.runningScriptIds(), []);
+    trace.length = 0;
+    vm.run(script(4, [RETURN], [0]));
+    assert.deepEqual(trace, [["layout", false]]);
+    assert.equal(vm.lastError, null);
+    assert.equal(vm.executionState, ExecutionState.FINISHED);
+});
+
+test("JS5 op listeners complete inside the batch and cannot send after a remount or replacement", async () => {
+    for (const change of ["none", "mount", "root", "listener", "widget", "load error"]) {
+        let resolve, reject;
+        const loaded = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+        const group = {mountId: 1}, widget = {uid: 333, groupId: 4, actions: ["Use"], onOp: [2]};
+        const trace = [];
+        const client = Object.create(OsrsClient.prototype);
+        client.clientScripts = {loadScriptTree: () => loaded};
+        const vm = client.cs2Vm = fixture({
+            executeScriptListener: client.executeScriptListener.bind(client),
+            sendWidgetOp(w, op) { trace.push(["send", w.uid, op, vm.widgetManager.depth]); },
+        });
+        client.widgetManager = Object.assign(vm.widgetManager, {groups: new Map([[4, group]]), getWidgetByUid: () => widget});
+        vm.handlers.set(9000, ctx => trace.push(["listener", ctx.eventContext.opIndex, ctx.currentScriptId]));
+        const root = script(1, [ICONST, CC_TRIGGEROP, RETURN], [1, 0, 0]);
+        const pending = vm.runScriptEvent({widget, args: [1]}, id => id === 1 ? root : undefined);
+        assert.equal(vm.isRunning(), true);
+        if (change === "root") vm.widgetManager.rootRequest = Symbol();
+        if (change === "mount") group.mountId++;
+        if (change === "listener") widget.onOp = [2];
+        if (change === "widget") vm.widgetManager.getWidgetByUid = () => ({...widget});
+        if (change === "load error") {
+            reject(new Error("missing listener"));
+            await assert.rejects(pending, /missing listener/);
+            assert.equal(vm.executionState, ExecutionState.ABORTED);
+        } else {
+            resolve(new Map([[2, script(2, [9000, RETURN], [0, 0])]]));
+            await pending;
+        }
+        assert.deepEqual(trace, change === "none" ? [["listener", 1, 2], ["send", 333, 1, 1]] : []);
+        assert.equal(vm.isRunning(), false);
+        assert.equal(vm.widgetManager.depth, 0);
+        assert.equal(vm.activeWidget, undefined);
+        assert.equal(vm.loadScript, undefined);
+    }
+});
+
+test("triggered server operations use the parent component, slot, item and transmit mask", () => {
+    const widgetId = (149 << 16) | 3;
+    const child = {fileId: -1, uid: 777, id: widgetId, parentUid: 888, childIndex: 2,
+        actions: ["Equip"], itemId: 123};
+    assert.equal(triggeredOpPayload({}, child, 1), undefined);
+    assert.deepEqual(triggeredOpPayload({getWidgetOpMask: w => w === child ? 1 : 0}, child, 1),
+        {widgetId, groupId: 149, childId: 3, opId: 1, slot: 2, itemId: 123, option: "Equip"});
+    const frame = {uid: widgetId, flags: 2};
+    assert.equal(triggeredOpPayload({}, frame, 1).widgetId, widgetId);
+    assert.equal(triggeredOpPayload({}, frame, 2), undefined);
+});
+
+test("component shortcuts target the dynamic layer while event arguments name the static component", () => {
+    const vm = fixture();
+    const widget = {uid: 999, id: 501, parentUid: 712, fileId: -1, hasKeyBindings: true,
+        opKeys: [{keyChars: [13], keyCodes: [0], opIndex: 2}]};
+    const manager = {groups: new Map([[1, {widgets: new Map([[999, widget]])}]]), isEffectivelyHidden: () => false};
+    const sent = [];
+    const press = () => processWidgetShortcutInput(manager, {key: "Escape", preventDefault() {}},
+        (w, op) => sent.push([w.uid, op]), vm);
+    vm.run(script(1, [ICONST, Opcodes.SETKEYINPUTMODE_COMPONENT, RETURN], [501, 0, 0]));
+    press();
+    assert.deepEqual(sent, []);
+    vm.dotWidget = widget;
+    vm.run(script(2, [Opcodes.SETKEYINPUTMODE_ACTIVECOMPONENT, RETURN], [1, 0]));
+    assert.equal(vm.widgetKeyInputTarget, 712);
+    press();
+    assert.deepEqual(sent, [[999, 2]]);
+});
+
+test("client varps publish immediately outside scripts and once per ID after a script", () => {
+    const changes = [];
+    const client = Object.assign(Object.create(OsrsClient.prototype), {
+        widgetManager: {beginBatch() {}, endBatch() { changes.push("layout"); }},
+        widgetTransmitProcessor: {recordVarpChange(id) { changes.push(id); }},
+    });
+    client.initCs2({});
+    const vm = client.cs2Vm;
+    vm.varManager.setVarp(5, 10);
+    vm.handlers.set(9000, ctx => {
+        ctx.varManager.setVarp(6, 2);
+        ctx.varManager.setVarp(7, 3);
+        ctx.varManager.setVarp(6, 4);
+        ctx.varManager.setVarcInt(8, 1);
+        assert.deepEqual(changes, [5]);
+        assert.equal(ctx.varManager.getVarp(6), 4);
+        assert.deepEqual([...vm.pendingVarcChanges], [8]);
+    });
+    vm.run(script(1, [9000, RETURN], [0, 0]));
+    assert.deepEqual(changes, [5, "layout", 6, 7]);
+    assert.equal(vm.pendingVarcChanges.size, 0);
+});
+
+test("deferred resize recursion stops at depth ten and nested execution shares the budget", () => {
+    const resize = script(2, [CC_CALLONRESIZE, RETURN], [0, 0]);
+    const vm = fixture({loadScript: () => resize});
+    const widget = {uid: 1, onResize: [2]};
+    assert.throws(() => vm.invokeEventHandler(widget, "onResize"), /resize depth exceeded/);
+    assert.equal(vm.eventDepth, 0);
+    assert.equal(vm.executionState, ExecutionState.ABORTED);
+    vm.activeWidget = widget;
+    assert.throws(() => vm.run(resize, [], [], 3), /exceeded 3 instructions/);
+    assert.equal(vm.widgetManager.depth, 0);
+    assert.equal(vm.pendingResizeQueue.length, 0);
+    vm.run(script(3, [RETURN], [0]));
+    assert.equal(vm.lastError, null);
+});
+
+test("an explicitly blank Shift action can trigger its enabled item op once, a missing action cannot", () => {
+    const uid = 149 << 16;
+    const item = {uid: 999, id: uid, groupId: 149, fileId: -1, childIndex: 3, itemId: 385,
+        actions: ["Drop", "Eat"], onOp: [2, ScriptArgMagic.OP_INDEX]};
+    item.actions[6] = "";
+    const packets = [], listeners = [];
+    const client = Object.assign(Object.create(OsrsClient.prototype), {
+        widgetManager: {beginBatch() {}, endBatch() {}, groups: new Map([[149, {mountId: 5}]]),
+            getWidgetOpMask: w => w === item ? 1 << 6 : 0},
+        sendWidgetAction(payload, mountId) { packets.push([payload.widgetId, payload.opId, payload.slot, payload.itemId, mountId]); },
+    });
+    client.initCs2({});
+    const vm = client.cs2Vm;
+    const listener = script(2, [ILOAD, 9000, RETURN], [0, 0, 0], {localIntCount: 1});
+    vm.handlers.set(9000, ctx => { listeners.push(ctx.popInt()); });
+    const trigger = script(1, [ICONST, CC_TRIGGEROP, RETURN], [7, 0, 0]);
+    const run = () => vm.runScriptEvent({widget: item, args: [1]}, id => id === 1 ? trigger : listener);
+    run();
+    delete item.actions[6];
+    run();
+    item.actions[6] = "";
+    client.widgetManager.getWidgetOpMask = () => 0;
+    run();
+    assert.deepEqual(listeners, [7, 7, 7]);
+    assert.deepEqual(packets, [[uid, 7, 3, 385, 5]]);
 });

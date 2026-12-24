@@ -8,8 +8,8 @@ import { initializeWidgetItemModel } from "../../../widgets/WidgetItemModel.js";
 const getTargetWidget = (ctx, intOp) => intOp === 1 ? ctx.dotWidget : ctx.activeWidget;
 
 function setTargetWidget(ctx, intOp, widget) {
-    if (intOp === 1) ctx.dotWidget = widget;
-    else ctx.activeWidget = widget;
+    if (intOp === 1) ctx.setDotWidget(widget);
+    else ctx.setActiveWidget(widget);
 }
 
 const getWidgetFromStack = ctx => ctx.widgetManager.getWidgetByUid(ctx.popInt());
@@ -226,11 +226,11 @@ export function registerWidgetOps(handlers) {
     });
     handlers.set(Opcodes.CC_RESUME_PAUSEBUTTON, (ctx, intOp) => {
         const widget = getTargetWidget(ctx, intOp);
-        if (widget) ctx.context.sendResumePauseButton?.(widget.id ?? widget.uid, widget.childIndex ?? -1);
+        if (widget) ctx.sendResumePauseButton?.(widget.id ?? widget.uid, widget.childIndex ?? -1);
     });
     handlers.set(Opcodes.IF_RESUME_PAUSEBUTTON, ctx => {
         const uid = ctx.popInt();
-        ctx.context.sendResumePauseButton?.(uid, -1);
+        ctx.sendResumePauseButton?.(uid, -1);
     });
     handlers.set(Opcodes.CC_GETINVOBJECT, (ctx, intOp) => {
         const widget = getTargetWidget(ctx, intOp);
@@ -527,7 +527,7 @@ export function registerWidgetOps(handlers) {
         const amount = ctx.intStack[ctx.intStackSize + 1];
         if (widget) {
             Object.assign(widget, {itemId, itemQuantity: amount, itemAmount: amount, itemQuantityMode});
-            const obj = ctx.context.objTypeLoader?.load(itemId);
+            const obj = ctx.objTypeLoader?.load(itemId);
             if (obj) initializeWidgetItemModel(widget, obj);
             markWidgetInteractionDirty(widget);
             ctx.widgetManager.invalidateWidgetRender(widget);
@@ -567,7 +567,7 @@ export function registerWidgetOps(handlers) {
         const x = ctx.intStack[ctx.intStackSize];
         const y = ctx.intStack[ctx.intStackSize + 1];
         const widget = getTargetWidget(ctx, intOp);
-        if (widget) ctx.context.setDragSource?.(widget, x, y);
+        if (widget) ctx.setDragSource?.(widget, x, y);
     });
     handlers.set(Opcodes.CC_SETDRAGGABLEBEHAVIOR, (ctx, intOp) => {
         const widget = getTargetWidget(ctx, intOp), behavior = ctx.popInt();

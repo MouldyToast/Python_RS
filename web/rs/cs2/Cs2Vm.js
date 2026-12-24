@@ -1,7 +1,8 @@
 // Adapted from TSPS 0f1cc4d6f. See web/LICENSE-cache-model-reader.
 import { markWidgetInteractionDirty } from "../../widgets/WidgetInteraction.js";
 import { Opcodes } from "./Opcodes.js";
-import { createHandlerMap } from "./handlers/index.js";
+import { ScriptEndSignal, endScript } from "./ScriptEnd.js";
+import { createHandlerMap, ExecutionState } from "./handlers/index.js";
 
 // TSPS bundles these cases as constants. Resolve the same names once for native ES modules.
 const {
@@ -9,6 +10,8 @@ const {
     IF_LCMPNE, IF_LCMPEQ, IF_LCMPLT, IF_LCMPGT, IF_LCMPLE, IF_LCMPGE,
     SWITCH, RETURN, INVOKE,
 } = Opcodes;
+
+export { ExecutionState };
 
 export const ScriptArgMagic = Object.freeze({
     MOUSE_X: -2147483647,
@@ -24,10 +27,25 @@ export const ScriptArgMagic = Object.freeze({
 });
 
 export const EVENT_OPBASE = "event_opbase";
-const componentId = widget => widget?.id ?? widget?.uid ?? -1;
+function dynamicComponentId(widget) {
+    return widget.id > 0 ? widget.id : widget.parentUid ?? -1;
+}
+const componentId = widget => widget?.fileId === -1 ? dynamicComponentId(widget) : widget?.uid ?? -1;
 const EMPTY_LONGS = new BigInt64Array(0);
 
+export class Cs2Error extends Error {
+    constructor(message, scriptId, pc, opcode, callStack, cause) {
+        super(`CS2 script ${scriptId} at instruction ${pc} (opcode ${opcode}): ${message}`, {cause});
+        this.name = "Cs2Error";
+        this.scriptId = scriptId;
+        this.pc = pc;
+        this.opcode = opcode;
+        this.callStack = callStack;
+    }
+}
+
 export class Cs2Vm {
+    static ONLOAD_MAX_OPCOUNT = 5000000;
     static MAX_OPCOUNT = 500000;
     static INITIAL_STACK_SIZE = 1000;
     static HANDLER_ARRAY_SIZE = 256;
@@ -46,6 +64,21 @@ export class Cs2Vm {
         this.callStackDepth = 0;
         this.localIntPool = [];
         this.localStringPool = [];
+        this.executionState = ExecutionState.FINISHED;
+        this.lastError = null;
+        this.isExecuting = false;
+        this.widgetKeyInputMode = 0;
+        this.widgetKeyInputTarget = -1;
+        this.eventDepth = 0;
+        this.eventContext = {};
+        this.pendingResizeQueue = [];
+        this.pendingTriggerOpQueue = [];
+        this.pendingVarpChanges = new Set();
+        this.pendingVarcChanges = new Set();
+        this.dbRowQuery = [];
+        this.dbRowIndex = this.dbTableId = -1;
+        this.publicChatMode = this.privateChatMode = this.tradeChatMode = this.chatTimestampMode = 0;
+        this.messageFilter = "";
     }
 
     allocateFrameLocals(script) {
@@ -65,11 +98,6 @@ export class Cs2Vm {
 
     get widgetManager() { return this.context.widgetManager; }
     get varManager() { return this.context.varManager; }
-    get paramTypeLoader() { return this.context.paramTypeLoader; }
-    get structTypeLoader() { return this.context.structTypeLoader; }
-    loadEnum(enumId) {
-        return this.context.getEnumOverride?.(enumId) ?? this.context.enumTypeLoader?.load(enumId);
-    }
     runningScriptIds() {
         if (!this.currentFrame) return [];
         const ids = this.callStack.slice(0, this.callStackDepth).map(frame => frame.script.id);
@@ -77,10 +105,77 @@ export class Cs2Vm {
         return ids;
     }
 
-    get canvasWidth() { return this.widgetManager.canvasWidth; }
-    get canvasHeight() { return this.widgetManager.canvasHeight; }
     getClientClock() { return this.context.getClientClock?.() ?? 0; }
-    playSoundEffect(id, delay, repeats) { this.context.playSoundEffect?.(id, delay, repeats); }
+    get currentScriptId() { return this.currentFrame?.script.id; }
+
+    setActiveWidget(widget) { this.activeWidget = widget; }
+    setDotWidget(widget) { this.dotWidget = widget; }
+    setDbRowQuery(rows) { this.dbRowQuery = rows; }
+    setDbRowIndex(index) { this.dbRowIndex = index; }
+    setDbTableId(id) { this.dbTableId = id; }
+
+    createHandlerContext() {
+        const vm = this;
+        return {
+            // Client services (including lazily installed type loaders) stay live.
+            __proto__: vm.context,
+            cs2Vm: vm,
+            get intStack() { return vm.intStack; },
+            get stringStack() { return vm.stringStack; },
+            get intStackSize() { return vm.intStackSize; },
+            set intStackSize(value) {
+                if (value < 0) throw new RangeError("CS2 integer stack underflow");
+                vm.intStackSize = value;
+            },
+            get stringStackSize() { return vm.stringStackSize; },
+            set stringStackSize(value) {
+                if (value < 0) throw new RangeError("CS2 object stack underflow");
+                vm.stringStackSize = value;
+            },
+            pushInt: vm.pushInt.bind(vm),
+            popInt: vm.popInt.bind(vm),
+            pushString: vm.pushString.bind(vm),
+            popString: vm.popString.bind(vm),
+            pushLong: vm.pushLong.bind(vm),
+            popLong: vm.popLong.bind(vm),
+            getLocalString: vm.getLocalString.bind(vm),
+            setLocalString: vm.setLocalString.bind(vm),
+            get currentScriptId() { return vm.currentScriptId; },
+            get currentPc() { return vm.currentPc; },
+            get eventContext() { return vm.eventContext; },
+            get activeWidget() { return vm.activeWidget; },
+            get dotWidget() { return vm.dotWidget; },
+            setActiveWidget: vm.setActiveWidget.bind(vm),
+            setDotWidget: vm.setDotWidget.bind(vm),
+            get canvasWidth() { return vm.widgetManager.canvasWidth; },
+            get canvasHeight() { return vm.widgetManager.canvasHeight; },
+            getClientClock: vm.getClientClock.bind(vm),
+            loadEnum(id) { return vm.context.getEnumOverride?.(id) ?? vm.context.enumTypeLoader?.load(id); },
+            queueResize: vm.queueResize.bind(vm),
+            queueTriggerOp: vm.queueTriggerOp.bind(vm),
+            forwardIfTriggerOpLocal: vm.forwardIfTriggerOpLocal.bind(vm),
+            deferIfClose: vm.deferIfClose.bind(vm),
+            invokeEventHandler: vm.invokeEventHandler.bind(vm),
+            setEventHandler: vm.setEventHandler.bind(vm),
+            setEventHandlerByUid: vm.setEventHandlerByUid.bind(vm),
+            get dbRowQuery() { return vm.dbRowQuery; },
+            get dbRowIndex() { return vm.dbRowIndex; },
+            get dbTableId() { return vm.dbTableId; },
+            setDbRowQuery: vm.setDbRowQuery.bind(vm),
+            setDbRowIndex: vm.setDbRowIndex.bind(vm),
+            setDbTableId: vm.setDbTableId.bind(vm),
+            get publicChatMode() { return vm.publicChatMode; },
+            set publicChatMode(value) { vm.publicChatMode = value; },
+            get privateChatMode() { return vm.privateChatMode; },
+            set privateChatMode(value) { vm.privateChatMode = value; },
+            get tradeChatMode() { return vm.tradeChatMode; },
+            set tradeChatMode(value) { vm.tradeChatMode = value; },
+            get chatTimestampMode() { return vm.chatTimestampMode; },
+            set chatTimestampMode(value) { vm.chatTimestampMode = value; },
+            get messageFilter() { return vm.messageFilter; },
+            set messageFilter(value) { vm.messageFilter = value; },
+        };
+    }
 
     pushInt(value) {
         if (this.intStackSize >= this.intStack.length) throw new RangeError("CS2 integer stack overflow");
@@ -123,10 +218,21 @@ export class Cs2Vm {
         this.currentFrame.localStrings[index] = value;
     }
 
-    runScriptEvent(event, loadScript = this.context.loadScript) {
+    invokeEventHandler(widget, eventType, event = {}, loadScript = this.loadScript ?? this.context.loadScript) {
+        const args = widget[eventType];
+        if (!(args?.[0] > 0)) return false;
+        // A JS5 tree contains INVOKEs but may omit a newly installed listener.
+        // Use the client's normal mount and listener checks without requeuing the batch.
+        if (this.context.executeScriptListener && !loadScript?.(args[0])) {
+            return this.context.executeScriptListener(widget, args, event, undefined, eventType);
+        }
+        return this.runScriptEvent({...event, widget, eventType, args}, loadScript);
+    }
+
+    runScriptEvent(event, loadScript = this.loadScript ?? this.context.loadScript) {
         const [scriptId, ...args] = event.args ?? [];
         if (!Number.isInteger(scriptId) || scriptId <= 0) return false;
-        const script = loadScript(scriptId);
+        const script = loadScript?.(scriptId);
         if (!script) return false;
 
         const values = {
@@ -147,36 +253,97 @@ export class Cs2Vm {
             else objectArgs.push(arg === EVENT_OPBASE ? event.targetName ?? "" : arg);
         }
 
-        const {activeWidget, dotWidget, eventDepth} = this;
+        const {activeWidget, dotWidget, eventDepth, eventContext, sourceScriptEvent} = this;
+        const nested = this.executionState === ExecutionState.RUNNING;
         this.activeWidget = this.dotWidget = event.widget;
-        this.eventDepth = event.depth ?? 0;
-        try {
-            this.run(script, intArgs, objectArgs, Cs2Vm.MAX_OPCOUNT, [], loadScript);
-            return true;
-        } finally {
+        this.eventDepth = event.depth ?? eventDepth;
+        this.sourceScriptEvent = event;
+        this.eventContext = {
+            mouseX: event.mouseX ?? 0, mouseY: event.mouseY ?? 0, opIndex: event.opIndex ?? 0,
+            opSubIndex: event.opSubIndex ?? 0, targetName: event.targetName ?? "", dragTarget: event.dragTarget,
+            keyTyped: event.keyTyped ?? 0, keyPressed: event.keyPressed ?? 0,
+            componentId: componentId(event.widget), componentIndex: event.widget?.childIndex ?? -1,
+        };
+        const restore = () => {
             this.activeWidget = activeWidget;
             this.dotWidget = dotWidget;
             this.eventDepth = eventDepth;
+            this.eventContext = eventContext;
+            this.sourceScriptEvent = sourceScriptEvent;
+            if (nested && this.executionState === ExecutionState.FINISHED) this.executionState = ExecutionState.RUNNING;
+        };
+        let result;
+        try {
+            const limit = event.eventType === "onLoad" ? Cs2Vm.ONLOAD_MAX_OPCOUNT : Cs2Vm.MAX_OPCOUNT;
+            result = this.execute(script, intArgs, objectArgs, limit, loadScript);
+            return result instanceof Promise ? result.then(() => true).finally(restore) : true;
+        } finally {
+            if (!(result instanceof Promise)) restore();
         }
     }
 
-    run(script, intArgs = [], objectArgs = [], maxOpcount = Cs2Vm.MAX_OPCOUNT, longArgs = [],
-        loadScript = this.context.loadScript) {
-        this.pendingTriggerOps = [];
-        this.pendingResizeQueue = [];
-        this.intStackSize = this.stringStackSize = this.longStackSize = 0;
-        this.widgetManager.beginBatch();
-        try {
-            this.executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript);
-        } finally {
-            if (this.currentFrame) this.returnLocalArraysToPool(this.currentFrame);
-            while (this.callStackDepth) this.returnLocalArraysToPool(this.callStack[--this.callStackDepth]);
-            this.currentFrame = undefined;
-            this.widgetManager.endBatch();
+    execute(script, intArgs = [], objectArgs = [], maxOpcount, loadScript = this.loadScript ?? this.context.loadScript) {
+        if (this.executionState === ExecutionState.RUNNING) {
+            return this.executeInternal(script, intArgs, objectArgs, EMPTY_LONGS, loadScript);
         }
-        for (const {widget, depth} of this.pendingResizeQueue) this.context.triggerWidgetResize?.(widget, depth);
-        // Script-triggered operations must run after the current listener.
-        for (const {widget, op} of this.pendingTriggerOps) this.context.triggerWidgetOp?.(widget, op);
+        return this.run(script, intArgs, objectArgs, maxOpcount, EMPTY_LONGS, loadScript);
+    }
+
+    reset() {
+        this.intStackSize = this.stringStackSize = this.longStackSize = 0;
+        this.callStackDepth = this.opcount = 0;
+        this.executionState = ExecutionState.RUNNING;
+        this.lastError = null;
+        this.pendingResizeQueue.length = this.pendingTriggerOpQueue.length = 0;
+        this.pendingIfClose = false;
+    }
+
+    run(script, intArgs = [], objectArgs = [], maxOpcount = Cs2Vm.MAX_OPCOUNT, longArgs = EMPTY_LONGS,
+        loadScript = this.context.loadScript) {
+        this.reset();
+        this.currentMaxOpcount = maxOpcount;
+        this.isExecuting = true;
+        const manager = this.widgetManager;
+        const groups = manager.groups;
+        this.rootRequest = manager.rootRequest;
+        manager.beginBatch();
+        const finish = () => {
+            this.isExecuting = false;
+            this.pendingResizeQueue.length = this.pendingTriggerOpQueue.length = 0;
+            this.pendingIfClose = false;
+            // clear() starts a new session with a fresh layout batch.
+            if (manager.groups !== groups) {
+                this.pendingVarpChanges.clear();
+                this.pendingVarcChanges.clear();
+                return;
+            }
+            try {
+                manager.endBatch();
+            } finally {
+                this.processPendingVarChanges();
+            }
+        };
+        let result;
+        try {
+            result = this.executeInternal(script, intArgs, objectArgs, longArgs, loadScript);
+            if (result instanceof Promise) return result.finally(finish);
+        } finally {
+            if (!(result instanceof Promise)) finish();
+        }
+    }
+
+    isRunning() { return this.isExecuting; }
+    queueVarpChange(id) { this.pendingVarpChanges.add(id); }
+    queueVarcChange(id) { this.pendingVarcChanges.add(id); }
+
+    processPendingVarChanges() {
+        try {
+            if (this.onVarpChange) for (const id of this.pendingVarpChanges) this.onVarpChange(id);
+            if (this.onVarcChange) for (const id of this.pendingVarcChanges) this.onVarcChange(id);
+        } finally {
+            this.pendingVarpChanges.clear();
+            this.pendingVarcChanges.clear();
+        }
     }
 
     forwardIfTriggerOpLocal() {
@@ -185,6 +352,7 @@ export class Cs2Vm {
         for (let i = signature.length - 1; i >= 0; i--) {
             args[i] = signature[i] === "i" ? this.popInt() : this.popString();
         }
+        if (this.intStackSize < 3) throw new RangeError("CS2 integer stack underflow");
         this.intStackSize -= 3;
         const crc = this.intStack[this.intStackSize];
         const uid = this.intStack[this.intStackSize + 1];
@@ -195,20 +363,127 @@ export class Cs2Vm {
         this.context.onIfTriggerOpLocal?.(uid, slot, widget.itemId ?? -1, crc, args);
     }
 
-    queueTriggerOp(widget, op) {
-        if (!widget || op < 1 || op > 10) throw new Error("Invalid widget operation");
-        this.pendingTriggerOps.push({widget, op});
+    queueTriggerOp(widget, opIndex) {
+        if (!widget || opIndex < 1 || opIndex > 10) throw new Error("Invalid widget operation");
+        this.pendingTriggerOpQueue.push({widget, opIndex});
     }
 
     queueResize(widget) {
         if (!widget) throw new Error("Invalid resize component");
-        if (!widget.onResize?.length) return {stop: true};
-        const depth = this.eventDepth ?? 0;
-        if (depth >= 10) throw new Error("CS2 widget resize depth exceeded");
-        this.pendingResizeQueue.push({widget, depth: depth + 1});
+        if (!widget.onResize?.length) endScript();
+        if (this.eventDepth >= 10) throw new Error("CS2 widget resize depth exceeded");
+        this.pendingResizeQueue.push({widget, depth: this.eventDepth + 1});
     }
 
-    executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript) {
+    deferIfClose() { this.pendingIfClose = true; }
+
+    performIfCloseNow() {
+        this.context.sendIfClose?.();
+        const manager = this.widgetManager;
+        const parents = manager.interfaceParents?.entries();
+        const resume = () => {
+            while (manager.rootRequest === this.rootRequest) {
+                const entry = parents?.next().value;
+                if (!entry) {
+                    if (manager.meslayerContinueWidget) {
+                        manager.invalidateWidgetRender(manager.meslayerContinueWidget);
+                        manager.meslayerContinueWidget = undefined;
+                    }
+                    return;
+                }
+                const [uid, parent] = entry;
+                if (parent.type !== 0 && parent.type !== 3) continue;
+                const result = manager.closeSubInterface(uid);
+                if (result instanceof Promise) return result.then(resume);
+            }
+        };
+        return resume();
+    }
+
+    flushDeferredActionsIfTopLevel() {
+        if (this.callStackDepth || this.rootRequest !== this.widgetManager.rootRequest) return;
+        if (!this.pendingResizeQueue.length && !this.pendingTriggerOpQueue.length && !this.pendingIfClose) return;
+        this.executionState = ExecutionState.RUNNING;
+        while (this.pendingResizeQueue.length || this.pendingTriggerOpQueue.length) {
+            const entry = this.pendingResizeQueue.shift() ?? this.pendingTriggerOpQueue.shift();
+            const {widget, depth, opIndex} = entry;
+            const type = depth ? "onResize" : "onOp";
+            const event = depth ? {depth} : {opIndex, opSubIndex: 0};
+            const result = this.invokeEventHandler(widget, type, event);
+            if (result instanceof Promise) {
+                return result.then(ran => {
+                    if (ran) this.sendTriggeredOp(entry);
+                    return this.flushDeferredActionsIfTopLevel();
+                });
+            }
+            this.sendTriggeredOp(entry);
+        }
+        if (this.pendingIfClose) {
+            this.pendingIfClose = false;
+            return this.performIfCloseNow();
+        }
+    }
+
+    sendTriggeredOp({widget, opIndex}) {
+        // Cache 2796 moves a Shift action's label to op 1 and writes "" at the
+        // original index. The original op still goes through triggeredOpPayload's flag check.
+        if (opIndex && widget.actions?.[opIndex - 1] != null && this.rootRequest === this.widgetManager.rootRequest) {
+            this.context.sendWidgetOp?.(widget, opIndex);
+        }
+    }
+
+    buildCallStack(script, pc) {
+        const frames = this.callStack.slice(0, this.callStackDepth);
+        frames.push({script, pc});
+        return frames.map(frame => ({scriptId: frame.script.id, scriptName: frame.script.name ?? null, pc: frame.pc}));
+    }
+
+    createError(message, script, pc, opcode, cause) {
+        return new Cs2Error(message, script.id, pc, opcode, this.buildCallStack(script, pc), cause);
+    }
+
+    executeInternal(script, intArgs, objectArgs, longArgs, loadScript) {
+        const {currentFrame, currentPc, callStackDepth, loadScript: previousLoader} = this;
+        this.loadScript = loadScript;
+        let failure;
+        try {
+            this.executeInstructions(script, intArgs, objectArgs, longArgs, loadScript);
+        } catch (error) {
+            failure = error;
+            this.lastError = error;
+            this.executionState = ExecutionState.ABORTED;
+        } finally {
+            if (this.currentFrame && this.currentFrame !== currentFrame) this.returnLocalArraysToPool(this.currentFrame);
+            while (this.callStackDepth > callStackDepth) this.returnLocalArraysToPool(this.callStack[--this.callStackDepth]);
+            this.currentFrame = currentFrame;
+            this.currentPc = currentPc;
+        }
+        // The loader and execution state belong to this entry until its last deferred listener returns.
+        const state = this.executionState;
+        const finish = error => {
+            this.loadScript = previousLoader;
+            if (failure || error) {
+                this.lastError = failure ?? error;
+                this.executionState = ExecutionState.ABORTED;
+                throw this.lastError;
+            }
+            this.executionState = state;
+        };
+        if (state === ExecutionState.FINISHED || state === ExecutionState.ABORTED) {
+            try {
+                const result = this.flushDeferredActionsIfTopLevel();
+                if (result instanceof Promise) return result.then(() => finish(), finish);
+            } catch (error) {
+                return finish(error);
+            }
+        }
+        finish();
+    }
+
+    executeInstructions(script, intArgs, objectArgs, longArgs, loadScript) {
+        const baseDepth = this.callStackDepth;
+        const ctx = this.cachedHandlerContext ??= this.createHandlerContext();
+        this.context.onScriptPre?.(script.id, undefined, intArgs, objectArgs);
         if (intArgs.length > script.localIntCount || objectArgs.length > script.localObjCount ||
             longArgs.length > (script.localLongCount ?? 0)) throw new RangeError("Too many CS2 arguments");
         let current = this.currentFrame = this.allocateFrameLocals(script);
@@ -217,8 +492,20 @@ export class Cs2Vm {
         for (let i = 0; i < objectArgs.length; i++) current.localStrings[i] = objectArgs[i];
         let {script: currentScript, localInts, localStrings, localLongs} = current;
         let {instructions, intOperands, stringOperands, longOperands, switches} = currentScript;
-        for (let count = 0, pc = 0; count < maxOpcount; count++, pc++) {
-            if (pc >= instructions.length || pc < 0) throw new Error(`CS2 script ${currentScript.id} left its instruction range at ${pc}`);
+        const restoreCallerFrame = () => {
+            this.context.onScriptFinished?.(currentScript.id);
+            if (this.callStackDepth === baseDepth) return false;
+            this.returnLocalArraysToPool(current);
+            current = this.currentFrame = this.callStack[--this.callStackDepth];
+            ({script: currentScript, localInts, localStrings, localLongs} = current);
+            ({instructions, intOperands, stringOperands, longOperands, switches} = currentScript);
+            return true;
+        };
+        for (let pc = 0; ++this.opcount <= this.currentMaxOpcount; pc++) {
+            this.currentPc = pc;
+            if (pc >= instructions.length || pc < 0) {
+                throw this.createError(`left its instruction range at ${pc}`, currentScript, pc, -1);
+            }
             const opcode = instructions[pc];
             const intOp = intOperands[pc];
             try {
@@ -268,12 +555,7 @@ export class Cs2Vm {
                         break;
                     }
                     case RETURN:
-                        if (!this.callStackDepth) return;
-                        this.returnLocalArraysToPool(current);
-                        current = this.currentFrame = this.callStack[--this.callStackDepth];
-                        ({script: currentScript, localInts, localStrings, localLongs} = current);
-                        ({instructions, intOperands, stringOperands, longOperands, switches} = currentScript);
-                        pc = current.pc;
+                        this.executionState = ExecutionState.FINISHED;
                         break;
                     case INVOKE: {
                         const callee = loadScript(intOp);
@@ -283,6 +565,7 @@ export class Cs2Vm {
                             callee.longArgCount > this.longStackSize) throw new RangeError("CS2 stack underflow");
                         if (callee.intArgCount > callee.localIntCount || callee.objArgCount > callee.localObjCount ||
                             callee.longArgCount > callee.localLongCount) throw new RangeError("Too many CS2 arguments");
+                        this.context.onScriptPre?.(callee.id, this);
                         const next = this.allocateFrameLocals(callee);
                         for (let i = callee.intArgCount - 1; i >= 0; i--) next.localInts[i] = this.intStack[--this.intStackSize];
                         for (let i = callee.objArgCount - 1; i >= 0; i--) next.localStrings[i] = this.stringStack[--this.stringStackSize];
@@ -298,19 +581,34 @@ export class Cs2Vm {
                     default: {
                         const handler = opcode < Cs2Vm.HANDLER_ARRAY_SIZE ? this.handlerArray[opcode] : this.handlers.get(opcode);
                         if (!handler) throw new Error(`Unsupported opcode ${opcode}`);
-                        const result = handler(this, intOp, stringOp);
-                        if (result?.stop) return;
-                        if (result?.jump) pc += result.jump;
+                        const result = handler(ctx, intOp, stringOp);
+                        if (result) {
+                            if (result.jump !== undefined) pc += result.jump;
+                            if (result.return) this.executionState = ExecutionState.FINISHED;
+                            else if (result.state !== undefined) this.executionState = result.state;
+                        }
                     }
                 }
                 if (this.intStackSize < 0 || this.stringStackSize < 0 || this.longStackSize < 0) {
                     throw new RangeError("CS2 stack underflow");
                 }
             } catch (error) {
-                throw new Error(`CS2 script ${currentScript.id} at instruction ${pc} (opcode ${opcode}): ${error.message}`, {cause: error});
+                if (error instanceof ScriptEndSignal) {
+                    while (restoreCallerFrame()) {}
+                    this.executionState = ExecutionState.FINISHED;
+                    return;
+                }
+                if (error instanceof Cs2Error) throw error;
+                throw this.createError(error.message, currentScript, pc, opcode, error);
             }
+            if (this.executionState === ExecutionState.FINISHED && restoreCallerFrame()) {
+                pc = current.pc;
+                this.executionState = ExecutionState.RUNNING;
+            }
+            if (this.executionState !== ExecutionState.RUNNING) return;
         }
-        throw new Error(`CS2 script ${script.id} exceeded ${maxOpcount} instructions`);
+        throw this.createError(`exceeded ${this.currentMaxOpcount} instructions`, currentScript,
+            this.currentPc, instructions[this.currentPc]);
     }
 
     setEventHandlerByUid(eventType) {

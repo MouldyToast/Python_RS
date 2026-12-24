@@ -306,6 +306,9 @@ class WelcomeLoginTests(unittest.TestCase):
             const groups = window.testWidgetsOverlay().client.widgetManager.groups;
             return !groups.has(84) && !groups.has(85);
         }""")
+        # IF_CLOSE removes the local groups before the server consumes CLOSE_MODAL.
+        # The next loc_op2 is injected directly and must not overtake that packet.
+        await self.wait_state(lambda: not session.open_modal_ifaces, "equipment closed")
 
     async def verify_fairy_ring(self, page, game, session):
         self.assertTrue(game.bus.publish("loc_op2", 29495, session=session))

@@ -14,7 +14,7 @@ test("count replies require a complete signed int string", () => {
     for (const [text, expected] of [["+15",15], ["-2147483648",-2147483648], ["2147483648",0],
         ["-2147483649",0], ["10k",0], [" 7",0], ["",0]]) {
         const answers = [];
-        handlers.get(3104)({popString: () => text, context: {sendResumeCountDialog: n => answers.push(n)}});
+        handlers.get(3104)({popString: () => text, sendResumeCountDialog: n => answers.push(n)});
         assert.deepEqual(answers, [expected]);
     }
 });

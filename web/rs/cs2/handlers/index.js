@@ -15,6 +15,8 @@ import { registerVarOps } from "./VarOps.js";
 import { registerWidgetEventOps } from "./WidgetEventOps.js";
 import { registerWidgetOps } from "./WidgetOps.js";
 
+export { ExecutionState } from "./HandlerTypes.js";
+
 export function createHandlerMap() {
     const handlers = new Map();
     registerCoreOps(handlers);

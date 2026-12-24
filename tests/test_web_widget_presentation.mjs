@@ -51,7 +51,7 @@ test("static and dynamic widget submenus keep sparse row numbers and clear with 
         vm.activeWidget = held;
         for (const value of ints) vm.pushInt(value);
         vm.pushString(text);
-        handlers.get(code)(vm, 0);
+        handlers.get(code)(vm.createHandlerContext(), 0);
         assert.equal(vm.intStackSize, 0);
     }
     run(1311, "Guild", 2, 1);
@@ -332,7 +332,7 @@ test("a click before repaint uses the rebuilt row and leaves the old paint bound
     const vm = new Cs2Vm({widgetManager: manager});
     const row = () => {
         for (const value of [layer.uid, 4, 0, 0]) vm.pushInt(value);
-        vm.handlers.get(Opcodes.CC_CREATE)(vm, 0);
+        vm.handlers.get(Opcodes.CC_CREATE)(vm.createHandlerContext(), 0);
         return Object.assign(vm.activeWidget, {rawWidth: 100, rawHeight: 15});
     };
     const old = row();
@@ -373,7 +373,7 @@ test("changing a listener refreshes canvas pointer capture without a GL redraw",
     const listen = id => client.enqueueWidgetWork(() => {
         vm.pushInt(id);
         vm.pushString("");
-        vm.handlers.get(Opcodes.CC_SETONCLICK)(vm, 0);
+        vm.handlers.get(Opcodes.CC_SETONCLICK)(vm.createHandlerContext(), 0);
     });
     await listen(42);
     assert.match(canvas.style.clipPath, /^path\(/);

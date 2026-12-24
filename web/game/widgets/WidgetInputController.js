@@ -42,7 +42,6 @@ export class WidgetInputController {
         const handleAction = (...args) => {
             void router.handleWidgetAction(...args).catch(error => console.warn("Widget action failed", error));
         };
-        client.triggerWidgetOp = handleAction;
         const point = event => overlay.point(event);
         const worldMapHit = event => {
             const control = findWidgetAtPoint(overlay, event, node =>

@@ -48,12 +48,12 @@ export function registerStringOps(handlers) {
     handlers.set(Opcodes.PARAHEIGHT, ctx => {
         const fontId = ctx.popInt(), width = ctx.popInt();
         const text = ctx.popString();
-        ctx.pushInt(ctx.context.countTextLines?.(text, fontId, width) ?? 0);
+        ctx.pushInt(ctx.countTextLines?.(text, fontId, width) ?? 0);
     });
     handlers.set(Opcodes.PARAWIDTH, ctx => {
         const fontId = ctx.popInt(), width = ctx.popInt();
         const text = ctx.popString();
-        ctx.pushInt(ctx.context.measureParagraphWidth?.(text, fontId, width) ?? 0);
+        ctx.pushInt(ctx.measureParagraphWidth?.(text, fontId, width) ?? 0);
     });
     handlers.set(Opcodes.JOIN_STRING, (ctx, intOp) => {
         const count = intOp;

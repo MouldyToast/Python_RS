@@ -204,7 +204,8 @@ export class WidgetManager {
             this.groupToContainerUid.set(parent.group, target);
             this.activateGroup(this.loadedGroups.get(parent.group));
         }
-        this.resize(this.canvasWidth, this.canvasHeight);
+        const pending = this.resize(this.canvasWidth, this.canvasHeight);
+        if (pending instanceof Promise) await pending;
         for (const id of retainedGroups) {
             if (this.rootRequest !== rootRequest) return;
             if (this.getAllGroupRoots(id).some(root => {
@@ -306,7 +307,9 @@ export class WidgetManager {
             layoutMounted();
             instance.initialized = true;
             if (runOnLoad) {
-                for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
+                const loading = this.triggerOnLoad(this.getAllGroupRoots(groupId), current);
+                if (loading instanceof Promise) await loading;
+                if (!current() || this.groups.get(groupId) !== instance) return;
             }
             layoutMounted();
             await this.triggerOnResize(instance);
@@ -445,9 +448,9 @@ export class WidgetManager {
         this.canvasWidth = width;
         this.canvasHeight = height;
         if (!this.root || width <= 0 || height <= 0) return;
-        if (this.root.initialized) this.layoutRoot();
-        else this.initializeRoot();
+        const pending = this.root.initialized ? this.layoutRoot() : this.initializeRoot();
         this.invalidateWidgetRender();
+        return pending;
     }
 
     layoutRoot() {
@@ -728,21 +731,38 @@ export class WidgetManager {
         return {x, y};
     }
 
-    initializeRoot() {
-        this.root.initialized = true;
+    async initializeRoot() {
+        const root = this.root, request = this.rootRequest;
+        const current = () => this.root === root && this.rootRequest === request;
+        root.initialized = true;
         this.layoutRoot();
-        if (this.root.runOnLoad) {
-            for (const widget of this.getAllGroupRoots(this.rootInterface)) this.triggerOnLoad(widget);
+        if (root.runOnLoad) {
+            const loading = this.triggerOnLoad(this.getAllGroupRoots(this.rootInterface), current);
+            if (loading instanceof Promise) await loading;
+            if (!current()) return;
         }
         this.layoutRoot();
     }
 
-    triggerOnLoad(widget) {
-        const scriptId = widget.onLoad?.[0];
-        if (typeof scriptId === "number" && scriptId > 0) this.onLoadListener?.(scriptId, widget);
-        for (const child of widget.children ?? []) {
-            if (child) this.triggerOnLoad(child);
+    *onLoadWidgets(roots) {
+        for (const widget of roots) {
+            if (!widget) continue;
+            if (widget.onLoad?.[0] > 0) yield widget;
+            if (widget.children) yield* this.onLoadWidgets(widget.children);
+            yield* this.onLoadWidgets(this.getStaticChildrenByParentUid(widget.uid));
         }
-        for (const child of this.getStaticChildrenByParentUid(widget.uid)) this.triggerOnLoad(child);
+    }
+
+    triggerOnLoad(roots, current) {
+        const widgets = this.onLoadWidgets(roots);
+        const resume = () => {
+            while (current()) {
+                const {value: widget, done} = widgets.next();
+                if (done) return;
+                const result = this.onLoadListener?.(widget.onLoad[0], widget);
+                if (result instanceof Promise) return result.then(resume);
+            }
+        };
+        return resume();
     }
 }

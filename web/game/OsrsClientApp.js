@@ -4,7 +4,7 @@ import { handleInboundSync } from "../network/serverConnection/handlers/inboundS
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
 import { sendResumeCountDialog } from "../network/serverConnection/outgoing/bank.js";
-import { sendCloseModal, sendIfTriggerOpLocal, sendResumeNameDialog, sendResumePauseButton } from "../network/serverConnection/outgoing/widgets.js";
+import { sendCloseModal, sendIfTriggerOpLocal, sendResumeNameDialog, sendResumePauseButton, sendWidgetAction } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
 import { pickRendererType } from "./GameRenderers.js";
 import { GameContainer } from "./GameContainer.js";
@@ -252,6 +252,8 @@ renderer.inputManager.setIdleLogoutMinutes(osrsClient.deviceOptions.get(DEVICE_O
 osrsClient.bindFullscreen();
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
+osrsClient.sendWidgetAction = ({widgetId, opId, slot, itemId}, mountId) =>
+    sendWidgetAction(connection, widgetId, opId, slot, itemId, 0, mountId);
 osrsClient.closeModal = () => sendCloseModal(connection);
 osrsClient.sendIfTriggerOpLocal = (...args) => sendIfTriggerOpLocal(connection, ...args);
 osrsClient.sendResumeCountDialog = (amount, promptId) => sendResumeCountDialog(connection, amount, promptId);

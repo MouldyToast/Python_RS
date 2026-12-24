@@ -4,8 +4,8 @@ export function processWidgetShortcutInput(manager, event, handleAction, vm) {
     const mask = Number(event.ctrlKey) | (Number(event.altKey) << 1) | (Number(event.shiftKey) << 2);
     for (const widget of [...manager.groups.values()].flatMap(group => [...group.widgets.values()])) {
         const {widgetKeyInputMode: mode, widgetKeyInputTarget: target} = vm ?? {};
-        const uid = widget.id ?? widget.uid;
-        if (mode === 1 || (mode === 2 && uid >>> 16 !== target) || (mode === 3 && uid !== target)) continue;
+        const component = widget.fileId === -1 ? widget.parentUid ?? widget.uid : widget.uid;
+        if (mode === 1 || (mode === 2 && component >>> 16 !== target) || (mode === 3 && component !== target)) continue;
         if (!widget.hasKeyBindings || manager.isEffectivelyHidden(widget.uid)) continue;
         for (const binding of widget.opKeys ?? []) {
             if (!binding) continue;

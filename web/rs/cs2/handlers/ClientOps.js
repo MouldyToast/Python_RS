@@ -17,16 +17,20 @@ function getSafeBounds(ctx) {
 
 
 export function registerClientOps(handlers) {
-    handlers.set(Opcodes.SETKEYINPUTMODE_ALL, ctx => { ctx.widgetKeyInputMode = 0; });
-    handlers.set(Opcodes.SETKEYINPUTMODE_NONE, ctx => { ctx.widgetKeyInputMode = 1; });
+    handlers.set(Opcodes.SETKEYINPUTMODE_ALL, ctx => { ctx.cs2Vm.widgetKeyInputMode = 0; });
+    handlers.set(Opcodes.SETKEYINPUTMODE_NONE, ctx => { ctx.cs2Vm.widgetKeyInputMode = 1; });
+    handlers.set(Opcodes.SETKEYINPUTMODE_COMPONENT, ctx => {
+        ctx.cs2Vm.widgetKeyInputMode = 3;
+        ctx.cs2Vm.widgetKeyInputTarget = ctx.popInt();
+    });
     handlers.set(Opcodes.SETKEYINPUTMODE_INTERFACE, ctx => {
-        ctx.widgetKeyInputMode = 2;
-        ctx.widgetKeyInputTarget = ctx.popInt();
+        ctx.cs2Vm.widgetKeyInputMode = 2;
+        ctx.cs2Vm.widgetKeyInputTarget = ctx.popInt();
     });
     handlers.set(Opcodes.SETKEYINPUTMODE_ACTIVECOMPONENT, (ctx, intOp) => {
         const widget = intOp === 1 ? ctx.dotWidget : ctx.activeWidget;
-        ctx.widgetKeyInputMode = 3;
-        ctx.widgetKeyInputTarget = widget?.id ?? widget?.uid ?? -1;
+        ctx.cs2Vm.widgetKeyInputMode = 3;
+        ctx.cs2Vm.widgetKeyInputTarget = widget?.fileId === -1 ? widget.parentUid ?? widget.uid : widget?.uid ?? -1;
     });
     for (const [offset, getObj, getNum, total] of [
         [0, Opcodes.INV_GETOBJ, Opcodes.INV_GETNUM, Opcodes.INV_TOTAL],
@@ -36,20 +40,20 @@ export function registerClientOps(handlers) {
             ctx.intStackSize -= 2;
             const id = ctx.intStack[ctx.intStackSize];
             const slot = ctx.intStack[ctx.intStackSize + 1];
-            ctx.pushInt(ctx.context.getInventory?.(id + offset)?.[slot]?.itemId ?? -1);
+            ctx.pushInt(ctx.getInventory?.(id + offset)?.[slot]?.itemId ?? -1);
         });
         handlers.set(getNum, ctx => {
             ctx.intStackSize -= 2;
             const id = ctx.intStack[ctx.intStackSize];
             const slot = ctx.intStack[ctx.intStackSize + 1];
-            ctx.pushInt(ctx.context.getInventory?.(id + offset)?.[slot]?.count ?? 0);
+            ctx.pushInt(ctx.getInventory?.(id + offset)?.[slot]?.count ?? 0);
         });
         handlers.set(total, ctx => {
             ctx.intStackSize -= 2;
             const id = ctx.intStack[ctx.intStackSize];
             const itemId = ctx.intStack[ctx.intStackSize + 1];
             let count = 0;
-            for (const item of ctx.context.getInventory?.(id + offset) ?? []) {
+            for (const item of ctx.getInventory?.(id + offset) ?? []) {
                 if (item?.itemId === itemId) count += item.count;
             }
             ctx.pushInt(count);
@@ -57,21 +61,21 @@ export function registerClientOps(handlers) {
     }
     handlers.set(Opcodes.INV_SIZE, ctx => {
         const id = ctx.popInt();
-        ctx.pushInt(ctx.context.getInventorySize?.(id) ?? ctx.context.invTypeLoader?.load(id)?.size ?? 0);
+        ctx.pushInt(ctx.getInventorySize?.(id) ?? ctx.invTypeLoader?.load(id)?.size ?? 0);
     });
     handlers.set(Opcodes.KEYHELD, ctx => {
         const key = ctx.popInt();
-        ctx.pushInt(ctx.context.isKeyHeld?.(key) ? 1 : 0);
+        ctx.pushInt(ctx.isKeyHeld?.(key) ? 1 : 0);
     });
-    handlers.set(Opcodes.GETREMOVEROOFS, ctx => ctx.pushInt(ctx.context.getRoofsHidden?.() ? 1 : 0));
+    handlers.set(Opcodes.GETREMOVEROOFS, ctx => ctx.pushInt(ctx.getRoofsHidden?.() ? 1 : 0));
     handlers.set(Opcodes.SETREMOVEROOFS, ctx => {
         const hidden = ctx.popInt() === 1;
-        ctx.context.setRoofsHidden?.(hidden);
+        ctx.setRoofsHidden?.(hidden);
         ctx.varManager?.setVarbit(VARBIT_ROOF_REMOVAL, Number(hidden));
     });
     handlers.set(Opcodes.SETSHIFTCLICKDROP, ctx => {
         const enabled = ctx.popInt() === 1;
-        ctx.context.setShiftClickDrop?.(enabled);
+        ctx.setShiftClickDrop?.(enabled);
     });
     handlers.set(Opcodes.SETSIMULATEDSHIFTACTIVE, ctx => {
         ctx.simulatedShiftActive = ctx.popInt() === 1;
@@ -79,27 +83,27 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.GETTAPTODROP, ctx => ctx.pushInt(ctx.simulatedShiftActive ? 1 : 0));
     handlers.set(Opcodes.STAT, ctx => {
         const skillId = ctx.popInt();
-        ctx.pushInt(ctx.context.getStat?.(skillId)?.level ?? 1);
+        ctx.pushInt(ctx.getStat?.(skillId)?.level ?? 1);
     });
     handlers.set(Opcodes.STAT_BASE, ctx => {
         const skillId = ctx.popInt();
-        ctx.pushInt(ctx.context.getStat?.(skillId)?.baseLevel ?? 1);
+        ctx.pushInt(ctx.getStat?.(skillId)?.baseLevel ?? 1);
     });
-    handlers.set(Opcodes.IF_CLOSE, ctx => ctx.context.closeModal?.());
+    handlers.set(Opcodes.IF_CLOSE, ctx => ctx.deferIfClose());
     handlers.set(Opcodes.RESUME_COUNTDIALOG, ctx => {
         const text = ctx.popString();
         const amount = /^[+-]?[0-9]+$/.test(text) ? Number(text) : 0;
-        ctx.context.sendResumeCountDialog?.(amount >= -2147483648 && amount <= 2147483647 ? amount : 0);
+        ctx.sendResumeCountDialog?.(amount >= -2147483648 && amount <= 2147483647 ? amount : 0);
     });
-    handlers.set(Opcodes.RESUME_NAMEDIALOG, ctx => ctx.context.sendResumeNameDialog?.(ctx.popString()));
+    handlers.set(Opcodes.RESUME_NAMEDIALOG, ctx => ctx.sendResumeNameDialog?.(ctx.popString()));
     handlers.set(Opcodes.LOGOUT, ctx => {
         // WidgetActionRouter sends the originating component after its onOp listener.
-        if (ctx.currentFrame.script.id !== LOGOUT_OP) ctx.context.requestLogout?.();
+        if (ctx.currentScriptId !== LOGOUT_OP) ctx.requestLogout?.();
     });
-    handlers.set(Opcodes.STAT_XP, ctx => ctx.pushInt(ctx.context.getStat?.(ctx.popInt())?.xp ?? 0));
+    handlers.set(Opcodes.STAT_XP, ctx => ctx.pushInt(ctx.getStat?.(ctx.popInt())?.xp ?? 0));
     handlers.set(Opcodes.MAP_WORLD, ctx => ctx.pushInt(301));
-    handlers.set(Opcodes.RUNWEIGHT_VISIBLE, ctx => ctx.pushInt(ctx.context.getWeight?.() ?? 0));
-    handlers.set(Opcodes.RUNENERGY_VISIBLE, ctx => ctx.pushInt(Math.floor((ctx.context.getRunEnergy?.() ?? 10000) / 100)));
+    handlers.set(Opcodes.RUNWEIGHT_VISIBLE, ctx => ctx.pushInt(ctx.getWeight?.() ?? 0));
+    handlers.set(Opcodes.RUNENERGY_VISIBLE, ctx => ctx.pushInt(Math.floor((ctx.getRunEnergy?.() ?? 10000) / 100)));
     handlers.set(Opcodes.VIEWPORT_GETEFFECTIVESIZE, ctx => {
         // The world uses the full canvas in the resizable layout.
         ctx.pushInt(ctx.canvasWidth);
@@ -137,10 +141,10 @@ export function registerClientOps(handlers) {
         ctx.intStackSize -= 2;
         const pitch = ctx.intStack[ctx.intStackSize];
         const yaw = ctx.intStack[ctx.intStackSize + 1];
-        ctx.context.setCameraAngles?.(pitch, yaw);
+        ctx.setCameraAngles?.(pitch, yaw);
     });
-    handlers.set(Opcodes.CAM_GETANGLE_XA, ctx => ctx.pushInt(ctx.context.getCameraAngles?.()?.pitch ?? 128));
-    handlers.set(Opcodes.CAM_GETANGLE_YA, ctx => ctx.pushInt(ctx.context.getCameraAngles?.()?.yaw ?? 0));
+    handlers.set(Opcodes.CAM_GETANGLE_XA, ctx => ctx.pushInt(ctx.getCameraAngles?.()?.pitch ?? 128));
+    handlers.set(Opcodes.CAM_GETANGLE_YA, ctx => ctx.pushInt(ctx.getCameraAngles?.()?.yaw ?? 0));
     handlers.set(Opcodes.CAM_SETFOLLOWHEIGHT, ctx => {
         ctx.cameraFollowHeight = Math.max(0, ctx.popInt());
     });
@@ -165,7 +169,7 @@ export function registerClientOps(handlers) {
     ]) handlers.set(opcode, ctx => {
         ctx.intStackSize -= 5;
         const i = ctx.intStackSize;
-        ctx.context.modelHighlights?.[kind]?.configure(ctx.intStack[i], ctx.intStack[i + 1],
+        ctx.modelHighlights?.[kind]?.configure(ctx.intStack[i], ctx.intStack[i + 1],
             ctx.intStack[i + 2], ctx.intStack[i + 3], ctx.intStack[i + 4]);
     });
     for (const [kind, on, clear] of [
@@ -176,18 +180,18 @@ export function registerClientOps(handlers) {
             ctx.intStackSize -= 2;
             const id = ctx.intStack[ctx.intStackSize];
             const slot = ctx.intStack[ctx.intStackSize + 1];
-            ctx.context.modelHighlights?.[kind]?.set(slot, id, 0, true);
+            ctx.modelHighlights?.[kind]?.set(slot, id, 0, true);
         });
         handlers.set(clear, ctx => {
             const slot = ctx.popInt();
-            ctx.context.modelHighlights?.[kind]?.clear(slot);
+            ctx.modelHighlights?.[kind]?.clear(slot);
         });
     }
     handlers.set(Opcodes.HIGHLIGHT_LOCTYPE_OFF, ctx => {
         ctx.intStackSize -= 2;
         const id = ctx.intStack[ctx.intStackSize];
         const slot = ctx.intStack[ctx.intStackSize + 1];
-        ctx.context.modelHighlights?.locType?.set(slot, id, 0, false);
+        ctx.modelHighlights?.locType?.set(slot, id, 0, false);
     });
     handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_ON, ctx => { ctx.intStackSize -= 2; });
     handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_OFF, ctx => { ctx.intStackSize -= 2; });
@@ -198,7 +202,7 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.HIGHLIGHT_GROUP_SETUP, ctx => { ctx.intStackSize -= 5; });
     handlers.set(Opcodes.HIGHLIGHT_TILE_CLEAR, ctx => {
         const slot = ctx.popInt();
-        ctx.context.clearTileHighlights?.(slot);
+        ctx.clearTileHighlights?.(slot);
     });
     handlers.set(Opcodes.HIGHLIGHT_TILE_SETUP, ctx => {
         ctx.intStackSize -= 5;
@@ -207,20 +211,20 @@ export function registerClientOps(handlers) {
         const thickness = ctx.intStack[ctx.intStackSize + 2];
         const alphaPercent = ctx.intStack[ctx.intStackSize + 3];
         const flags = ctx.intStack[ctx.intStackSize + 4];
-        ctx.context.configureTileHighlight?.(slot, color >= 0 ? color : undefined, thickness, alphaPercent, flags);
+        ctx.configureTileHighlight?.(slot, color >= 0 ? color : undefined, thickness, alphaPercent, flags);
     });
     handlers.set(Opcodes.CLIENT_VERSION, ctx => {
         ctx.pushInt(243);
         ctx.pushInt(0);
     });
-    handlers.set(Opcodes.MINIMAP_SETZOOMABLE, ctx => { const enabled = ctx.popInt() === 1; ctx.context.setMinimapZoomable?.(enabled); });
+    handlers.set(Opcodes.MINIMAP_SETZOOMABLE, ctx => { const enabled = ctx.popInt() === 1; ctx.setMinimapZoomable?.(enabled); });
     handlers.set(Opcodes.MINIMAP_SETICONZOOMLIMIT, ctx => {
         const limit = ctx.popInt();
-        ctx.context.setMinimapIconZoomLimit(limit);
+        ctx.setMinimapIconZoomLimit(limit);
     });
     handlers.set(Opcodes.STRINGVECTOR_CONTAINS, ctx => {
         const alternate = ctx.popInt(), ignoreCase = ctx.popInt();
-        const vector = ctx.context.stringVectors?.get(ctx.popInt()) ?? [];
+        const vector = ctx.stringVectors?.get(ctx.popInt()) ?? [];
         const value = ctx.popString() ?? "";
         const found = ignoreCase || alternate
             ? vector.some(entry => entry.toLowerCase() === value.toLowerCase())
@@ -228,7 +232,7 @@ export function registerClientOps(handlers) {
         ctx.pushInt(found ? 1 : 0);
     });
     handlers.set(Opcodes.STRINGVECTOR_CLEAR, ctx => {
-        const vectors = ctx.context.stringVectors ??= new Map();
+        const vectors = ctx.stringVectors ??= new Map();
         vectors.set(ctx.popInt(), []);
     });
     // TSPS exposes an empty loot history and ignore lists on login.
@@ -241,16 +245,16 @@ export function registerClientOps(handlers) {
         ctx.pushInt(0);
     });
     handlers.set(Opcodes.MINIMENU_TOGGLESCROLL, ctx => {
-        ctx.context.minimenuScrollEnabled = !ctx.context.minimenuScrollEnabled;
+        ctx.minimenuScrollEnabled = !ctx.minimenuScrollEnabled;
     });
-    handlers.set(Opcodes.MINIMENU_GETSCROLL, ctx => ctx.pushInt(ctx.context.minimenuScrollEnabled ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_GETSCROLL, ctx => ctx.pushInt(ctx.minimenuScrollEnabled ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_SETBLOCKMODE, ctx => {
         const mode = ctx.popInt(), block = ctx.popInt();
-        if (block >= 0) ctx.context.setMinimenuBlockMode(block, mode);
+        if (block >= 0) ctx.setMinimenuBlockMode(block, mode);
     });
-    handlers.set(Opcodes.MINIMAP_GETZOOM, ctx => ctx.pushInt(ctx.context.getMinimapZoom?.() ?? 4));
-    handlers.set(Opcodes.MINIMAP_SETZOOM, ctx => { const zoom = ctx.popInt(); ctx.context.setMinimapZoom?.(zoom); });
-    handlers.set(Opcodes.IDLETIMER_GET, ctx => ctx.pushInt(ctx.context.getIdleTimerRemainingMs?.() ?? 0x7fffffff));
+    handlers.set(Opcodes.MINIMAP_GETZOOM, ctx => ctx.pushInt(ctx.getMinimapZoom?.() ?? 4));
+    handlers.set(Opcodes.MINIMAP_SETZOOM, ctx => { const zoom = ctx.popInt(); ctx.setMinimapZoom?.(zoom); });
+    handlers.set(Opcodes.IDLETIMER_GET, ctx => ctx.pushInt(ctx.getIdleTimerRemainingMs?.() ?? 0x7fffffff));
     handlers.set(Opcodes.TRANSLATIONS_SET, ctx => {
         const text = ctx.popString(), key = ctx.popString();
         ctx.widgetManager.textMacros.set(key, text);
@@ -265,17 +269,17 @@ export function registerClientOps(handlers) {
         const id = ctx.intStack[ctx.intStackSize];
         const value = ctx.intStack[ctx.intStackSize + 1];
         (ctx.gameOptions ??= new Map()).set(id, value);
-        ctx.context.setGameOption?.(id, value);
+        ctx.setGameOption?.(id, value);
     });
     handlers.set(Opcodes.DEVICEOPTION_SET, ctx => {
         ctx.intStackSize -= 2;
         const id = ctx.intStack[ctx.intStackSize];
         const value = ctx.intStack[ctx.intStackSize + 1];
-        ctx.context.setDeviceOption?.(id, value);
+        ctx.setDeviceOption?.(id, value);
     });
     handlers.set(Opcodes.DEVICEOPTION_GET, ctx => {
         const id = ctx.popInt();
-        ctx.pushInt(ctx.context.getDeviceOption?.(id) ?? 0);
+        ctx.pushInt(ctx.getDeviceOption?.(id) ?? 0);
     });
     const mobileUiZoom = ctx => isMobileClient(ctx.widgetManager.rootInterface) || ctx.varManager.getVarbit(OSM_SIMULATE_VARBIT) === 1;
     handlers.set(Opcodes.DEVICEOPTION_GETRANGE, ctx => {
@@ -287,40 +291,40 @@ export function registerClientOps(handlers) {
             ctx.pushInt(100);
         }
     });
-    handlers.set(Opcodes.UIZOOM_SET, ctx => ctx.context.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING,
+    handlers.set(Opcodes.UIZOOM_SET, ctx => ctx.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING,
         normalizeOsrsInterfaceScalingPercent(ctx.popInt(), mobileUiZoom(ctx))));
     handlers.set(Opcodes.UIZOOM_GET, ctx => {
         const mobile = mobileUiZoom(ctx);
-        ctx.pushInt(normalizeOsrsInterfaceScalingPercent(ctx.context.getDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING) ??
+        ctx.pushInt(normalizeOsrsInterfaceScalingPercent(ctx.getDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING) ??
             getDefaultInterfaceScalingPercent(mobile), mobile));
     });
-    handlers.set(Opcodes.UIZOOM_RESET, ctx => ctx.context.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING,
+    handlers.set(Opcodes.UIZOOM_RESET, ctx => ctx.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING,
         getDefaultInterfaceScalingPercent(mobileUiZoom(ctx))));
     handlers.set(Opcodes.UIZOOM_GETDEFAULT, ctx => ctx.pushInt(getDefaultInterfaceScalingPercent(mobileUiZoom(ctx))));
     handlers.set(Opcodes.STAFFMODLEVEL, ctx => ctx.pushInt(0));
-    handlers.set(Opcodes.MOBILE_KEYBOARDHIDE, ctx => ctx.context.hideMobileKeyboard?.());
-    handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.context.membersWorld === false ? 0 : 1));
-    handlers.set(Opcodes.MOUSE_GETX, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.x ?? -1)));
-    handlers.set(Opcodes.MOUSE_GETY, ctx => ctx.pushInt(Math.floor(ctx.context.getWidgetPointer?.()?.y ?? -1)));
-    const getMinMenuSnapshot = ctx => ctx.context.getMinMenuSnapshot?.();
+    handlers.set(Opcodes.MOBILE_KEYBOARDHIDE, ctx => ctx.hideMobileKeyboard?.());
+    handlers.set(Opcodes.MAP_MEMBERS, ctx => ctx.pushInt(ctx.membersWorld === false ? 0 : 1));
+    handlers.set(Opcodes.MOUSE_GETX, ctx => ctx.pushInt(Math.floor(ctx.getWidgetPointer?.()?.x ?? -1)));
+    handlers.set(Opcodes.MOUSE_GETY, ctx => ctx.pushInt(Math.floor(ctx.getWidgetPointer?.()?.y ?? -1)));
+    const getMinMenuSnapshot = ctx => ctx.getMinMenuSnapshot?.();
     handlers.set(Opcodes.MINIMENU_TYPE, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.type ?? 0));
     handlers.set(Opcodes.MINIMENU_ENTRY, ctx => {
         const snapshot = getMinMenuSnapshot(ctx);
         ctx.pushString(snapshot?.option ?? "");
         ctx.pushString(snapshot?.target ?? "");
     });
-    handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(ctx.context.isMinMenuOpen?.() ? 1 : 0));
+    handlers.set(Opcodes.MINIMENU_ISOPEN, ctx => ctx.pushInt(ctx.isMinMenuOpen?.() ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_FINDCOMPONENT, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.hasComponentHover ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_FINDOBJ, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.type === 4 ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_FINDPLAYER, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.type === 6 ? 1 : 0));
     handlers.set(Opcodes.MINIMENU_NUMOPS, ctx => ctx.pushInt(getMinMenuSnapshot(ctx)?.numOps ?? 0));
-    handlers.set(Opcodes.REBOOTTIMER, ctx => ctx.pushInt(ctx.context.rebootTimer ?? 0));
+    handlers.set(Opcodes.REBOOTTIMER, ctx => ctx.pushInt(ctx.rebootTimer ?? 0));
     handlers.set(Opcodes.CLIENTCLOCK, (ctx) => {
         ctx.pushInt(ctx.getClientClock());
     });
 
     handlers.set(Opcodes.COORD, ctx => {
-        const position = ctx.context.getPlayerPosition?.();
+        const position = ctx.getPlayerPosition?.();
         ctx.pushInt(position ? (position.level << 28) | (position.x << 14) | position.z : -1);
     });
 
@@ -390,12 +394,12 @@ export function registerClientOps(handlers) {
 
     handlers.set(Opcodes.MES, ctx => {
         const text = ctx.stringStack[--ctx.stringStackSize];
-        ctx.context.getChatHistory?.()?.addMessage(0, text);
+        ctx.getChatHistory?.()?.addMessage(0, text);
     });
 
     handlers.set(Opcodes.MES_TYPED, ctx => {
         const text = ctx.stringStack[--ctx.stringStackSize];
         const type = ctx.popInt();
-        ctx.context.getChatHistory?.()?.addMessage(type, text);
+        ctx.getChatHistory?.()?.addMessage(type, text);
     });
 }

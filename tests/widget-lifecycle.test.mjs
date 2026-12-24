@@ -29,7 +29,7 @@ async function fixture() {
 function createChild(manager, parent, type, slot) {
     const vm = new Cs2Vm({widgetManager: manager});
     for (const value of [parent.uid, type, slot, 0]) vm.pushInt(value);
-    vm.handlers.get(Opcodes.CC_CREATE)(vm, 0);
+    vm.handlers.get(Opcodes.CC_CREATE)(vm.createHandlerContext(), 0);
     return vm.activeWidget;
 }
 
@@ -119,30 +119,31 @@ test("cache 999 array construction, typed push, join and checked signed long ope
     registerVarOps(ops);
     registerLongOps(ops);
     vm.run({id: 1, instructions: [Opcodes.RETURN], intOperands: [0], stringOperands: [null], localIntCount: 0, localObjCount: 0});
+    const ctx = vm.cachedHandlerContext;
     for (const value of [115, 0, -1]) vm.pushInt(value);
-    ops.get(8022)(vm);
+    ops.get(8022)(ctx);
     const array = vm.popString();
     for (const text of ["Tracking from", "Total XP"]) {
         vm.pushString(array);
         vm.pushString(text);
         vm.pushInt(2);
-        ops.get(8024)(vm);
+        ops.get(8024)(ctx);
     }
     vm.pushString(array);
     vm.pushString("|");
-    ops.get(8019)(vm);
+    ops.get(8019)(ctx);
     assert.equal(vm.popString(), "Tracking from|Total XP");
     for (const value of [105, 0, 5001]) vm.pushInt(value);
-    assert.throws(() => ops.get(8022)(vm), RangeError);
+    assert.throws(() => ops.get(8022)(ctx), RangeError);
     vm.pushLong(12n);
     vm.pushLong(5n);
-    ops.get(4038)(vm);
+    ops.get(4038)(ctx);
     vm.pushLong(100n);
-    ops.get(4039)(vm);
+    ops.get(4039)(ctx);
     assert.equal(vm.popLong(), 700n);
     vm.pushLong(1n << 62n);
     vm.pushLong(2n);
-    assert.throws(() => ops.get(4039)(vm));
+    assert.throws(() => ops.get(4039)(ctx));
 });
 
 test("replacing or closing an in-flight group never resurrects its listeners", async () => {
@@ -348,7 +349,7 @@ test("component slots follow nested layers through copy, replacement and unload"
     const vm = new Cs2Vm({widgetManager: manager});
     const run = (op, ...args) => {
         for (const value of args) vm.pushInt(value);
-        vm.handlers.get(op)(vm, 0);
+        vm.handlers.get(op)(vm.createHandlerContext(), 0);
         return vm.activeWidget;
     };
     const layer = run(Opcodes.CC_CREATE, child, 0, 4, 0);
@@ -386,28 +387,29 @@ test("component slots follow nested layers through copy, replacement and unload"
 test("chat listener and operation changes invalidate interaction only, even with a registered root", async () => {
     const {manager} = await fixture();
     const vm = new Cs2Vm({widgetManager: manager});
+    const ctx = vm.createHandlerContext();
     const widget = vm.activeWidget = manager.getWidgetByUid(host);
     manager.registerRootWidget(widget);
     manager.consumeAllRootDirty();
     widget.__interactionSnapshot = {};
     vm.pushInt(663);
     vm.pushString("");
-    vm.handlers.get(Opcodes.CC_SETONCHATTRANSMIT)(vm, 0);
+    vm.handlers.get(Opcodes.CC_SETONCHATTRANSMIT)(ctx, 0);
     assert.equal(widget.__interactionSnapshot, undefined);
     assert.deepEqual(widget.onChatTransmit, [663]);
     vm.pushInt(1);
     vm.pushString("Examine");
-    vm.handlers.get(Opcodes.CC_SETOP)(vm, 0);
+    vm.handlers.get(Opcodes.CC_SETOP)(ctx, 0);
     assert.deepEqual(widget.actions, ["Examine"]);
     vm.pushInt(host);
-    vm.handlers.get(Opcodes.IF_CLEAROPS)(vm);
+    vm.handlers.get(Opcodes.IF_CLEAROPS)(ctx);
     assert.equal(widget.__interactionRevision, 3);
     assert.deepEqual(widget.actions, []);
     assert.equal(manager.isAnyRootDirty(), false);
     assert.equal(manager.preciseDirtyWidgets.size, 0);
     assert.equal(manager.dirtyLayoutWidgets.size, 0);
     vm.pushString("Changed");
-    vm.handlers.get(Opcodes.CC_SETTEXT)(vm, 0);
+    vm.handlers.get(Opcodes.CC_SETTEXT)(ctx, 0);
     assert.deepEqual([...manager.dirtyRoots], [0]);
     manager.consumeAllRootDirty();
     manager.invalidateWidgetRender({uid: 1, parentUid: -1, groupId: 0});
