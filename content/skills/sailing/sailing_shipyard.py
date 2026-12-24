@@ -15,7 +15,7 @@ from api.player_output.ui_api import (
 )
 from api.player_output.interfaces import IfEvent
 from engine.game.player_queue import cancel_action, clear_timer, has_action, is_delayed, queue_action, set_timer
-from engine.game.movement import run_movement, telejump
+from engine.game.movement import action_position, run_movement, telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
 from api.instances.instance_region import InstanceRegion, get_region_manager
 from api.instances.placement_edit import PlacementEdit
@@ -422,8 +422,7 @@ class BoatCustomisation:
 
     def current(self, session, server):
         if self.edit is not None:
-            return (_facility_edit_current(session, self.edit, server)
-                    and self.region.contains(session.cur_x, session.cur_z))
+            return _facility_edit_current(session, self.edit, server)
         return (getattr(session, "_shipyard_active", False)
                 and session._shipyard_region is self.region
                 and session._shipyard_boat_type is self.model
@@ -542,8 +541,10 @@ def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
     if (not getattr(session, "_shipyard_active", False) or region is None
             or getattr(session, "_shipyard_boat_type", None) is not boat_type
             or getattr(session, "_shipyard_boat_slot", None) != boat_slot
-            or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12
-            or server.sailing_content.facilities.get_hotspot(boat_type.key, hotspot) is None):
+            or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12):
+        return None
+    definition = server.sailing_content.facilities.get_hotspot(boat_type.key, hotspot)
+    if definition is None or definition.level != session.cur_level:
         return None
     return PlacementEdit(region, boat_type, boat_slot, hotspot,
                          session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot)))
@@ -551,8 +552,9 @@ def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
 
 def _facility_edit_current(session, edit, server):
     current = _capture_facility_edit(session, edit.model, edit.slot, edit.index, server)
-    return current is not None and edit.matches(current.region, current.model, current.slot,
-                                                current.original_value)
+    return (current is not None
+            and edit.matches(current.region, current.model, current.slot, current.original_value)
+            and edit.region.contains(session.cur_x, session.cur_z))
 
 
 def _build_requirement_refusal(session, requirements, inventory, material_message, *, already_fitted=False):
@@ -598,12 +600,12 @@ def _facility_tools_box(session, edit, server):
     close_modals(session)
 
     def reopen():
-        position = (session.cur_x, session.cur_z, session.cur_level)
+        position = action_position(session)
         closed = session.open_modal_ifaces
 
         def next_tick(s):
             if (s.open_modal_ifaces is closed and not has_chat_dialog(s)
-                    and (s.cur_x, s.cur_z, s.cur_level) == position):
+                    and action_position(s) == position):
                 _open_customisation(s, server, edit)
         queue_action(session, 1, next_tick)
 
@@ -641,11 +643,11 @@ def _handle_facility_build_trigger(session, row, server):
         return
 
     _facility_build_close(session)
-    _queue_facility_edit(session, edit, lambda player: _facility_build_commit(
+    _queue_facility_edit(session, lambda player: _facility_build_commit(
         player, edit, option_index, facility, server))
 
 
-def _queue_facility_edit(session, edit, apply):
+def _queue_facility_edit(session, apply):
     _set_varbit(session, VB_BUSY, 1)
     _flush_varps(session)
 
@@ -653,8 +655,7 @@ def _queue_facility_edit(session, edit, apply):
         _set_varbit(player, VB_BUSY, 0)
         if not getattr(player, "logged_in", True):
             return
-        if edit.region.contains(player.cur_x, player.cur_z):
-            apply(player)
+        apply(player)
         _flush_varps(player)
 
     queue_action(session, 1, commit, key=_FACILITY_EDIT)
@@ -1006,7 +1007,7 @@ def _do_remove(session, edit, server):
 
     session.player_info_state.set_sequence(SEQ_REMOVE)
     _synth_sound(session, SYNTH_REMOVE)
-    _queue_facility_edit(session, edit, lambda player: _facility_remove_commit(player, edit, server))
+    _queue_facility_edit(session, lambda player: _facility_remove_commit(player, edit, server))
 
 
 def _facility_remove_commit(session, edit, server):

@@ -106,6 +106,30 @@ class AgilityRoutes(MapTestCase):
         self.advance(2)
         self.assertEqual(awards, [(3315, 3163)])
 
+    def test_replaced_zipline_cannot_pay_after_the_floor_change(self):
+        player = self.start_zipline()
+        awards = self.reward_tiles(player, 4800)
+        self.advance(2)
+        self.assertEqual(player.cur_level, 1)
+        self.world.loc_add(3302, 3163, 3, 14403, 10, 3)
+        self.advance(14)
+        self.assertFalse(is_delayed(player))
+        self.assertIsNone(player.player_info_state.bas_override)
+        self.assertEqual(player.agility_stage, 3)
+        self.assertEqual(awards, [])
+
+    def test_same_floor_displacement_interrupts_forced_walk_and_restores_bas(self):
+        player = self.player_at(2474, 3436)
+        awards = self.reward_tiles(player, 750)
+        self.click(23145, 2474, 3435)
+        self.advance(2)
+        self.assertTrue(is_delayed(player))
+        player.cur_x += 1
+        self.advance(9)
+        self.assertFalse(is_delayed(player))
+        self.assertIsNone(player.player_info_state.bas_override)
+        self.assertEqual(awards, [])
+
     def test_zipline_interruption_discards_remaining_steps_and_reward(self):
         for elapsed in (2, 0, 1, 12, 13):
             with self.subTest(elapsed=elapsed):

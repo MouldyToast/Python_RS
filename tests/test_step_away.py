@@ -194,6 +194,16 @@ class StepAwayTest(BankTestCase):
         self.assertEqual(inv[slot], (10008, 1))
         self.assertFalse(hunter._at)
 
+    def test_net_reset_cannot_rebind_to_an_identical_sapling_before_payment(self):
+        player, hunter, due = self.reset_trap(net=True)
+        world = self.server.loc_world
+        world.loc_add(*NORTH, 0, 9341, 10, 0)
+        self.bus.publish_unbound("player_tick", session=player, tick=due)
+        self.assertIsNone(player._hunter_relay)
+        self.assertIsNone(getattr(player, "_hunter_build", None))
+        self.assertNotIn((*NORTH, 0), hunter._at)
+        self.assertEqual([inv_count(_get_inv(player), item) for item in (954, 303)], [1, 1])
+
     def test_net_reset_commits_materials_until_build_or_refund(self):
         for raced in (False, True):
             with self.subTest(raced=raced):
@@ -332,7 +342,8 @@ class StepAwayTest(BankTestCase):
         self.assertEqual(world.live_loc_is(*tile, loc), (10, 1))
         self.assertEqual(camp._campfire_remaining(*tile), 102)
         world.begin_cycle(201)
-        camp._extend_campfire(*tile, loc, 10, 1, 110)
+        from content.skills.firemaking.campfire_defs import CAMPFIRE_MAX_TICKS
+        world.capture_loc(*tile, loc).extend(110, CAMPFIRE_MAX_TICKS)
         self.assertEqual(camp._campfire_remaining(*tile), 112)
         world.process_reverts(301, {})
         self.assertIsNone(self.ground.find(592, *tile))
@@ -340,6 +351,40 @@ class StepAwayTest(BankTestCase):
         world.process_reverts(313, {})
         self.assertEqual(self.ground.find(592, *tile).count, 1)
         self.assertIsNone(world.remaining_ticks(*tile, 10))
+
+    def test_tenders_share_extensions_but_cannot_spend_on_an_identical_new_fire(self):
+        first = self.setup_tile()
+        second, _ = self.new_player("tender")
+        second.cur_x, second.cur_z, second.cur_level = 3205, 3204, 0
+        second.stats = init_stats()
+        second.combat = CombatState()
+        second.player_info_state = PlayerInfoState(2)
+        self.server.dumps_loader = self.loader
+        camp = CampfirePlugin()
+        camp.startup(self.bus, self.server)
+        loc = camp._fire_to_campfire_id[5249]
+        tile = (*NORTH, 0)
+        world = self.server.loc_world
+        world.begin_cycle(100)
+        fire = world.place_loc(*tile, loc, 10, 1, duration=5)
+        info = dict(id=loc, x=NORTH[0], z=NORTH[1], obj=1511)
+        for player in (first, second):
+            _get_inv(player)[:3] = [(590, 1), (1511, 1), (1511, 1)]
+            self.bus.publish("loc_u_obj", 1511, session=player, info=info)
+        with patch("api.skills.skill_xp.stat_advance") as xp:
+            for player in (first, second):
+                self.bus.publish_unbound("player_tick", session=player, tick=101)
+            self.assertTrue(fire.active)
+            self.assertEqual(xp.call_count, 2)
+            self.assertEqual(camp._campfire_remaining(*tile), 5 + 2 * camp._logs[1511].log_ticks)
+            world.place_loc(*tile, loc, 10, 1, duration=10)
+            for player in (first, second):
+                for tick in range(102, 112):
+                    self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                self.assertIsNone(player._campfire_tend_task)
+                self.assertEqual(_get_inv(player)[2], (1511, 1))
+            self.assertEqual(xp.call_count, 2)
+            self.assertEqual(camp._campfire_remaining(*tile), 10)
 
     def test_registered_gathering_and_stalls_restore_the_original_placement(self):
         from api.skills.skill_registry import SkillRegistry
@@ -456,6 +501,34 @@ class StepAwayTest(BankTestCase):
             for tick in (due, late, late + 1):
                 self.bus.publish_unbound("player_tick", session=player, tick=tick)
             begin.assert_called_once_with(player, kind, *NORTH, 0, late, quiet=True)
+
+    def test_paid_pit_build_stays_anchored_and_refunds_once_on_replacement(self):
+        for change in ("move", "remove", "replace"):
+            with self.subTest(change=change):
+                player = self.setup_tile()
+                player.stats[STAT_HUNTER][0] = 31
+                hunter = HunterPlugin()
+                hunter.startup(self.bus, self.server)
+                inv = _get_inv(player)
+                inv[:2] = [(946, 1), (1511, 1)]
+                world = self.server.loc_world
+                base = next(iter(hunter._pit_by_base))
+                tile = (*NORTH, 0)
+                world.loc_add(*tile, base, 10, 0)
+                info = dict(id=hunter._pit_empty_id, base_id=base, x=NORTH[0], z=NORTH[1])
+                self.bus.publish("loc_op3", hunter._pit_empty_id, session=player, tick=100, info=info)
+                self.assertIsNone(inv[1])
+                player.cur_level = 1
+                if change == "remove":
+                    world.loc_del(*tile, base, 10, 0)
+                elif change == "replace":
+                    world.loc_add(*tile, base, 10, 0)
+                for tick in (101, 102, 103):
+                    self.bus.publish_unbound("player_tick", session=player, tick=tick)
+                self.assertIsNone(player._hunter_build)
+                self.assertEqual((*tile, player.username) in hunter._pits, change == "move")
+                self.assertEqual(inv[1], None if change == "move" else (1511, 1))
+                self.assertIsNone(inv[2])
 
     def test_pit_jump_only_starts_pursuit_after_landing_on_the_same_trap(self):
         for change in ("none", "teleport", "replace pit"):

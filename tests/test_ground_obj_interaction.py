@@ -9,6 +9,7 @@ from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import _get_inv
+from engine.game.movement import set_route
 from engine.game.npc_world import Npc
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -125,6 +126,15 @@ class GroundObjInteractionTest(unittest.TestCase):
         self.assertFalse(self.registry.is_visible(public, 0, self.session.username))
         self.assertIs(self.registry.find_visible(42, 3201, 3200, 0, self.session.username),
                       private)
+
+    def test_missing_stack_preserves_a_new_walk_even_after_an_adjacent_click(self):
+        obj = self.drop()
+        self.assertIs(self.queue_take(), obj)
+        set_route(self.session, 3201, 3200)
+        self.registry.delete(obj)
+        self.process()
+        self.assertEqual((self.session.target_x, self.session.target_z), (3201, 3200))
+        self.assertFalse(any(self.inv))
 
     def test_private_pickup_cancels_if_stack_disappears_during_movement(self):
         public = self.drop()

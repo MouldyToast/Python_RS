@@ -57,6 +57,7 @@ def start_player_approach(session, target, info, players, bus):
         has_op_trigger=False, has_ap_trigger=True, target_is_present=target_is_present,
     )
     set_route(session, target.cur_x, target.cur_z, shape=-2, client_request=True)
+    session.interaction.route_generation = session.route_generation
     if info["ctrl"]:
         session.ctrl_run = not session.running
 
@@ -128,6 +129,7 @@ def _queue_npc_op(session, npc, world, op, event, key, info, *, attack, client_r
     )
     set_route(session, npc.cur_x, npc.cur_z, npc.size, npc.size, shape=-2,
               client_request=client_request)
+    session.interaction.route_generation = session.route_generation
 
 
 def start_npc_attack(session, npc, world, bus):

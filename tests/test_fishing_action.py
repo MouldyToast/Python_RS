@@ -402,7 +402,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         await self.advance(6)
         self.assertEqual(self.rolls, [5])
         self.assertTrue(has_action(self.player, CATCH_QUEUE))
-        production_task.start_stationary(self.player, "lay", (3200, 3200, 0), 10, self.fail)
+        production_task.start_stationary(self.player, "lay", 10, self.fail)
         self.assertFalse(has_action(self.player, CATCH_QUEUE))
         if_close(self.player, self.bus, from_overlay=True)
         self.assertIsNone(self.player.lay)

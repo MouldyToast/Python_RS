@@ -81,7 +81,7 @@ class LogoutFailures(unittest.TestCase):
 
         def restart(session, **_):
             production_task.start(session, "craft", step=step, cycle=1, immediate=True)
-            production_task.start_stationary(session, "lay", (3222, 3218, 0), 1, step)
+            production_task.start_stationary(session, "lay", 1, step)
 
         self.bus.subscribe_unbound("session_logout", restart)
         self.logout.queue_logout(self.leaving)

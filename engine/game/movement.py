@@ -36,6 +36,7 @@ class MoveSpeed:
 @dataclass(slots=True)
 class ForcedWalk:
     destination: tuple[int, int, int]
+    position: tuple | None = None
     minimum_ticks: int = 0
     pause_ticks: int = 0
     on_end: Callable | None = None
@@ -49,7 +50,7 @@ class ForcedWalk:
 
     def after(self, session, ticks, callback):
         def run(player):
-            if getattr(player, "_forced_walk", None) is self:
+            if getattr(player, "_forced_walk", None) is self and self.position == action_position(player):
                 callback(player)
 
         queue_action(session, ticks, run)
@@ -128,8 +129,13 @@ class _MovementScript:
 
 
 def action_position(session):
-    return tuple(getattr(session, field, None)
-                 for field in ("cur_x", "cur_z", "cur_level", "worldentity_ride"))
+    """Local tile and ride identity. A moving deck can retain its local coordinates."""
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None:
+        from api.sailing.boat_manager import RideContext
+        ride = RideContext.capture(session) or ride
+    return (getattr(session, "cur_x", None), getattr(session, "cur_z", None),
+            getattr(session, "cur_level", None), ride)
 
 
 def _interrupt_movement(player):
@@ -202,7 +208,7 @@ def process_movement(session, map_loader):
         return
 
     if walk:
-        if not getattr(session, "logged_in", True) or session.cur_level != walk.destination[2]:
+        if not getattr(session, "logged_in", True) or walk.position != action_position(session):
             clear_route(session)
             return
         walk.minimum_ticks -= 1
@@ -305,6 +311,8 @@ def process_movement(session, map_loader):
     if step_count:
         session.last_move_cycle = getattr(current_world(), "tick", None)
     _move_player(session, *current, level)
+    if walk:
+        walk.position = action_position(session)
 
     # --- Encode movement: delta-based opcode selection (matching rsprot) ---
     # rsprot PlayerInfo.kt prepareHighResMovement():
@@ -543,7 +551,7 @@ def force_walk(session, x, z, *, via=()):
             route.append((cx, cz))
     session._route = route
     session.force_walk_only = True
-    walk = session._forced_walk = ForcedWalk((x, z, session.cur_level))
+    walk = session._forced_walk = ForcedWalk((x, z, session.cur_level), action_position(session))
     return walk
 
 

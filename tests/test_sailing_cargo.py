@@ -254,7 +254,8 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (crate_id, 1))
 
     def test_shipyard_refuses_to_remove_a_loaded_hold_and_repacks_on_downgrade(self):
-        self.session._shipyard_region = object()
+        self.session._shipyard_region = self.session.sailing_region
+        self.session.cur_level = self.server.sailing_content.facilities.get_hotspot("raft", 0).level
         self.session._shipyard_active = True
         self.session._shipyard_boat_type = RAFT_TYPE
         self.session._shipyard_boat_slot = 2

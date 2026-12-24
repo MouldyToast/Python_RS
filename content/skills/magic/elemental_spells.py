@@ -27,6 +27,7 @@ from content.skills.magic.arceuus_defs import DEMONBANE_ANIM
 from content.skills.magic.magic import start_spell_timer
 from engine.events.event_bus import PluginScript
 from engine.game.player_queue import queue_action
+from engine.interact.interaction_state import NpcTarget
 from engine.game.npc_world import NpcWorld, freeze_npc, is_npc_freeze_immune
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
 
@@ -212,10 +213,10 @@ class DarkLureAttack(NpcOnlyAttack):
             self._splash(session, target, client_delay, hit_delay, tick)
         else:
             self._impact(session, target, client_delay)
-            generation = target.spawn_generation
+            life = NpcTarget(target)
 
             def lure(world):
-                if world.get(target.index) is not target or target.spawn_generation != generation:
+                if not life.same_life(world):
                     return
                 if not valid_spell_impact(self.players, session, target):
                     return

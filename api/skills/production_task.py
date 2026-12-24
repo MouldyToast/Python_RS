@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-from api.sailing.boat_manager import local_position
+from engine.game.movement import action_position
 from engine.game.player_queue import cancel_action, clear_weak_actions
 
 _log = logging.getLogger("rsprox.skills")
@@ -41,13 +41,13 @@ def replace(session, attr, task, *, keep_weak=False):
 
 @dataclass(slots=True)
 class _StationaryAction:
-    anchor: tuple[int, int, int]
+    anchor: tuple
     due_tick: int
     finish: Callable
 
 
-def start_stationary(session, attr, anchor, due_tick, finish):
-    replace(session, attr, _StationaryAction(anchor, due_tick, finish))
+def start_stationary(session, attr, due_tick, finish):
+    replace(session, attr, _StationaryAction(action_position(session), due_tick, finish))
 
 
 @dataclass(kw_only=True)
@@ -88,7 +88,7 @@ def start(session, attr, *, step, cycle, count=None, available=None, guard=None,
     task = _Task(step=step, cycle=cycle, count=count, guard=guard, anim=anim, sound=sound,
                  gfx=gfx, animations=animations, first_cycle=first_cycle, immediate=immediate,
                  recheck_guard=recheck_guard,
-                 anchor=local_position(session))
+                 anchor=action_position(session))
     if replace(session, attr, task) and task.immediate:
         _finish(session, attr, task)
 
@@ -97,19 +97,16 @@ def tick(session, task_attr, tick=None, **_):
     if getattr(session, "_production_attr", None) != task_attr:
         return
     task = getattr(session, task_attr)
-    if isinstance(task, _StationaryAction):
-        if task.anchor != (session.cur_x, session.cur_z, session.cur_level):
-            cancel(session, task_attr)
-        elif tick >= task.due_tick:
-            # Remove before dispatch so a failure or replacement cannot replay it.
-            cancel(session, task_attr)
-            task.finish(session, tick)
-        return
     try:
-        if task.anchor != local_position(session):
+        if task.anchor != action_position(session):
             cancel(session, task_attr)
-            return
-        _advance(session, task_attr, task)
+        elif isinstance(task, _StationaryAction):
+            if tick >= task.due_tick:
+                # Remove before dispatch so a failure or replacement cannot replay it.
+                cancel(session, task_attr)
+                task.finish(session, tick)
+        else:
+            _advance(session, task_attr, task)
     except Exception:
         if getattr(session, task_attr, None) is task:
             cancel(session, task_attr)

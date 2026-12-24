@@ -4,12 +4,11 @@
 
 ## Current checkpoint
 
-**S7. Target and position at completion.** Start at
-[interaction_state.py](engine/interact/interaction_state.py) `InteractionState.target_is_present`.
-Follow the target through movement and Agility `_finish`. Compare
-[PlayerMovementProcessor], [CampfireEvents] and [SpellTeleportScript].
-Check the S7 callers below for floor changes, same-tile replacements,
-local deck positions, interrupted crossings and refunds.
+**S8. Independent timers.** Start at
+[wine_creation.py](content/skills/cooking/wine_creation.py) `_schedule_fermentation`.
+Trace the first decrement and expiry through player queues, listeners and
+timers. Compare [PlayerTimerProcessor], [WineEvents] and [PrayerDrainScript].
+Check the S8 callers below for replacement, interruption and offline progress.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -66,15 +65,7 @@ Python and Node suites.
 
 - [x] **S6. Interruption and replacement.** [Production tasks](api/skills/production_task.py) track one active name per player. Shared bindings replace global registration and manual advancement. [Overlay close](api/player_output/ui_api.py) preserves the [Fishing queue](tests/test_fishing_action.py). Keep Degrime’s stages, [Alchemy’s deadline](content/skills/magic/alchemy.py), Hunter’s anchored refunds and Python’s ignition timing when comparing [BurnLogEvents]. [Replacement tests](tests/test_resumable_actions.py) verify listener order and recovery after exceptions. [Death and logout](tests/test_magic_content_discovery.py) prevent queued casts from paying.
 
-- [ ] **S7. Target and position at completion.**
-  Follow [target identity](engine/interact/interaction_state.py) and [movement](engine/game/movement.py) into Agility `_finish`, Hunter pit jumps, campfire `_process_tend`, Construction `_site_current`, Sailing `_facility_edit_current` and Magic teleport arrival.
-  Reuse existing route, NPC generation, live scenery and local deck checks where identities match.
-  A stationary production run cancels on movement.
-  Agility uses protected movement.
-  Hunter pit jumps explicitly allow interruption.
-  An anchored edit may finish or refund.
-  Compare [PlayerMovementProcessor], [CampfireEvents] and [SpellTeleportScript].
-  Check [routes](tests/test_loc_interaction_liveness.py), [crossings](tests/test_agility_routes.py), [builds](tests/test_sailing_build_lifecycle.py), floor change and same-tile replacement.
+- [x] **S7. Target and position at completion.** [Interactions](engine/interact/interaction_state.py) retain route and target identity. [Movement](engine/game/movement.py) replaces raw tile checks with deck-aware positions and keeps [PlayerMovementProcessor] walk cleanup. [Live placements](engine/game/loc_world.py) keep [CampfireEvents] extensions distinct from replacements. [Protected crossings](tests/test_agility_routes.py) can change floors. [Pit jumps](tests/test_step_away.py) remain interruptible and paid builds finish or refund at their anchor. [Facility edits](tests/test_placement_edit.py) reject a changed floor. Paid [teleports](tests/test_magic_content_discovery.py) recheck arrival as in [SpellTeleportScript].
 
 - [ ] **S8. Independent timers.**
   Compare Cooking `_schedule_fermentation`, Farming `_tick`, Hunter `_process_trap`, Prayer [drain](content/interfaces/prayer_plugin.py), Magic `_tick_spell_timers` and Sailing supply refresh and trim.

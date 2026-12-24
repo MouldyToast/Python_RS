@@ -3,7 +3,7 @@ import logging
 
 from api.locs import transport_connections as tc
 from api.locs.loc_pairs import TRANSITION_ONLY_OPS, find_partner_pos
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import Dialogue, choice_dialog
 from api.locs.climb_links import CLIMB_OPTIONS, DOWN, UP
 from content.skills.agility.agility import ALL_OBSTACLES
 from engine.events.event_bus import PluginScript
@@ -35,7 +35,7 @@ def claim_ladder(session, entry, climb):
               captured=(destination, entry.get("anim"), anim_tick, move_tick))
 
     if "ask" in entry:
-        _ask(session, entry["ask"], start, travel, climb)
+        _ask(session, entry["ask"], travel, climb=climb)
     else:
         travel()
     return True
@@ -95,11 +95,11 @@ class LocTeleports(PluginScript):
             toggle = entry["toggle"]
             varbit = self.warning_varbits[toggle["varbit"]]
             if varbit is not None:
-                _toggle_warning(session, toggle, varbit, position, interaction.target_is_present)
+                _toggle_warning(session, toggle, varbit, interaction)
             return
         destination = tc.destination_for(entry, position) if entry else None
         if destination is not None and "ask" in entry:
-            _ask(session, entry["ask"], position, lambda _: telejump(session, *destination))
+            _ask(session, entry["ask"], lambda _: telejump(session, *destination), interaction=interaction)
             return
         if destination is None:
             destination = self.catalog.recorded_destination(info, action, position)
@@ -114,9 +114,11 @@ class LocTeleports(PluginScript):
                              interaction=interaction, **kwargs)
 
 
-def _ask(session, prompt, start, travel, climb=None):
+def _ask(session, prompt, travel, *, climb=None, interaction=None):
+    current = Dialogue.for_loc(session, interaction).valid
+
     def choose(index):
-        if (session.cur_x, session.cur_z, session.cur_level) != start:
+        if not current():
             return
         option = prompt["options"][index - 1]
         if option.get("go"):
@@ -127,13 +129,12 @@ def _ask(session, prompt, start, travel, climb=None):
     choice_dialog(session, prompt["prompt"], [row["text"] for row in prompt["options"]], choose)
 
 
-def _toggle_warning(session, toggle, varbit, start, target_is_present):
+def _toggle_warning(session, toggle, varbit, interaction):
     disabled = session.varps.get_varbit(varbit)
+    current = Dialogue.for_loc(session, interaction).valid
 
     def choose(index):
-        if index != 1 or (session.cur_x, session.cur_z, session.cur_level) != start:
-            return
-        if target_is_present is None or target_is_present():
+        if index == 1 and current():
             session.varps.set_varbit(varbit, int(not disabled))
 
     prompt = toggle["enable"] if disabled else toggle["disable"]

@@ -1,7 +1,7 @@
 """Process movement and queued interactions during the player tick."""
 
-from api.player.actions import stop_follow
-from engine.game.movement import clear_route, process_movement, set_route
+from api.player.actions import cancel_approach, stop_follow
+from engine.game.movement import process_movement, set_route
 from engine.game.player_queue import is_delayed
 from engine.interact.interaction_ops import INVENTORY_COMPONENT, in_op_reach, player_target_present, walk_to
 from engine.routefinder.collision_flags import BLOCK_PLAYERS
@@ -138,6 +138,7 @@ def _reroute(session, interaction):
     if (session.target_x, session.target_z) != (interaction.target_x, interaction.target_z):
         set_route(session, interaction.target_x, interaction.target_z,
                   interaction.target_w, interaction.target_l, shape=-2)
+        interaction.route_generation = session.route_generation
 
 
 def _publish(session, interaction, bus, tick):
@@ -166,19 +167,11 @@ def _abort(session, interaction):
 
         cancel_npc_target(session, interaction.pathing_target)
         return
-    _clear(session)
+    cancel_approach(session)
 
 
 def _validate(session, interaction):
     if interaction.target_is_present is not None and not interaction.target_is_present():
-        owns_loc_route = (
-            interaction.kind == "loc"
-            and interaction.route_generation is not None
-            and interaction.route_generation == session.route_generation
-            and session.target_x >= 0
-        )
-        if owns_loc_route or interaction.kind in ("obj", "player"):
-            clear_route(session)
         return False
     target = interaction.pathing_target
     if interaction.kind == "npc":

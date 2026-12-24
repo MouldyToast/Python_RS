@@ -11,7 +11,7 @@ from net import player_codecs as player_packets
 from engine.game.player_queue import queue_action, delay
 from engine.game.movement import run_movement, telejump
 from api.sailing.boat_lifecycle import open_boat_selection
-from api.sailing.boat_manager import RideContext, dispose_boat, get_live_boat, local_position
+from api.sailing.boat_manager import RideContext, dispose_boat, get_live_boat
 from api.sailing.boat_part_definitions import clear_cosmetic_sidepanel, sync_cosmetic_sidepanel
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
@@ -250,7 +250,7 @@ def _board_boat_of(session, dock, server, name):
             if getattr(guest, "sailing_guest_boat", None) is record:
                 _show_guest_deck(guest, owner, record, dock, server)
 
-    run_movement(session, 3, board, position_of=local_position)
+    run_movement(session, 3, board)
 
 
 def _sync_guest_count(record):
@@ -341,7 +341,7 @@ def _disembark_guest(session, record, dock, server):
                 mes(guest, f"You disembark at {dock.name}.")
             yield 1
 
-    run_movement(session, 2, leave, protected=False, position_of=local_position)
+    run_movement(session, 2, leave, protected=False)
 
 
 def _select_boat(session, info, server):
@@ -424,7 +424,7 @@ def _resolve_and_start_board(session, dock, data_slot, server, *, restore_minima
         _play_music(player, MIDI_SAILING)
         run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    run_movement(session, 3, board, position_of=local_position)
+    run_movement(session, 3, board)
 
 
 def _board_owner(session, server):
@@ -600,7 +600,7 @@ def _disembark(session, info, server):
             _set_varbit(player, VB_SIDEPANEL_STATS_UPDATE, 1)
         run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    run_movement(session, 3, leave, position_of=local_position)
+    run_movement(session, 3, leave)
 
 
 def _clear_boat_state(session):

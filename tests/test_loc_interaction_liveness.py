@@ -120,6 +120,24 @@ class LocInteractionLivenessTest(unittest.TestCase):
             process_interaction(self.session, None, self.dispatcher.bus, 1)
         self.assertIsNone(self.session.interaction)
 
+    def test_identical_replacement_during_approach_cancels_the_original_click(self):
+        self.start_walk()
+        self.world.loc_add(self.x, self.z, self.level, 42, 10, 0)
+        self.assert_stopped(3204)
+
+    def test_identical_dynamic_replacement_during_movement_cancels_dispatch(self):
+        key = (self.x, self.z, self.level, 2)
+        self.world._changes[key] = {"id": 42, "shape": 10, "angle": 0}
+        self.queue_loc(42)
+        self.process(lambda *_: self.world.loc_add(self.x, self.z, self.level, 42, 10, 0))
+        self.dispatcher.bus.publish.assert_not_called()
+
+    def test_unindexed_loc_cannot_follow_player_to_another_floor(self):
+        self.queue_loc(42)
+        self.session.cur_level += 1
+        self.process()
+        self.dispatcher.bus.publish.assert_not_called()
+
     def test_replaced_static_loc_cancels_before_dispatch(self):
         self.world.loc_angles[self.x, self.z, self.level, 42] = (10, 0)
         self.queue_loc(42)

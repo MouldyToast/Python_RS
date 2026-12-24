@@ -6,6 +6,7 @@ from api.player_output.dialogs import Dialogue
 from api.skills import production_task
 from content.skills.farming.farming import FarmingPlugin
 from engine.events.event_bus import EventBus
+from engine.world import current_world
 from engine.game.movement import clear_route, force_walk, run_movement
 from engine.game.player_queue import process_queues
 from engine.interact.interaction_state import InteractionState
@@ -18,21 +19,37 @@ class ResumableActionTests(TestCase):
 
     def test_stationary_failure_does_not_replay_or_clear_replacement(self):
         player = self.player
-        tile = player.cur_x, player.cur_z, player.cur_level = (10, 20, 0)
+        player.cur_x, player.cur_z, player.cur_level = (10, 20, 0)
         finish = Mock()
 
         def replace(session, tick):
             self.assertIsNone(session.task)
-            production_task.start_stationary(session, "task", tile, tick + 1, finish)
+            production_task.start_stationary(session, "task", tick + 1, finish)
             raise ValueError("failed after replacement")
 
-        production_task.start_stationary(player, "task", tile, 3, replace)
+        production_task.start_stationary(player, "task", 3, replace)
         production_task.tick(player, "task", 2)
         with self.assertRaisesRegex(ValueError, "failed after replacement"):
             production_task.tick(player, "task", 4)
         for tick in (4, 5, 6):
             production_task.tick(player, "task", tick)
         finish.assert_called_once_with(player, 5)
+        self.assertIsNone(player.task)
+
+    def test_stationary_action_stays_on_a_moving_deck_but_not_a_reused_slot(self):
+        boats = {9: SimpleNamespace(allocation=object())}
+        self.enterContext(patch.object(current_world(), "live_boats", boats))
+        player = self.player
+        player.cur_x, player.cur_z, player.cur_level = 10, 20, 1
+        player.worldentity_ride = (9, 100, 200, 0)
+        finish = Mock()
+        production_task.start_stationary(player, "task", 1, finish)
+        player.worldentity_ride = (9, 101, 200, 0)
+        production_task.tick(player, "task", 1)
+        production_task.start_stationary(player, "task", 2, finish)
+        boats[9] = SimpleNamespace(allocation=object())
+        production_task.tick(player, "task", 2)
+        finish.assert_called_once_with(player, 1)
         self.assertIsNone(player.task)
 
     def test_patch_wait_keeps_only_the_countdown_passes_alive(self):
@@ -132,7 +149,7 @@ class ResumableActionTests(TestCase):
 
             def hand_off(actor):
                 events.append("first")
-                production_task.start_stationary(actor, "last", (1, 2, 0), 8, finish)
+                production_task.start_stationary(actor, "last", 8, finish)
                 return True
 
             production_task.start(player, "first", cycle=1, step=hand_off)

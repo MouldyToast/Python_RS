@@ -195,18 +195,19 @@ class InteractionDispatcher:
 
         # The server can place a variant directly, independently of its multiloc base.
         placed_id = visible_id
-        shape, angle = _lookup_loc(world, x, z, level, placed_id)
+        shape, _ = _lookup_loc(world, x, z, level, placed_id)
         if shape is None and base_id != visible_id:
             placed_id = base_id
-            shape, angle = _lookup_loc(world, x, z, level, placed_id)
+            shape, _ = _lookup_loc(world, x, z, level, placed_id)
         if shape is None:
             # Some client-visible locs have no entry in the loaded placement index.
             return None
 
+        placement = world.capture_loc(x, z, level, placed_id)
+
         def is_present():
             return (
-                self._loc_target_level(session, x) == level
-                and world.live_loc_is(x, z, level, placed_id) == (shape, angle)
+                placement is not None and placement.active
                 and (placed_id == visible_id
                      or self._resolve_multiloc(session, placed_id) == visible_id)
             )
@@ -214,10 +215,10 @@ class InteractionDispatcher:
         return is_present
 
     def _handle_locobj(self, session, kind, op, info):
-        from engine.game.movement import clear_route, set_route
+        from engine.game.movement import action_position, clear_route, set_route
 
         targeted_obj = kind == "obj" and op == "t"
-        target_is_present = None
+        loc_is_present = target_is_present = None
         if kind == "obj" and self.ground_objs is not None:
             registry = self.ground_objs
             target = registry.find_visible(info["id"], info["x"], info["z"], session.cur_level, session.username)
@@ -337,7 +338,7 @@ class InteractionDispatcher:
                 session, info["x"], info["z"], target_width, target_length,
                 loc_shape, loc_angle, block_access_flags)
 
-        route_generation = getattr(session, "route_generation", None)
+        route_generation = getattr(session, "route_generation", 0)
         replace_action(session, self.bus, discard_retaliation=True)
         player_info = session.player_info_state
         if player_info.active_face_entity is not None:
@@ -362,13 +363,14 @@ class InteractionDispatcher:
             bus_event, bus_key = resolve_op(self.bus, kind, op, info["id"], op_text)
         if bus_event is not None:
             if kind == "loc":
-                target_is_present = self._loc_presence_check(session, info)
-                if op == "t" and info.get("component") == INVENTORY_COMPONENT:
-                    loc_is_present = target_is_present
+                loc_is_present = self._loc_presence_check(session, info)
+                context = action_position(session)[2:]
+                check_item = op == "t" and info.get("component") == INVENTORY_COMPONENT
 
-                    def target_is_present():
-                        return (inventory_source_matches(session, info)
-                                and (loc_is_present is None or loc_is_present()))
+                def target_is_present():
+                    return (action_position(session)[2:] == context
+                            and (loc_is_present is None or loc_is_present())
+                            and (not check_item or inventory_source_matches(session, info)))
 
             session.interaction = InteractionState(
                 kind=kind,
@@ -385,6 +387,7 @@ class InteractionDispatcher:
                 block_access_flags=block_access_flags,
                 exact_goal=exact_goal,
                 route_generation=route_generation,
+                loc_is_present=loc_is_present,
                 has_op_trigger=True,
                 has_ap_trigger=targeted_obj,
                 target_is_present=target_is_present,

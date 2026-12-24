@@ -143,22 +143,16 @@ class _RPitPrey:
 
 
 class _BuildTask:
-    """Pending ANCHORED build (deadfall / net). Not movement-
-    cancellable — Zenyte locks the player for the same window —
-    but the map loc is re-verified at completion and the consumed
-    materials refunded if it was raced away."""
-    __slots__ = ("style", "kind", "x", "z", "level", "shape",
-                 "angle", "done_tick", "refund")
+    """Paid builds stay at the original placement even when the hunter moves."""
+    __slots__ = ("style", "kind", "x", "z", "level", "source", "done_tick", "refund")
 
-    def __init__(self, style, kind, x, z, level, shape, angle,
-                 done_tick, refund):
-        self.style = style          # "deadfall" | "net"
-        self.kind = kind            # _RDeadfall | _RNet
+    def __init__(self, style, kind, x, z, level, source, done_tick, refund):
+        self.style = style
+        self.kind = kind
         self.x = x
         self.z = z
         self.level = level
-        self.shape = shape
-        self.angle = angle
+        self.source = source
         self.done_tick = done_tick
         self.refund = refund        # ((obj_id, count), ...)
 
@@ -472,7 +466,7 @@ class HunterPlugin(PluginScript):
         _mes(session, hd.MSG_BEGIN_LAY)
 
         production_task.start_stationary(
-            session, "_hunter_lay", (session.cur_x, session.cur_z, lvl), self.server.tick + hd.SETUP_TICKS,
+            session, "_hunter_lay", self.server.tick + hd.SETUP_TICKS,
             lambda player, tick: self._finish_lay(player, rk, gobj))
 
     def _finish_lay(self, session, rk, gobj):
@@ -576,8 +570,8 @@ class HunterPlugin(PluginScript):
             return
 
         lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(x, z, lvl, df.boulder_id)
-        if shape is None:
+        source = lw.capture_loc(x, z, lvl, df.boulder_id)
+        if source is None:
             return                  # raced by another builder
 
         log_id, count = inv[logs_slot]
@@ -593,7 +587,7 @@ class HunterPlugin(PluginScript):
         session.player_info_state.set_face_square(x, z)
 
         session._hunter_build = _BuildTask(
-            "deadfall", df, x, z, lvl, shape, angle,
+            "deadfall", df, x, z, lvl, source,
             done_tick=tick + hd.DEADFALL_SETUP_TICKS,
             refund=((log_id, 1),))
 
@@ -661,8 +655,8 @@ class HunterPlugin(PluginScript):
             return
 
         lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(x, z, lvl, nk.young_id)
-        if shape is None:
+        source = lw.capture_loc(x, z, lvl, nk.young_id)
+        if source is None:
             if not quiet:
                 _mes(session, hd.MSG_TREE_USED)
             return
@@ -677,13 +671,13 @@ class HunterPlugin(PluginScript):
         from engine.game.loc_world import _send_loc_anim_to
         _play_player_anim(session, session.combat, hd.ANIM_NET_LAY,
                           prio=0)
-        _send_loc_anim_to(session, x, z, lvl, shape, angle,
+        _send_loc_anim_to(session, x, z, lvl, source.shape, source.angle,
                           hd.LOC_ANIM_SAPLING_BEND)
         _synth_sound(session, hd.NET_SETUP_SYNTH)
         session.player_info_state.set_face_square(x, z)
 
         session._hunter_build = _BuildTask(
-            "net", nk, x, z, lvl, shape, angle,
+            "net", nk, x, z, lvl, source,
             done_tick=tick + hd.NET_SETUP_TICKS,
             refund=((self._rope_id, 1), (self._netitem_id, 1)))
 
@@ -691,9 +685,8 @@ class HunterPlugin(PluginScript):
         from content.skills.hunter.hunter_defs import NET_TILE_OFFSET
         nk = bt.kind
         lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(bt.x, bt.z, bt.level,
-                                      nk.young_id)
-        if shape is None or (bt.x, bt.z, bt.level) in self._at:
+        shape, angle = bt.source.shape, bt.source.angle
+        if (bt.x, bt.z, bt.level) in self._at:
             inv_add_or_drop(session, self.server, bt.refund)
             return
         dx, dz = NET_TILE_OFFSET.get(angle, (0, 1))
@@ -735,7 +728,9 @@ class HunterPlugin(PluginScript):
         bt = getattr(session, "_hunter_build", None)
         if bt is not None and tick >= bt.done_tick:
             session._hunter_build = None
-            if bt.style == "deadfall":
+            if not bt.source.active:
+                inv_add_or_drop(session, self.server, bt.refund)
+            elif bt.style == "deadfall":
                 self._finish_deadfall(session, bt)
             elif bt.style == "pitfall":
                 self._finish_pitfall(session, bt)
@@ -1172,9 +1167,8 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_NEED_LOGS)
             return
 
-        shape, angle = self.server.loc_world.live_loc_is(
-            x, z, lvl, pit.base_id)
-        if shape is None:
+        source = self.server.loc_world.capture_loc(x, z, lvl, pit.base_id)
+        if source is None:
             return                  # not the live map loc (odd)
 
         log_id, count = inv[logs_slot]
@@ -1190,7 +1184,7 @@ class HunterPlugin(PluginScript):
         session.player_info_state.set_face_square(x, z)
 
         session._hunter_build = _BuildTask(
-            "pitfall", pit, x, z, lvl, shape, angle,
+            "pitfall", pit, x, z, lvl, source,
             done_tick=tick + hd.PIT_SETUP_TICKS,
             refund=((log_id, 1),))
 
@@ -1201,7 +1195,7 @@ class HunterPlugin(PluginScript):
             inv_add_or_drop(session, self.server, bt.refund)
             return
         trap = _Trap(owner, "pitfall", bt.kind, bt.x, bt.z,
-                     bt.level, bt.shape, bt.angle, placed=[],
+                     bt.level, bt.source.shape, bt.source.angle, placed=[],
                      tiles=())
         self._by_owner.setdefault(owner, []).append(trap)
         self._pits[(bt.x, bt.z, bt.level, owner)] = trap
@@ -1215,7 +1209,7 @@ class HunterPlugin(PluginScript):
             return "S" if pz > az else "N"
         return "W" if px > ax else "E"
 
-    def _op_pit_jump(self, session=None, info=None, tick=None, **_):
+    def _op_pit_jump(self, session=None, info=None, tick=None, interaction=None, **_):
         from content.skills.hunter import hunter_defs as hd
         trap = self._find_pit(session, info)
         if trap is None or trap.state == "removed":
@@ -1236,7 +1230,9 @@ class HunterPlugin(PluginScript):
             player.action_delay = tick + 3
 
         def land(player, completed):
-            if completed and trap.state != "removed" and self._find_pit(player, info) is trap:
+            present = interaction.target_is_present if interaction else None
+            if (completed and trap.state != "removed" and self._find_pit(player, info) is trap
+                    and (present is None or present())):
                 telejump(player, *dest, trap.level)
                 self._beast_follow(player, trap)
 
@@ -1600,7 +1596,7 @@ class HunterPlugin(PluginScript):
         kind = trap.kind
         take = self._style_take(trap)
         tree_x, tree_z, lvl = trap.x, trap.z, trap.level
-        self._remove_trap(trap)
+        restored = self._remove_trap(trap)
         inv_add_or_drop(session, self.server, self._rewards(trap))
         _synth_sound(session, take)
         _mes(session, hd.MSG_DISMANTLE)
@@ -1619,11 +1615,11 @@ class HunterPlugin(PluginScript):
             def relay(player, now):
                 if style == "portable":
                     self._begin_lay(player, kind, target=(tree_x, tree_z))
-                else:
+                elif restored is not None and restored.active:
                     self._begin_net(player, kind, tree_x, tree_z, lvl, now, quiet=True)
 
             production_task.start_stationary(
-                session, "_hunter_relay", (session.cur_x, session.cur_z, lvl),
+                session, "_hunter_relay",
                 tick + hd.RESET_RELAY_TICKS, relay)
 
     def _player_trap_anim(self, session, trap):
@@ -1697,16 +1693,14 @@ class HunterPlugin(PluginScript):
             lw.remove_loc(px, pz, trap.level, lid, trap.shape,
                           trap.angle)
         trap.placed = []
-        if trap.style == "deadfall":
-            lw.place_loc(trap.x, trap.z, trap.level,
-                         trap.kind.boulder_id, trap.shape,
-                         trap.angle)
-        elif trap.style == "net":
-            lw.place_loc(trap.x, trap.z, trap.level,
-                         trap.kind.young_id, trap.shape, trap.angle)
+        restored = None
+        if trap.style in ("deadfall", "net"):
+            base = trap.kind.boulder_id if trap.style == "deadfall" else trap.kind.young_id
+            restored = lw.place_loc(trap.x, trap.z, trap.level, base, trap.shape, trap.angle)
         for tile in trap.tiles:
             self._at.pop((tile[0], tile[1], trap.level), None)
         trap.state = "removed"
+        return restored
 
     def _index_trap(self, trap):
         self._by_owner.setdefault(trap.owner, []).append(trap)

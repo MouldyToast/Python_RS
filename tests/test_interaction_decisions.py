@@ -7,7 +7,7 @@ from api.combat.combat_commons.types import CombatState
 from api.combat.death.player_death import player_death
 from api.player_output.interfaces import InterfaceState
 from engine.events.event_bus import EventBus
-from engine.game.movement import telejump
+from engine.game.movement import set_route, telejump
 from engine.game.player_queue import delay
 from engine.process.player_main_process import PlayerMainProcess
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -73,6 +73,23 @@ class InteractionDecisionsTest(unittest.TestCase):
             process_interaction(self.player, None, self.bus, 1)
         talk.assert_called_once()
         self.assertIsNone(self.player.interaction)
+
+    def test_respawn_cancels_only_the_npc_approach_after_rerouting(self):
+        talk = Mock()
+        self.bus.subscribe("npc_op1", 42, talk)
+        for replace in (False, True):
+            with self.subTest(replace=replace), patch("engine.interact.interaction_processor.process_movement"):
+                self.click()
+                self.npc.cur_x -= 1
+                process_interaction(self.player, None, self.bus, 1)
+                self.assertEqual(self.player.target_x, self.npc.cur_x)
+                if replace:
+                    set_route(self.player, self.npc.cur_x, self.npc.cur_z)
+                self.npc.spawn_generation += 1
+                process_interaction(self.player, None, self.bus, 2)
+                self.assertIsNone(self.player.interaction)
+                self.assertEqual(self.player.target_x, self.npc.cur_x if replace else -1)
+                talk.assert_not_called()
 
     def test_unreachable_target_aborts_once_after_rerouting(self):
         talk = Mock()

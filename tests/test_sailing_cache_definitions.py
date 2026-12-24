@@ -588,6 +588,7 @@ class SailingPackedCacheTests(unittest.TestCase):
                                   set_varbit=values.__setitem__),
         )
         x, z = instance_coord(SKIFF_TYPE, region, hs.x, hs.z)
+        session.cur_x, session.cur_z, session.cur_level = x, z, hs.level
         original = loader.collision.get(x, z, hs.level)
         self.assertFalse(original & LOC)
         shipyard._build_shipyard_deck_locs(region, SKIFF_TYPE, session, slot, definitions)

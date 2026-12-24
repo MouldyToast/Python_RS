@@ -13,11 +13,12 @@ class NpcTarget:
         self.type_id = npc.type_id
         self.generation = npc.spawn_generation
 
+    def same_life(self, world):
+        return world.get(self.index) is self.npc and self.npc.spawn_generation == self.generation
+
     def resolve(self, world):
-        npc = world.get(self.index)
-        if (npc is self.npc and npc.spawn_generation == self.generation
-                and npc.type_id == self.type_id and not npc.dead):
-            return npc
+        if self.same_life(world) and self.npc.type_id == self.type_id and not self.npc.dead:
+            return self.npc
         return None
 
     def is_present(self, world, level):
@@ -70,6 +71,8 @@ class InteractionState:
 
     target_is_present: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False)
+    # Crossings may change floors before checking the source obstacle again.
+    loc_is_present: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
     route_generation: int | None = None
     skill_delay: InteractionDelay | None = field(default=None, repr=False, compare=False)
     swing_started: bool = False

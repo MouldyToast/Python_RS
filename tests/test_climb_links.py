@@ -105,6 +105,17 @@ class PackedClimbTests(MapTestCase):
         process_player_areas(player)
         player.varps.set_varbit.assert_called_with(MULTIWAY_INDICATOR_VARBIT, 1)
 
+    def test_rebuilt_source_tile_cancels_ladder_arrival_even_with_the_same_geometry(self):
+        player = self._session(3105, 3162, 0)
+        self._click(player, 2147, 3104, 3162)
+        self.assertTrue(is_delayed(player))
+        key = (3104, 3162, 0, 2147)
+        shape, angle = self.world.loc_angles[key]
+        self.world.loc_angles[key] = (shape, angle)
+        process_queues(player)
+        self.assertFalse(is_delayed(player))
+        self.assertEqual(self._position(player), (3105, 3162, 0))
+
     def test_route_replacement_at_ladder_start_cancels_climb(self):
         player = self._session(3105, 3162, 0)
         self._click(player, 2147, 3104, 3162)

@@ -4,7 +4,7 @@ from api.script.script_dsl import on_op_loc
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_INVENTORY, get_inv, inv_has, inv_remove, inv_send
 from engine.game.loc_world import _send_synth_sound
-from engine.game.movement import force_walk, process_movement
+from engine.game.movement import action_position, force_walk, process_movement
 from engine.game.player_queue import delay, is_delayed, queue_action
 
 from api.locs.door_state import Loc
@@ -114,11 +114,11 @@ class AlKharidGate(PluginScript):
         world.schedule_revert(("al-kharid-gate", CLOSED), close, CLOSE_DELAY, tiles=tiles, discard=discard)
         _send_synth_sound(session, GATE_SOUND)
 
-        start = (session.cur_x, session.cur_z, session.cur_level)
+        start = action_position(session)
         destination_x = clicked.x if session.cur_x < clicked.x else clicked.x - 1
 
         def walk(player):
-            if (player.cur_x, player.cur_z, player.cur_level) == start:
+            if action_position(player) == start:
                 force_walk(player, destination_x, start[1])
 
         if from_click:

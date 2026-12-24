@@ -2,6 +2,7 @@ from api.player_output.dialogs import mesbox, npc_dialogue
 from api.player_output.ui_api import mes
 from engine.events.event_bus import PluginScript
 from engine.game.loc_world import _send_synth_sound
+from engine.game.movement import action_position
 from engine.game.player_queue import cancel_action, queue_action
 
 from .door_data import DOOR_DATA
@@ -22,10 +23,10 @@ class LockedDoors(PluginScript):
             return
         request["handled"] = True
         session = request["session"]
-        origin = (session.cur_x, session.cur_z, session.cur_level)
+        origin = action_position(session)
 
         def answer(player):
-            if (player.cur_x, player.cur_z, player.cur_level) != origin:
+            if action_position(player) != origin:
                 return
             if entry.get("sound"):
                 _send_synth_sound(player, entry["sound"])

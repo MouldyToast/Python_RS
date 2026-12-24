@@ -49,20 +49,21 @@ class LadderScript(PluginScript):
                     bus.subscribe_if_absent(f"loc_op{slot}", loc_id, self._operation(name, slot, action))
 
     def _operation(self, name, slot, action):
-        def operate(session, dispatcher, info, tick=0, **_):
+        def operate(session, dispatcher, info, tick=0, interaction=None, **_):
             if not _can_climb(session):
                 return
+            present = interaction.target_is_present if interaction else None
             start = action_position(session)
             area = _private_area(session)
             entry = self.transitions.entry_for(info, slot, session.cur_level)
 
             def choose(direction=None, *, reply=False, captured=None):
                 if (not _can_climb(session) or action_position(session) != start
-                        or _private_area(session) is not area):
+                        or _private_area(session) is not area or (present and not present())):
                     return
                 cycle = getattr(current_world(), "tick", tick) if reply else tick
                 self._climb(session, dispatcher, info, name, direction, action, entry,
-                            cycle=cycle, reply=reply, captured=captured)
+                            cycle=cycle, reply=reply, captured=captured, present=present)
 
             if claim_ladder(session, entry, choose):
                 return
@@ -73,7 +74,7 @@ class LadderScript(PluginScript):
             choose(UP if action in UP_OPTIONS or action in LEGACY_UP else DOWN)
         return operate
 
-    def _climb(self, session, dispatcher, info, name, direction, action, entry, *, cycle, reply, captured):
+    def _climb(self, session, dispatcher, info, name, direction, action, entry, *, cycle, reply, captured, present):
         start = session.cur_x, session.cur_z, session.cur_level
         visible_id = info["id"]
         physical_id = info.get("base_id", visible_id)
@@ -104,7 +105,7 @@ class LadderScript(PluginScript):
             return
 
         def arrive(player, completed):
-            if not completed or not _can_climb(player):
+            if not completed or not _can_climb(player) or (present and not present()):
                 return
             message = entry.get("message") if captured else CLIMB_MESSAGES.get(loc.id)
             if message:

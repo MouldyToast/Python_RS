@@ -204,18 +204,30 @@ class _Revert:
 class LocPlacement:
     _world: "LocWorld"
     _key: tuple[int, int, int, int]
-    _entry: dict
+    _entry: dict | tuple[int, int]
+    id: int
+    shape: int
+    angle: int
 
     @property
     def active(self):
-        return self._world._changes.get(self._key) is self._entry
+        entry = self._world._changes.get(self._key)
+        if entry is None:
+            # Rebuilding an instance writes a new map entry even at the same coordinates.
+            entry = self._world.loc_angles.get((*self._key[:3], self.id))
+        return entry is self._entry
+
+    def extend(self, ticks, limit):
+        """Keep the placement and its expiry callback while extending a timed loc."""
+        change = self._world._revert_queue.get(self._key)
+        if self.active and change is not None:
+            now = self._world._current_tick
+            change.due = now + min(limit, max(0, change.due - now) + ticks)
 
     def remove(self):
         if not self.active:
             return False
-        x, z, level, _ = self._key
-        loc = self._entry
-        self._world.remove_loc(x, z, level, loc["id"], loc["shape"], loc["angle"])
+        self._world.remove_loc(*self._key[:3], self.id, self.shape, self.angle)
         return True
 
 
@@ -347,11 +359,22 @@ class LocWorld:
         self.loc_del(x, z, level, loc_id, shape, angle)
         self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
 
+    def capture_loc(self, x, z, level, loc_id):
+        """Bind to the current placement, even when a replacement looks identical."""
+        shape, angle = self.live_loc_is(x, z, level, loc_id)
+        if shape is None:
+            return None
+        key = (x, z, level, self._shape_to_layer(shape))
+        entry = self._changes.get(key)
+        if entry is None:
+            entry = self.loc_angles[x, z, level, loc_id]
+        return LocPlacement(self, key, entry, loc_id, shape, angle)
+
     def place_loc(self, x, z, level, loc_id, shape, angle, *, duration=None, on_despawn=None):
         self.loc_add(x, z, level, loc_id, shape, angle)
         self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
         key = (x, z, level, self._shape_to_layer(shape))
-        placement = LocPlacement(self, key, self._changes[key])
+        placement = LocPlacement(self, key, self._changes[key], loc_id, shape, angle)
         if duration is None:
             return placement
 

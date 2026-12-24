@@ -43,7 +43,7 @@ from engine.game.inv import (
     inv_has_space, inv_remove, inv_send,
 )
 from engine.game.item import item_meta, item_stack
-from engine.game.movement import clear_route
+from engine.game.movement import action_position, clear_route
 from engine.game.player_queue import delay, is_delayed, queue_action
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
@@ -101,7 +101,7 @@ class _BoltEnchantment:
 @dataclasses.dataclass(frozen=True)
 class _HomeTeleport:
     destination: SpellTeleport
-    origin: tuple[int, int, int]
+    origin: tuple
     started: int
     damage_taken: int
 
@@ -529,7 +529,7 @@ class MagicPlugin(PluginScript):
             return
 
         self._interrupt_for_cast(session)
-        origin = session.cur_x, session.cur_z, session.cur_level
+        origin = action_position(session)
         cast = _HomeTeleport(tele, origin, self.server.tick, session.combat.damage_taken)
         session.magic_home_tele = cast
         session.action_delay = cast.deadline
@@ -562,7 +562,7 @@ class MagicPlugin(PluginScript):
         if cast is None:
             return
         combat = session.combat
-        moved = cast.origin != (session.cur_x, session.cur_z, session.cur_level)
+        moved = cast.origin != action_position(session)
         if (not session.logged_in or session.hp <= 0 or combat.dying_ticks >= 0
                 or combat.damage_taken != cast.damage_taken or session.action_delay != cast.deadline
                 or moved or session.interaction is not None or self._home_blocked(session)):
@@ -817,7 +817,7 @@ class MagicPlugin(PluginScript):
         anchor, start_tick = dream
         tick = self.server.tick
         elapsed = tick - start_tick + 1
-        moved = anchor != (session.cur_x, session.cur_z, session.cur_level)
+        moved = anchor != action_position(session)
         session.action_delay = max(session.action_delay, tick + 2)
         if not moved and elapsed % lunar_defs.DREAM_HEAL_INTERVAL == 0:
             heal_hitpoints(session, 1)
@@ -1353,7 +1353,7 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        session.dream_state = ((session.cur_x, session.cur_z, session.cur_level), tick)
+        session.dream_state = (action_position(session), tick)
         _play_player_anim(session, combat, lunar_defs.DREAM_SLEEP_ANIM, prio=0)
         session.action_delay = tick + 2
 
@@ -2107,7 +2107,7 @@ class MagicPlugin(PluginScript):
             return
 
         stop_follow(session)
-        origin = session.cur_x, session.cur_z, session.cur_level
+        origin = action_position(session)
         if not production_task.replace(session, "degrime_pending", (spell, origin, True), keep_weak=True):
             return
         _play_player_anim(session, session.combat, arceuus_defs.DEGRIME_PREPARE_ANIM, prio=0)
@@ -2120,7 +2120,7 @@ class MagicPlugin(PluginScript):
         if pending is None:
             return
         spell, origin, preparing = pending
-        moved = origin != (session.cur_x, session.cur_z, session.cur_level)
+        moved = origin != action_position(session)
         if moved or session.hp <= 0 or session.combat.dying_ticks >= 0 or not session.logged_in:
             production_task.cancel(session, "degrime_pending")
             return

@@ -12,8 +12,10 @@ def cancel_target(session):
 
 def cancel_approach(session):
     """Discard a queued operation and its route without changing combat or follow."""
+    generation = getattr(session.interaction, "route_generation", None)
     session.interaction = None
-    if session.target_x >= 0:
+    if getattr(session, "target_x", -1) >= 0 and (
+            generation is None or generation == getattr(session, "route_generation", 0)):
         clear_route(session)
 
 

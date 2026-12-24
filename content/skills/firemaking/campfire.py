@@ -233,20 +233,16 @@ class CampfirePlugin(PluginScript):
         if campfire_loc_id is None:
             return
 
-        # Remove the existing fire
-        lworld = self.server.loc_world
-        shape = CAMPFIRE_LOC_SHAPE
-        angle = CAMPFIRE_LOC_ROTATION
-        lworld.remove_loc(fire_x, fire_z, fire_level,
-                          info["id"], shape, angle)
-
         inv = _get_inv(session)
+        fire = self.server.loc_world.capture_loc(fire_x, fire_z, fire_level, info["id"])
+        if fire is None or not inv_has(inv, clog.obj_id) or not fire.remove():
+            return
         inv_remove(inv, clog.obj_id, 1)
         inv_send(session, inv)
 
         # Place the campfire
         self._spawn_campfire(fire_x, fire_z, fire_level,
-                             campfire_loc_id, shape, angle,
+                             campfire_loc_id, CAMPFIRE_LOC_SHAPE, CAMPFIRE_LOC_ROTATION,
                              max(clog.initial_ticks, 1))
 
     def _spawn_campfire(self, x, z, level, loc_id, shape, angle,
@@ -256,20 +252,6 @@ class CampfirePlugin(PluginScript):
         )
         duration = max(1, min(duration, CAMPFIRE_MAX_TICKS))
         place_fire(self.server, x, z, level, loc_id, shape, angle, duration, self._ashes_id)
-
-    def _extend_campfire(self, x, z, level, loc_id, shape, angle,
-                         add_ticks):
-        from content.skills.firemaking.campfire_defs import (
-            CAMPFIRE_MAX_TICKS,
-        )
-        remaining = self._campfire_remaining(x, z, level)
-        new_duration = max(1, min(remaining + add_ticks,
-                                  CAMPFIRE_MAX_TICKS))
-        lworld = self.server.loc_world
-        lworld.remove_loc(x, z, level, loc_id, shape, angle)
-
-        self._spawn_campfire(x, z, level, loc_id, shape, angle,
-                             new_duration)
 
     def _on_tend_menu(self, session=None, info=None, **_):
         """Op1 (Tend-to): pick best log, start tending."""
@@ -311,18 +293,18 @@ class CampfirePlugin(PluginScript):
         loc_id = info["id"]
         if loc_id not in self._campfire_loc_ids:
             return
-        tile = info["x"], info["z"], session.cur_level
+        fire = self.server.loc_world.capture_loc(info["x"], info["z"], session.cur_level, loc_id)
+        if fire is None:
+            return
         production_task.start(session, "_campfire_tend_task",
             first_cycle=1, cycle=CAMPFIRE_TEND_INTERVAL,
-            step=lambda player: self._process_tend(player, clog, loc_id, tile))
+            step=lambda player: self._process_tend(player, clog, fire))
 
-    def _process_tend(self, session, clog, loc_id, tile):
-        from content.skills.firemaking.campfire_defs import MSG_NEED_TINDERBOX
+    def _process_tend(self, session, clog, fire):
+        from content.skills.firemaking.campfire_defs import CAMPFIRE_MAX_TICKS, MSG_NEED_TINDERBOX
         from api.stats.stats import STAT_FIREMAKING
 
-        x, z, level = tile
-        shape, angle = self.server.loc_world.live_loc_is(x, z, level, loc_id)
-        if shape is None or session.cur_level != level:
+        if not fire.active:
             return False
         if not self._has_tinderbox(session):
             mes(session, MSG_NEED_TINDERBOX)
@@ -336,7 +318,7 @@ class CampfirePlugin(PluginScript):
             _play_player_anim(session, session.combat,
                               clog.anim_id, prio=0)
 
-        self._extend_campfire(x, z, level, loc_id, shape, angle, clog.log_ticks)
+        fire.extend(clog.log_ticks, CAMPFIRE_MAX_TICKS)
 
         from api.skills.skill_xp import stat_advance
         stat_advance(session, STAT_FIREMAKING, clog.xp)

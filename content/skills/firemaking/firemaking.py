@@ -266,7 +266,7 @@ class FiremakingPlugin(PluginScript):
                 delay = self.rng.choice(SLOW_DELAY_OPTIONS)
 
         production_task.start_stationary(
-            session, "_fm_task", gobj.coord_key, current_tick + delay,
+            session, "_fm_task", current_tick + delay,
             lambda player, tick: self._light(player, log, gobj, tick))
 
     def _light(self, session, log, gobj, tick):

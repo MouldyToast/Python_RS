@@ -115,7 +115,7 @@ class AgilityPlugin(SkillPlugin):
             before = session.cur_z < z if axis == "z" else session.cur_x < x
             route.destination = lower if before else upper
 
-    def dispatch(self, session=None, type_id=None, node=None, **kw):
+    def dispatch(self, session=None, type_id=None, node=None, interaction=None, **kw):
         ob = node
         info = kw.get("info") or {}
         lx, lz = info.get("x", session.cur_x), info.get("z", session.cur_z)
@@ -174,11 +174,13 @@ class AgilityPlugin(SkillPlugin):
             finally:
                 active_bas = player.player_info_state.bas_override
 
+        present = interaction.loc_is_present if interaction else None
+
         def finish(player, arrived):
             state = player.player_info_state
             if active_bas is not previous_bas and state.bas_override is active_bas:
                 state.set_bas_override(previous_bas)
-            if arrived:
+            if arrived and (present is None or present()):
                 self._finish(player, ob, captured, success, over)
 
         run_movement(session, duration, start, finish)

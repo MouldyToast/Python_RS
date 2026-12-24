@@ -76,6 +76,30 @@ class PlacementEditTests(unittest.TestCase):
         commit(self.session)
         self.zones.assert_called_once()
 
+    def test_changed_floor_aborts_delayed_build_and_releases_busy(self):
+        commit = self.queue_build()
+        self.session.cur_level = 0
+        commit(self.session)
+        self.assertEqual(self.values[shop.VB_BUSY], 0)
+        self.assertEqual(self.values[self.key], 1)
+        self.assertEqual(self.backpack[0], (100, 3))
+        self.cargo.assert_not_called()
+        self.collision.assert_not_called()
+        self.zones.assert_not_called()
+
+    def test_changed_floor_aborts_delayed_removal(self):
+        self.modify()
+        process_queues(self.session)
+        self.choose(1)
+        self.choose(1)
+        self.session.cur_level = 0
+        self.queue.call_args.args[2](self.session)
+        self.assertEqual(self.values[shop.VB_BUSY], 0)
+        self.assertEqual(self.values[self.key], 1)
+        self.cargo.assert_not_called()
+        self.collision.assert_not_called()
+        self.zones.assert_not_called()
+
     def test_stale_context_and_value_preserve_inventory_and_placement(self):
         commit = self.queue_build()
         changes = (("_shipyard_active", False), ("_shipyard_boat_slot", 1),
