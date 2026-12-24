@@ -229,7 +229,6 @@ class CombatState:
     last_combat: int = 0
     aggressive_npc_life: tuple | None = None
     npc_contacts: dict[int, tuple] = field(default_factory=dict, init=False, repr=False)
-    spell_cooldowns: dict[int, int] = field(default_factory=dict)
     charge_until: int = 0
     mark_of_darkness_until: int = 0
     death_charge_charges: int = 0
@@ -295,9 +294,6 @@ class CombatState:
         from engine.interact.interaction_state import NpcTarget
 
         self.player_retaliate_queue.append((NpcTarget(npc), tick + 1))
-
-    def spell_ticks_left(self, varbit_id, tick):
-        return max(0, self.spell_cooldowns.get(varbit_id, 0) - tick)
 
 
 def cancel(session):

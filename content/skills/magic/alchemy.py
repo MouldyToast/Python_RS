@@ -13,7 +13,7 @@ from engine.game.inv import INV_INVENTORY, _get_inv
 from api.player_output.output import _send_inv
 from engine.events.event_bus import EventBus, PluginScript
 from api.spells_runes.magic_runes import Source, Validation
-from engine.game.player_queue import is_delayed, process_tick_action, queue_at_tick
+from engine.game.player_queue import is_delayed, process_tick_actions, queue_at_tick
 from api.player_output.ui_api import mes, run_client_script
 
 logger = logging.getLogger("rsprox.magic")
@@ -114,7 +114,7 @@ class AlchemyPlugin(PluginScript):
             bus.subscribe("if_button_t", key, handler)
 
         if registered:
-            bus.subscribe_unbound("player_tick", partial(process_tick_action, key=ALCHEMY_QUEUE))
+            bus.subscribe_unbound("player_tick", partial(process_tick_actions, keys=(ALCHEMY_QUEUE,)))
         logger.info(f"alchemy: {registered} spell(s) registered")
 
     def _op_alchemy(self, session, spell, alch, tgt_sub=-1, tgt_obj=-1,

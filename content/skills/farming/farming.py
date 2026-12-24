@@ -26,25 +26,14 @@ HOW FARMING FITS THE SKILL FRAMEWORK
     table and farming-variant ids here.
 
 THE TRANSMIT REFRESH (see farming_defs docstring)
-    ~30 shared farming_transmit_* varbits carry every patch. Each
-    player tick, patches whose ±PATCH_RECT rectangle contains the
-    player get their stored value pushed into their transmit varbit
-    (0 = full weeds for untouched patches — the client default, but it
-    must still be sent when ENTERING a patch's rect, because the same
-    varbit may hold another patch's value from the last farm run).
-    Varbits set here flush in the same tick (player_main_process
-    flushes right after the player_tick publish); values changed by
-    actions (which fire later, in interaction processing) flush next
-    tick — one 600 ms visual lag, same ordering rsmod lives with.
+    Patches share transmit varbits. Refresh nearby values after the save
+    has loaded and every ten ticks, including during protected actions.
+    A click between refreshes advances the selected patch or bin first.
 
 GROWTH
-    Wall-clock, Zenyte's catch-up loop verbatim: while the stamp is in
-    the past, advance one stage per cycle, rolling disease per stage
-    (blocked on the first form, while WATERED, and by compost tiers),
-    stopping on the DISEASED->DEAD transition so an offline patch dies
-    rather than skipping past it. GROWTH_MULTIPLIER in the defs scales
-    everything for testing (there is no ::farm debug command in v1 —
-    set the multiplier low instead).
+    Saved epoch deadlines advance by elapsed growth cycles. Changing
+    the display cadence must not change offline yields or disease rolls.
+    Compost grants extra lives once at maturity, never on regrowth.
 
 COMPOST BINS
     Same infrastructure as a patch (transmit varbit -> multiloc), so
@@ -85,6 +74,7 @@ from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FARMING, STAT_WOODCUTTING
+from engine.game.player_queue import set_timer
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                             inv_remove, inv_send)
 
@@ -103,6 +93,7 @@ BIN_EMPTY, BIN_FILLING, BIN_ROTTING, BIN_READY, BIN_OPEN = (
     "bin_empty", "bin_filling", "bin_rotting", "bin_ready", "bin_open")
 
 _SEC = 60.0  # minutes -> seconds
+TRANSMIT_INTERVAL = 10
 
 
 def _cycle_s(crop):
@@ -190,13 +181,13 @@ class FarmSpot:
         raise ValueError(f"transform {cur}->{target} @ {self.v}")
 
     # ── growth (FarmingSpot.process) ────────────────────────────
-    def process(self, now, rng, bush_max):
+    def process(self, now, rng):
         """Catch-up loop. Returns True if the value changed."""
         if self.t < 0:
             return False
         before = self.v
         if self.crop is None:                       # weeds regrow
-            while 0 <= self.t < now and self.v > 0:
+            while 0 <= self.t <= now and self.v > 0:
                 self.v -= 1
                 self.t += fd.WEEDS_CYCLE_MIN * _SEC * fd.GROWTH_MULTIPLIER
             if self.v == 0:
@@ -204,43 +195,34 @@ class FarmSpot:
             return self.v != before
 
         c = self.crop
-        was_grown = self.state() in (GROWN, REGAIN, HEALTH)
-        while 0 <= self.t < now:
+        bonus = fd.COMPOST_LIVES.get(self.compost, 0)
+        fruit_cycle = fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
+        while 0 <= self.t <= now:
             st = self.state()
-            # bush berry regeneration (lives climb back on the bush)
-            if (self.patch.type == fd.BUSH and self.lives < bush_max
-                    and st in (STUMP, GROWN, REGAIN)):
-                self.lives += 1
-                self.v = c.grown
-                if self.lives >= bush_max:
+            if self.patch.type == fd.BUSH and st in (STUMP, GROWN, REGAIN):
+                # Count from the saved deadline so logging out cannot lose cycles.
+                if self.lives < c.lives + bonus:
+                    self.lives += 1
+                    self.v = c.grown
+                self.t = self.t + fruit_cycle if self.lives < c.lives + bonus else -1.0
+            elif st in (DEAD, GROWN, HEALTH) or (st == REGAIN and not c.regrow):
+                self.t = -1.0
+            elif st in (STUMP, REGAIN):
+                self.v = self.transform(st, GROWN if st == STUMP else REGAIN)
+                self.t = self.t + fruit_cycle if self.state() == REGAIN else -1.0
+            elif st == DISEASED:
+                self.v = self.transform(st, DEAD)
+                self.t = -1.0
+            elif self._disease_roll(st, rng):
+                self.v = self.transform(st, DISEASED)
+                self.t += _cycle_s(c)
+            else:
+                self.v = self.transform(st, GROWING)
+                if self.state() in (GROWN, HEALTH):
+                    self.lives += bonus
                     self.t = -1.0
                 else:
-                    self.t = now + fd.FRUIT_REGROW_MIN * _SEC \
-                        * fd.GROWTH_MULTIPLIER
-                break
-            if st in (DEAD, GROWN, HEALTH) or (
-                    st == REGAIN and not c.regrow):
-                self.t = -1.0
-                break
-            # regain ladder climbs on the fruit timer, not the crop
-            # cycle (wiki: 1 fruit / 45 min; Zenyte mixed the two)
-            self.t += (fd.FRUIT_REGROW_MIN if st == REGAIN
-                       else c.cycle_min) * _SEC * fd.GROWTH_MULTIPLIER
-            if st == DISEASED or self._disease_roll(st, rng):
-                self.v = self.transform(
-                    st, DEAD if st == DISEASED else DISEASED)
-                break
-            if st == STUMP:
-                self.v = self.transform(st, GROWN)
-                break
-            if st == REGAIN:
-                self.v = self.transform(st, REGAIN)
-                continue
-            self.v = self.transform(st, GROWING)
-        # compost lives bonus lands ONCE, on reaching grown
-        if not was_grown and self.state() in (GROWN, HEALTH) \
-                and self.compost:
-            self.lives += fd.COMPOST_LIVES[self.compost]
+                    self.t += _cycle_s(c)
         return self.v != before
 
     def _disease_roll(self, st, rng):
@@ -585,7 +567,7 @@ class FarmingPlugin(SkillPlugin):
         # Bottomless bucket on a patch (uses-as-compost path).
         for bid in self._bottomless_ids:
             bus.subscribe_if_absent("loc_u_obj", bid, self._on_item_on_patch)
-        bus.subscribe_unbound("player_tick", self._tick)
+        bus.subscribe_unbound("session_engine_login", self._start_refresh)
         reg = getattr(server, "persistence_registry", None)
         if reg is not None:
             reg.register(FarmingPersistence(self))
@@ -599,7 +581,7 @@ class FarmingPlugin(SkillPlugin):
     def _st(self, session):
         st = getattr(session, "_farming", None)
         if st is None:
-            st = {"spots": {}, "bins": {}, "inrange": set()}
+            st = {"spots": {}, "bins": {}}
             session._farming = st
         return st
 
@@ -609,6 +591,8 @@ class FarmingPlugin(SkillPlugin):
         if s is None:
             s = FarmSpot(patch)                     # fresh = full weeds
             spots[patch.key] = s
+        if s.process(time.time(), self.rng):
+            self._refresh(session, s)
         return s
 
     def _bin(self, session, patch):
@@ -619,6 +603,8 @@ class FarmingPlugin(SkillPlugin):
                     else fd.BIN_VALUES)
             b = BinSpot(patch, vals=vals)
             bins[patch.key] = b
+        if b.rot(time.time()):
+            self._refresh(session, b)
         return b
 
     def _bin_capacity(self, b):
@@ -633,37 +619,40 @@ class FarmingPlugin(SkillPlugin):
         return fd.BIG_BIN_ASH_QTY if b.patch.key in self._big_bins \
             else fd.BIN_ASH_QTY
 
-    def _bush_max(self, spot):
-        return 4 + fd.COMPOST_LIVES.get(spot.compost, 0)
-
     def _refresh(self, session, spot):
-        if spot.patch.key in self._st(session)["inrange"]:
-            session.varps.set_varbit(self._varbit_of[spot.patch.key],
-                                     spot.v)
+        varbit = self._varbit_of.get(spot.patch.key)
+        if varbit is not None:
+            session.varps.set_varbit(varbit, spot.v)
 
-    # ── the tick: growth + transmit refresh ─────────────────────
-    def _tick(self, session=None, tick=None, **_):
+    def _start_refresh(self, session, **_):
+        self._refresh_nearby(session)
+        set_timer(session, "farming_transmit", TRANSMIT_INTERVAL, self._refresh_nearby, repeat=True)
+
+    def _refresh_nearby(self, session):
         st = self._st(session)
         now = time.time()
-        for s in st["spots"].values():
-            if s.process(now, self.rng, self._bush_max(s)):
-                self._refresh(session, s)
-        for b in st["bins"].values():
-            if b.rot(now):
-                self._refresh(session, b)
-        px, pz = session.cur_x, session.cur_z
-        inrange = st["inrange"]
-        for p in self._patch_by_key.values():
-            inside = (abs(px - p.x) <= fd.PATCH_RECT
-                      and abs(pz - p.z) <= fd.PATCH_RECT)
-            if inside and p.key not in inrange:
-                inrange.add(p.key)
-                held = (st["bins"] if p.type == fd.COMPOST_BIN
-                        else st["spots"]).get(p.key)
-                session.varps.set_varbit(self._varbit_of[p.key],
-                                         held.v if held else 0)
-            elif not inside:
-                inrange.discard(p.key)
+        for spot in st["spots"].values():
+            spot.process(now, self.rng)
+        for bin_spot in st["bins"].values():
+            bin_spot.rot(now)
+
+        # A shared varbit belongs to the nearest visible patch, including empty ones.
+        nearest = {}
+        for key, patch in self._patch_by_key.items():
+            distance = max(abs(session.cur_x - patch.x), abs(session.cur_z - patch.z))
+            if distance > fd.PATCH_RECT:
+                continue
+            varbit = self._varbit_of[key]
+            if varbit not in nearest or distance <= nearest[varbit][0]:
+                nearest[varbit] = distance, key
+        for varbit in dict.fromkeys(self._varbit_of.values()):
+            value = 0
+            if varbit in nearest:
+                _, key = nearest[varbit]
+                held = st["spots"].get(key) or st["bins"].get(key)
+                if held is not None:
+                    value = held.v
+            session.varps.set_varbit(varbit, value)
 
     # ── op dispatch ─────────────────────────────────────────────
     def dispatch(self, session=None, type_id=None, node=None, info=None,
@@ -675,7 +664,6 @@ class FarmingPlugin(SkillPlugin):
             mes(session, "Nothing interesting happens.")
             return
         spot = self._spot(session, patch)
-        spot.process(time.time(), self.rng, self._bush_max(spot))
         op = getattr(interaction, "op", 1)
         if op == 2:
             return self._inspect(session, spot)
@@ -909,8 +897,6 @@ class FarmingPlugin(SkillPlugin):
             try_skilling_pet(session, self.server,
                              self.STAT, crop.pet_key)
         spot.v = spot.transform(HEALTH, GROWN)
-        if spot.compost:
-            spot.lives += fd.COMPOST_LIVES[spot.compost]
         self._refresh(session, spot)
 
     def _chop(self, session, spot, interaction):
@@ -999,7 +985,6 @@ class FarmingPlugin(SkillPlugin):
         if patch is None:
             return
         spot = self._spot(session, patch)
-        spot.process(time.time(), self.rng, self._bush_max(spot))
         obj = info.get("obj", -1)
         inv = _get_inv(session)
         if not inv_has(inv, obj):
@@ -1163,8 +1148,6 @@ class FarmingPlugin(SkillPlugin):
         if patch is None:
             return
         b = self._bin(session, patch)
-        if b.rot(time.time()):
-            self._refresh(session, b)
         if getattr(interaction, "op", 1) == 5:
             return self._bin_dump(session, b, interaction)
         st = b.state()
@@ -1183,8 +1166,6 @@ class FarmingPlugin(SkillPlugin):
         if patch is None:
             return
         b = self._bin(session, patch)
-        if b.rot(time.time()):
-            self._refresh(session, b)
         obj = info.get("obj", -1)
         if not inv_has(_get_inv(session), obj):
             return                                   # stale client state

@@ -24,6 +24,7 @@ from api.mechanics.toxins.player_poison import (
     HITMARK_POISON, apply_antidote, cure_poison, reduce_poison,
 )
 from engine.events.event_bus import PluginScript
+from engine.game.player_queue import cancel_action, process_tick_actions, queue_at_tick
 from engine.game.inv import (
     INV_WORN, _get_inv, _stackable_ids, get_inv, inv_add, inv_remove, inv_send,
 )
@@ -242,20 +243,21 @@ def _update_antifire(session, varbit, remaining):
 
 def _reset_potion_timers(session, **_):
     _clear_toa_effects(session)
-    _clear_stamina(session)
+    cancel_action(session, VARBIT_STAMINA)
+    session.varps.set_varbit(VARBIT_STAMINA, 0)
     session.antifire_deadlines = dict.fromkeys(ANTIFIRE_COUNTDOWNS, 0)
     for varbit in ANTIFIRE_COUNTDOWNS:
         session.varps.set_varbit(varbit, 0)
 
 
 def apply_stamina(session, tick):
-    session.stamina_until = tick + STAMINA_DURATION
+    queue_at_tick(session, VARBIT_STAMINA, tick + STAMINA_DURATION, _expire_stamina)
     session.varps.set_varbit(VARBIT_STAMINA, 1)
 
 
-def _clear_stamina(session):
-    session.stamina_until = 0
+def _expire_stamina(session):
     session.varps.set_varbit(VARBIT_STAMINA, 0)
+    mes(session, "Your stamina potion has expired.")
 
 
 def _fx_stamina(session, tick):
@@ -599,9 +601,7 @@ class ConsumablesPlugin(PluginScript):
             if deadline:
                 _update_antifire(session, varbit, deadline - tick)
 
-        if session.stamina_until and tick >= session.stamina_until:
-            _clear_stamina(session)
-            mes(session, "Your stamina potion has expired.")
+        process_tick_actions(session, tick, keys=(VARBIT_STAMINA,))
 
         if session.toa_restores and session.hp > 0:
             _tick_restores(session, tick)

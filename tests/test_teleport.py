@@ -34,7 +34,9 @@ from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
 from engine.game.movement import telejump
-from engine.game.player_queue import delay, has_action, is_delayed, process_queues, weak_queue
+from engine.game.player_queue import (
+    delay, has_action, is_delayed, process_queues, queue_at_tick, tick_action_deadline, weak_queue,
+)
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -601,11 +603,11 @@ class TeleportTests(unittest.TestCase):
                         click = client_encoders.if_subop(149 << 16, 4 if op == 7 else 6, 2, 13280, row)
                     self.send(player, click)
 
-                player.spellbook_swap_revert = 120
+                queue_at_tick(player, varbits.spellbook, 120, self.fail)
                 player.varps.set_varp(439, 64)
                 select(7, 2)
                 self.assertEqual(player.varps.get_varp(439), 65)
-                self.assertEqual(player.spellbook_swap_revert, 0)
+                self.assertEqual(tick_action_deadline(player, varbits.spellbook), 0)
                 player.varps.set_varbit(varbits.autocast_set, 1)
                 select(7, 2)
                 self.assertEqual(player.varps.get_varbit(varbits.autocast_set), 1)
@@ -621,7 +623,7 @@ class TeleportTests(unittest.TestCase):
                 select(8, 4)
                 self.assertEqual(player.run_energy, 100)
                 self.assertEqual(player.varps.get_varbit(varbits.stamina_active), 1)
-                self.assertEqual(player.stamina_until, 300)
+                self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 300)
                 select(8, 1)
                 self.assertIn((9174, 1), inv)
                 self.assertIn((9419, 1), inv)

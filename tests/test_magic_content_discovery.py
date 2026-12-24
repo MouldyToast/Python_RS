@@ -70,7 +70,7 @@ from engine.routefinder.collision_flags import (
 )
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.routefinder.route_finding import find_route
-from engine.game.player_queue import delay, is_delayed, process_queues, process_timers
+from engine.game.player_queue import delay, is_delayed, process_queues, process_timers, tick_action_deadline
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -369,7 +369,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.varps.set_varbit(varbits.autocast_defmode, 1)
         self.cast(player, 149, op=3)
         self.assertEqual(player.varps.get_varbit(VARBIT_SPELLBOOK), 1)
-        self.assertEqual(player.spellbook_swap_revert, 300)
+        self.assertEqual(tick_action_deadline(player, varbits.spellbook), 300)
         self.assertEqual(player.saved_autocast, {"staff": (0, False), "bladed_staff": (2, False)})
         self.assertEqual(player.varps.get_varp(108), 0)
         self.assertEqual(player.varps.get_varbit(varbits.autocast_defmode), 0)
@@ -379,7 +379,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.varps.get_varbit(VARBIT_SPELLBOOK), 1)
         self.tick(player)
         self.assertEqual(player.varps.get_varbit(VARBIT_SPELLBOOK), 2)
-        self.assertEqual(player.spellbook_swap_revert, 0)
+        self.assertEqual(tick_action_deadline(player, varbits.spellbook), 0)
 
     def assert_cured(self, player, *, poison_immunity=0):
         self.assertEqual(player.varps.get_varp(POISON_VARP), 0)
@@ -2733,7 +2733,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         process_interaction(player, Mock(), self.bus, 100)
         self.assertEqual(_get_inv(player)[0], (560, 2))
         self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(50) * 100)
-        self.assertFalse(player.combat.spell_cooldowns)
+        self.assertFalse(tick_action_deadline(player, varbits.arceuus_dark_lure_cooldown))
         player.varps.set_varbit(12289, 1)
         self.bus.publish_unbound("session_engine_login", session=player)
         self.assertEqual(player.varps.get_varbit(12289), 0)

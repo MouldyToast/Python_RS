@@ -4,11 +4,7 @@
 
 ## Current checkpoint
 
-**S8. Independent timers.** Start at
-[wine_creation.py](content/skills/cooking/wine_creation.py) `_schedule_fermentation`.
-Trace the first decrement and expiry through player queues, listeners and
-timers. Compare [PlayerTimerProcessor], [WineEvents] and [PrayerDrainScript].
-Check the S8 callers below for replacement, interruption and offline progress.
+**S9. Gathering rewards.** Trace `_finish_swing` in [gathering_loc.py](api/skills/gathering_loc.py) through the inventory add and node depletion. Compare [Mining], [TreeCutting], [side drops] and [Fishing] with [SkillingProducts]. Check failed and partial adds, bait, secondary XP and pet rolls before sharing reward handling.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -67,13 +63,7 @@ Python and Node suites.
 
 - [x] **S7. Target and position at completion.** [Interactions](engine/interact/interaction_state.py) retain route and target identity. [Movement](engine/game/movement.py) replaces raw tile checks with deck-aware positions and keeps [PlayerMovementProcessor] walk cleanup. [Live placements](engine/game/loc_world.py) keep [CampfireEvents] extensions distinct from replacements. [Protected crossings](tests/test_agility_routes.py) can change floors. [Pit jumps](tests/test_step_away.py) remain interruptible and paid builds finish or refund at their anchor. [Facility edits](tests/test_placement_edit.py) reject a changed floor. Paid [teleports](tests/test_magic_content_discovery.py) recheck arrival as in [SpellTeleportScript].
 
-- [ ] **S8. Independent timers.**
-  Compare Cooking `_schedule_fermentation`, Farming `_tick`, Hunter `_process_trap`, Prayer [drain](content/interfaces/prayer_plugin.py), Magic `_tick_spell_timers` and Sailing supply refresh and trim.
-  Preserve deck timing and named trim replacement.
-  Use [PlayerTimerProcessor], [WineEvents] and [PrayerDrainScript].
-  Reuse `set_timer` only for matching player deadlines.
-  Distinguish pre-input countdown, expiry after listeners, named replacement, persistent wall time, world ownership and combat drain.
-  Test first decrement, interruption, logout, offline growth and reconnect without duplicate rewards.
+- [x] **S8. Independent timers.** [Player queues](engine/game/player_queue.py) replace separate Magic and stamina clocks with named deadlines at their original listeners. [Farming](tests/test_farming_timers.py) replaces per-tick polling with [FarmingScript]’s login and ten-tick refresh. Saved growth catches up once. [WineEvents], [PrayerDrainScript] and supply refresh use the soft timing of [PlayerTimerProcessor]. Keep Hunter trap state, world expiry, combat drain and Sailing’s deck and trim order separate. [Reconnect tests](tests/test_recipe_exchanges.py) verify one wine award after a new batch.
 
 ### Inventory, rewards and experience
 

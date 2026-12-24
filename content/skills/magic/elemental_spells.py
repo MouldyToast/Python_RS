@@ -26,7 +26,7 @@ from api.stats.stats import STAT_MAGIC
 from content.skills.magic.arceuus_defs import DEMONBANE_ANIM
 from content.skills.magic.magic import start_spell_timer
 from engine.events.event_bus import PluginScript
-from engine.game.player_queue import queue_action
+from engine.game.player_queue import queue_action, tick_action_deadline
 from engine.interact.interaction_state import NpcTarget
 from engine.game.npc_world import NpcWorld, freeze_npc, is_npc_freeze_immune
 from engine.game.proj_types import SPOT_CAST_HEIGHT, SPOT_IMPACT_HEIGHT
@@ -199,7 +199,7 @@ class DarkLureAttack(NpcOnlyAttack):
     rejection = "This spell can only be cast on monsters."
 
     def attack(self, session, target, attack, tick=0):
-        if session.combat.spell_ticks_left(DARK_LURE_COOLDOWN, tick):
+        if tick_action_deadline(session, DARK_LURE_COOLDOWN) > tick:
             return self.reject_target(session, "You can only cast Dark Lure every 10 seconds.")
         if target.dark_lure_until > tick:
             return self.reject_target(session, "That creature is already under the effect of a Dark Lure.")

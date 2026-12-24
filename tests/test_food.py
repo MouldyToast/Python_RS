@@ -22,6 +22,7 @@ from api.combat.combat_commons.types import CombatState, IncomingHit
 from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.combat_weapon.special_attack_energy import adjusted_cost
 from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typeless_hit
+from api.config.refs import varbits
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.instances.instance_manager import InstanceManager
 from api.instances.instance_region import InstanceRegionManager, InstanceSpaceExhausted
@@ -63,7 +64,7 @@ from engine.game.item import item_meta, item_stack
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
 from engine.game.movement import process_movement
-from engine.game.player_queue import delay, has_action, is_delayed, process_queues, weak_queue
+from engine.game.player_queue import delay, has_action, is_delayed, process_queues, tick_action_deadline, weak_queue
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.zone_updates import zone_key
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -1227,7 +1228,7 @@ class FoodTests(unittest.TestCase):
         self.inv[2] = (9771, 1)
         self.send_inputs(self.player, client_encoders.if_buttonx(149 << 16, 4, 2, 9771))
         self.assertEqual(self.player.run_energy, 100)
-        self.assertEqual(self.player.stamina_until, 300)
+        self.assertEqual(tick_action_deadline(self.player, varbits.stamina_active), 300)
         _pool_drink(self.player, info={"id": 29238})
         self.assertEqual(self.player.varps.get_varp(300), 1000)
         packets = [c.args for c in self.player.packet_writer.send_raw.call_args_list]
@@ -1242,26 +1243,26 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(packets[-3:], [
             self.update(3), player_codecs.run_energy(7000), encode_varp(1575, 1 << 22, "")[:2],
         ])
-        self.assertEqual(player.stamina_until, 300)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 300)
         self.server.tick = 299
         self.inv[2] = (9772, 1)
         self.send_inputs(player, client_encoders.if_buttonx(149 << 16, 4, 2, 9772))
         self.assertEqual(player.run_energy, 100)
         self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
         self.assertEqual(self.inv[2], (9772, 1))
-        self.assertEqual(player.stamina_until, 499)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 499)
         self.server.bus.publish_unbound("player_tick", session=player, tick=300)
         self.assertEqual(player.varps.get_varbit(25), 1)
         self.server.tick = 498
         packets = self.click((3, 12627))
         self.assertEqual(self.inv[3], (12629, 1))
         self.assertEqual(packets[3:], [self.update(3)])
-        self.assertEqual(player.stamina_until, 698)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 698)
         player.packet_writer.reset_mock()
         for tick in (499, 697, 698, 699):
             self.server.bus.publish_unbound("player_tick", session=player, tick=tick)
             self.assertEqual(player.varps.get_varbit(25), int(tick < 698))
-        self.assertEqual(player.stamina_until, 0)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 0)
         self.assertEqual(player.varps.flush_changed(), [encode_varp(1575, 0, "")])
         self.assertEqual([c.args for c in player.packet_writer.send_raw.call_args_list], [
             social_codecs.game_message("Your stamina potion has expired."),
@@ -1291,7 +1292,7 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(player.interaction)
         self.assertFalse(has_action(player, "catch"))
         self.assertEqual(player.run_energy, 100)
-        self.assertEqual(player.stamina_until, 300)
+        self.assertEqual(tick_action_deadline(player, varbits.stamina_active), 300)
         self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
         self.assertEqual(self.inv[3], (13280, 1))
         self.assertEqual(player.varps.get_varbit(25), 1)
@@ -1305,7 +1306,7 @@ class FoodTests(unittest.TestCase):
             self.player.combat.dying_ticks = dying
             delay(self.player, ticks)
             self.assertEqual(self.send_inputs(self.player, agility, max_cape), [self.snapshot()] * 2)
-            self.assertEqual(self.player.stamina_until, 0)
+            self.assertEqual(tick_action_deadline(self.player, varbits.stamina_active), 0)
             self.assertEqual(self.player.run_energy, 50)
             self.assertIsNone(self.player.player_info_state.pending_seq)
 
@@ -1332,6 +1333,7 @@ class FoodTests(unittest.TestCase):
         logout.process()
         self.assertEqual(players, {2: other})
         self.assertNotIn("stamina_until", repo.load("tester"))
+        self.assertNotIn("_action_queue", repo.load("tester"))
         restored = self.new_player("tester", 1, AccountLoader(repo))
         self.server.bus.publish_unbound("player_tick", session=restored, tick=300)
         self.server.bus.publish_unbound("player_tick", session=other, tick=300)
@@ -1342,7 +1344,7 @@ class FoodTests(unittest.TestCase):
             encode_varp(1575, 17, ""), encode_varp(277, 256, ""),
         ])
         restored.packet_writer.send_raw.assert_not_called()
-        self.assertEqual(other.stamina_until, 350)
+        self.assertEqual(tick_action_deadline(other, varbits.stamina_active), 350)
         self.assertEqual(other.varps.get_varbit(25), 1)
         self.assertEqual(other.varps.get_varbit(3981), 16)
         self.assertEqual(resolve_max_hit(other, CHROMATIC, 65), 50)

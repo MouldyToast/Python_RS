@@ -7,6 +7,7 @@ from collections import namedtuple
 from api.combat.combat_commons import Spellbook
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.config.refs import varbits, varps
+from engine.game.player_queue import cancel_action
 
 logger = logging.getLogger("rsprox.magic")
 
@@ -104,11 +105,11 @@ def clear_active_autocast(session):
     session.varps.set_varp(varps.autocast_spell_obj, -1)
 
 
-def set_spellbook(session, book, autocast_weapons, *, revert_at=0):
+def set_spellbook(session, book, autocast_weapons):
     if active_spellbook(session) == book:
         return False
     session.varps.set_varbit(varbits.spellbook, book)
-    session.spellbook_swap_revert = revert_at
+    cancel_action(session, varbits.spellbook)
     weapon = session.worn[WEARPOS_RIGHTHAND]
     if weapon is not None and autocast_weapons is not None:
         autocast_weapons.reset(session, weapon)

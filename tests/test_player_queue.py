@@ -7,7 +7,7 @@ from engine.game.movement import force_walk, run_movement
 from engine.game.player_queue import (
     advance_recurring_timers, cancel_action, clear_timer, clear_weak_actions, delay, has_action,
     is_delayed, process_queues, weak_queue,
-    process_tick_action, process_timers, queue_action, queue_at_tick, set_timer,
+    process_tick_actions, process_timers, queue_action, queue_at_tick, set_timer,
 )
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_main_process import PlayerMainProcess
@@ -229,14 +229,43 @@ class PlayerQueueTests(TestCase):
         queue_at_tick(self.player, "cast", 10, fail)
         queue_action(self.player, 1, self.record("ordinary"))
         process_queues(self.player)
-        process_tick_action(self.player, 9, key="cast")
+        process_tick_actions(self.player, 9, keys=("cast",))
         with self.assertRaisesRegex(ValueError, "failed cast"):
-            process_tick_action(self.player, 10, key="cast")
-        process_tick_action(self.player, 10, key="cast")
+            process_tick_actions(self.player, 10, keys=("cast",))
+        process_tick_actions(self.player, 10, keys=("cast",))
         self.assertEqual(self.events, ["ordinary"])
-        process_tick_action(self.player, 13, key="cast")
+        process_tick_actions(self.player, 13, keys=("cast",))
         self.assertEqual(self.events, ["ordinary", "retry"])
         self.assertFalse(has_action(self.player, "cast"))
+
+    def test_absolute_deadlines_respect_listener_order_and_due_replacement(self):
+        def replace(player):
+            self.events.append("first")
+            cancel_action(player, "cancel")
+            queue_at_tick(player, "later", 10, self.record("new"))
+
+        delay(self.player, 20)
+        queue_at_tick(self.player, "other", 10, self.record("other"))
+        queue_at_tick(self.player, "first", 10, replace)
+        queue_at_tick(self.player, "later", 10, self.record("stale"))
+        queue_at_tick(self.player, "cancel", 10, self.record("cancelled"))
+        process_queues(self.player)
+        keys = ("later", "cancel", "first")
+        process_tick_actions(self.player, 10, keys=keys)
+        self.assertEqual(self.events, ["first"])
+        process_tick_actions(self.player, 10, keys=("other",))
+        process_tick_actions(self.player, 11, keys=keys)
+        self.assertEqual(self.events, ["first", "other", "new"])
+        self.assertFalse(self.player._action_queue)
+
+    def test_logout_during_absolute_expiry_stops_remaining_callbacks(self):
+        logout = PlayerLogoutProcess({}, Mock())
+        queue_at_tick(self.player, "leave", 10, logout.queue_logout)
+        queue_at_tick(self.player, "later", 10, self.record("stale"))
+        process_tick_actions(self.player, 10, keys=("leave", "later"))
+        process_tick_actions(self.player, 11, keys=("later",))
+        self.assertFalse(self.player.logged_in)
+        self.assertEqual(self.events, [])
 
     def test_due_action_can_replace_and_cancel_later_ready_entries(self):
         def first(player):

@@ -6,6 +6,7 @@ from api.player_output.ui_api import mes, run_client_script
 from content.skills.magic import arceuus_defs as ad
 from engine.events.plugin_scan import PluginModule
 from engine.game.inv import _get_inv, inv_remove, inv_send
+from engine.game.player_queue import tick_action_deadline
 from engine.game.projectile import tile_distance
 
 MAX_DISTANCE = 16
@@ -44,7 +45,7 @@ class DeathChargeKillHook(PluginModule, NpcDeathKillHook):
         if not combat.death_charge_charges:
             return
         tick = self.server.tick
-        if not combat.spell_ticks_left(refs.varbits.arceuus_death_charge_cooldown, tick):
+        if tick_action_deadline(player, refs.varbits.arceuus_death_charge_cooldown) <= tick:
             return
         last_pvp = getattr(player, "last_combat_pvp", None)
         if last_pvp is not None and tick - last_pvp <= PVP_GRACE_TICKS:

@@ -2,7 +2,8 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-__all__ = ["queue_action", "weak_queue", "clear_weak_actions", "queue_at_tick", "process_tick_action", "has_action", "cancel_action",
+__all__ = ["queue_action", "weak_queue", "clear_weak_actions", "has_action", "cancel_action",
+           "queue_at_tick", "tick_action_deadline", "process_tick_actions",
            "set_timer", "clear_timer", "clear_timers", "clear_actions",
            "advance_recurring_timers", "process_queues", "process_delayed_actions", "process_timers", "delay", "is_delayed"]
 
@@ -91,15 +92,25 @@ def queue_at_tick(owner, key, due_tick, callback):
     _enqueue(owner, key, _TickAction(due_tick, callback))
 
 
-def process_tick_action(session, tick=0, *, key, **_):
-    """Consume before dispatch so a handler can safely requeue itself."""
+def tick_action_deadline(session, key):
+    """Read the deadline before the listener runs, including on the recast tick."""
+    action = getattr(session, "_action_queue", {}).get(key)
+    return action.due_tick if isinstance(action, _TickAction) else 0
+
+
+def process_tick_actions(session, tick=0, *, keys, **_):
+    """Run this listener's absolute deadlines in queue order, consuming before dispatch."""
     actions = getattr(session, "_action_queue", None)
-    if not actions or getattr(session, "_logout_reason", None) is not None:
+    if not actions:
         return
-    action = actions.get(key)
-    if isinstance(action, _TickAction) and tick >= action.due_tick:
-        del actions[key]
-        action.callback(session)
+    for key, action in tuple(actions.items()):
+        if not isinstance(action, _TickAction) or key not in keys or tick < action.due_tick:
+            continue
+        if getattr(session, "_logout_reason", None) is not None:
+            return
+        if actions.get(key) is action:
+            del actions[key]
+            action.callback(session)
 
 
 def set_timer(player, key, ticks, callback, *, repeat=False):

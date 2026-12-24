@@ -18,7 +18,7 @@ from content.skills.prayer.ectofuntus import EctofuntusScript
 from content.skills.cooking.cooking_combo import CookingComboPlugin
 from content.skills.cooking.wine_creation import ANIM_MAKE_WINE, GFX_MAKE_WINE, WineCreationPlugin
 from engine.game.ground_obj import GroundObjRegistry
-from engine.game.inv import INV_BANK, ExchangePlan, ExchangeResult, inv_count
+from engine.game.inv import INV_BANK, ExchangePlan, ExchangeResult, _get_inv, get_inv, inv_count
 from engine.game.player_queue import delay, process_queues, process_timers
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -124,6 +124,34 @@ class RecipeTests(BankTestCase):
         PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
         process_timers(self.player)
         self.assertEqual(self.backpack[0], (1995, 1))
+
+    def test_saved_wine_waits_for_a_new_batch_and_pays_once_after_reconnect(self):
+        self.mix()
+        self.ticks(19)
+        self.bank[0], self.backpack[0] = self.backpack[0], None
+        old = self.player
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(old)
+        self.player, self.output = self.new_player(old.username)
+        self.player.combat = CombatState()
+        self.player.player_info_state = PlayerInfoState(1)
+        self.player.stats = init_stats()
+        self.player.stats[STAT_COOKING] = old.stats[STAT_COOKING].copy()
+        self.backpack = _get_inv(self.player)
+        self.bank = get_inv(self.player, INV_BANK)
+        self.bank[0] = get_inv(old, INV_BANK)[0]
+        self.bus.publish_unbound("session_engine_login", session=self.player)
+        self.ticks(20)
+        self.assertEqual(self.bank[0], (1995, 1))
+        self.mix()
+        delay(self.player, 50)
+        with patch("content.skills.cooking.wine_creation.stat_advance") as award:
+            self.ticks(19)
+            award.assert_not_called()
+            self.ticks(1)
+            self.assertEqual(inv_count(self.bank, 1993), 1)
+            self.assertEqual(inv_count(self.backpack, 1993), 1)
+            self.ticks(20)
+            award.assert_called_once_with(self.player, STAT_COOKING, 400)
 
     def test_missing_water_during_delay_and_logout(self):
         self.use(1987, 1937)

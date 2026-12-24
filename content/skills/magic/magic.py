@@ -44,7 +44,9 @@ from engine.game.inv import (
 )
 from engine.game.item import item_meta, item_stack
 from engine.game.movement import action_position, clear_route
-from engine.game.player_queue import delay, is_delayed, queue_action
+from engine.game.player_queue import (
+    cancel_action, delay, is_delayed, process_tick_actions, queue_action, queue_at_tick, tick_action_deadline,
+)
 from engine.game.proj_types import (
     SPOT_FAILEDSPELL_IMPACT, proj_end_time, proj_hit_delay,
 )
@@ -82,9 +84,34 @@ TABLET_ABSORB_SPOT = 678
 _INV_ITEMS_COMPONENT = "inventory:items"
 
 
+_SPELL_TIMERS = (
+    refs.varbits.arceuus_death_charge_cooldown,
+    refs.varbits.arceuus_corruption_cooldown,
+    refs.varbits.arceuus_ward_cooldown,
+    refs.varbits.arceuus_shadow_veil_active,
+    refs.varbits.arceuus_shadow_veil_cooldown,
+    refs.varbits.arceuus_offering_cooldown,
+    refs.varbits.arceuus_dark_lure_cooldown,
+    arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT,
+    refs.varbits.magic_imbue_active,
+    refs.varbits.vengeance_timelimit,
+)
+
+
 def start_spell_timer(session, varbit_id, deadline):
     session.varps.set_varbit(varbit_id, 1)
-    session.combat.spell_cooldowns[varbit_id] = deadline
+    queue_at_tick(session, varbit_id, deadline, partial(_expire_spell, varbit_id))
+
+
+def _expire_spell(varbit, session):
+    session.varps.set_varbit(varbit, 0)
+    if varbit == refs.varbits.arceuus_death_charge_cooldown and session.combat.death_charge_charges:
+        end_death_charge(session)
+        _synth_sound(session, arceuus_defs.DEATH_CHARGE_FADE_SOUND)
+        mes(session, "<col=a53fff>Your Death Charge has faded away.</col>")
+    elif varbit == refs.varbits.arceuus_shadow_veil_active:
+        run_client_script(session, refs.client_scripts.buff_bar_start, arceuus_defs.SHADOW_VEIL_ACTIVE_BUFF, 0)
+        mes(session, "<col=a53fff>Your Shadow Veil has faded away.</col>")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -803,7 +830,7 @@ class MagicPlugin(PluginScript):
     def _player_tick(self, session=None, **_):
         self._tick_dream(session)
         self._tick_degrime(session)
-        self._tick_spellbook_swap(session)
+        process_tick_actions(session, self.server.tick, keys=(refs.varbits.spellbook,))
         self._tick_spell_timers(session)
 
     def _tick_dream(self, session):
@@ -1653,7 +1680,7 @@ class MagicPlugin(PluginScript):
         if not self._can_cast(session, op):
             return
         active = refs.varbits.magic_imbue_active
-        if session.combat.spell_ticks_left(active, self.server.tick):
+        if tick_action_deadline(session, active) > self.server.tick:
             mes(session, "You've already cast a magic imbue!")
             return
         if not self._begin_cast(session, spell):
@@ -1672,8 +1699,8 @@ class MagicPlugin(PluginScript):
             return
         tick = self.server.tick
         cooldown = refs.varbits.vengeance_timelimit
-        remaining = session.combat.spell_ticks_left(cooldown, tick)
-        if remaining:
+        remaining = tick_action_deadline(session, cooldown) - tick
+        if remaining > 0:
             seconds = max(1, int(remaining * 0.6))
             unit = "second" if seconds == 1 else "seconds"
             mes(session, f"You need to wait another {seconds} {unit} to cast a vengeance.")
@@ -1944,8 +1971,9 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session, ld.SPELLBOOK_SWAP_GFX,
                               height=ld.SPELLBOOK_SWAP_GFX_HEIGHT)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        set_spellbook(session, book_id, getattr(self.server, "autocast_weapons", None),
-                      revert_at=tick + ld.SPELLBOOK_SWAP_DURATION)
+        if set_spellbook(session, book_id, getattr(self.server, "autocast_weapons", None)):
+            queue_at_tick(session, refs.varbits.spellbook, tick + ld.SPELLBOOK_SWAP_DURATION,
+                          self._restore_lunar_spellbook)
         mes(session, "You have 2 minutes before your spellbook "
                      "changes back!")
         session.action_delay = tick + 10
@@ -2007,14 +2035,9 @@ class MagicPlugin(PluginScript):
                      "system integration.")
         session.action_delay = tick + 5
 
-    def _tick_spellbook_swap(self, session):
-        revert = getattr(session, "spellbook_swap_revert", 0)
-        if revert <= 0:
-            return
-        if self.server.tick >= revert:
-            session.spellbook_swap_revert = 0
-            set_spellbook(session, Spellbook.Lunars, getattr(self.server, "autocast_weapons", None))
-            mes(session, "Your spellbook has been reset to lunars.")
+    def _restore_lunar_spellbook(self, session):
+        set_spellbook(session, Spellbook.Lunars, getattr(self.server, "autocast_weapons", None))
+        mes(session, "Your spellbook has been reset to lunars.")
 
     def _nearby_players(self, session):
         for player in self.server._players.values():
@@ -2177,7 +2200,7 @@ class MagicPlugin(PluginScript):
     def _begin_arceuus_buff(self, session, spell, op, cooldown=None, *, cooldown_message=None):
         if not self._can_cast(session, op):
             return False
-        if cooldown is not None and session.combat.spell_ticks_left(cooldown, self.server.tick):
+        if cooldown is not None and tick_action_deadline(session, cooldown) > self.server.tick:
             mes(session, cooldown_message or f"You can only cast {spell.name} every 30 seconds.")
             return False
         if not self._begin_cast(session, spell):
@@ -2270,16 +2293,10 @@ class MagicPlugin(PluginScript):
         session.varps.set_varbit(refs.varbits.busy, 0)
         session.varps.set_varp(refs.varps.magearena_charge, 0)
         session.varps.set_varbit(refs.varbits.arceuus_death_charge_active, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_death_charge_cooldown, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_corruption_cooldown, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_ward_cooldown, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_active, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_shadow_veil_cooldown, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_offering_cooldown, 0)
-        session.varps.set_varbit(refs.varbits.arceuus_dark_lure_cooldown, 0)
-        session.varps.set_varbit(arceuus_defs.VILE_VIGOUR_COOLDOWN_VARBIT, 0)
-        session.varps.set_varbit(refs.varbits.magic_imbue_active, 0)
-        session.varps.set_varbit(refs.varbits.vengeance_timelimit, 0)
+        cancel_action(session, refs.varbits.spellbook)
+        for varbit in _SPELL_TIMERS:
+            cancel_action(session, varbit)
+            session.varps.set_varbit(varbit, 0)
         session.varps.set_varbit(refs.varbits.vengeance_rebound, 0)
 
     def _tick_spell_timers(self, session):
@@ -2290,19 +2307,7 @@ class MagicPlugin(PluginScript):
         if ready_minute and session.varps.get_varp(refs.varps.date_minutes) >= ready_minute:
             session.varps.set_varp(refs.varps.aide_tele_timer, 0)
 
-        timers = session.combat.spell_cooldowns
-        for varbit, deadline in list(timers.items()):
-            if tick < deadline:
-                continue
-            del timers[varbit]
-            session.varps.set_varbit(varbit, 0)
-            if varbit == refs.varbits.arceuus_death_charge_cooldown and session.combat.death_charge_charges:
-                end_death_charge(session)
-                _synth_sound(session, ad.DEATH_CHARGE_FADE_SOUND)
-                mes(session, "<col=a53fff>Your Death Charge has faded away.</col>")
-            elif varbit == refs.varbits.arceuus_shadow_veil_active:
-                run_client_script(session, refs.client_scripts.buff_bar_start, ad.SHADOW_VEIL_ACTIVE_BUFF, 0)
-                mes(session, "<col=a53fff>Your Shadow Veil has faded away.</col>")
+        process_tick_actions(session, tick, keys=_SPELL_TIMERS)
 
         if session.combat.charge_until:
             remaining = max(0, session.combat.charge_until - tick)
