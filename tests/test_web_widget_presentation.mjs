@@ -18,7 +18,7 @@ import { deriveMenuEntriesForWidget } from "../web/widgets/menu/utils.js";
 import { minMenuSnapshot } from "../web/rs/cs2/minimenu.js";
 
 test("Summary XP keeps signed long totals and compares against the 24-skill cap", () => {
-    const vm = new Cs2Vm({ widgetManager: { ensureLayout() {} } });
+    const vm = new Cs2Vm({ widgetManager: { beginBatch() {}, endBatch() {} } });
     const { LCONST, ICONST, INT_TO_LONG, LONG_ADD, LSTORE, LLOAD, TOSTRING_LONG, IF_LCMPGE, RETURN } = Opcodes;
     const total = (base, xp) => {
         vm.run({
@@ -247,8 +247,8 @@ test("the gameframe reveal waits for a draw and never exposes the welcome frame 
         root: welcome,
         rootInterface: 378,
         interfaceParents: new Map(),
-        preciseDirtyWidgets: new Set(),
-        ensureLayout() {},
+        preciseDirtyWidgets: new Set(), dirtyRoots: new Set(), preciseDirtyRects: [], childRebuilds: new Map(),
+        isAnyRootDirty: () => false, validateAllLayouts() {}, flushChildRebuilds() {}, consumeAllRootDirty() {},
         getAllGroupRoots: () => [],
         getStaticChildrenByParentUid: () => [],
         getWidgetByUid: () => undefined,
@@ -318,4 +318,27 @@ test("mounted All Settings reaches the production overlay and captures modal inp
     assert.equal(hit?.uid, row.uid);
     assert.equal(getUiRenderMetrics(1000, 640, 1, true).height, 503);
     assert.ok(rendered.some(args => args[5] === row.color));
+});
+
+test("a click before repaint uses the rebuilt row and leaves the old paint bounds intact", async () => {
+    const root = {uid: 1 << 16, groupId: 1, parentUid: -1, type: 0, widthMode: 1, heightMode: 1};
+    const manager = new WidgetManager({loadWidgetGroup: () => ({widgets: new Map([[root.uid, root]])})});
+    manager.resize(300, 200);
+    await manager.setRootInterface(1);
+    const layer = manager.getWidgetByUid(root.uid);
+    const row = () => Object.assign(manager.createChild(layer, 4, 0), {rawWidth: 100, rawHeight: 15});
+    const old = row();
+    manager.validateAllLayouts();
+    manager.drawRoots.set(layer, layer);
+    manager.drawRoots.set(old, layer);
+    const overlay = {client: {widgetManager: manager}, canvas: {getBoundingClientRect: () => ({left: 0, top: 0})},
+        hitRects: [layer, old].map(widget => ({widget, x0: 0, y0: 0, x1: widget.width, y1: widget.height}))};
+    manager.beginChildRebuild(layer);
+    manager.deleteAllChildren(layer);
+    const next = row();
+    const pick = () => findWidgetAtPoint(overlay, {clientX: 20, clientY: 8}, w => w.type === 4);
+    assert.equal(pick(), next);
+    next.hidden = true;
+    assert.equal(pick(), undefined);
+    assert.equal(overlay.hitRects[1].widget, old);
 });

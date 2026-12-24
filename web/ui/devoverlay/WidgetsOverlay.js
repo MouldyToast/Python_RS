@@ -80,7 +80,7 @@ export class WidgetsOverlay {
                 this.hitRects = [];
             }
             if (focus) this.canvas.focus();
-            this.requestRender();
+            this.scheduleDraw();
         } else {
             this.renderCanvas.hidden = true;
             this.presentedRoot = undefined;
@@ -215,8 +215,8 @@ export class WidgetsOverlay {
         const { hudMaxHz } = getPerformancePolicy();
         const pointer = this.client.widgetPointer;
         const mouse = pointer ? ((pointer.x | 0) << 16) | (pointer.y | 0) : undefined;
-        const urgent = this.presentedRoot !== root || manager.layoutDirty ||
-            mouse !== this.lastDrawMouse;
+        const changed = this.presentedRoot !== root || mouse !== this.lastDrawMouse;
+        const urgent = changed || manager.isAnyRootDirty();
         const remaining = hudMaxHz > 0 ? 1000 / hudMaxHz - (now - (this.lastDrawAt ?? -Infinity)) : 0;
         if (!urgent && remaining > 0) {
             // Input uses WidgetInputController's persistent hit regions while drawing waits.
@@ -226,12 +226,17 @@ export class WidgetsOverlay {
         const {width, height, bufferWidth, bufferHeight, cssScale, renderScale} = this.getOverlayRenderSize();
         if (!width || !height) return;
         const resized = this.renderCanvas.width !== bufferWidth || this.renderCanvas.height !== bufferHeight;
-        let full = this.needsFullRedraw || urgent || resized || this.cssScale !== cssScale || this.presentedVersion !== root.renderVersion;
+        let full = this.needsFullRedraw || changed || resized || this.cssScale !== cssScale;
         this.cssScale = cssScale;
         if (this.renderCanvas.width !== bufferWidth) this.renderCanvas.width = bufferWidth;
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
-        manager.ensureLayout();
+        manager.validateAllLayouts();
         this.updateMinimap(manager, now);
+        if (manager.childRebuilds.size) {
+            manager.flushChildRebuilds(new Map(this.hitRects.map(hit => [hit.widget, hit])));
+        }
+        const refreshHits = manager.dirtyRoots.size || manager.preciseDirtyRects.length;
+        full ||= manager.globalDirty;
         if (this.loadingMessageOverlay.update(now, this.client.stateMachine?.getState(), this.client.worldRenderer?.mapManager)) full = true;
         const overlays = (this.client.clientPlugins?.widgetOverlays() ?? []).filter(overlay =>
             manager.rootInterface !== WELCOME_SCREEN_GROUP_ID || !overlay.drawBelowWidgets);
@@ -244,7 +249,7 @@ export class WidgetsOverlay {
             this.lastOverlaySignatures, this.lastOverlayRects, clampOverlayRect);
         this.lastWidgetOverlays = overlays;
         full ||= plan.setChanged || plan.needsFullRedraw;
-        if (!full && !manager.preciseDirtyWidgets.size && !plan.dirtyRects.length) return;
+        if (!full && !refreshHits && !manager.preciseDirtyWidgets.size && !plan.dirtyRects.length) return;
         full ||= Boolean(this.drag) || manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID;
         const hitRects = [];
         const options = {manager, textures: this.textures, models: this.models, hitRects,
@@ -252,20 +257,49 @@ export class WidgetsOverlay {
             minimapRenderer: this.minimap, client: this.client, now, widgetOverlayAnchors: WIDGET_OVERLAY_ANCHORS,
             objTypeLoader: this.client.cs2Types?.objTypeLoader, selectedItem: this.client.clientState.selectedItem,
             clip: {x0: 0, y0: 0, x1: width, y1: height}};
-        if (!full) {
+        // A layer clips its descendants. Repaint its old bounds only while the
+        // layer itself is still there, unchanged. Otherwise clear the canvas.
+        if (!full && refreshHits && !this.menu && !this.loadingMessageOverlay.sceneLoading) {
+            const damage = {x0: width, y0: height, x1: 0, y1: 0};
+            const include = rect => {
+                damage.x0 = Math.min(damage.x0, rect.x0);
+                damage.y0 = Math.min(damage.y0, rect.y0);
+                damage.x1 = Math.max(damage.x1, rect.x1);
+                damage.y1 = Math.max(damage.y1, rect.y1);
+            };
+            const pending = new Set(manager.dirtyRoots);
+            for (const hit of this.hitRects) {
+                const w = hit.widget;
+                if (manager.preciseDirtyWidgets.has(w)) include(hit);
+                if (!pending.has(w) || w.type !== 0 || manager.isEffectivelyHidden(w.uid)) continue;
+                const origin = manager.getWidgetOffset(w);
+                if (hit.x !== origin.x + w.x || hit.y !== origin.y + w.y ||
+                    hit.x1 !== Math.min(width, hit.x + w.width) || hit.y1 !== Math.min(height, hit.y + w.height)) continue;
+                pending.delete(w);
+                include(hit);
+            }
+            if (!pending.size) {
+                for (const rect of plan.dirtyRects) include(rect);
+                for (const rect of manager.preciseDirtyRects) include(rect);
+                options.damage = damage;
+                options.refreshHits = true;
+            }
+        }
+        if (!full && !refreshHits) {
             if (this.redrawDirtyRects(manager, options, bufferWidth / renderScale, bufferHeight / renderScale)) this.lastDrawAt = now;
             return;
         }
         this.needsFullRedraw = false;
         this.lastDrawAt = now;
         this.lastDrawMouse = mouse;
-        this.presentedVersion = root.renderVersion;
-        manager.preciseDirtyWidgets.clear();
-        this.renderer.begin(bufferWidth / renderScale, bufferHeight / renderScale);
-        const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options);
+        manager.consumeAllRootDirty();
+        this.renderer.begin(bufferWidth / renderScale, bufferHeight / renderScale, options.damage);
+        const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options, options.damage);
         options.widgetOverlayAnchorDrawn = widgetOverlayAnchorDrawn;
-        this.drawWidgetOverlays(overlays, "below", options);
-        this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
+        this.drawWidgetOverlays(overlays, "below", options, options.damage);
+        if (!options.damage || manager.isEffectivelyHidden(manager.minimapWidget?.uid)) {
+            this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
+        }
         if (manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID) {
             this.menu = undefined;
             this.canvas.style.clipPath = "";
@@ -315,7 +349,7 @@ export class WidgetsOverlay {
                 }
             }
             if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
-            this.drawWidgetOverlays(overlays, "menu", options);
+            this.drawWidgetOverlays(overlays, "menu", options, options.damage);
             if (this.menu) {
                 const {widget, itemId, x, y, width, height} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
@@ -335,7 +369,7 @@ export class WidgetsOverlay {
             this.canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
         }
         widgetOverlayAnchorDrawn();
-        this.drawWidgetOverlays(overlays, "above", options);
+        this.drawWidgetOverlays(overlays, "above", options, options.damage);
         if (this.loadingMessageOverlay.sceneLoading) {
             this.renderer.clip(options.clip);
             this.loadingMessageOverlay.draw(this.renderer);

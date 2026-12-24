@@ -268,20 +268,26 @@ export function renderWidgetTreeGL(renderer, root, options) {
     let drag;
     function draw(widget, parentX, parentY, parentClip, dragging = false) {
         if (widget.hidden) return;
+        if (options.hitsOnly && !widget.isLayoutValid) manager.ensureLayout(widget);
         const {width, height} = widget;
         const x = parentX + widget.x, y = parentY + widget.y;
         const clip = intersect(parentClip, {x0: x, y0: y, x1: x + width, y1: y + height});
         if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) return;
         const drawClip = options.damage ? intersect(clip, options.damage) : clip;
-        if (drawClip.x1 <= drawClip.x0 || drawClip.y1 <= drawClip.y0) return;
-        if (!dragging && !options.damage) {
+        const paint = drawClip.x1 > drawClip.x0 && drawClip.y1 > drawClip.y0;
+        if (!dragging && (!options.damage || options.refreshHits)) {
+            if (!options.hitsOnly) manager.drawRoots?.set(widget, root);
             hitRects.push({widget, x, y, ...clip});
             if (options.drag?.widget === widget) {
                 drag = options.drag;
                 return;
             }
         }
-        renderer.clip(drawClip);
+        // A changed root also replaces the hit list, including undamaged siblings.
+        if (!paint && !options.refreshHits) return;
+        if (paint && !options.hitsOnly) renderer.clip(drawClip);
+        else if (widget.type !== 0 || widget.contentType === 1338 || widget.contentType === 1339 ||
+            widget.contentType === 1400 || widget.contentType === 1401) return;
         const alpha = dragging && widget.dragRenderBehaviour !== 1
             ? 0.5 : (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
         if (widget.contentType === 1400 || widget.contentType === 1401) {

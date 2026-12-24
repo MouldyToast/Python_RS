@@ -42,7 +42,7 @@ import {Cs2Vm} from "./web/rs/cs2/Cs2Vm.js";
 import {Script} from "./web/rs/cs2/Script.js";
 const calls = [], item = {uid: 149 << 16, childIndex: 3};
 const vm = new Cs2Vm({
-    widgetManager: {ensureLayout() { calls.push("layout"); }},
+    widgetManager: {beginBatch() {}, endBatch() { calls.push("layout"); }},
     triggerWidgetOp(widget, op) { assert.equal(widget, item); calls.push(op); },
 });
 vm.activeWidget = item;

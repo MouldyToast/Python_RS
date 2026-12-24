@@ -112,6 +112,7 @@ class CombatOptionsTests(TestCase):
                     const initialEnergy = orb(29).text;
                     await send("runEnergy");
                     await transmit();
+                    manager.ensureLayout(orb(31));
                     const energy = [initialEnergy, client.cs2Vm.context.getRunEnergy(), orb(29).text, orb(31).height];
                     await Promise.all([send("scimitar"), send("swordCategory")]);
                     await transmit();

@@ -1,5 +1,55 @@
 // Root initialization order adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
-import { layoutWidgets } from "./layout/WidgetLayout.js";
+import { layoutSingleWidget, layoutWidgets } from "./layout/WidgetLayout.js";
+
+// Layout batching and rebuild comparison adapted from TSPS 2d2da5abf.
+export const SCRIPT_LAYOUT = "script-layout";
+const layoutInputs = w => [w.rawX, w.rawY, w.rawWidth, w.rawHeight, w.xPositionMode,
+    w.yPositionMode, w.widthMode, w.heightMode, w.isHidden, w.x, w.y, w.scrollX, w.scrollY].join(",");
+
+const REBUILD_SIGNATURE_SKIP = new Set(["uid", "x", "y", "width", "height", "isLayoutValid",
+    "modelFrame", "modelFrameCycle", "children"]);
+
+function rebuildSignature(w, withChildren = true) {
+    const parts = [];
+    function visit(node) {
+        if (!node) return parts.push(null);
+        for (const key of Object.keys(node)) {
+            if (key.startsWith("_") || REBUILD_SIGNATURE_SKIP.has(key)) continue;
+            const value = node[key];
+            if (typeof value !== "object" || Array.isArray(value)) parts.push(key, value);
+        }
+        parts.push("[");
+        if (withChildren) for (const child of node.children ?? []) visit(child);
+        parts.push("]");
+    }
+    visit(w);
+    return JSON.stringify(parts);
+}
+
+// The GL renderer clips these primitives to their hit box. Models can draw
+// outside it, so an unbounded rebuild must damage the owning root instead.
+export function rebuiltChildrenRects(parent, before, hits) {
+    const layer = hits.get(parent);
+    if (!layer || parent.type !== 0) return;
+    const rects = [];
+    const simple = w => !w || (!w.children?.length && !w.contentType &&
+        (w.type === 3 || w.type === 4 || (w.type === 5 && !w.spriteAngle)));
+    const count = Math.max(before?.length ?? 0, parent.children?.length ?? 0);
+    for (let i = 0; i < count; i++) {
+        const old = before?.[i], next = parent.children?.[i];
+        if (!simple(old) || !simple(next)) return;
+        const was = hits.get(old);
+        if (was) rects.push(was);
+        if (!next || next.hidden) continue;
+        if (!next.isLayoutValid) return;
+        const x = layer.x - (parent.scrollX ?? 0) + next.x;
+        const y = layer.y - (parent.scrollY ?? 0) + next.y;
+        const x0 = Math.max(layer.x0, x), y0 = Math.max(layer.y0, y);
+        const x1 = Math.min(layer.x1, x + next.width), y1 = Math.min(layer.y1, y + next.height);
+        if (x1 > x0 && y1 > y0) rects.push({x0, y0, x1, y1});
+    }
+    return rects;
+}
 
 export class WidgetManager {
     constructor(loader) {
@@ -22,7 +72,18 @@ export class WidgetManager {
         this.textMacros = new Map();
         this.widgetFlagsOverrides = new Map();
         this.dynamicUidNextByGroup = new Map();
-        this.layoutDirty = false;
+        this.groupToContainerUid = new Map();
+        this.batchDepth = 0;
+        this.pendingInvalidations = new Set();
+        this.batchLayoutBefore = new Map();
+        this.batchForced = new Set();
+        this.batchLayoutRead = false;
+        this.dirtyLayoutWidgets = new Set();
+        this.childRebuilds = new Map();
+        this.drawRoots = new WeakMap();
+        this.preciseDirtyRects = [];
+        this.dirtyRoots = new Set();
+        this.globalDirty = true;
         this.minimapState = 0;
         this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets = new Set();
@@ -33,7 +94,7 @@ export class WidgetManager {
         if (!widget || (widget.hidden === hidden && widget.isHidden === hidden)) return;
         widget.hidden = widget.isHidden = hidden;
         if (hidden) this.invalidateWidgetRender(widget);
-        else this.invalidateWidgetLayout(widget);
+        else this.invalidateWidget(widget);
     }
 
     setMinimapState(state) {
@@ -83,7 +144,10 @@ export class WidgetManager {
         const dimensions = new Map();
         const keep = (target, parent) => {
             retained.set(target, parent);
-            for (const root of this.getAllGroupRoots(parent.group)) dimensions.set(root, [root.width, root.height]);
+            for (const root of this.getAllGroupRoots(parent.group)) {
+                this.ensureLayout(root);
+                dimensions.set(root, [root.width, root.height]);
+            }
             // Nested mounts stay at their original address only if their host moved.
             for (const [uid, child] of this.interfaceParents) {
                 if ((uid >>> 16) === parent.group && !retained.has(uid)) keep(uid, child);
@@ -102,6 +166,12 @@ export class WidgetManager {
         this.preciseDirtyWidgets.clear();
         this.pendingInterfaceOpens.clear();
         this.interfaceParents.clear();
+        this.groupToContainerUid.clear();
+        this.dirtyLayoutWidgets.clear();
+        this.childRebuilds.clear();
+        this.dirtyRoots.clear();
+        this.drawRoots = new WeakMap();
+        this.preciseDirtyRects = [];
         // TSPS keeps decoded groups across root changes. Only the active
         // root and mounts take part in widget timers, transmits and input.
         this.groups.clear();
@@ -122,6 +192,7 @@ export class WidgetManager {
         for (const [target, parent] of retained) {
             if (!this.groups.get(target >>> 16)?.widgets.has(target)) continue;
             this.interfaceParents.set(target, parent);
+            this.groupToContainerUid.set(parent.group, target);
             this.activateGroup(this.loadedGroups.get(parent.group));
         }
         this.resize(this.canvasWidth, this.canvasHeight);
@@ -150,7 +221,7 @@ export class WidgetManager {
         }
         const onLoad = runOnLoad && this.prepareOnLoad?.(widgets);
         const scripts = onLoad && await onLoad;
-        return { groupId, widgets, childrenByParent, scripts, runOnLoad, initialized: false, renderVersion: 0 };
+        return { groupId, widgets, childrenByParent, scripts, runOnLoad, initialized: false };
     }
 
     async prepareGroupForOpen(groupId, runOnLoad) {
@@ -185,14 +256,23 @@ export class WidgetManager {
             instance.runOnLoad = runOnLoad;
             this.activateGroup(instance);
             this.interfaceParents.set(targetUid, {group: groupId, type});
-            this.layoutRoot();
+            this.groupToContainerUid.set(groupId, targetUid);
+            const layoutMounted = () => {
+                this.ensureLayout(target);
+                for (const root of this.getAllGroupRoots(groupId)) {
+                    layoutWidgets(root, target.scrollWidth || target.width, target.scrollHeight || target.height,
+                        uid => this.getStaticChildrenByParentUid(uid));
+                }
+            };
+            layoutMounted();
             instance.initialized = true;
             if (runOnLoad) {
                 for (const widget of this.getAllGroupRoots(groupId)) this.triggerOnLoad(widget);
             }
-            this.layoutRoot();
+            layoutMounted();
             await this.triggerOnResize(instance);
             if (!current()) return;
+            layoutMounted();
             await this.triggerOnSubChange();
             if (!current()) return;
             this.invalidateWidgetRender();
@@ -213,8 +293,13 @@ export class WidgetManager {
         }
         if (this.interfaceParents.get(uid) !== parent) return;
         this.interfaceParents.delete(uid);
+        this.groupToContainerUid.delete(parent.group);
+        for (const [target, mount] of this.interfaceParents) {
+            if (mount.group === parent.group) this.groupToContainerUid.set(parent.group, target);
+        }
         if (this.meslayerContinueWidget?.groupId === parent.group) this.meslayerContinueWidget = undefined;
         if (parent.group !== this.rootInterface && ![...this.interfaceParents.values()].some(other => other.group === parent.group)) {
+            for (const widget of this.groups.get(parent.group)?.widgets.values() ?? []) this.forgetWidget(widget);
             this.groups.delete(parent.group);
             if (unload) {
                 this.loadedGroups.delete(parent.group);
@@ -243,7 +328,7 @@ export class WidgetManager {
             if (this.root !== root) return;
             await this.onSubChangeListener?.(group);
         }
-        this.ensureLayout();
+        this.validateAllLayouts();
     }
 
     async triggerResize() {
@@ -257,7 +342,7 @@ export class WidgetManager {
     async triggerOnResize(group) {
         if (!group) return;
         await this.onResizeListener?.(group);
-        this.ensureLayout();
+        this.validateAllLayouts();
     }
 
     isDescendantOf(widget, ancestorUid) {
@@ -318,7 +403,7 @@ export class WidgetManager {
     }
 
     layoutRoot() {
-        this.layoutDirty = false;
+        this.dirtyLayoutWidgets.clear();
         const getStaticChildren = uid => this.getStaticChildrenByParentUid(uid);
         for (const widget of this.getAllGroupRoots(this.rootInterface)) {
             layoutWidgets(widget, this.canvasWidth, this.canvasHeight, getStaticChildren);
@@ -331,17 +416,150 @@ export class WidgetManager {
         }
     }
 
-    invalidateWidgetLayout(widget) {
-        this.layoutDirty = true;
-        this.invalidateWidgetRender(widget);
+    layoutParent(w) {
+        const uid = w.parentUid === -1 ? this.groupToContainerUid.get(w.groupId) : w.parentUid;
+        return uid == null ? undefined : this.getWidgetByUid(uid);
     }
 
-    invalidateWidgetRender() {
-        if (this.root) this.root.renderVersion++;
+    beginBatch() {
+        this.batchDepth++;
     }
 
-    ensureLayout() {
-        if (this.layoutDirty) this.layoutRoot();
+    beforeScriptLayoutChange(w) {
+        if (this.batchDepth && !this.batchLayoutBefore.has(w)) this.batchLayoutBefore.set(w, layoutInputs(w));
+    }
+
+    endBatch() {
+        if (!this.batchDepth || --this.batchDepth) return;
+        const unseen = [];
+        for (const w of this.pendingInvalidations) {
+            const same = !this.batchForced.has(w) && this.batchLayoutBefore.get(w) === layoutInputs(w);
+            if (!same || this.batchLayoutRead) this.invalidateWidgetDirect(w, same ? unseen : undefined);
+        }
+        this.pendingInvalidations.clear();
+        this.batchLayoutBefore.clear();
+        this.batchForced.clear();
+        this.batchLayoutRead = false;
+        // Restore intermediate reads even when the final inputs need no repaint.
+        for (const w of unseen) this.ensureLayout(w);
+    }
+
+    invalidateWidget(w, source) {
+        if (this.batchDepth && w.isLayoutValid !== false) {
+            this.pendingInvalidations.add(w);
+            if (source !== SCRIPT_LAYOUT) this.batchForced.add(w);
+        } else this.invalidateWidgetDirect(w);
+    }
+
+    invalidateWidgetDirect(w, unseen) {
+        if (!unseen) this.invalidateWidgetRender(w);
+        if (w.isLayoutValid === false) return;
+        w.isLayoutValid = false;
+        this.dirtyLayoutWidgets.add(w);
+        unseen?.push(w);
+        for (const child of w.children ?? []) if (child) this.invalidateWidgetDirect(child, unseen);
+        for (const child of this.getStaticChildrenByParentUid(w.uid)) this.invalidateWidgetDirect(child, unseen);
+        const mount = this.interfaceParents.get(w.uid);
+        if (mount) for (const root of this.getAllGroupRoots(mount.group)) this.invalidateWidgetDirect(root, unseen);
+    }
+
+    ensureLayout(w) {
+        if (!w) return;
+        if (w.isLayoutValid) {
+            if (!this.pendingInvalidations.size) return;
+            let node = w;
+            while (node && !this.pendingInvalidations.has(node)) node = this.layoutParent(node);
+            if (!node) return;
+        }
+        if (this.batchDepth) this.batchLayoutRead = true;
+        const parent = this.layoutParent(w);
+        if (parent) this.ensureLayout(parent);
+        layoutSingleWidget(w, parent ? parent.scrollWidth || parent.width : this.canvasWidth,
+            parent ? parent.scrollHeight || parent.height : this.canvasHeight);
+        w.isLayoutValid = true;
+        this.dirtyLayoutWidgets.delete(w);
+    }
+
+    validateAllLayouts() {
+        for (const w of this.dirtyLayoutWidgets) {
+            if (!w.isLayoutValid) this.ensureLayout(w);
+        }
+        this.dirtyLayoutWidgets.clear();
+    }
+
+    invalidateWidgetRender(w) {
+        if (!this.root) return;
+        if (w && this.childRebuilds.size) {
+            for (let node = w; node; node = this.layoutParent(node)) if (this.childRebuilds.has(node)) return;
+        }
+        if (!w) this.invalidateAll();
+        else {
+            let node = w;
+            while (node && !this.drawRoots.has(node)) node = this.layoutParent(node);
+            if (node) this.dirtyRoots.add(this.drawRoots.get(node));
+            else this.invalidateAll();
+        }
+    }
+
+    isAnyRootDirty() {
+        return this.globalDirty || this.dirtyRoots.size > 0;
+    }
+
+    invalidateAll() {
+        this.globalDirty = true;
+    }
+
+    invalidateWidgetContent(w) {
+        if (this.drawRoots.has(w) && !this.childRebuilds.size && (w.type === 3 || w.type === 4 ||
+            (w.type === 5 && !w.spriteAngle && w.itemId < 0))) {
+            this.invalidateWidgetRect(w);
+        } else this.invalidateWidgetRender(w);
+    }
+
+    consumeAllRootDirty() {
+        this.globalDirty = false;
+        this.dirtyRoots.clear();
+        this.preciseDirtyRects.length = 0;
+        this.preciseDirtyWidgets.clear();
+    }
+
+    beginChildRebuild(parent) {
+        if (this.childRebuilds.has(parent)) return;
+        this.childRebuilds.set(parent, {
+            before: rebuildSignature(parent), beforeOwn: rebuildSignature(parent, false), children: parent.children,
+        });
+    }
+
+    layoutPendingRebuilds() {
+        const visit = w => {
+            this.ensureLayout(w);
+            for (const child of w.children ?? []) if (child) visit(child);
+        };
+        for (const parent of this.childRebuilds.keys()) visit(parent);
+    }
+
+    flushChildRebuilds(hits) {
+        if (!this.childRebuilds.size) return;
+        const rebuilds = [...this.childRebuilds];
+        this.childRebuilds.clear();
+        for (const [parent, {before, beforeOwn, children}] of rebuilds) {
+            if (before !== rebuildSignature(parent)) {
+                const rects = hits && beforeOwn === rebuildSignature(parent, false)
+                    ? rebuiltChildrenRects(parent, children, hits) : undefined;
+                if (rects) {
+                    for (const rect of rects) this.preciseDirtyRects.push(rect);
+                } else this.invalidateWidgetRender(parent);
+            } else {
+                const keep = (old, next) => {
+                    if (!old || !next) return;
+                    if (this.drawRoots.has(old)) this.drawRoots.set(next, this.drawRoots.get(old));
+                    const hit = hits?.get(old);
+                    if (hit) hit.widget = next;
+                    old.children?.forEach((child, i) => keep(child, next.children?.[i]));
+                };
+                children?.forEach((child, i) => keep(child, parent.children?.[i]));
+            }
+        }
     }
 
     allocateDynamicUid(groupId, widgets) {
@@ -377,11 +595,23 @@ export class WidgetManager {
         };
         children[childIndex] = widget;
         widgets.set(uid, widget);
-        this.invalidateWidgetLayout(parent);
+        widget.isLayoutValid = false;
+        this.dirtyLayoutWidgets.add(widget);
+        this.invalidateWidgetRender(parent);
         return widget;
     }
 
+    forgetWidget(widget) {
+        this.pendingInvalidations.delete(widget);
+        this.batchLayoutBefore.delete(widget);
+        this.batchForced.delete(widget);
+        this.dirtyLayoutWidgets.delete(widget);
+        this.preciseDirtyWidgets.delete(widget);
+        this.childRebuilds.delete(widget);
+    }
+
     unregisterWidgetTree(widget) {
+        this.forgetWidget(widget);
         for (const child of widget.children ?? []) {
             if (child) this.unregisterWidgetTree(child);
         }
@@ -393,7 +623,7 @@ export class WidgetManager {
             if (child) this.unregisterWidgetTree(child);
         }
         widget.children = null;
-        this.invalidateWidgetLayout(widget);
+        this.invalidateWidgetRender(widget);
     }
 
     isEffectivelyHidden(uid) {

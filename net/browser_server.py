@@ -181,6 +181,7 @@ ASSETS = {
     "/game/widgets/input/widgetReleaseInput.js": ("game/widgets/input/widgetReleaseInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInputController.js": ("game/widgets/WidgetInputController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetInputSetup.js": ("game/widgets/input/widgetInputSetup.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetKeyboardInput.js": ("game/widgets/input/widgetKeyboardInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetHoldInput.js": ("game/widgets/input/widgetHoldInput.js", "text/javascript; charset=utf-8"),
     "/rs/config/meltype/MapElementType.js": ("rs/config/meltype/MapElementType.js", "text/javascript; charset=utf-8"),

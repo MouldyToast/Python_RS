@@ -1,4 +1,5 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { SCRIPT_LAYOUT } from "../../../widgets/WidgetManager.js";
 import { MAX_WIDGET_OPS } from "../../../widgets/WidgetFlags.js";
 import { Opcodes } from "../Opcodes.js";
 import { initializeWidgetItemModel } from "../../../widgets/WidgetItemModel.js";
@@ -37,8 +38,11 @@ function setPosition(ctx, widget) {
     const [rawX, rawY, xPositionMode, yPositionMode] = ctx.takeInts(4);
     if (widget && (widget.rawX !== rawX || widget.rawY !== rawY ||
         widget.xPositionMode !== xPositionMode || widget.yPositionMode !== yPositionMode)) {
+        ctx.widgetManager.beforeScriptLayoutChange(widget);
         Object.assign(widget, {rawX, rawY, xPositionMode, yPositionMode});
-        ctx.widgetManager.invalidateWidgetLayout(widget);
+        if (xPositionMode === 0) widget.x = rawX;
+        if (yPositionMode === 0) widget.y = rawY;
+        ctx.widgetManager.invalidateWidget(widget, SCRIPT_LAYOUT);
     }
 }
 
@@ -46,54 +50,57 @@ function setSize(ctx, widget) {
     const [rawWidth, rawHeight, widthMode, heightMode] = ctx.takeInts(4);
     if (widget && (widget.rawWidth !== rawWidth || widget.rawHeight !== rawHeight ||
         widget.widthMode !== widthMode || widget.heightMode !== heightMode)) {
+        ctx.widgetManager.beforeScriptLayoutChange(widget);
         Object.assign(widget, {rawWidth, rawHeight, widthMode, heightMode});
-        ctx.widgetManager.invalidateWidgetLayout(widget);
+        ctx.widgetManager.invalidateWidget(widget, SCRIPT_LAYOUT);
     }
 }
 
 function setProperty(ctx, widget, name, value) {
     if (widget && widget[name] !== value) {
         widget[name] = value;
-        ctx.widgetManager.invalidateWidgetRender(widget);
+        if (name === "scrollX" || name === "scrollY" || name === "noClickThrough" || name === "clickMask")
+            ctx.widgetManager.invalidateWidgetRender(widget);
+        else ctx.widgetManager.invalidateWidgetContent(widget);
     }
 }
 
 function setScrollPosition(ctx, widget) {
     const [x, y] = ctx.takeInts(2);
     if (!widget) return;
-    ctx.widgetManager.ensureLayout();
+    ctx.widgetManager.ensureLayout(widget);
     setProperty(ctx, widget, "scrollX", Math.max(0, Math.min(x, (widget.scrollWidth ?? 0) - (widget.width ?? 0))));
     setProperty(ctx, widget, "scrollY", Math.max(0, Math.min(y, (widget.scrollHeight ?? 0) - (widget.height ?? 0))));
 }
 
 function setScrollSize(ctx, widget) {
     const [width, height] = ctx.takeInts(2);
-    if (!widget) return;
+    if (!widget || (widget.scrollWidth === width && widget.scrollHeight === height)) return;
     Object.assign(widget, {scrollWidth: width, scrollHeight: height});
-    ctx.widgetManager.invalidateWidgetLayout(widget);
+    ctx.widgetManager.invalidateWidget(widget);
 }
 
 function setTextAlignment(ctx, widget) {
     const [xTextAlignment, yTextAlignment, lineHeight] = ctx.takeInts(3);
-    if (!widget) return;
+    if (!widget || (widget.xTextAlignment === xTextAlignment && widget.yTextAlignment === yTextAlignment &&
+        widget.lineHeight === lineHeight)) return;
     Object.assign(widget, {xTextAlignment, yTextAlignment, lineHeight});
     ctx.widgetManager.invalidateWidgetRender(widget);
 }
 
 function getLayout(ctx, widget, property) {
-    ctx.widgetManager.ensureLayout();
+    ctx.widgetManager.ensureLayout(widget);
     return widget?.[property] ?? 0;
 }
 
 function setHidden(ctx, widget) {
     const hidden = ctx.popInt() === 1;
-    setProperty(ctx, widget, "hidden", hidden);
-    if (widget) widget.isHidden = hidden;
+    ctx.widgetManager.setHidden(widget, hidden);
 }
 
 function setOp(ctx, widget) {
     const index = ctx.popInt(), text = ctx.popString();
-    if (widget && index >= 1 && index <= MAX_WIDGET_OPS) {
+    if (widget && index >= 1 && index <= MAX_WIDGET_OPS && widget.actions?.[index - 1] !== text) {
         (widget.actions ??= [])[index - 1] = text;
         ctx.widgetManager.invalidateWidgetRender(widget);
     }
@@ -222,7 +229,7 @@ export function registerWidgetOps(handlers) {
         const source = parent?.children?.[sourceIndex];
         if (!source) throw new Error("Invalid source component");
         const copy = ctx.widgetManager.createChild(parent, source.type, destinationIndex);
-        const identity = {uid: copy.uid, childIndex: destinationIndex, children: null};
+        const identity = {isLayoutValid: false, uid: copy.uid, childIndex: destinationIndex, children: null};
         for (const [name, value] of Object.entries(source)) {
             if (Object.hasOwn(identity, name)) continue;
             copy[name] = Array.isArray(value) ? value.slice() : value instanceof Map ? new Map(value) : value;
@@ -244,9 +251,20 @@ export function registerWidgetOps(handlers) {
         setTargetWidget(ctx, intOp, ctx.widgetManager.createChild(parent, type, childIndex));
     });
 
+    handlers.set(Opcodes.CC_DELETE, (ctx, intOp) => {
+        const child = getTargetWidget(ctx, intOp);
+        const parent = child && ctx.widgetManager.getWidgetByUid(child.parentUid);
+        if (!parent || parent.children?.[child.childIndex] !== child) return;
+        parent.children[child.childIndex] = null;
+        ctx.widgetManager.unregisterWidgetTree(child);
+        ctx.widgetManager.invalidateWidgetRender(parent);
+    });
+
     handlers.set(Opcodes.CC_DELETEALL, ctx => {
         const widget = getWidgetFromStack(ctx);
-        if (widget) ctx.widgetManager.deleteAllChildren(widget);
+        if (!widget) return;
+        ctx.widgetManager.beginChildRebuild(widget);
+        ctx.widgetManager.deleteAllChildren(widget);
     });
 
     handlers.set(Opcodes.CC_SETPOSITION, (ctx, intOp) => setPosition(ctx, getTargetWidget(ctx, intOp)));
@@ -263,8 +281,10 @@ export function registerWidgetOps(handlers) {
         [Opcodes.IF_GETSCROLLX, "scrollX"], [Opcodes.IF_GETSCROLLY, "scrollY"],
         [Opcodes.IF_GETSCROLLWIDTH, "scrollWidth"], [Opcodes.IF_GETSCROLLHEIGHT, "scrollHeight"],
     ]) handlers.set(opcode, ctx => ctx.pushInt(getLayout(ctx, getWidgetFromStack(ctx), property)));
-    handlers.set(Opcodes.CC_GETSCROLLWIDTH, (ctx, intOp) => ctx.pushInt(getTargetWidget(ctx, intOp)?.scrollWidth ?? 0));
-    handlers.set(Opcodes.CC_GETSCROLLHEIGHT, (ctx, intOp) => ctx.pushInt(getTargetWidget(ctx, intOp)?.scrollHeight ?? 0));
+    for (const [opcode, property] of [
+        [Opcodes.CC_GETSCROLLX, "scrollX"], [Opcodes.CC_GETSCROLLY, "scrollY"],
+        [Opcodes.CC_GETSCROLLWIDTH, "scrollWidth"], [Opcodes.CC_GETSCROLLHEIGHT, "scrollHeight"],
+    ]) handlers.set(opcode, (ctx, intOp) => ctx.pushInt(getLayout(ctx, getTargetWidget(ctx, intOp), property)));
     handlers.set(Opcodes.CC_GETOPBASE, (ctx, intOp) => ctx.pushString(getTargetWidget(ctx, intOp)?.opBase ?? ""));
     handlers.set(Opcodes.CC_GETCOLOUR, (ctx, intOp) => ctx.pushInt(widgetColor(getTargetWidget(ctx, intOp))));
     handlers.set(Opcodes.IF_GETCOLOUR, ctx => ctx.pushInt(widgetColor(getWidgetFromStack(ctx))));

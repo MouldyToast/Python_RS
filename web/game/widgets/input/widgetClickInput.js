@@ -1,3 +1,4 @@
+import { getWidgetInputHits } from "./widgetInputSetup.js";
 import { widgetPoint } from "../../../ui/UiScale.js";
 import { deriveMenuEntriesForWidget } from "../../../widgets/menu/utils.js";
 import { getPrimaryWidgetAction } from "./widgetPrimaryAction.js";
@@ -5,8 +6,9 @@ import { getPrimaryWidgetAction } from "./widgetPrimaryAction.js";
 // Widget operations are picked from the rendered, clipped tree in reverse paint order.
 export function findWidgetAtPoint(overlay, event, matches) {
     const [x, y] = widgetPoint(overlay.canvas, event, overlay.cssScale);
-    for (let index = overlay.hitRects.length - 1; index >= 0; index--) {
-        const {widget, x0, y0, x1, y1} = overlay.hitRects[index];
+    const hits = getWidgetInputHits(overlay);
+    for (let index = hits.length - 1; index >= 0; index--) {
+        const {widget, x0, y0, x1, y1} = hits[index];
         if (x < x0 || y < y0 || x >= x1 || y >= y1) continue;
         if (matches(widget)) return widget;
         if (widget.noClickThrough) break;

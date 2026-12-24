@@ -110,11 +110,11 @@ class CacheMouseoverTests(TestCase):
                     const text = () => (widget.children ?? []).filter(w => w.type === 4).map(w => [w.fontId, w.text, w.width]);
                     await client.prepareMouseOverFonts();
                     await client.runClientScript(4725, []);
-                    client.widgetManager.ensureLayout();
+                    client.widgetManager.validateAllLayouts();
                     const labels = text();
                     client.cs2Vm.varManager.setVarbit(10035, 1);
                     await client.widgetTransmitProcessor.runMouseFollowingTimers(widget);
-                    client.widgetManager.ensureLayout();
+                    client.widgetManager.validateAllLayouts();
                     const withoutCorner = text();
                     open = {};
                     await client.widgetTransmitProcessor.runMouseFollowingTimers(widget);

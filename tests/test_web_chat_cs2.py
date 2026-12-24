@@ -34,7 +34,7 @@ const scripts = new Map(Object.entries(JSON.parse(process.argv[1])).map(([id, by
 assert(scripts.get(925).instructions.includes(Opcodes.IF_SETONCHATTRANSMIT));
 assert(scripts.get(663).instructions.includes(Opcodes.CHAT_GETHISTORYEX_BYUID));
 const history = new ChatHistoryStore(() => 123);
-const vm = new Cs2Vm({widgetManager: {ensureLayout() {}}, varManager: new VarManager(), getChatHistory: () => history});
+const vm = new Cs2Vm({widgetManager: {beginBatch() {}, endBatch() {}}, varManager: new VarManager(), getChatHistory: () => history});
 vm.run(scripts.get(553));
 assert.equal(vm.popInt(), -1);
 history.addMessage(0, "It's a Tree.");
@@ -150,6 +150,78 @@ assert.equal(vm.popInt(), latest);
             finally:
                 browser.close()
 
+    def test_incoming_messages_rebuild_without_full_layout(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+            )
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                rows = page.evaluate(r"""async () => {
+                    const {OsrsClient} = await import("/game/OsrsClient.js");
+                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    const client = new OsrsClient();
+                    await client.initCache(manifest, {initCache() {}, queueLoad() {}});
+                    const manager = client.widgetManager;
+                    manager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    client.cs2Vm.varManager.setVarbit(4608, 1);
+                    for (const [slot, groupId] of [[96, 162], [93, 163]]) {
+                        await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | slot, groupId, mode:1});
+                    }
+                    client.stopClientTickLoop();
+                    await client.widgetPacketQueue;
+                    let cycle = 100, passes = 0;
+                    client.cs2Vm.context.getClientClock = () => cycle;
+                    const layout = manager.layoutRoot.bind(manager);
+                    manager.layoutRoot = () => { passes++; layout(); };
+                    const area = manager.getWidgetByUid((162 << 16) | 59);
+                    const lines = ["You pick the man's pocket.", "You pick the man's pocket.",
+                        "You get some logs.", "It's a tree.", "You eat the shrimp."];
+                    const packet = text => ({type:"message_game", bytes:btoa("\0\0" + text + "\0")});
+                    const rows = [];
+                    for (let count = 1; count <= 125; count++, cycle++) {
+                        const text = lines[cycle % lines.length] + " " + count;
+                        const start = performance.now();
+                        await client.applyServerPacket(packet(text));
+                        await client.widgetTransmitProcessor.processWidgetTransmits();
+                        manager.validateAllLayouts();
+                        manager.flushChildRebuilds();
+                        const ms = performance.now() - start;
+                        const visible = area.children.some(w => !w.hidden && w.text?.includes(text) && w.width > 0);
+                        if (!visible || passes || [5, 10, 25, 50, 75, 100, 125].includes(count)) {
+                            rows.push({count, passes, ms, visible, length:client.chatHistory.getLength(0)});
+                        }
+                    }
+                    // Keep the full game channel and grow cross-channel history past 100.
+                    for (let i = 1; i <= 25; i++, cycle++) {
+                        const start = performance.now();
+                        client.addGameMessage("Public line " + i, 2, "Other player");
+                        await client.widgetTransmitProcessor.processWidgetTransmits();
+                        manager.validateAllLayouts();
+                        manager.flushChildRebuilds();
+                        const ms = performance.now() - start;
+                        if (i === 25) rows.push({count:125, passes, ms,
+                            visible:area.children.some(w => !w.hidden && w.text?.includes("Public line 25") && w.width > 0),
+                            length:client.chatHistory.getLength(0), publicLength:client.chatHistory.getLength(2)});
+                    }
+                    return rows;
+                }""")
+                for row in rows:
+                    self.assertEqual(row["passes"], 0, row)
+                    self.assertTrue(row["visible"], row)
+                    self.assertEqual(row["length"], min(row["count"], 100))
+                self.assertEqual([row["count"] for row in rows], [5, 10, 25, 50, 75, 100, 125, 125])
+                self.assertEqual(rows[-1]["publicLength"], 25)
+                print("Chat transmit and layout (ms)", rows)
+            finally:
+                browser.close()
+
     def test_chatbox_scrollbar_pointer_input_from_cache(self):
         from PIL import Image
         from playwright.sync_api import sync_playwright
@@ -201,7 +273,7 @@ assert.equal(vm.popInt(), latest);
                     const overlay = createWidgetsOverlay(document.querySelector("#stage"), client, manifest);
                     new WidgetInputController(client, overlay, () => undefined,
                         new InputManager(world, client, () => undefined, () => false));
-                    client.onWidgetRender = overlay.requestRender;
+                    client.onWidgetRender = overlay.scheduleDraw;
                     overlay.setVisible(true);
                     overlay.draw();
                     const area = manager.getWidgetByUid((162 << 16) | 59);

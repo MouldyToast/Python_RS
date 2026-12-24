@@ -217,10 +217,7 @@ export class OsrsClient {
         this.pendingWidgetPacket = undefined;
         this.chatHistory = new ChatHistoryStore(
             () => this.cs2Vm?.getClientClock() ?? Math.floor(performance.now() / 20),
-            () => {
-                this.widgetTransmitProcessor?.markChatTransmit();
-                this.widgetManager?.invalidateWidgetRender();
-            },
+            () => this.widgetTransmitProcessor?.markChatTransmit(),
         );
         this.promptId = undefined;
         this.widgetInventories = new Map();
@@ -547,7 +544,10 @@ export class OsrsClient {
         this.mapFileIndex = manifest.source === "cache" && indices?.[5]
             ? factory.getMapFileLoader().mapFileIndex : undefined;
         this.worldMap = new WorldMapController(indices?.[19] && this.createCacheIndex(manifest, 19),
-            () => this.onWidgetRender?.());
+            () => {
+                this.widgetManager?.invalidateWidgetRender(this.widgetManager.getWidgetByUid(WORLD_MAP_TARGET_UID));
+                this.onWidgetRender?.();
+            });
         if (factory) this.worldMap.mapElementTypeLoader = new ArchiveMapElementTypeLoader(factory.configIndex);
         await this.worldMap.load();
         this.worldMap.initArchiveRenderer(indices?.[18] && indices[19] && indices[20] ? worker : undefined);
@@ -889,11 +889,12 @@ export class OsrsClient {
         const pending = this.widgetPacketQueue.then(async () => {
             if (session !== this.cs2Session) return;
             const root = this.widgetManager?.root;
-            const version = root?.renderVersion;
             const result = await work();
-            const updated = this.widgetManager?.root;
-            if (session === this.cs2Session && updated &&
-                (root !== updated || version !== updated.renderVersion)) this.onWidgetRender?.();
+            const manager = this.widgetManager;
+            if (session === this.cs2Session && manager?.root && (root !== manager.root ||
+                manager.isAnyRootDirty() || manager.preciseDirtyWidgets.size || manager.childRebuilds.size)) {
+                this.onWidgetRender?.();
+            }
             return result;
         });
         this.widgetPacketQueue = pending.catch(error => {
@@ -1004,11 +1005,13 @@ export class OsrsClient {
         }
         const widget = manager.getWidgetByUid(payload.uid);
         if (payload.action === "set_text" && widget) {
+            if (widget.text === payload.text) return;
             widget.text = payload.text;
-            manager.invalidateWidgetRender(widget);
+            manager.invalidateWidgetContent(widget);
         } else if (payload.action === "set_hidden" && widget) {
             manager.setHidden(widget, payload.hidden);
         } else if (payload.action === "set_animation" && widget) {
+            if (widget.sequenceId === payload.animationId && widget.animationId === payload.animationId) return;
             widget.animationId = widget.sequenceId = payload.animationId;
             manager.invalidateWidgetRender(widget);
         } else if (widget && (payload.action === "set_npc_head" || payload.action === "set_player_head")) {

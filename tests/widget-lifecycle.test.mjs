@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { OsrsClient } from "../web/game/OsrsClient.js";
-import { WidgetManager } from "../web/widgets/WidgetManager.js";
+import { SCRIPT_LAYOUT, WidgetManager } from "../web/widgets/WidgetManager.js";
 import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
 import { Opcodes } from "../web/rs/cs2/Opcodes.js";
@@ -107,7 +107,7 @@ test("gameframe transfers retain nested mounts, flags and listeners without repl
 });
 
 test("cache 999 array construction, typed push, join and checked signed long operations", () => {
-    const vm = new Cs2Vm({widgetManager: {ensureLayout() {}}});
+    const vm = new Cs2Vm({widgetManager: {beginBatch() {}, endBatch() {}}});
     const ops = new Map();
     registerVarOps(ops);
     registerLongOps(ops);
@@ -181,4 +181,113 @@ test("a new page in a cached dialogue permits exactly one continuation", async (
         await router.handleWidgetAction(button, 0);
     }
     assert.deepEqual(calls, [[229 << 16, -1], [229 << 16, -1]]);
+});
+
+test("a CS2 read resolves pending mounted ancestors without laying out unrelated widgets", async () => {
+    const {manager} = await fixture();
+    await manager.openSubInterface(host, 12, 0);
+    const vm = new Cs2Vm({widgetManager: manager});
+    const target = manager.getWidgetByUid(child | 16);
+    const other = manager.createChild(manager.getWidgetByUid(161 << 16), 3, 0);
+    manager.layoutRoot = () => assert.fail("getter ran a full layout");
+    const {ICONST, IF_SETSIZE, IF_GETWIDTH, RETURN} = Opcodes;
+    vm.run({id: -1, stringOperands: [], localIntCount: 0, localObjCount: 0, localLongCount: 0,
+        instructions: [ICONST, ICONST, ICONST, ICONST, ICONST, IF_SETSIZE, ICONST, IF_GETWIDTH, RETURN],
+        intOperands: [320, 180, 0, 0, host, 0, target.uid, 0, 0]});
+    assert.equal(vm.popInt(), 320);
+    assert.equal(other.isLayoutValid, false);
+    manager.validateAllLayouts();
+    assert.equal(target.height, 180);
+    assert.equal(other.isLayoutValid, true);
+    assert.equal(manager.dirtyLayoutWidgets.size, 0);
+});
+
+test("batch round trips restore a read and deleted children leave no pending work", async () => {
+    const {manager} = await fixture();
+    const parent = manager.getWidgetByUid(host);
+    const row = manager.createChild(parent, 3, 0);
+    Object.assign(row, {rawWidth: 50, xPositionMode: 2});
+    manager.validateAllLayouts();
+    manager.consumeAllRootDirty();
+    manager.beginBatch();
+    const resize = width => {
+        manager.beforeScriptLayoutChange(parent);
+        parent.rawWidth = width;
+        manager.invalidateWidget(parent, SCRIPT_LAYOUT);
+    };
+    resize(100);
+    manager.ensureLayout(row);
+    assert.equal(row.x, 650);
+    resize(undefined);
+    manager.endBatch();
+    assert.equal(row.x, 750);
+    assert.equal(manager.globalDirty, false);
+    manager.beginBatch();
+    manager.invalidateWidget(row);
+    manager.deleteAllChildren(parent);
+    manager.endBatch();
+    assert.equal(manager.getWidgetByUid(row.uid), undefined);
+    assert.equal(manager.dirtyLayoutWidgets.size, 0);
+    assert.equal(manager.pendingInvalidations.size, 0);
+});
+
+test("identical dynamic rebuilds transfer hits while changed content damages the owning root", async () => {
+    const {manager} = await fixture();
+    const parent = manager.getWidgetByUid(host);
+    const old = manager.createChild(parent, 4, 0);
+    manager.validateAllLayouts();
+    manager.drawRoots.set(parent, parent);
+    manager.drawRoots.set(old, parent);
+    manager.consumeAllRootDirty();
+    const hit = {widget: old};
+    for (const text of [undefined, "changed"]) {
+        manager.beginChildRebuild(parent);
+        manager.deleteAllChildren(parent);
+        const next = manager.createChild(parent, 4, 0);
+        if (text) next.text = text;
+        manager.validateAllLayouts();
+        manager.flushChildRebuilds(new Map([[hit.widget, hit]]));
+        if (!text) {
+            assert.equal(hit.widget, next);
+            assert.equal(manager.dirtyRoots.size, 0);
+        } else assert.deepEqual([...manager.dirtyRoots], [parent]);
+    }
+});
+
+test("rebuilt children damage both clipped boxes and render-only changes preserve layout", async () => {
+    const {manager} = await fixture();
+    const parent = manager.getWidgetByUid(host);
+    const old = manager.createChild(parent, 3, 0);
+    Object.assign(old, {rawWidth: 40, rawHeight: 20});
+    manager.validateAllLayouts();
+    manager.drawRoots.set(old, parent);
+    manager.consumeAllRootDirty();
+    manager.invalidateWidgetContent(old);
+    assert.ok(manager.preciseDirtyWidgets.has(old));
+    assert.equal(old.isLayoutValid, true);
+    const box = {x0: 0, y0: 0, x1: 40, y1: 20};
+    manager.beginChildRebuild(parent);
+    manager.deleteAllChildren(parent);
+    const next = manager.createChild(parent, 3, 0);
+    Object.assign(next, {rawX: 780, rawWidth: 40, rawHeight: 20});
+    manager.validateAllLayouts();
+    manager.flushChildRebuilds(new Map([[old, box], [parent, {x: 0, y: 0, x0: 0, y0: 0, x1: 800, y1: 600}]]));
+    assert.deepEqual(manager.preciseDirtyRects, [box, {x0: 780, y0: 0, x1: 800, y1: 20}]);
+    assert.equal(manager.preciseDirtyWidgets.size, 0);
+    assert.equal(manager.isAnyRootDirty(), false);
+});
+
+test("a failed script ends its batch and a subsequent read clamps the changed scroll area", async () => {
+    const {manager} = await fixture();
+    const vm = new Cs2Vm({widgetManager: manager});
+    const pane = vm.activeWidget = manager.getWidgetByUid(host);
+    Object.assign(pane, {scrollHeight: 900, scrollY: 260});
+    const {ICONST, CC_SETSCROLLSIZE, CC_GETSCROLLY, RETURN} = Opcodes;
+    const script = {id: -1, localIntCount: 0, localObjCount: 0, localLongCount: 0, stringOperands: [],
+        instructions: [ICONST, ICONST, CC_SETSCROLLSIZE, -999], intOperands: [800, 680, 0, 0]};
+    assert.throws(() => vm.run(script), /opcode -999/);
+    assert.equal(manager.batchDepth, 0);
+    assert.equal(manager.pendingInvalidations.size, 0);
+    vm.run({...script, instructions: [CC_GETSCROLLY, RETURN]});
+    assert.equal(vm.popInt(), 80);
 });

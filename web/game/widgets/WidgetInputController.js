@@ -1,3 +1,4 @@
+import { getWidgetInputHits } from "./input/widgetInputSetup.js";
 import { WORLD_MAP_GROUP_ID } from "../worldMap/WorldMapController.js";
 import { finishWorldMapClick, handleWorldMapDragInput } from "../worldMap/WorldMapInput.js";
 import { menuAction } from "../../ui/menu/MenuAction.js";
@@ -48,7 +49,7 @@ export class WidgetInputController {
                 node.groupId === WORLD_MAP_GROUP_ID && (node.onClick || node.onClickRepeat || node.onOp));
             if (overlay.menu || control) return;
             const widget = findWidgetAtPoint(overlay, event, node => node.contentType === 1400);
-            if (widget) return overlay.hitRects.find(hit => hit.widget === widget);
+            if (widget) return getWidgetInputHits(overlay).find(hit => hit.widget === widget);
         };
         const inventoryItem = event => findWidgetAtPoint(overlay, event, widget =>
             widget.childIndex >= 0 && !widget.hidden && (
@@ -238,7 +239,7 @@ export class WidgetInputController {
                 return;
             }
             if (processWidgetMinimapWheelInput(client, overlay, event, x, y)) return;
-            const {blocked, listeners} = getWidgetScrollWheelInput(client, overlay.hitRects, x, y);
+            const {blocked, listeners} = getWidgetScrollWheelInput(client, getWidgetInputHits(overlay), x, y);
             if (!blocked) return;
             event.preventDefault();
             event.stopPropagation();

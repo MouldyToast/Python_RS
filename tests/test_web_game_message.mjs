@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { decodeServerPacket } from "../web/network/packet/ServerBinaryDecoder.js";
 
@@ -18,17 +19,18 @@ test("revision 243 chat filter updates keep public, private and trade fields sep
         {type: "chat_filter_settings", payload: {privateChatMode: 2}});
 });
 
-test("ordered server game messages reach session history and invalidate the root", async () => {
+test("ordered server game messages reach session history without repainting before transmit", async () => {
     const client = new OsrsClient();
     let redraws = 0;
     client.onWidgetRender = () => redraws++;
-    client.widgetManager = {root: {renderVersion: 0}, clear() {},
-        invalidateWidgetRender() { this.root.renderVersion++; }};
+    client.widgetManager = new WidgetManager();
+    client.widgetManager.root = {};
+    client.widgetManager.consumeAllRootDirty();
     const packet = {type: "message_game", bytes: Buffer.from([0, 0, 65, 0]).toString("base64")};
     await client.applyServerPacket(packet);
     await client.applyServerPacket(packet);
     assert.deepEqual(client.chatHistory.getMessagesOfType(0).map(message => message.text), ["A", "A"]);
-    assert.equal(redraws, 2);
+    assert.equal(redraws, 0);
     assert.equal(client.clientState.inInstance, false);
 
     client.resetWidgetSession();
@@ -43,7 +45,7 @@ test("CS2 chat listeners coalesce a batch and catch up when a hidden widget beco
     const widget = {uid: (162 << 16), groupId: 162, hidden: true};
     const group = {groupId: 162, widgets: new Map([[widget.uid, widget]])};
     const manager = client.widgetManager = {
-        root: {initialized: true, renderVersion: 0},
+        root: {initialized: true},
         groups: new Map([[162, group]]),
         rootInterface: 162,
         getAllGroupRoots: id => id === 162 ? [widget] : [],
@@ -51,8 +53,9 @@ test("CS2 chat listeners coalesce a batch and catch up when a hidden widget beco
         interfaceParents: new Map(),
         getWidgetByUid: uid => group.widgets.get(uid),
         isEffectivelyHidden: () => widget.hidden,
-        ensureLayout() {},
-        invalidateWidgetRender() { this.root.renderVersion++; },
+        beginBatch() {}, endBatch() {},
+        isAnyRootDirty: () => false, preciseDirtyWidgets: new Set(), childRebuilds: new Map(),
+        invalidateWidgetRender() {},
     };
     const vm = new Cs2Vm({widgetManager: manager, getChatHistory: () => client.chatHistory});
     const bind = {

@@ -124,11 +124,12 @@ export class Cs2Vm {
         this.stringStack = [];
         this.longStack = [];
         this.intStackSize = this.stringStackSize = this.longStackSize = 0;
+        this.widgetManager.beginBatch();
         try {
             this.executeInternal(script, intArgs, objectArgs, longArgs, maxOpcount, loadScript);
         } finally {
             this.currentFrame = this.callStack = undefined;
-            this.widgetManager.ensureLayout();
+            this.widgetManager.endBatch();
         }
         for (const {widget, depth} of this.pendingResizeQueue) this.context.triggerWidgetResize?.(widget, depth);
         // Script-triggered operations must run after the current listener.
