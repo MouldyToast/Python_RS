@@ -1,4 +1,4 @@
-// Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+// Adapted from TSPS 0f1cc4d6f. See web/LICENSE-cache-model-reader.
 import { registerWorldMapOps } from "./WorldMapOps.js";
 import { registerChatOps } from "./ChatOps.js";
 import { registerClanOps } from "./ClanOps.js";
@@ -15,22 +15,22 @@ import { registerVarOps } from "./VarOps.js";
 import { registerWidgetEventOps } from "./WidgetEventOps.js";
 import { registerWidgetOps } from "./WidgetOps.js";
 
-export function createOpcodeHandlers() {
+export function createHandlerMap() {
     const handlers = new Map();
     registerCoreOps(handlers);
-    registerVarOps(handlers);
     registerMathOps(handlers);
     registerLongOps(handlers);
     registerStringOps(handlers);
-    registerConfigOps(handlers);
-    registerDbOps(handlers);
-    registerClientOps(handlers);
-    registerWorldMapOps(handlers);
-    registerChatOps(handlers);
-    registerClanOps(handlers);
-    registerSocialOps(handlers);
+    registerVarOps(handlers);
     registerWidgetOps(handlers);
     registerWidgetEventOps(handlers);
+    registerClientOps(handlers);
+    registerConfigOps(handlers);
+    registerSocialOps(handlers);
+    registerChatOps(handlers);
+    registerClanOps(handlers);
+    registerWorldMapOps(handlers);
+    registerDbOps(handlers);
     registerUnsupportedOps(handlers);
     return handlers;
 }

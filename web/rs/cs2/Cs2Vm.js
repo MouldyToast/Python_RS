@@ -1,7 +1,14 @@
-// Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+// Adapted from TSPS 0f1cc4d6f. See web/LICENSE-cache-model-reader.
 import { markWidgetInteractionDirty } from "../../widgets/WidgetInteraction.js";
 import { Opcodes } from "./Opcodes.js";
-import { createOpcodeHandlers } from "./handlers/index.js";
+import { createHandlerMap } from "./handlers/index.js";
+
+// TSPS bundles these cases as constants. Resolve the same names once for native ES modules.
+const {
+    ILOAD, ISTORE, OLOAD, OSTORE, LCONST, POP_LONG, LLOAD, LSTORE,
+    IF_LCMPNE, IF_LCMPEQ, IF_LCMPLT, IF_LCMPGT, IF_LCMPLE, IF_LCMPGE,
+    SWITCH, RETURN, INVOKE,
+} = Opcodes;
 
 export const ScriptArgMagic = Object.freeze({
     MOUSE_X: -2147483647,
@@ -33,7 +40,7 @@ export class Cs2Vm {
         this.stringStack = new Array(Cs2Vm.INITIAL_STACK_SIZE);
         this.longStack = new BigInt64Array(Cs2Vm.INITIAL_STACK_SIZE);
         this.intStackSize = this.stringStackSize = this.longStackSize = 0;
-        this.handlers = createOpcodeHandlers();
+        this.handlers = createHandlerMap();
         this.handlerArray = Array.from({length: Cs2Vm.HANDLER_ARRAY_SIZE}, (_, i) => this.handlers.get(i));
         this.callStack = [];
         this.callStackDepth = 0;
@@ -103,6 +110,17 @@ export class Cs2Vm {
     popString() {
         if (this.stringStackSize <= 0) throw new RangeError("CS2 object stack underflow");
         return this.stringStack[--this.stringStackSize];
+    }
+
+    // A pooled frame can have more capacity than this script declares.
+    getLocalString(index) {
+        if (index < 0 || index >= this.currentFrame.script.localObjCount) throw new RangeError("Invalid CS2 object local");
+        return this.currentFrame.localStrings[index];
+    }
+
+    setLocalString(index, value) {
+        if (index < 0 || index >= this.currentFrame.script.localObjCount) throw new RangeError("Invalid CS2 object local");
+        this.currentFrame.localStrings[index] = value;
     }
 
     runScriptEvent(event, loadScript = this.context.loadScript) {
@@ -197,92 +215,69 @@ export class Cs2Vm {
         current.localInts.set(intArgs);
         current.localLongs.set(longArgs);
         for (let i = 0; i < objectArgs.length; i++) current.localStrings[i] = objectArgs[i];
-        let {script: running, localInts, localStrings, localLongs} = current;
-        let {instructions, intOperands, stringOperands, longOperands, switches} = running;
+        let {script: currentScript, localInts, localStrings, localLongs} = current;
+        let {instructions, intOperands, stringOperands, longOperands, switches} = currentScript;
         for (let count = 0, pc = 0; count < maxOpcount; count++, pc++) {
-            if (pc >= instructions.length || pc < 0) throw new Error(`CS2 script ${running.id} left its instruction range at ${pc}`);
+            if (pc >= instructions.length || pc < 0) throw new Error(`CS2 script ${currentScript.id} left its instruction range at ${pc}`);
             const opcode = instructions[pc];
-            const operand = intOperands[pc];
+            const intOp = intOperands[pc];
             try {
+                const stringOp = stringOperands[pc];
                 switch (opcode) {
-                    case Opcodes.ILOAD: this.pushInt(localInts[operand]); break;
-                    case Opcodes.ISTORE: localInts[operand] = this.popInt(); break;
-                    case Opcodes.OLOAD: this.pushString(localStrings[operand]); break;
-                    case Opcodes.OSTORE: localStrings[operand] = this.popString(); break;
-                    case Opcodes.DEFINE_ARRAY: {
-                        const length = this.popInt();
-                        const type = operand & 65535;
-                        if (length < 0 || length > 100000) throw new RangeError("Invalid CS2 array length");
-                        localStrings[operand >>> 16] = new Array(length).fill(type === 115 ? "" :
-                            type === 105 || type === 49 ? 0 : -1);
-                        break;
-                    }
-                    case Opcodes.GET_ARRAY_INT: {
-                        const index = this.popInt(), array = localStrings[operand];
-                        if (!Array.isArray(array) || index < 0 || index >= array.length) throw new RangeError("Invalid CS2 array index");
-                        if (typeof array[index] === "number") this.pushInt(array[index]);
-                        else this.pushString(array[index]);
-                        break;
-                    }
-                    case Opcodes.SET_ARRAY_INT: {
-                        const array = localStrings[operand];
-                        if (!Array.isArray(array)) throw new TypeError("Missing CS2 array");
-                        const value = typeof array[0] === "number" ? this.popInt() : this.popString();
-                        const index = this.popInt();
-                        if (index < 0 || index >= array.length) throw new RangeError("Invalid CS2 array index");
-                        array[index] = value;
-                        break;
-                    }
-                    case Opcodes.LCONST: this.pushLong(longOperands[pc]); break;
-                    case Opcodes.POP_LONG: this.popLong(); break;
-                    case Opcodes.LLOAD: this.pushLong(localLongs[operand]); break;
-                    case Opcodes.LSTORE: localLongs[operand] = this.popLong(); break;
-                    case Opcodes.IF_LCMPNE: {
+                    case ILOAD: this.pushInt(localInts[intOp]); break;
+                    case ISTORE: localInts[intOp] = this.popInt(); break;
+                    case OLOAD: this.pushString(localStrings[intOp]); break;
+                    case OSTORE: localStrings[intOp] = this.popString(); break;
+                    case LCONST: this.pushLong(longOperands[pc]); break;
+                    case POP_LONG: this.popLong(); break;
+                    case LLOAD: this.pushLong(localLongs[intOp]); break;
+                    case LSTORE: localLongs[intOp] = this.popLong(); break;
+                    case IF_LCMPNE: {
                         const right = this.popLong();
-                        if (this.popLong() !== right) pc += operand;
+                        if (this.popLong() !== right) pc += intOp;
                         break;
                     }
-                    case Opcodes.IF_LCMPEQ: {
+                    case IF_LCMPEQ: {
                         const right = this.popLong();
-                        if (this.popLong() === right) pc += operand;
+                        if (this.popLong() === right) pc += intOp;
                         break;
                     }
-                    case Opcodes.IF_LCMPLT: {
+                    case IF_LCMPLT: {
                         const right = this.popLong();
-                        if (this.popLong() < right) pc += operand;
+                        if (this.popLong() < right) pc += intOp;
                         break;
                     }
-                    case Opcodes.IF_LCMPGT: {
+                    case IF_LCMPGT: {
                         const right = this.popLong();
-                        if (this.popLong() > right) pc += operand;
+                        if (this.popLong() > right) pc += intOp;
                         break;
                     }
-                    case Opcodes.IF_LCMPLE: {
+                    case IF_LCMPLE: {
                         const right = this.popLong();
-                        if (this.popLong() <= right) pc += operand;
+                        if (this.popLong() <= right) pc += intOp;
                         break;
                     }
-                    case Opcodes.IF_LCMPGE: {
+                    case IF_LCMPGE: {
                         const right = this.popLong();
-                        if (this.popLong() >= right) pc += operand;
+                        if (this.popLong() >= right) pc += intOp;
                         break;
                     }
-                    case Opcodes.SWITCH: {
+                    case SWITCH: {
                         const key = this.popInt();
-                        pc += switches?.[operand]?.get(key) ?? 0;
+                        pc += switches?.[intOp]?.get(key) ?? 0;
                         break;
                     }
-                    case Opcodes.RETURN:
+                    case RETURN:
                         if (!this.callStackDepth) return;
                         this.returnLocalArraysToPool(current);
                         current = this.currentFrame = this.callStack[--this.callStackDepth];
-                        ({script: running, localInts, localStrings, localLongs} = current);
-                        ({instructions, intOperands, stringOperands, longOperands, switches} = running);
+                        ({script: currentScript, localInts, localStrings, localLongs} = current);
+                        ({instructions, intOperands, stringOperands, longOperands, switches} = currentScript);
                         pc = current.pc;
                         break;
-                    case Opcodes.INVOKE: {
-                        const callee = loadScript(operand);
-                        if (!callee) throw new Error(`Missing callee ${operand}`);
+                    case INVOKE: {
+                        const callee = loadScript(intOp);
+                        if (!callee) throw new Error(`Missing callee ${intOp}`);
                         if (this.callStackDepth >= Cs2Vm.MAX_CALL_DEPTH) throw new Error("CS2 call stack overflow");
                         if (callee.intArgCount > this.intStackSize || callee.objArgCount > this.stringStackSize ||
                             callee.longArgCount > this.longStackSize) throw new RangeError("CS2 stack underflow");
@@ -295,15 +290,15 @@ export class Cs2Vm {
                         current.pc = pc;
                         this.callStack[this.callStackDepth++] = current;
                         current = this.currentFrame = next;
-                        ({script: running, localInts, localStrings, localLongs} = current);
-                        ({instructions, intOperands, stringOperands, longOperands, switches} = running);
+                        ({script: currentScript, localInts, localStrings, localLongs} = current);
+                        ({instructions, intOperands, stringOperands, longOperands, switches} = currentScript);
                         pc = -1;
                         break;
                     }
                     default: {
                         const handler = opcode < Cs2Vm.HANDLER_ARRAY_SIZE ? this.handlerArray[opcode] : this.handlers.get(opcode);
                         if (!handler) throw new Error(`Unsupported opcode ${opcode}`);
-                        const result = handler(this, operand, stringOperands[pc]);
+                        const result = handler(this, intOp, stringOp);
                         if (result?.stop) return;
                         if (result?.jump) pc += result.jump;
                     }
@@ -312,7 +307,7 @@ export class Cs2Vm {
                     throw new RangeError("CS2 stack underflow");
                 }
             } catch (error) {
-                throw new Error(`CS2 script ${running.id} at instruction ${pc} (opcode ${opcode}): ${error.message}`, {cause: error});
+                throw new Error(`CS2 script ${currentScript.id} at instruction ${pc} (opcode ${opcode}): ${error.message}`, {cause: error});
             }
         }
         throw new Error(`CS2 script ${script.id} exceeded ${maxOpcount} instructions`);

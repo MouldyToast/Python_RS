@@ -162,7 +162,7 @@ assert.equal(vm.popInt(), latest);
             try:
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{port}/")
-                rows = page.evaluate(r"""async () => {
+                result = page.evaluate(r"""async () => {
                     const {OsrsClient} = await import("/game/OsrsClient.js");
                     const manifest = await (await fetch("/scene/manifest.json")).json();
                     const client = new OsrsClient();
@@ -210,8 +210,28 @@ assert.equal(vm.popInt(), latest);
                             visible:area.children.some(w => !w.hidden && w.text?.includes("Public line 25") && w.width > 0),
                             length:client.chatHistory.getLength(0), publicLength:client.chatHistory.getLength(2)});
                     }
-                    return rows;
+                    const burst = ["You pick the man's pocket.", "You pick the man's pocket.",
+                        "You get some logs.", "It's a tree.", "You eat the shrimp.",
+                        "You defeat the goblin.", "You receive some coins."];
+                    const run = client.cs2Vm.runScriptEvent.bind(client.cs2Vm);
+                    let rebuilds = 0;
+                    client.cs2Vm.runScriptEvent = (event, ...args) => {
+                        if (event.args[0] === 663) rebuilds++;
+                        return run(event, ...args);
+                    };
+                    for (const text of burst) await client.applyServerPacket(packet(text));
+                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    manager.validateAllLayouts();
+                    manager.flushChildRebuilds();
+                    const rendered = area.children.filter(w => !w.hidden && w.width > 0 && burst.includes(w.text))
+                        .sort((a, b) => a.y - b.y).map(w => w.text);
+                    return {rows, rebuilds, burst, rendered, passes, bottom:area.scrollY + area.height === area.scrollHeight};
                 }""")
+                self.assertEqual(result["rebuilds"], 1)
+                self.assertEqual(result["rendered"], result["burst"])
+                self.assertEqual(result["passes"], 0)
+                self.assertTrue(result["bottom"])
+                rows = result["rows"]
                 for row in rows:
                     self.assertEqual(row["passes"], 0, row)
                     self.assertTrue(row["visible"], row)

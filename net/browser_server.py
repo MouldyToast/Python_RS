@@ -148,6 +148,7 @@ ASSETS = {
     "/rs/config/vartype/VarManager.js": ("rs/config/vartype/VarManager.js", "text/javascript; charset=utf-8"),
     "/rs/config/vartype/bit/VarBitType.js": ("rs/config/vartype/bit/VarBitType.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/ClientType.js": ("rs/cs2/ClientType.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/Cs2ArrayObject.js": ("rs/cs2/Cs2ArrayObject.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Cs2Vm.js": ("rs/cs2/Cs2Vm.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Opcodes.js": ("rs/cs2/Opcodes.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ChatOps.js": ("rs/cs2/handlers/ChatOps.js", "text/javascript; charset=utf-8"),
