@@ -20,25 +20,52 @@ production, instant_use) supply the behaviour.
 Startup errors propagate so the world cannot serve a partially loaded skill.
 """
 
-__all__ = ["SkillPlugin", "waiting_for_action"]
+__all__ = ["SkillPlugin", "action_due"]
 
 import logging
 import random
 
 from abc import abstractmethod
+from collections.abc import Callable
 from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
+from engine.interact.interaction_state import InteractionDelay, InteractionState
 
 logger = logging.getLogger("rsprox.skills")
 
 
-def waiting_for_action(interaction, combat, tick):
-    """Keep the operation live while its skill delay runs. Recheck it each pass."""
-    if combat.action_delay <= tick:
+def action_due(session, interaction: InteractionState, tick: int,
+               start: Callable[[], int | None], *, target=None) -> bool:
+    """Run start once for a delay in ticks, or stop if it refuses the action.
+
+    A fresh click must wait out the shared clock before starting its own cycle.
+    Consume the due pass before gameplay can request another cycle.
+    """
+    if interaction is None or session.interaction is not interaction:
         return False
-    if interaction is not None:
-        interaction.keep_alive()
-    return True
+
+    combat = session.combat
+    delay = interaction.skill_delay
+    if delay is None:
+        delay = interaction.skill_delay = InteractionDelay(target)
+    elif delay.target is not target:
+        return False
+
+    # Extending the combat clock postpones payment. Clearing it cannot pay early.
+    due = max(combat.action_delay, delay.due_tick or 0)
+    if delay.due_tick is not None and tick == due:
+        interaction.skill_delay = None
+        return True
+
+    # Start a fresh cycle once free, including after a missed deadline.
+    if tick >= due:
+        ticks = start()
+        if ticks is None or session.interaction is not interaction:
+            interaction.skill_delay = None
+            return False
+        delay.due_tick = combat.action_delay = tick + ticks
+    interaction.keep_alive()
+    return False
 
 
 class SkillPlugin(PluginScript):

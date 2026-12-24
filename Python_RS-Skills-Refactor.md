@@ -4,12 +4,12 @@
 
 ## Current checkpoint
 
-**S4. Start and resume an interaction delay.** Start at
-[skill_plugin.py](api/skills/skill_plugin.py) `waiting_for_action`. Trace who
-sets the deadline and keeps each interaction alive in Farming, Thieving,
-Hunter and Runecrafting. Compare [PlayerInteractionProcessor], [FarmingScript],
-[ThievingScript] and [RunecraftAction]. Check the exact due tick, another
-action’s delay, stale targets and replacement on either side of movement.
+**S5. Gathering attempts.** Start at [gathering_loc.py](api/skills/gathering_loc.py)
+`GatheringLocPlugin._gather`. Trace Mining and Woodcutting through the first
+swing and repeat rolls, then compare Fishing `_fish` with [Mining],
+[TreeCutting], [Fishing] and [FishingCatchLogic]. Check missed ticks, competing
+cutters, animation collisions, moving spots and reused NPCs. Keep gathering
+rewards in S9.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -34,7 +34,8 @@ listener. [Interaction processing](engine/interact/interaction_processor.py)
 checks delay and target liveness around movement. A production task checks
 its local position on tick.
 
-**OpenRune comparison.** [PlayerQueueProcessor] waits for access before
+**OpenRune comparison.** [PlayerInteractionProcessor] validates targets and
+preserves replacement interactions. [PlayerQueueProcessor] waits for access before
 running weak queues. [PlayerTimerProcessor] treats normal and soft timers
 differently under protection. [AnvilSmithingScript] uses a strong first
 queue and weak continuations. [FletchingAction] adjusts the repeat countdown.
@@ -58,13 +59,7 @@ Python and Node suites.
 
 ### Interactions and time
 
-- [ ] **S4. Start and resume an interaction delay.**
-  [waiting_for_action](api/skills/skill_plugin.py) keeps an interaction alive but callers arm the clock themselves.
-  Compare Farming `_begin` and `_again`, Thieving `_steal` and pickpocket dispatch, Hunter `_check_impl` and dismantling, and Runecrafting `_craft`.
-  Share equivalent first-pass and due-pass checks.
-  Preserve repeats, stun, ownership, one batch per altar click and existing combat cooldowns.
-  Compare [PlayerInteractionProcessor], [FarmingScript], [ThievingScript] and [RunecraftAction].
-  Test exact deadline, another action’s delay, lost target and replacement before and after movement.
+- [x] **S4. Start and resume an interaction delay.** [action_due](api/skills/skill_plugin.py) replaces local clock checks and Farming’s separate repeat path for patches, bins, stalls, pickpockets, trap operations and altars. [Interaction state](engine/interact/interaction_state.py) owns the wait independently of Fishing’s reach cancellation. Missed ticks restart. [Regression tests](tests/test_skill_interaction_delay.py) cover foreign cooldowns, replacement traps and both movement passes.
 
 - [ ] **S5. Gathering attempts.**
   [GatheringLocPlugin](api/skills/gathering_loc.py) drives Mining and Woodcutting.
@@ -199,12 +194,12 @@ Review each skill end to end after S and A. Check content rules, integration and
 - [ ] **C3. Fishing** — Compare _FishingAction and _fish with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare Fishing and FishingCatchLogic.
 - [ ] **C4. Hunter** — Compare stationary trap laying with Firemaking and anchored builds with Construction. Trace trap ownership, movement, expiry, catches and logout. Explain which work intentionally survives movement.
 - [ ] **C5. Farming** — Compare patch processing and compost with wine fermentation and world expiry. Trace wall time, offline growth, bin capacity, bucket variants, leprechaun storage and persistence. Check FarmingSaplingsScript and ProduceContainersScript for matching paths.
-- [ ] **C6. Thieving** — Compare stalls with Mining and pickpockets with NPC interactions. Trace guard checks, stun, damage, success rolls, loot capacity, depletion and target replacement. Check ThievingScript and ThievingChestScript where applicable.
+- [ ] **C6. Thieving** — Compare stalls with Mining and pickpockets with NPC interactions. Trace guard checks, stun, damage, success rolls, loot capacity, depletion and target replacement. Check [ThievingScript] and ThievingChestScript where applicable.
 - [ ] **C7. Agility** — Compare agility.py, agility_helpers.py and course scripts with existing movement and route operations. Trace protected crossings, forced movement, interruption, landing, lap credit and marks. Award completion once.
 
 ## D. Skills with several owners
 
-- [ ] **D1. Runecrafting** — Compare _craft, altar item use and essence_pouch.py with inventory exchanges and container actions. Check essence priority, multiple outputs, pouch capacity, degradation and interrupted travel. Compare RunecraftAction and EssencePouchScript.
+- [ ] **D1. Runecrafting** — Compare _craft, altar item use and essence_pouch.py with inventory exchanges and container actions. Check essence priority, multiple outputs, pouch capacity, degradation and interrupted travel. Compare [RunecraftAction] and [EssencePouchScript].
 - [ ] **D2. Prayer** — Compare offering and slime tasks with Cooking and Herblore. Separately trace prayer activation, drain and restoration across interfaces and combat. Verify immediate versus repeated offerings, floor changes and clock boundaries. Compare grinder coverage, ZealotRobes input saves and pending token persistence with EctoShared.
 - [ ] **D3. Magic** — Compare alchemy, enchantment, offerings, item and scenery targets, teleport prompts and combat casting. Follow rune payment, charges, XP, delayed effects and target identity. Distinguish cast, arrival and impact. Check DarkLureSpell where applicable.
 - [ ] **D4. Slayer** — Compare slayer.py with dialogue, persistence, NPC death hooks and item effects. Verify assignment, cancellation, task credit, streaks, unlocks and reconnect. Compare SlayerTaskChoiceScript and bracelet scripts.

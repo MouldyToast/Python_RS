@@ -32,6 +32,12 @@ class LocRoute:
 
 
 @dataclass
+class InteractionDelay:
+    target: object
+    due_tick: int | None = None
+
+
+@dataclass
 class InteractionState:
     kind: str
     op: int | str
@@ -63,6 +69,8 @@ class InteractionState:
     target_is_present: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False)
     route_generation: int | None = None
+    # A delayed operation can still approach. Only action_state aborts on loss of reach.
+    skill_delay: InteractionDelay | None = field(default=None, repr=False, compare=False)
     action_state: object = field(default=None, repr=False, compare=False)
 
     @property

@@ -11,6 +11,7 @@ from content.skills.fishing.fishing_defs import HARPOON_TS
 from content.skills.mining.mining import MiningPlugin
 from content.skills.woodcutting.woodcutting import WoodcuttingPlugin
 from engine.game.loc_world import LocWorld
+from engine.interact.interaction_state import InteractionState
 from tests.bank_fixture import BankTestCase
 
 
@@ -64,10 +65,11 @@ class GatheringToolTests(BankTestCase):
         self.assertEqual(farming._axes, woodcutting._tools)
         self.worn[3] = (10491, 1)
         spot = SimpleNamespace()
+        interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("chop down"))
         with patch("content.skills.farming.farming._play_player_anim") as animate:
             self.player.stats[STAT_WOODCUTTING][0] = 34
-            farming._chop(self.player, spot, None)
+            farming._chop(self.player, spot, interaction)
             animate.assert_not_called()
             self.player.stats[STAT_WOODCUTTING][0] = 35
-            farming._chop(self.player, spot, None)
+            farming._chop(self.player, spot, interaction)
             animate.assert_called_once_with(self.player, self.player.combat, 5383, prio=0)

@@ -81,7 +81,7 @@ from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim, _synth_sound)
 from api.player_output.ui_api import mes
 from api.skills.gathering_tools import best_tool, resolve_tools
-from api.skills.skill_plugin import SkillPlugin, waiting_for_action
+from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_FARMING, STAT_WOODCUTTING
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
@@ -699,37 +699,21 @@ class FarmingPlugin(SkillPlugin):
             return self._clear(session, spot, interaction)
         mes(session, "The patch has something growing in it.")
 
-    # ── shared cycle helpers (gathering_loc's action_delay shape) ──
     def _begin(self, session, interaction, anim=-1, snd=None, gfx=None,
                msg=None, ticks=None):
-        """True while the action is still counting down. First call
-        plays the fx and arms the timer; the payload runs on the call
-        where this returns False."""
-        cst = session.combat
-        tick = self.server.tick
-        if cst.action_delay < tick:
-            cst.action_delay = tick + (ticks or self.ACT_TICKS)
+        """Wait for a patch or bin action, including shorter repeat cycles."""
+        def start():
             if anim != -1:
-                _play_player_anim(session, cst, anim, prio=0)
+                _play_player_anim(session, session.combat, anim, prio=0)
             if gfx is not None:
                 _send_player_spotanim(session, gfx[0], height=gfx[1])
             if snd is not None:
                 _synth_sound(session, snd)
             if msg:
                 mes(session, msg)
-        return waiting_for_action(interaction, cst, tick)
+            return ticks or self.ACT_TICKS
 
-    def _again(self, session, interaction, anim=-1, snd=None,
-               ticks=None):
-        """Re-arm a looping action for another cycle."""
-        cst = session.combat
-        cst.action_delay = self.server.tick + (ticks or self.ACT_TICKS)
-        if anim != -1:
-            _play_player_anim(session, cst, anim, prio=0)
-        if snd is not None:
-            _synth_sound(session, snd)
-        if interaction is not None:
-            interaction.keep_alive()
+        return not action_due(session, interaction, self.server.tick, start)
 
     # ── actions ─────────────────────────────────────────────────
     def _rake(self, session, spot, interaction):
@@ -752,7 +736,7 @@ class FarmingPlugin(SkillPlugin):
                              "for new crops.")
                 _play_player_anim(session, session.combat, -1, prio=0)
                 return
-        self._again(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE)
+        self._begin(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE)
 
     def _harvest(self, session, spot, interaction):
         crop, patch = spot.crop, spot.patch
@@ -788,7 +772,7 @@ class FarmingPlugin(SkillPlugin):
                 spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
                     * fd.GROWTH_MULTIPLIER
             self._refresh(session, spot)
-            self._again(session, interaction, anim, snd)
+            self._begin(session, interaction, anim, snd)
             return
         # lives crops (allotment / herb / hops / flower / seaweed /
         # belladonna / bush)
@@ -815,7 +799,7 @@ class FarmingPlugin(SkillPlugin):
             mes(session, "You need some free inventory space to harvest "
                          "the produce.")
             return
-        self._again(session, interaction, anim, snd)
+        self._begin(session, interaction, anim, snd)
 
     def _give_product(self, session, inv, crop, pick_snd):
         inv_add(inv, self.server, self._products[crop.name], 1)
@@ -1243,7 +1227,7 @@ class FarmingPlugin(SkillPlugin):
         if b.items >= cap or not inv_has(inv, obj):
             _play_player_anim(session, session.combat, -1, prio=0)
             return
-        self._again(session, interaction, fd.ANIM_BIN_FILL,
+        self._begin(session, interaction, fd.ANIM_BIN_FILL,
                     fd.SND_BIN_FILL, ticks=1)
 
     def _bin_close(self, session, b, interaction):
@@ -1306,7 +1290,7 @@ class FarmingPlugin(SkillPlugin):
         if not self._bin_take_ready(session, inv, loose, bucket):
             _play_player_anim(session, session.combat, -1, prio=0)
             return
-        self._again(session, interaction, fd.ANIM_BIN_FILL,
+        self._begin(session, interaction, fd.ANIM_BIN_FILL,
                     fd.SND_BIN_TAKE, ticks=2)
 
     def _bin_take_ready(self, session, inv, loose, bucket):

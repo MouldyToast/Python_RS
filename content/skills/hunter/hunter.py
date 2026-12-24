@@ -8,7 +8,7 @@ import random
 from engine.game.npc_activity import mark_pending
 from engine.game.npc_display import show_sequence
 from api.skills import production_task
-from api.skills.skill_plugin import waiting_for_action
+from api.skills.skill_plugin import action_due
 from api.parsers.sym_resolve import resolve_sym
 from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
@@ -1466,8 +1466,8 @@ class HunterPlugin(PluginScript):
         trap = self._find_pit(session, info)
         if trap is None or trap.state == "removed":
             return
-        st = session.combat
-        if st.action_delay < tick:
+
+        def start():
             if trap.prey is not None:
                 # bones + one fur — both non-stackable.
                 if _get_inv(session).free_space() < 2:
@@ -1477,8 +1477,9 @@ class HunterPlugin(PluginScript):
             from api.player_output.output import _play_player_anim
             _play_player_anim(session, session.combat, 5212, prio=0)
             session.player_info_state.set_face_square(trap.x, trap.z)
-            st.action_delay = tick + hd.CHECK_DELAY_TICKS
-        if waiting_for_action(interaction, st, tick):
+            return hd.CHECK_DELAY_TICKS
+
+        if not action_due(session, interaction, tick, start, target=trap):
             return
         if trap.state in ("processing", "removed"):
             return                  # Zenyte aborts mid-fall
@@ -1544,16 +1545,17 @@ class HunterPlugin(PluginScript):
         if trap.owner != getattr(session, "username", ""):
             _mes(session, hd.MSG_NOT_YOURS)
             return
-        st = session.combat
-        if st.action_delay < tick:
+
+        def start():
             if trap.state == "processing":
                 self._clear_engagement(trap, flee=True)
             trap.state = "dismantling"
             self._player_trap_anim(session, trap)
             session.player_info_state.set_face_square(trap.x, trap.z)
             _mes(session, hd.MSG_DISMANTLE)
-            st.action_delay = tick + hd.DISMANTLE_DELAY_TICKS
-        if waiting_for_action(interaction, st, tick):
+            return hd.DISMANTLE_DELAY_TICKS
+
+        if not action_due(session, interaction, tick, start, target=trap):
             return
         from api.player_output.output import _synth_sound
         inv_add_or_drop(session, self.server, self._style_returns(trap))
@@ -1581,8 +1583,8 @@ class HunterPlugin(PluginScript):
         if trap.owner != getattr(session, "username", ""):
             _mes(session, hd.MSG_NOT_YOURS)
             return
-        st = session.combat
-        if st.action_delay < tick:
+
+        def start():
             missing = self._slots_missing(session, trap)
             if missing > 0:
                 _mes(session, hd.MSG_NO_SPACE_FMT.format(
@@ -1590,8 +1592,9 @@ class HunterPlugin(PluginScript):
                 return
             self._player_trap_anim(session, trap)
             session.player_info_state.set_face_square(trap.x, trap.z)
-            st.action_delay = tick + hd.CHECK_DELAY_TICKS
-        if waiting_for_action(interaction, st, tick):
+            return hd.CHECK_DELAY_TICKS
+
+        if not action_due(session, interaction, tick, start, target=trap):
             return
 
         from api.player_output.output import _synth_sound

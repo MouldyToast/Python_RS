@@ -8,6 +8,7 @@ from content.skills.farming.farming import FarmingPlugin
 from engine.events.event_bus import EventBus
 from engine.game.movement import clear_route, force_walk, run_movement
 from engine.game.player_queue import process_queues
+from engine.interact.interaction_state import InteractionState
 
 
 class ResumableActionTests(TestCase):
@@ -38,7 +39,8 @@ class ResumableActionTests(TestCase):
         farming = FarmingPlugin()
         farming.server = SimpleNamespace(tick=10)
         self.player.combat = SimpleNamespace(action_delay=0)
-        interaction = Mock()
+        interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("rake"))
+        interaction.keep_alive = Mock(wraps=interaction.keep_alive)
         for tick in (10, 11, 12):
             farming.server.tick = tick
             self.assertEqual(farming._begin(self.player, interaction, ticks=2), tick < 12)

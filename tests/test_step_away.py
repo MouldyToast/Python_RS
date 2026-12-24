@@ -23,6 +23,7 @@ from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import NpcWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.interact.interaction_state import InteractionState
 from engine.map.map_loader import GameMapLoader
 from engine.process.player_input_process import PlayerInputProcess
 from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_TILE
@@ -237,7 +238,8 @@ class StepAwayTest(BankTestCase):
                 trap, = hunter._by_owner[player.username]
                 trap.state = "collapsed"
                 info = dict(x=trap.x, z=trap.z)
-                interaction = Mock()
+                interaction = player.interaction = InteractionState("loc", 2, "loc_op2", 1)
+                interaction.keep_alive = Mock(wraps=interaction.keep_alive)
                 hunter._op_reset(player, info, 104, interaction)
                 interaction.keep_alive.assert_called_once()
                 due = player.combat.action_delay
@@ -367,13 +369,14 @@ class StepAwayTest(BankTestCase):
                 tile = 3205, 3204, 0
                 world.loc_angles[*tile, entry.loc_id] = (10, 3)
                 info = dict(id=entry.loc_id, x=3205, z=3204)
-                self.bus.publish(event, hash(verb), session=player, info=info)
+                interaction = player.interaction = InteractionState("loc", plugin.OPS[0], event, hash(verb))
+                self.bus.publish(event, hash(verb), session=player, info=info, interaction=interaction)
                 self.assertGreater(player.combat.action_delay, server.tick)
                 server.tick = player.combat.action_delay
                 world.begin_cycle(server.tick)
                 with patch("api.skills.gathering_loc.stat_random", return_value=True), patch(
                         "content.pets.pet.try_skilling_pet"):
-                    self.bus.publish(event, hash(verb), session=player, info=info)
+                    self.bus.publish(event, hash(verb), session=player, info=info, interaction=interaction)
                 self.assertEqual(world.live_loc_is(*tile, empty), (10, 3))
                 due = server.tick + world.remaining_ticks(*tile, 10)
                 world.process_reverts(due - 1, {})
@@ -423,7 +426,8 @@ class StepAwayTest(BankTestCase):
                     hunter._index_trap(trap)
                     dismantle = hunter._op_dismantle
                 info = dict(x=NORTH[0], z=NORTH[1])
-                interaction = Mock()
+                interaction = player.interaction = InteractionState("loc", 1, "loc_op1", 1)
+                interaction.keep_alive = Mock(wraps=interaction.keep_alive)
                 dismantle(player, info, 100, interaction)
                 due = player.combat.action_delay
                 self.assertGreater(due, 100)
@@ -444,9 +448,10 @@ class StepAwayTest(BankTestCase):
         trap.state = "collapsed"
         hunter._index_trap(trap)
         info = dict(x=NORTH[0], z=NORTH[1])
-        hunter._op_reset(player, info, 100)
+        interaction = player.interaction = InteractionState("loc", 2, "loc_op2", 1)
+        hunter._op_reset(player, info, 100, interaction)
         due = player.combat.action_delay
-        hunter._op_reset(player, info, due)
+        hunter._op_reset(player, info, due, interaction)
         late = due + RESET_RELAY_TICKS + 1
         with patch.object(hunter, "_begin_net") as begin:
             for tick in (due, late, late + 1):

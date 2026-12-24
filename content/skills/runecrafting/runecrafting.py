@@ -53,20 +53,8 @@ engine; Edit 3 (the loc_u helpers) is already applied.
 ════════════════════════════════════════════════════════════════════
 THE CRAFT LOOP
 ════════════════════════════════════════════════════════════════════
-Same InteractionState.keep_alive() machinery as gathering_loc, but a
-one-shot: first fire plays anim/spotanim/sound and arms
-st.action_delay = tick + 3 (OpenRune RUNECRAFT_WAIT_CYCLE); the fire
-on that tick consumes every valid essence in one batch, adds
-runes * multiplier, awards xp * essence, and returns WITHOUT
-keep_alive — one batch per click, matching the live altar. Gates
-(level, essence) are checked before arming AND re-checked at the
-fire, so essence dropped mid-delay degrades to the no-essence line
-instead of a phantom craft.
-
-Rune add can never fail for space: every accepted essence is either
-non-stackable (each removal frees a slot) or an existing stack (dark
-fragments — removing it frees one), and runes stack, needing at most
-one slot.
+One batch per click. Check the level and essence before the three-tick
+wait and pay from live inventory on the due tick.
 """
 
 __all__ = ["RunecraftingPlugin"]
@@ -82,7 +70,7 @@ from api.player_output.output import (_play_player_anim,
 from api.player_output.ui_api import mes
 from api.script.script_dsl import (on_op_loc_u, on_player_login,
                                    on_wearpos_change)
-from api.skills.skill_plugin import SkillPlugin, waiting_for_action
+from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_RUNECRAFT
 from content.skills.runecrafting.runecrafting_defs import (ALTARS,
@@ -246,36 +234,30 @@ class RunecraftingPlugin(SkillPlugin):
 
     def _craft(self, session, entry, interaction=None):
         node = entry.node
-        st = session.combat
-        tick = self.server.tick
-        level = session.stats[self.STAT][0]     # base level: gates
-                                                # AND multiplier, per
-                                                # OpenRune's
-                                                # baseRunecraftingLvl
+        level = session.stats[self.STAT][0]
 
-        if st.action_delay < tick:
-            # Fresh click: gate, then arm the 3-tick cycle with the
-            # FX. No consumption yet.
+        def essence_costs():
             if level < node.level:
-                mes(session, self.LEVEL_MSG.format(
-                    level=node.level, product=node.name))
-                return
-            if self._count_essence(session, entry) <= 0:
-                mes(session, self.NO_ESSENCE_MSG.format(
-                    essence=self._essence_name(entry)))
-                return
-            _play_player_anim(session, st, SEQ_RUNECRAFT, prio=0)
-            _send_player_spotanim(session, SPOT_RUNECRAFT,
-                                  height=SPOT_HEIGHT)
-            _synth_sound(session, SYNTH_RUNECRAFT)
-            st.action_delay = tick + CRAFT_DELAY
-        if waiting_for_action(interaction, st, tick):
-            return
+                mes(session, self.LEVEL_MSG.format(level=node.level, product=node.name))
+                return []
+            inv = _get_inv(session)
+            costs = [(obj, count) for obj in entry.essence_ids if (count := inv_count(inv, obj))]
+            if not costs:
+                mes(session, self.NO_ESSENCE_MSG.format(essence=self._essence_name(entry)))
+            return costs
 
-        inv = _get_inv(session)
-        costs = [(obj, count) for obj in entry.essence_ids if (count := inv_count(inv, obj))]
+        def start():
+            if not essence_costs():
+                return
+            _play_player_anim(session, session.combat, SEQ_RUNECRAFT, prio=0)
+            _send_player_spotanim(session, SPOT_RUNECRAFT, height=SPOT_HEIGHT)
+            _synth_sound(session, SYNTH_RUNECRAFT)
+            return CRAFT_DELAY
+
+        if not action_due(session, interaction, self.server.tick, start):
+            return
+        costs = essence_costs()
         if not costs:
-            mes(session, self.NO_ESSENCE_MSG.format(essence=self._essence_name(entry)))
             return
         essence = sum(count for _, count in costs)
         mult = 1 if node.mult_div is None else math.floor(level / node.mult_div) + 1
@@ -284,7 +266,6 @@ class RunecraftingPlugin(SkillPlugin):
                                       full_message="You need some more free inventory space to do this."):
             return
         mes(session, self.BIND_MSG.format(product=node.name))
-        # No keep_alive: one batch per click, loop ends here.
 
     # ── ruins entry / portal exit / tiara binding ───────────────
 
@@ -359,10 +340,6 @@ class RunecraftingPlugin(SkillPlugin):
                 varps.set_varbit(varbit_id, want)
 
     # ── helpers ─────────────────────────────────────────────────
-
-    def _count_essence(self, session, entry):
-        inv = _get_inv(session)
-        return sum(inv_count(inv, e) for e in entry.essence_ids)
 
     def _essence_name(self, entry):
         defn = self.server.entity_defs.objs.get(entry.essence_ids[0])

@@ -82,6 +82,7 @@ from api.cache.cache_store import CacheStore
 from engine.game.loc_world import LocWorld
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
+from engine.interact.interaction_state import InteractionState
 from engine.map.map_loader import GameMapLoader
 from tests.fixtures import entity_definitions, item_definitions, loaded_dumps, packed_scenery
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
@@ -201,7 +202,14 @@ class FoodTests(unittest.TestCase):
         runes = RunecraftingPlugin()
         air = SimpleNamespace(essence_ids=(1436, 7936), product_id=556,
                               node=SimpleNamespace(name="air", mult_div=None, level=1, xp=5))
-        self.player.combat.action_delay = self.server.tick
+
+        def craft():
+            interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("craft-rune"))
+            runes.dispatch(self.player, node=air, interaction=interaction)
+            self.assertEqual(self.player.combat.action_delay, self.server.tick + 3)
+            self.server.tick += 3
+            runes.dispatch(self.player, node=air, interaction=interaction)
+
         cases = (
             (fletching, [(52, 2), (314, 2)], 53, 2, lambda: fletching._on_ammo((ammo,), self.player)),
             (fletching, [(52, 20), (314, 20)], 53, 15,
@@ -212,7 +220,7 @@ class FoodTests(unittest.TestCase):
              lambda: smithing._smelt_step(self.player, balls)),
             (herblore, [(249, 1), (1939, 15), (233, 1)], 10142, 15,
              lambda: herblore._tar_step(self.player, tar)),
-            (runes, [(1436, 1), (7936, 1)], 556, 2, lambda: runes.dispatch(self.player, node=air)),
+            (runes, [(1436, 1), (7936, 1)], 556, 2, craft),
         )
         for plugin, materials, product, amount, step in cases:
             with self.subTest(product=product, amount=amount):
@@ -368,7 +376,8 @@ class FoodTests(unittest.TestCase):
                 trap.state = "collapsed"
                 hunter._index_trap(trap)
                 info = dict(x=x, z=z)
-                hunter._op_check(self.player, info, self.server.tick)
+                interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1", 1)
+                hunter._op_check(self.player, info, self.server.tick, interaction)
                 due = self.player.combat.action_delay
                 self.assertGreater(due, self.server.tick)
                 if interrupted:
@@ -376,8 +385,8 @@ class FoodTests(unittest.TestCase):
                 else:
                     self.inv[:] = [(385, 1)] * 28
                 self.server.tick = due
-                hunter._op_check(self.player, info, due)
-                hunter._op_check(self.player, info, due)
+                hunter._op_check(self.player, info, due, interaction)
+                hunter._op_check(self.player, info, due, interaction)
                 self.assertNotIn((10008, 1), self.inv)
                 self.assertEqual([d.obj_id for d in ground.find_at(x, z, self.player.cur_level)],
                                  [] if interrupted else [10008])
@@ -436,16 +445,18 @@ class FoodTests(unittest.TestCase):
         self.inv[:] = [(385, 1)] * 27 + [None]
         before = tuple(self.player.stats[plugin.STAT])
         with patch.object(plugin, "_success", return_value=True), patch.object(plugin, "_double_loot", return_value=True):
-            plugin.dispatch(self.player, node, npc)
+            interaction = self.player.interaction = InteractionState("npc", 3, "npc_op3_text", hash("pickpocket"))
+            plugin.dispatch(self.player, node, npc, interaction)
             self.server.tick += 1
-            plugin.dispatch(self.player, node, npc)
+            plugin.dispatch(self.player, node, npc, interaction)
             self.assertIsNone(self.inv[27])
             self.assertEqual(tuple(self.player.stats[plugin.STAT]), before)
             self.inv[26] = None
             self.server.tick += 1
-            plugin.dispatch(self.player, node, npc)
+            interaction = self.player.interaction = InteractionState("npc", 3, "npc_op3_text", hash("pickpocket"))
+            plugin.dispatch(self.player, node, npc, interaction)
             self.server.tick += 1
-            plugin.dispatch(self.player, node, npc)
+            plugin.dispatch(self.player, node, npc, interaction)
         self.assertEqual(self.inv[26:], [(22521, 1), (995, 3)])
         self.assertNotEqual(tuple(self.player.stats[plugin.STAT]), before)
 
