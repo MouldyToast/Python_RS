@@ -5,6 +5,7 @@ Place this file alongside main.py in the checkout you want to measure.
     py -V:3.15t gc_probe.py world --cache cache
 
 world runs production static world preparation offline and writes gc-world-*.txt.
+Append --collision-runs 5 for repeated collision checks after the retained sample.
 
 All arguments after main/web go to that launcher. Stop with Ctrl+C. Share
 only the timestamped gc-*.txt file at the printed path. No GC tuning.
@@ -501,6 +502,145 @@ def process_memory():
     return sample
 
 
+def collision_storage(collision):
+    """Account for live zone storage after sampling RSS. Also works on Stage 4."""
+    from array import array
+    from hashlib import sha256
+    from struct import Struct, calcsize
+    from engine.routefinder import collision_flags
+
+    zones = collision._zones
+    count = len(zones)
+    width = collision.ZONE_TILE_COUNT
+    pointer = calcsize('P')
+    list_bytes = sys.getsizeof([0] * width)
+    packed = array('I', [0]) * width
+    packed_bytes = sys.getsizeof(packed)
+    # Hash allocation and every mask in a fixed order. Signed 64-bit fields
+    # distinguish -1 from positive 0xffffffff on both implementations.
+    record = Struct(f'<I{width}q')
+    digest = sha256()
+    keys = containers = arrays = payload = 0
+    # Sample at most 1024 zones. Exclude module constants and interpreter
+    # singletons, and count repeated references by identity only once.
+    constants = {id(v) for v in vars(collision_flags).values() if type(v) is int}
+    stride = max(1, ceil(count / 1024))
+    sampled = sampled_bytes = 0
+    seen = set()
+    for n, key in enumerate(sorted(zones)):
+        zone = zones[key]
+        digest.update(record.pack(key, *zone))
+        keys += sys.getsizeof(key)
+        containers += sys.getsizeof(zone)
+        if isinstance(zone, array):
+            arrays += 1
+            payload += zone.itemsize * len(zone)
+        elif n % stride == 0:
+            sampled += 1
+            for mask in zone:
+                identity = id(mask)
+                # Re-parsing a cached integer returns the same object even on
+                # interpreters with a different small-integer cache range.
+                if identity not in constants and identity not in seen and int(str(mask)) is not mask:
+                    seen.add(identity)
+                    sampled_bytes += sys.getsizeof(mask)
+
+    lists = count - arrays
+    occupants = collision._occupants
+    yield (f'Collision zones={count} positions={count * width} array_I_zones={arrays} '
+           f'list_zones={lists} array_element_bytes={packed.itemsize} pointer_bytes={pointer} '
+           f'masks_sha256={digest.hexdigest()}')
+    yield (f'Collision shallow bytes dict={sys.getsizeof(zones)} keys={keys} '
+           f'zone_containers={containers} packed_payload={payload} '
+           f'list_slots={lists * width * pointer} '
+           f'dict_keys_containers={sys.getsizeof(zones) + keys + containers}')
+    yield (f'Collision estimates bytes list_per_zone={list_bytes} array_per_zone={packed_bytes} '
+           f'all_lists={list_bytes * count} all_arrays={packed_bytes * count} '
+           f'container_saving={(list_bytes - packed_bytes) * count}')
+    if sampled:
+        yield (f'List mask estimate sample_zones={sampled} distinct_objects={len(seen)} '
+               f'sample_bytes={sampled_bytes} projected_bytes={round(sampled_bytes * lists / sampled)} '
+               '(excludes cached ints and flag constants, sharing outside sample unknown)')
+    yield (f'Occupancy tiles={len(occupants)} shallow_bytes dict={sys.getsizeof(occupants)} '
+           f'keys_counts={sum(sys.getsizeof(k) + sys.getsizeof(v) for k, v in occupants.items())}')
+
+
+def collision_workloads(collision):
+    """Build identical cache 2796 workloads outside timers. Never edit the world."""
+    from engine.game.step_validator import can_travel
+    from engine.routefinder.collision_flags import LOC
+    from engine.routefinder.route_finding import find_route
+
+    # 32x32 around Lumbridge and Prifddinas. Mix cardinal and diagonal steps.
+    points = [(cx + dx, cz + dz, 0) for cx, cz in ((3222, 3218), (3239, 6076))
+              for dx in range(-16, 16) for dz in range(-16, 16)]
+    directions = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
+    steps = [(level, x, z, *directions[i % 8]) for i, (x, z, level) in enumerate(points)]
+    scratch = type(collision)()
+    for point in points:
+        scratch.set(*point, collision.get_static(*point) & ~LOC)
+
+    def reads():
+        return [collision.get(*point) for point in points]
+
+    def writes():
+        for x, z, level in points:
+            scratch.add(x, z, level, LOC)
+            scratch.remove(x, z, level, LOC)
+
+    def written_masks():
+        return [scratch.get_static(*point) for point in points]
+
+    yield 'read', len(points), 100, reads, None
+    yield 'add_remove', 2 * len(points), 30, writes, written_masks
+    for size in (1, 2, 3):
+        def moves(size=size):
+            return [can_travel(collision, level, x, z, dx, dz, size)
+                    for level, x, z, dx, dz in steps]
+        yield f'step_size_{size}', len(steps), 20, moves, None
+
+    # Production BFS has a size-one source. The last two cases differ only
+    # in whether a fallback is permitted at the blocked destination.
+    for name, x, z, near, repetitions in (
+            ('short', 3226, 3219, False, 200),
+            ('long', 3225, 3250, False, 8),
+            ('blocked', 3255, 3220, False, 3),
+            ('alternative', 3255, 3220, True, 3)):
+        def route(x=x, z=z, near=near):
+            return find_route(collision, 0, 3222, 3218, x, z, move_near=near)
+        yield name, 1, repetitions, route, None
+
+
+def collision_timings(collision, runs):
+    """Keep warm-up, result checks and reporting outside each timed batch."""
+    from hashlib import sha256
+    from statistics import median
+
+    for name, units, repetitions, work, inspect_result in collision_workloads(collision):
+        initial = inspect_result() if inspect_result else None
+        expected = work()
+        if inspect_result:
+            expected = inspect_result()
+            if expected != initial:
+                raise ValueError(f'{name} changed scratch masks')
+        times = []
+        for _ in range(runs):
+            start = perf_counter()
+            for _ in range(repetitions):
+                result = work()
+            times.append(perf_counter() - start)
+            if (inspect_result() if inspect_result else result) != expected:
+                raise ValueError(f'Inconsistent collision result for {name}')
+        seconds = median(times)
+        count = units * repetitions
+        detail = (f'waypoints={expected[0]} alternative={expected[1]} success={expected[2]}'
+                  if units == 1 else f'sum={sum(expected)}')
+        yield (f'Workload {name} ops_per_run={count} runs={runs} '
+               f'elapsed_ms={",".join(f"{t * 1000:.3f}" for t in times)} '
+               f'median_ms={seconds * 1000:.3f} median_ops_s={count / seconds:.1f} '
+               f'result_sha256={sha256(repr(expected).encode()).hexdigest()} {detail}')
+
+
 class WorldProbe:
     """One sequential loader. Keep timings and counts, never decoded buffers."""
     columns = 'read unpack split terrain tiles locs place defs checks rest'.split()
@@ -804,7 +944,7 @@ class WorldProbe:
                f'pause_total_ms={self.gc_pause.total:.3f} max_ms={self.gc_pause.peak:.3f} '
                '(overlaps wall time)')
 
-    def run(self, directory, report):
+    def run(self, directory, report, collision_runs=0):
         from api.cache.cache_store import CacheStore
         from engine.map.map_loader import WorldPreparationError
         from api.instances.instance_region import INSTANCE_AREA_MIN_X
@@ -848,7 +988,14 @@ class WorldProbe:
         show(self.snapshot('retained'))
         for line in self.summary(elapsed):
             show(line)
-        return int(not self.loader.world_ready or not self.durations)
+        if not self.loader.world_ready or not self.durations:
+            return 1
+        for line in collision_storage(self.loader.collision):
+            show(line)
+        if collision_runs:
+            for line in collision_timings(self.loader.collision, collision_runs):
+                show(line)
+        return 0
 
 
 def world_main(argv):
@@ -858,13 +1005,17 @@ def world_main(argv):
     parser = argparse.ArgumentParser(prog='gc_probe.py world',
                                      description='Sequential offline static map diagnostic')
     parser.add_argument('--cache', type=Path, required=True)
+    parser.add_argument('--collision-runs', type=int, default=0, metavar='N',
+                        help='repeat each collision and routing workload N times after world reporting')
     args = parser.parse_args(argv)
+    if args.collision_runs < 0:
+        parser.error('--collision-runs must be nonnegative')
     path = Path(LOGS_DIR) / f'gc-world-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as report:
         print(f'World report: {path}', flush=True)
         try:
-            result = WorldProbe().run(args.cache, report)
+            result = WorldProbe().run(args.cache, report, args.collision_runs)
         except (KeyboardInterrupt, Exception) as exc:
             message = f'ABORTED {type(exc).__name__}: {exc}'
             print(message, file=report)

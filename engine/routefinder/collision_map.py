@@ -1,6 +1,8 @@
 """
 Zone-based collision flag storage — ported from rsmod CollisionFlagMap.kt.
 """
+from array import array
+
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS, DEFAULT_COLLISION_FLAG
 
 
@@ -12,9 +14,15 @@ class CollisionFlagMap:
     """
     ZONE_TILE_COUNT = 64  # 8x8
 
+    # ROOF is positive bit 31. Keep Python integers on unusual platforms
+    # where unsigned int is not four bytes. Each allocation copies the template.
+    _EMPTY_ZONE = array('I', [0]) * ZONE_TILE_COUNT
+    if _EMPTY_ZONE.itemsize != 4:
+        _EMPTY_ZONE = [0] * ZONE_TILE_COUNT
+
     def __init__(self):
         self._occupants = {}  # (x, z, level) -> [NPC blockers, player blockers]
-        self._zones = {}  # {zone_index: [int] * 64}
+        self._zones = {}
 
     @staticmethod
     def _zone_index(x, z, level):
@@ -58,18 +66,28 @@ class CollisionFlagMap:
         zi = self._zone_index(x, z, level)
         zone = self._zones.get(zi)
         if zone is None:
-            zone = [0] * self.ZONE_TILE_COUNT
+            zone = self._EMPTY_ZONE[:]
             self._zones[zi] = zone
-        zone[self._tile_index(x, z)] = mask
+        ti = self._tile_index(x, z)
+        try:
+            zone[ti] = mask
+        except OverflowError:
+            # Explicit -1 and removal from an absent zone produce signed
+            # masks. Preserve them exactly without taxing every tile read.
+            self._zones[zi] = zone = list(zone)
+            zone[ti] = mask
 
     def add(self, x, z, level, mask):
         zi = self._zone_index(x, z, level)
         ti = self._tile_index(x, z)
         zone = self._zones.get(zi)
         if zone is None:
-            zone = [0] * self.ZONE_TILE_COUNT
+            zone = self._EMPTY_ZONE[:]
             self._zones[zi] = zone
-        zone[ti] = zone[ti] | mask
+        try:
+            zone[ti] |= mask
+        except OverflowError:
+            self.set(x, z, level, zone[ti] | mask)
 
     def merge_static(self, staged):
         """Consume a completed square, preserving existing flags and actor occupancy.
@@ -81,6 +99,8 @@ class CollisionFlagMap:
         for index, incoming in staged._zones.items():
             existing = self._zones.get(index)
             if existing is not None:
+                if isinstance(existing, list) and not isinstance(incoming, list):
+                    staged._zones[index] = incoming = list(incoming)
                 for i, mask in enumerate(existing):
                     incoming[i] |= mask
         self._zones.update(staged._zones)

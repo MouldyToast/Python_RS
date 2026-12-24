@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 4 implemented on `rev243_pure_python`. Awaiting the owner’s Windows world and gameplay reports. Stop here until those results are reviewed.
+**Status** — Stage 4 passed the measured checks. Stage 5 is implemented and awaiting Windows measurements on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -217,31 +217,80 @@ The owner verified cache 2796 with 2,963 valid, decoded and ready squares. There
 
 [Synthetic coverage](tests/test_static_world.py) checks phase order, cross-square flags, bridge and water resolution, dynamic removal and replacement with an actor present, incomplete startup, cache cleanup and prepared instance reuse with cache access forbidden. On 50 selected cache 2796 squares, both passes matched the reverse-order Stage 3 path across 6,355 collision zones, 155,435 placement keys, 39,601 wall entries and 29 water bitsets. Prepared source copies and release matched the earlier region manager for Crondis, Zebak, all three boats and all four rotations of a multi-plane template.
 
-#### Windows acceptance for Stage 4
+#### Windows results for Stage 4
 
-From the checkout root on `rev243_pure_python` run
+The owner ran [d70c89d](https://github.com/MouldyToast/Python_RS/commit/d70c89d1f4653c239dc17accaf19690930a956fd) with cache 2796 on Windows, revision 243, free-threaded CPython 3.15.2, GIL disabled.
+
+| Measurement | Stage 3 | Stage 4 |
+|---|---:|---:|
+| World loading | 46.093 s | 45.286 s |
+| Retained RSS | 707.95 MiB | 723.98 MiB |
+| Peak RSS | 707.95 MiB | 724.29 MiB |
+| Private commit | 710.08 MiB | 745.36 MiB |
+| Terrain decode / apply | 17.543 / 13.551 s | 17.589 / 12.915 s |
+| Scenery decode / apply | 2.007 / 11.270 s | 1.992 / 10.748 s |
+| GC pause total / maximum | 292.94 / 87.96 ms | 264.50 / 85.32 ms |
+| Maximum square | 107.182 ms | 115.909 ms |
+
+Coverage matched Stage 3. Of 2,964 archive 5 groups, 2,963 were valid, decoded and ready. Group 25287 was the sole non-map. There were 427 empty scenery files, 256,587 collision zones, 13,016,341 applied terrain tiles, 5,069,551 decoded placements, 4,997,782 applied placements, 4,997,024 unique keys, 833,473 applied walls, 833,276 unique wall keys, 176,899 scenery zones and 1,662 water bitsets. `world_ready=1`. Failures, incomplete squares, malformed or unsupported groups, premature completions and missing definitions were all zero.
+
+Over 154 ticks in 91.6 s, eight normal rebuilds peaked at 0.35 ms and one instance rebuild took 0.77 ms. Median/p95/p99 work was 5.00/10.80/25.50 ms. The first tick took the maximum 62.43 ms. The longest interval was 613.39 ms with none at or above 625 ms. There were no collections and `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`. This confirms the measured rebuilds avoided static loading. Specific destinations, gameplay scenarios and instance slot reuse still need individual confirmation.
+
+### Stage 5 — Reduce retained collision memory
+
+**Candidate implemented, awaiting Windows results.** Scenery was completed in Stage 1A. Leave the packed scenery indexes, raw cache admission (11.39 MiB payload), ground-plane water (0.81 MiB payload), GC settings and global preparation order unchanged.
+
+#### Storage and access
+
+- [OpenRune’s bundled rsmod CollisionFlagMap](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/engine/routefinder/src/main/kotlin/org/rsmod/routefinder/collision/CollisionFlagMap.kt) uses 256×256×4 nullable page references. Each allocated square/plane page has 64 nullable zone slots. Synchronized first allocation creates a zeroed `IntArray(64)`. Reads use the low three X bits plus the low three Z bits shifted by three. Missing pages or slots read as −1. Add uses OR starting at zero, remove uses AND with the inverted mask and skips absent zones. Deallocation clears the slot. Map-level `copyFrom` shares tile arrays.
+- [GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt) writes terrain then applies loc flags. [LocRegistryNormal](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/loc/LocRegistryNormal.kt) and pathing entities edit the same map. [RegionRegistry](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/region/RegionRegistry.kt) rotates roof and blocked terrain, reapplies translated locs and releases region and border zones. [RouteFinding](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/engine/routefinder/src/main/kotlin/org/rsmod/routefinder/RouteFinding.kt) and StepValidator read masks directly through indexed access.
+- [CollisionFlagMap](engine/routefinder/collision_map.py) keeps the sparse 11+11+2 bit zone dictionary, tile index, single-owner construction and independent instance copies. No production callers access the zone buffers directly. Ordinary zones copy a zeroed 64-element `array('I')`. JVM signed Int uses the sign bit for roofs. Python exposes positive `ROOF=0x80000000`, `LOC_ROUTE_BLOCKER=0x40000000` and a union of defined masks of `0xc03fffff`. Unsigned four-byte elements also preserve positive `0xffffffff`. Python array reads produce Python integers and writes convert and range-check them. The cost of these operations needs local testing.
+- A missing read still returns −1 without allocation. Stage 4 removal on a missing zone computes `-1 & ~mask` and allocates the zone. An out-of-range write (including explicit −1) switches only that zone to a list until release. Merging preserves such masks in either direction. Unusual platforms without a four-byte unsigned int use lists. Ordinary AND, OR, XOR and masked inversion require no sign conversion. Occupancy stays separately counted and is excluded from static copies. No production benchmark switch or route algorithm changes.
+
+#### Retention and estimates
+
+Stage 4 increased retained RSS by 16.03 MiB, peak RSS by 16.34 MiB and private commit by 35.28 MiB. The terrain pass temporarily holds up to 2,536 × 4,096 bytes (9.91 MiB) of bridge data plus encoded scenery and water. Pending entries are popped before placement. Grids, placement tuples and position dictionaries are local. Staged maps transfer zones and clear their dictionaries. Only final water, packed placements, collision, definitions, readiness, archive metadata and budgeted raw cache references belong to the prepared loader. The probe releases hooks and partial timings, keeping numeric summaries and the live loader/cache.
+
+In a synthetic four-square probe on both versions, weak references showed all four map buffers, terrain grids, pending records, placement lists and staged collision maps released after preparation. Only the live collision map remained among the tracked objects. No forced collection. This cannot attribute the Windows delta. Two-pass allocation order, allocator retention, diagnostic overhead and ordinary run variation remain possible. The reports do not establish a leak.
+
+At 256,587 zones (16,421,568 positions), 64-bit Linux CPython 3.12 gives the illustrative shallow estimates below. Use the Windows probe for local sizes. These are overlapping object sizes and must never be added to RSS.
+
+| Component | Stage 4 lists | Stage 5 ordinary arrays |
+|---|---:|---:|
+| Dictionary capacity and keys, estimated | 10.00 + 6.85 MiB | 10.00 + 6.85 MiB |
+| Slots or packed payload | 125.29 MiB | 62.64 MiB |
+| Zone headers | 13.70 MiB | 19.58 MiB |
+| Zone containers including payload | 568 B each, 138.99 MiB | 336 B each, 82.22 MiB |
+| Dictionary, keys and containers | 155.84 MiB | 99.07 MiB |
+
+The estimated container saving is **56.77 MiB** before separate list mask integers. Many slots share zero and other cached integers. The probe samples at most 1,024 sorted zones, excludes cached integers and flag constants, deduplicates by identity and projects the remaining bytes. Other sharing across the sample boundary and nonuniform density limit this estimate. The 48 selected squares are not a representative world sample. Counted actor entries are reported separately. Capacity, allocator rounding and process residency vary by build.
+
+#### Functional verification
+
+[Storage tests](tests/test_collision_storage.py) compare list writes, complete snapshots, signed edge cases, occupancy, cross-square scenery, bridges, rotations, reuse, steps, sight lines and waypoint sequences. [Static world tests](tests/test_static_world.py) cover interruption and readiness. On 48 available cache 2796 groups, Stage 4 and the candidate matched all 6,198 zone keys and 396,672 masks, 74,376 movement checks, 6,198 line-of-sight checks, all four route outcomes, three four-plane square copies and four multi-plane rotations through release. Full Windows world and gameplay comparisons remain open.
+
+#### Reproduce on Windows
+
+Use one PowerShell session. This extracts the pinned Stage 4 tree into a fresh temporary directory and copies the same diagnostic into it. The checkout and cache stay in place. Each process writes its own timestamped report under its respective `rsprox-py\logs`. Keep the printed paths.
 
 ```powershell
+Set-Location C:\Github\Python_RS_pure_python
+git switch rev243_pure_python
 git pull --ff-only origin rev243_pure_python
-py -V:3.15t gc_probe.py world --cache cache
-py -V:3.15t gc_probe.py web --cache cache
+$cache = (Resolve-Path .\cache).Path
+$base = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+git archive --format=tar -o "$base\stage4.tar" d70c89d1f4653c239dc17accaf19690930a956fd
+tar.exe -xf "$base\stage4.tar" -C "$base"
+Copy-Item .\gc_probe.py "$base\gc_probe.py"
+py -V:3.15t "$base\gc_probe.py" world --cache "$cache" --collision-runs 5
+py -V:3.15t .\gc_probe.py world --cache "$cache" --collision-runs 5
+py -V:3.15t .\gc_probe.py web --cache "$cache"
 ```
 
-1. `world` invokes the production coordinator offline. Confirm `world_ready=1`, 2,963 ready squares, one non-map group and zero failures, incomplete squares, premature completions or missing definitions. Expect 256,587 collision zones, 4,997,782 placements, 4,997,024 indexed keys, 833,276 wall entries and 1,662 water bitsets.
-2. Compare wall time, peak and retained RSS, private commit and GC pauses against Stage 3. Wall time includes setup, instrumentation and reporting during the run. Pass totals exclude diagnostic checks. Each square’s duration combines its two processing visits and excludes time waiting between them. The retained sample follows hook removal and release of intermediate buffers. The world and raw cache remain resident.
-3. `web` prepares a new world before opening listeners. Log in, cross build-area boundaries, teleport to fresh and previously visited destinations, climb, use doors, sail and enter and leave a house or other instance twice. Check rebuilds, collision, visibility and slot reuse. Stop with Ctrl+C and share both timestamped reports. Expect `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`, including calls outside timed rebuilds. Client asset loading is separate.
-
-**Next action** — Review the two Windows reports and gameplay observations before deciding whether collision storage warrants Stage 5.
-
-### Stage 5 — Reduce retained memory
-
-The scenery work moved to Stage 1A. Revisit collision storage if measured memory still warrants it.
-
-- [ ] Compare existing collision lists against packed 32-bit arrays behind the same `CollisionFlagMap` interface. Verify flag width, signed values, missing-zone semantics and routefinding performance.
-- [x] Leave raw cache admission and water bitsets unchanged. Measured payloads were 11.39 MiB and 0.81 MiB respectively.
-- [ ] Preserve the separate counted `_occupants` structure and ground-plane water bitsets.
-
-**Completion check** — Report retained and peak memory alongside startup time and movement behaviour. Keep only changes with a demonstrated benefit.
+1. Check both world reports for 3.15.2, GIL=0, identical cache, readiness, coverage and zero errors. Expect 256,587 list zones for Stage 4 and 256,587 array zones for Stage 5 on Windows. Require identical `masks_sha256` (sorted zone keys and every mask), each `result_sha256`, route success, alternative flags and waypoints. Short and long should succeed exactly. The blocked case should fail and the alternative should succeed nearby.
+2. Compare retained/peak RSS, private commit, startup wall and exclusive phase times, GC and shallow sizes. All additional accounting and optional workloads follow the retained sample and hook removal. Reads and size 1–3 movement use Lumbridge and Prifddinas tiles. Writes add/remove LOC in an isolated copy of sampled masks. Production BFS uses a size-one source at (3222, 3218), targeting (3226, 3219), (3225, 3250) and blocked (3255, 3220) with and without nearest fallback. Compare median ms and operations/s per workload across equal counts. Record background load and file cache warmth. Repeat in reverse order if close or noisy.
+3. In web mode walk, run, cross boundaries, teleport, climb, open doors, test combat and projectiles, sail, rotate a room, leave and re-enter an instance. Stop with Ctrl+C. Check tick work, intervals, rebuilds and zero static calls since first tick. Return both world reports and the web report with observed behaviour.
+4. Keep the candidate only if the measured savings justify the startup and gameplay cost. A rejection can restore just `engine/routefinder/collision_map.py` from `d70c89d` and adjust representation-specific tests while keeping the diagnostic. Stage 6 requires explicit authorisation.
 
 ### Stage 6 — Evaluate bounded parallel decoding
 
@@ -271,4 +320,4 @@ The scenery work moved to Stage 1A. Revisit collision storage if measured memory
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 4 for local verification. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 5 for local verification and explicit approval before Stage 6. Keep revision 243 as the sole target and leave unrelated systems unchanged.
