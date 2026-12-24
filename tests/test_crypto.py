@@ -138,6 +138,35 @@ class ServerKeyTests(unittest.TestCase):
             load_or_generate_rsa_key(self.path)
         self.assertEqual(load_rsa_key(self.path), self.key)
 
+    def test_parallel_validation_keeps_each_factors_round_count(self):
+        self.parallel(3)
+        small, large = self.key.p, (1 << 2048) + 1
+        with patch.object(rsa, "_check_bases", return_value=True) as check:
+            self.assertTrue(rsa._validate_factors(small, large))
+        totals = Counter()
+        for call in check.call_args_list:
+            factor, rounds = call.args
+            totals[factor] += rounds
+        self.assertEqual(totals, {small: 64, large: 128})
+
+    def test_validation_error_is_not_mistaken_for_an_empty_queue(self):
+        self.parallel(3)
+        save_rsa_key(self.key, self.path)
+        with patch.object(rsa, "_check_bases", side_effect=IndexError), self.assertRaises(IndexError):
+            load_or_generate_rsa_key(self.path)
+        self.assertEqual(load_rsa_key(self.path), self.key)
+
+    def test_completed_worker_failure_is_checked_after_local_success(self):
+        self.parallel(2)
+        worker = Future()
+        worker.set_exception(OSError("worker failed"))
+        with (
+            patch.object(ThreadPoolExecutor, "submit", return_value=worker),
+            patch.object(rsa, "_check_bases", return_value=True),
+            self.assertRaisesRegex(OSError, "worker failed"),
+        ):
+            rsa._validate_factors(self.key.p, self.key.q)
+
     def test_startup_workers_are_released_before_login(self):
         self.parallel(3)
         pools = [ThreadPoolExecutor(3), ThreadPoolExecutor(3)]

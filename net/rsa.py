@@ -6,6 +6,7 @@ import os
 import secrets
 import sys
 import tempfile
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import repeat
@@ -104,8 +105,33 @@ _LOGIN_POOL = ThreadPoolExecutor(1, thread_name_prefix="rsa-login") if _WORKERS 
 def _validate_factors(p, q):
     if _WORKERS == 1:
         return _check_bases(p, _rounds(p)) and _check_bases(q, _rounds(q))
-    with ThreadPoolExecutor(_WORKERS) as pool:
-        return _test_factors(pool, p, q, checked=0)
+
+    # Start with larger batches to limit queue traffic. Leave two single
+    # rounds per worker at the end to spread the last checks more evenly.
+    pending = deque()
+    for n, tail in ((p, 0), (q, 2 * _WORKERS)):
+        batches, extra = divmod(_rounds(n) - tail, 4)
+        pending.extend(repeat((n, 4), batches))
+        pending.extend(repeat((n, 1), tail + extra))
+
+    def check():
+        while True:
+            try:
+                factor, rounds = pending.popleft()
+            except IndexError:
+                return True
+            if not _check_bases(factor, rounds):
+                return False
+
+    with ThreadPoolExecutor(_WORKERS - 1) as pool:
+        futures = [pool.submit(check) for _ in range(_WORKERS - 1)]
+        # No more submissions. Helpers can exit while the caller works.
+        # The context manager still joins them before we inspect the results.
+        pool.shutdown(wait=False)
+        valid = check()
+    for future in futures:
+        valid = future.result() and valid
+    return valid
 
 
 def _test_factors(pool, p, q, *, checked):
