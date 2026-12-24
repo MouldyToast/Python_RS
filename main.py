@@ -59,6 +59,7 @@ async def start_server(cache_dir: str, revision: int = CURRENT_REVISION):
         host="0.0.0.0",
         port=game_port,
         revision=revision,
+        rsa_key=rsa_key,
     )
     await game_server.start()
 

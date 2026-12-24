@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from net.crypto import load_or_generate_rsa_key, get_modulus_hex
+from net.crypto import RSAPrivateKey, load_or_generate_rsa_key, get_modulus_hex
 from net.game_login import handle_game_login
 from net.js5 import handle_js5
 from net.player_info import PlayerInfoState
@@ -479,8 +479,18 @@ class OsrsServer:
         port: int = 43594,
         revision: int = CURRENT_REVISION,
         rsa_key_path: Optional[Path] = None,
+        *,
+        rsa_key: Optional[RSAPrivateKey] = None,
     ):
         require_current_revision(revision)
+        if rsa_key is not None and rsa_key_path is not None:
+            raise ValueError("Supply either rsa_key or rsa_key_path")
+        if rsa_key is None:
+            if rsa_key_path is None:
+                from config import RSA_KEY_FILE
+                rsa_key_path = RSA_KEY_FILE
+            rsa_key = load_or_generate_rsa_key(rsa_key_path)
+        self.rsa_key = rsa_key
         self.host = host
         self.port = port
         self.revision = revision
@@ -491,11 +501,6 @@ class OsrsServer:
         self._handlers = set()
         self._stopping = False
 
-        # Load RSA key
-        if rsa_key_path is None:
-            from config import RSA_KEY_FILE
-            rsa_key_path = RSA_KEY_FILE
-        self.rsa_key = load_or_generate_rsa_key(rsa_key_path)
         logger.info(f"Server RSA modulus: {get_modulus_hex(self.rsa_key)[:32]}...")
 
     async def start(self):

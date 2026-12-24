@@ -8,3 +8,7 @@ __pycache__/
 /saves
 data/ge_prices.json
 data/osrs-dumps/.dumps_cache.pkl
+
+# Each installation generates its own server credentials.
+key.pem
+/rsprox-py/modulus.txt
