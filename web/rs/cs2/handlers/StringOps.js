@@ -6,7 +6,9 @@ const operandText = value => value === null ? "null" : value ?? "";
 
 export function registerStringOps(handlers) {
     handlers.set(Opcodes.SUBSTRING, ctx => {
-        const [start, end] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const start = ctx.intStack[ctx.intStackSize];
+        const end = ctx.intStack[ctx.intStackSize + 1];
         const text = ctx.popString();
         if (typeof text !== "string" || start < 0 || end > text.length || start > end) throw new Error("Invalid substring bounds");
         ctx.pushString(text.substring(start, end));

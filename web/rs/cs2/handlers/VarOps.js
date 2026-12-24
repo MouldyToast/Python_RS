@@ -19,7 +19,10 @@ function arrayCountedRange(array, start, count) {
 
 export function registerVarOps(handlers) {
     handlers.set(Opcodes.ARRAY_NEW, ctx => {
-        const [type, length, capacity] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const type = ctx.intStack[ctx.intStackSize];
+        const length = ctx.intStack[ctx.intStackSize + 1];
+        const capacity = ctx.intStack[ctx.intStackSize + 2];
         if (length < 0 || Math.max(length, capacity) > 5000) throw new RangeError("Invalid CS2 array size");
         ctx.pushString(new Array(length).fill(type === 115 ? "" : type === 105 || type === 49 ? 0 : -1));
     });
@@ -36,7 +39,8 @@ export function registerVarOps(handlers) {
     });
     handlers.set(Opcodes.ARRAY_LENGTH, ctx => ctx.pushInt(ctx.popString()?.length ?? 0));
     handlers.set(Opcodes.ENUM_GETINPUTS, ctx => {
-        const [, enumId] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const enumId = ctx.intStack[ctx.intStackSize + 1];
         ctx.pushString(Array.from(ctx.loadEnum(enumId)?.keys ?? []));
     });
     handlers.set(Opcodes.ARRAY_SORT, ctx => {
@@ -55,7 +59,10 @@ export function registerVarOps(handlers) {
         for (let index = 0; index < sorted.length; index++) primary[index] = sorted[index];
     });
     handlers.set(Opcodes.ARRAY_COUNT_MATCHES, ctx => {
-        const [start, end, type] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const start = ctx.intStack[ctx.intStackSize];
+        const end = ctx.intStack[ctx.intStackSize + 1];
+        const type = ctx.intStack[ctx.intStackSize + 2];
         const value = popArrayValue(ctx, type);
         const array = ctx.popString();
         let count = 0;
@@ -67,14 +74,20 @@ export function registerVarOps(handlers) {
         ctx.pushInt(count);
     });
     handlers.set(Opcodes.ARRAY_FILL, ctx => {
-        const [start, count, type] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const start = ctx.intStack[ctx.intStackSize];
+        const count = ctx.intStack[ctx.intStackSize + 1];
+        const type = ctx.intStack[ctx.intStackSize + 2];
         const value = popArrayValue(ctx, type);
         const array = ctx.popString();
         const [from, to] = arrayCountedRange(array, start, count);
         array.fill(value, from, to);
     });
     handlers.set(Opcodes.ARRAY_FILL_SEQUENCE, ctx => {
-        const [first, start, count] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const first = ctx.intStack[ctx.intStackSize];
+        const start = ctx.intStack[ctx.intStackSize + 1];
+        const count = ctx.intStack[ctx.intStackSize + 2];
         const array = ctx.popString();
         const [from, to] = arrayCountedRange(array, start, count);
         for (let i = from; i < to; i++) array[i] = (first + i - from) | 0;

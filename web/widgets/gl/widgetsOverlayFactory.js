@@ -1,11 +1,33 @@
 // Create the separate widget pass, as in TSPS.
 import { GLRenderer } from "./renderer.js";
 import { TextureCache } from "./texture-cache.js";
-import { WidgetsOverlay } from "../../ui/devoverlay/WidgetsOverlay.js";
+import { GAMEFRAME_DRAW_ROOTS, WidgetsOverlay } from "../../ui/devoverlay/WidgetsOverlay.js";
 import { Model2DRenderer } from "../../ui/model/Model2DRenderer.js";
 import { CacheIndex } from "../../rs/cache/CacheIndex.js";
 import { IndexModelLoader } from "../../rs/model/ModelLoader.js";
 import { ItemIconRenderer } from "../../ui/item/ItemIconRenderer.js";
+import { MOUSEOVER_COMPONENT, RESIZABLE_GAMEFRAME_GROUP_ID } from "../../game/OsrsClient.js";
+
+export function computeWidgetRoots(manager, mouseover) {
+    if (manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID) {
+        for (const root of manager.getAllGroupRoots(manager.rootInterface)) manager.registerRootWidget(root);
+    } else {
+        for (const uid of GAMEFRAME_DRAW_ROOTS) {
+            const root = manager.getWidgetByUid(uid);
+            if (root) manager.registerRootWidget(root);
+        }
+        for (const uid of manager.interfaceParents.keys()) {
+            if (uid >>> 16 !== manager.rootInterface) continue;
+            const target = manager.getWidgetByUid(uid);
+            if (target && !GAMEFRAME_DRAW_ROOTS.some(root => manager.isDescendantOf(target, root))) {
+                manager.registerRootWidget(target);
+            }
+        }
+        const pointer = mouseover && manager.getWidgetByUid(MOUSEOVER_COMPONENT);
+        if (pointer) manager.registerRootWidget(pointer);
+    }
+    return manager.rootWidgets;
+}
 
 export function createWidgetsOverlay(host, client, manifest) {
     const canvas = document.createElement("canvas");
@@ -24,7 +46,7 @@ export function createWidgetsOverlay(host, client, manifest) {
     const itemIcons = new ItemIconRenderer(modelLoader, client.cs2Factory.getTextureLoader());
     const textures = new TextureCache(renderer, client.getSpriteCache(manifest), redraw, itemIcons);
     const models = new Model2DRenderer(modelLoader, renderer, redraw);
-    const overlay = new WidgetsOverlay(canvas, renderCanvas, renderer, textures, models, client);
+    const overlay = new WidgetsOverlay(canvas, renderCanvas, renderer, textures, models, client, computeWidgetRoots);
     host.append(renderCanvas, canvas);
     new ResizeObserver(overlay.invalidateSize).observe(canvas);
     return overlay;

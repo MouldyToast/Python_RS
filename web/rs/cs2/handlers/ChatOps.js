@@ -44,7 +44,9 @@ export function registerChatOps(handlers) {
     handlers.set(Opcodes.CHAT_GETFILTER_PRIVATE, ctx => ctx.pushInt(ctx.context.privateChatMode ?? 0));
     handlers.set(Opcodes.CHAT_GETFILTER_TRADE, ctx => ctx.pushInt(ctx.context.tradeChatMode ?? 0));
     const historyByTypeAndLine = ctx => {
-        const [type, line] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const type = ctx.intStack[ctx.intStackSize];
+        const line = ctx.intStack[ctx.intStackSize + 1];
         const message = ctx.context.getChatHistory?.()?.getFullByTypeAndLine(type, line);
         pushHistory(ctx, message?.uid, message);
     };

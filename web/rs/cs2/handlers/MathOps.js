@@ -5,12 +5,19 @@ const isIntBit = bit => bit >= 0 && bit < 32;
 
 export function registerMathOps(handlers) {
     handlers.set(Opcodes.GETBIT_RANGE, ctx => {
-        const [value, low, high] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const value = ctx.intStack[ctx.intStackSize];
+        const low = ctx.intStack[ctx.intStackSize + 1];
+        const high = ctx.intStack[ctx.intStackSize + 2];
         const drop = 31 - high;
         ctx.pushInt(isIntBit(low) && isIntBit(high) ? (value << drop) >>> (low + drop) : value);
     });
     handlers.set(Opcodes.SETBIT_RANGE_VALUE, ctx => {
-        const [value, bits, low, high] = ctx.takeInts(4);
+        ctx.intStackSize -= 4;
+        const value = ctx.intStack[ctx.intStackSize];
+        const bits = ctx.intStack[ctx.intStackSize + 1];
+        const low = ctx.intStack[ctx.intStackSize + 2];
+        const high = ctx.intStack[ctx.intStackSize + 3];
         if (!isIntBit(low) || !isIntBit(high)) return ctx.pushInt(value);
         const count = high - low + 1;
         if (count < 0) throw new Error("RuntimeException");
@@ -18,7 +25,9 @@ export function registerMathOps(handlers) {
         ctx.pushInt((value & ~(mask << low)) | (Math.min(bits, mask) << low));
     });
     handlers.set(Opcodes.INVPOW, ctx => {
-        const [base, exponent] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const base = ctx.intStack[ctx.intStackSize];
+        const exponent = ctx.intStack[ctx.intStackSize + 1];
         if (!base) return ctx.pushInt(0);
         if (!exponent) return ctx.pushInt(2147483647);
         if (exponent === 3) return ctx.pushInt(Math.cbrt(base));
@@ -26,7 +35,9 @@ export function registerMathOps(handlers) {
         ctx.pushInt(Math.pow(base, 1 / exponent));
     });
     handlers.set(Opcodes.POW, ctx => {
-        const [base, exponent] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const base = ctx.intStack[ctx.intStackSize];
+        const exponent = ctx.intStack[ctx.intStackSize + 1];
         ctx.pushInt(base ? Math.max(-2147483648, Math.min(2147483647, Math.pow(base, exponent))) : 0);
     });
     handlers.set(Opcodes.ADD, (ctx) => {
@@ -57,7 +68,12 @@ export function registerMathOps(handlers) {
     });
 
     handlers.set(Opcodes.INTERPOLATE, ctx => {
-        const [a, b, c, d, e] = ctx.takeInts(5);
+        ctx.intStackSize -= 5;
+        const a = ctx.intStack[ctx.intStackSize];
+        const b = ctx.intStack[ctx.intStackSize + 1];
+        const c = ctx.intStack[ctx.intStackSize + 2];
+        const d = ctx.intStack[ctx.intStackSize + 3];
+        const e = ctx.intStack[ctx.intStackSize + 4];
         const denominator = (d - c) | 0;
         if (denominator === 0) throw new Error("INTERPOLATE divide by zero");
         ctx.pushInt(a + (Math.imul(b - a, e - c) / denominator | 0));
@@ -72,7 +88,12 @@ export function registerMathOps(handlers) {
         ctx.pushInt(a % b);
     });
 
-    handlers.set(Opcodes.OR, ctx => { const [a, b] = ctx.takeInts(2); ctx.pushInt(a | b); });
+    handlers.set(Opcodes.OR, ctx => {
+        ctx.intStackSize -= 2;
+        const a = ctx.intStack[ctx.intStackSize];
+        const b = ctx.intStack[ctx.intStackSize + 1];
+        ctx.pushInt(a | b);
+    });
 
     handlers.set(Opcodes.SETBIT, (ctx) => {
         const bit = ctx.intStack[--ctx.intStackSize];

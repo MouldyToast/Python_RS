@@ -7,7 +7,7 @@ const layoutInputs = w => [w.rawX, w.rawY, w.rawWidth, w.rawHeight, w.xPositionM
     w.yPositionMode, w.widthMode, w.heightMode, w.isHidden, w.x, w.y, w.scrollX, w.scrollY].join(",");
 
 const REBUILD_SIGNATURE_SKIP = new Set(["uid", "x", "y", "width", "height", "isLayoutValid",
-    "modelFrame", "modelFrameCycle", "children"]);
+    "modelFrame", "modelFrameCycle", "children", "rootIndex"]);
 
 function rebuildSignature(w, withChildren = true) {
     const parts = [];
@@ -67,10 +67,15 @@ export class WidgetManager {
         this.pendingInterfaceOpens = new Map();
         this.interfaceParents = new Map();
         this.groups = new Map();
+        this.widgetByUid = new Map();
+        this.staticChildrenByParent = new Map();
+        this.rootsByGroup = new Map();
+        this.ccByComponent = new Map();
         this.loadedGroups = new Map();
         this.lookupGroups = new Map();
         this.textMacros = new Map();
         this.widgetFlagsOverrides = new Map();
+        this.widgetFlagsVersion = 1;
         this.dynamicUidNextByGroup = new Map();
         this.groupToContainerUid = new Map();
         this.batchDepth = 0;
@@ -80,7 +85,7 @@ export class WidgetManager {
         this.batchLayoutRead = false;
         this.dirtyLayoutWidgets = new Set();
         this.childRebuilds = new Map();
-        this.drawRoots = new WeakMap();
+        this.rootWidgets = [];
         this.preciseDirtyRects = [];
         this.dirtyRoots = new Set();
         this.globalDirty = true;
@@ -170,12 +175,16 @@ export class WidgetManager {
         this.dirtyLayoutWidgets.clear();
         this.childRebuilds.clear();
         this.dirtyRoots.clear();
-        this.drawRoots = new WeakMap();
+        this.beginFrame();
         this.preciseDirtyRects = [];
         // TSPS keeps decoded groups across root changes. Only the active
         // root and mounts take part in widget timers, transmits and input.
+        for (const group of this.groups.values()) {
+            for (const widget of group.widgets.values()) widget.rootIndex = -1;
+        }
         this.groups.clear();
         const retainedGroups = new Set([...retained.values()].map(parent => parent.group));
+        this.widgetFlagsVersion++;
         for (const key of this.widgetFlagsOverrides.keys()) {
             if (!retainedGroups.has(Number(key.split(":", 1)[0]) >>> 16)) this.widgetFlagsOverrides.delete(key);
         }
@@ -213,15 +222,9 @@ export class WidgetManager {
         const decoded = await this.loader.loadWidgetGroup(groupId);
         if (!decoded) return;
         const { widgets } = structuredClone(decoded);
-        const childrenByParent = new Map();
-        for (const widget of widgets.values()) {
-            let children = childrenByParent.get(widget.parentUid);
-            if (!children) childrenByParent.set(widget.parentUid, children = []);
-            children.push(widget);
-        }
         const onLoad = runOnLoad && this.prepareOnLoad?.(widgets);
         const scripts = onLoad && await onLoad;
-        return { groupId, widgets, childrenByParent, scripts, runOnLoad, initialized: false };
+        return { groupId, widgets, scripts, runOnLoad, initialized: false };
     }
 
     async prepareGroupForOpen(groupId, runOnLoad) {
@@ -231,8 +234,44 @@ export class WidgetManager {
         return instance;
     }
 
+    // Publish only after the async load is accepted. A cancelled open must
+    // never replace the live group's UID or child entries.
+    buildIndex({groupId, widgets}) {
+        const roots = [];
+        this.rootsByGroup.set(groupId, roots);
+        const byFileId = (a, b) => (a.fileId ?? 0) - (b.fileId ?? 0);
+        for (const widget of widgets.values()) {
+            this.widgetByUid.set(widget.uid, widget);
+            if (widget.parentUid === -1) roots.push(widget);
+            else {
+                let siblings = this.staticChildrenByParent.get(widget.parentUid);
+                if (!siblings) this.staticChildrenByParent.set(widget.parentUid, siblings = []);
+                siblings.push(widget);
+            }
+        }
+        roots.sort(byFileId);
+        for (const uid of widgets.keys()) this.staticChildrenByParent.get(uid)?.sort(byFileId);
+    }
+
+    clearGroupIndex(groupId) {
+        const instance = this.loadedGroups.get(groupId) ?? this.lookupGroups.get(groupId);
+        if (!instance) return;
+        for (const widget of instance.widgets.values()) {
+            this.forgetWidget(widget);
+            this.widgetByUid.delete(widget.uid);
+            this.staticChildrenByParent.delete(widget.uid);
+            this.ccByComponent.delete(widget.uid);
+        }
+        this.rootsByGroup.delete(groupId);
+    }
+
     activateGroup(instance) {
         const {groupId} = instance;
+        const indexed = this.loadedGroups.get(groupId) ?? this.lookupGroups.get(groupId);
+        if (indexed !== instance) {
+            if (indexed) this.clearGroupIndex(groupId);
+            this.buildIndex(instance);
+        }
         this.lookupGroups.delete(groupId);
         this.loadedGroups.set(groupId, instance);
         this.groups.set(groupId, instance);
@@ -245,7 +284,7 @@ export class WidgetManager {
         const pending = {};
         this.pendingInterfaceOpens.set(targetUid, pending);
         const current = () => this.rootRequest === rootRequest && this.pendingInterfaceOpens.get(targetUid) === pending &&
-            this.groups.get(targetUid >>> 16)?.widgets.get(targetUid) === target;
+            this.groups.has(targetUid >>> 16) && this.getWidgetByUid(targetUid) === target;
         try {
             const existing = this.interfaceParents.get(targetUid);
             const instance = await this.prepareGroupForOpen(groupId, runOnLoad);
@@ -299,13 +338,19 @@ export class WidgetManager {
         }
         if (this.meslayerContinueWidget?.groupId === parent.group) this.meslayerContinueWidget = undefined;
         if (parent.group !== this.rootInterface && ![...this.interfaceParents.values()].some(other => other.group === parent.group)) {
-            for (const widget of this.groups.get(parent.group)?.widgets.values() ?? []) this.forgetWidget(widget);
-            this.groups.delete(parent.group);
             if (unload) {
+                this.clearGroupIndex(parent.group);
                 this.loadedGroups.delete(parent.group);
                 this.dynamicUidNextByGroup.delete(parent.group);
+            } else {
+                for (const widget of this.groups.get(parent.group).widgets.values()) {
+                    widget.rootIndex = -1;
+                    this.forgetWidget(widget);
+                }
             }
+            this.groups.delete(parent.group);
         }
+        this.widgetFlagsVersion++;
         for (const key of this.widgetFlagsOverrides.keys()) {
             if (Number(key.split(":", 1)[0]) >>> 16 === parent.group) this.widgetFlagsOverrides.delete(key);
         }
@@ -353,8 +398,7 @@ export class WidgetManager {
     }
 
     getWidgetByUid(uid) {
-        const groupId = uid >>> 16;
-        return (this.loadedGroups.get(groupId) ?? this.lookupGroups.get(groupId))?.widgets.get(uid);
+        return this.widgetByUid.get(uid);
     }
 
     async loadGroupForCs2Lookup(groupId) {
@@ -362,11 +406,15 @@ export class WidgetManager {
         const request = this.rootRequest;
         const group = await this.loadGroupInstance(groupId, false);
         if (request === this.rootRequest && group && !this.loadedGroups.has(groupId) && !this.lookupGroups.has(groupId)) {
+            this.buildIndex(group);
             this.lookupGroups.set(groupId, group);
         }
     }
 
+    getWidgetFlagsVersion() { return this.widgetFlagsVersion; }
+
     setWidgetFlagsByKey(id, childIndex, flags, opMask) {
+        this.widgetFlagsVersion++;
         // The revision-243 op mask also supplies the legacy bits for ops 1–10.
         this.widgetFlagsOverrides.set(`${id}:${childIndex}`, {
             flags: (flags & ~0x7fe) | ((opMask & 0x3ff) << 1),
@@ -386,11 +434,11 @@ export class WidgetManager {
     }
 
     getStaticChildrenByParentUid(uid) {
-        return this.groups.get(uid >>> 16)?.childrenByParent.get(uid) ?? [];
+        return this.staticChildrenByParent.get(uid) ?? [];
     }
 
     getAllGroupRoots(groupId) {
-        return this.groups.get(groupId)?.childrenByParent.get(-1) ?? [];
+        return this.rootsByGroup.get(groupId) ?? [];
     }
 
     resize(width, height) {
@@ -487,18 +535,39 @@ export class WidgetManager {
         this.dirtyLayoutWidgets.clear();
     }
 
+    beginFrame() {
+        for (const root of this.rootWidgets) root.rootIndex = -1;
+        this.rootWidgets.length = 0;
+    }
+
+    registerRootWidget(w) {
+        if (this.rootWidgets.length >= 100) return -1;
+        w.rootIndex = this.rootWidgets.length;
+        this.rootWidgets.push(w);
+        return w.rootIndex;
+    }
+
+    resolveRootIndex(w) {
+        for (let hops = 0; w && hops <= 50; hops++) {
+            const index = w.rootIndex;
+            if (index >= 0 && index < this.rootWidgets.length) return index;
+            const uid = w.parentUid === -1 ? this.groupToContainerUid.get(w.groupId) : w.parentUid;
+            w = this.widgetByUid.get(uid);
+        }
+    }
+
+    markRootDirty(w) {
+        const index = this.resolveRootIndex(w);
+        if (index !== undefined) this.dirtyRoots.add(index);
+    }
+
     invalidateWidgetRender(w) {
         if (!this.root) return;
         if (w && this.childRebuilds.size) {
             for (let node = w; node; node = this.layoutParent(node)) if (this.childRebuilds.has(node)) return;
         }
         if (!w) this.invalidateAll();
-        else {
-            let node = w;
-            while (node && !this.drawRoots.has(node)) node = this.layoutParent(node);
-            if (node) this.dirtyRoots.add(this.drawRoots.get(node));
-            else this.invalidateAll();
-        }
+        else this.markRootDirty(w);
     }
 
     isAnyRootDirty() {
@@ -510,7 +579,7 @@ export class WidgetManager {
     }
 
     invalidateWidgetContent(w) {
-        if (this.drawRoots.has(w) && !this.childRebuilds.size && (w.type === 3 || w.type === 4 ||
+        if (w.rootIndex >= 0 && !this.childRebuilds.size && (w.type === 3 || w.type === 4 ||
             (w.type === 5 && !w.spriteAngle && w.itemId < 0))) {
             this.invalidateWidgetRect(w);
         } else this.invalidateWidgetRender(w);
@@ -552,7 +621,7 @@ export class WidgetManager {
             } else {
                 const keep = (old, next) => {
                     if (!old || !next) return;
-                    if (this.drawRoots.has(old)) this.drawRoots.set(next, this.drawRoots.get(old));
+                    if (old.rootIndex >= 0) next.rootIndex = old.rootIndex;
                     const hit = hits?.get(old);
                     if (hit) hit.widget = next;
                     old.children?.forEach((child, i) => keep(child, next.children?.[i]));
@@ -562,12 +631,12 @@ export class WidgetManager {
         }
     }
 
-    allocateDynamicUid(groupId, widgets) {
+    allocateDynamicUid(groupId) {
         let next = this.dynamicUidNextByGroup.get(groupId) ?? 0x8000;
         for (let i = 0; i < 0x8000; i++) {
             const uid = (groupId << 16) | next;
             next = next === 0xffff ? 0x8000 : next + 1;
-            if (!widgets.has(uid)) {
+            if (!this.widgetByUid.has(uid)) {
                 this.dynamicUidNextByGroup.set(groupId, next);
                 return uid;
             }
@@ -575,30 +644,39 @@ export class WidgetManager {
         throw new Error("Dynamic widget IDs exhausted");
     }
 
-    createChild(parent, type, childIndex) {
-        if (!parent || childIndex < 0 || childIndex > 0xffff) {
-            throw new Error("Invalid dynamic widget");
-        }
-        const widgets = (this.loadedGroups.get(parent.groupId) ?? this.lookupGroups.get(parent.groupId)).widgets;
-        const uid = this.allocateDynamicUid(parent.groupId, widgets);
+    indexComponentChild(widget) {
+        if (!(widget.childIndex >= 0) || widget.id == null || widget.id === -1) return;
+        let byIndex = this.ccByComponent.get(widget.id);
+        if (!byIndex) this.ccByComponent.set(widget.id, byIndex = new Map());
+        byIndex.set(widget.childIndex, widget);
+    }
 
-        const children = parent.children ??= [];
-        if (children[childIndex]) this.unregisterWidgetTree(children[childIndex]);
-        const widget = {
-            uid, id: parent.id ?? parent.uid, parentUid: parent.uid, groupId: parent.groupId,
-            childIndex, fileId: -1, type, isIf3: true, hidden: false, isHidden: false,
-            rawX: 0, rawY: 0, rawWidth: 0, rawHeight: 0,
-            scrollX: 0, scrollY: 0, scrollWidth: 0, scrollHeight: 0,
-            itemId: -1, itemQuantity: 0, modelFrame: 0, modelFrameCycle: 0,
-            color: 0, textColor: 0, filled: false, transparency: 0, spriteId: -1,
-            actions: [],
-        };
-        children[childIndex] = widget;
-        widgets.set(uid, widget);
+    unindexComponentChild(widget) {
+        const byIndex = this.ccByComponent.get(widget.id);
+        if (byIndex?.get(widget.childIndex) !== widget) return;
+        byIndex.delete(widget.childIndex);
+        if (!byIndex.size) this.ccByComponent.delete(widget.id);
+    }
+
+    findComponentChild(component, childIndex) {
+        if ((component.childIndex ?? -1) !== -1) return;
+        const found = this.ccByComponent.get(component.uid)?.get(childIndex);
+        if (!found || this.widgetByUid.get(found.uid) !== found) return;
+        let child = found;
+        for (let depth = 0; depth < 64; depth++) {
+            const parent = this.widgetByUid.get(child.parentUid);
+            if (!parent || parent.children?.[child.childIndex] !== child) return;
+            if (parent === component) return found;
+            child = parent;
+        }
+    }
+
+    registerWidget(widget) {
+        this.widgetByUid.set(widget.uid, widget);
+        this.indexComponentChild(widget);
+        (this.loadedGroups.get(widget.groupId) ?? this.lookupGroups.get(widget.groupId)).widgets.set(widget.uid, widget);
         widget.isLayoutValid = false;
         this.dirtyLayoutWidgets.add(widget);
-        this.invalidateWidgetRender(parent);
-        return widget;
     }
 
     forgetWidget(widget) {
@@ -611,7 +689,10 @@ export class WidgetManager {
     }
 
     unregisterWidgetTree(widget) {
+        if (this.widgetByUid.get(widget.uid) !== widget) return;
         this.forgetWidget(widget);
+        this.unindexComponentChild(widget);
+        this.widgetByUid.delete(widget.uid);
         for (const child of widget.children ?? []) {
             if (child) this.unregisterWidgetTree(child);
         }

@@ -130,7 +130,7 @@ export class WidgetTransmitProcessor {
         }
         for (const {widget, type, args} of events) {
             if (request !== manager.rootRequest) return;
-            if (widget[type] !== args || manager.groups.get(widget.groupId)?.widgets.get(widget.uid) !== widget) continue;
+            if (widget[type] !== args || !manager.groups.has(widget.groupId) || manager.getWidgetByUid(widget.uid) !== widget) continue;
             await this.executeScriptListener(widget, args, undefined, undefined, type);
         }
     }

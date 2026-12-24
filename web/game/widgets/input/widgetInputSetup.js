@@ -9,14 +9,14 @@ export function getWidgetInputHits(overlay) {
     if (!manager?.childRebuilds?.size || manager.batchDepth) return hits;
     const roots = new Set();
     for (const parent of manager.childRebuilds.keys()) {
-        const root = manager.drawRoots.get(parent);
+        const root = manager.rootWidgets[parent.rootIndex];
         if (root) roots.add(root);
     }
     if (!roots.size) return hits;
     manager.layoutPendingRebuilds();
     const hitRects = [];
     for (const hit of hits) {
-        const root = manager.drawRoots.get(hit.widget);
+        const root = manager.rootWidgets[hit.widget.rootIndex];
         if (!roots.has(root)) {
             hitRects.push(hit);
         } else if (hit.widget === root && !manager.isEffectivelyHidden(root.uid)) {

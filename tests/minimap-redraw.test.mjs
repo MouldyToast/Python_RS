@@ -1,3 +1,4 @@
+import { computeWidgetRoots } from "../web/widgets/gl/widgetsOverlayFactory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
@@ -43,6 +44,7 @@ test("partial HUD redraw clears only the minimap rectangle and preserves hit reg
     const overlay = new WidgetsOverlay({}, {}, renderer, {}, {}, {});
     const damage = {x0: 210, y0: 10, x1: 310, y1: 110};
     const hitRects = [{widget: minimap, ...damage}, {widget: unrelated}];
+    manager.registerRootWidget(mapContainer);
     overlay.hitRects = hitRects;
     assert.equal(overlay.redrawDirtyRects(manager, {manager, hitRects, clip: {x0: 0, y0: 0, x1: 350, y1: 150}}, 350, 150), true);
     assert.deepEqual(calls, [["begin", 350, 150, damage], ["quad", 210, 10, 100, 100]]);
@@ -67,7 +69,7 @@ test("the atmosphere paints once behind the gameframe on full and partial redraw
     const canvas = {dataset: {}, style: {}};
     const overlay = new WidgetsOverlay(canvas, {}, {
         begin() {}, clip() {}, drawQuad(...args) { draws.push(args[5]); },
-    }, {getFont() {}}, {}, {widgetManager: manager, clientState: {}});
+    }, {getFont() {}}, {}, {widgetManager: manager, clientState: {}}, computeWidgetRoots);
     overlay.getOverlayRenderSize = () => ({width: 512, height: 334, bufferWidth: 512, bufferHeight: 334,
         cssScale: 1, renderScale: 1});
     overlay.draw();

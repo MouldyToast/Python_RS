@@ -9,29 +9,19 @@ import {
 import { MinimapRenderer } from "../../widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
-import { isPauseButtonWidget } from "../../widgets/menu/utils.js";
+import { getWidgetInteractionSnapshot } from "../../widgets/gl/widgetsGl/interactionMenuCache.js";
 import { drawWidgetMenu } from "../../widgets/gl/choose-option.js";
 import {
     MOUSEOVER_COMPONENT, RESIZABLE_GAMEFRAME_GROUP_ID, SIDE_MENU_UID, WELCOME_SCREEN_GROUP_ID,
 } from "../../game/OsrsClient.js";
 
 
-// In the revision 243 widget tree, 161:92 contains the atmosphere
-// mount before the minimap, chat and side panel (161:95–97).
+// In revision 243 the atmosphere mount precedes the side panel, map and chat.
 const OVERLAY_ATMOSPHERE = (161 << 16) | 1;
 const MAP_CONTAINER = (161 << 16) | 95;
+export const GAMEFRAME_DRAW_ROOTS = [OVERLAY_ATMOSPHERE, SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE];
 const SIDE_PANELS = (161 << 16) | 75;
 const WIDGET_OVERLAY_ANCHORS = new Set([(548 << 16) | 80, (161 << 16) | 73, (164 << 16) | 70]);
-
-const GAMEFRAME_DRAW_ROOTS = [OVERLAY_ATMOSPHERE, SIDE_MENU_UID, MAP_CONTAINER, CHATBOX_PANE, PM_CHAT_PANE];
-
-function mountedDrawTargets(manager) {
-    return [...manager.interfaceParents.keys()].filter(uid => {
-        if ((uid >>> 16) !== manager.rootInterface) return false;
-        const target = manager.getWidgetByUid(uid);
-        return target && !GAMEFRAME_DRAW_ROOTS.some(root => manager.isDescendantOf(target, root));
-    });
-}
 
 export function planWidgetOverlayRedraw(overlays, previous, signatures, rects, clamp) {
     const setChanged = overlays.length !== previous.length || overlays.some((overlay, i) => overlay !== previous[i]);
@@ -58,7 +48,8 @@ export function planWidgetOverlayRedraw(overlays, previous, signatures, rects, c
 
 export class WidgetsOverlay {
     loadingMessageOverlay = new LoadingMessageOverlay();
-    constructor(canvas, renderCanvas, renderer, textures, models, client) {
+    constructor(canvas, renderCanvas, renderer, textures, models, client, getWidgetRoots) {
+        this.getWidgetRoots = getWidgetRoots;
         this.canvas = canvas;
         this.renderCanvas = renderCanvas;
         this.renderer = renderer;
@@ -160,11 +151,8 @@ export class WidgetsOverlay {
             this.renderer.begin(renderWidth, renderHeight, damage);
             this.drawWidgetOverlays(options.overlays, "below", options, damage);
             const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options, damage);
-            for (const uid of [...GAMEFRAME_DRAW_ROOTS, ...mountedDrawTargets(manager),
-                this.client.widgetPointer ? MOUSEOVER_COMPONENT : undefined]) {
-                if (uid === undefined) continue;
-                const widget = manager.getWidgetByUid(uid);
-                if (!widget || manager.isEffectivelyHidden(uid)) continue;
+            for (const widget of manager.rootWidgets) {
+                if (manager.isEffectivelyHidden(widget.uid)) continue;
                 renderWidgetTreeGL(this.renderer, widget, {...options, damage, widgetOverlayAnchorDrawn,
                     origin: manager.getWidgetOffset(widget)});
             }
@@ -202,6 +190,38 @@ export class WidgetsOverlay {
     getOverlayRenderSize() {
         return getUiRenderMetrics(this.canvas.clientWidth, this.canvas.clientHeight, window.devicePixelRatio || 1,
             this.client.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID);
+    }
+
+    // The input canvas is separate from the GL canvas. A listener or action can
+    // change pointer capture even when every pixel and hit box is unchanged.
+    updateInteractionRegions(hits = this.hitRects) {
+        const manager = this.client.widgetManager;
+        if (manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID || this.canvas.hidden) return;
+        const flagsVersion = manager.getWidgetFlagsVersion();
+        if (hits === this.hitRects && this.flagsVersion === flagsVersion &&
+            !hits.some(hit => hit.revision !== hit.widget.__interactionRevision)) return;
+        this.flagsVersion = flagsVersion;
+        const getWidgetFlags = widget => manager.getWidgetFlags(widget);
+        const paths = [];
+        const scale = this.cssScale;
+        const add = (x, y, w, h) => paths.push(`M${x * scale} ${y * scale}h${w * scale}v${h * scale}h${-w * scale}z`);
+        const modals = new Set([...manager.interfaceParents.values()].filter(p => p.type === 0).map(p => p.group));
+        for (const hit of hits) {
+            const {widget, x0, y0, x1, y1} = hit;
+            hit.revision = widget.__interactionRevision;
+            const uid = manager.rootWidgets[widget.rootIndex]?.uid;
+            if (uid === MOUSEOVER_COMPONENT) continue;
+            const snapshot = getWidgetInteractionSnapshot(widget, getWidgetFlags, flagsVersion);
+            const captures = widget.noClickThrough || widget.onOp || widget.onClick;
+            const panel = (uid === SIDE_MENU_UID || uid === MAP_CONTAINER) && captures;
+            const chat = widget.groupId === CHATBOX_GROUP_ID &&
+                (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
+            const modal = !GAMEFRAME_DRAW_ROOTS.includes(uid) && (captures || snapshot.hasActions ||
+                (modals.has(widget.groupId) && (widget.fileId !== 0 || widget.type !== 0)));
+            if (panel || chat || modal || snapshot.isPauseButtonWidget) add(x0, y0, x1 - x0, y1 - y0);
+        }
+        for (const box of [this.menu, this.menu?.submenu]) if (box) add(box.x, box.y, box.width, box.height);
+        this.canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
     }
 
     draw = () => {
@@ -249,6 +269,7 @@ export class WidgetsOverlay {
             this.lastOverlaySignatures, this.lastOverlayRects, clampOverlayRect);
         this.lastWidgetOverlays = overlays;
         full ||= plan.setChanged || plan.needsFullRedraw;
+        if (!full && !refreshHits) this.updateInteractionRegions();
         if (!full && !refreshHits && !manager.preciseDirtyWidgets.size && !plan.dirtyRects.length) return;
         full ||= Boolean(this.drag) || manager.rootInterface !== RESIZABLE_GAMEFRAME_GROUP_ID;
         const hitRects = [];
@@ -271,11 +292,12 @@ export class WidgetsOverlay {
             for (const hit of this.hitRects) {
                 const w = hit.widget;
                 if (manager.preciseDirtyWidgets.has(w)) include(hit);
-                if (!pending.has(w) || w.type !== 0 || manager.isEffectivelyHidden(w.uid)) continue;
+                if (!pending.has(w.rootIndex) || manager.rootWidgets[w.rootIndex] !== w ||
+                    w.type !== 0 || manager.isEffectivelyHidden(w.uid)) continue;
                 const origin = manager.getWidgetOffset(w);
                 if (hit.x !== origin.x + w.x || hit.y !== origin.y + w.y ||
                     hit.x1 !== Math.min(width, hit.x + w.width) || hit.y1 !== Math.min(height, hit.y + w.height)) continue;
-                pending.delete(w);
+                pending.delete(w.rootIndex);
                 include(hit);
             }
             if (!pending.size) {
@@ -293,6 +315,9 @@ export class WidgetsOverlay {
         this.lastDrawAt = now;
         this.lastDrawMouse = mouse;
         manager.consumeAllRootDirty();
+        for (const {widget} of this.hitRects) widget.rootIndex = -1;
+        manager.beginFrame();
+        const roots = this.getWidgetRoots(manager, this.client.widgetPointer && !this.menu);
         this.renderer.begin(bufferWidth / renderScale, bufferHeight / renderScale, options.damage);
         const widgetOverlayAnchorDrawn = this.widgetOverlayAnchor(options, options.damage);
         options.widgetOverlayAnchorDrawn = widgetOverlayAnchorDrawn;
@@ -305,15 +330,9 @@ export class WidgetsOverlay {
             this.canvas.style.clipPath = "";
             delete this.canvas.dataset.mountedGroup;
             delete this.canvas.dataset.activeGroup;
-            for (const root of manager.getAllGroupRoots(manager.rootInterface)) renderWidgetTreeGL(this.renderer, root, options);
+            for (const root of roots) renderWidgetTreeGL(this.renderer, root, options);
         } else {
 
-            const paths = [];
-            const draw = (uid, drag) => {
-                const widget = manager.getWidgetByUid(uid);
-                if (!widget || manager.isEffectivelyHidden(uid)) return;
-                renderWidgetTreeGL(this.renderer, widget, {...options, origin: manager.getWidgetOffset(widget), drag});
-            };
             const drag = this.drag && manager.getWidgetByUid(this.drag.widget.uid) === this.drag.widget &&
                 !manager.isEffectivelyHidden(this.drag.widget.uid) ? this.drag : undefined;
             const activePane = manager.getStaticChildrenByParentUid(SIDE_PANELS).find(widget =>
@@ -325,48 +344,25 @@ export class WidgetsOverlay {
                 this.canvas.dataset.activeGroup = this.canvas.dataset.mountedGroup = String(activeGroup);
             }
             this.textures.getFont(496);
-            draw(OVERLAY_ATMOSPHERE);
-            const sideRectStart = hitRects.length;
-            draw(SIDE_MENU_UID, drag);
-            const sideRectCount = hitRects.length;
-            draw(MAP_CONTAINER);
-            const mapRectCount = hitRects.length;
-            draw(CHATBOX_PANE);
-            draw(PM_CHAT_PANE);
-            const modalRectStart = hitRects.length;
-            for (const target of mountedDrawTargets(manager)) draw(target, drag);
-            const modals = new Set([...manager.interfaceParents.values()].filter(p => p.type === 0).map(p => p.group));
-            for (const [index, {widget, x0, y0, x1, y1}] of hitRects.entries()) {
-                const capturesSide = index >= sideRectStart && index < sideRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
-                const capturesChat = widget.groupId === CHATBOX_GROUP_ID &&
-                    (widget.noClickThrough || widget.isScrollBar || widget.uid === CHATBOX_INPUT_UID);
-                const capturesMap = index >= sideRectCount && index < mapRectCount && (widget.noClickThrough || widget.onOp || widget.onClick);
-                const capturesModal = index >= modalRectStart &&
-                    (widget.noClickThrough || widget.onOp || widget.onClick || widget.actions?.some(Boolean) ||
-                        (modals.has(widget.groupId) && (widget.fileId !== 0 || widget.type !== 0)));
-                if (capturesSide || capturesMap || capturesChat || capturesModal || isPauseButtonWidget(manager, widget)) {
-                    paths.push(`M${x0 * cssScale} ${y0 * cssScale}h${(x1 - x0) * cssScale}v${(y1 - y0) * cssScale}h${(x0 - x1) * cssScale}z`);
-                }
+            for (const widget of roots) {
+                if (manager.isEffectivelyHidden(widget.uid)) continue;
+                const canDrag = widget.uid === SIDE_MENU_UID || (manager.interfaceParents.has(widget.uid) &&
+                    !GAMEFRAME_DRAW_ROOTS.includes(widget.uid));
+                renderWidgetTreeGL(this.renderer, widget, {...options, origin: manager.getWidgetOffset(widget),
+                    drag: canDrag ? drag : undefined});
             }
-            if (this.client.widgetPointer && !this.menu) draw(MOUSEOVER_COMPONENT, false);
             this.drawWidgetOverlays(overlays, "menu", options, options.damage);
             if (this.menu) {
-                const {widget, itemId, x, y, width, height} = this.menu;
+                const {widget, itemId} = this.menu;
                 if (widget && (manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid) ||
                     widget.itemId !== itemId || widget.itemQuantity !== this.menu.count ||
                     manager.groups.get(widget.groupId)?.mountId !== this.menu.mountId)) this.menu = undefined;
                 else {
-                    paths.push(`M${x * cssScale} ${y * cssScale}h${width * cssScale}v${height * cssScale}h-${width * cssScale}z`);
-                    if (this.menu.submenu) {
-                        const sub = this.menu.submenu;
-                        paths.push(`M${sub.x * cssScale} ${sub.y * cssScale}h${sub.width * cssScale}v${sub.height * cssScale}h-${sub.width * cssScale}z`);
-                    }
                     this.renderer.clip(options.clip);
                     drawWidgetMenu(this.renderer, this.textures, this.menu);
                 }
             }
-            // Restrict pointer capture to widget regions while the render canvas draws the full interface.
-            this.canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
+            this.updateInteractionRegions(hitRects);
         }
         widgetOverlayAnchorDrawn();
         this.drawWidgetOverlays(overlays, "above", options, options.damage);

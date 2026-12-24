@@ -26,6 +26,13 @@ async function fixture() {
     return {manager, processor, calls};
 }
 
+function createChild(manager, parent, type, slot) {
+    const vm = new Cs2Vm({widgetManager: manager});
+    for (const value of [parent.uid, type, slot, 0]) vm.pushInt(value);
+    vm.handlers.get(Opcodes.CC_CREATE)(vm, 0);
+    return vm.activeWidget;
+}
+
 test("non-fade open applies vars before scoped pre, lifecycle, post, initial transmit and hide", async () => {
     const {manager, processor, calls} = await fixture();
     const vars = new VarManager({load: () => ({baseVar: 5, startBit: 1, endBit: 1})});
@@ -188,7 +195,7 @@ test("a CS2 read resolves pending mounted ancestors without laying out unrelated
     await manager.openSubInterface(host, 12, 0);
     const vm = new Cs2Vm({widgetManager: manager});
     const target = manager.getWidgetByUid(child | 16);
-    const other = manager.createChild(manager.getWidgetByUid(161 << 16), 3, 0);
+    const other = createChild(manager, manager.getWidgetByUid(161 << 16), 3, 0);
     manager.layoutRoot = () => assert.fail("getter ran a full layout");
     const {ICONST, IF_SETSIZE, IF_GETWIDTH, RETURN} = Opcodes;
     vm.run({id: -1, stringOperands: [], localIntCount: 0, localObjCount: 0, localLongCount: 0,
@@ -205,7 +212,7 @@ test("a CS2 read resolves pending mounted ancestors without laying out unrelated
 test("batch round trips restore a read and deleted children leave no pending work", async () => {
     const {manager} = await fixture();
     const parent = manager.getWidgetByUid(host);
-    const row = manager.createChild(parent, 3, 0);
+    const row = createChild(manager, parent, 3, 0);
     Object.assign(row, {rawWidth: 50, xPositionMode: 2});
     manager.validateAllLayouts();
     manager.consumeAllRootDirty();
@@ -234,33 +241,32 @@ test("batch round trips restore a read and deleted children leave no pending wor
 test("identical dynamic rebuilds transfer hits while changed content damages the owning root", async () => {
     const {manager} = await fixture();
     const parent = manager.getWidgetByUid(host);
-    const old = manager.createChild(parent, 4, 0);
+    const old = createChild(manager, parent, 4, 0);
     manager.validateAllLayouts();
-    manager.drawRoots.set(parent, parent);
-    manager.drawRoots.set(old, parent);
+    old.rootIndex = manager.registerRootWidget(parent);
     manager.consumeAllRootDirty();
     const hit = {widget: old};
     for (const text of [undefined, "changed"]) {
         manager.beginChildRebuild(parent);
         manager.deleteAllChildren(parent);
-        const next = manager.createChild(parent, 4, 0);
+        const next = createChild(manager, parent, 4, 0);
         if (text) next.text = text;
         manager.validateAllLayouts();
         manager.flushChildRebuilds(new Map([[hit.widget, hit]]));
         if (!text) {
             assert.equal(hit.widget, next);
             assert.equal(manager.dirtyRoots.size, 0);
-        } else assert.deepEqual([...manager.dirtyRoots], [parent]);
+        } else assert.deepEqual([...manager.dirtyRoots], [parent.rootIndex]);
     }
 });
 
 test("rebuilt children damage both clipped boxes and render-only changes preserve layout", async () => {
     const {manager} = await fixture();
     const parent = manager.getWidgetByUid(host);
-    const old = manager.createChild(parent, 3, 0);
+    const old = createChild(manager, parent, 3, 0);
     Object.assign(old, {rawWidth: 40, rawHeight: 20});
     manager.validateAllLayouts();
-    manager.drawRoots.set(old, parent);
+    old.rootIndex = manager.registerRootWidget(parent);
     manager.consumeAllRootDirty();
     manager.invalidateWidgetContent(old);
     assert.ok(manager.preciseDirtyWidgets.has(old));
@@ -268,7 +274,7 @@ test("rebuilt children damage both clipped boxes and render-only changes preserv
     const box = {x0: 0, y0: 0, x1: 40, y1: 20};
     manager.beginChildRebuild(parent);
     manager.deleteAllChildren(parent);
-    const next = manager.createChild(parent, 3, 0);
+    const next = createChild(manager, parent, 3, 0);
     Object.assign(next, {rawX: 780, rawWidth: 40, rawHeight: 20});
     manager.validateAllLayouts();
     manager.flushChildRebuilds(new Map([[old, box], [parent, {x: 0, y: 0, x0: 0, y0: 0, x1: 800, y1: 600}]]));
@@ -290,4 +296,120 @@ test("a failed script ends its batch and a subsequent read clamps the changed sc
     assert.equal(manager.pendingInvalidations.size, 0);
     vm.run({...script, instructions: [CC_GETSCROLLY, RETURN]});
     assert.equal(vm.popInt(), 80);
+});
+
+test("CS2 reuses stacks and clears pooled locals across invokes, aborts and later events", async () => {
+    const {manager} = await fixture();
+    const {ICONST, SCONST, LCONST, INVOKE, ILOAD, OLOAD, LLOAD, RETURN} = Opcodes;
+    const callee = {
+        id: 2, intArgCount: 2, objArgCount: 2, longArgCount: 1,
+        localIntCount: 2, localObjCount: 2, localLongCount: 1,
+        instructions: [ILOAD, OLOAD, ILOAD, OLOAD, LLOAD, RETURN], intOperands: [0, 0, 1, 1, 0, 0],
+        stringOperands: [],
+    };
+    const vm = new Cs2Vm({widgetManager: manager, loadScript: () => callee});
+    const caller = {
+        id: 1, localIntCount: 2, localObjCount: 2, localLongCount: 0,
+        instructions: [ICONST, ICONST, SCONST, SCONST, LCONST, INVOKE, ICONST, RETURN],
+        intOperands: [17, 42, 0, 0, 0, 2, 9, 0], stringOperands: [null, null, "a", "b"],
+        longOperands: [0n, 0n, 0n, 0n, -9n],
+    };
+    const {intStack, stringStack, longStack} = vm;
+    vm.run(caller);
+    assert.deepEqual([vm.popInt(), vm.popInt(), vm.popInt()], [9, 42, 17]);
+    assert.deepEqual([vm.popString(), vm.popString(), vm.popLong()], ["b", "a", -9n]);
+    const ints = new Set(vm.localIntPool), objects = new Set(vm.localStringPool);
+    assert.equal(ints.size, 2);
+    assert.equal(objects.size, 2);
+    callee.instructions = [-999];
+    assert.throws(() => vm.run(caller, [99], ["stale"]), /opcode -999/);
+    assert.deepEqual(vm.runningScriptIds(), []);
+    assert.equal(manager.batchDepth, 0);
+    vm.run({...caller, instructions: [ILOAD, OLOAD, RETURN], intOperands: [0, 0, 0]});
+    assert.deepEqual([vm.popInt(), vm.popString()], [0, null]);
+    assert.ok(vm.localIntPool.every(array => ints.has(array)));
+    assert.ok(vm.localStringPool.every(array => objects.has(array)));
+    assert.equal(vm.intStack, intStack);
+    assert.equal(vm.stringStack, stringStack);
+    assert.equal(vm.longStack, longStack);
+    assert.throws(() => vm.popInt(), /underflow/);
+    assert.throws(() => vm.run({...caller, instructions: [ICONST, Opcodes.JUMP], intOperands: [1, -2]}), /overflow/);
+});
+
+test("component slots follow nested layers through copy, replacement and unload", async () => {
+    const {manager} = await fixture();
+    await manager.loadGroupForCs2Lookup(12);
+    const component = manager.getWidgetByUid(child);
+    assert.equal(manager.groups.has(12), false);
+    const pane = manager.getStaticChildrenByParentUid(child)[0];
+    await manager.openSubInterface(host, 12, 0);
+    assert.equal(manager.getWidgetByUid(child), component);
+    assert.deepEqual(manager.getStaticChildrenByParentUid(child), [pane]);
+    const vm = new Cs2Vm({widgetManager: manager});
+    const run = (op, ...args) => {
+        for (const value of args) vm.pushInt(value);
+        vm.handlers.get(op)(vm, 0);
+        return vm.activeWidget;
+    };
+    const layer = run(Opcodes.CC_CREATE, child, 0, 4, 0);
+    const row = run(Opcodes.CC_CREATECHILD, 4, 7);
+    assert.equal(manager.findComponentChild(component, 7), row);
+    assert.equal(run(Opcodes.CC_FIND, child, 7), row);
+    assert.equal(vm.popInt(), 1);
+    const copy = run(Opcodes.CC_COPY, child, 7, 9);
+    assert.equal(layer.children[9], copy);
+    assert.throws(() => run(Opcodes.CC_CREATE, child, 4, 7, 1), /Occupied/);
+    assert.equal(manager.findComponentChild(component, 7), row);
+    const replacement = run(Opcodes.CC_CREATE, child, 4, 7, 0);
+    assert.equal(manager.getWidgetByUid(row.uid), undefined);
+    assert.equal(layer.children[7], null);
+    assert.equal(manager.findComponentChild(component, 7), replacement);
+    manager.registerRootWidget(manager.getWidgetByUid(host));
+    manager.consumeAllRootDirty();
+    manager.invalidateWidgetRender(copy);
+    assert.deepEqual([...manager.dirtyRoots], [0]);
+    run(Opcodes.CC_FIND, child, 4);
+    run(Opcodes.CC_DELETE);
+    assert.equal(manager.findComponentChild(component, 9), undefined);
+    assert.equal(manager.getWidgetByUid(copy.uid), undefined);
+    await manager.closeSubInterface(host);
+    assert.equal(manager.getWidgetByUid(replacement.uid), undefined);
+    assert.equal(manager.ccByComponent.has(child), false);
+    assert.deepEqual(manager.getStaticChildrenByParentUid(child), []);
+    assert.deepEqual(manager.getAllGroupRoots(12), []);
+    await manager.openSubInterface(host, 12, 0);
+    assert.notEqual(manager.getWidgetByUid(child), component);
+    assert.equal(manager.findComponentChild(component, 7), undefined);
+    assert.equal(manager.getStaticChildrenByParentUid(child).length, 1);
+});
+
+test("chat listener and operation changes invalidate interaction only, even with a registered root", async () => {
+    const {manager} = await fixture();
+    const vm = new Cs2Vm({widgetManager: manager});
+    const widget = vm.activeWidget = manager.getWidgetByUid(host);
+    manager.registerRootWidget(widget);
+    manager.consumeAllRootDirty();
+    widget.__interactionSnapshot = {};
+    vm.pushInt(663);
+    vm.pushString("");
+    vm.handlers.get(Opcodes.CC_SETONCHATTRANSMIT)(vm, 0);
+    assert.equal(widget.__interactionSnapshot, undefined);
+    assert.deepEqual(widget.onChatTransmit, [663]);
+    vm.pushInt(1);
+    vm.pushString("Examine");
+    vm.handlers.get(Opcodes.CC_SETOP)(vm, 0);
+    assert.deepEqual(widget.actions, ["Examine"]);
+    vm.pushInt(host);
+    vm.handlers.get(Opcodes.IF_CLEAROPS)(vm);
+    assert.equal(widget.__interactionRevision, 3);
+    assert.deepEqual(widget.actions, []);
+    assert.equal(manager.isAnyRootDirty(), false);
+    assert.equal(manager.preciseDirtyWidgets.size, 0);
+    assert.equal(manager.dirtyLayoutWidgets.size, 0);
+    vm.pushString("Changed");
+    vm.handlers.get(Opcodes.CC_SETTEXT)(vm, 0);
+    assert.deepEqual([...manager.dirtyRoots], [0]);
+    manager.consumeAllRootDirty();
+    manager.invalidateWidgetRender({uid: 1, parentUid: -1, groupId: 0});
+    assert.equal(manager.isAnyRootDirty(), false);
 });

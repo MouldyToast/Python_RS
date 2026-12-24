@@ -276,7 +276,7 @@ export function renderWidgetTreeGL(renderer, root, options) {
         const drawClip = options.damage ? intersect(clip, options.damage) : clip;
         const paint = drawClip.x1 > drawClip.x0 && drawClip.y1 > drawClip.y0;
         if (!dragging && (!options.damage || options.refreshHits)) {
-            if (!options.hitsOnly) manager.drawRoots?.set(widget, root);
+            if (!options.hitsOnly) widget.rootIndex = root.rootIndex;
             hitRects.push({widget, x, y, ...clip});
             if (options.drag?.widget === widget) {
                 drag = options.drag;

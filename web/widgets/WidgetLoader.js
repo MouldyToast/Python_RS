@@ -1,4 +1,5 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { markWidgetInteractionDirty } from "./WidgetInteraction.js";
 import { GroupCache } from "../rs/cache/CacheIndex.js";
 import { ByteBuffer } from "../rs/io/ByteBuffer.js";
 
@@ -204,6 +205,7 @@ export class WidgetLoader {
 
         w.hasListener = listenerNames.some(name => w[name] !== null);
         if (buf.offset !== data.byteLength) throw new Error(`Unexpected IF3 data for widget ${uid}`);
+        markWidgetInteractionDirty(w);
         return w;
     }
 

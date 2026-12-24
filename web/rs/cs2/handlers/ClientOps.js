@@ -33,15 +33,21 @@ export function registerClientOps(handlers) {
         [32768, Opcodes.INVOTHER_GETOBJ, Opcodes.INVOTHER_GETNUM, Opcodes.INVOTHER_TOTAL],
     ]) {
         handlers.set(getObj, ctx => {
-            const [id, slot] = ctx.takeInts(2);
+            ctx.intStackSize -= 2;
+            const id = ctx.intStack[ctx.intStackSize];
+            const slot = ctx.intStack[ctx.intStackSize + 1];
             ctx.pushInt(ctx.context.getInventory?.(id + offset)?.[slot]?.itemId ?? -1);
         });
         handlers.set(getNum, ctx => {
-            const [id, slot] = ctx.takeInts(2);
+            ctx.intStackSize -= 2;
+            const id = ctx.intStack[ctx.intStackSize];
+            const slot = ctx.intStack[ctx.intStackSize + 1];
             ctx.pushInt(ctx.context.getInventory?.(id + offset)?.[slot]?.count ?? 0);
         });
         handlers.set(total, ctx => {
-            const [id, itemId] = ctx.takeInts(2);
+            ctx.intStackSize -= 2;
+            const id = ctx.intStack[ctx.intStackSize];
+            const itemId = ctx.intStack[ctx.intStackSize + 1];
             let count = 0;
             for (const item of ctx.context.getInventory?.(id + offset) ?? []) {
                 if (item?.itemId === itemId) count += item.count;
@@ -100,10 +106,13 @@ export function registerClientOps(handlers) {
         ctx.pushInt(ctx.canvasHeight);
     });
     handlers.set(Opcodes.VIEWPORT_CLAMPFOV, ctx => {
-        ctx.viewportClampFov = ctx.takeInts(4);
+        const zoomMax = ctx.popInt(), zoomMin = ctx.popInt();
+        const fovMax = ctx.popInt(), fovMin = ctx.popInt();
+        ctx.viewportClampFov = [fovMin, fovMax, zoomMin, zoomMax];
     });
     handlers.set(Opcodes.VIEWPORT_SETFOV, ctx => {
-        ctx.viewportFov = ctx.takeInts(2);
+        const high = ctx.popInt(), low = ctx.popInt();
+        ctx.viewportFov = [low, high];
     });
     handlers.set(Opcodes.VIEWPORT_GETFOV, ctx => {
         const [near, far] = ctx.viewportFov ?? [256, 256];
@@ -120,11 +129,14 @@ export function registerClientOps(handlers) {
         [Opcodes.SETFOLLOWEROPSLOWPRIORITY, "followerOpsLowPriority"],
     ]) handlers.set(opcode, ctx => { ctx[key] = ctx.popInt() === 1; });
     handlers.set(Opcodes.SETFEEDBACKSPRITE, ctx => {
-        const [, ripple] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const ripple = ctx.intStack[ctx.intStackSize + 1];
         ctx.feedbackShowRipple = ripple === 1;
     });
     handlers.set(Opcodes.CAM_FORCEANGLE, ctx => {
-        const [pitch, yaw] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const pitch = ctx.intStack[ctx.intStackSize];
+        const yaw = ctx.intStack[ctx.intStackSize + 1];
         ctx.context.setCameraAngles?.(pitch, yaw);
     });
     handlers.set(Opcodes.CAM_GETANGLE_XA, ctx => ctx.pushInt(ctx.context.getCameraAngles?.()?.pitch ?? 128));
@@ -133,13 +145,13 @@ export function registerClientOps(handlers) {
         ctx.cameraFollowHeight = Math.max(0, ctx.popInt());
     });
     // The desktop sidebar lives outside the canvas, as in TSPS.
-    handlers.set(Opcodes.SIDEBAR_SETWIDTH, ctx => ctx.takeInts(2));
+    handlers.set(Opcodes.SIDEBAR_SETWIDTH, ctx => { ctx.intStackSize -= 2; });
     handlers.set(Opcodes.SIDEBAR_CLEARWIDTH, ctx => ctx.popInt());
     // Like TSPS, enhanced client menu slots are separate from the native menu.
-    handlers.set(Opcodes.CLIENTOP_NPC_SET, ctx => { ctx.takeInts(2); ctx.popString(); });
+    handlers.set(Opcodes.CLIENTOP_NPC_SET, ctx => { ctx.intStackSize -= 2; ctx.popString(); });
     handlers.set(Opcodes.CLIENTOP_NPC_DEL, ctx => ctx.popInt());
     handlers.set(Opcodes.CLIENTOP_PLAYER_DEL, ctx => ctx.popInt());
-    handlers.set(Opcodes.CLIENTOP_TILE_SET, ctx => { ctx.takeInts(2); ctx.popString(); });
+    handlers.set(Opcodes.CLIENTOP_TILE_SET, ctx => { ctx.intStackSize -= 2; ctx.popString(); });
     handlers.set(Opcodes.CLIENTOP_TILE_DEL, ctx => ctx.popInt());
     // Enhanced highlighting settings can be initialized before the scene has highlight consumers.
     for (const [opcode, kind] of [
@@ -151,15 +163,19 @@ export function registerClientOps(handlers) {
         [Opcodes.HIGHLIGHT_OBJTYPE_SETUP, "objType"],
         [Opcodes.HIGHLIGHT_PLAYER_SETUP, "player"],
     ]) handlers.set(opcode, ctx => {
-        const settings = ctx.takeInts(5);
-        ctx.context.modelHighlights?.[kind]?.configure(...settings);
+        ctx.intStackSize -= 5;
+        const i = ctx.intStackSize;
+        ctx.context.modelHighlights?.[kind]?.configure(ctx.intStack[i], ctx.intStack[i + 1],
+            ctx.intStack[i + 2], ctx.intStack[i + 3], ctx.intStack[i + 4]);
     });
     for (const [kind, on, clear] of [
         ["npcType", Opcodes.HIGHLIGHT_NPCTYPE_ON, Opcodes.HIGHLIGHT_NPCTYPE_CLEAR],
         ["locType", Opcodes.HIGHLIGHT_LOCTYPE_ON, Opcodes.HIGHLIGHT_LOCTYPE_CLEAR],
     ]) {
         handlers.set(on, ctx => {
-            const [id, slot] = ctx.takeInts(2);
+            ctx.intStackSize -= 2;
+            const id = ctx.intStack[ctx.intStackSize];
+            const slot = ctx.intStack[ctx.intStackSize + 1];
             ctx.context.modelHighlights?.[kind]?.set(slot, id, 0, true);
         });
         handlers.set(clear, ctx => {
@@ -168,22 +184,29 @@ export function registerClientOps(handlers) {
         });
     }
     handlers.set(Opcodes.HIGHLIGHT_LOCTYPE_OFF, ctx => {
-        const [id, slot] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const id = ctx.intStack[ctx.intStackSize];
+        const slot = ctx.intStack[ctx.intStackSize + 1];
         ctx.context.modelHighlights?.locType?.set(slot, id, 0, false);
     });
-    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_ON, ctx => ctx.takeInts(2));
-    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_OFF, ctx => ctx.takeInts(2));
+    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_ON, ctx => { ctx.intStackSize -= 2; });
+    handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_OFF, ctx => { ctx.intStackSize -= 2; });
     handlers.set(Opcodes.HIGHLIGHT_OBJTYPE_GET, ctx => {
-        ctx.takeInts(2);
+        ctx.intStackSize -= 2;
         ctx.pushInt(0);
     });
-    handlers.set(Opcodes.HIGHLIGHT_GROUP_SETUP, ctx => ctx.takeInts(5));
+    handlers.set(Opcodes.HIGHLIGHT_GROUP_SETUP, ctx => { ctx.intStackSize -= 5; });
     handlers.set(Opcodes.HIGHLIGHT_TILE_CLEAR, ctx => {
         const slot = ctx.popInt();
         ctx.context.clearTileHighlights?.(slot);
     });
     handlers.set(Opcodes.HIGHLIGHT_TILE_SETUP, ctx => {
-        const [slot, color, thickness, alphaPercent, flags] = ctx.takeInts(5);
+        ctx.intStackSize -= 5;
+        const slot = ctx.intStack[ctx.intStackSize];
+        const color = ctx.intStack[ctx.intStackSize + 1];
+        const thickness = ctx.intStack[ctx.intStackSize + 2];
+        const alphaPercent = ctx.intStack[ctx.intStackSize + 3];
+        const flags = ctx.intStack[ctx.intStackSize + 4];
         ctx.context.configureTileHighlight?.(slot, color >= 0 ? color : undefined, thickness, alphaPercent, flags);
     });
     handlers.set(Opcodes.CLIENT_VERSION, ctx => {
@@ -214,7 +237,7 @@ export function registerClientOps(handlers) {
         handlers.set(opcode, ctx => ctx.pushInt(0));
     }
     handlers.set(Opcodes.LOOTTRACKER_SOURCEQUERY_NEW, ctx => {
-        ctx.takeInts(3);
+        ctx.intStackSize -= 3;
         ctx.pushInt(0);
     });
     handlers.set(Opcodes.MINIMENU_TOGGLESCROLL, ctx => {
@@ -238,12 +261,16 @@ export function registerClientOps(handlers) {
         ctx.widgetManager.invalidateWidgetRender();
     });
     handlers.set(Opcodes.GAMEOPTION_SET, ctx => {
-        const [id, value] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const id = ctx.intStack[ctx.intStackSize];
+        const value = ctx.intStack[ctx.intStackSize + 1];
         (ctx.gameOptions ??= new Map()).set(id, value);
         ctx.context.setGameOption?.(id, value);
     });
     handlers.set(Opcodes.DEVICEOPTION_SET, ctx => {
-        const [id, value] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const id = ctx.intStack[ctx.intStackSize];
+        const value = ctx.intStack[ctx.intStackSize + 1];
         ctx.context.setDeviceOption?.(id, value);
     });
     handlers.set(Opcodes.DEVICEOPTION_GET, ctx => {
@@ -298,7 +325,11 @@ export function registerClientOps(handlers) {
     });
 
     handlers.set(Opcodes.MOVECOORD, ctx => {
-        const [packed, x, plane, y] = ctx.takeInts(4);
+        ctx.intStackSize -= 4;
+        const packed = ctx.intStack[ctx.intStackSize];
+        const x = ctx.intStack[ctx.intStackSize + 1];
+        const plane = ctx.intStack[ctx.intStackSize + 2];
+        const y = ctx.intStack[ctx.intStackSize + 3];
         ctx.pushInt(packed + ((plane << 28) | (x << 14) | y));
     });
     handlers.set(Opcodes.COORDX, (ctx) => {

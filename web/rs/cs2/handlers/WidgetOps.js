@@ -1,4 +1,5 @@
 // Adapted from TSPS 50f1ef12f. See web/LICENSE-cache-model-reader.
+import { markWidgetInteractionDirty } from "../../../widgets/WidgetInteraction.js";
 import { SCRIPT_LAYOUT } from "../../../widgets/WidgetManager.js";
 import { MAX_WIDGET_OPS } from "../../../widgets/WidgetFlags.js";
 import { Opcodes } from "../Opcodes.js";
@@ -35,7 +36,11 @@ function allDynamicChildren(widget, children = []) {
 }
 
 function setPosition(ctx, widget) {
-    const [rawX, rawY, xPositionMode, yPositionMode] = ctx.takeInts(4);
+    ctx.intStackSize -= 4;
+    const rawX = ctx.intStack[ctx.intStackSize];
+    const rawY = ctx.intStack[ctx.intStackSize + 1];
+    const xPositionMode = ctx.intStack[ctx.intStackSize + 2];
+    const yPositionMode = ctx.intStack[ctx.intStackSize + 3];
     if (widget && (widget.rawX !== rawX || widget.rawY !== rawY ||
         widget.xPositionMode !== xPositionMode || widget.yPositionMode !== yPositionMode)) {
         ctx.widgetManager.beforeScriptLayoutChange(widget);
@@ -47,7 +52,11 @@ function setPosition(ctx, widget) {
 }
 
 function setSize(ctx, widget) {
-    const [rawWidth, rawHeight, widthMode, heightMode] = ctx.takeInts(4);
+    ctx.intStackSize -= 4;
+    const rawWidth = ctx.intStack[ctx.intStackSize];
+    const rawHeight = ctx.intStack[ctx.intStackSize + 1];
+    const widthMode = ctx.intStack[ctx.intStackSize + 2];
+    const heightMode = ctx.intStack[ctx.intStackSize + 3];
     if (widget && (widget.rawWidth !== rawWidth || widget.rawHeight !== rawHeight ||
         widget.widthMode !== widthMode || widget.heightMode !== heightMode)) {
         ctx.widgetManager.beforeScriptLayoutChange(widget);
@@ -59,6 +68,11 @@ function setSize(ctx, widget) {
 function setProperty(ctx, widget, name, value) {
     if (widget && widget[name] !== value) {
         widget[name] = value;
+        if (name === "opBase" || name === "targetVerb" || name === "targetPriority") {
+            markWidgetInteractionDirty(widget);
+            return;
+        }
+        if (name === "text") markWidgetInteractionDirty(widget);
         if (name === "scrollX" || name === "scrollY" || name === "noClickThrough" || name === "clickMask")
             ctx.widgetManager.invalidateWidgetRender(widget);
         else ctx.widgetManager.invalidateWidgetContent(widget);
@@ -66,7 +80,9 @@ function setProperty(ctx, widget, name, value) {
 }
 
 function setScrollPosition(ctx, widget) {
-    const [x, y] = ctx.takeInts(2);
+    ctx.intStackSize -= 2;
+    const x = ctx.intStack[ctx.intStackSize];
+    const y = ctx.intStack[ctx.intStackSize + 1];
     if (!widget) return;
     ctx.widgetManager.ensureLayout(widget);
     setProperty(ctx, widget, "scrollX", Math.max(0, Math.min(x, (widget.scrollWidth ?? 0) - (widget.width ?? 0))));
@@ -74,14 +90,19 @@ function setScrollPosition(ctx, widget) {
 }
 
 function setScrollSize(ctx, widget) {
-    const [width, height] = ctx.takeInts(2);
+    ctx.intStackSize -= 2;
+    const width = ctx.intStack[ctx.intStackSize];
+    const height = ctx.intStack[ctx.intStackSize + 1];
     if (!widget || (widget.scrollWidth === width && widget.scrollHeight === height)) return;
     Object.assign(widget, {scrollWidth: width, scrollHeight: height});
     ctx.widgetManager.invalidateWidget(widget);
 }
 
 function setTextAlignment(ctx, widget) {
-    const [xTextAlignment, yTextAlignment, lineHeight] = ctx.takeInts(3);
+    ctx.intStackSize -= 3;
+    const xTextAlignment = ctx.intStack[ctx.intStackSize];
+    const yTextAlignment = ctx.intStack[ctx.intStackSize + 1];
+    const lineHeight = ctx.intStack[ctx.intStackSize + 2];
     if (!widget || (widget.xTextAlignment === xTextAlignment && widget.yTextAlignment === yTextAlignment &&
         widget.lineHeight === lineHeight)) return;
     Object.assign(widget, {xTextAlignment, yTextAlignment, lineHeight});
@@ -102,24 +123,27 @@ function setOp(ctx, widget) {
     const index = ctx.popInt(), text = ctx.popString();
     if (widget && index >= 1 && index <= MAX_WIDGET_OPS && widget.actions?.[index - 1] !== text) {
         (widget.actions ??= [])[index - 1] = text;
-        ctx.widgetManager.invalidateWidgetRender(widget);
+        markWidgetInteractionDirty(widget);
     }
 }
 
 function setOpSubmenu(ctx, widget) {
-    const [op, sub] = ctx.takeInts(2);
+    ctx.intStackSize -= 2;
+    const op = ctx.intStack[ctx.intStackSize];
+    const sub = ctx.intStack[ctx.intStackSize + 1];
     const text = ctx.popString();
     if (!widget || op < 1 || op > 10 || sub < 1 || sub > 20) return;
     if (!text && !widget.submenuActions?.[op - 1]) return;
     const entries = (widget.submenuActions ??= [])[op - 1] ??= [];
     entries[sub - 1] = text || undefined;
+    markWidgetInteractionDirty(widget);
 }
 
-function clearOps(ctx, widget) {
+function clearOps(widget) {
     if (!widget) return;
     widget.actions = [];
     widget.submenuActions = null;
-    ctx.widgetManager.invalidateWidgetRender(widget);
+    markWidgetInteractionDirty(widget);
 }
 
 function findNestedDynamicChild(widget, childIndex) {
@@ -129,6 +153,65 @@ function findNestedDynamicChild(widget, childIndex) {
         const nested = findNestedDynamicChild(child, childIndex);
         if (nested) return nested;
     }
+}
+
+function slotOccupant(ctx, component, index) {
+    const direct = component.children?.[index];
+    if (direct) return direct;
+    if ((component.childIndex ?? -1) === -1) return ctx.widgetManager.findComponentChild(component, index);
+    return findNestedDynamicChild(component, index);
+}
+
+function deleteCc(ctx, widget) {
+    const parent = ctx.widgetManager.getWidgetByUid(widget.parentUid);
+    if (!parent || parent.children?.[widget.childIndex] !== widget) return;
+    parent.children[widget.childIndex] = null;
+    ctx.widgetManager.unregisterWidgetTree(widget);
+    ctx.widgetManager.invalidateWidgetRender(parent);
+}
+
+function ensureSlot(ctx, component, index, throwIfOccupied) {
+    const occupant = slotOccupant(ctx, component, index);
+    if (!occupant) return;
+    if (throwIfOccupied) throw new Error("Occupied widget slot");
+    deleteCc(ctx, occupant);
+}
+
+function getWidgetByUidAndChild(ctx, uid, index) {
+    const parent = ctx.widgetManager.getWidgetByUid(uid);
+    if (!parent || index < -1) return;
+    if (index === -1) return parent;
+    const child = parent.children?.[index] ?? ctx.widgetManager.findComponentChild(parent, index) ??
+        findNestedDynamicChild(parent, index);
+    if (child) return child;
+    const direct = ctx.widgetManager.getWidgetByUid((uid & ~0xffff) | (index & 0xffff));
+    if (direct?.parentUid === uid) return direct;
+}
+
+function resolveDragRenderArea(parent, index) {
+    if (!parent || index < 0) return parent;
+    return parent.children?.[index] ?? findNestedDynamicChild(parent, index) ??
+        (index < parent.children?.length ? null : parent);
+}
+
+function createChild(ctx, parent, type, childIndex, throwIfOccupied) {
+    if (!parent || childIndex < 0 || childIndex > 0xffff) throw new Error("Invalid dynamic widget");
+    const component = ctx.widgetManager.getWidgetByUid(parent.id ?? parent.uid);
+    ensureSlot(ctx, component, childIndex, throwIfOccupied);
+    const uid = ctx.widgetManager.allocateDynamicUid(parent.groupId);
+    const widget = {
+        uid, id: component.uid, parentUid: parent.uid, groupId: parent.groupId,
+        childIndex, fileId: -1, rootIndex: -1, type, isIf3: true, hidden: false, isHidden: false,
+        rawX: 0, rawY: 0, rawWidth: 0, rawHeight: 0,
+        scrollX: 0, scrollY: 0, scrollWidth: 0, scrollHeight: 0,
+        itemId: -1, itemQuantity: 0, modelFrame: 0, modelFrameCycle: 0,
+        color: 0, textColor: 0, filled: false, transparency: 0, spriteId: -1,
+        actions: [],
+    };
+    (parent.children ??= [])[childIndex] = widget;
+    ctx.widgetManager.registerWidget(widget);
+    ctx.widgetManager.invalidateWidgetRender(parent);
+    return widget;
 }
 
 export function registerWidgetOps(handlers) {
@@ -204,9 +287,13 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.IF_SETTARGETVERB, ctx => setProperty(ctx, getWidgetFromStack(ctx), "targetVerb", ctx.popString()));
     handlers.set(Opcodes.IF_SETGRAPHICSHADOW, ctx => setProperty(ctx, getWidgetFromStack(ctx), "graphicShadow", ctx.popInt()));
     handlers.set(Opcodes.CC_FIND, (ctx, intOp) => {
-        const [uid, childIndex] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const uid = ctx.intStack[ctx.intStackSize];
+        const childIndex = ctx.intStack[ctx.intStackSize + 1];
         const parent = ctx.widgetManager.getWidgetByUid(uid);
-        const child = childIndex >= 0 ? parent?.children?.[childIndex] ?? findNestedDynamicChild(parent, childIndex) : undefined;
+        const child = parent?.children && childIndex >= 0
+            ? parent.children[childIndex] ?? ctx.widgetManager.findComponentChild(parent, childIndex) ??
+                findNestedDynamicChild(parent, childIndex) : undefined;
         if (child) setTargetWidget(ctx, intOp, child);
         ctx.pushInt(child ? 1 : 0);
     });
@@ -218,20 +305,27 @@ export function registerWidgetOps(handlers) {
     });
 
     handlers.set(Opcodes.CC_CREATE, (ctx, intOp) => {
-        const [uid, type, childIndex] = ctx.takeInts(4);
+        ctx.intStackSize -= 4;
+        const uid = ctx.intStack[ctx.intStackSize];
+        const type = ctx.intStack[ctx.intStackSize + 1];
+        const childIndex = ctx.intStack[ctx.intStackSize + 2];
         const parent = ctx.widgetManager.getWidgetByUid(uid);
-        setTargetWidget(ctx, intOp, ctx.widgetManager.createChild(parent, type, childIndex));
+        setTargetWidget(ctx, intOp, createChild(ctx, parent, type, childIndex, ctx.intStack[ctx.intStackSize + 3] !== 0));
     });
 
     handlers.set(Opcodes.CC_COPY, (ctx, intOp) => {
-        const [uid, sourceIndex, destinationIndex] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const uid = ctx.intStack[ctx.intStackSize];
+        const sourceIndex = ctx.intStack[ctx.intStackSize + 1];
+        const destinationIndex = ctx.intStack[ctx.intStackSize + 2];
         const parent = ctx.widgetManager.getWidgetByUid(uid);
-        const source = parent?.children?.[sourceIndex];
-        if (!source) throw new Error("Invalid source component");
-        const copy = ctx.widgetManager.createChild(parent, source.type, destinationIndex);
+        const source = parent && slotOccupant(ctx, parent, sourceIndex);
+        if (!source || source.type === 0) throw new Error("Invalid source component");
+        const layer = ctx.widgetManager.getWidgetByUid(source.parentUid);
+        const copy = createChild(ctx, layer, source.type, destinationIndex, true);
         const identity = {isLayoutValid: false, uid: copy.uid, childIndex: destinationIndex, children: null};
         for (const [name, value] of Object.entries(source)) {
-            if (Object.hasOwn(identity, name)) continue;
+            if (Object.hasOwn(identity, name) || name.startsWith("_") || name === "rootIndex") continue;
             copy[name] = Array.isArray(value) ? value.slice() : value instanceof Map ? new Map(value) : value;
         }
         if (source.submenuActions) copy.submenuActions = source.submenuActions.map(ops => ops?.slice());
@@ -239,25 +333,25 @@ export function registerWidgetOps(handlers) {
     });
 
     handlers.set(Opcodes.CC_CREATECHILD, (ctx, intOp) => {
-        const [type, childIndex] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const type = ctx.intStack[ctx.intStackSize];
+        const childIndex = ctx.intStack[ctx.intStackSize + 1];
         const parent = getTargetWidget(ctx, intOp);
-        setTargetWidget(ctx, intOp, ctx.widgetManager.createChild(parent, type, childIndex));
+        setTargetWidget(ctx, intOp, createChild(ctx, parent, type, childIndex, true));
     });
 
     handlers.set(Opcodes.CC_CREATESIBLING, (ctx, intOp) => {
-        const [type, childIndex] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const type = ctx.intStack[ctx.intStackSize];
+        const childIndex = ctx.intStack[ctx.intStackSize + 1];
         const current = getTargetWidget(ctx, intOp);
         const parent = ctx.widgetManager.getWidgetByUid(current?.parentUid);
-        setTargetWidget(ctx, intOp, ctx.widgetManager.createChild(parent, type, childIndex));
+        setTargetWidget(ctx, intOp, createChild(ctx, parent, type, childIndex, true));
     });
 
     handlers.set(Opcodes.CC_DELETE, (ctx, intOp) => {
         const child = getTargetWidget(ctx, intOp);
-        const parent = child && ctx.widgetManager.getWidgetByUid(child.parentUid);
-        if (!parent || parent.children?.[child.childIndex] !== child) return;
-        parent.children[child.childIndex] = null;
-        ctx.widgetManager.unregisterWidgetTree(child);
-        ctx.widgetManager.invalidateWidgetRender(parent);
+        if (child) deleteCc(ctx, child);
     });
 
     handlers.set(Opcodes.CC_DELETEALL, ctx => {
@@ -319,9 +413,11 @@ export function registerWidgetOps(handlers) {
     });
     handlers.set(Opcodes.IF_GETTOP, ctx => ctx.pushInt(ctx.widgetManager.rootInterface));
     handlers.set(Opcodes.IF_PARAM, ctx => {
-        const [paramId, uid, childIndex] = ctx.takeInts(3);
-        const parent = ctx.widgetManager.getWidgetByUid(uid);
-        const widget = childIndex === -1 ? parent : parent?.children?.[childIndex];
+        ctx.intStackSize -= 3;
+        const paramId = ctx.intStack[ctx.intStackSize];
+        const uid = ctx.intStack[ctx.intStackSize + 1];
+        const childIndex = ctx.intStack[ctx.intStackSize + 2];
+        const widget = getWidgetByUidAndChild(ctx, uid, childIndex);
         if (!widget) throw new Error(`Missing widget ${uid}:${childIndex} for IF_PARAM`);
         const value = getWidgetParamValue(ctx, widget, paramId);
         if (typeof value === "string") ctx.pushString(value);
@@ -329,11 +425,13 @@ export function registerWidgetOps(handlers) {
     });
     handlers.set(Opcodes.IF_SETDRAGGABLE, ctx => {
         const widget = getWidgetFromStack(ctx);
-        const [parentUid, childIndex] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const parentUid = ctx.intStack[ctx.intStackSize];
+        const childIndex = ctx.intStack[ctx.intStackSize + 1];
         const parent = ctx.widgetManager.getWidgetByUid(parentUid);
         if (widget) {
             widget.isDraggable = true;
-            widget.dragRenderArea = parent?.children?.[childIndex] ?? parent;
+            widget.dragRenderArea = resolveDragRenderArea(parent, childIndex);
         }
     });
     handlers.set(Opcodes.IF_SETDRAGDEADTIME, ctx => setProperty(ctx, getWidgetFromStack(ctx), "dragThreshold", ctx.popInt()));
@@ -347,7 +445,9 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.IF_SETGRAPHIC, ctx => setProperty(ctx, getWidgetFromStack(ctx), "spriteId", ctx.popInt()));
     handlers.set(Opcodes.IF_SETOUTLINE, ctx => setProperty(ctx, getWidgetFromStack(ctx), "borderType", ctx.popInt()));
     handlers.set(Opcodes.CC_SETARC, (ctx, intOp) => {
-        const [start, end] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const start = ctx.intStack[ctx.intStackSize];
+        const end = ctx.intStack[ctx.intStackSize + 1];
         const widget = getTargetWidget(ctx, intOp);
         setProperty(ctx, widget, "arcStart", start);
         setProperty(ctx, widget, "arcEnd", end);
@@ -382,16 +482,24 @@ export function registerWidgetOps(handlers) {
         ctx.widgetManager.invalidateWidgetRender(widget);
     });
     handlers.set(Opcodes.IF_SETPARAM, ctx => {
-        const [uid, childIndex, type] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const uid = ctx.intStack[ctx.intStackSize];
+        const childIndex = ctx.intStack[ctx.intStackSize + 1];
+        const type = ctx.intStack[ctx.intStackSize + 2];
         const value = popValueByScriptVarType(ctx, type), id = ctx.popInt();
-        const parent = ctx.widgetManager.getWidgetByUid(uid);
-        const widget = childIndex === -1 ? parent : parent?.children?.[childIndex];
+        const widget = getWidgetByUidAndChild(ctx, uid, childIndex);
         if (!widget) throw new Error("Invalid component");
         (widget.params ??= new Map()).set(id, value);
     });
 
     const setModelAngle = (ctx, widget) => {
-        const [modelOffsetX, modelOffsetY, rotationX, rotationY, rotationZ, modelZoom] = ctx.takeInts(6);
+        ctx.intStackSize -= 6;
+        const modelOffsetX = ctx.intStack[ctx.intStackSize];
+        const modelOffsetY = ctx.intStack[ctx.intStackSize + 1];
+        const rotationX = ctx.intStack[ctx.intStackSize + 2];
+        const rotationY = ctx.intStack[ctx.intStackSize + 3];
+        const rotationZ = ctx.intStack[ctx.intStackSize + 4];
+        const modelZoom = ctx.intStack[ctx.intStackSize + 5];
         if (widget) {
             Object.assign(widget, {modelOffsetX, modelOffsetY, rotationX, rotationY, rotationZ, modelZoom,
                 modelAngleX: rotationX, modelAngleY: rotationY, modelAngleZ: rotationZ});
@@ -414,11 +522,14 @@ export function registerWidgetOps(handlers) {
     });
 
     const setObject = (ctx, widget, itemQuantityMode) => {
-        const [itemId, amount] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const itemId = ctx.intStack[ctx.intStackSize];
+        const amount = ctx.intStack[ctx.intStackSize + 1];
         if (widget) {
             Object.assign(widget, {itemId, itemQuantity: amount, itemAmount: amount, itemQuantityMode});
             const obj = ctx.context.objTypeLoader?.load(itemId);
             if (obj) initializeWidgetItemModel(widget, obj);
+            markWidgetInteractionDirty(widget);
             ctx.widgetManager.invalidateWidgetRender(widget);
         }
     };
@@ -441,16 +552,20 @@ export function registerWidgetOps(handlers) {
         }
     });
     handlers.set(Opcodes.CC_SETDRAGGABLE, (ctx, intOp) => {
-        const [parentUid, childIndex] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const parentUid = ctx.intStack[ctx.intStackSize];
+        const childIndex = ctx.intStack[ctx.intStackSize + 1];
         const widget = getTargetWidget(ctx, intOp);
         const parent = ctx.widgetManager.getWidgetByUid(parentUid);
         if (widget) {
             widget.isDraggable = true;
-            widget.dragRenderArea = parent?.children?.[childIndex] ?? parent;
+            widget.dragRenderArea = resolveDragRenderArea(parent, childIndex);
         }
     });
     handlers.set(Opcodes.CC_DRAGPICKUP, (ctx, intOp) => {
-        const [x, y] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const x = ctx.intStack[ctx.intStackSize];
+        const y = ctx.intStack[ctx.intStackSize + 1];
         const widget = getTargetWidget(ctx, intOp);
         if (widget) ctx.context.setDragSource?.(widget, x, y);
     });
@@ -477,7 +592,10 @@ export function registerWidgetOps(handlers) {
     });
     handlers.set(Opcodes.IF_TRIGGEROPLOCAL, ctx => ctx.forwardIfTriggerOpLocal());
     handlers.set(Opcodes.IF_TRIGGEROP, ctx => {
-        const [uid, slot, op] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const uid = ctx.intStack[ctx.intStackSize];
+        const slot = ctx.intStack[ctx.intStackSize + 1];
+        const op = ctx.intStack[ctx.intStackSize + 2];
         const parent = ctx.widgetManager.getWidgetByUid(uid);
         const widget = slot === -1 ? parent : parent?.children?.[slot] ?? findNestedDynamicChild(parent, slot);
         ctx.queueTriggerOp(widget, op);
@@ -491,12 +609,15 @@ export function registerWidgetOps(handlers) {
 
     handlers.set(Opcodes.CC_SETOPSUBMENU, (ctx, intOp) => setOpSubmenu(ctx, getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_SETOPSUBMENU, ctx => setOpSubmenu(ctx, getWidgetFromStack(ctx)));
-    handlers.set(Opcodes.CC_CLEAROPS, (ctx, intOp) => clearOps(ctx, getTargetWidget(ctx, intOp)));
-    handlers.set(Opcodes.IF_CLEAROPS, ctx => clearOps(ctx, getWidgetFromStack(ctx)));
+    handlers.set(Opcodes.CC_CLEAROPS, (ctx, intOp) => clearOps(getTargetWidget(ctx, intOp)));
+    handlers.set(Opcodes.IF_CLEAROPS, ctx => clearOps(getWidgetFromStack(ctx)));
 
     handlers.set(Opcodes.IF_SETOPKEY, ctx => {
         const widget = getWidgetFromStack(ctx);
-        const [op, keyChar, keyCode] = ctx.takeInts(3);
+        ctx.intStackSize -= 3;
+        const op = ctx.intStack[ctx.intStackSize];
+        const keyChar = ctx.intStack[ctx.intStackSize + 1];
+        const keyCode = ctx.intStack[ctx.intStackSize + 2];
         if (widget && op >= 1 && op <= 10) {
             const keys = widget.opKeys ??= [];
             keys[op - 1] = keyChar >= 0 ? {keyChars: [keyChar], keyCodes: [keyCode], opIndex: op} : null;

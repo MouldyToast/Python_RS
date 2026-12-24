@@ -1,3 +1,4 @@
+import { markWidgetInteractionDirty } from "../widgets/WidgetInteraction.js";
 import { getMapPlaneId } from "../rs/map/MapFileIndex.js";
 import { isTouchDevice } from "../common/utils/DeviceUtil.js";
 import { setPaletteBrightness } from "../rs/util/ColorUtil.js";
@@ -632,7 +633,7 @@ export class OsrsClient {
                 const args = widget.onResize;
                 return this.enqueueWidgetWork(() => {
                     if (widgetManager.rootRequest === request && widget.onResize === args &&
-                        widgetManager.groups.get(widget.groupId)?.widgets.get(widget.uid) === widget) {
+                        widgetManager.groups.has(widget.groupId) && widgetManager.getWidgetByUid(widget.uid) === widget) {
                         return this.runWidgetListener(widget, args, {depth}, undefined, "onResize");
                     }
                 });
@@ -894,6 +895,8 @@ export class OsrsClient {
             if (session === this.cs2Session && manager?.root && (root !== manager.root ||
                 manager.isAnyRootDirty() || manager.preciseDirtyWidgets.size || manager.childRebuilds.size)) {
                 this.onWidgetRender?.();
+            } else if (session === this.cs2Session && manager?.root) {
+                this.worldRenderer?.widgetsOverlay?.updateInteractionRegions();
             }
             return result;
         });
@@ -1007,6 +1010,7 @@ export class OsrsClient {
         if (payload.action === "set_text" && widget) {
             if (widget.text === payload.text) return;
             widget.text = payload.text;
+            markWidgetInteractionDirty(widget);
             manager.invalidateWidgetContent(widget);
         } else if (payload.action === "set_hidden" && widget) {
             manager.setHidden(widget, payload.hidden);
@@ -1021,6 +1025,7 @@ export class OsrsClient {
                 isPlayerChathead: !npc, isPlayerModel: false});
             manager.invalidateWidgetRender(widget);
         } else if (payload.action === "set_item" && widget) {
+            markWidgetInteractionDirty(widget);
             widget.itemId = payload.itemId;
             widget.itemQuantity = payload.itemId < 0 ? 0 : Math.max(1, payload.quantity);
             if (widget.type === 5) widget.itemQuantityMode ??= 2;
@@ -1037,8 +1042,16 @@ export class OsrsClient {
         } else if (payload.action === "set_flags_range") {
             for (let child = payload.fromSlot; child <= payload.toSlot; child++) {
                 manager.setWidgetFlagsByKey(payload.uid, child, payload.flags, payload.opMask);
+                const target = child < 0 ? widget : widget?.children?.[child];
+                if (target) {
+                    markWidgetInteractionDirty(target);
+                    manager.invalidateWidgetContent(target);
+                }
             }
-            if (widget) manager.invalidateWidgetRender(widget);
+            if (widget) {
+                markWidgetInteractionDirty(widget);
+                manager.invalidateWidgetContent(widget);
+            }
         }
     }
 

@@ -1,3 +1,4 @@
+import { computeWidgetRoots } from "../web/widgets/gl/widgetsOverlayFactory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
@@ -46,11 +47,12 @@ test("static and dynamic widget submenus keep sparse row numbers and clear with 
         getWidgetFlags: () => 0, getWidgetOpMask: () => 7, invalidateWidgetRender() {},
     };
     function run(code, text, ...ints) {
-        handlers.get(code)({
-            widgetManager: manager, activeWidget: held, popInt: () => ints.pop(),
-            takeInts: n => ints.splice(-n), popString: () => text,
-        }, 0);
-        assert.deepEqual(ints, []);
+        const vm = new Cs2Vm({widgetManager: manager});
+        vm.activeWidget = held;
+        for (const value of ints) vm.pushInt(value);
+        vm.pushString(text);
+        handlers.get(code)(vm, 0);
+        assert.equal(vm.intStackSize, 0);
     }
     run(1311, "Guild", 2, 1);
     run(2311, "Home", 3, 1, uid);
@@ -115,8 +117,9 @@ test("inventory mouseover restores its primary action on Shift release without p
         root: {groupId: 161, initialized: true},
         groups: new Map([[INVENTORY_GROUP_ID, {widgets: new Map([[inventory.uid, inventory]])}]]),
         getAllGroupRoots: group => group === INVENTORY_GROUP_ID ? [inventory] : [],
-        getWidgetByUid: uid => uid === MOUSEOVER_COMPONENT ? {uid, onTimer: [4725]} : undefined,
+        getWidgetByUid: uid => uid === MOUSEOVER_COMPONENT ? {uid, onTimer: [4725]} : uid === inventory.uid ? inventory : undefined,
         getWidgetOpMask: () => 0, getWidgetFlags: () => 0, isEffectivelyHidden: () => false,
+        isAnyRootDirty: () => false, preciseDirtyWidgets: new Set(), childRebuilds: new Map(),
         invalidateWidgetRender: widget => invalidated.push(widget),
     };
     const client = Object.assign(Object.create(OsrsClient.prototype), {
@@ -244,7 +247,7 @@ test("the gameframe reveal waits for a draw and never exposes the welcome frame 
     const welcome = {groupId: 378};
     const gameframe = {groupId: 161};
     const manager = {
-        root: welcome,
+        root: welcome, rootWidgets: [], beginFrame() {}, getWidgetFlagsVersion: () => 1,
         rootInterface: 378,
         interfaceParents: new Map(),
         preciseDirtyWidgets: new Set(), dirtyRoots: new Set(), preciseDirtyRects: [], childRebuilds: new Map(),
@@ -257,7 +260,7 @@ test("the gameframe reveal waits for a draw and never exposes the welcome frame 
     const renderCanvas = {hidden: true, width: 100, height: 100};
     const client = {widgetManager: manager, clientState: {}};
     const renderer = {begin() { renderCanvas.pixels = manager.rootInterface; }};
-    const overlay = new WidgetsOverlay(canvas, renderCanvas, renderer, {getFont() {}}, {}, client);
+    const overlay = new WidgetsOverlay(canvas, renderCanvas, renderer, {getFont() {}}, {}, client, computeWidgetRoots);
 
     const runFrame = () => {
         const frame = queued;
@@ -309,7 +312,7 @@ test("mounted All Settings reaches the production overlay and captures modal inp
     const rendered = [];
     const overlay = new WidgetsOverlay(canvas, {}, {
         begin() {}, clip() {}, drawQuad(...args) { rendered.push(args); },
-    }, {getFont() {}}, {}, {widgetManager: manager, clientState: {}});
+    }, {getFont() {}}, {}, {widgetManager: manager, clientState: {}}, computeWidgetRoots);
     overlay.draw();
     assert.ok(overlay.hitRects.some(hit => hit.widget.uid === settings));
     assert.match(canvas.style.clipPath, /^path\(/);
@@ -326,11 +329,15 @@ test("a click before repaint uses the rebuilt row and leaves the old paint bound
     manager.resize(300, 200);
     await manager.setRootInterface(1);
     const layer = manager.getWidgetByUid(root.uid);
-    const row = () => Object.assign(manager.createChild(layer, 4, 0), {rawWidth: 100, rawHeight: 15});
+    const vm = new Cs2Vm({widgetManager: manager});
+    const row = () => {
+        for (const value of [layer.uid, 4, 0, 0]) vm.pushInt(value);
+        vm.handlers.get(Opcodes.CC_CREATE)(vm, 0);
+        return Object.assign(vm.activeWidget, {rawWidth: 100, rawHeight: 15});
+    };
     const old = row();
     manager.validateAllLayouts();
-    manager.drawRoots.set(layer, layer);
-    manager.drawRoots.set(old, layer);
+    old.rootIndex = manager.registerRootWidget(layer);
     const overlay = {client: {widgetManager: manager}, canvas: {getBoundingClientRect: () => ({left: 0, top: 0})},
         hitRects: [layer, old].map(widget => ({widget, x0: 0, y0: 0, x1: widget.width, y1: widget.height}))};
     manager.beginChildRebuild(layer);
@@ -341,4 +348,35 @@ test("a click before repaint uses the rebuilt row and leaves the old paint bound
     next.hidden = true;
     assert.equal(pick(), undefined);
     assert.equal(overlay.hitRects[1].widget, old);
+});
+
+test("changing a listener refreshes canvas pointer capture without a GL redraw", async () => {
+    const uid = (161 << 16) | 97;
+    const pane = {uid, groupId: 161, parentUid: -1, type: 0, rawWidth: 100, rawHeight: 20};
+    const manager = new WidgetManager({loadWidgetGroup: () => ({widgets: new Map([[uid, pane]])})});
+    manager.resize(800, 600);
+    await manager.setRootInterface(161);
+    const client = Object.assign(Object.create(OsrsClient.prototype), {
+        widgetManager: manager, widgetPacketQueue: Promise.resolve(),
+        onWidgetRender: () => assert.fail("listener requested a redraw"),
+    });
+    const canvas = {style: {}};
+    const overlay = new WidgetsOverlay(canvas, {}, {}, {}, {}, client, computeWidgetRoots);
+    client.worldRenderer = {widgetsOverlay: overlay};
+    overlay.cssScale = 1;
+    const widget = manager.getWidgetByUid(uid);
+    manager.registerRootWidget(widget);
+    manager.consumeAllRootDirty();
+    overlay.hitRects = [{widget, x0: 0, y0: 0, x1: 100, y1: 20}];
+    const vm = new Cs2Vm({widgetManager: manager});
+    vm.activeWidget = widget;
+    const listen = id => client.enqueueWidgetWork(() => {
+        vm.pushInt(id);
+        vm.pushString("");
+        vm.handlers.get(Opcodes.CC_SETONCLICK)(vm, 0);
+    });
+    await listen(42);
+    assert.match(canvas.style.clipPath, /^path\(/);
+    await listen(-1);
+    assert.equal(canvas.style.clipPath, "inset(100%)");
 });

@@ -42,7 +42,7 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
         const type = keyEvent.keyUp ? "onKeyUp" : "onKeyDown";
         for (const widget of widgets.values()) {
             const group = manager.groups.get(widget.groupId);
-            if (group?.widgets.get(widget.uid) !== widget) continue;
+            if (!group || manager.getWidgetByUid(widget.uid) !== widget) continue;
             if (keyEvent.keyTyped >= 0 && widget[type]) {
                 client.widgetKeyControlDown = keyEvent.ctrlKey;
                 try {
@@ -55,11 +55,12 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
             }
             if (keyEvent.keyUp) continue;
             const listener = widget.onKey;
-            if (group?.widgets.get(widget.uid) !== widget || !(listener?.[0] > 0)) continue;
+            if (manager.groups.get(widget.groupId) !== group || manager.getWidgetByUid(widget.uid) !== widget ||
+                !(listener?.[0] > 0)) continue;
             let scripts = group.keyScripts;
             if (!scripts?.has(listener[0])) {
                 scripts = await prepareWidgetKeyListeners(group, client.clientScripts, [listener[0]]).catch(() => undefined);
-                if (manager.groups.get(widget.groupId) !== group || group.widgets.get(widget.uid) !== widget ||
+                if (manager.groups.get(widget.groupId) !== group || manager.getWidgetByUid(widget.uid) !== widget ||
                     widget.onKey !== listener) continue;
             }
             const result = client.runWidgetListener(widget, listener, keyEvent, scripts, "onKey");
