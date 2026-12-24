@@ -225,7 +225,10 @@ class WorldProbeTests(unittest.TestCase):
         for part in ('archive5=5 valid_static=3 decoded=3 skipped=2 failed=0',
                      'empty_scenery=2 non_map=1 instance=1', '25599 99 255 ok',
                      'decoded_locs=2 placements=2 walls=2', 'static_locs=1 loc_angles=1',
-                     'indexed_keys=1 water_bitsets=1 water_payload_bytes=512',
+                     'loc_squares=1 indexed_keys=1 water_bitsets=1 water_payload_bytes=512',
+                     'below_ground=0 missing_definitions=0 repeated_keys=1 repeated_wall_keys=1',
+                     'scenery_zones=1 record_bytes=8 zone_offset_bytes=4 wall_offset_bytes=4',
+                     'packed_payload_bytes=16',
                      'raw_groups=7', 'initial MiB', 'retained MiB', 'peak_rss=',
                      'GC generations', 'Success ms min=', 'median=', 'p95=', 'p99=', 'Slowest'):
             self.assertIn(part, text)
@@ -234,6 +237,16 @@ class WorldProbeTests(unittest.TestCase):
         self.assertEqual(phases.pop('defs'), 0)
         phases.pop('checks')
         self.assertAlmostEqual(sum(phases.values()), float(row[4]), delta=0.001)
+
+    def test_bridge_skips_are_separate_from_missing_definitions(self):
+        # The ground entry drops below plane 0. The plane-1 object resolves to plane 0.
+        tiles = terrain((1, 0, 0, [51]))
+        locs = bytes([2, 1, 40, 0x90, 0x01, 40, 0, 0])
+        maps = {257: ([0, 1], container(group_data(tiles, locs)))}
+        with patch.dict(config.GAME_CACHE, referenceHashes=disk_fixture(self.root, maps)):
+            text = self.invoke(0)
+        self.assertIn('decoded_locs=2 placements=1 walls=0', text)
+        self.assertIn('below_ground=1 missing_definitions=0 repeated_keys=0', text)
 
     def test_missing_malformed_and_partial_results_stay_out_of_successes(self):
         maps = {
@@ -258,7 +271,8 @@ class WorldProbeTests(unittest.TestCase):
             text = self.invoke(1)
         for part in ('valid_static=1 decoded=1 skipped=1 failed=8', 'unsupported=1',
                      'missing_file=2 missing_group=1 malformed=4 incomplete=1',
-                     '265 1 9 ok', '266 1 10 malformed', 'CRC mismatch', 'marked_without_completion=7'):
+                     '265 1 9 ok', '266 1 10 malformed', 'CRC mismatch', 'marked_without_completion=7',
+                     'below_ground=0 missing_definitions=1'):
             self.assertIn(part, text)
 
     def test_wrong_reference_aborts_and_restores_hooks(self):

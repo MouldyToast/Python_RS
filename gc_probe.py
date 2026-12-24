@@ -662,14 +662,16 @@ class WorldProbe:
         if count == len(locs):
             self.counts['walls'] += sum(loc[4] in wall_shapes for loc in locs)
         else:
-            missing = 0
+            missing = below = 0
             for loc_id, x, z, level, shape, _ in locs:
-                if _bridge_level(tiles, x, z, level) < 0:
-                    continue
                 if loc_id not in self.loader._loc_types:
                     missing += 1
+                elif _bridge_level(tiles, x, z, level) < 0:
+                    below += 1
                 elif shape in wall_shapes:
                     self.counts['walls'] += 1
+            self.counts['missing_definitions'] += missing
+            self.counts['below_ground'] += below
             if missing:
                 raise WorldIssue('incomplete', f'{missing} missing location definitions')
         self.scenery_done = True
@@ -745,7 +747,7 @@ class WorldProbe:
 
     def summary(self, elapsed):
         loader, cache, c = self.loader, self.cache, self.counts
-        keys = loader._loc_keys_by_square
+        squares = loader._loc_squares
         water = loader._water_tiles
         yield (f'archive5={len(loader._maps_index.group_file_ids)} valid_static={c["ok"]} '
                f'decoded={c["ok"]} skipped={c["skipped"]} failed={c["failed"]}')
@@ -773,16 +775,31 @@ class WorldProbe:
                f'loc_types={len(loader._loc_types)} decoded_locs={c["decoded_locs"]} '
                f'placements={c["placements"]} walls={c["walls"]}')
         yield (f'static_locs={len(loader.static_locs)} loc_angles={len(loader.loc_angles)} '
-               f'_loc_keys_by_square={len(keys)} indexed_keys={sum(map(len, keys.values()))} '
+               f'loc_squares={len(squares)} indexed_keys={sum(len(s.records) for s in squares.values())} '
                f'water_bitsets={len(water)} water_payload_bytes={sum(map(len, water.values()))}')
         yield (f'raw_groups={len(cache._group_cache)} raw_payload_bytes={cache._group_cache_bytes} '
                f'budget_bytes={cache.group_cache_budget} hits={cache.group_cache_hits} '
                f'misses={cache.group_cache_misses}')
-        yield ('Shallow estimates in bytes (dicts only, exclude keys and values) '
-               + ' '.join(f'{name}={sys.getsizeof(index)}' for name, index in (
-                   ('zones', loader.collision._zones), ('static_locs', loader.static_locs),
-                   ('loc_angles', loader.loc_angles), ('_loc_keys_by_square', keys),
-                   ('water', water), ('raw', cache._group_cache))))
+        yield (f'below_ground={c["below_ground"]} missing_definitions={c["missing_definitions"]} '
+               f'repeated_keys={c["placements"] - len(loader.loc_angles)} '
+               f'repeated_wall_keys={c["walls"] - len(loader.static_locs)}')
+        # Inspect buffer sizes after the retained sample. No object graph walk.
+        records = zones = walls = buffers = 0
+        for square in squares.values():
+            records += len(square.records) * square.records.itemsize
+            walls += len(square.walls) * square.walls.itemsize
+            buffers += sys.getsizeof(square.records) + sys.getsizeof(square.walls)
+            for offsets in square.zones.values():
+                zones += len(offsets) * offsets.itemsize
+                buffers += sys.getsizeof(offsets)
+        yield (f'scenery_zones={sum(len(s.zones) for s in squares.values())} '
+               f'record_bytes={records} zone_offset_bytes={zones} wall_offset_bytes={walls} '
+               f'packed_payload_bytes={records + zones + walls}')
+        yield (f'Shallow estimates in bytes arrays_with_capacity={buffers} '
+               f'square_dict={sys.getsizeof(squares)} '
+               f'zone_dicts={sum(sys.getsizeof(s.zones) for s in squares.values())} '
+               f'collision_dict={sys.getsizeof(loader.collision._zones)} '
+               f'water_dict={sys.getsizeof(water)} raw_dict={sys.getsizeof(cache._group_cache)}')
         yield (f'GC generations_0/1/2={"/".join(str(self.generations[g]) for g in range(3))} '
                f'collected={c["collected"]} uncollectable={c["uncollectable"]} '
                f'pause_total_ms={self.gc_pause.total:.3f} max_ms={self.gc_pause.peak:.3f} '

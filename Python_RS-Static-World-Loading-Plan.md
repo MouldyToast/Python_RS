@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 1 diagnostics implemented. Windows measurements pending.
+**Status** — Stage 1 measured. Stage 1A packed scenery ready for Windows comparison.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -60,12 +60,12 @@ flowchart TD
 
 ### Stage 1 — Establish coverage and correctness
 
-**Checkpoint** — The [offline probe](gc_probe.py) and [synthetic fixtures](tests/test_static_world.py) are ready. The owner’s Windows baseline is pending. Production still loads one square at a time on demand.
+**Checkpoint** — The [offline probe](gc_probe.py) and [synthetic fixtures](tests/test_static_world.py) are ready. The owner’s Windows baseline is recorded below. Production still loads one square at a time on demand.
 
 - [x] Inventory the revision-243 index, distinguish non-map data and define static eligibility.
 - [x] Instrument loading, placement indexes, cache retention, memory growth and cyclic GC.
 - [x] Exercise walkable and absent zones, roofs, bridges, water, doors, gates, stairs, projectile masks, multi-tile objects, neighbouring squares, failed loads and retries.
-- [ ] Review the local report for actual file availability, empty scenery, failures, timings, peak and retained memory. Decide whether storage work must precede eager loading.
+- [x] Review the local report for actual file availability, empty scenery, failures, timings, peak and retained memory. Decide whether storage work must precede eager loading.
 
 #### Run from the project root in PowerShell
 
@@ -75,7 +75,7 @@ git pull --ff-only origin rev243_pure_python
 py -V:3.15t gc_probe.py world --cache cache
 ```
 
-Upload the single `rsprox-py\logs\gc-world-<timestamp>-<pid>.txt` printed by the command. Check for Python 3.15.2 and `GIL=0` in the header. No GC or GIL settings change. For comparisons, use a fresh process, the same interpreter and cache, and record whether the OS file cache was warm. There is no network, browser, server or game cycle. The existing gameplay command remains `py -V:3.15t gc_probe.py web --cache cache`. Run the small fixtures separately with `py -V:3.15t -m unittest tests.test_static_world`.
+Upload the single `rsprox-py\logs\gc-world-<timestamp>-<pid>.txt` printed by the command. Check for Python 3.15.2 and `GIL=0` in the header. No GC or GIL settings change. For comparisons, use a fresh process, the same interpreter and cache, and record whether the OS file cache was warm. There is no network, browser, server or game cycle. The existing gameplay command remains `py -V:3.15t gc_probe.py web --cache cache`. Run the small fixtures separately with `py -V:3.15t -m unittest tests.test_static_world tests.test_zone_loc_map`.
 
 #### Coverage and eligibility
 
@@ -103,12 +103,41 @@ The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/27
 1. A wall at the east edge adds west-facing movement and projectile bits in the next square. Later coloured terrain calls `set` there and erases both. A two-tile object also loses its neighbouring footprint while the roof bit survives. Reversing lazy order preserves both masks. The fixture applies all terrain before scenery in both orders and obtains the same correct masks. Preserve this rule during Stages 3–4.
 2. `load_square` inserts into `_loaded_squares` before reading. Missing data, missing scenery and exceptions can all suppress retries. `marked_without_completion` records unsuccessful map attempts already marked by the loader, including those interrupted by probe checks. The two characterisation assertions should change when Stage 3 fixes readiness and Stage 4 fixes ordering.
 
-**Before Stage 2**, reconcile the local group totals, investigate failures, compare peak and retained growth with available memory and rank exclusive phase costs. Use those results to decide when storage changes are needed. The global instance copy and teardown scans remain untouched and must be bounded before production preload.
+### Stage 1A — Pack static scenery before Stage 2
+
+**Checkpoint** — The [packed index](engine/map/zone_loc_map.py) and [regression tests](tests/test_zone_loc_map.py) are implemented. Repeat the same Windows `world` command above before starting Stage 2. No startup preload, parallelism, collision storage, water or raw cache changes.
+
+#### Baseline and reconciliation
+
+The owner ran [2900e2a](https://github.com/MouldyToast/Python_RS/commit/2900e2a0f57d571c8bc47c30256cdb593f7a5a0a) on Windows with Python 3.15.2, GIL disabled, cache 2796. All 2,963 static squares loaded with 427 empty scenery files. Group 25287 was the only non-map. There were no failures. Wall time was 46.849 s, including 17.269 s decoding terrain, 14.065 s applying it, 2.126 s decoding scenery and 11.537 s placing it. Working set grew from 35.88 MiB to 109.81 MiB after setup and 2,277.34 MiB retained. Peak was 2,277.59 MiB and private commit was 2,375.84 MiB. GC pauses totalled 1,912.534 ms with a maximum of 361.146 ms.
+
+| Stage 1 measure | Expected comparison |
+|---|---|
+| 5,069,551 decoded minus 4,997,782 applied | 71,769 exclusions. Production skips unknown definitions and bridge filler resolving below ground. The old probe checked the bridge first and recorded no incomplete squares. The new counters follow production order, so verify `missing_definitions` and `below_ground` separately. |
+| 4,997,782 applied minus 4,997,024 unique keys | 758 repeated keys after plane resolution. Apply collision for every occurrence. Keep the last geometry at each (x, z, plane, ID) in first-key order. |
+| 833,473 walls minus 833,276 unique wall keys | 197 repeated wall keys, already included in repeated placement keys. Preserve the last wall even when the latest geometry is a non-wall. |
+| Other invariants | 2,536 scenery squares, 256,587 collision zones, 13,016,341 terrain writes, 63,934 definitions, 1,662 water bitsets. |
+
+#### OpenRune comparison and Python design
+
+[GameMapBuilder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapBuilder.kt) builds one primitive byte-to-int map per zone. [LocZoneKey](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/org/rsmod/game/loc/LocZoneKey.kt) packs 3 bits per tile axis and 2 for layer. [LocEntity](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/org/rsmod/game/loc/LocEntity.kt) uses 24 ID, 5 shape and 2 angle bits. [ZoneLocMap](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/org/rsmod/game/map/ZoneLocMap.kt) allows one entry per tile and layer. [LocZoneStorage](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/org/rsmod/game/map/LocZoneStorage.kt) separates map and spawned scenery.
+
+Python_RS keeps ID-specific lookups. Across 46 selected cache squares, 58 later placements used a different ID on an occupied tile and layer. Eleven repeated keys changed geometry. A direct comparison against the Stage 1 loader matched all 150,918 indexed placements, 38,560 wall keys, iteration order, 6,062 collision zones and water bitsets. These are functional checks on a subset.
+
+- Store one 64-bit record per unique key. It includes the 14-bit local coordinate with resolved plane, ID, latest shape and angle, and independent wall geometry. A temporary key-to-offset dictionary lasts one square. Each 8×8×1 zone references its records by 32-bit offsets. A second compact offset array preserves wall ordering. No permanent per-placement tuples or wall dictionaries are needed for cache data.
+- `loc_angles` and `static_locs` are mutable views. Point reads inspect one zone, so lookup work depends on zone density. Runtime copies and furniture edits retain normal Python values. `LocWorld` uses the immutable source square for an unchanged key and the replacement object for edits, keeping delayed actions sensitive to identical-looking replacements. Dynamic swaps and expiry remain separate.
+- Nearby stairs merge matching zone offsets in source order. House room and preview scans use zone enumeration. Partner matching, bot discovery, instance stair searches, legacy wall fallback and encounter scans still support global iteration. Global iteration now materialises values on demand. The instance snapshot paths can create large temporary lists and remain a Stage 2 blocker for eager loading.
+
+#### Local comparison
+
+With the same counts, the array payload should be **63,297,392 bytes (60.37 MiB)**, computed as 12 bytes per unique placement plus 4 per wall. This excludes array headers, spare capacity, zone dictionaries, square objects, definitions, collision and allocator overhead. The probe reports payload and shallow container sizes separately after the retained sample. Never add payload to `arrays_with_capacity`, which already contains it.
+
+Check the invariant counts first. Then compare retained RSS, peak RSS, private commit, `place`, total wall time and GC against the baseline. No speedup or process memory saving is assumed until the Windows rerun. Decide whether collision storage warrants earlier work only after that comparison.
 
 ### Stage 2 — Bound instance work to the requested area
 
-- [ ] In `api/instances/instance_region.py`, replace the full `list(index.items())` snapshots in `_copy_square()` with source-square enumeration. Evaluate the existing `_loc_keys_by_square` index first.
-- [ ] Limit `_copy_zones()` to requested source zones. Track destination keys owned by each instance so `_release()` can remove them directly.
+- [ ] In `api/instances/instance_region.py`, replace the full `list(index.items())` snapshots in `_copy_square()` with source-square enumeration. Use `square_items(mx, mz)` on each packed view.
+- [ ] Use `loc_angles.zone_items(zx, zz, level)` in `_copy_zones()` for requested source zones. Track destination keys owned by each instance so `_release()` can remove them directly.
 - [ ] Preserve the distinction between whole-square static-mask copying and rotated zone composition. Exclude transient actor occupancy from copies.
 - [ ] Check multi-plane rooms, all four rotations, player-owned houses, room swaps, doors, teardown, slot reuse and repeated creation after unrelated world areas have loaded.
 
@@ -119,7 +148,7 @@ The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/27
 - [ ] Split the responsibilities of `GameMapLoader.load_square()` into reading, decoding, terrain application, scenery application and completion. Keep the current lazy caller available for comparison during this stage.
 - [ ] Mark a square ready only after successful construction. Distinguish absent groups from corrupt inputs. Prevent failed or partial results from being published as ready.
 - [ ] Preserve plane-1 bridge adjustment for terrain and scenery. Skip negative resolved planes. Keep coloured-only zone allocation even where the mask is zero.
-- [ ] Check adjacent squares in opposite loading orders. Terrain uses `set()` and scenery can add masks across square edges. A subsequent terrain write could erase those bits. This risk was inferred from the code and needs a regression test.
+- [ ] Check adjacent squares in opposite loading orders. Terrain uses `set()` and scenery can add masks across square edges. A subsequent terrain write could erase those bits. Stage 1 reproduced this loss. Update the characterisation when ordering is corrected.
 
 **Completion check** — Decoding can run independently of live world mutation. Tests distinguish an absent zone returning -1 from an allocated walkable tile returning zero.
 
@@ -135,11 +164,10 @@ The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/27
 
 ### Stage 5 — Reduce retained memory
 
-Move essential parts of this stage before Stage 4 if the Stage 1 inventory indicates that the current structures cannot support full-world loading on the target machine.
+The scenery work moved to Stage 1A. Revisit collision storage if measured memory still warrants it.
 
-- [ ] Compare zone-local packed placements against the overlapping `static_locs`, `loc_angles` and square-key indexes. Preserve lookups by ID, shape, angle and plane.
 - [ ] Compare existing collision lists against packed 32-bit arrays behind the same `CollisionFlagMap` interface. Verify flag width, signed values, missing-zone semantics and routefinding performance.
-- [ ] Review the 256 MiB raw group-cache admission budget in `api/cache/cache_store.py`. Consider bypassing admission for one-time startup reads if they displace useful runtime entries.
+- [x] Leave raw cache admission and water bitsets unchanged. Measured payloads were 11.39 MiB and 0.81 MiB respectively.
 - [ ] Preserve the separate counted `_occupants` structure and ground-plane water bitsets.
 
 **Completion check** — Report retained and peak memory alongside startup time and movement behaviour. Keep only changes with a demonstrated benefit.
@@ -172,4 +200,4 @@ Move essential parts of this stage before Stage 4 if the Stage 1 inventory indic
 
 ## Handover boundaries
 
-Stage 1 is diagnostic only. No production changes or performance benchmarks were made. The owner will run all performance testing locally. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 1A for the comparison report. Keep revision 243 as the sole target and leave unrelated systems unchanged.

@@ -26,6 +26,7 @@ from api.stats.stats import (
     STAT_CONSTRUCTION, STAT_SMITHING, STAT_COOKING, STAT_FARMING, STAT_RUNECRAFT,
 )
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send
+from engine.map.zone_loc_map import zone_items
 
 from content.skills.construction.rooms import portal_nexus
 from content.skills.construction.construction_defs import (
@@ -757,13 +758,9 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         loc_world = self.server.loc_world
         x0 = active.region.base_x + ((room.grid_x - active.off) << 3)
         z0 = active.region.base_z + ((room.grid_z - active.off) << 3)
-        out = []
-        for (x, z, level, loc_id), (shape, angle) in \
-                list(loc_world.loc_angles.items()):
-            if level == room.plane and x0 <= x < x0 + 8 and \
-                    z0 <= z < z0 + 8:
-                out.append((x, z, loc_id, shape, angle))
-        return out
+        items = zone_items(loc_world.loc_angles, x0 >> 3, z0 >> 3, room.plane)
+        return [(x, z, loc_id, shape, angle)
+                for (x, z, _, loc_id), (shape, angle) in items]
 
     def _apply_item(self, active, room, item, tiles, remove=False):
         """Swap every hotspot of the item's space to the built loc at
@@ -952,13 +949,9 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         loader = self.server.map_loader
         loader.load_square(szx >> 3, szz >> 3)
         sx0, sz0 = szx << 3, szz << 3
-        out = []
-        for (x, z, level, loc_id), (shape, angle) in \
-                list(loader.loc_angles.items()):
-            if level == slvl and sx0 <= x < sx0 + 8 and \
-                    sz0 <= z < sz0 + 8:
-                out.append((x - sx0, z - sz0, loc_id, shape, angle))
-        return out
+        items = zone_items(loader.loc_angles, szx, szz, slvl)
+        return [(x - sx0, z - sz0, loc_id, shape, angle)
+                for (x, z, _, loc_id), (shape, angle) in items]
 
     def _preview_place(self, active, st, session=None):
         """Place the candidate room's template locs at the target cell

@@ -23,6 +23,7 @@ from net.effect_codecs import synth_sound
 from net import zone_codecs as zones
 from engine.routefinder.loc_collision import toggle_loc
 from engine.world import current_world
+from engine.map.zone_loc_map import LocIndex
 # Canonical packet-send body (batch 1, move #3) — engine ->
 # api.player_output is the one blessed upward import direction.
 from api.player_output.output import _send
@@ -204,7 +205,7 @@ class _Revert:
 class LocPlacement:
     _world: "LocWorld"
     _key: tuple[int, int, int, int]
-    _entry: dict | tuple[int, int]
+    _entry: object
     id: int
     shape: int
     angle: int
@@ -214,7 +215,7 @@ class LocPlacement:
         entry = self._world._changes.get(self._key)
         if entry is None:
             # Rebuilding an instance writes a new map entry even at the same coordinates.
-            entry = self._world.loc_angles.get((*self._key[:3], self.id))
+            entry = self._world._placement_identity((*self._key[:3], self.id))
         return entry is self._entry
 
     def extend(self, ticks, limit):
@@ -359,6 +360,11 @@ class LocWorld:
         self.loc_del(x, z, level, loc_id, shape, angle)
         self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
 
+    def _placement_identity(self, key):
+        if isinstance(self.loc_angles, LocIndex):
+            return self.loc_angles.identity(key)
+        return self.loc_angles.get(key)
+
     def capture_loc(self, x, z, level, loc_id):
         """Bind to the current placement, even when a replacement looks identical."""
         shape, angle = self.live_loc_is(x, z, level, loc_id)
@@ -367,7 +373,7 @@ class LocWorld:
         key = (x, z, level, self._shape_to_layer(shape))
         entry = self._changes.get(key)
         if entry is None:
-            entry = self.loc_angles[x, z, level, loc_id]
+            entry = self._placement_identity((x, z, level, loc_id))
         return LocPlacement(self, key, entry, loc_id, shape, angle)
 
     def place_loc(self, x, z, level, loc_id, shape, angle, *, duration=None, on_despawn=None):

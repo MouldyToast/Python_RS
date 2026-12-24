@@ -6,6 +6,7 @@ from api.cache.cache_store import (
     read_short_smart, read_incr_short_smart,
 )
 from engine.map.terrain_water import is_water_overlay_id
+from engine.map.zone_loc_map import LocIndex, ZoneLocMap
 from engine.routefinder.collision_flags import (
     TILE_BLOCK_MAP_SQUARE, TILE_LINK_BELOW, TILE_REMOVE_ROOFS, TILE_COLOURED,
     BLOCK_WALK, ROOF,
@@ -343,15 +344,11 @@ class GameMapLoader:
         self._loaded_squares = set()
         self._water_tiles = {}
         self.collision = CollisionFlagMap()
-        # Static loc index: (abs_x, abs_z, level) → {id, shape, angle}
-        # Used by LocWorld to look up door shape/angle on first click.
-        # Only stores wall shapes (0-3, 9) to keep the dict small.
-        self.static_locs = {}
-        # Placed loc angles: (abs_x, abs_z, level, loc_id) → angle int.
-        # Broader than static_locs (all shapes, not just walls).  Used by
-        # transition handlers (staircases) that need the placed rotation.
-        self.loc_angles = {}
-        self._loc_keys_by_square = {}
+        # One map record per resolved tile and ID. Both live views are shared
+        # with LocWorld, while instances and furniture write through the views.
+        self._loc_squares = {}
+        self.loc_angles = LocIndex(self._loc_squares)
+        self.static_locs = LocIndex(self._loc_squares, walls=True)
         logger.info(
             f"Maps index: {len(self._maps_index.group_file_ids)} groups, "
             f"has_names={'yes' if self._maps_index.name_to_group else 'no'}"
@@ -467,7 +464,8 @@ class GameMapLoader:
         return count
 
     def _apply_locs(self, base_x, base_z, tiles, locs):
-        keys = self._loc_keys_by_square.setdefault((base_x >> 6, base_z >> 6), [])
+        square = ZoneLocMap()
+        positions = {}
         count = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
             loc_type = self._get_loc_type(loc_id)
@@ -492,20 +490,14 @@ class GameMapLoader:
                 break_route_finding=loc_type["break_route_finding"],
                 add=True,
             )
-            # Index wall-shaped locs for door/gate lookups (shapes 0-3, 9)
-            # Key includes loc_id so multiple wall locs on the same tile don't
-            # overwrite each other (e.g. a door + decorative wall corner).
-            if shape in (0, 1, 2, 3, 9):
-                self.static_locs[(abs_x, abs_z, visual_level, loc_id)] = {
-                    "id": loc_id, "shape": shape, "angle": angle,
-                }
-            # Broad placement index for non-wall lookups (transitions,
-            # trapdoor shape resolution, etc.).  Stores (shape, angle).
-            key = (abs_x, abs_z, visual_level, loc_id)
-            if key not in self.loc_angles:
-                keys.append(key)
-            self.loc_angles[key] = (shape, angle)
+            # Every placement contributes collision, even when its lookup
+            # key already exists. Only the packed index coalesces duplicates.
+            square.add(positions, local_x, local_z, visual_level, loc_id, shape, angle)
             count += 1
+        coords = base_x >> 6, base_z >> 6
+        self._loc_squares[coords] = square
+        self.loc_angles.register(coords, square)
+        self.static_locs.register(coords, square)
         return count
 
     def load_area(self, center_x, center_z, radius=80):
@@ -527,10 +519,9 @@ class GameMapLoader:
         min_x, max_x, min_z, max_z = x - radius, x + radius, z - radius, z + radius
         for mx in range(min_x >> 6, (max_x >> 6) + 1):
             for mz in range(min_z >> 6, (max_z >> 6) + 1):
-                for key in self._loc_keys_by_square.get((mx, mz), ()):
-                    px, pz, plane, _ = key
-                    if plane == level and min_x <= px <= max_x and min_z <= pz <= max_z:
-                        yield key
+                square = self._loc_squares.get((mx, mz))
+                if square is not None:
+                    yield from square.nearby(mx, mz, level, min_x, min_z, max_x, max_z)
 
     def can_travel(self, level, x, z, dx, dz, extra_flag=0):
         return can_travel(self.collision, level, x, z, dx, dz, extra_flag=extra_flag)
