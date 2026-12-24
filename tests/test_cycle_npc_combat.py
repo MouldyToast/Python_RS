@@ -165,7 +165,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.bus.subscribe("npc_op2", self.npc.type_id, attack)
         await self.cycle.run_cycle()
         await self.cycle.run_cycle()
-        self.assertEqual(self.player.combat.action_delay, 103)
+        self.assertEqual(self.player.action_delay, 103)
         attack.assert_called_once()
         self.assertIs(attack.call_args.kwargs["npc"], self.npc)
         self.assertEqual(self.player.hp, 27)
@@ -177,11 +177,11 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.bus.subscribe("npc_op2", self.npc.type_id, Mock())
         await self.cycle.run_cycle()
         self.assertTrue(self.player.combat.player_retaliate_queue)
-        delay = self.player.combat.action_delay
+        delay = self.player.action_delay
         self.npc.spawn_generation += 1
         await self.cycle.run_cycle()
         self.assertEqual(self.player.hp, 27)
-        self.assertEqual(self.player.combat.action_delay, delay)
+        self.assertEqual(self.player.action_delay, delay)
         self.assertIsNone(self.player.interaction)
         self.assertFalse(self.player.combat.player_retaliate_queue)
 
@@ -403,7 +403,7 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         await self.cycle.run_cycle()
         self.assertEqual(self.player.hp, 30)
         self.assertEqual(self.player.varps.get_varbit(2450), 1)
-        self.assertEqual(self.player.combat.action_delay, 0)
+        self.assertEqual(self.player.action_delay, -1)
         self.assertFalse(self.player.combat.player_retaliate_queue)
         self.assertFalse(self.player.combat.incoming_hits)
 

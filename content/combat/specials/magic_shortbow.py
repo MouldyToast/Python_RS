@@ -35,7 +35,7 @@ def can_attack(server, equipment, session, weapon):
 def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tick, energy_after):
     weapon_id = weapon[0]
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
-    state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid")) + 1
+    session.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid")) + 1
 
     session.varps.set_varp(refs.varps.sa_energy, energy_after)
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)

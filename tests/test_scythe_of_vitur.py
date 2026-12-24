@@ -63,7 +63,7 @@ class ScytheOfViturTests(WeaponTestCase):
         self.assertEqual(self.player.worn[3][0], 25738)
         self.assertEqual(item_meta(self.player.worn[3]), {"copy": 2})
         self.assertEqual(anim.call_args.args[2], 8056)
-        self.assertEqual(self.player.combat.action_delay, 105)
+        self.assertEqual(self.player.action_delay, 105)
         refresh.assert_called_once()
 
     def test_cleave_uses_each_victims_roll_and_only_the_forward_arc(self):

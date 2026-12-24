@@ -1,23 +1,9 @@
-"""
-content/skills/mining/mining.py — Mining.
-
-The entire skill. Auto-discovered by PluginScan — no
-wiring anywhere. All the behaviour is in api/skills/gathering_loc.py;
-all the data is in mining_defs.py. This file is the join.
-
-Requires gathering_loc_mining_patch_v1 (deplete_range, SUCCESS_SOUND,
-_cycle_ticks, the never-depletes idiom) — the amethyst and essence
-rows and the class below reference all four.
-
-Reference: OpenRune-Server content/skills/mining/scripts/Mining.kt
-(rsmod has no mining). Messages, sounds and the tick shape are its,
-one-for-one, minus the deferred layers listed in mining_defs.
-"""
+"""Mining registration, pickaxe delays and outfit bonuses."""
 
 __all__ = ["MiningPlugin"]
 
 from api.parsers.sym_resolve import resolve_sym
-from api.skills.gathering_loc import GATHER_CYCLE, GatheringLocPlugin
+from api.skills.gathering_loc import GatheringLocPlugin
 from engine.world import current_world
 from api.stats.stats import STAT_MINING
 from content.skills.mining.mining_defs import PICKAXES, ROCKS
@@ -95,20 +81,20 @@ class MiningPlugin(GatheringLocPlugin):
     def __init__(self):
         super().__init__()
         # Populated in _register_bonuses; empty until then so
-        # _cycle_ticks is safe even if bonus registration fails.
+        # _pick_delay is safe even if bonus registration fails.
         self._fast_roll_6 = frozenset()
         self._fast_roll_4 = frozenset()
 
-    def _cycle_ticks(self, tool):
+    def _pick_delay(self, tool):
         """OpenRune pickaxeActionDelay: dragon-tier rolls 1-in-6 for a
         2-tick cycle, the active crystal pickaxe 1-in-4; everything
         else keeps the fixed 3-tick cycle."""
         obj_id = tool.obj_id
         if obj_id in self._fast_roll_4:
-            return 2 if self.rng.randint(1, 4) == 1 else GATHER_CYCLE
+            return 2 if self.rng.randint(1, 4) == 1 else 3
         if obj_id in self._fast_roll_6:
-            return 2 if self.rng.randint(1, 6) == 1 else GATHER_CYCLE
-        return GATHER_CYCLE
+            return 2 if self.rng.randint(1, 6) == 1 else 3
+        return 3
 
     def _register_bonuses(self, server):
         self._fast_roll_6 = frozenset(

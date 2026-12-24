@@ -59,7 +59,7 @@ class OsmumtensFangTests(WeaponTestCase):
             self.assertTrue(try_spec_attack(None, self.equipment, npc_combat,
                                             player, player.combat, npc, "melee", 100))
         self.assertEqual(roll.call_args_list, [call(150), call(80), call(150), call(34)])
-        self.assertEqual((varps[300], varps[301], player.combat.action_delay), (750, 0, 105))
+        self.assertEqual((varps[300], varps[301], player.action_delay), (750, 0, 105))
         self.assertEqual([event.args[2] for event in animation.call_args_list], [9471, 11222])
         spot.assert_called_once_with(player, 2833)
         hit, = player.combat.pending_hits

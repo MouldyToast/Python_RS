@@ -57,7 +57,7 @@ class TumekensShadowTests(WeaponTestCase):
                 (2126, 56, 142, 248, 124, 32, 40, 0, 8),
             )
             self.assertEqual((shot.start_coord, shot.end_coord), ((0, 3210, 3200), (0, 3202, 3201)))
-            self.manager.set_next_attack_delay.assert_called_once_with(player.combat, 100, 5)
+            self.manager.set_next_attack_delay.assert_called_once_with(player, 100, 5)
             self.manager.roll_staff_accuracy.assert_called_once_with(player, npc, MagicAttackStyle.Longrange)
             self.manager.roll_staff_max_hit.assert_called_once_with(player, npc, 34)
             xp.assert_called_once_with(player, 20)

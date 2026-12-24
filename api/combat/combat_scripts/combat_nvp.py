@@ -83,8 +83,8 @@ def process_player_retaliate(server, equipment, npc_combat,
     flinch = fx.speed // 2
     if style == "rapid":
         flinch = max(0, flinch - 1)
-    if st.action_delay < tick:
-        st.action_delay = tick + flinch
+    if session.action_delay < tick:
+        session.action_delay = tick + flinch
     from engine.interact.interaction_ops import start_npc_attack
     if not start_npc_attack(session, npc, server.npc_world, server.bus):
         logger.info(f"[{session.username}] auto-retaliate: no Attack "
@@ -94,7 +94,7 @@ def process_player_retaliate(server, equipment, npc_combat,
     session.player_info_state.set_face_entity(npc.index)
     logger.info(f"[{session.username}] auto-retaliate → {npc.name} "
                 f"(slot {npc.index}, flinch {flinch}, "
-                f"next_swing=tick {st.action_delay})")
+                f"next_swing=tick {session.action_delay})")
 
 
 def npc_combat_tick(server, equipment, npc_combat, session, st, tick):

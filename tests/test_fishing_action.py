@@ -1,4 +1,5 @@
 from collections import deque
+from dataclasses import replace
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -8,11 +9,11 @@ from api.inv_plugin.held_op_script import HeldOpScript
 from api.player_output.interfaces import InterfaceState
 from api.skills.gathering_tools import ResolvedTool
 from api.skills.skill_registry import SkillRegistry
-from content.skills.fishing.fishing import FishingPlugin, _RFish, _RMethod, _SpotNode
+from content.skills.fishing.fishing import CATCH_QUEUE, FishingPlugin, _RFish, _RMethod, _SpotNode
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv, inv_count
 from engine.game.movement import force_walk
-from engine.game.player_queue import delay
+from engine.game.player_queue import delay, has_action
 from engine.game.teleport import standard_teleport
 from engine.game_cycle import GameCycle
 from engine.interact.interaction_dispatcher import InteractionDispatcher
@@ -30,8 +31,8 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.player = self.new_player()
         self.inv = _get_inv(self.player)
         self.inv[0], self.inv[1], self.inv[2] = (1, 1), (2, 1), (3, 10)
-        self.player.combat.action_delay = 100
-        self.player.combat.skill_anim_delay = 101
+        self.player.action_delay = 100
+        self.player.skill_anim_delay = 101
 
         self.spot = SimpleNamespace(
             index=1, type_id=42, spawn_generation=0, name="Fishing spot", size=1,
@@ -40,8 +41,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         )
         self.spots = {1: self.spot}
         npc_world = Mock(get=self.spots.get)
-        plugin = FishingPlugin()
-        plugin.server = SimpleNamespace(npc_world=npc_world)
+        self.plugin = plugin = FishingPlugin()
         plugin.registry = SkillRegistry()
         plugin._verb_binds = {(1, "net"), (3, "bait")}
         net = _RMethod(
@@ -52,11 +52,11 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
             (_RFish(5, "sardine", 1, 20, 1, 1, False, 0, 0),),
             (ResolvedTool(2, 1, 622),), (3,), 1, "bait", "rod", "Cast line.", "No bait.", False,
         )
+        self.methods = {1: net, 3: bait}
         plugin.registry.register_table(
-            plugin.STAT, "npc", {42: _SpotNode({1: net, 3: bait})},
+            plugin.STAT, "npc", {42: _SpotNode(self.methods)},
             source=__name__, plugin=plugin,
         )
-        plugin._register_hooks(self.bus, plugin.server)
         dispatcher = InteractionDispatcher(SimpleNamespace(), npc_world)
         dispatcher.bus = self.bus
         self.players = {1: self.player}
@@ -71,6 +71,8 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
             npc_world, Mock(), self.logout, player_input, player_main,
             Mock(process=AsyncMock()), self.players,
         )
+        plugin.server = self.cycle
+        plugin._register_hooks(self.bus, plugin.server)
         self.rolls = []
         self.animations = []
         self.messages = []
@@ -79,8 +81,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         )
         self.start_patch("api.skills.gathering_attempt._play_player_anim", side_effect=lambda _s, _st, anim, **_:
                          self.animations.append((self.cycle.tick, anim)))
-        for module in ("api.skills.gathering_attempt", "content.skills.fishing.fishing"):
-            self.start_patch(f"{module}.mes", side_effect=lambda _s, message: self.messages.append(message))
+        self.start_patch("mes", side_effect=lambda _s, message: self.messages.append(message))
         self.xp = self.start_patch("stat_advance")
         self.start_patch("inv_send")
         self.start_patch("_synth_sound")
@@ -135,16 +136,54 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         while self.cycle.tick < until:
             await self.cycle.run_cycle()
 
-    async def test_cast_roll_and_replay_keep_independent_deadlines(self):
+    async def test_operation_hands_off_to_weak_queue_and_refreshes_only_on_rolls(self):
         self.click_spot()
-        await self.advance(22)
+        await self.advance(1)
+        self.assertIsNone(self.player.interaction)
+        self.assertTrue(has_action(self.player, CATCH_QUEUE))
+        with patch.object(self.plugin, "dispatch", wraps=self.plugin.dispatch) as dispatch:
+            await self.advance(22)
+            dispatch.assert_not_called()
 
-        self.assertEqual(self.rolls, [5, 10, 15, 20])
-        self.assertEqual(self.animations, [(t, 621) for t in (0, 4, 8, 12, 16, 21)])
+        self.assertEqual(self.rolls, [5, 9, 13, 17, 21])
+        self.assertEqual(self.animations, [(t, 621) for t in (0, 5, 9, 13, 17, 21)])
         self.assertEqual(self.messages.count("Cast net."), 1)
-        self.assertEqual(inv_count(self.inv, 4), 4)
-        self.assertEqual(self.player.combat.action_delay, 100)
-        self.assertEqual(self.player.combat.skill_anim_delay, 101)
+        self.assertEqual(inv_count(self.inv, 4), 5)
+        self.assertEqual(self.player.action_delay, 100)
+        self.assertEqual(self.player.skill_anim_delay, 25)
+
+    async def test_fast_bait_uses_live_choice_and_skips_early_animation(self):
+        self.methods[3] = replace(self.methods[3], bait=(7, 3), fast_bait=7)
+        self.inv[3] = (7, 1)
+        self.plugin.rng = Mock()
+        self.plugin.rng.randrange.return_value = 0
+        self.click_spot(3)
+        await self.advance(12)
+        self.assertEqual(self.rolls, [4, 7, 11])
+        self.assertEqual(self.animations, [(0, 622), (4, 622), (11, 622)])
+        self.assertEqual(self.plugin.rng.randrange.call_count, 2)
+        self.assertEqual(inv_count(self.inv, 7), 0)
+        self.assertEqual(inv_count(self.inv, 3), 8)
+        self.assertEqual([c.args[-1] for c in self.xp.call_args_list], [20 * 0.66, 20, 20])
+
+    async def test_spot_and_gear_are_rechecked_only_when_due(self):
+        self.click_spot(3)
+        await self.advance(1)
+        self.spot.cur_x = 3205
+        self.inv[1] = None
+        await self.advance(5)
+        self.spot.cur_x = 3201
+        self.inv[1] = (2, 1)
+        await self.advance(6)
+        self.assertEqual(self.rolls, [5])
+
+    async def test_invalid_opening_is_verbose_and_does_not_queue(self):
+        self.inv[1] = None
+        self.click_spot(3)
+        await self.advance(6)
+        self.assertIn("You need a rod", self.messages[-1])
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
+        self.assertEqual(self.animations, [])
 
     async def test_switching_method_on_the_due_tick_starts_a_fresh_cast(self):
         self.click_spot()
@@ -153,7 +192,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         await self.advance(11)
 
         self.assertEqual(self.rolls, [10])
-        self.assertEqual(self.animations, [(0, 621), (4, 621), (5, 622), (9, 622)])
+        self.assertEqual(self.animations, [(0, 621), (5, 622), (10, 622)])
         self.assertEqual(inv_count(self.inv, 3), 9)
         self.assertEqual(inv_count(self.inv, 4), 0)
         self.assertEqual(inv_count(self.inv, 5), 1)
@@ -161,15 +200,14 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
     async def test_delay_holds_due_roll_without_restarting_or_catching_up(self):
         self.click_spot(3)
         await self.advance(5)
-        casting = self.player.interaction
         delay(self.player, 8)
         await self.advance(12)
-        self.assertIs(self.player.interaction, casting)
+        self.assertTrue(has_action(self.player, CATCH_QUEUE))
         self.assertEqual(self.rolls, [])
         self.assertEqual(inv_count(self.inv, 3), 10)
-        self.assertEqual(self.animations, [(0, 622), (4, 622)])
+        self.assertEqual(self.animations, [(0, 622)])
         await self.advance(18)
-        self.assertEqual(self.rolls, [12, 17])
+        self.assertEqual(self.rolls, [12, 16])
         self.assertEqual(inv_count(self.inv, 3), 8)
         self.assertEqual(self.messages.count("Cast line."), 1)
 
@@ -211,7 +249,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         await self.advance(5)
         self.inv[1] = None
         await self.assert_cast_stopped()
-        self.assertIn("You need a rod", self.messages[-1])
+        self.assertEqual(self.messages, ["Cast line."])
 
     async def test_walk_packet_cancels_before_due_roll(self):
         self.click_spot(3)
@@ -229,6 +267,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.click_spot(3)
         await self.advance(5)
         self.assertTrue(standard_teleport(self.player, 3204, 3200, delay=3))
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.assertIsNone(self.player.interaction)
         await self.advance(9)
 
@@ -236,6 +275,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.click_spot(3)
         await self.advance(14)
         force_walk(self.player, 3204, 3200)
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.assertIsNone(self.player.interaction)
         await self.advance(18)
         self.assertEqual(self.rolls, [])
@@ -269,7 +309,7 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         await self.advance(6)
         self.assertEqual(self.rolls, [5])
         self.assertEqual(inv_count(self.inv, 3), 9)
-        self.assertIs(self.player.interaction.pathing_target, self.spot)
+        self.assertTrue(has_action(self.player, CATCH_QUEUE))
 
     async def test_slot_replaced_during_approach_cannot_dispatch(self):
         self.spot.cur_x += 2
@@ -324,7 +364,8 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.roll.call_count, 2)
         self.assertEqual(inv_count(self.inv, 3), 0)
         self.assertEqual(inv_count(self.inv, 5), 1)
-        self.assertEqual(self.messages[-1], "No bait.")
+        self.assertEqual(self.messages, ["Cast line.", "You catch a sardine."])
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.assertIsNone(self.player.interaction)
 
     async def test_full_inventory_stops_the_cast(self):
@@ -332,7 +373,39 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         await self.advance(5)
         self.inv[3:] = [(6, 1)] * (len(self.inv) - 3)
         await self.assert_cast_stopped()
-        self.assertEqual(self.messages[-1], FishingPlugin.FULL_MSG)
+        self.assertEqual(self.messages, ["Cast line."])
+
+    async def test_interrupt_inside_award_cannot_restart_cast(self):
+        from api.player_output.ui_api import if_close
+
+        self.xp.side_effect = lambda player, *_: if_close(player)
+        self.click_spot(3)
+        await self.advance(12)
+        self.assertEqual(self.rolls, [5])
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
+
+    async def test_death_clears_pending_catch(self):
+        from api.combat.death.player_death import player_death
+
+        self.click_spot(3)
+        await self.advance(5)
+        player_death(self.player, self.player.combat)
+        await self.assert_cast_stopped()
+
+    async def test_ordinary_close_and_task_start_cancel_before_roll(self):
+        from api.player_output.ui_api import if_close
+        from api.skills.production_task import cancel_others
+
+        self.click_spot(3)
+        await self.advance(5)
+        if_close(self.player)
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
+        self.click_spot(3)
+        await self.advance(10)
+        cancel_others(self.player)
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
+        await self.advance(16)
+        self.assertEqual(self.rolls, [])
 
     async def test_disconnected_cast_cannot_reward_the_replacement_session(self):
         self.click_spot(3)
@@ -341,14 +414,16 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.players[1] = self.new_player()
         await self.advance(9)
 
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.assertIsNone(self.players[1].interaction)
         self.assertEqual(self.rolls, [])
         self.assertEqual(inv_count(self.inv, 3), 10)
 
     async def assert_cast_stopped(self):
         await self.advance(8)
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.assertIsNone(self.player.interaction)
         self.assertEqual(self.rolls, [])
-        self.assertEqual(self.animations, [(0, 622), (4, 622)])
+        self.assertEqual(self.animations, [(0, 622)])
         self.xp.assert_not_called()
         self.assertEqual(inv_count(self.inv, 3), 10)

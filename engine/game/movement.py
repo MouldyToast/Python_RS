@@ -15,11 +15,11 @@ import logging
 from collections import deque
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from engine.game.player_queue import queue_action
+from engine.game.player_queue import clear_weak_actions, queue_action
 from engine.world import current_world
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import can_travel
-from engine.interact.interaction_state import cancel_interaction_action, clear_interaction
+from engine.interact.interaction_state import clear_interaction
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
 from api.config.refs import varps
 from api.player_output.output import _flush_varps
@@ -403,7 +403,7 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
               *, client_request=False):
     _interrupt_movement(session)
     _end_walk(session)
-    cancel_interaction_action(session)
+    clear_weak_actions(session)
     session.force_walk_only = False
     # A replacement can have the same destination and reach strategy.
     session.route_generation = getattr(session, "route_generation", 0) + 1

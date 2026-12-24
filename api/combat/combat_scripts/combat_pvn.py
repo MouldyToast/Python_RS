@@ -150,7 +150,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
     if session.target_x >= 0:
         clear_route(session)
 
-    if st.action_delay > tick:
+    if session.action_delay > tick:
         return
 
     session.player_info_state.set_face_entity(npc.index)
@@ -277,7 +277,7 @@ def _registry_weapon_attack(equipment, session, st, npc, weapon,
     fx = equipment.weapon_fx(wid)
     com_mode = session.varps.get_varp(43)
     rapid = ranged and equipment.ranged_fight_style(wid, com_mode).name == "rapid"
-    st.action_delay = tick + (max(1, fx.speed - 1) if rapid
+    session.action_delay = tick + (max(1, fx.speed - 1) if rapid
                               else fx.speed)
     combat_attack = resolve_combat_attack(
         weapon, get_attack_type(session, equipment),
@@ -314,7 +314,7 @@ def _swing(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=None):
     # 1. Set attack delay BEFORE the swing body (OpenRune
     #    PvNCombat.attackMelee: setNextAttackDelay runs first).
     attack_rate = fx.speed
-    st.action_delay = tick + attack_rate
+    session.action_delay = tick + attack_rate
 
     effects = registry_for(equipment).effects(wid)
     spent = effects.start_swing(session, WEARPOS_RIGHTHAND, weapon) if effects.start_swing else None
@@ -372,11 +372,11 @@ def queue_melee_swing(equipment, npc_combat, session, st, npc, tick, atype, styl
                 f"atk={atk_roll} def={def_roll} "
                 f"base_p={chance:.3f} "
                 f"max={max_hit} dmg={damage} "
-                f"next_swing=tick {st.action_delay}")
+                f"next_swing=tick {session.action_delay}")
 
 
 def attack_magic_spell(server, session, st, npc, combat_attack, tick):
-    st.action_delay = tick + MAGIC_SPELL_ATTACK_RATE
+    session.action_delay = tick + MAGIC_SPELL_ATTACK_RATE
     impl = server.spell_attack_registry.get(combat_attack.spell.obj)
     if impl is not None:
         finish = equipped_effects(server, session).finish_cast
@@ -393,7 +393,7 @@ def attack_magic_spell(server, session, st, npc, combat_attack, tick):
 def attack_magic_staff(server, session, st, npc, combat_attack, tick):
     impl = server.weapon_registry.get_magic(combat_attack.weapon)
     if impl is None or not impl.owns_attack_delay:
-        st.action_delay = tick + MAGIC_STAFF_ATTACK_RATE
+        session.action_delay = tick + MAGIC_STAFF_ATTACK_RATE
     if impl is not None:
         return impl.attack(session, npc, combat_attack, tick=tick)
     cancel(session)
@@ -505,7 +505,7 @@ def swing_ranged(equipment, npc_combat, session, st, npc, tick, *, equip_ctx=Non
     # if RapidRanged max(1, baseSpeed - 1) else baseSpeed).
     attack_rate = max(1, fx.speed - 1) if rstyle == "rapid" \
         else fx.speed
-    st.action_delay = tick + attack_rate
+    session.action_delay = tick + attack_rate
     sequence = equipment.weapon_attack_animation(wid, style.child, "range", against_npc=True)
     if hooks.ranged_start:
         hooks.ranged_start(session, npc, single=shot_count == 1)

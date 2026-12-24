@@ -17,7 +17,7 @@ from api.player_output.interfaces import IfEvent, InterfaceState
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.item import item_stack
-from engine.game.player_queue import delay
+from engine.game.player_queue import delay, has_action, weak_queue
 from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net import client_encoders
@@ -219,7 +219,8 @@ class InventoryInputTests(TestCase):
 
     def test_native_drag_rechecks_both_items_and_preserves_interaction(self):
         self.inv[:2] = [(1323, 1), (995, 700)]
-        action = self.player.interaction = SimpleNamespace(action_state=object())
+        weak_queue(self.player, "catch", 5, Mock())
+        action = self.player.interaction = SimpleNamespace()
         for source, target in ((1323, -1), (385, 995), (1323, 995)):
             with self.subTest(source=source, target=target):
                 packets = self.send(client_encoders.if_buttond(149 << 16, 0, 1, source, target))
@@ -229,6 +230,7 @@ class InventoryInputTests(TestCase):
         self.send(client_encoders.if_buttond(149 << 16, 1, 3, 1323, 6512))
         self.assertEqual(self.inv[:4], [(995, 700), None, None, (1323, 1)])
         self.assertIs(self.player.interaction, action)
+        self.assertTrue(has_action(self.player, "catch"))
 
     def test_inventory_reorder_after_script_6013_redraws_widgets(self):
         self.inv[:2] = [(1323, 1), (995, 700)]

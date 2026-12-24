@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
+from engine.game.player_queue import clear_weak_actions
+
 DEFAULT_AP_RANGE = 10
 
 
@@ -69,9 +71,8 @@ class InteractionState:
     target_is_present: Callable[[], bool] | None = field(
         default=None, repr=False, compare=False)
     route_generation: int | None = None
-    # A delayed operation can still approach. Only action_state aborts on loss of reach.
     skill_delay: InteractionDelay | None = field(default=None, repr=False, compare=False)
-    action_state: object = field(default=None, repr=False, compare=False)
+    swing_started: bool = False
 
     @property
     def completed(self):
@@ -90,12 +91,6 @@ class InteractionState:
 
 
 def clear_interaction(session):
+    clear_weak_actions(session)
     session.interaction = None
     session.follow_target = None
-
-
-def cancel_interaction_action(session):
-    """Discard the queued interaction if its interruptible action has begun."""
-    interaction = getattr(session, "interaction", None)
-    if getattr(interaction, "action_state", None) is not None:
-        session.interaction = None

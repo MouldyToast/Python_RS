@@ -68,7 +68,7 @@ class TonalzticsTest(WeaponTestCase):
             self.assertEqual(self.player.worn[3][0], 28919)
             self.assertEqual(self.player.worn[3].meta, {"custom": 7})
             self.assertEqual(self.player.worn[13], (882, 9))
-            self.assertEqual(self.state.action_delay, 106)
+            self.assertEqual(self.player.action_delay, 106)
             hit = self.state.pending_hits[0]
             self.assertEqual((hit.delay, hit.damage, hit.extra_splats), (3, 15, (7,)))
             self.npc.hitsplats = []

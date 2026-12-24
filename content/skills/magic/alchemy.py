@@ -130,8 +130,8 @@ class AlchemyPlugin(PluginScript):
         st = session.combat
         tick = self.server.tick
 
-        if st.action_delay > tick:
-            queue_at_tick(session, ALCHEMY_QUEUE, st.action_delay,
+        if session.action_delay > tick:
+            queue_at_tick(session, ALCHEMY_QUEUE, session.action_delay,
                           partial(self._cast_alchemy, spell=spell, alch=alch, slot=slot, obj_id=obj_id))
             return
 
@@ -183,7 +183,7 @@ class AlchemyPlugin(PluginScript):
             self._resend_inv(session)
             return
 
-        st.action_delay = tick + alch.cast_delay
+        session.action_delay = tick + alch.cast_delay
         _play_player_anim(session, st, alch.casting_anim, prio=0)
         _send_player_spotanim(session, alch.casting_spotanim,
                               height=_ALCHEMY_SPOTANIM_HEIGHT)

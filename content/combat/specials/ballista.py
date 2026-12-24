@@ -23,7 +23,7 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tic
     weapon_id = weapon[0]
     ammo = session.worn[WEARPOS_QUIVER]
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
-    state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
+    session.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
     bonuses = worn_bonuses(equipment, session)
 
     session.varps.set_varp(refs.varps.sa_energy, energy_after)

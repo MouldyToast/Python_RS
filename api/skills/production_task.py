@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from api.sailing.boat_manager import local_position
+from engine.game.player_queue import clear_weak_actions
 
 _log = logging.getLogger("rsprox.skills")
 _TASK_ATTRS: list[str] = []
@@ -14,8 +15,7 @@ def register(attr: str):
 
 
 def cancel_others(session, keep: str = ""):
-    from engine.interact.interaction_state import cancel_interaction_action
-    cancel_interaction_action(session)
+    clear_weak_actions(session)
     cancel_tasks(session, keep)
 
 

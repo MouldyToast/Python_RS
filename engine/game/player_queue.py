@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-__all__ = ["queue_action", "queue_at_tick", "process_tick_action", "has_action", "cancel_action",
+__all__ = ["queue_action", "weak_queue", "clear_weak_actions", "queue_at_tick", "process_tick_action", "has_action", "cancel_action",
            "set_timer", "clear_timer", "clear_timers", "clear_actions",
            "advance_recurring_timers", "process_queues", "process_delayed_actions", "process_timers", "delay", "is_delayed"]
 
@@ -34,6 +34,12 @@ class _DelayedAction:
     callback: Callable
 
 
+@dataclass(slots=True, eq=False)
+class _WeakAction:
+    remaining: int
+    callback: Callable
+
+
 @dataclass(slots=True)
 class _TickAction:
     due_tick: int
@@ -53,6 +59,23 @@ def _enqueue(owner, key, action):
 def queue_action(owner, delay, callback, *, key=None):
     """Run on the due pass even during protection. Only named actions replace."""
     _enqueue(owner, object() if key is None else key, _DelayedAction(max(1, int(delay)), callback))
+
+
+def weak_queue(player, key, cycles, callback):
+    """Interruptible work after ordinary callbacks. Return a delay to repeat."""
+    if type(cycles) is not int or cycles < 1:
+        raise ValueError("Weak queue delay must be positive")
+    _enqueue(player, key, _WeakAction(cycles, callback))
+
+
+def clear_weak_actions(player):
+    # A callback may be interrupted by its own gameplay effects.
+    if getattr(player, "_running_weak", None) is not None:
+        player._running_weak = None
+    if actions := getattr(player, "_action_queue", None):
+        for key, action in tuple(actions.items()):
+            if isinstance(action, _WeakAction):
+                del actions[key]
 
 
 def has_action(owner, key):
@@ -97,6 +120,7 @@ def clear_timer(player, key):
 
 
 def clear_actions(player):
+    clear_weak_actions(player)
     if actions := getattr(player, "_action_queue", None):
         actions.clear()
 
@@ -124,6 +148,42 @@ def process_queues(player):
                 timer.remaining -= 1
 
     process_delayed_actions(player)
+    if actions := getattr(player, "_action_queue", None):
+        _process_weak_actions(player, actions)
+
+
+def _process_weak_actions(player, actions):
+    # OpenRune revisits weak continuations in the same pass. Each entry
+    # counts that pass only once, including when access is protected.
+    counted = set()
+    while actions and getattr(player, "_logout_reason", None) is None:
+        ran = False
+        for key, action in tuple(actions.items()):
+            if not isinstance(action, _WeakAction) or actions.get(key) is not action:
+                continue
+            if action not in counted:
+                counted.add(action)
+                action.remaining -= 1
+            if action.remaining > 0 or is_delayed(player):
+                continue
+            ui = getattr(player, "ui", None)
+            if getattr(player, "open_modal_ifaces", None) or getattr(ui, "modals", None):
+                continue
+            del actions[key]
+            player._running_weak = action
+            try:
+                cycles = action.callback(player)
+                if cycles is not None and player._running_weak is action and key not in actions:
+                    weak_queue(player, key, cycles, action.callback)
+            except Exception:
+                logger.exception("Weak action %r failed for %s", key, getattr(player, "username", player))
+            finally:
+                player._running_weak = None
+            ran = True
+            if getattr(player, "_logout_reason", None) is not None:
+                return
+        if not ran:
+            break
 
 
 def process_delayed_actions(owner):

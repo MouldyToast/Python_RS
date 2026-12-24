@@ -5,10 +5,6 @@ PURE DATA. No logic, no engine imports. Same contract as
 woodcutting_defs.py / mining_defs.py: reviewable against the sources
 without reading any code.
 
-Neither rsmod nor OpenRune implements Fishing, so unlike Woodcutting
-and Mining there is no Kotlin source table — the sources here are the
-rev-239 cache dumps and the wiki's Mod Ash-derived success charts.
-
 RATES. Every (low, high) pair below was fitted this session against
 the wiki's rendered "Fishing chance" chart data (the exact per-level
 curves, not the prose), verified point-for-point through the formula
@@ -32,12 +28,9 @@ conditional at exactly 50 (swordfish's level) — each fish is rolled
 separately, highest requirement first, first success wins. The plugin
 sorts each method's fish descending by level for this reason.
 
-CYCLE. A catch roll every 5 ticks, ALL methods — wiki (Raw pike page,
-Mod Ash 28 Oct 2022; Tick manipulation page: "Barbarian fishing and
-fly fishing are both normally a 5-tick action"). The famous "3-tick
-barb" is manual tick manipulation, not the natural cycle. Skipped
-detail: the 1/5 chance of a 6-tick interval with a doubled cast anim
-(pike page) — cosmetic jitter.
+CYCLE. OpenRune Fishing.rollDelay uses five weak queue cycles. A repeat
+counts the queue pass that scheduled it. Diabolic worms can shorten the
+delay by one cycle.
 
 XP. Verified per-fish from wiki item-page infoboxes this session.
 Corrections vs the Zenyte reference implementation: anglerfish 120
@@ -104,7 +97,6 @@ from api.skills.gathering_tools import GatherTool
 
 __all__ = ["Fish", "Method", "Spot", "SPOTS", "FISH_CYCLE"]
 
-# A catch roll every 5 ticks, all methods (see header).
 FISH_CYCLE = 5
 
 
@@ -320,7 +312,7 @@ ANGLER_BAIT = Method(
     tool_name="fishing rod", tools=ROD,
     fish=(ANGLERFISH,),
     attempt="You cast out your line...",
-    bait=("piscarilius_sandworms",),
+    bait=("diabolic_worms", "piscarilius_sandworms"),
     bait_msg="You don't have any sandworms.")
 CRAB_CAGE = Method(
     verbs=("Cage",), action="cage",

@@ -60,7 +60,7 @@ class AscensionCrossbowTests(WeaponTestCase):
             patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=1),
         ):
             self.assertTrue(swing_ranged(self.equipment, combat_defs, session, state, first, 100))
-            self.assertEqual(state.action_delay, 102)
+            self.assertEqual(session.action_delay, 102)
             self.assertIsNone(session.worn[WEARPOS_QUIVER])
             self.assertFalse(swing_ranged(self.equipment, combat_defs, session, state, second, 102))
             session.worn[WEARPOS_QUIVER] = (34684, 1)

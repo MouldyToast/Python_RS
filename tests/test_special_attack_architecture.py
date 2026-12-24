@@ -80,7 +80,7 @@ class SpecialAttackArchitectureTests(WeaponTestCase):
         state = self.player.combat
 
         def check_start(*args):
-            self.assertEqual((self.varps[300], self.varps[301], state.action_delay),
+            self.assertEqual((self.varps[300], self.varps[301], self.player.action_delay),
                              (750, 0, 105))
             self.assertEqual(state.pending_hits, [])
 

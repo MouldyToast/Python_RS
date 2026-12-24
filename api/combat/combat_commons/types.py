@@ -220,14 +220,6 @@ class IncomingHit:
 class CombatState:
     identity: object = field(default_factory=object, init=False, repr=False, compare=False)
     target_index: int = None
-    action_delay: int = 0       # absolute tick of next allowed swing
-                                # (OpenRune: player.actionDelay)
-    skill_anim_delay: int = 0   # absolute tick of next skilling-anim
-                                # re-trigger (rsmod skillAnimDelay).
-                                # Distinct from action_delay on purpose:
-                                # gather cycle is 3 ticks, the anim
-                                # re-fires every 4, so it loops smoothly
-                                # instead of restarting each swing.
     pending_hits: list = field(default_factory=list)   # [PendingHit, ...]
     incoming_hits: list = field(default_factory=list)   # [IncomingHit, ...]
     engaged_npcs: dict = field(default_factory=dict)

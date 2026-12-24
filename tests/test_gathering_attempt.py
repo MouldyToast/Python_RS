@@ -53,7 +53,7 @@ class SceneryAttemptTests(BankTestCase):
         for player in players:
             process_interaction(player, None, self.bus, tick)
 
-    def test_exact_roll_defers_animation_and_missed_roll_restarts(self):
+    def test_mining_refreshes_on_roll_and_missed_roll_does_not_reopen(self):
         self.register(MiningPlugin(), "clay")
         self.start(self.player, 1275)
         rolls, animations = [], []
@@ -64,9 +64,9 @@ class SceneryAttemptTests(BankTestCase):
                 patch("api.skills.gathering_attempt.mes") as message:
             for tick in range(100, 114):
                 self.tick(tick, self.player)
-                self.assertIsNone(self.player.interaction.action_state)
+                self.assertEqual(self.player.interaction.swing_started, tick >= 101)
             self.assertEqual(rolls, [103, 106, 109, 112])
-            self.assertEqual(animations, [(100, 624), (104, 624), (108, 624), (113, 624)])
+            self.assertEqual(animations, [(101, 624), (103, 624), (107, 624), (111, 624)])
             message.assert_called_once_with(self.player, self.plugin.SWING_MSG)
 
             self.player._delay_ticks = 1
@@ -74,44 +74,74 @@ class SceneryAttemptTests(BankTestCase):
             self.player._delay_ticks = 0
             self.tick(116, self.player)
             self.assertEqual(animations[-1], (116, 624))
-            self.assertEqual(message.call_count, 2)
-            self.assertEqual(self.player.combat.action_delay, 119)
+            self.assertEqual(message.call_count, 1)
+            self.assertEqual(self.player.action_delay, 119)
             self.tick(119, self.player)
             self.assertEqual(rolls, [103, 106, 109, 112, 119])
 
     def test_existing_swing_deadline_is_shared_without_starting_a_new_delay(self):
         self.register(MiningPlugin(), "coal")
         self.start(self.player, 1275)
-        self.player.combat.action_delay = 102
-        self.player.combat.skill_anim_delay = 103
+        self.player.action_delay = 102
+        self.player.skill_anim_delay = 103
         with patch("api.skills.gathering_loc.stat_random", return_value=False) as roll:
             self.tick(100, self.player)
             self.tick(101, self.player)
             roll.assert_not_called()
             self.tick(102, self.player)
             roll.assert_called_once()
-        self.player.player_info_state.set_sequence.assert_not_called()
-        self.assertEqual(self.player.combat.action_delay, 105)
+        self.player.player_info_state.set_sequence.assert_called_once_with(624, 0)
+        self.assertEqual(self.player.action_delay, 105)
 
-    def test_live_pick_speed_is_drawn_after_roll_and_before_depletion(self):
+    def test_live_pick_delay_is_drawn_on_each_active_pass_before_ore_roll(self):
         self.register(MiningPlugin(), "coal")
         self.start(self.player, 1275)
         rng = self.plugin.rng = Mock()
         rng.random.side_effect = [0.9, 0.0]
         rng.randint.return_value = 1
         self.tick(100, self.player)
-        self.assertEqual(self.player.combat.action_delay, 103)
+        self.assertEqual(self.player.action_delay, 103)
         self.backpack[0] = (11920, 1)  # Upgrade to a dragon pickaxe mid-swing.
         self.tick(103, self.player)
-        self.assertEqual(self.player.combat.action_delay, 105)
+        self.assertEqual(self.player.action_delay, 105)
         self.tick(104, self.player)
         self.player.player_info_state.set_sequence.assert_called_with(7139, 0)
         self.tick(105, self.player)
         self.assertEqual(rng.mock_calls, [
-            call.random(), call.randint(1, 6), call.random(), call.randint(1, 6), call.randint(1, 255)])
+            call.randint(1, 6), call.random(), call.randint(1, 6), call.randint(1, 6), call.random(), call.randint(1, 255)])
         self.assertEqual(inv_count(self.backpack, self.entry.product_id), 1)
-        self.assertEqual(self.player.combat.skill_anim_delay, 0)
+        self.assertEqual(self.player.skill_anim_delay, 107)
         self.assertIsNone(self.player.interaction)
+
+    def test_tree_arms_at_tick_zero_then_rearms_one_pass_after_each_roll(self):
+        self.register(WoodcuttingPlugin(), "oak_logs")
+        self.start(self.player, 1351)
+        rolls, animations, deadlines = [], [], []
+        self.player.player_info_state.set_sequence.side_effect = (
+            lambda anim, delay: animations.append((self.server.tick, anim)))
+        with patch("api.skills.gathering_loc.stat_random",
+                   side_effect=lambda *_: rolls.append(self.server.tick)):
+            for tick in range(12):
+                self.tick(tick, self.player)
+                deadlines.append(self.player.action_delay)
+            self.assertEqual(rolls, [3, 7, 11])
+            self.assertEqual(animations, [(1, 879), (3, 879), (7, 879), (11, 879)])
+            self.assertEqual(deadlines, [3] * 4 + [7] * 4 + [11] * 4)
+            self.tick(14, self.player)
+            self.assertEqual(self.player.action_delay, 17)
+            self.tick(18, self.player)
+            self.assertEqual(self.player.action_delay, 21)
+            self.assertEqual(rolls, [3, 7, 11])
+
+    def test_clocks_survive_combat_replacement_but_are_not_saved(self):
+        self.register(MiningPlugin(), "coal")
+        self.start(self.player, 1275)
+        self.tick(100, self.player)
+        self.player.combat = CombatState()
+        self.assertEqual((self.player.action_delay, self.player.skill_anim_delay), (103, 103))
+        for key in ("action_delay", "skill_anim_delay"):
+            self.assertFalse(hasattr(self.player.combat, key))
+            self.assertNotIn(key, self.player.to_save_dict())
 
     def test_two_cutters_share_elapsed_ticks_and_only_one_gets_last_log(self):
         self.register(WoodcuttingPlugin(), "oak_logs")
@@ -122,16 +152,16 @@ class SceneryAttemptTests(BankTestCase):
             self.tick(100, self.player, other)
             roll.assert_not_called()
             # The first active swing is 101. The oak lasts 45 active ticks,
-            # so the roll at 145 still pays both cutters and 148 fells it.
-            for tick in range(101, 148):
+            # so the roll at 143 still pays both cutters and 147 fells it.
+            for tick in range(101, 147):
                 self.tick(tick, self.player, other)
             self.assertEqual(self.world.live_loc_is(*self.tile, self.entry.loc_id), (10, 0))
-            self.tick(148, other, self.player)
-        self.assertEqual(roll.call_count, 31)
-        self.assertEqual(inv_count(self.backpack, self.entry.product_id), 15)
-        self.assertEqual(inv_count(_get_inv(other), self.entry.product_id), 16)
+            self.tick(147, other, self.player)
+        self.assertEqual(roll.call_count, 23)
+        self.assertEqual(inv_count(self.backpack, self.entry.product_id), 11)
+        self.assertEqual(inv_count(_get_inv(other), self.entry.product_id), 12)
         self.assertIsNone(self.player.interaction)
         self.assertIsNone(other.interaction)
         self.assertEqual(self.world.live_loc_is(*self.tile, self.entry.depleted_id), (10, 0))
-        self.world.process_reverts(163, {})
+        self.world.process_reverts(162, {})
         self.assertEqual(self.world.live_loc_is(*self.tile, self.entry.loc_id), (10, 0))

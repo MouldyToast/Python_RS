@@ -154,7 +154,7 @@ class PoweredStaff(MagicWeapon):
 
         self.use_charge(session, staff, remaining)
         state = session.combat
-        self.manager.set_next_attack_delay(state, tick, self.attack_speed)
+        self.manager.set_next_attack_delay(session, tick, self.attack_speed)
         distance, end = self.start_cast(session, target)
 
         accurate = self.roll_accuracy(session, target, attack.style)

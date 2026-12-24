@@ -25,7 +25,7 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tic
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
     _send_player_spotanim(session, spec.player_spotanim_id)
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode)).name
-    state.action_delay = tick + equipment.weapon_fx(weapon_id).speed - (style == "rapid")
+    session.action_delay = tick + equipment.weapon_fx(weapon_id).speed - (style == "rapid")
 
     accuracy = server.weapon_attack_manager
     if accuracy.roll_staff_accuracy(session, npc, multiplier=spec.accuracy_mult):

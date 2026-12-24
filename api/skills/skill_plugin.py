@@ -44,15 +44,14 @@ def action_due(session, interaction: InteractionState, tick: int,
     if interaction is None or session.interaction is not interaction:
         return False
 
-    combat = session.combat
     delay = interaction.skill_delay
     if delay is None:
         delay = interaction.skill_delay = InteractionDelay(target)
     elif delay.target is not target:
         return False
 
-    # Extending the combat clock postpones payment. Clearing it cannot pay early.
-    due = max(combat.action_delay, delay.due_tick or 0)
+    # Extending the player cooldown postpones payment. Clearing it cannot pay early.
+    due = max(session.action_delay, delay.due_tick or 0)
     if delay.due_tick is not None and tick == due:
         interaction.skill_delay = None
         return True
@@ -63,7 +62,7 @@ def action_due(session, interaction: InteractionState, tick: int,
         if ticks is None or session.interaction is not interaction:
             interaction.skill_delay = None
             return False
-        delay.due_tick = combat.action_delay = tick + ticks
+        delay.due_tick = session.action_delay = tick + ticks
     interaction.keep_alive()
     return False
 

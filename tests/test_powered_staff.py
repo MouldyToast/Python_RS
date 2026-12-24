@@ -164,7 +164,7 @@ class PoweredStaffTests(WeaponTestCase):
             player.varps.set_varbit.assert_called_once_with(16155, 0)
             self.manager.calculate_staff_max_hit.assert_called_once_with(player, self.target, 24)
             roll.assert_called_once_with(0, 24)
-            self.manager.set_next_attack_delay.assert_called_once_with(player.combat, 100, 4)
+            self.manager.set_next_attack_delay.assert_called_once_with(player, 100, 4)
             self.assertEqual(animate.call_args.args[2], 10500)
             start.assert_called_once_with(player, 2567, height=100)
             shot = flight.call_args.args[1]

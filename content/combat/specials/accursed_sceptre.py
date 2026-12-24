@@ -46,7 +46,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
     remaining = staff.charges_of(weapon)
     session.varps.set_varp(refs.varps.sa_energy, energy)
     staff.use_charge(session, weapon, remaining)
-    staff.manager.set_next_attack_delay(state, tick, staff.attack_speed)
+    staff.manager.set_next_attack_delay(session, tick, staff.attack_speed)
     distance, end = staff.start_cast(session, target, play_sound=False)
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
 

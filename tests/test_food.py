@@ -63,7 +63,7 @@ from engine.game.item import item_meta, item_stack
 from engine.game.npc_type_decoder import NpcTypeData
 from engine.game.npc_world import Npc, NpcWorld
 from engine.game.movement import process_movement
-from engine.game.player_queue import delay, is_delayed, process_queues
+from engine.game.player_queue import delay, has_action, is_delayed, process_queues, weak_queue
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.game.zone_updates import zone_key
 from engine.packet_handler_registry import PacketHandlerRegistry
@@ -206,7 +206,7 @@ class FoodTests(unittest.TestCase):
         def craft():
             interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("craft-rune"))
             runes.dispatch(self.player, node=air, interaction=interaction)
-            self.assertEqual(self.player.combat.action_delay, self.server.tick + 3)
+            self.assertEqual(self.player.action_delay, self.server.tick + 3)
             self.server.tick += 3
             runes.dispatch(self.player, node=air, interaction=interaction)
 
@@ -378,7 +378,7 @@ class FoodTests(unittest.TestCase):
                 info = dict(x=x, z=z)
                 interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1", 1)
                 hunter._op_check(self.player, info, self.server.tick, interaction)
-                due = self.player.combat.action_delay
+                due = self.player.action_delay
                 self.assertGreater(due, self.server.tick)
                 if interrupted:
                     hunter._remove_trap(trap)
@@ -980,14 +980,16 @@ class FoodTests(unittest.TestCase):
 
     def test_shark_consumes_only_clicked_item_and_extends_pending_swing_once(self):
         self.inv[0] = self.inv[3] = (385, 1)
-        self.player.interaction = SimpleNamespace(action_state=object())
-        self.player.combat.action_delay = 105
+        weak_queue(self.player, "catch", 5, Mock())
+        self.player.interaction = SimpleNamespace()
+        self.player.action_delay = 105
         packets = self.click((3, 385), (0, 385))
         self.assertEqual(self.inv[0], (385, 1))
         self.assertIsNone(self.inv[3])
         self.assertIsNone(self.player.interaction)
+        self.assertFalse(has_action(self.player, "catch"))
         self.assertEqual(self.player.food_delay_until, 103)
-        self.assertEqual(self.player.combat.action_delay, 108)
+        self.assertEqual(self.player.action_delay, 108)
         self.assertEqual(self.player.player_info_state.pending_seq, (829, 0))
         self.assertEqual(self.player.hp, 40)
         self.assertEqual(packets, [
@@ -1003,7 +1005,7 @@ class FoodTests(unittest.TestCase):
         self.inv[3] = (385, 1)
         packets = self.click((3, 385))
         self.assertIsNone(self.inv[3])
-        self.assertEqual(self.player.combat.action_delay, 0)
+        self.assertEqual(self.player.action_delay, -1)
         self.assertEqual(packets, [
             effect_codecs.synth_sound(2393),
             social_codecs.game_message("You eat the shark."),
@@ -1170,7 +1172,7 @@ class FoodTests(unittest.TestCase):
         self.click((0, 385), (1, 3012), (2, 3144), (3, 3144))
         self.assertEqual(self.inv[:4], [None, (3014, 1), None, (3144, 1)])
         self.assertEqual((self.player.hp, self.player.run_energy), (58, 60))
-        self.assertEqual(self.player.combat.action_delay, 106)
+        self.assertEqual(self.player.action_delay, 106)
         self.assertEqual(self.player.karambwan_delay_until, 102)
         self.assertEqual(self.player.potion_delay_until, 103)
         self.server.tick = 102
@@ -1269,12 +1271,14 @@ class FoodTests(unittest.TestCase):
         player = self.player
         self.inv[3] = (13280, 1)
         self.inv[4] = (13329, 1)
-        player.interaction = SimpleNamespace(action_state=object())
+        weak_queue(player, "catch", 5, Mock())
+        player.interaction = SimpleNamespace()
         for interface, slot, item in ((149, 0, 13280), (149, 4, 13329), (150, 3, 13280)):
             with self.subTest(interface=interface, slot=slot):
                 action = client_encoders.if_subop(interface << 16, 6, slot, item, 4)
                 self.assertEqual(self.send_inputs(player, action), [self.snapshot()] if slot == 0 else [])
                 self.assertIsNotNone(player.interaction)
+                self.assertTrue(has_action(player, "catch"))
                 self.assertEqual(player.run_energy, 50)
                 self.assertEqual(player.varps.get_varbit(25), 0)
         packets = self.send_inputs(player, client_encoders.if_subop(149 << 16, 6, 3, 13280, 4))
@@ -1285,6 +1289,7 @@ class FoodTests(unittest.TestCase):
         ])
         self.assertEqual(player.varps.flush_changed(), [])
         self.assertIsNone(player.interaction)
+        self.assertFalse(has_action(player, "catch"))
         self.assertEqual(player.run_energy, 100)
         self.assertEqual(player.stamina_until, 300)
         self.assertEqual(player.player_info_state.pending_seq, (1376, 0))
@@ -1344,8 +1349,9 @@ class FoodTests(unittest.TestCase):
 
     def test_energy_potion_changes_only_the_clicked_dose_before_feedback(self):
         self.inv[0], self.inv[3] = (3012, 1), (3008, 1)
-        self.player.combat.action_delay = 105
-        self.player.interaction = SimpleNamespace(action_state=object())
+        self.player.action_delay = 105
+        weak_queue(self.player, "catch", 5, Mock())
+        self.player.interaction = SimpleNamespace()
         observed = []
         self.player.packet_writer.send_raw.side_effect = lambda *_, **kwargs: observed.append(self.inv[3])
         for tick, item, result, energy, message in (
@@ -1360,9 +1366,10 @@ class FoodTests(unittest.TestCase):
             self.assertEqual(self.inv[0], (3012, 1))
             self.assertEqual(self.inv[3], (result, 1))
             self.assertIsNone(self.player.interaction)
+            self.assertFalse(has_action(self.player, "catch"))
             self.assertEqual(self.player.run_energy, energy)
             self.assertEqual(self.player.potion_delay_until, tick + 3)
-            self.assertEqual(self.player.combat.action_delay, 105)
+            self.assertEqual(self.player.action_delay, 105)
             self.assertEqual(self.player.player_info_state.pending_seq, (829, 0))
             self.assertEqual(packets, [
                 effect_codecs.synth_sound(2401),
@@ -1464,11 +1471,11 @@ class FoodTests(unittest.TestCase):
         self.enter_toa("On a Diet", "Dehydration")
         self.inv[3] = (27323, 1)
         self.player.food_delay_until = 102
-        self.player.combat.action_delay = 101
+        self.player.action_delay = 101
         packets = self.click((3, 27323))
         self.assertEqual(self.inv[3], (27325, 1))
         self.assertEqual(self.player.food_delay_until, 102)
-        self.assertEqual(self.player.combat.action_delay, 101)
+        self.assertEqual(self.player.action_delay, 101)
         self.assertEqual(self.player.potion_delay_until, 103)
         self.assertIn(social_codecs.game_message("You consume the silk dressing."), packets)
         self.assertEqual(packets[-4:], [
@@ -4829,7 +4836,7 @@ class FoodTests(unittest.TestCase):
         self.enter_toa("Dehydration")
         self.inv[1] = (6714, 1)
         self.inv[3] = (27351, 3)
-        self.player.combat.action_delay = self.server.tick + 1
+        self.player.action_delay = self.server.tick + 1
         xp = xp_for_level(60) * 100
         for stat in (STAT_ATTACK, STAT_STRENGTH, STAT_RANGED, STAT_DEFENCE, STAT_MAGIC,
                      STAT_PRAYER, STAT_SAILING):
@@ -4846,7 +4853,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(self.player.stats[STAT_RANGED][0], 70)
         self.assertEqual(self.player.stats[STAT_SAILING][0], 10)
         self.assertEqual(self.player.food_delay_until, self.server.tick + 3)
-        self.assertEqual(self.player.combat.action_delay, self.server.tick + 4)
+        self.assertEqual(self.player.action_delay, self.server.tick + 4)
         self.assertIn(self.update(3), packets)
         self.assertIn(social_codecs.game_message("You eat the honey locust."), packets)
         self.assertNotIn(social_codecs.game_message("It heals some health."), packets)

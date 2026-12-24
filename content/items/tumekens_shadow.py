@@ -219,7 +219,7 @@ class TumekensShadow(MagicWeapon):
 
         if charge.fully_uncharged:
             mes(session, "Your Tumeken's shadow has run out of charges.")
-        manager.set_next_attack_delay(state, tick, ATTACK_SPEED)
+        manager.set_next_attack_delay(session, tick, ATTACK_SPEED)
 
         _play_area_sound(session, session, CAST_SOUND)
         _play_player_anim(session, state, CAST_ANIMATION, ANIM_PRIO_ATTACK)

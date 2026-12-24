@@ -191,8 +191,8 @@ class WeaponAttackManager:
         self.queue_magic_hit = spell_attack_manager.queue_magic_hit
 
     @staticmethod
-    def set_next_attack_delay(st, tick, cycles):
-        st.action_delay = tick + cycles
+    def set_next_attack_delay(session, tick, cycles):
+        session.action_delay = tick + cycles
 
     @staticmethod
     def continue_combat(session):

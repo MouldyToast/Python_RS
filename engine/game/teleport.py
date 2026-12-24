@@ -6,7 +6,6 @@ from api.player_output.output import _play_player_anim, _send_player_spotanim, c
 from api.player_output.ui_api import mes
 from engine.game import player_queue
 from engine.game.movement import telejump
-from engine.interact.interaction_state import cancel_interaction_action
 from engine.routefinder.collision_flags import BLOCK_PLAYERS, BLOCK_TILE
 from engine.routefinder.line_validator import has_line_of_walk
 
@@ -72,7 +71,7 @@ def standard_teleport(session, x, z, level=0, *, tele_type=TeleportType.STANDARD
     if player_queue.is_delayed(session) or not can_teleport(session, tele_type, still_valid=still_valid):
         return False
 
-    cancel_interaction_action(session)
+    player_queue.clear_weak_actions(session)
     _play_player_anim(session, session.combat, start_anim, prio=0, delay=anim_delay)
     _send_player_spotanim(session, gfx, height=gfx_height)
     player_queue.delay(session, delay)

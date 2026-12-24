@@ -73,7 +73,7 @@ class ObligatorTests(WeaponTestCase):
             self.assertTrue(self.attack(primary))
             refresh.assert_called_once_with(self.server.combat_system.equip_ctx, self.session,
                                             preserve_special=True)
-        self.assertEqual(self.session.combat.action_delay, 105)
+        self.assertEqual(self.session.action_delay, 105)
         anim.assert_called_once()
         self.assertEqual(anim.call_args.args[2], 15131)
         graphic.assert_called_once_with(self.session, 4425)
@@ -98,7 +98,7 @@ class ObligatorTests(WeaponTestCase):
             primary = self.npc(1, 3201)
             self.assertTrue(self.attack(primary))
         self.assert_bound_hits(primary)
-        self.assertEqual(self.session.combat.action_delay, 103)
+        self.assertEqual(self.session.action_delay, 103)
         self.assertEqual(charges(self.session.worn[3]), 2)
         self.assertEqual(anim.call_args.args[2], 15130)
         graphic.assert_not_called()

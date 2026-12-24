@@ -105,7 +105,7 @@ class ZoryasTome(MagicWeapon):
             session.varps.set_varp(refs.varps.sa_attack, 0)
             _flush_varps(session)
 
-        state.action_delay = tick + (2 if buffed else ATTACK_SPEED)
+        session.action_delay = tick + (2 if buffed else ATTACK_SPEED)
         anim, female_anim, start, female_start, travel, impact = SPECIAL if special else STANDARD
         female = session.player_info_state.gender == 1
         _play_player_anim(session, state, female_anim if female else anim, ANIM_PRIO_ATTACK)

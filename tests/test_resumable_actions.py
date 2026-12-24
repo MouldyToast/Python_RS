@@ -38,13 +38,13 @@ class ResumableActionTests(TestCase):
     def test_patch_wait_keeps_only_the_countdown_passes_alive(self):
         farming = FarmingPlugin()
         farming.server = SimpleNamespace(tick=10)
-        self.player.combat = SimpleNamespace(action_delay=0)
+        self.player.action_delay = -1
         interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("rake"))
         interaction.keep_alive = Mock(wraps=interaction.keep_alive)
         for tick in (10, 11, 12):
             farming.server.tick = tick
             self.assertEqual(farming._begin(self.player, interaction, ticks=2), tick < 12)
-            self.assertEqual(self.player.combat.action_delay, 12)
+            self.assertEqual(self.player.action_delay, 12)
         self.assertEqual(interaction.keep_alive.call_count, 2)
 
     def test_movement_started_by_cleanup_keeps_its_wait(self):

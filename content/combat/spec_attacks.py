@@ -58,13 +58,13 @@ def try_spec_attack(server, equipment, npc_combat, session, st, npc,
     fx = equipment.weapon_fx(weapon_id)
     com_mode = session.varps.get_varp(refs.varps.com_mode)
     rapid = mode == "ranged" and equipment.ranged_fight_style(weapon_id, com_mode).name == "rapid"
-    st.action_delay = tick + (max(1, fx.speed - 1) if rapid
+    session.action_delay = tick + (max(1, fx.speed - 1) if rapid
                               else fx.speed)
 
     logger.info(f"[{session.username}] spec '{spec.name}' "
                 f"energy {current}-{energy}={current - energy} "
                 f"weapon={equipment.name(weapon_id)} "
-                f"next_swing=tick {st.action_delay}")
+                f"next_swing=tick {session.action_delay}")
 
     if custom is not None:
         return custom(server, equipment, npc_combat, session, st,

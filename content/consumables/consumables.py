@@ -486,8 +486,8 @@ class ConsumablesPlugin(PluginScript):
     @staticmethod
     def _push_action_delay(session, tick, delay):
         combat = session.combat
-        if combat.action_delay > tick or combat.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick:
-            combat.action_delay = max(combat.action_delay, tick) + delay
+        if session.action_delay > tick or combat.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick:
+            session.action_delay = max(session.action_delay, tick) + delay
 
     def _deny(self, session, slot=-1, obj_id=-1, **_):
         msg = INEDIBLE_FOODS.get(obj_id) or "Nothing interesting happens."

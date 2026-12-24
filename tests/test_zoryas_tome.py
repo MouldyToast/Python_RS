@@ -43,7 +43,7 @@ class ZoryasTomeTest(WeaponTestCase):
             patch(module + "monotonic", return_value=100) as clock,
         ):
             self.assertTrue(self.weapon.attack(self.player, self.npc, attack, 10))
-            self.assertEqual(state.action_delay, 13)
+            self.assertEqual(self.player.action_delay, 13)
             self.assertEqual(self.player.varps.get_varp(300), 500)
             self.assertIsNone(state.zoryas_flow)
             self.assertEqual(anim.call_args.args[2], 15147)
@@ -67,7 +67,7 @@ class ZoryasTomeTest(WeaponTestCase):
             self.assertEqual(state.zoryas_flow, tome.Flow(3, 130))
             clock.return_value = 101
             self.assertTrue(self.weapon.attack(self.player, self.npc, attack, 13))
-            self.assertEqual(state.action_delay, 15)
+            self.assertEqual(self.player.action_delay, 15)
             self.assertEqual(self.player.worn[3][0], tome.UNCHARGED)
             self.assertEqual(self.player.worn[3].meta, {"copy": 7})
             self.assertEqual(anim.call_args.args[2], 15146)

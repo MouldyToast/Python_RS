@@ -39,6 +39,9 @@ class Player:
     hp: int = 10
     max_hp: int = 10
     combat: object = None
+    # Transient map-clock deadlines shared across attacks and skills.
+    action_delay: int = -1
+    skill_anim_delay: int = -1
     _autocast_defensive: object = None
     _path: object = None
     _route: object = None

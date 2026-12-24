@@ -105,7 +105,7 @@ class BlowpipeTests(WeaponTestCase):
             self.assertFalse(try_spec_attack(None, self.equipment, defs, session, state, npc, "ranged", 100))
             self.assertEqual((values[300], values[301]), (500, 0))
             self.assertEqual(sounds.call_args_list, [call(session, 2696), call(session, 800, delay=32)])
-            self.assertEqual(state.action_delay, 102)
+            self.assertEqual(session.action_delay, 102)
             self.assertTrue(state.pending_hits[0].venomous)
             self.assertEqual(state.pending_hits[0].target_life, (npc, 0))
             self.assertEqual(defs._pvn_ranged_accuracy.roll_ranged_accuracy.call_args.kwargs["special_multiplier"], 2.0)
@@ -143,7 +143,7 @@ class BlowpipeTests(WeaponTestCase):
               patch("api.combat.ranged.blowpipe.random.randrange", return_value=1)):
             self.assertTrue(try_spec_attack(None, self.equipment, defs, session, state, npc, "ranged", 100))
         self.assertEqual(values, {43: 0, 300: 0, 301: 0})
-        self.assertEqual(state.action_delay, 103)
+        self.assertEqual(session.action_delay, 103)
         self.assertEqual(projectile.call_args.args[1].end_coord, (0, 3197, 3201))
         self.assertEqual(worn[3][0], 28688)
         self.assertEqual(BlowpipeState.read(worn[3]), BlowpipeState(9, 11230, 1))

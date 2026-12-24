@@ -15,7 +15,7 @@ class SoulreaperAxeTests(WeaponTestCase):
     def setUp(self):
         self.varps = {43: 0, 300: 0, 301: 0}
         self.session = SimpleNamespace(
-            username="test", worn=[None] * 14, combat=CombatState(), player_index=1,
+            username="test", action_delay=-1, worn=[None] * 14, combat=CombatState(), player_index=1,
             varps=Mock(get_varp=lambda key: self.varps.get(key, 0), set_varp=self.varps.__setitem__),
         )
 
@@ -62,7 +62,7 @@ class SoulreaperAxeTests(WeaponTestCase):
                 spot.assert_called_once_with(player, graphic)
                 self.assertEqual((self.varps[300], self.varps[301], self.varps[3784]), (0, 0, 0))
                 self.assertEqual(player.combat.soulreaper_decay_tick, 0)
-                self.assertEqual(player.combat.action_delay, 105)
+                self.assertEqual(player.action_delay, 105)
                 hit = player.combat.pending_hits.pop()
                 self.assertEqual((hit.damage, hit.delay, hit.target_life),
                                  (52, 1, (target, target.spawn_generation)))

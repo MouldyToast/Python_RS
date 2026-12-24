@@ -487,7 +487,7 @@ class MagicPlugin(PluginScript):
 
     def _launch_teleport(self, session, destination, fx, *, radius=0, cast_xp=0):
         self._interrupt_for_cast(session)
-        session.combat.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
+        session.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
         _play_player_anim(session, session.combat, fx.anim, prio=0)
         _send_player_spotanim(session, fx.spotanim, height=fx.spotanim_height)
         _synth_sound(session, TELEPORT_SOUND)
@@ -532,7 +532,7 @@ class MagicPlugin(PluginScript):
         origin = session.cur_x, session.cur_z, session.cur_level
         cast = _HomeTeleport(tele, origin, self.server.tick, session.combat.damage_taken)
         session.magic_home_tele = cast
-        session.combat.action_delay = cast.deadline
+        session.action_delay = cast.deadline
         self._home_stage(session, 0)
 
     @staticmethod
@@ -548,10 +548,10 @@ class MagicPlugin(PluginScript):
         if cast is None:
             return
         session.magic_home_tele = None
-        if session.combat.action_delay != cast.deadline:
+        if session.action_delay != cast.deadline:
             return
         if not landed:
-            session.combat.action_delay = 0
+            session.action_delay = -1
         if session.logged_in:
             if session.combat.dying_ticks < 0:
                 session.player_info_state.set_sequence(-1)
@@ -564,7 +564,7 @@ class MagicPlugin(PluginScript):
         combat = session.combat
         moved = cast.origin != (session.cur_x, session.cur_z, session.cur_level)
         if (not session.logged_in or session.hp <= 0 or combat.dying_ticks >= 0
-                or combat.damage_taken != cast.damage_taken or combat.action_delay != cast.deadline
+                or combat.damage_taken != cast.damage_taken or session.action_delay != cast.deadline
                 or moved or session.interaction is not None or self._home_blocked(session)):
             self._end_home_teleport(session)
             return
@@ -586,7 +586,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
 
         inv = _get_inv(session)
@@ -625,7 +625,7 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         run_client_script(session, CS2_TOPLEVEL_SIDEBUTTON_SWITCH,
                           SPELLBOOK_SIDE_TAB)
-        st.action_delay = tick + standard_defs.ENCHANT_DELAY
+        session.action_delay = tick + standard_defs.ENCHANT_DELAY
 
     # ════════════════════════════════════════════════════════════════
     # Sitting M2 — Superheat Item
@@ -636,7 +636,7 @@ class MagicPlugin(PluginScript):
                         gold_bar_id, slot, target_id):
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
 
         inv = _get_inv(session)
@@ -724,7 +724,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
 
         inv = _get_inv(session)
@@ -747,12 +747,12 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session, standard_defs.BONES_GFX)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, f"You convert {len(slots)} x bones to {noun}.")
-        st.action_delay = tick + standard_defs.BONES_DELAY
+        session.action_delay = tick + standard_defs.BONES_DELAY
 
     def _op_bolt_menu(self, session, entries, op):
         if op != 1:
             return
-        if session.combat.action_delay > self.server.tick:
+        if session.action_delay > self.server.tick:
             return
         inv = _get_inv(session)
         options = [
@@ -820,7 +820,7 @@ class MagicPlugin(PluginScript):
         tick = self.server.tick
         elapsed = tick - start_tick + 1
         moved = anchor != (session.cur_x, session.cur_z, session.cur_level)
-        combat.action_delay = max(combat.action_delay, tick + 2)
+        session.action_delay = max(session.action_delay, tick + 2)
         if not moved and elapsed % lunar_defs.DREAM_HEAL_INTERVAL == 0:
             heal_hitpoints(session, 1)
         if moved or session.hp >= session.max_hp:
@@ -898,7 +898,7 @@ class MagicPlugin(PluginScript):
             return
 
         tg = standard_defs.TELEGRAB
-        session.combat.action_delay = self.server.tick + tg.delay
+        session.action_delay = self.server.tick + tg.delay
         session.player_info_state.set_face_square(obj.x, obj.z)
         _play_player_anim(session, session.combat, tg.cast_anim, prio=0)
         _send_player_spotanim(session, tg.cast_gfx, height=standard_defs.GFX_HEIGHT)
@@ -939,7 +939,7 @@ class MagicPlugin(PluginScript):
         if self.runes.attempt_cast(session, spell).is_failure:
             return
 
-        session.combat.action_delay = self.server.tick + sd.TELEOTHER_DELAY
+        session.action_delay = self.server.tick + sd.TELEOTHER_DELAY
         session.player_info_state.set_face_square(target.cur_x, target.cur_z)
         _play_player_anim(session, session.combat, sd.TELEOTHER_ANIM, prio=0)
         _send_player_spotanim(session, sd.TELEOTHER_GFX)
@@ -964,7 +964,7 @@ class MagicPlugin(PluginScript):
         if info.get("component") != spell.component:
             mes(session, standard_defs.ORB_NOTHING_MSG)
             return
-        if session.combat.action_delay > self.server.tick:
+        if session.action_delay > self.server.tick:
             return
         orbs = inv_count(_get_inv(session), self._stafforb_id)
         if not orbs:
@@ -1096,7 +1096,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1123,7 +1123,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, ld.HUMIDIFY_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "Moisture fills your inventory.")
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     # ── Recharge Dragonstone ──────────────────────────────────────
 
@@ -1132,7 +1132,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1159,7 +1159,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, ld.RECHARGE_DS_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "You recharge all your dragonstone jewellery.")
-        st.action_delay = tick + 3
+        session.action_delay = tick + 3
 
     # ── Tan Leather ───────────────────────────────────────────────
 
@@ -1168,7 +1168,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1198,7 +1198,7 @@ class MagicPlugin(PluginScript):
                               height=ld.TAN_LEATHER_GFX_HEIGHT)
         _synth_sound(session, ld.TAN_LEATHER_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
-        st.action_delay = tick + 3
+        session.action_delay = tick + 3
 
     # ── Spin Flax ─────────────────────────────────────────────────
 
@@ -1207,7 +1207,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1233,7 +1233,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, ld.SPIN_FLAX_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         _add_xp(session, STAT_CRAFTING, spun * 15 * 100)
-        st.action_delay = tick + 3
+        session.action_delay = tick + 3
 
     # ── Superglass Make ───────────────────────────────────────────
 
@@ -1242,7 +1242,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1290,7 +1290,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, ld.SUPERGLASS_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         _add_xp(session, STAT_CRAFTING, craft_xp_centi)
-        st.action_delay = tick + 3
+        session.action_delay = tick + 3
 
     # ── Hunter Kit ────────────────────────────────────────────────
 
@@ -1299,7 +1299,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1318,7 +1318,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, ld.HUNTER_KIT_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "A hunter kit was added to your inventory.")
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     # ── Geomancy (stub — farming interface deferred) ──────────────
 
@@ -1327,7 +1327,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         cancel_target(session)
@@ -1340,7 +1340,7 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "The farming overview interface requires the "
                      "farming system to display patch status.")
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     def _cast_dream(self, session, spell, op):
         combat = session.combat
@@ -1357,16 +1357,15 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         session.dream_state = ((session.cur_x, session.cur_z, session.cur_level), tick)
         _play_player_anim(session, combat, lunar_defs.DREAM_SLEEP_ANIM, prio=0)
-        combat.action_delay = tick + 2
+        session.action_delay = tick + 2
 
     # ── Bake Pie (repeating queued cast) ──────────────────────────
 
     def _cast_bake_pie(self, session, spell, op):
         if op != 1:
             return
-        st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         if not self._has_bakeable_pie(session):
@@ -1417,9 +1416,8 @@ class MagicPlugin(PluginScript):
     def _cast_string_jewel(self, session, spell, op):
         if op != 1:
             return
-        st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
 
@@ -1463,7 +1461,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         inv = _get_inv(session)
@@ -1497,14 +1495,14 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         run_client_script(session, CS2_TOPLEVEL_SIDEBUTTON_SWITCH,
                           SPELLBOOK_SIDE_TAB)
-        st.action_delay = tick + 3
+        session.action_delay = tick + 3
 
     # ── stub with fx (farming-dependent spells) ───────────────────
 
     def _cast_stub_with_fx(self, session, spell, msg):
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         cancel_target(session)
         if self.runes.attempt_cast(session, spell).is_failure:
@@ -1514,7 +1512,7 @@ class MagicPlugin(PluginScript):
                               height=lunar_defs.FX.spotanim_height)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, msg)
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     def _register_utility(self, bus, registry, by_sym):
         count = 0
@@ -1612,7 +1610,7 @@ class MagicPlugin(PluginScript):
 
     def _can_cast(self, session, op=1):
         combat = session.combat
-        return (op == 1 and combat.action_delay <= self.server.tick and not is_delayed(session)
+        return (op == 1 and session.action_delay <= self.server.tick and not is_delayed(session)
                 and session.hp > 0 and combat.dying_ticks < 0)
 
     def _can_cast_lunar_aid(self, session, op, target):
@@ -1645,7 +1643,7 @@ class MagicPlugin(PluginScript):
         if not self._begin_cast(session, spell):
             return
         combat.charge_until = tick + standard_defs.CHARGE_DURATION
-        combat.action_delay = tick + standard_defs.CHARGE_DELAY
+        session.action_delay = tick + standard_defs.CHARGE_DELAY
         _play_player_anim(session, combat, standard_defs.CHARGE_ANIM, prio=0)
         _send_player_spotanim(session, standard_defs.CHARGE_GFX, height=standard_defs.CHARGE_GFX_HEIGHT)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
@@ -1669,7 +1667,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, lunar_defs.MAGIC_IMBUE_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "You are charged to combine runes!")
-        session.combat.action_delay = self.server.tick + 3
+        session.action_delay = self.server.tick + 3
 
     def _cast_vengeance(self, session, spell, op=1, *, target=None):
         if not self._can_cast_lunar_aid(session, op, target):
@@ -1702,7 +1700,7 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         if target is not None:
             mes(target, "You have the power of vengeance!")
-        session.combat.action_delay = tick + (3 if target is None else 5)
+        session.action_delay = tick + (3 if target is None else 5)
 
     def _cast_cure(self, session, spell, op=1, *, target=None, group=False):
         if not self._can_cast_lunar_aid(session, op, target):
@@ -1745,7 +1743,7 @@ class MagicPlugin(PluginScript):
         elif target is not None:
             mes(target, f"Your afflictions have been cured by {session.username}.")
             mes(session, f"You have cured the afflictions of {target.username}.")
-        session.combat.action_delay = self.server.tick + (3 if self_cast else 5)
+        session.action_delay = self.server.tick + (3 if self_cast else 5)
 
     @staticmethod
     def _healing_shares(targets, available):
@@ -1809,12 +1807,12 @@ class MagicPlugin(PluginScript):
         else:
             mes(session, f"You transfer some of your health to {target.username}.")
             mes(target, feedback)
-        session.combat.action_delay = self.server.tick + (7 if group else 5)
+        session.action_delay = self.server.tick + (7 if group else 5)
 
     def _cast_energy_transfer(self, session, target, spell):
         combat = session.combat
         tick = self.server.tick
-        if combat.action_delay > tick or combat.dying_ticks >= 0:
+        if session.action_delay > tick or combat.dying_ticks >= 0:
             return
         if not self._check_lunar_def(session):
             return
@@ -1837,7 +1835,7 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, f"You transfer your energy to {target.username}.")
         mes(target, f"{session.username} has transferred their energy to you.")
-        combat.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     # ── NPC Contact (stub — opens interface 75) ───────────────────
 
@@ -1846,7 +1844,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         if not self._check_lunar_def(session):
             return
@@ -1860,7 +1858,7 @@ class MagicPlugin(PluginScript):
         _synth_sound(session, ld.NPC_CONTACT_SOUND)
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "NPC Contact dialog is not yet implemented.")
-        st.action_delay = tick + 10
+        session.action_delay = tick + 10
 
     # ── Monster Examine (npc_t) ───────────────────────────────────
 
@@ -1869,7 +1867,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         if not self._check_lunar_def(session):
             return
@@ -1889,14 +1887,14 @@ class MagicPlugin(PluginScript):
             else "unknown"
         mes(session, f"Monster: {npc.name} — HP: {hp_text}, "
                      f"Combat level: {getattr(npc, 'combat_level', '?')}")
-        st.action_delay = tick + 8
+        session.action_delay = tick + 8
 
     # ── Stat Spy (player_t) ───────────────────────────────────────
 
     def _cast_stat_spy(self, session, target, spell):
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         ld = lunar_defs
         cancel_target(session)
@@ -1921,12 +1919,12 @@ class MagicPlugin(PluginScript):
         mes(session, f"{target.username}'s stats: "
                      + " / ".join(f"{n}:{v}"
                                   for n, v in zip(names, vals)))
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     def _cast_spellbook_swap(self, session, spell, op):
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         if not self._check_lunar_def(session):
             return
@@ -1952,7 +1950,7 @@ class MagicPlugin(PluginScript):
                       revert_at=tick + ld.SPELLBOOK_SWAP_DURATION)
         mes(session, "You have 2 minutes before your spellbook "
                      "changes back!")
-        st.action_delay = tick + 10
+        session.action_delay = tick + 10
 
     # ── Boost Potion Share (spell-on-item) ────────────────────────
 
@@ -1961,7 +1959,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         if not self._check_lunar_def(session):
             return
@@ -1982,7 +1980,7 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "Potion sharing requires the consumable "
                      "system integration.")
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     # ── Stat Restore Pot Share (spell-on-item) ────────────────────
 
@@ -1991,7 +1989,7 @@ class MagicPlugin(PluginScript):
             return
         st = session.combat
         tick = self.server.tick
-        if st.action_delay > tick:
+        if session.action_delay > tick:
             return
         if not self._check_lunar_def(session):
             return
@@ -2009,7 +2007,7 @@ class MagicPlugin(PluginScript):
         _add_xp(session, STAT_MAGIC, int(round(spell.cast_xp * 100)))
         mes(session, "Potion sharing requires the consumable "
                      "system integration.")
-        st.action_delay = tick + 5
+        session.action_delay = tick + 5
 
     def _tick_spellbook_swap(self, session):
         revert = getattr(session, "spellbook_swap_revert", 0)
@@ -2089,7 +2087,7 @@ class MagicPlugin(PluginScript):
         _play_player_anim(session, session.combat, arceuus_defs.OFFERING_ANIM, prio=0)
         _send_player_spotanim(session, graphic)
         _synth_sound(session, sound)
-        session.combat.action_delay = self.server.tick + 3
+        session.action_delay = self.server.tick + 3
 
     @staticmethod
     def _cleanable_herbs(session):
@@ -2116,7 +2114,7 @@ class MagicPlugin(PluginScript):
         _play_player_anim(session, session.combat, arceuus_defs.DEGRIME_PREPARE_ANIM, prio=0)
         prepare = arceuus_defs.DEGRIME_PREPARE_TICKS + 1
         delay(session, prepare)
-        session.combat.action_delay = self.server.tick + prepare + arceuus_defs.DEGRIME_CAST_TICKS
+        session.action_delay = self.server.tick + prepare + arceuus_defs.DEGRIME_CAST_TICKS
 
     def _tick_degrime(self, session):
         pending = getattr(session, "degrime_pending", None)
@@ -2175,7 +2173,7 @@ class MagicPlugin(PluginScript):
         _send_player_spotanim(session, arceuus_defs.VILE_VIGOUR_GFX)
         _synth_sound(session, arceuus_defs.VILE_VIGOUR_SOUND)
         start_spell_timer(session, cooldown, self.server.tick + arceuus_defs.VILE_VIGOUR_COOLDOWN_TICKS)
-        combat.action_delay = tick + 3
+        session.action_delay = tick + 3
 
     def _begin_arceuus_buff(self, session, spell, op, cooldown=None, *, cooldown_message=None):
         if not self._can_cast(session, op):
@@ -2186,7 +2184,7 @@ class MagicPlugin(PluginScript):
         if not self._begin_cast(session, spell):
             return False
         _add_xp(session, STAT_MAGIC, round(spell.cast_xp * 100))
-        session.combat.action_delay = self.server.tick + 3
+        session.action_delay = self.server.tick + 3
         return True
 
     def _cast_mark_of_darkness(self, session, spell, op):

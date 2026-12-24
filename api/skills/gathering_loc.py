@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import _play_player_anim, _synth_sound
 from api.player_output.ui_api import mes
-from api.skills.gathering_attempt import gathering_attempt
+from api.skills.gathering_attempt import arm_swing, swing_due
 from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
@@ -15,8 +15,6 @@ from engine.game.inv import _get_inv, inv_add, inv_send
 from engine.world import current_world
 
 logger = logging.getLogger("rsprox.skills")
-
-GATHER_CYCLE = 3         # rsmod: actionDelay = mapClock + 3
 
 
 @dataclass(frozen=True)
@@ -229,12 +227,6 @@ class GatheringLocPlugin(SkillPlugin):
                 product=self._product_name(entry)))
             return
 
-        tool = best_tool(session, level, self._tools)
-        if tool is None:
-            for line in self.TOOL_MSG:
-                mes(session, line)
-            return
-
         inv = _get_inv(session)
         if inv.free_space() <= 0:
             mes(session, self.FULL_MSG.format(
@@ -243,18 +235,27 @@ class GatheringLocPlugin(SkillPlugin):
                 _synth_sound(session, self.FULL_SOUND)
             return
 
-        def swing(roll_due):
-            gathered = False
-            if roll_due:
-                low, high = entry.rates.get(tool.obj_id, (0, 0))
-                gathered = stat_random(
-                    session, self.STAT, low, high, self.rng,
-                    current_world().invisible_levels.get(session, self.STAT))
-                session.combat.action_delay = tick + self._cycle_ticks(tool)
-            return self._finish_swing(session, info, entry, inv, tick, gathered)
+        if not arm_swing(session, interaction, tick):
+            return
+        tool = best_tool(session, level, self._tools)
+        if tool is None:
+            for line in self.TOOL_MSG:
+                mes(session, line)
+            return
 
-        gathering_attempt(session, interaction, tick, tool, self.SWING_MSG,
-                          cycle=GATHER_CYCLE, on_tick=swing)
+        due = swing_due(session, interaction, tick, tool, self.SWING_MSG,
+                        pick_delay=self._pick_delay(tool))
+        if session.interaction is not interaction:
+            return
+        gathered = False
+        if due:
+            low, high = entry.rates.get(tool.obj_id, (0, 0))
+            gathered = stat_random(
+                session, self.STAT, low, high, self.rng,
+                current_world().invisible_levels.get(session, self.STAT))
+        if self._finish_swing(session, info, entry, inv, tick, gathered):
+            if session.interaction is interaction:
+                interaction.keep_alive()
 
     def _finish_swing(self, session, info, entry, inv, tick, gathered):
         node = entry.node
@@ -311,13 +312,12 @@ class GatheringLocPlugin(SkillPlugin):
                 info["x"], info["z"], session.cur_level, entry.loc_id, entry.depleted_id, duration=ticks):
             return
         _play_player_anim(session, session.combat, -1, prio=0)
-        session.combat.skill_anim_delay = 0
         if self.DEPLETE_SOUND is not None:
             _synth_sound(session, self.DEPLETE_SOUND)
 
-    def _cycle_ticks(self, tool):
-        """Mining can shorten the next cycle with a faster pickaxe."""
-        return GATHER_CYCLE
+    def _pick_delay(self, tool):
+        """Only Mining rearms on the roll itself."""
+        return None
 
     def _skill_name(self):
         from api.stats.stats import STAT_NAMES

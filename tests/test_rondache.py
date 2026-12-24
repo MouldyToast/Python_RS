@@ -17,7 +17,7 @@ class RondacheTests(TestCase):
         self.varps = {300: 650, 301: 1}
         self.session = SimpleNamespace(
             cur_x=3200, cur_z=3200, cur_level=0, player_index=1,
-            combat=CombatState(target_index=17, action_delay=999),
+            combat=CombatState(target_index=17), action_delay=999,
             worn=[None] * 14, stats={0: [80, 0]},
             varps=SimpleNamespace(get_varbit=lambda id: self.varbits.get(id, 0),
                                   set_varbit=self.varbits.__setitem__, get_varp=self.varps.get),
@@ -88,7 +88,7 @@ class RondacheTests(TestCase):
             self.assertEqual(self.varbits[16438], 0)
             self.assertEqual(self.varps, {300: 650, 301: 1})
             state = self.session.combat
-            self.assertEqual(state.action_delay, 999)
+            self.assertEqual(self.session.action_delay, 999)
             apply_pending_hits(server, None, None, self.session, state, 50)
             land.assert_not_called()
             apply_pending_hits(server, None, None, self.session, state, 51)

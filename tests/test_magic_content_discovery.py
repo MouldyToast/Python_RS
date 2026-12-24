@@ -199,11 +199,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         player.varps.get_varbit = lambda _: 0
         inv = _get_inv(player)
         inv[:4] = [(946, 1), (1323, 1), (561, 2), (554, 10)]
-        player.combat.action_delay = 101
+        player.action_delay = 101
         self.queue_alchemy(player, "21_low_alchemy", 0)
         self.queue_alchemy(player, "55_high_alchemy", 1)
         self.tick(player)
-        player.combat.action_delay = 102
+        player.action_delay = 102
         self.tick(player)
         self.assertTrue(ui_api.has_modal(player))
         self.assertEqual(inv[1], (1323, 1))
@@ -212,7 +212,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[0], (946, 1))
         self.assertEqual(inv[1][0], 995)
         self.assertEqual(inv[2], (561, 1))
-        self.assertEqual(player.combat.action_delay, 107)
+        self.assertEqual(player.action_delay, 107)
 
     def test_alchemy_close_or_changed_slot_prevents_payment(self):
         player = self.lunar_player()
@@ -220,14 +220,14 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         inv = _get_inv(player)
         inv[0] = (946, 1)
         with patch("content.skills.magic.alchemy._send_inv") as resend:
-            player.combat.action_delay = 101
+            player.action_delay = 101
             self.queue_alchemy(player, "21_low_alchemy", 0)
             ui_api.if_close(player, self.bus, from_overlay=True)
             self.assertFalse(ui_api.has_modal(player))
             self.server.tick = 101
             self.tick(player)
             resend.assert_not_called()
-            player.combat.action_delay = 103
+            player.action_delay = 103
             self.queue_alchemy(player, "55_high_alchemy", 0)
             inv[0] = (1323, 1)
             self.server.tick = 103
@@ -354,7 +354,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertIsNone(player.interaction)
         self.assertIsNone(player.combat.target_index)
         self.assertIsNone(player.combat.cast_spell)
-        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.action_delay, 103)
         self.assertEqual(player.player_info_state.pending_seq, (4411, 0))
         inv = _get_inv(player)
         self.assertEqual(inv[:4], [(9075, 2), (564, 2), (563, 3), (557, 20)])
@@ -404,7 +404,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(caster, 114, target)
         self.assert_cured(target, poison_immunity=200)
         self.assertEqual(caster.varps.get_varp(POISON_VARP), 20)
-        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.action_delay, 105)
         self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
         inv = _get_inv(caster)
         self.assertEqual(inv[:4], [(9075, 3), (564, 4), (563, 3), (557, 10)])
@@ -447,7 +447,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertEqual(player.varps.get_varp(POISON_VARP), 20)
         inv = _get_inv(caster)
         self.assertEqual(inv[:4], [(9075, 2), (564, 2), (563, 2), (557, 20)])
-        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.action_delay, 105)
         self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
         self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -470,7 +470,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 social_codecs.game_message(message),
             ])
             self.assertIs(caster.interaction, action)
-            self.assertEqual(caster.combat.action_delay, 0)
+            self.assertEqual(caster.action_delay, -1)
 
     def test_cure_rejects_unavailable_players(self):
         for reason in ("logout", "loading", "dead", "dying", "missing", "invisible", "plane", "self"):
@@ -495,7 +495,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 if reason not in ("invisible", "self"):
                     self.cast(caster, 122)
                 self.assertEqual(list(_get_inv(caster)), before)
-                self.assertEqual(caster.combat.action_delay, 0)
+                self.assertEqual(caster.action_delay, -1)
                 self.assertEqual(target.varps.get_varp(POISON_VARP), 20)
                 target.packet_writer.send_raw.assert_not_called()
 
@@ -545,7 +545,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(79) * 100)
                 self.assertEqual(player.varps.get_varp(POISON_VARP), 20)
                 self.assertEqual(player.combat.poison_next_tick, 100)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertIs(player.interaction, None if reason in ("magic", "book", "runes") else action)
 
     def arceuus_player(self):
@@ -609,7 +609,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(inv[4:10], [(526, 1), None, (536, 1), None, (25775, 1), (4834, 1)])
         self.assertEqual(player.stats[STAT_PRAYER], [16, prayer_xp + 43500])
         self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(92) + 175) * 100)
-        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.action_delay, 103)
         self.assertEqual(player.varps.get_varbit(12423), 1)
         self.server.tick = 109
         player.interaction = action = object()
@@ -673,7 +673,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 if reason == "delay":
                     delay(player, 1)
                 elif reason == "action":
-                    player.combat.action_delay = 101
+                    player.action_delay = 101
                 elif reason == "dying":
                     player.combat.dying_ticks = 0
                 elif reason == "dead":
@@ -995,7 +995,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast(restored, child)
                 self.assertEqual(restored.packet_writer.send_raw.call_args.args, social_codecs.game_message(
                     f"You need to wait another {wait} to cast this spell."))
-                self.assertEqual(restored.combat.action_delay, 0)
+                self.assertEqual(restored.action_delay, -1)
                 self.assertEqual(restored.varps.get_varp(892), minute)
         self.approach_tick(restored, loader)
         self.assertEqual(restored.varps.get_varp(892), minute)
@@ -1020,7 +1020,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast(player, 6)
                 self.send_input(player, *encode_game_click(MoveGameClick(x + 1, z, 0)))
                 self.assertIsNone(player.magic_home_tele)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
                 self.assertIn(effect_codecs.player_spot(1, -1, 0, 0, 0),
                               [c.args for c in player.packet_writer.send_raw.call_args_list])
@@ -1058,11 +1058,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.approach_tick(player, loader)
                     self.assertEqual(player.target_x, target.cur_x)
                 elif reason == "new_action":
-                    player.combat.action_delay = self.server.tick + 10
+                    player.action_delay = self.server.tick + 10
                     player.player_info_state.set_sequence(714)
                     self.tick(player)
                     self.assertEqual(player.player_info_state.pending_seq, (714, 0))
-                    self.assertEqual(player.combat.action_delay, self.server.tick + 9)
+                    self.assertEqual(player.action_delay, self.server.tick + 9)
                 elif reason == "logout":
                     logout = PlayerLogoutProcess(self.server._players, Mock(), None, self.bus)
                     logout.queue_logout(player)
@@ -1082,7 +1082,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertIsNone(player.magic_home_tele)
                 self.assertEqual(player.varps.get_varp(892), 0)
                 if reason != "new_action":
-                    self.assertEqual(player.combat.action_delay, 0)
+                    self.assertEqual(player.action_delay, -1)
 
     def test_home_teleport_refuses_unavailable_player_without_taking_route(self):
         for reason in ("moving", "combat", "dying", "delayed"):
@@ -1099,7 +1099,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast(player, 6)
                 self.assertIsNone(getattr(player, "magic_home_tele", None))
                 self.assertEqual(player.varps.get_varp(892), 0)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 if reason == "moving":
                     self.approach_tick(player, loader)
                     self.assertEqual(player.target_x, target.cur_x)
@@ -1146,7 +1146,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.approach_tick(player, loader)
                 self.assertEqual(list(_get_inv(player)), before)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(90) * 100)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertIsNone(player.interaction)
                 self.assertEqual(player.cur_x, start - 1 if reason in ("walk", "follow") else start)
                 self.assertEqual(player.target_x, start - 3 if reason == "follow" else -1)
@@ -1198,7 +1198,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     logout.queue_logout(target)
                     logout.process()
                 self.assertIsNone(target.main_modal_data)
-                self.assertEqual(target.combat.action_delay, 0)
+                self.assertEqual(target.action_delay, -1)
                 self.assertEqual(_get_inv(player)[0], (563, 1))
                 self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(90) + 84) * 100)
 
@@ -1222,7 +1222,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.send_input(target, *client_encoders.if_buttonx(decline, 1))
         self.assertFalse(target.open_modal_ifaces)
         self.send_input(target, *client_encoders.resume_pause_button(accept, -1))
-        self.assertEqual(target.combat.action_delay, 0)
+        self.assertEqual(target.action_delay, -1)
         self.assertIsNone(target.main_modal_data)
 
     def test_teleother_rechecks_aid_busy_and_cast_requirements_on_arrival(self):
@@ -1242,7 +1242,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif reason == "runes":
                     _get_inv(player)[2] = None
                 elif reason == "cooldown":
-                    player.combat.action_delay = self.server.tick + 1
+                    player.action_delay = self.server.tick + 1
                 else:
                     loader.collision.set(player.cur_x + 3, player.cur_z, 0, WALL_EAST_PROJ_BLOCKER)
                     loader.find_path = Mock(return_value=[])
@@ -1279,7 +1279,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(target.cur_x - player.cur_x, 10)
                 self.assertEqual(player.target_x, -1)
                 self.assertIsNone(player.interaction)
-                self.assertEqual(player.combat.action_delay, self.server.tick + 2)
+                self.assertEqual(player.action_delay, self.server.tick + 2)
                 self.assertEqual(target.open_modal_ifaces, [326])
                 self.assertEqual([c.args for c in target.packet_writer.send_raw.call_args_list], [
                     encode_if_open_sub(326, 161, 16, 0),
@@ -1351,7 +1351,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif reason == "delayed":
                     delay(player, 2)
                 elif reason == "busy":
-                    player.combat.action_delay = self.server.tick + 1
+                    player.action_delay = self.server.tick + 1
                 elif reason == "runes":
                     inv[0] = (563, 1)
                 elif reason == "banana":
@@ -1399,7 +1399,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.assertEqual(target.player_info_state.pending_seq, (714, 0))
                     apply_typeless_hit(target, target.hp)
                 else:
-                    self.assertEqual(target.combat.action_delay, 0)
+                    self.assertEqual(target.action_delay, -1)
                 for _ in range(4):
                     self.tick(target)
                 self.assertEqual((target.cur_x, target.cur_z), start)
@@ -1415,7 +1415,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
     def tablet_player(self, tablet=8007, *, inside=True):
         player = self.arceuus_buff_player()
         player.stats[STAT_MAGIC] = [1, 0]
-        player.combat.action_delay = 500
+        player.action_delay = 500
         if tablet == 8013:
             player.varps.store.defs.update(self.dumps.varbit_defs)
             self.load_house(player, inside)
@@ -1442,7 +1442,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             if tick == 2:
                 self.assertEqual(player.player_info_state.pending_seq, (4071, 0))
         self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
-        self.assertEqual(player.combat.action_delay, 500)
+        self.assertEqual(player.action_delay, 500)
         self.assertEqual(player.stats[STAT_MAGIC], [1, 0])
         packets = [call.args for call in player.packet_writer.send_raw.call_args_list]
         self.assertEqual(packets.count(effect_codecs.synth_sound(965, 1, 15)), 1)
@@ -1681,11 +1681,11 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.cast(player, 34, op=op)
                 if not visible:
                     self.assertEqual(list(inv), before)
-                    self.assertEqual(player.combat.action_delay, 0)
+                    self.assertEqual(player.action_delay, -1)
                     self.assertIsNone(player.player_info_state.pending_teleport)
                     continue
                 self.assertEqual(inv[:3], [None] * 3)
-                self.assertEqual(player.combat.action_delay, self.server.tick + 5)
+                self.assertEqual(player.action_delay, self.server.tick + 5)
                 self.assertEqual(player.player_info_state.pending_seq, (714, 0))
                 inv[:3] = before[:3]
                 self.cast(player, 34, op=op)
@@ -1752,7 +1752,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                                      social_codecs.game_message(f"You need to purchase a house before you can {message}."))
                 self.assertEqual(list(_get_inv(player)), before)
                 self.assertEqual(player.combat.target_index, 9)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertEqual(self.regions.region_count, 0)
 
     def test_house_landing_rechecks_player_access_and_ownership_before_allocating(self):
@@ -1926,7 +1926,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.assertEqual(player.packet_writer.send_raw.call_args.args, social_codecs.game_message(
                         f"{subject} teleports need boat-location support before they can be cast."))
                 self.assertEqual(list(inv), before)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertEqual(sailing.to_save(), saved)
                 self.assertIsNone(player.player_info_state.pending_teleport)
 
@@ -1958,7 +1958,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     else:
                         self.cast(player, child, op=op)
                     self.assertEqual(inv[:len(cost)], [None] * len(cost) if target else cost)
-                    self.assertEqual(player.combat.action_delay, self.server.tick + 5 if target else 0)
+                    self.assertEqual(player.action_delay, self.server.tick + 5 if target else -1)
                     if target is None:
                         self.assertEqual(player.stats[STAT_MAGIC][1], xp)
                         self.assertIsNone(player.player_info_state.pending_teleport)
@@ -2011,7 +2011,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 before = list(inv)
                 self.cast(player, 26, op=2, slot=slot)
                 self.assertEqual(list(inv), before)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
 
     def test_paid_teleport_checks_current_collision_after_the_wait(self):
         for obstacle in (BLOCK_PLAYERS, BLOCK_WALK, GROUND_DECOR, LOC):
@@ -2329,7 +2329,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast(player, 175)
                 player.worn[3] = None
                 self.assertEqual(player.combat.mark_of_darkness_until, 100 + duration)
-                self.assertEqual(player.combat.action_delay, 103)
+                self.assertEqual(player.action_delay, 103)
                 self.assertEqual(player.stats[STAT_MAGIC], [65, xp_for_level(60) * 100])
                 self.assertEqual(_get_inv(player)[:3], [(566, 7), (554, 14), (564, 1)])
                 self.assertEqual(player.player_info_state.pending_seq, (8970, 0))
@@ -2440,7 +2440,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     projectile.assert_not_called()
                 self.assertIsNone(player.interaction)
                 self.assertIsNone(player.combat.target_index)
-                self.assertEqual(player.combat.action_delay, 108)
+                self.assertEqual(player.action_delay, 108)
                 self.assertEqual(player.player_info_state.pending_seq, (8977, 0))
                 self.assertEqual(_get_inv(player)[:4], cost)
                 self.assertEqual(player.stats[STAT_MAGIC][1], (xp_for_level(85) + 70 + damage * 2) * 100 + xp)
@@ -2797,7 +2797,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast_hold(player, npc, child)
                 travel.assert_not_called()
                 self.assertIsNone(player.interaction)
-                self.assertEqual(player.combat.action_delay, 105)
+                self.assertEqual(player.action_delay, 105)
                 self.assertEqual(player.player_info_state.pending_seq, (8972, 0))
                 self.assertEqual(_get_inv(player)[:2], [None, None])
                 hit, = player.combat.pending_hits
@@ -3023,7 +3023,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
               patch.object(manager, "roll_max_hit", side_effect=[11, 9, 0, 8, 5])):
             self.cast_hold(player, target, 87)
         self.assertEqual(inv[:3], [(560, 4), (565, 2), (555, 6)])
-        self.assertEqual(player.combat.action_delay, 105)
+        self.assertEqual(player.action_delay, 105)
         self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 5200 + 33 * 200)
         self.assertEqual(player.stats[STAT_HITPOINTS][1], hp_xp + 33 * 133)
         self.assertEqual([h.delay for h in player.combat.pending_hits], [2] * 6)
@@ -3101,7 +3101,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
               patch.object(manager, "roll_max_hit", side_effect=[9, 6, 0, 4, 1])):
             self.cast_hold(player, primary, 95)
         self.assertEqual(inv[:4], [(560, 4), (565, 2), (556, 4), (554, 4)])
-        self.assertEqual(player.combat.action_delay, 105)
+        self.assertEqual(player.action_delay, 105)
         self.assertEqual(player.stats[STAT_MAGIC][1], xp_for_level(99) * 100 + 4800 + 20 * 200)
         self.assertEqual(player.stats[STAT_HITPOINTS][1], hp_xp + 20 * 133)
         player.worn[3] = None
@@ -3488,7 +3488,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
             self.assertFalse(magic_attack(self.server, self.equipment, player, combat, npc, self.server.tick))
         self.assertIsNone(combat.cast_spell)
         self.assertEqual(len(combat.pending_hits), before + 1)
-        self.assertEqual(combat.action_delay, self.server.tick + 5)
+        self.assertEqual(player.action_delay, self.server.tick + 5)
         return combat.pending_hits[-1].damage
 
     def test_charge_depends_on_cast_and_matching_cape_never_icon_preference(self):
@@ -3521,7 +3521,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(self.spells.get_obj_spell(3323).component, 218 << 16 | 71)
         self.cast(player, 71)
         self.cast(player, 71)
-        self.assertEqual(player.combat.action_delay, 102)
+        self.assertEqual(player.action_delay, 102)
         self.assertEqual(player.player_info_state.pending_seq, (811, 0))
         self.assertEqual(player.combat.charge_until, 700)
         self.assertEqual(player.varps.get_varp(272), 300)
@@ -3744,7 +3744,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(player, 188)
         inv = _get_inv(player)
         self.assertEqual(inv[:3], [(560, 1), (565, 1), (566, 5)])
-        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.action_delay, 103)
         self.assertEqual(player.player_info_state.pending_seq, (8970, 0))
         self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -3855,7 +3855,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.cast(player, child)
                 inv = _get_inv(player)
                 self.assertEqual(inv[:3], remaining)
-                self.assertEqual(player.combat.action_delay, 103)
+                self.assertEqual(player.action_delay, 103)
                 self.assertEqual(player.player_info_state.pending_seq, (8977, 0))
                 self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
                     encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -3935,7 +3935,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(player, 179)
         inv = _get_inv(player)
         self.assertEqual(inv[:3], [(566, 4), (561, 2), (564, 1)])
-        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.action_delay, 103)
         self.assertEqual(player.player_info_state.pending_seq, (8970, 0))
         self.assertEqual(player.varps.get_varp(2974), 0)
         self.assertEqual(player.varps.get_varbit(12136), 2)
@@ -4061,7 +4061,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(player, 185)
         inv = _get_inv(player)
         self.assertEqual(inv[:3], [(557, 5), (554, 5), (564, 5)])
-        self.assertEqual(player.combat.action_delay, 103)
+        self.assertEqual(player.action_delay, 103)
         self.assertEqual(player.player_info_state.pending_seq, (8979, 0))
         self.assertEqual([call.args for call in player.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -4154,7 +4154,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif reason == "delay":
                     delay(player, 1)
                 elif reason == "busy":
-                    player.combat.action_delay = 101
+                    player.action_delay = 101
                 elif reason == "dying":
                     player.combat.dying_ticks = 0
                 elif reason == "dead":
@@ -4366,7 +4366,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertEqual(player.stats[STAT_HITPOINTS], hp_row)
         self.assertEqual(player.player_info_state.pending_seq, (7628, 0))
         self.assertIsNone(player.dream_state)
-        self.assertEqual(player.combat.action_delay, 169)
+        self.assertEqual(player.action_delay, 169)
         player.packet_writer.reset_mock()
         self.tick(player)
         player.packet_writer.send_raw.assert_not_called()
@@ -4387,7 +4387,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 if reason == "dying":
                     player.combat.dying_ticks = 0
                 if reason == "delay":
-                    player.combat.action_delay = 101
+                    player.action_delay = 101
                 before = list(inv)
                 self.cast(player, 130)
                 self.assertIsNone(getattr(player, "dream_state", None))
@@ -4409,7 +4409,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(player.hp, 8)
                 self.assertEqual(player.player_info_state.pending_seq, (7628, 0))
                 self.assertIsNone(player.dream_state)
-                self.assertEqual(player.combat.action_delay, self.server.tick + 1)
+                self.assertEqual(player.action_delay, self.server.tick + 1)
                 player.packet_writer.send_raw.assert_not_called()
 
     def test_death_on_heal_tick_cancels_dream_without_overwriting_death_sequence(self):
@@ -4443,7 +4443,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(caster, 145, target)
         self.assertEqual((caster.hp, target.hp), (7, 10))
         self.assertEqual(inv[:3], [(9075, 4), (563, 6), (565, 3)])
-        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.action_delay, 105)
         self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
         self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -4473,7 +4473,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(caster, 148)
         self.assertEqual((caster.hp, target.hp, other.hp), (2, 9, 10))
         self.assertEqual(inv[:3], [None] * 3)
-        self.assertEqual(caster.combat.action_delay, 112)
+        self.assertEqual(caster.action_delay, 112)
         self.assertEqual(caster.player_info_state.pending_seq, (4409, 0))
         self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -4526,7 +4526,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(caster, 148)
         self.assertIs(caster.interaction, action)
         self.assertEqual(caster.hp, 8)
-        self.assertEqual(caster.combat.action_delay, 0)
+        self.assertEqual(caster.action_delay, -1)
         self.assertEqual(_get_inv(caster)[:3], [(9075, 7), (563, 9), (565, 4)])
         self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
             social_codecs.game_message("There are no players around you with whom you can share health."),
@@ -4564,7 +4564,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     before = caster.hp, target.hp, list(_get_inv(caster))
                     self.cast(caster, child, target if child == 145 else None)
                     self.assertEqual((caster.hp, target.hp, list(_get_inv(caster))), before)
-                    self.assertEqual(caster.combat.action_delay, 0)
+                    self.assertEqual(caster.action_delay, -1)
                     self.assertEqual(caster.stats[STAT_MAGIC][1], xp_for_level(95) * 100)
                     target.packet_writer.send_raw.assert_not_called()
 
@@ -4593,7 +4593,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(caster, 133)
         inv = _get_inv(caster)
         self.assertEqual(inv[:3], [(9075, 2), (555, 7), (554, 7)])
-        self.assertEqual(caster.combat.action_delay, 103)
+        self.assertEqual(caster.action_delay, 103)
         self.assertEqual(caster.player_info_state.pending_seq, (722, 0))
         self.assertEqual([c.args for c in caster.packet_writer.send_raw.call_args_list], [
             encode_inv_full(INV_INVENTORY, inv)[:2],
@@ -4647,7 +4647,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 elif reason == "dead":
                     caster.hp = 0
                 elif reason == "action":
-                    caster.combat.action_delay = 101
+                    caster.action_delay = 101
                 elif reason == "magic":
                     caster.stats[STAT_MAGIC][0] = 81
                 elif reason == "book":
@@ -4659,7 +4659,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(list(_get_inv(caster)), before)
                 self.assertEqual(caster.stats[STAT_MAGIC][1], xp_for_level(82) * 100)
                 self.assertEqual(caster.varps.get_varbit(5438), 0)
-                self.assertEqual(caster.combat.action_delay, 101 if reason == "action" else 0)
+                self.assertEqual(caster.action_delay, 101 if reason == "action" else -1)
 
     def test_imbue_expiry_preserves_vengeance_and_spellbook(self):
         caster = self.vengeance_player()
@@ -4687,7 +4687,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.cast(caster, 147)
         inv = _get_inv(caster)
         self.assertEqual(inv[:3], [(9075, 3), (560, 2), (557, 10)])
-        self.assertEqual(caster.combat.action_delay, 103)
+        self.assertEqual(caster.action_delay, 103)
         self.assertEqual(caster.player_info_state.pending_seq, (8316, 0))
         self.assertEqual(caster.varps.get_varbit(2451), 1)
         self.server.tick = 149
@@ -4715,7 +4715,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         self.assertIsNone(caster.magic_task)
         self.assertIsNone(caster.interaction)
         self.assertIsNone(caster.combat.target_index)
-        self.assertEqual(caster.combat.action_delay, 105)
+        self.assertEqual(caster.action_delay, 105)
         self.assertEqual(caster.player_info_state.pending_seq, (4411, 0))
         self.assertEqual(caster.varps.get_varp(439), 130)
         self.assertEqual(target.varps.get_varp(439), 66)
@@ -4773,7 +4773,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     self.cast(caster, 147, op=9 if reason == "op" else 1, slot=0 if reason == "slot" else -1)
                 self.assertEqual(list(_get_inv(caster)), before)
                 self.assertEqual(caster.stats[STAT_MAGIC][1], xp_for_level(94) * 100)
-                self.assertEqual(caster.combat.action_delay, 0)
+                self.assertEqual(caster.action_delay, -1)
                 self.assertEqual(caster.varps.get_varbit(2451), 0)
                 self.assertEqual(target.varps.get_varbit(2450), 0)
 

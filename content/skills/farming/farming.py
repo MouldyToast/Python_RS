@@ -80,6 +80,7 @@ from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim, _synth_sound)
 from api.player_output.ui_api import mes
+from api.skills.gathering_attempt import arm_swing, swing_due
 from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
@@ -913,12 +914,18 @@ class FarmingPlugin(SkillPlugin):
         self._refresh(session, spot)
 
     def _chop(self, session, spot, interaction):
+        tick = self.server.tick
+        if not arm_swing(session, interaction, tick):
+            return
         axe = best_tool(session, session.stats[STAT_WOODCUTTING][0], self._axes)
         if axe is None:
             mes(session, "You need an axe to chop this tree down.")
             return
-        if self._begin(session, interaction, axe.anim,
-                       msg="You swing your axe at the tree..."):
+        due = swing_due(session, interaction, tick, axe, "You swing your axe at the tree...")
+        if session.interaction is not interaction:
+            return
+        if not due:
+            interaction.keep_alive()
             return
         inv = _get_inv(session)
         log = self._logs.get(spot.crop.name)

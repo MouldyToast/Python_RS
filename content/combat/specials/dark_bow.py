@@ -68,7 +68,7 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, 
     variant = "Descent of Dragons" if dragon else SPECIAL_NAME
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     rstyle = style.name
-    st.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (rstyle == "rapid")) + 1
+    session.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (rstyle == "rapid")) + 1
 
     play_target_doublefire(session, npc)
     session.varps.set_varp(refs.varps.sa_energy, energy_after)

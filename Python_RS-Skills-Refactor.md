@@ -9,6 +9,8 @@
 `cancel_others` and direct clears through interface close, death and logout.
 Compare [PlayerQueueProcessor], [BurnLogEvents] and [AlchemyScript]. Check
 listener order, replacement inside a callback, exceptions and repeated boots.
+Include [Fishing](tests/test_fishing_action.py) when testing weak cancellation
+through ordinary close, overlay actions and task replacement.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -27,9 +29,10 @@ order. No parallel scheduler or generic skill hierarchy.
 
 **Execution order.** [Player main](engine/process/player_main_process.py)
 runs queues, then `player_tick`, then timers before combat queue processing
-and interactions. [Player queues](engine/game/player_queue.py) run relative
-callbacks even under protection. Absolute deadlines run at the registered
-listener. [Interaction processing](engine/interact/interaction_processor.py)
+and interactions. [Player queues](engine/game/player_queue.py) run ordinary
+callbacks even under protection. Weak callbacks run afterwards, wait for
+access and count the requeue pass once. Absolute deadlines run at the
+registered listener. [Interaction processing](engine/interact/interaction_processor.py)
 checks delay and target liveness around movement. A production task checks
 its local position on tick.
 
@@ -58,9 +61,9 @@ Python and Node suites.
 
 ### Interactions and time
 
-- [x] **S4. Start and resume an interaction delay.** [action_due](api/skills/skill_plugin.py) replaces local clock checks and Farming’s separate repeat path for patches, bins, stalls, pickpockets, trap operations and altars. [Interaction state](engine/interact/interaction_state.py) owns the wait independently of Fishing’s reach cancellation. Missed ticks restart. [Regression tests](tests/test_skill_interaction_delay.py) cover foreign cooldowns, replacement traps and both movement passes.
+- [x] **S4. Start and resume an interaction delay.** [action_due](api/skills/skill_plugin.py) replaces local clock checks and Farming’s separate repeat path for patches, bins, stalls, pickpockets, trap operations and altars. [Interaction state](engine/interact/interaction_state.py) owns the wait alongside the player cooldown. Tree chopping uses S5. Missed ticks restart. [Regression tests](tests/test_skill_interaction_delay.py) cover foreign cooldowns, replacement traps and both movement passes.
 
-- [x] **S5. Gathering attempts.** [Gathering attempts](api/skills/gathering_attempt.py) replace separate opening, animation and continuation logic. [Mining and Woodcutting](tests/test_gathering_attempt.py) restart missed swings on the combat clock and retain pick speed and shared tree lifetime. [Fishing](tests/test_fishing_action.py) keeps an interruptible cast, validates the spot and rolls once when late. Both defer a coincident animation one tick.
+- [x] **S5. Gathering attempts.** [Player](api/player/player.py) owns both deadlines. [Swings](api/skills/gathering_attempt.py) refresh on roll ticks. [Mining] rearms immediately and [TreeCutting] on the next pass. Farmed trees retain a single stump transition. [Fishing] replaces interaction polling with an interruptible weak queue. From tick zero, [tree rolls](tests/test_gathering_attempt.py) fall on 3, 7, 11 and [ordinary catches](tests/test_fishing_action.py) on 5, 9, 13 per [weak queue timing].
 
 - [ ] **S6. Interruption and replacement.**
   Trace `production_task.bind`, `register`, `cancel_others` and direct task clears through [interface close](api/player_output/ui_api.py), [death](api/combat/death/player_death.py) and [logout](engine/process/player_logout_process.py).
@@ -180,7 +183,7 @@ Review each skill end to end after S and A. Check content rules, integration and
 
 - [ ] **C1. Mining** — Compare Woodcutting and Fishing. Start at MiningPlugin and GatheringLocPlugin. Check [tool selection](api/skills/gathering_tools.py) and [success rates](api/skills/success_rate.py). Verify pickaxe eligibility, boosts, success rolls, competing miners, depletion, respawn and side drops. Compare Mining and MiningSideDropsScript.
 - [ ] **C2. Woodcutting** — Compare Mining timers and rewards. Test two cutters, first swing, tree replacement, interruption, axe selection and restoration. Check TreeCutting and WoodcuttingRates. Retain tree-specific depletion rules.
-- [ ] **C3. Fishing** — Compare `_fish` and `_catch` with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare [Fishing] and [FishingCatchLogic].
+- [ ] **C3. Fishing** — Compare `_fish`, `_attempt_catch` and `_catch` with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare [Fishing] and [FishingCatchLogic].
 - [ ] **C4. Hunter** — Compare stationary trap laying with Firemaking and anchored builds with Construction. Trace trap ownership, movement, expiry, catches and logout. Explain which work intentionally survives movement.
 - [ ] **C5. Farming** — Compare patch processing and compost with wine fermentation and world expiry. Trace wall time, offline growth, bin capacity, bucket variants, leprechaun storage and persistence. Check FarmingSaplingsScript and ProduceContainersScript for matching paths.
 - [ ] **C6. Thieving** — Compare stalls with Mining and pickpockets with NPC interactions. Trace guard checks, stun, damage, success rolls, loot capacity, depletion and target replacement. Check [ThievingScript] and ThievingChestScript where applicable.
@@ -222,6 +225,7 @@ Use S13 and S14 to follow the same hit from attack selection to landing and deat
 [SmeltingScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/smelting/SmeltingScript.kt
 [CannonBallScript]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/smithing/src/main/kotlin/org/rsmod/content/skills/smithing/CannonBallScript.kt
 [PlayerQueueProcessor]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/main/kotlin/org/rsmod/api/game/process/player/PlayerQueueProcessor.kt
+[weak queue timing]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/game-process/src/test/kotlin/org/rsmod/api/game/process/player/PlayerWeakQueueTimingTest.kt
 [HerbloreDefinitions]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/herblore/src/main/kotlin/org/rsmod/content/skills/herblore/HerbloreDefinitions.kt
 [SkillingProducts]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/player/src/main/kotlin/org/rsmod/api/player/skilling/SkillingProducts.kt
 [PieAssemblyEvents]: https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/content/skills/cooking/src/main/kotlin/org/rsmod/content/skills/cooking/PieAssemblyEvents.kt

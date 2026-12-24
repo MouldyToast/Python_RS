@@ -5,7 +5,8 @@ from unittest.mock import Mock
 
 from engine.game.movement import force_walk, run_movement
 from engine.game.player_queue import (
-    advance_recurring_timers, cancel_action, clear_timer, delay, has_action, is_delayed, process_queues,
+    advance_recurring_timers, cancel_action, clear_timer, clear_weak_actions, delay, has_action,
+    is_delayed, process_queues, weak_queue,
     process_tick_action, process_timers, queue_action, queue_at_tick, set_timer,
 )
 from engine.process.player_logout_process import PlayerLogoutProcess
@@ -26,6 +27,61 @@ class PlayerQueueTests(TestCase):
         process_queues(self.player)
         self.events.append("player_tick")
         process_timers(self.player)
+
+    def test_weak_continuations_count_the_dispatch_pass_once(self):
+        # Pinned PlayerWeakQueueTimingTest: gaps are delay - 1.
+        for cycles in (1, 3, 5):
+            with self.subTest(cycles=cycles):
+                fired = []
+
+                def repeat(player):
+                    self.assertFalse(has_action(player, "repeat"))
+                    fired.append(tick)
+                    if len(fired) < 3:
+                        return cycles
+
+                weak_queue(self.player, "other", 10, self.record("other"))
+                weak_queue(self.player, "repeat", 1, repeat)
+                queue_action(self.player, 1, self.record("regular"))
+                for tick in range(10):
+                    process_queues(self.player)
+                    self.assertEqual(has_action(self.player, "other"), tick < 9)
+                self.assertEqual(fired, [0, cycles - 1, 2 * (cycles - 1)])
+                self.assertEqual(self.events, ["regular", "other"])
+                self.events.clear()
+
+    def test_weak_actions_wait_for_modal_access_and_observe_replacement(self):
+        self.player.ui = SimpleNamespace(modals={1})
+
+        def replace(player):
+            self.events.append("first")
+            weak_queue(player, "next", 2, self.record("new"))
+
+        weak_queue(self.player, "first", 2, replace)
+        weak_queue(self.player, "next", 2, self.record("stale"))
+        queue_action(self.player, 2, self.record("regular"))
+        for _ in range(3):
+            process_queues(self.player)
+        self.assertEqual(self.events, ["regular"])
+        self.player.ui.modals.clear()
+        process_queues(self.player)
+        self.assertEqual(self.events, ["regular", "first"])
+        process_queues(self.player)
+        self.assertEqual(self.events, ["regular", "first", "new"])
+
+    def test_weak_clear_and_failure_leave_ordinary_work_alone(self):
+        def fail(player):
+            clear_weak_actions(player)
+            raise ValueError("interrupted")
+
+        weak_queue(self.player, "broken", 1, fail)
+        weak_queue(self.player, "stale", 1, self.record("stale"))
+        queue_action(self.player, 2, self.record("ordinary"))
+        with self.assertLogs("rsprox.player_queue", level="ERROR"):
+            process_queues(self.player)
+        process_queues(self.player)
+        self.assertEqual(self.events, ["ordinary"])
+        self.assertFalse(self.player._action_queue)
 
     def test_walk_protection_does_not_require_a_finish_callback(self):
         self.player.cur_x, self.player.cur_z, self.player.cur_level = 1, 2, 0

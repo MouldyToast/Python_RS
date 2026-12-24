@@ -190,7 +190,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 spotanim.assert_called_once_with(session, launch, height=100, delay=0)
                 sound.assert_called_once_with(session, 2702)
                 self.assertEqual(state.pending_hits[0].delay, 4)
-                self.assertEqual(state.action_delay, 100 + speed)
+                self.assertEqual(session.action_delay, 100 + speed)
                 if final_charge:
                     inactive = session.worn[WEARPOS_RIGHTHAND]
                     self.assertEqual(inactive, (25862, 1))
@@ -246,7 +246,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
         ):
             self.assertTrue(_swing(self.equipment, npc_combat, session, state, npc, 100,
                                    equip_ctx=context))
-            self.assertEqual(state.action_delay, 104)
+            self.assertEqual(session.action_delay, 104)
             self.assertEqual(animate.call_args.args[2], 390)
             self.assertEqual(sound.call_args.args[1], 2500)
             self.assertEqual(self.equipment.combat_tab_category(BLADE.inactive), "SlashSword")
@@ -345,7 +345,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                                   projectile.end_height, projectile.progress), expected)
                 sound.assert_called_once_with(session, 2695)
                 self.assertEqual(state.pending_hits[0].delay, delay)
-                self.assertEqual(state.action_delay, 106)
+                self.assertEqual(session.action_delay, 106)
                 self.assertIsNone(session.worn[WEARPOS_QUIVER])
                 message.assert_not_called()
                 self.assertFalse(check_ammo(self.equipment, None, weapon, None))
@@ -388,7 +388,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
         session = SimpleNamespace(worn=[None] * 14, varps=Mock(get_varbit=lambda _: 0, get_varp=lambda _: 0),
                                   combat=CombatState(), cur_x=100, cur_z=100, cur_level=0, target_x=-1)
         session.combat.target_index = 3
-        session.combat.action_delay = 10
+        session.action_delay = 10
         npc = SimpleNamespace(index=3, cur_x=97, cur_z=97, size=2)
         server = SimpleNamespace(npc_world=SimpleNamespace(collision=Mock()))
         for item in (3204, 23849, 23987, 28049, 33178):
@@ -458,7 +458,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 self.assertEqual((shot.spotanim, shot.start_height, shot.end_height, shot.start_time,
                                   shot.end_time, shot.angle, shot.progress), (travel, height, 146, 32, 47, 16, 64))
                 self.assertEqual(state.pending_hits[0].delay, 2)
-                self.assertEqual(state.action_delay, 99 + self.equipment.weapon_fx(item).speed)
+                self.assertEqual(session.action_delay, 99 + self.equipment.weapon_fx(item).speed)
                 if launch is None:
                     graphic.assert_not_called()
                 else:
@@ -532,7 +532,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 self.assertEqual((projectile.spotanim, projectile.start_height, projectile.end_time),
                                  (spot, height, 32 + 5 * distance))
                 self.assertEqual(state.pending_hits[0].delay, hit_delay)
-                self.assertEqual(state.action_delay, 103)
+                self.assertEqual(session.action_delay, 103)
                 self.assertEqual(session.worn[WEARPOS_QUIVER], (11212, 10))
                 if item == 28773:
                     self.assertEqual(session.worn[WEARPOS_RIGHTHAND], (item, 1))
@@ -544,7 +544,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
     def test_blowpipe_does_not_use_equipped_pipe_or_quiver_as_ammunition(self):
         for item in (12926, 28688, 30374):
             with self.subTest(item=item), patch("api.combat.combat_manager.ranged_ammo._msg"):
-                session = SimpleNamespace(varps=Mock(get_varp=lambda _: 1), worn=[None] * 14)
+                session = SimpleNamespace(action_delay=-1, varps=Mock(get_varp=lambda _: 1), worn=[None] * 14)
                 session.worn[WEARPOS_RIGHTHAND] = (item, 1)
                 session.worn[WEARPOS_QUIVER] = (882, 10)
                 self.assertEqual(self.equipment.combat_tab_category(item), "Thrown")
@@ -559,7 +559,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
             self.assertFalse(try_spec_attack(None, self.equipment, None, session, state,
                                              None, "ranged", 100))
         session.varps.set_varp.assert_not_called()
-        self.assertEqual(state.action_delay, 0)
+        self.assertEqual(session.action_delay, -1)
 
     def test_rosewood_uses_quiver_ammo_and_one_dart_for_rapid_burst(self):
         session = SimpleNamespace(
@@ -602,7 +602,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
             self.assertFalse(try_spec_attack(None, self.equipment, npc_combat, session,
                                              state, npc, "ranged", 100))
             session.varps.set_varp.assert_any_call(300, 750)
-            self.assertEqual(state.action_delay, 102)
+            self.assertEqual(session.action_delay, 102)
             self.assertEqual([call.args[2] for call in animate.call_args_list], [5061, 13145])
             spot.assert_called_once_with(session, 3486)
             broadcast.assert_called_once()
@@ -662,7 +662,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 self.assertEqual((projectile.spotanim, projectile.start_time, projectile.end_time,
                                   projectile.angle, projectile.progress), shot)
                 self.assertEqual(state.pending_hits[0].delay, delay)
-                self.assertEqual(state.action_delay, 100 + cooldown)
+                self.assertEqual(session.action_delay, 100 + cooldown)
                 self.assertIsNone(session.worn[WEARPOS_QUIVER])
 
     def test_sunlight_crossbow_attack_click(self):
@@ -680,7 +680,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 npc = SimpleNamespace(index=3, type_id=1, name="Target", size=1, hp=50, level=0,
                                       cur_x=3200 + distance, cur_z=3200, retaliate_queue=[], last_combat=0)
                 session = SimpleNamespace(
-                    username="hunter", player_index=0, cur_x=3200, cur_z=3200, cur_level=0, target_x=-1,
+                    username="hunter", action_delay=-1, player_index=0, cur_x=3200, cur_z=3200, cur_level=0, target_x=-1,
                     worn=[None] * 14, combat=CombatState(target_index=npc.index),
                     varps=SimpleNamespace(get_varp=lambda varp: child if varp == 43 else 0,
                                           get_varbit=lambda _: 0, set_varbit=Mock()),
@@ -730,7 +730,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                     broadcast.assert_not_called()
                     self.assertEqual(session.worn[WEARPOS_QUIVER], ammo)
                     self.assertEqual(session.combat.pending_hits, [])
-                    self.assertEqual(session.combat.action_delay, 0)
+                    self.assertEqual(session.action_delay, -1)
                     self.assertIsNone(session.combat.target_index)
                     expected = ("There is no ammo left in your quiver." if ammo is None or not ammo[1]
                                 else "You can't use that ammo with your crossbow.")
@@ -747,7 +747,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 self.assertEqual(projectile.spotanim, 27)
                 self.assertEqual((projectile.start_height, projectile.end_height), (155, 146))
                 self.assertEqual((projectile.start_time, projectile.end_time), (41, 46 + 5 * distance))
-                self.assertEqual(session.combat.action_delay, 100 + cooldown)
+                self.assertEqual(session.action_delay, 100 + cooldown)
                 self.assertEqual(len(session.combat.pending_hits), 1)
                 self.assertEqual(session.combat.pending_hits[0].delay, hit_delay)
                 self.assertEqual(session.worn[WEARPOS_QUIVER], (ammo[0], 1) if ammo[1] == 2 else None)
@@ -937,7 +937,7 @@ class WeaponAttackAnimationTests(WeaponTestCase):
                 self.assertEqual([hit.delay for hit in state.pending_hits], [3, 5])
                 self.assertIsNone(session.worn[WEARPOS_QUIVER])
                 self.assertEqual((varps[300], varps[301]), (450, 0))
-                self.assertEqual(state.action_delay, 110)
+                self.assertEqual(session.action_delay, 110)
                 self.assertEqual([h.damage for h in state.pending_hits], [5, 5] if effect == 1101 else [8, 8])
                 self.assertEqual(sounds.call_args_list, [call(session, 3731), call(session, 3736 if effect == 1101 else 3733)])
                 self.assertEqual(area.call_args_list, [

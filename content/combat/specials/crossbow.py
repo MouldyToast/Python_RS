@@ -46,7 +46,7 @@ class CrossbowSpecial:
         # decrementAmmo clears the quiver in the special's start().
         bonuses = worn_bonuses(equipment, session)
         style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
-        state.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
+        session.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
 
         session.varps.set_varp(refs.varps.sa_energy, energy_after)
         _play_player_anim(session, state, self.sequence, ANIM_PRIO_ATTACK)

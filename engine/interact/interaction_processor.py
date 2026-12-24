@@ -43,10 +43,6 @@ def process_interaction(session, map_loader, bus, tick):
         if interaction.completed:
             _clear(session)
             return
-    elif interaction.action_state is not None:
-        _abort(session, interaction)
-        process_movement(session, map_loader)
-        return
 
     if interaction.pathing_target is not None and not interaction.interacted:
         _reroute(session, interaction)

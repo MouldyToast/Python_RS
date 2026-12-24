@@ -136,7 +136,7 @@ class StepAwayTest(BankTestCase):
         self.send(player, client_encoders.oploc(2, prey.full_id, *NORTH))
         process_interaction(player, None, self.bus, 100)
         self.assertIsNotNone(player.interaction)
-        self.server.tick = player.combat.action_delay
+        self.server.tick = player.action_delay
         with patch.object(skill_xp, "stat_advance", wraps=skill_xp.stat_advance) as award:
             process_interaction(player, None, self.bus, self.server.tick)
             award.assert_called_once_with(player, STAT_HUNTER, prey.d.xp)
@@ -242,7 +242,7 @@ class StepAwayTest(BankTestCase):
                 interaction.keep_alive = Mock(wraps=interaction.keep_alive)
                 hunter._op_reset(player, info, 104, interaction)
                 interaction.keep_alive.assert_called_once()
-                due = player.combat.action_delay
+                due = player.action_delay
                 hunter._op_reset(player, info, due, interaction)
                 self.assertIsNotNone(player._hunter_relay)
                 if moved:
@@ -371,8 +371,8 @@ class StepAwayTest(BankTestCase):
                 info = dict(id=entry.loc_id, x=3205, z=3204)
                 interaction = player.interaction = InteractionState("loc", plugin.OPS[0], event, hash(verb))
                 self.bus.publish(event, hash(verb), session=player, info=info, interaction=interaction)
-                self.assertGreater(player.combat.action_delay, server.tick)
-                server.tick = player.combat.action_delay
+                self.assertGreater(player.action_delay, server.tick)
+                server.tick = player.action_delay
                 world.begin_cycle(server.tick)
                 with patch("api.skills.gathering_loc.stat_random", return_value=True), patch(
                         "content.pets.pet.try_skilling_pet"):
@@ -429,7 +429,7 @@ class StepAwayTest(BankTestCase):
                 interaction = player.interaction = InteractionState("loc", 1, "loc_op1", 1)
                 interaction.keep_alive = Mock(wraps=interaction.keep_alive)
                 dismantle(player, info, 100, interaction)
-                due = player.combat.action_delay
+                due = player.action_delay
                 self.assertGreater(due, 100)
                 for tick in range(101, due):
                     dismantle(player, info, tick, interaction)
@@ -450,7 +450,7 @@ class StepAwayTest(BankTestCase):
         info = dict(x=NORTH[0], z=NORTH[1])
         interaction = player.interaction = InteractionState("loc", 2, "loc_op2", 1)
         hunter._op_reset(player, info, 100, interaction)
-        due = player.combat.action_delay
+        due = player.action_delay
         hunter._op_reset(player, info, due, interaction)
         late = due + RESET_RELAY_TICKS + 1
         with patch.object(hunter, "_begin_net") as begin:
@@ -474,7 +474,7 @@ class StepAwayTest(BankTestCase):
                 self.bus.publish("npc_op1", 2908, session=player, tick=98, info={"npc": beast})
                 self.bus.publish("loc_op1", 19228, session=player, tick=100, info={"x": 3204, "z": 3205})
                 self.assertFalse(is_delayed(player))
-                self.assertEqual(player.combat.action_delay, 103)
+                self.assertEqual(player.action_delay, 103)
                 if change == "teleport":
                     telejump(player, 3200, 3200)
                 elif change == "replace pit":

@@ -34,7 +34,7 @@ from engine.game.ground_obj import GroundObjRegistry
 from engine.game.inv import INV_WORN, _get_inv, get_inv
 from engine.game.item import item_stack
 from engine.game.movement import telejump
-from engine.game.player_queue import delay, is_delayed, process_queues
+from engine.game.player_queue import delay, has_action, is_delayed, process_queues, weak_queue
 from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_processor import process_interaction
@@ -171,7 +171,8 @@ class TeleportTests(unittest.TestCase):
         inv[2] = (9774, 1)
         callback = Mock()
         dialogs.choice_dialog(player, "Choose", ["Yes"], callback)
-        action = player.interaction = SimpleNamespace(action_state=object())
+        weak_queue(player, "catch", 5, Mock())
+        action = player.interaction = SimpleNamespace()
         delay(player, 1)
         player.packet_writer.reset_mock()
         self.send(player, client_encoders.if_buttonx(149 << 16, 10, 2, 9774))
@@ -183,12 +184,13 @@ class TeleportTests(unittest.TestCase):
         self.send(player, client_encoders.resume_pause_button(219 << 16 | 1, 1))
         callback.assert_not_called()
         self.assertIs(player.interaction, action)
+        self.assertTrue(has_action(player, "catch"))
         self.assertTrue(is_delayed(player))
         self.assertIsNone(inv[0])
 
     def test_worn_remove_and_drop_recheck_access_without_interrupting_combat_cooldown(self):
         player = self.player()
-        player.combat.action_delay = 105
+        player.action_delay = 105
         inv = _get_inv(player)
         inv[3] = (1323, 1)
         self.send(player, client_encoders.if_buttonx(149 << 16, 3, 3, 1323))
@@ -210,7 +212,7 @@ class TeleportTests(unittest.TestCase):
         self.send(player, drop)
         self.assertIsNone(inv[0])
         self.assertEqual(len(self.ground.find_at(player.cur_x, player.cur_z)), 1)
-        self.assertEqual(player.combat.action_delay, 105)
+        self.assertEqual(player.action_delay, 105)
 
     def test_max_cape_equipment_swap(self):
         player = self.player()
@@ -260,7 +262,7 @@ class TeleportTests(unittest.TestCase):
                         click = client_encoders.if_subop(149 << 16, op, slot, cape, row)
                     container[slot] = (cape, 1)
                     self.send(player, click)
-                    self.assertEqual(player.combat.action_delay, 105)
+                    self.assertEqual(player.action_delay, 105)
                     self.assertFalse(player.ui.contains_modal(219))
                     for _ in range(2):
                         process_queues(player)
@@ -300,7 +302,7 @@ class TeleportTests(unittest.TestCase):
                     player.packet_writer.send_raw.assert_called_once()
                     self.assertEqual(player.packet_writer.send_raw.call_args.args,
                                      player_codecs.update_stat(stat, 100, xp // 100))
-                    self.assertEqual(player.combat.action_delay, 0)
+                    self.assertEqual(player.action_delay, -1)
                     self.send(player, client_encoders.if_buttonx(387 << 16 | 16, 1))
                     self.assertEqual(_get_inv(player)[0], (cape, 1))
 
@@ -365,16 +367,16 @@ class TeleportTests(unittest.TestCase):
                             click = client_encoders.if_buttonx(149 << 16, button, 2, item)
                         player.stats[stat] = [99, xp_for_level(98) * 100]
                         self.send(player, click)
-                        self.assertEqual(player.combat.action_delay, 0)
+                        self.assertEqual(player.action_delay, -1)
                         self.assertIn(b"level of 99", player.packet_writer.send_raw.call_args.args[1])
                         player.stats[stat] = [98, xp_for_level(99) * 100]
                         self.send(player, click)
                         if stat == STAT_FARMING:
-                            self.assertEqual(player.combat.action_delay, 0)
+                            self.assertEqual(player.action_delay, -1)
                             self.assertIn(b"Great Kourend", player.packet_writer.send_raw.call_args.args[1])
                             player.varps.set_varbit(4897, 1)
                             self.send(player, click)
-                        self.assertEqual(player.combat.action_delay, 105)
+                        self.assertEqual(player.action_delay, 105)
                         for _ in range(3 if stat == STAT_CRAFTING else 2):
                             process_queues(player)
                             self.assertIsNone(player.player_info_state.pending_teleport)
@@ -493,7 +495,7 @@ class TeleportTests(unittest.TestCase):
                 player.stats[STAT_HUNTER] = [99, xp_for_level(99) * 100]
                 _get_inv(player)[2] = (9949, 1)
                 self.send(player, client_encoders.if_subop(149 << 16, button, 2, 9949, row))
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertFalse(player.ui.contains_modal(219))
 
     def test_max_cape_held_and_worn_teleport_rows(self):
@@ -513,7 +515,7 @@ class TeleportTests(unittest.TestCase):
                     else:
                         click = client_encoders.if_subop(149 << 16, 3, 2, 13280, held_row)
                     self.send(player, click)
-                    self.assertEqual(player.combat.action_delay, 105)
+                    self.assertEqual(player.action_delay, 105)
                     for _ in range(3):
                         process_queues(player)
                     self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x, z, 0))
@@ -541,7 +543,7 @@ class TeleportTests(unittest.TestCase):
                     387 << 16 | 16, 4 if reason == "unbound" else 3,
                     1 if reason == "child" else -1, 13280 if reason == "stale" else -1))
                 self.assertEqual(close.called, reason == "replaced")
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertEqual(player.ui.contains_modal(12), reason == "modal")
 
     def test_stats_window_worn_click_requires_mounted_slot_and_current_cape(self):
@@ -554,7 +556,7 @@ class TeleportTests(unittest.TestCase):
                     self.assertEqual(player.open_modal_ifaces, [84, 85])
                 self.send(player, client_encoders.if_buttonx(
                     84 << 16 | 11, 3, 1 if reason == "child" else -1, 9789 if reason == "stale" else -1))
-                self.assertEqual(player.combat.action_delay, 105 if reason == "valid" else 0)
+                self.assertEqual(player.action_delay, 105 if reason == "valid" else -1)
 
     def test_max_cape_rejects_unbound_rows_and_submenus(self):
         for op, row in ((3, 1), (4, 6), (5, 5), (5, 6), (5, 20)):
@@ -562,7 +564,7 @@ class TeleportTests(unittest.TestCase):
                 player = self.player()
                 player.worn[1] = (13342, 1)
                 self.send(player, client_encoders.if_subop(387 << 16 | 16, op, -1, -1, row))
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertFalse(is_delayed(player))
 
     def test_cape_search_requires_space_for_both_rewards(self):
@@ -697,7 +699,7 @@ class TeleportTests(unittest.TestCase):
                 inv[0] = item_stack(cape, 1, {"serial": 1})
                 self.choose(player, 1)
                 self.assertEqual(player.varps.get_varbit(varbits.spellbook), 0)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
 
     def test_held_spellbook_choices_and_worn_portals_do_not_share_operations(self):
         player = self.player()
@@ -711,7 +713,7 @@ class TeleportTests(unittest.TestCase):
         self.assertEqual(player.varps.get_varbit(varbits.spellbook), 3)
         self.send(player, client_encoders.if_subop(387 << 16 | 16, 3, -1, 13280, 2))
         self.assertEqual(player.varps.get_varbit(varbits.spellbook), 3)
-        self.assertEqual(player.combat.action_delay, 0)
+        self.assertEqual(player.action_delay, -1)
 
     def test_worn_submenu_requires_a_live_slot_and_unblocked_player(self):
         for reason in ("unmounted", "wrong slot", "wrong child", "stale", "empty", "wrong op",
@@ -736,7 +738,7 @@ class TeleportTests(unittest.TestCase):
                     6 if reason == "wrong op" else 3, 1 if reason == "wrong child" else -1,
                     9790 if reason == "stale" else -1, 11 if reason == "invalid row" else 2)
                 self.send(player, click)
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
                 self.assertIsNone(player.player_info_state.pending_seq)
                 self.assertEqual(player.ui.contains_modal(12), reason == "modal")
                 if reason in ("empty", "stale", "close replacement", "modal", "delayed"):
@@ -752,7 +754,7 @@ class TeleportTests(unittest.TestCase):
                 _get_inv(player)[2] = (cape, 1)
                 self.send(player, client_encoders.if_subop(149 << 16, op, 2, cape, row))
                 self.assertFalse(is_delayed(player))
-                self.assertEqual(player.combat.action_delay, 0)
+                self.assertEqual(player.action_delay, -1)
         for cape in (9789, 9790):
             with self.subTest(cape=cape):
                 player = self.player()

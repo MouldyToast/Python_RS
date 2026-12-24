@@ -198,7 +198,7 @@ class SkillcapePlugin(PluginScript):
                      "you feel invigorated.")
 
     def _cape_teleport(self, destination, session, obj_id, slot=None, wearpos=None, container=None, **_):
-        if session.combat.action_delay > self.server.tick:
+        if session.action_delay > self.server.tick:
             return
 
         if wearpos is not None:
@@ -222,7 +222,7 @@ class SkillcapePlugin(PluginScript):
 
         delay = 4 if stat == STAT_CRAFTING else TELE_DELAY
         if standard_teleport(session, *destination, delay=delay, still_valid=still_valid):
-            session.combat.action_delay = self.server.tick + CAPE_ACTION_DELAY
+            session.action_delay = self.server.tick + CAPE_ACTION_DELAY
 
     def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
         options = list(destinations)

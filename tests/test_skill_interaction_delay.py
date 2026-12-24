@@ -44,7 +44,7 @@ class SkillInteractionDelayTests(BankTestCase):
 
     def test_foreign_deadline_cannot_bypass_altar_level(self):
         plugin = self.click_altar(561)
-        self.player.combat.action_delay = 101
+        self.player.action_delay = 101
         with patch("content.skills.runecrafting.runecrafting.mes") as message:
             self.tick(100)
             self.tick(101)
@@ -52,18 +52,18 @@ class SkillInteractionDelayTests(BankTestCase):
         self.assertIn("level", message.call_args.args[1])
         self.assertEqual(self.backpack[0], (7936, 1))
         self.assertEqual(self.player.stats[plugin.STAT][1], 0)
-        self.assertEqual(self.player.combat.action_delay, 101)
+        self.assertEqual(self.player.action_delay, 101)
         self.assertIsNone(self.player.interaction)
 
     def test_altar_starts_after_cooldown_then_pays_one_live_batch(self):
         plugin = self.click_altar()
-        self.player.combat.action_delay = 102
+        self.player.action_delay = 102
         animate = self.player.player_info_state.set_sequence
         self.tick(100)
         self.tick(101)
         animate.assert_not_called()
         self.tick(102)
-        self.assertEqual(self.player.combat.action_delay, 105)
+        self.assertEqual(self.player.action_delay, 105)
         self.tick(103)
         self.backpack[1] = (1436, 1)
         self.tick(104)
@@ -86,7 +86,7 @@ class SkillInteractionDelayTests(BankTestCase):
             target_x=old.target_x, target_z=old.target_z)
         self.tick(103)
         self.assertEqual(self.backpack[0], (7936, 1))
-        self.assertEqual(self.player.combat.action_delay, 106)
+        self.assertEqual(self.player.action_delay, 106)
         self.tick(106)
         self.assertEqual(inv_count(self.backpack, 556), 1)
         self.assertIsNone(self.player.interaction)
@@ -94,7 +94,7 @@ class SkillInteractionDelayTests(BankTestCase):
     def test_extended_clock_and_lost_essence(self):
         plugin = self.click_altar()
         self.tick(100)
-        self.player.combat.action_delay += 2
+        self.player.action_delay += 2
         self.tick(103)
         self.assertEqual(self.backpack[0], (7936, 1))
         self.backpack[0] = None
@@ -107,8 +107,8 @@ class SkillInteractionDelayTests(BankTestCase):
         self.click_altar()
         self.tick(100)
         self.tick(104)
-        self.assertEqual(self.player.combat.action_delay, 107)
-        self.player.combat.action_delay = 105
+        self.assertEqual(self.player.action_delay, 107)
+        self.player.action_delay = 105
         self.tick(105)
         self.assertEqual(self.backpack[0], (7936, 1))
         self.tick(107)
@@ -147,17 +147,17 @@ class SkillInteractionDelayTests(BankTestCase):
 
         def replace(*_):
             self.player.interaction = successor
-            self.player.combat.action_delay = 120
+            self.player.action_delay = 120
 
         self.player.player_info_state.set_sequence.side_effect = replace
         self.tick(100)
         self.assertIs(self.player.interaction, successor)
-        self.assertEqual(self.player.combat.action_delay, 120)
-        self.player.combat.action_delay = 101
+        self.assertEqual(self.player.action_delay, 120)
+        self.player.action_delay = 101
         self.click_altar()
         self.tick(101)
         self.assertIs(self.player.interaction, successor)
-        self.assertEqual(self.player.combat.action_delay, 120)
+        self.assertEqual(self.player.action_delay, 120)
         self.tick(102)
         self.assertIsNone(self.player.interaction)
 
@@ -175,7 +175,7 @@ class SkillInteractionDelayTests(BankTestCase):
             "loc", 1, "loc_op1", 1, target_x=self.player.cur_x + 1, target_z=self.player.cur_z)
         self.tick(100)
         self.tick(103)
-        self.assertEqual((spot.v, self.player.combat.action_delay), (2, 106))
+        self.assertEqual((spot.v, self.player.action_delay), (2, 106))
         self.tick(105)
         self.assertEqual(inv_count(self.backpack, 6055), 1)
         self.tick(106)
@@ -206,7 +206,7 @@ class SkillInteractionDelayTests(BankTestCase):
         _, trap = self.click_trap()
         self.tick(100)
         self.assertIsNone(self.player.interaction)
-        self.assertEqual(self.player.combat.action_delay, 0)
+        self.assertEqual(self.player.action_delay, -1)
         self.backpack[0] = None
         self.tick(102)
         self.assertEqual(trap.state, "collapsed")
@@ -216,7 +216,7 @@ class SkillInteractionDelayTests(BankTestCase):
         _, trap = self.click_trap()
         self.tick(100)
         trap.owner = "another hunter"
-        self.tick(self.player.combat.action_delay)
+        self.tick(self.player.action_delay)
         self.assertIsNone(self.player.interaction)
         self.assertEqual(trap.state, "collapsed")
         self.assertEqual(inv_count(self.backpack, 10008), 0)
@@ -226,7 +226,7 @@ class SkillInteractionDelayTests(BankTestCase):
         self.tick(100)
         hunter._remove_trap(original)
         replacement = self.place_trap(hunter)
-        self.tick(self.player.combat.action_delay)
+        self.tick(self.player.action_delay)
         self.assertIsNone(self.player.interaction)
         self.assertEqual(replacement.state, "collapsed")
         self.assertEqual(inv_count(self.backpack, 10008), 0)

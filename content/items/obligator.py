@@ -115,7 +115,7 @@ class Obligator(MeleeWeapon):
         count = charges(weapon)
         charged = not smash and count > 0
         if smash:
-            combat.action_delay = tick + 3
+            session.action_delay = tick + 3
         anims = SMASH_ANIMS if smash else THRUST_ANIMS
         _play_player_anim(session, combat, anims[sex], ANIM_PRIO_ATTACK)
         _synth_sound(session, equipment.melee_attack_sound(weapon[0], mode))

@@ -75,7 +75,7 @@ class CrossbowSpecialTests(WeaponTestCase):
         self.assertEqual(self.values[300], energy)
         self.assertEqual(self.values[301], 0)
         self.assertEqual(self.state.pending_hits[0].delay, 3)
-        self.assertEqual(self.state.action_delay, 105)
+        self.assertEqual(self.session.action_delay, 105)
         self.assertEqual(self.accuracy.call_args.kwargs["special_multiplier"], 2.0)
         self.assertEqual(self.npc.retaliate_queue, [(self.state.identity, 103)])
 

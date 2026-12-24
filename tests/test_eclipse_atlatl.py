@@ -102,4 +102,4 @@ class EclipseAtlatlTest(WeaponTestCase):
             self.session.varps.set_varp.assert_any_call(300, 500)
             self.assertEqual(state.pending_hits[0].hit_type, HitType.MAGIC)
             self.assertEqual(state.pending_hits[0].delay, 1)
-            self.assertEqual(state.action_delay, 104)
+            self.assertEqual(self.session.action_delay, 104)

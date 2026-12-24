@@ -1238,7 +1238,7 @@ class HunterPlugin(PluginScript):
             _play_player_anim(player, player.combat, hd.ANIM_PLAYER_JUMP, prio=0)
             _synth_sound(player, hd.PIT_JUMP_SYNTH)
             player.player_info_state.set_face_square(*dest)
-            player.combat.action_delay = tick + 3
+            player.action_delay = tick + 3
 
         def land(player, completed):
             if completed and trap.state != "removed" and self._find_pit(player, info) is trap:
@@ -1273,7 +1273,7 @@ class HunterPlugin(PluginScript):
         npc.target_combat = session.combat.identity
         mark_pending(npc)
         npc.target_index = session.player_index
-        session.combat.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
+        session.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
 
     def _teased_beast(self, session):
         target = getattr(session, "_hunter_teased", None)
