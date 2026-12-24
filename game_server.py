@@ -33,7 +33,7 @@ from api.parsers.sym_resolve import init_resolver
 from engine.game.loc_world import LocWorld
 from api.music.music_defs import MusicDefs, load_music_regions
 
-from config import CURRENT_REVISION, data_file_candidates, require_current_revision, resolve_dumps_path
+from config import CURRENT_REVISION, RSPROX_HOME, data_file_candidates, require_current_revision, resolve_dumps_path
 
 from engine.game.varbits import VarbitStore
 from api.parsers.component_names import ComponentNames
@@ -592,6 +592,7 @@ async def run_server(cache_dir: str, port: int = 43594, revision: int = CURRENT_
         port=port,
         revision=revision,
     )
+    (RSPROX_HOME / "modulus.txt").write_text(get_modulus_hex(server.rsa_key))
     await server.start()
 
     try:

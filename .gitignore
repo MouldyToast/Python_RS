@@ -12,3 +12,5 @@ data/osrs-dumps/.dumps_cache.pkl
 # Each installation generates its own server credentials.
 key.pem
 /rsprox-py/modulus.txt
+/rsprox-py/logs/
+/rsprox-py/signkey/

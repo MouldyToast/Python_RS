@@ -2,7 +2,9 @@
 
 ## Server keys on the experimental Python branch
 
-The revision 243 login server uses Python’s standard library for RSA. It reads the existing unencrypted PKCS #1 or PKCS #8 key at `~/Python_RS/rsprox-py/key.pem` or generates a new PKCS #8 key on first launch. Keep your installation’s private key out of Git. Replace any key that was previously committed and update the client’s public modulus.
+Each checkout keeps its server files in `rsprox-py/` beside `config.py`, regardless of the launch directory. On startup the server loads an existing unencrypted PKCS #1 or PKCS #8 `key.pem` there, or generates a new PKCS #8 key if absent. It writes the matching public modulus to `rsprox-py/modulus.txt`. Keep the private key out of Git.
+
+The server no longer searches the old home-directory location. A fresh checkout generates its own key. Update any external proxy or client that uses a fixed modulus. Replace any key that was previously committed. The integrated WebGL client receives the modulus automatically.
 
 Free-threaded Python can run independent RSA operations in parallel. The same code works serially when the GIL is enabled. This implementation uses input blinding and verifies the result of each private operation. Python integer arithmetic has variable timing, and this experimental implementation has not been independently reviewed for side-channel resistance.
 

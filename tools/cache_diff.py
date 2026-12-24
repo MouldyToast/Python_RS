@@ -277,7 +277,7 @@ def markdown(report):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--python-repo", type=Path, default=Path("."))
+    parser.add_argument("--python-repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--python-ref", required=True)
     parser.add_argument("--old-dumps", type=Path, required=True)
     parser.add_argument("--target-dumps", type=Path, required=True)

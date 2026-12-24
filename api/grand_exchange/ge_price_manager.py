@@ -36,13 +36,15 @@ import os
 import time
 import threading
 
+from config import DATA_DIR
+
 logger = logging.getLogger("rsprox.content.ge.prices")
 
 # ── config ────────────────────────────────────────────────────────
 PERCENTAGE_PER_DAY = 5.0
 HOUR_INTERVAL = 6
 UPDATE_INTERVAL_SECS = HOUR_INTERVAL * 3600
-PRICE_FILE = os.path.join("data", "ge_prices.json")
+PRICE_FILE = DATA_DIR / "ge_prices.json"
 
 # Derived: max price change per update cycle
 _PCT_PER_CYCLE = PERCENTAGE_PER_DAY / (24.0 / HOUR_INTERVAL) / 100.0
