@@ -15,9 +15,9 @@ from api.player_output.output import (_play_npc_anim, _play_player_anim,
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_THIEVING
-from engine.game.inv import (ExchangeResult, _get_inv, inv_add, inv_add_all, inv_count,
-                             inv_has_space, inv_send)
+from engine.game.inv import ExchangeResult, _get_inv, inv_add, inv_count, inv_has_space
 from engine.routefinder.line_validator import has_line_of_sight
 
 from content.skills.thieving.thieving_defs import (
@@ -159,19 +159,22 @@ class ThievingStallsPlugin(SkillPlugin):
             return
 
         picked = self._roll_loot(entry)
-        if picked and not inv_add_all(inv, self.server, [picked]):
-            mes(session, self.FULL_MSG)
-            return
-        stat_advance(session, self.STAT, kind.xp)
-        from content.pets.pet import try_skilling_pet
-        try_skilling_pet(session, self.server, self.STAT,
-                         kind.name.replace("'", "") + "_stall")
+
+        def finish():
+            from content.pets.pet import try_skilling_pet
+            try_skilling_pet(session, self.server, self.STAT, kind.name.replace("'", "") + "_stall")
+            if picked:
+                mes(session, f"You steal {self._obj_name(picked[0])}.")
+            self._check_guards(session, st, tick)
+            world.swap_if_live(info["x"], info["z"], session.cur_level,
+                               entry.loc_id, entry.empty_id, duration=entry.respawn)
+
         if picked:
-            mes(session, f"You steal {self._obj_name(picked[0])}.")
-            inv_send(session, inv)
-        self._check_guards(session, st, tick)
-        world.swap_if_live(info["x"], info["z"], session.cur_level,
-                           entry.loc_id, entry.empty_id, duration=entry.respawn)
+            award_skilling_product(session, self.server, self.STAT, kind.xp, (), [picked],
+                                   full_message=self.FULL_MSG, on_award=finish)
+        else:
+            stat_advance(session, self.STAT, kind.xp)
+            finish()
 
     def _roll_loot(self, entry):
         """One (obj_id, amount), or None for an empty table.
@@ -381,14 +384,15 @@ class ThievingPickpocketPlugin(SkillPlugin):
         pocket = rp.pocket
         rogue_find = self.rng.randint(1, ROGUE_FIND_DENOM) == 1
         loot = self._roll_loot(rp, self._double_loot(session))
-        if not inv_add_all(inv, self.server, loot):
-            mes(session, self.FULL_MSG.format(name=name))
+
+        def finish():
+            mes(session, f"You pick the {name}'s pocket.")
+            if rogue_find:
+                self._rogue_find(session, inv)
+
+        if not award_skilling_product(session, self.server, self.STAT, pocket.xp, (), loot,
+                                      full_message=self.FULL_MSG.format(name=name), on_award=finish):
             return
-        mes(session, f"You pick the {name}'s pocket.")
-        stat_advance(session, self.STAT, pocket.xp)
-        if rogue_find:
-            self._rogue_find(session, inv)
-        inv_send(session, inv)
         if ((rp.pouch_id is not None
                 and inv_count(inv, rp.pouch_id)
                 >= MAX_POUCHES_PER_STACK)

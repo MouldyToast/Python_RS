@@ -2,16 +2,17 @@ from collections import deque
 from dataclasses import replace
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.inv_plugin.held_op_script import HeldOpScript
 from api.player_output.interfaces import InterfaceState
 from api.skills.gathering_tools import ResolvedTool
 from api.skills.skill_registry import SkillRegistry
+from api.stats.stats import STAT_AGILITY, STAT_STRENGTH
 from content.skills.fishing.fishing import CATCH_QUEUE, FishingPlugin, _RFish, _RMethod, _SpotNode
 from engine.events.event_bus import EventBus
-from engine.game.inv import _get_inv, inv_count
+from engine.game.inv import MAX_STACK_SIZE, _get_inv, inv_count
 from engine.game.movement import force_walk
 from engine.game.player_queue import delay, has_action
 from engine.game.teleport import standard_teleport
@@ -82,11 +83,11 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.start_patch("api.skills.gathering_attempt._play_player_anim", side_effect=lambda _s, _st, anim, **_:
                          self.animations.append((self.cycle.tick, anim)))
         self.start_patch("mes", side_effect=lambda _s, message: self.messages.append(message))
-        self.xp = self.start_patch("stat_advance")
-        self.start_patch("inv_send")
+        self.xp = self.start_patch("api.skills.skilling_products.stat_advance")
+        self.refresh = self.start_patch("engine.game.inv.inv_send")
         self.start_patch("_synth_sound")
         self.start_patch("engine.game.inv._stackable_ids", return_value={3})
-        self.start_patch("content.pets.pet.try_skilling_pet")
+        self.pet = self.start_patch("content.pets.pet.try_skilling_pet")
 
     def start_patch(self, name, **kwargs):
         if "." not in name:
@@ -367,6 +368,48 @@ class FishingActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.messages, ["Cast line.", "You catch a sardine."])
         self.assertFalse(has_action(self.player, CATCH_QUEUE))
         self.assertIsNone(self.player.interaction)
+
+    async def test_capped_and_partial_catches_preserve_bait_and_all_rewards(self):
+        self.player.stats[self.plugin.STAT] = (10, 0)
+        fish = replace(self.methods[3].fish[0], str_agi_xp=5)
+        self.methods[3] = replace(self.methods[3], fish=(fish,), count_scaling=True)
+        secondary = self.start_patch("stat_advance")
+        with patch("engine.game.inv._stackable_ids", return_value={3, 5}):
+            self.inv[3] = (5, MAX_STACK_SIZE)
+            self.click_spot(3)
+            await self.advance(6)
+            self.assertEqual(self.inv[2], (3, 10))
+            self.inv[3] = (5, MAX_STACK_SIZE - 2)
+            await self.advance(10)
+            self.assertEqual(self.inv[2:4], [(3, 10), (5, MAX_STACK_SIZE - 2)])
+            self.assertEqual(self.messages, ["Cast line."])
+            self.xp.assert_not_called()
+            secondary.assert_not_called()
+            self.pet.assert_not_called()
+            self.refresh.assert_not_called()
+            self.inv[3] = (5, MAX_STACK_SIZE - 3)
+            await self.advance(14)
+        self.assertEqual(self.rolls, [5, 9, 13])
+        self.assertEqual(self.inv[2:4], [(3, 9), (5, MAX_STACK_SIZE)])
+        self.xp.assert_called_once_with(self.player, self.plugin.STAT, 20)
+        self.assertEqual(secondary.call_args_list, [call(self.player, STAT_AGILITY, 5),
+                                                   call(self.player, STAT_STRENGTH, 5)])
+        self.pet.assert_called_once_with(self.player, self.cycle, self.plugin.STAT, 5)
+        self.refresh.assert_called_once_with(self.player, self.inv)
+
+    async def test_bait_lost_during_roll_cannot_pay_a_free_fish(self):
+        def lose_bait(*_):
+            self.inv[2] = None
+            return True
+
+        self.roll.side_effect = lose_bait
+        self.click_spot(3)
+        await self.advance(10)
+        self.assertFalse(has_action(self.player, CATCH_QUEUE))
+        self.assertEqual(inv_count(self.inv, 5), 0)
+        self.xp.assert_not_called()
+        self.pet.assert_not_called()
+        self.refresh.assert_not_called()
 
     async def test_full_inventory_stops_the_cast(self):
         self.click_spot(3)

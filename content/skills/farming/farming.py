@@ -73,6 +73,7 @@ from api.skills.gathering_attempt import arm_swing, swing_due
 from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_FARMING, STAT_WOODCUTTING
 from engine.game.player_queue import set_timer
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
@@ -712,94 +713,86 @@ class FarmingPlugin(SkillPlugin):
             return
         if self._begin(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE):
             return
-        if self.rng.randint(0, 4) < 4:              # Zenyte 4-in-5
+
+        def remove_weeds():
             spot.v += 1
-            spot.t = time.time() + fd.WEEDS_CYCLE_MIN * _SEC \
-                * fd.GROWTH_MULTIPLIER
+            spot.t = time.time() + fd.WEEDS_CYCLE_MIN * _SEC * fd.GROWTH_MULTIPLIER
             self._refresh(session, spot)
-            inv_add(inv, self.server, self._obj["WEEDS_ITEM"], 1)
-            inv_send(session, inv)
-            stat_advance(session, self.STAT, 4.0)
+
+        if self.rng.randint(0, 4) < 4:
+            if not award_skilling_product(session, self.server, self.STAT, 4.0, (),
+                                          [(self._obj["WEEDS_ITEM"], 1)], on_award=remove_weeds,
+                                          full_message="You don't have enough inventory space to hold any more weeds."):
+                _play_player_anim(session, session.combat, -1, prio=0)
+                return
             if spot.is_clear():
-                mes(session, "You have successfully cleared this patch "
-                             "for new crops.")
+                mes(session, "You have successfully cleared this patch for new crops.")
                 _play_player_anim(session, session.combat, -1, prio=0)
                 return
         self._begin(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE)
 
     def _harvest(self, session, spot, interaction):
-        crop, patch = spot.crop, spot.patch
+        crop = spot.crop
         inv = _get_inv(session)
+        full = "You need some free inventory space to harvest the produce."
         if inv.free_space() <= 0:
-            mes(session, "You need some free inventory space to harvest "
-                         "the produce.")
+            mes(session, full)
             return
-        anim, snd, pick_snd = fd.HARVEST_FX[patch.type]
+        anim, snd, pick_snd = fd.HARVEST_FX[spot.patch.type]
         if self._begin(session, interaction, anim, snd):
             return
-        # regrow-ladder crops (fruit trees, cactus, calquat, mushroom)
+        if crop.regrow and spot.state() == REGAIN and spot.v == crop.regrow[0] != 0:
+            mes(session, "There isn't anything to pick right now — give it time to regrow.")
+            if spot.t < 0:
+                spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
+            return
+
+        def finish():
+            self._take_produce(session, spot)
+            if crop.pet_key:
+                from content.pets.pet import try_skilling_pet
+                try_skilling_pet(session, self.server, self.STAT, crop.pet_key)
+            if pick_snd is not None:
+                _synth_sound(session, pick_snd)
+
+        if not award_skilling_product(session, self.server, self.STAT, crop.harvest_xp, (),
+                                      [(self._products[crop.name], 1)], full_message=full, on_award=finish):
+            return
+        if spot.crop is None or spot.state() == STUMP:
+            return
+        if not crop.regrow and inv.free_space() <= 0:
+            mes(session, full)
+            return
+        self._begin(session, interaction, anim, snd)
+
+    def _take_produce(self, session, spot):
+        crop, patch = spot.crop, spot.patch
         if crop.regrow:
-            if spot.state() == REGAIN and spot.v == crop.regrow[0] \
-                    and crop.regrow[0] != 0:
-                mes(session, "There isn't anything to pick right now — "
-                             "give it time to regrow.")
-                if spot.t < 0:
-                    spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
-                        * fd.GROWTH_MULTIPLIER
-                return
-            self._give_product(session, inv, crop, pick_snd)
             if spot.state() == GROWN:
                 spot.v = crop.regrow[-1]
             else:
-                i = crop.regrow.index(spot.v)
-                spot.v = crop.regrow[i - 1]
+                spot.v = crop.regrow[crop.regrow.index(spot.v) - 1]
             if spot.v == 0 and patch.type == fd.MUSHROOM:
-                self._clear_to_weeded(session, spot)    # last bittercap
+                self._clear_to_weeded(session, spot)
                 return
-            if spot.t < 0 or spot.t > time.time() + fd.FRUIT_REGROW_MIN \
-                    * _SEC * fd.GROWTH_MULTIPLIER:
-                spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
-                    * fd.GROWTH_MULTIPLIER
+            deadline = time.time() + fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
+            if spot.t < 0 or spot.t > deadline:
+                spot.t = deadline
             self._refresh(session, spot)
-            self._begin(session, interaction, anim, snd)
             return
-        # lives crops (allotment / herb / hops / flower / seaweed /
-        # belladonna / bush)
-        self._give_product(session, inv, crop, pick_snd)
-        # lives==1 crops (flowers, belladonna) are single-pick in the
-        # live game — no keep-roll, or one lucky roll farms forever.
+        # Single-pick crops never roll to keep a life.
         if crop.lives == 1 or self._lose_life(session, crop):
             spot.lives -= 1
             if patch.type == fd.BUSH:
                 if spot.t < 0:
-                    spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
-                        * fd.GROWTH_MULTIPLIER
+                    spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
                 if spot.lives <= 0:
-                    spot.v = crop.clear             # empty bush, regrows
+                    spot.v = crop.clear
                     self._refresh(session, spot)
                     mes(session, "You have picked the bush clean.")
-                    return
             elif spot.lives <= 0:
-                mes(session, f"The {patch.type.replace('_', ' ')} patch "
-                             f"is now empty.")
+                mes(session, f"The {patch.type.replace('_', ' ')} patch is now empty.")
                 self._clear_to_weeded(session, spot)
-                return
-        if inv.free_space() <= 0:
-            mes(session, "You need some free inventory space to harvest "
-                         "the produce.")
-            return
-        self._begin(session, interaction, anim, snd)
-
-    def _give_product(self, session, inv, crop, pick_snd):
-        inv_add(inv, self.server, self._products[crop.name], 1)
-        inv_send(session, inv)
-        stat_advance(session, self.STAT, crop.harvest_xp)
-        if crop.pet_key:
-            from content.pets.pet import try_skilling_pet
-            try_skilling_pet(session, self.server,
-                             self.STAT, crop.pet_key)
-        if pick_snd is not None:
-            _synth_sound(session, pick_snd)
 
     def _lose_life(self, session, crop):
         """Zenyte successProbability: keep-life chance interpolates
@@ -874,14 +867,18 @@ class FarmingPlugin(SkillPlugin):
         if self._begin(session, interaction, fd.ANIM_SPADE, fd.SND_SPADE,
                        msg="You start digging the farming patch..."):
             return
-        if spot.state() == STUMP and spot.patch.type in TREE_TYPES:
-            roots = self._products.get(spot.crop.name)
-            if roots and spot.patch.type in (fd.TREE, fd.HARDWOOD):
-                inv_add(inv, self.server, roots, 1)
-                inv_send(session, inv)
-        mes(session, "You have successfully cleared this patch for new "
-                     "crops.")
-        self._clear_to_weeded(session, spot)
+
+        def clear():
+            self._clear_to_weeded(session, spot)
+            mes(session, "You have successfully cleared this patch for new crops.")
+
+        if spot.state() == STUMP and spot.patch.type in (fd.TREE, fd.HARDWOOD):
+            roots = self._products[spot.crop.name]
+            award_skilling_product(session, self.server, self.STAT, 0, (), [(roots, 1)],
+                                   full_message="You don't have enough inventory space to hold the roots.",
+                                   on_award=clear)
+        else:
+            clear()
 
     def _check_health(self, session, spot, interaction):
         if self._begin(session, interaction, ticks=1):
@@ -913,15 +910,20 @@ class FarmingPlugin(SkillPlugin):
         if not due:
             interaction.keep_alive()
             return
-        inv = _get_inv(session)
+
+        def stump():
+            spot.v = spot.transform(GROWN, STUMP)
+            spot.t = time.time() + fd.TREE_REGROW_S * fd.GROWTH_MULTIPLIER
+            self._refresh(session, spot)
+            mes(session, "You chop the tree down.")
+
         log = self._logs.get(spot.crop.name)
-        if log and inv.free_space() > 0:
-            inv_add(inv, self.server, log, 1)
-            inv_send(session, inv)
-        spot.v = spot.transform(GROWN, STUMP)
-        spot.t = time.time() + fd.TREE_REGROW_S * fd.GROWTH_MULTIPLIER
-        self._refresh(session, spot)
-        mes(session, "You chop the tree down.")
+        if log is None:
+            stump()
+        else:
+            award_skilling_product(session, self.server, STAT_WOODCUTTING, 0, (), [(log, 1)],
+                                   full_message="Your inventory is too full to hold any more logs.",
+                                   on_award=stump)
         _play_player_anim(session, session.combat, -1, prio=0)
 
     def _inspect(self, session, spot):

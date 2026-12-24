@@ -1,9 +1,8 @@
 """
 content/skills/woodcutting/woodcutting.py — Woodcutting.
 
-The entire skill. Auto-discovered by PluginScan — no
-wiring anywhere. All the behaviour is in api/skills/gathering_loc.py;
-all the data is in woodcutting_defs.py. This file is the join.
+The shared scenery driver handles swings and awards. The plugin owns
+registration, outfit bonuses and the pet roll for a paid log.
 
 rsmod equivalent: content/skills/woodcutting/scripts/Woodcutting.kt
 (306 lines) + WoodcuttingModule.kt + WoodcuttingOutfit.kt.
@@ -56,6 +55,10 @@ class WoodcuttingPlugin(GatheringLocPlugin):
     DEPLETED_MSG = "There is no tree here to chop."
     FULL_SOUND = SYNTH_INV_FULL
     DEPLETE_SOUND = SYNTH_TREE_FALL
+
+    def _on_gather(self, session, product_id):
+        from content.pets.pet import try_skilling_pet
+        try_skilling_pet(session, self.server, self.STAT, product_id)
 
     def _register_bonuses(self, server):
         # Lumberjack / Forestry outfit — additive, +20% for the full

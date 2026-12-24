@@ -1,6 +1,6 @@
 __all__ = ["GatherNode", "GatheringLocPlugin"]
 
-import logging
+from abc import abstractmethod
 from dataclasses import dataclass, field
 
 from api.parsers.sym_resolve import resolve_sym
@@ -9,12 +9,10 @@ from api.player_output.ui_api import mes
 from api.skills.gathering_attempt import arm_swing, swing_due
 from api.skills.gathering_tools import best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
-from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.skills.success_rate import stat_random
-from engine.game.inv import _get_inv, inv_add, inv_send
+from engine.game.inv import _get_inv
 from engine.world import current_world
-
-logger = logging.getLogger("rsprox.skills")
 
 
 @dataclass(frozen=True)
@@ -227,12 +225,8 @@ class GatheringLocPlugin(SkillPlugin):
                 product=self._product_name(entry)))
             return
 
-        inv = _get_inv(session)
-        if inv.free_space() <= 0:
-            mes(session, self.FULL_MSG.format(
-                product=self._product_name(entry)))
-            if self.FULL_SOUND is not None:
-                _synth_sound(session, self.FULL_SOUND)
+        if _get_inv(session).free_space() <= 0:
+            self._inventory_full(session, entry)
             return
 
         if not arm_swing(session, interaction, tick):
@@ -253,56 +247,56 @@ class GatheringLocPlugin(SkillPlugin):
             gathered = stat_random(
                 session, self.STAT, low, high, self.rng,
                 current_world().invisible_levels.get(session, self.STAT))
-        if self._finish_swing(session, info, entry, inv, tick, gathered):
-            if session.interaction is interaction:
-                interaction.keep_alive()
+        repeat = self._finish_swing(session, info, entry, tick, gathered)
+        if repeat and session.interaction is interaction:
+            interaction.keep_alive()
 
-    def _finish_swing(self, session, info, entry, inv, tick, gathered):
+    def _finish_swing(self, session, info, entry, tick, gathered):
         node = entry.node
         key = (info["x"], info["z"], session.cur_level, entry.loc_id)
-        if node.despawn_time is not None:
-            spent = self.timers.swing(key, tick, node.despawn_time)
-            deplete = gathered and spent
-        elif node.deplete_range is not None:
-            # OpenRune Mining.kt shouldDeplete, deplete mechanic 2:
-            # the node yields randint(min, max) products, then
-            # depletes. Threshold rolled once per node lifetime;
-            # cleared alongside the despawn timers below.
-            deplete = False
-            if gathered:
-                e = self._ore_counts.get(key)
-                if e is None:
-                    e = [0, self.rng.randint(*node.deplete_range)]
-                    self._ore_counts[key] = e
-                e[0] += 1
-                deplete = e[0] >= e[1]
-        else:
-            # rsmod: random.of(1, 255) > depleteChance
-            deplete = gathered and (
-                self.rng.randint(1, 255) > (node.deplete_chance or 0))
+        # Active time belongs to the tree, even on misses. Only a paid log can fell it.
+        timed = node.despawn_time is not None
+        spent = timed and self.timers.swing(key, tick, node.despawn_time)
+        if not gathered:
+            return True
 
-        if gathered:
-            added = inv_add(inv, self.server, entry.product_id,
-                            node.product_count)
-            if added:
-                mes(session, self.SUCCESS_MSG.format(
-                    product=self._product_name(entry)))
-                if self.SUCCESS_SOUND is not None:
-                    # OpenRune Mining.kt: soundSynth(ORE_OBTAINED_SOUND)
-                    # after every successful gather. Player-targeted,
-                    # same as FULL_SOUND.
-                    _synth_sound(session, self.SUCCESS_SOUND)
-                stat_advance(session, self.STAT, node.xp)
-                from content.pets.pet import try_skilling_pet
-                try_skilling_pet(session, self.server,
-                                 self.STAT, entry.product_id)
-                inv_send(session, inv)
+        depleted = False
 
-        if deplete:
-            self.timers.clear(key)
-            self._ore_counts.pop(key, None)
-            self._deplete(session, info, entry, node)
-        return not deplete
+        def finish():
+            nonlocal depleted
+            depleted = spent if timed else self._yield_depletes(key, node)
+            mes(session, self.SUCCESS_MSG.format(product=self._product_name(entry)))
+            if self.SUCCESS_SOUND is not None:
+                _synth_sound(session, self.SUCCESS_SOUND)
+            if depleted:
+                self.timers.clear(key)
+                self._ore_counts.pop(key, None)
+                self._deplete(session, info, entry, node)
+            self._on_gather(session, entry.product_id)
+
+        if not award_skilling_product(session, self.server, self.STAT, node.xp, (),
+                                      [(entry.product_id, node.product_count)], on_award=finish):
+            self._inventory_full(session, entry)
+            return False
+        return not depleted
+
+    def _inventory_full(self, session, entry):
+        mes(session, self.FULL_MSG.format(product=self._product_name(entry)))
+        if self.FULL_SOUND is not None:
+            _synth_sound(session, self.FULL_SOUND)
+
+    def _yield_depletes(self, key, node):
+        if node.deplete_range is None:
+            return self.rng.randint(1, 255) > (node.deplete_chance or 0)
+        if key not in self._ore_counts:
+            self._ore_counts[key] = [0, self.rng.randint(*node.deplete_range)]
+        counts = self._ore_counts[key]
+        counts[0] += 1
+        return counts[0] >= counts[1]
+
+    @abstractmethod
+    def _on_gather(self, session, product_id):
+        """Content rolls pets and optional drops once per successful yield."""
 
     def _deplete(self, session, info, entry, node):
         ticks = node.respawn

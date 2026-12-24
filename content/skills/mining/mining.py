@@ -1,11 +1,13 @@
-"""Mining registration, pickaxe delays and outfit bonuses."""
+"""Mining registration, pickaxe delays, outfit bonuses and side drops."""
 
 __all__ = ["MiningPlugin"]
 
 from api.parsers.sym_resolve import resolve_sym
+from api.player_output.ui_api import mes
 from api.skills.gathering_loc import GatheringLocPlugin
-from engine.world import current_world
 from api.stats.stats import STAT_MINING
+from engine.game.inv import _get_inv, inv_add
+from engine.world import current_world
 from content.skills.mining.mining_defs import PICKAXES, ROCKS
 
 # Synths.
@@ -17,6 +19,7 @@ from content.skills.mining.mining_defs import PICKAXES, ROCKS
 #         does not cover it.
 SYNTH_INV_FULL = 2277
 SYNTH_ORE_OBTAINED = 3600
+TRAHAEARN_REGION = 13250
 
 # Dragon-tier pickaxes: 1-in-6 chance of a 2-tick gather cycle
 # (OpenRune pickaxeActionDelay). The trailblazer (or) variants are
@@ -96,7 +99,18 @@ class MiningPlugin(GatheringLocPlugin):
             return 2 if self.rng.randint(1, 6) == 1 else 3
         return 3
 
+    def _on_gather(self, session, product_id):
+        from content.pets.pet import try_skilling_pet
+        try_skilling_pet(session, self.server, self.STAT, product_id)
+
+        # MiningSideDropsScript rolls only for a primary yield in Trahaearn.
+        region = (session.cur_x >> 6) << 8 | (session.cur_z >> 6)
+        if region == TRAHAEARN_REGION and self.rng.randrange(65) == 0:
+            if inv_add(_get_inv(session), self.server, self._crystal_shard, 1):
+                mes(session, "You have obtained a crystal shard!")
+
     def _register_bonuses(self, server):
+        self._crystal_shard = resolve_sym("obj", "prif_crystal_shard")
         self._fast_roll_6 = frozenset(
             resolve_sym("obj", sym) for sym in _FAST_ROLL_6)
         self._fast_roll_4 = frozenset(

@@ -4,7 +4,11 @@
 
 ## Current checkpoint
 
-**S9. Gathering rewards.** Trace `_finish_swing` in [gathering_loc.py](api/skills/gathering_loc.py) through the inventory add and node depletion. Compare [Mining], [TreeCutting], [side drops] and [Fishing] with [SkillingProducts]. Check failed and partial adds, bait, secondary XP and pet rolls before sharing reward handling.
+**S10. Container transformations.** Start at `_water` in
+[Farming](content/skills/farming/farming.py). Trace the clicked slot,
+replacement and patch update. Compare [ProduceContainersScript] and
+[EssencePouchScript]. Check stale slots, full bags, overflow, partial
+withdrawals and rollback before sharing transfers.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -67,17 +71,7 @@ Python and Node suites.
 
 ### Inventory, rewards and experience
 
-- [ ] **S9. Gathering rewards.**
-  [Scenery](api/skills/gathering_loc.py) `_finish_swing` and [Fishing](content/skills/fishing/fishing.py) `_catch` add items, award XP, call [pet content](content/pets/pet.py) and refresh independently.
-  Fishing removes bait before adding the catch.
-  OpenRune [Fishing] spends bait after a successful award.
-  [Mining] and [TreeCutting] also use [SkillingProducts].
-  Scenery advances ore counts before the add.
-  Check whether a rejected add can deplete a node.
-  Reuse the product operation for equivalent all-or-nothing awards and keep pet eligibility in content.
-  Check full stacks, refused or partial adds, bait loss, secondary Strength and Agility XP, [side drops] and pet rolls exactly once.
-  Compare Farming harvest and Thieving loot.
-  Hunter’s add-or-drop trap returns and empty successful loot are different outcomes.
+- [x] **S9. Gathering rewards.** [Skill products](api/skills/skilling_products.py) replace direct adds and primary XP in [scenery](api/skills/gathering_loc.py), [Fishing](content/skills/fishing/fishing.py), Farming and Thieving. [Rejected awards](tests/test_gathering_rewards.py) preserve patch state. [Capped catches](tests/test_fishing_action.py) keep bait and [refused ore](tests/test_gathering_attempt.py) leaves the shared yield intact. Content owns pets and optional [side drops]. Keep active tree time, empty thefts and Hunter’s add-or-drop returns separate.
 
 - [ ] **S10. Container transformations.**
   Trace [Farming](content/skills/farming/farming.py) `_water`, `_compost`, `_bin_take` and `_bin_potion` through direct remove/add and patch state.

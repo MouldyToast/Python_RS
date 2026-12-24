@@ -39,10 +39,10 @@ from api.skills.gathering_attempt import gathering_anim
 from api.skills.gathering_tools import ResolvedTool, best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_AGILITY, STAT_FISHING, STAT_STRENGTH
-from engine.game.inv import (_get_inv, inv_add, inv_has, inv_remove,
-                             inv_send)
+from engine.game.inv import _get_inv, inv_has
 from engine.game.player_queue import weak_queue
 from engine.interact.interaction_state import NpcTarget
 from engine.routefinder.reach_strategy import footprint_distance
@@ -254,40 +254,33 @@ class FishingPlugin(SkillPlugin):
 
     def _catch(self, session, method, bait):
         level = session.stats[self.STAT][0]
-        inv = _get_inv(session)
         boost = current_world().invisible_levels.get(session, self.STAT)
-        caught = None
-        for f in method.fish:       # descending level, first hit wins
-            if level < f.level:
+        for caught in method.fish:  # Descending level, first hit wins.
+            if level < caught.level:
                 continue
-            if f.str_agi_level and (
-                    session.stats[STAT_AGILITY][0] < f.str_agi_level
-                    or session.stats[STAT_STRENGTH][0] < f.str_agi_level):
+            if caught.str_agi_level and (
+                    session.stats[STAT_AGILITY][0] < caught.str_agi_level
+                    or session.stats[STAT_STRENGTH][0] < caught.str_agi_level):
                 continue
-            if stat_random(session, self.STAT, f.low, f.high,
-                           self.rng, boost):
-                caught = f
+            if stat_random(session, self.STAT, caught.low, caught.high, self.rng, boost):
                 break
+        else:
+            return
 
-        if caught is not None:
-            if bait is not None:
-                inv_remove(inv, bait, 1)
-            count = (1 + level // 5) if method.count_scaling else 1
-            added = inv_add(inv, self.server, caught.product_id,
-                            count)
-            if added:
-                article = "some" if (caught.plural or count > 1) \
-                    else "a"
-                mes(session, f"You catch {article} {caught.name}.")
-                # Anglerfish caught with the faster worms give reduced XP.
-                fast = bait is not None and bait == method.fast_bait
-                stat_advance(session, self.STAT, caught.xp * 0.66 if fast else caught.xp)
-                from content.pets.pet import try_skilling_pet
-                try_skilling_pet(session, self.server,
-                                 self.STAT, caught.product_id)
-                if caught.str_agi_xp:
-                    stat_advance(session, STAT_AGILITY,
-                                 caught.str_agi_xp)
-                    stat_advance(session, STAT_STRENGTH,
-                                 caught.str_agi_xp)
-                inv_send(session, inv)
+        count = 1 + level // 5 if method.count_scaling else 1
+        fast = bait is not None and bait == method.fast_bait
+        xp = caught.xp * 0.66 if fast else caught.xp
+        # Plan bait and the complete catch together. A rejected add spends nothing.
+        costs = [(bait, 1)] if bait is not None else ()
+
+        def finish():
+            from content.pets.pet import try_skilling_pet
+            article = "some" if caught.plural or count > 1 else "a"
+            mes(session, f"You catch {article} {caught.name}.")
+            try_skilling_pet(session, self.server, self.STAT, caught.product_id)
+            if caught.str_agi_xp:
+                stat_advance(session, STAT_AGILITY, caught.str_agi_xp)
+                stat_advance(session, STAT_STRENGTH, caught.str_agi_xp)
+
+        award_skilling_product(session, self.server, self.STAT, xp, costs,
+                               [(caught.product_id, count)], on_award=finish)
