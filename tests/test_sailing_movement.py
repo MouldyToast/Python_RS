@@ -187,7 +187,7 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(rider.pending_root_rebuild, (3040, 3200))
         self.assertEqual(guest.pending_root_rebuild, rider.pending_root_rebuild)
-        self.assertEqual(map_loader.load_area.call_count, 2)
+        map_loader.load_area.assert_not_called()
         self.assertEqual(boat.helm_ticks, 0)
         flush.assert_called_once_with(rider)
         trim.assert_called_once_with(rider)

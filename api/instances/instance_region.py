@@ -192,7 +192,8 @@ class InstanceRegionManager:
         ) as region:
             for rid in region.region_ids:
                 msx, msz = region_msx(rid), region_msz(rid)
-                self._map_loader.load_square(msx, msz)
+                if not self._map_loader.world_ready:  # standalone partial-cache tools
+                    self._map_loader.load_square(msx, msz)
                 dest_x = region.base_x + (msx - min_msx) * MAP_SQUARE_TILES
                 dest_z = region.base_z + (msz - min_msz) * MAP_SQUARE_TILES
                 self._copy_square(msx, msz, src_levels, dest_x, dest_z, region)
@@ -218,11 +219,11 @@ class InstanceRegionManager:
 
     def _copy_zones(self, region, placements):
         loader = self._map_loader
-        # Load in first-use order before taking any source snapshots. A
-        # house or boat can reuse the same template on many floors.
+        # A house or boat can reuse the same template on many floors.
         sources = dict.fromkeys((zx, zz, level) for _, _, _, zx, zz, level, _ in placements)
-        for mx, mz in dict.fromkeys((zx >> 3, zz >> 3) for zx, zz, _ in sources):
-            loader.load_square(mx, mz)
+        if not loader.world_ready:  # standalone partial-cache tools
+            for mx, mz in dict.fromkeys((zx >> 3, zz >> 3) for zx, zz, _ in sources):
+                loader.load_square(mx, mz)
         src_locs = {key: tuple(zone_items(loader.loc_angles, *key)) for key in sources}
 
         for ddx, ddz, dlvl, szx, szz, slvl, rot in placements:

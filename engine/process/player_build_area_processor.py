@@ -36,7 +36,6 @@ class PlayerBuildAreaProcessor:
         session.cur_level = level
         session._collision_ref = self.map_loader.collision
         session._loc_types_ref = self.map_loader._ensure_loc_types()
-        self.map_loader.load_area(x, z, radius=80)
 
     def process(self, session):
         # --- World entity ride: root build area is frozen ---
@@ -73,10 +72,6 @@ class PlayerBuildAreaProcessor:
             npc_state = getattr(session, 'npc_info_state', None)
             if npc_state is not None:
                 npc_state.reset()
-            if not instanced:
-                # Instance collision was written by the region copy —
-                # there are no cache mapsquares at instance coords.
-                self.map_loader.load_area(session.cur_x, session.cur_z, radius=80)
             logger.info(
                 f"[{session.username}] Region transition → "
                 f"build_center=({session.cur_x},{session.cur_z})"

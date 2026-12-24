@@ -1,6 +1,8 @@
 import logging
 import struct
 from dataclasses import dataclass
+from hashlib import sha256
+from time import perf_counter
 from zlib import crc32
 
 from api.cache.cache_store import (
@@ -8,6 +10,7 @@ from api.cache.cache_store import (
     read_short_smart, read_incr_short_smart,
 )
 from api.instances.instance_region import INSTANCE_AREA_MIN_X
+from config import GAME_CACHE
 from engine.map.terrain_water import is_water_overlay_id
 from engine.map.zone_loc_map import LocIndex, ZoneLocMap
 from engine.routefinder.collision_flags import (
@@ -25,6 +28,21 @@ logger = logging.getLogger("rsprox.maploader")
 
 class MapDataError(ValueError):
     """An indexed map is unreadable, incomplete or malformed."""
+
+
+class WorldPreparationError(MapDataError):
+    """One or more required groups failed. The loader must be discarded."""
+
+
+_PLANE_SIZE = MAP_SQUARE_SIZE ** 2
+_NON_MAP_FILES = 38  # Cache 2796 has one auxiliary group with 38 three-byte files.
+
+
+@dataclass(frozen=True, slots=True)
+class PendingScenery:
+    scenery: bytes
+    bridges: bytes
+    water: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,15 +66,29 @@ def _static_square(mx, mz):
     return 0 <= mx < INSTANCE_AREA_MIN_X // MAP_SQUARE_SIZE and 0 <= mz < 256
 
 
-def decode_map(buffer: MapBuffer) -> DecodedMap:
-    """Decode one independent pair of files without cache or world access."""
-    water = bytearray(MAP_SQUARE_SIZE ** 2 // 8)
+def _decode_ground(buffer):
+    water = bytearray(_PLANE_SIZE // 8)
     try:
         tiles = decode_terrain(buffer.terrain, water_tiles=water)
-        locs = decode_locs(buffer.scenery) if buffer.scenery not in (b"", b"\0") else []
     except (IndexError, struct.error, ValueError) as exc:
-        raise MapDataError(f"Invalid map ({buffer.mx},{buffer.mz}): {exc}") from exc
-    return DecodedMap(buffer.mx, buffer.mz, tiles, locs, bytes(water) if any(water) else b"")
+        raise MapDataError(f"Invalid terrain ({buffer.mx},{buffer.mz}): {exc}") from exc
+    return tiles, bytes(water) if any(water) else b""
+
+
+def _decode_scenery(mx, mz, data):
+    if data in (b"", b"\0"):
+        return []
+    try:
+        return decode_locs(data)
+    except (IndexError, struct.error, ValueError) as exc:
+        raise MapDataError(f"Invalid scenery ({mx},{mz}): {exc}") from exc
+
+
+def decode_map(buffer: MapBuffer) -> DecodedMap:
+    """Decode one independent pair of files without cache or world access."""
+    tiles, water = _decode_ground(buffer)
+    locs = _decode_scenery(buffer.mx, buffer.mz, buffer.scenery)
+    return DecodedMap(buffer.mx, buffer.mz, tiles, locs, water)
 
 
 def decode_terrain(data, *, water_tiles=None):
@@ -117,8 +149,12 @@ def _tile_at(tiles, x, z, level):
     return tiles[(level << 12) | (x << 6) | z]
 
 
+def _resolve_level(bridges, x, z, level):
+    return level - 1 if bridges[(x << 6) | z] & TILE_LINK_BELOW else level
+
+
 def _bridge_level(tiles, x, z, level):
-    return level - 1 if _tile_at(tiles, x, z, 1) & TILE_LINK_BELOW else level
+    return _resolve_level(memoryview(tiles)[_PLANE_SIZE:2 * _PLANE_SIZE], x, z, level)
 
 
 def decode_locs(data):
@@ -356,7 +392,7 @@ def load_loc_types(cache, selectors=None):
     ARCHIVE_CONFIG = 2
     GROUP_LOC = 6
 
-    index = ArchiveIndex.parse(cache, ARCHIVE_CONFIG)
+    index = ArchiveIndex.parse(cache, ARCHIVE_CONFIG, include_crcs=True)
     file_ids = index.group_file_ids.get(GROUP_LOC, [])
     if not file_ids:
         logger.warning("No loc type files found in archive 2 group 6")
@@ -366,6 +402,7 @@ def load_loc_types(cache, selectors=None):
     if raw is None:
         logger.warning("Failed to read loc type group from cache")
         return {}
+    _check_container(raw, index, ARCHIVE_CONFIG, GROUP_LOC)
 
     data = decompress(raw)
     if data is None:
@@ -373,6 +410,8 @@ def load_loc_types(cache, selectors=None):
         return {}
 
     files = split_group_files(data, file_ids)
+    if len(files) != len(file_ids):
+        raise MapDataError("Invalid location definition table in 2/6")
     logger.info(f"Splitting loc type group: {len(files)} files from {len(file_ids)} IDs")
 
     loc_types = {}
@@ -384,13 +423,23 @@ def load_loc_types(cache, selectors=None):
     return loc_types
 
 
+def _check_container(raw, index, archive, group):
+    end = container_size(raw)
+    if len(raw) < 5 or raw[0] not in (0, 1, 2) or len(raw) - end not in (0, 2):
+        raise MapDataError(f"Invalid container for {archive}/{group}")
+    expected_crc = index.group_crcs.get(group)
+    if expected_crc is not None and crc32(memoryview(raw)[:end]) != expected_crc:
+        raise MapDataError(f"CRC mismatch for {archive}/{group}")
+
+
 class GameMapLoader:
     def __init__(self, cache):
         self._cache = cache
         self._maps_index = ArchiveIndex.parse(cache, 5, include_crcs=True)
-        self._loc_types = None  # lazy load
+        self._loc_types = None
         self._scenery_selectors = set(), set()
         self._loaded_squares = set()
+        self.world_ready = False
         self._water_tiles = {}
         self.collision = CollisionFlagMap()
         # One map record per resolved tile and ID. Both live views are shared
@@ -436,12 +485,7 @@ class GameMapLoader:
         raw = self._cache.read_group(5, group)
         if raw is None:
             raise MapDataError(f"Missing indexed map 5/{group}")
-        end = container_size(raw)
-        if len(raw) < 5 or raw[0] not in (0, 1, 2) or len(raw) - end not in (0, 2):
-            raise MapDataError(f"Invalid container for map 5/{group}")
-        expected_crc = self._maps_index.group_crcs.get(group)
-        if expected_crc is not None and crc32(memoryview(raw)[:end]) != expected_crc:
-            raise MapDataError(f"CRC mismatch for map 5/{group}")
+        _check_container(raw, self._maps_index, 5, group)
         data = decompress(raw)
         expected_size = int.from_bytes(raw[5:9] if raw[0] else raw[1:5], "big")
         if not data or len(data) != expected_size:
@@ -450,18 +494,94 @@ class GameMapLoader:
         trailer = 1 + 4 * len(ids) * data[-1]
         if len(files) != len(ids) or sum(map(len, files.values())) + trailer != len(data):
             raise MapDataError(f"Invalid file table for map 5/{group}")
-        if len(files) == 38 and all(len(file) == 3 for file in files.values()):
+        if len(files) == _NON_MAP_FILES and all(len(file) == 3 for file in files.values()):
             return None
         return MapBuffer(mx, mz, files[0], files[1])
+
+    def prepare_world(self):
+        """Build a fresh static world sequentially, before any gameplay consumers exist."""
+        if self.world_ready:
+            return
+        if self._loaded_squares or self.collision.zone_count or self.loc_angles or self.static_locs:
+            raise WorldPreparationError("World preparation requires a fresh map loader")
+        start = perf_counter()
+        for archive in (5, 2):
+            reference = self._cache.read_group(255, archive)
+            if not reference or sha256(reference).hexdigest() != GAME_CACHE["referenceHashes"][str(archive)]:
+                raise WorldPreparationError(f"Missing or mismatched reference 255/{archive}")
+        index = self._maps_index.group_file_ids
+        groups = sorted(index)
+        if not groups:
+            raise WorldPreparationError("Empty maps index")
+        self._ensure_loc_types()
+        pending = {}
+        failures = []
+        logger.info("Preparing static terrain from %d archive 5 groups", len(groups))
+        for i, group in enumerate(groups, 1):
+            try:
+                source = self._prepare_terrain(group)
+                if source is not None:
+                    pending[group] = source
+                    del source
+                elif _static_square(*divmod(group, 256)) and len(index[group]) != _NON_MAP_FILES:
+                    raise MapDataError("indexed terrain was skipped")
+            except (ValueError, OSError) as exc:
+                failures.append(f"terrain 5/{group}: {exc}")
+            if i % 500 == 0 or i == len(groups):
+                logger.info("Terrain %d/%d groups, %d errors", i, len(groups), len(failures))
+
+        # Keep only encoded scenery, plane-1 flags and final water bitsets.
+        # Pop each entry before decoding so no placement lists accumulate.
+        eligible = len(pending)
+        placements = 0
+        for i, group in enumerate(tuple(pending), 1):
+            try:
+                placements += self._prepare_scenery(group, pending.pop(group))
+                if not self.is_square_ready(*divmod(group, 256)):
+                    raise MapDataError("square did not reach readiness")
+            except (ValueError, OSError) as exc:
+                failures.append(f"scenery 5/{group}: {exc}")
+            if i % 500 == 0 or i == eligible:
+                logger.info("Scenery %d/%d squares, %d errors", i, eligible, len(failures))
+
+        if failures:
+            raise WorldPreparationError(
+                f"Static world incomplete ({len(failures)} failures): " + "; ".join(failures[:10]))
+        if not eligible or len(self._loaded_squares) != eligible:
+            raise WorldPreparationError(f"Invalid static coverage: {len(self._loaded_squares)}/{eligible}")
+        self.world_ready = True
+        logger.info("Static world ready in %.2fs: %d squares, %d skipped, %d zones, "
+                    "%d placements, %d indexed, %d walls, %d water bitsets",
+                    perf_counter() - start, eligible, len(groups) - eligible, self.collision.zone_count,
+                    placements, len(self.loc_angles), len(self.static_locs), len(self._water_tiles))
+
+    def _prepare_terrain(self, group):
+        if not 0 <= group <= 0xffff:
+            raise MapDataError("outside packed coordinates")
+        mx, mz = divmod(group, 256)
+        buffer = self.read_map_buffer(mx, mz)
+        if buffer is None:
+            return None
+        tiles, water = _decode_ground(buffer)
+        self._apply_terrain(mx, mz, tiles, self.collision)
+        bridges = bytes(tiles[_PLANE_SIZE:2 * _PLANE_SIZE]) if len(buffer.scenery) > 1 else b""
+        return PendingScenery(buffer.scenery, bridges, water)
+
+    def _prepare_scenery(self, group, source):
+        key = divmod(group, 256)
+        locs = _decode_scenery(*key, source.scenery)
+        return self._place_square(key, source.bridges, locs, source.water, CollisionFlagMap())
 
     def is_square_ready(self, mx, mz) -> bool:
         """A neighbour's wall may allocate collision here before this square is ready."""
         return (mx, mz) in self._loaded_squares
 
     def load_square(self, mx, mz) -> bool:
-        """Lazy coordinator. Return False for absent squares and propagate bad inputs."""
+        """Single-square entry point for partial-cache tools and tests."""
         if self.is_square_ready(mx, mz):
             return True
+        if self.world_ready:
+            return False
         buffer = self.read_map_buffer(mx, mz)
         if buffer is None:
             return False
@@ -476,15 +596,19 @@ class GameMapLoader:
         if not _static_square(*key) or len(decoded.tiles) != LEVEL_COUNT * MAP_SQUARE_SIZE ** 2:
             raise MapDataError(f"Invalid decoded map {key}")
         collision = CollisionFlagMap()
-        self._apply_terrain(decoded, collision)
+        self._apply_terrain(*key, decoded.tiles, collision)
+        bridges = memoryview(decoded.tiles)[_PLANE_SIZE:2 * _PLANE_SIZE]
+        return self._place_square(key, bridges, decoded.locs, decoded.water, collision)
+
+    def _place_square(self, key, bridges, locs, water, collision):
         square = None
         count = 0
-        if decoded.locs:
+        if locs:
             square = ZoneLocMap()
-            count, missing = self._apply_locs(decoded, collision, square)
+            count, missing = self._apply_locs(key, bridges, locs, collision, square)
             if missing:
                 raise MapDataError(f"Map {key} has {missing} missing location definitions")
-        self._complete_square(key, collision, square, decoded.water)
+        self._complete_square(key, collision, square, water)
         return count
 
     def _complete_square(self, key, collision, square, water):
@@ -515,9 +639,9 @@ class GameMapLoader:
         return bool(water_tiles[idx >> 3] & (1 << (idx & 7)))
 
     @staticmethod
-    def _apply_terrain(decoded, collision):
-        base_x, base_z = decoded.mx * MAP_SQUARE_SIZE, decoded.mz * MAP_SQUARE_SIZE
-        tiles = decoded.tiles
+    def _apply_terrain(mx, mz, tiles, collision):
+        base_x, base_z = mx * MAP_SQUARE_SIZE, mz * MAP_SQUARE_SIZE
+        bridges = memoryview(tiles)[_PLANE_SIZE:2 * _PLANE_SIZE]
         count = 0
         for level in range(LEVEL_COUNT):
             for x in range(MAP_SQUARE_SIZE):
@@ -534,23 +658,23 @@ class GameMapLoader:
 
                     abs_x = base_x + x
                     abs_z = base_z + z
-                    resolved_level = _bridge_level(tiles, x, z, level)
+                    resolved_level = _resolve_level(bridges, x, z, level)
                     if resolved_level >= 0:
                         collision.set(abs_x, abs_z, resolved_level, mask)
                         count += 1
         return count
 
-    def _apply_locs(self, decoded, collision, square):
-        base_x, base_z = decoded.mx * MAP_SQUARE_SIZE, decoded.mz * MAP_SQUARE_SIZE
+    def _apply_locs(self, key, bridges, locs, collision, square):
+        base_x, base_z = key[0] * MAP_SQUARE_SIZE, key[1] * MAP_SQUARE_SIZE
         positions = {}
         count = missing = 0
-        for loc_id, local_x, local_z, level, shape, angle in decoded.locs:
+        for loc_id, local_x, local_z, level, shape, angle in locs:
             loc_type = self._get_loc_type(loc_id)
             if loc_type is None:
                 missing += 1
                 continue
 
-            visual_level = _bridge_level(decoded.tiles, local_x, local_z, level)
+            visual_level = _resolve_level(bridges, local_x, local_z, level)
             if visual_level < 0:
                 continue
 
@@ -575,7 +699,9 @@ class GameMapLoader:
         return count, missing
 
     def load_area(self, center_x, center_z, radius=80):
-        """Load all mapsquares overlapping a square around the center."""
+        """Partial-cache tools can still request a region before world preparation."""
+        if self.world_ready:
+            return
         loaded = 0
         for mx in range((center_x - radius) >> 6, ((center_x + radius) >> 6) + 1):
             for mz in range((center_z - radius) >> 6, ((center_z + radius) >> 6) + 1):

@@ -9,7 +9,7 @@ from engine.routefinder.collision_map import CollisionFlagMap
 
 
 def new_loader():
-    return Mock(collision=CollisionFlagMap(), loc_angles={}, static_locs={})
+    return Mock(world_ready=False, collision=CollisionFlagMap(), loc_angles={}, static_locs={})
 
 
 class RegionAllocationTests(unittest.TestCase):

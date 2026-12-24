@@ -249,6 +249,7 @@ class PackedClimbTests(MapTestCase):
         for (id_, x, z, plane), declared in DECLARED_LINKS.items():
             with self.subTest(loc=(id_, x, z, plane)):
                 self.map_loader.load_area(x, z, 4)
+                self.map_loader.load_area(declared.other[1], declared.other[2], 4)
                 loc = links.placed(id_, x, z, plane)
                 self.assertIsNotNone(loc)
                 other = links.other_end(loc, declared.direction)

@@ -323,17 +323,6 @@ def _shipyard_teleport(session, server):
     session.build_center_x = SHIPYARD_PLAYER_X
     session.build_center_z = SHIPYARD_PLAYER_Z
     session.pending_root_rebuild = (SHIPYARD_PLAYER_X, SHIPYARD_PLAYER_Z)
-    # The bypass also skips the SERVER-side map/collision load the
-    # processor would have done (load_area in
-    # player_build_area_processor). Without it the shipyard area's
-    # collision zones stay unallocated (-1 = fully blocked) on a
-    # fresh server boot and every loc here is unreachable — masked
-    # until now by zones left loaded from logins inside the area.
-    # Idempotent: already-loaded mapsquares are skipped.
-    _ml = getattr(server, "map_loader", None)
-    if _ml is not None:
-        _ml.load_area(SHIPYARD_PLAYER_X, SHIPYARD_PLAYER_Z, radius=80)
-
     session._shipyard_active = True
     session.we_exit_cleanup = _leave_preview
 

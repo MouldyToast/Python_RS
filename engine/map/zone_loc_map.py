@@ -1,6 +1,7 @@
 """Packed map scenery. Runtime writes stay distinct from the cache geometry."""
 
 from array import array
+from bisect import bisect_left
 from collections.abc import MutableMapping
 from heapq import merge
 from operator import itemgetter
@@ -203,6 +204,29 @@ class LocIndex(MutableMapping):
                     yield coords
             else:
                 yield key
+
+    def keys_for_id(self, loc_id):
+        """Find transition partners without unpacking the entire static world.
+
+        Cache ID deltas keep records grouped by increasing ID. Coordinates
+        within a group need not be ordered. Preserve insertion order for ties.
+        """
+        lower = loc_id << 30
+        for key, value in self._order.items():
+            if len(key) == 4:
+                if key[3] == loc_id:
+                    yield key
+                continue
+            records = value.records
+            for i in range(bisect_left(records, lower), len(records)):
+                record = records[i]
+                if record >> 30 != loc_id:
+                    break
+                if self.walls and not record & 0xff00:
+                    continue
+                coords = _unpack(*key, record >> 16)
+                if self._edits.get(coords, True) is not None:
+                    yield coords
 
     def _runtime_keys(self, x0, z0, x1, z1, levels):
         # Slot bases are zone aligned, but commonly straddle four squares.

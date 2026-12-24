@@ -38,7 +38,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         writer.write.assert_called_once_with(payload)
         writer.drain.assert_awaited_once()
         self.assertTrue(session.rebuild_sent)
-        game.map_loader.load_area.assert_called_once_with(3201, 4104, radius=80)
+        game.map_loader.load_area.assert_not_called()
         native = SimpleNamespace(receive=AsyncMock(return_value=(25, payload)))
         self.assertEqual(await NativeClientR243.initial_position(native), (3201, 4104, 3))
         self.assertEqual(native.npc_build_base, (3152, 4056))
@@ -90,7 +90,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.packet_writer.send_raw.call_args.args[0], (25, -2))
         self.assertEqual(session.writer.write.call_count, 2)
         self.assertEqual(session.npc_info_state.reset.call_count, 2)
-        loader.load_area.assert_called_once_with(3200, 3200, radius=80)
+        loader.load_area.assert_not_called()
 
     def test_sparse_templates_rotations_and_first_seen_order(self):
         # Two zones share a square. The last present zone packs to zero.

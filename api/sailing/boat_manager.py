@@ -146,7 +146,7 @@ def is_sailable(map_loader, x, z, level):
             and not map_loader.collision.get(x, z, level) & (LOC | BLOCK_WALK))
 
 
-def _update_rider_root(session, boat, map_loader):
+def _update_rider_root(session, boat):
     ride = getattr(session, "worldentity_ride", None)
     if ride is None:
         return
@@ -157,8 +157,7 @@ def _update_rider_root(session, boat, map_loader):
         session.build_center_x = x
         session.build_center_z = z
         session.pending_root_rebuild = (x, z)
-        if map_loader is not None:
-            map_loader.load_area(x, z, radius=80)
+
 
 def integrate_boats(active, tick, *, map_loader=None, after_move=None):
     """Advance live boats after player main and before observer encoding."""
@@ -176,10 +175,10 @@ def integrate_boats(active, tick, *, map_loader=None, after_move=None):
                 record.events_pending = []
 
             tick_boat(boat, tile_check)
-            _update_rider_root(session, boat, map_loader)
+            _update_rider_root(session, boat)
             if record is not None:
                 for guest in record.guests:
-                    _update_rider_root(guest, boat, map_loader)
+                    _update_rider_root(guest, boat)
 
             # Mirror the post-movement pose every fifth tick (r243).
             if tick % POSE_MIRROR_PERIOD == 0:

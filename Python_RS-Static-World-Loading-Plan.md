@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — The owner confirmed Stage 2. Stage 3 is implemented and functionally checked. Awaiting Windows verification before Stage 4.
+**Status** — Stage 4 implemented on `rev243_pure_python`. Awaiting the owner’s Windows world and gameplay reports. Stop here until those results are reviewed.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -113,7 +113,7 @@ The owner ran [2900e2a](https://github.com/MouldyToast/Python_RS/commit/2900e2a0
 
 | Stage 1 measure | Expected comparison |
 |---|---|
-| 5,069,551 decoded minus 4,997,782 applied | 71,769 exclusions. Production skips unknown definitions and bridge filler resolving below ground. The old probe checked the bridge first and recorded no incomplete squares. The new counters follow production order, so verify `missing_definitions` and `below_ground` separately. |
+| 5,069,551 decoded minus 4,997,782 applied | 71,769 exclusions. All 71,769 were bridge filler resolving below ground. Missing definitions were zero. Stage 3 made any missing definition a load error. |
 | 4,997,782 applied minus 4,997,024 unique keys | 758 repeated keys after plane resolution. Apply collision for every occurrence. Keep the last geometry at each (x, z, plane, ID) in first-key order. |
 | 833,473 walls minus 833,276 unique wall keys | 197 repeated wall keys, already included in repeated placement keys. Preserve the last wall even when the latest geometry is a non-wall. |
 | Other invariants | 2,536 scenery squares, 256,587 collision zones, 13,016,341 terrain writes, 63,934 definitions, 1,662 water bitsets. |
@@ -147,7 +147,7 @@ Retained RSS fell 68.9% (1.53 GiB). Leave collision storage, water and raw cache
 
 ### Stage 2 — Bound instance work to the requested area
 
-**Checkpoint** — [InstanceRegionManager](api/instances/instance_region.py) uses the [packed indexes](engine/map/zone_loc_map.py). Production remains sequential and lazy. No startup or readiness changes.
+**Checkpoint** — [InstanceRegionManager](api/instances/instance_region.py) uses the [packed indexes](engine/map/zone_loc_map.py). Loading remained sequential and lazy through Stage 3.
 
 - Whole squares enumerate the requested square in each view independently. This preserves distinct last-wall and last-placement values for repeated IDs. Copy static collision on the requested planes only, excluding actor occupancy.
 - [OpenRune RegionRegistry](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/region/RegionRegistry.kt#L246-L343) reads the source zone, rotates terrain flags and rebuilds collision from translated locs. Python_RS reads each distinct source zone and plane once per allocation, reuses it for repeated templates and keeps empty house templates walkable. The destination coordinates are already materialised here, so only anchors shifted outside the rectangle need extra ownership records.
@@ -182,7 +182,7 @@ The existing `py -V:3.15t gc_probe.py world --cache cache` remains the offline s
 
 ### Stage 3 — Separate decoding, application and readiness
 
-**Checkpoint** — [GameMapLoader](engine/map/map_loader.py) remains the lazy coordinator for build areas, teleport checks, stairs, instances, houses and sailing. No caller starts a world preload. Decoding takes independent inputs as in [OpenRune GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt#L68-L179). All application remains sequential.
+**Checkpoint** — Stage 3 retained [GameMapLoader](engine/map/map_loader.py) as the lazy coordinator until the Stage 4 startup migration. Decoding takes independent inputs as in [OpenRune GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt#L68-L179). All application remains sequential.
 
 - [x] `read_map_buffer(mx, mz)` reads a single indexed archive 5 group. It checks the container, CRC, decompressed size and file table. `MapBuffer` holds only terrain and scenery. An unindexed hole, coordinates outside the static range or the 38-file non-map layout return no buffer. A missing indexed group or file is an error.
 - [x] `decode_map(buffer)` needs neither the cache nor a loader. It returns a `DecodedMap` with tile flags, placements and any ground-plane water bitset. The decoder requires complete tiles, heights, scenery positions and terminators. It accepts the observed terrain trailer and both valid forms of empty scenery.
@@ -201,28 +201,37 @@ The temporary collision map uses the existing zone lists. [CollisionFlagMap.merg
 - Across 50 selected cache groups, both orders matched a terrain-first reference across all 6,355 collision zones. The former lazy path lost flags on 43 tiles in ascending order and 59 in descending order. The new path preserved the corresponding placement order, 155,435 placement keys, 39,601 wall entries and 29 water bitsets.
 - Python discovery before adding the final cache-edge fixture ran 2,378 tests with 201 skips. Only the same two pre-existing startup-path assertions failed. The new cache-edge fixture passed separately. No full-world or performance runs were made here.
 
-#### Windows acceptance before Stage 4
+#### Windows Stage 3 baseline
+
+The owner verified cache 2796 with 2,963 valid, decoded and ready squares. There were no failures, incomplete squares, premature completions or missing definitions. Counts matched Stage 1A. Sequential loading took 46.093 s, retained and peak RSS were both 707.95 MiB, private commit was 710.08 MiB, total GC pause was 292.94 ms and the slowest square took 107.182 ms.
+
+### Stage 4 — Prepare the complete static world at startup
+
+- [x] [GameServer._initialize](game_server.py) waits for [GameMapLoader.prepare_world](engine/map/map_loader.py) before publishing the loader, creating instances, spawning actors or starting network services. It follows OpenRune’s global terrain and scenery order, running both passes sequentially in ascending group order.
+- [x] Verify the pinned archive references and group CRCs. Load shared definitions once. Apply all terrain to the fresh collision map. Hold encoded scenery, 4,096 bytes of plane-1 flags per nonempty square and final water bitsets between passes. Release each source as the second pass decodes and places one square. Merge scenery collision and publish packed indexes and readiness through the Stage 3 completion path.
+- [x] Log progress every 500 entries and at each pass end. Log elapsed time and totals on success. Missing, malformed, unsupported or incomplete required groups prevent world readiness. Startup closes the cache and aborts, reporting up to ten group errors. Discard a failed loader and restart with repaired data.
+- [x] Login and rebuilds, movement, teleport landings, climbing, sailing and construction use prepared data. Paired transitions search the sorted ID ranges of packed squares plus runtime edits. Bot discovery reads nearby zones. Full and rotated instance copies use Stage 2 local enumeration. Only standalone, unprepared loaders can still load partial instance templates.
+- [x] Preserve the 104-tile build area, 16-tile margin, visibility and NPC resets, world-entity ride anchoring and rebuild packets. Runtime scenery and counted occupancy remain live.
+
+#### Functional verification
+
+[Synthetic coverage](tests/test_static_world.py) checks phase order, cross-square flags, bridge and water resolution, dynamic removal and replacement with an actor present, incomplete startup, cache cleanup and prepared instance reuse with cache access forbidden. On 50 selected cache 2796 squares, both passes matched the reverse-order Stage 3 path across 6,355 collision zones, 155,435 placement keys, 39,601 wall entries and 29 water bitsets. Prepared source copies and release matched the earlier region manager for Crondis, Zebak, all three boats and all four rotations of a multi-plane template.
+
+#### Windows acceptance for Stage 4
 
 From the checkout root on `rev243_pure_python` run
 
 ```powershell
 git pull --ff-only origin rev243_pure_python
-$env:OSRS_CACHE_2796 = (Resolve-Path .\cache).Path
-py -V:3.15t -m unittest tests.test_static_world tests.test_zone_loc_map tests.test_instance_scenery tests.test_sailing_movement tests.test_cache_2796_maps.Cache2796MapTests.test_adjacent_map_collision_is_independent_of_load_order
 py -V:3.15t gc_probe.py world --cache cache
+py -V:3.15t gc_probe.py web --cache cache
 ```
 
-Check for `ready_squares=2963`, `valid_static=2963`, `decoded=2963`, `non_map=1`, `failed=0`, `incomplete=0` and `marked_without_completion=0`. Compare placement, wall, zone and water counts with Stage 1A. Archive 5 CRC verification and final publication now contribute to loader time under `rest`. Compare wall time, retained RSS and peak RSS using the same interpreter and cache. Share the timestamped world report. The next decision is whether to proceed with the sequential startup coordinator.
+1. `world` invokes the production coordinator offline. Confirm `world_ready=1`, 2,963 ready squares, one non-map group and zero failures, incomplete squares, premature completions or missing definitions. Expect 256,587 collision zones, 4,997,782 placements, 4,997,024 indexed keys, 833,276 wall entries and 1,662 water bitsets.
+2. Compare wall time, peak and retained RSS, private commit and GC pauses against Stage 3. Wall time includes setup, instrumentation and reporting during the run. Pass totals exclude diagnostic checks. Each square’s duration combines its two processing visits and excludes time waiting between them. The retained sample follows hook removal and release of intermediate buffers. The world and raw cache remain resident.
+3. `web` prepares a new world before opening listeners. Log in, cross build-area boundaries, teleport to fresh and previously visited destinations, climb, use doors, sail and enter and leave a house or other instance twice. Check rebuilds, collision, visibility and slot reuse. Stop with Ctrl+C and share both timestamped reports. Expect `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`, including calls outside timed rebuilds. Client asset loading is separate.
 
-### Stage 4 — Prepare the complete static world at startup
-
-- [ ] Begin with a deterministic sequential coordinator in `game_server.py` and `engine/map/map_loader.py`. Load shared definitions once, then prepare all eligible terrain before applying scenery.
-- [ ] Bound temporary memory. Retain compact bridge and placement information needed for the second phase, or evaluate a second read if memory is constrained. Release temporary buffers after use.
-- [ ] Finalise indexes and check failures before starting game services. Keep the world unavailable if required static data is incomplete and report affected group IDs.
-- [ ] Remove ordinary gameplay dependence on static decoding. Audit login, normal rebuilds, randomised teleport landings, climb links, paired scenery, sailing, instance sources and construction templates.
-- [ ] Preserve the 104-tile build area, 16-tile margin, visibility resets, NPC tracking resets, world-entity ride anchoring and dynamic rebuild packets.
-
-**Completion check** — First visits, return trips and ordinary logins perform zero static terrain or scenery decodes. Instance templates are already available. Dynamic collision and occupancy still update normally.
+**Next action** — Review the two Windows reports and gameplay observations before deciding whether collision storage warrants Stage 5.
 
 ### Stage 5 — Reduce retained memory
 
@@ -262,4 +271,4 @@ The scenery work moved to Stage 1A. Revisit collision storage if measured memory
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 3 for local verification. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 4 for local verification. Keep revision 243 as the sole target and leave unrelated systems unchanged.

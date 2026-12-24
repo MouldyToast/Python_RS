@@ -1519,7 +1519,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
         for _ in range(4):
             self.tick(player)
         self.assertEqual((player.cur_x, player.cur_z), (3214, 3424))
-        self.server.map_loader.load_area.assert_called_once_with(3213, 3424, radius=1)
+        self.server.map_loader.load_area.assert_not_called()
         self.assertEqual(_get_inv(player)[2:4], [None, (8007, 5)])
 
     def test_tablet_logout_preserves_payment_and_clears_busy_on_login(self):
@@ -2020,7 +2020,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                         loader.collision.set(x + dx, z + dz, plane, BLOCK_PLAYERS)
                     loader.collision.set(x + 1, z, plane, 0)
                     self.tick(player)
-                    loader.load_area.assert_called_once_with(x, z, radius=2)
+                    loader.load_area.assert_not_called()
                     self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x + 1, z, plane))
                     self.assertEqual(player.stats[STAT_MAGIC][1], xp + reward)
 
@@ -2080,7 +2080,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 start_x, start_z = player.cur_x, player.cur_z
                 self.tick(player)
                 self.assertEqual((player.cur_x, player.cur_z), (3214, 3424))
-                self.server.map_loader.load_area.assert_called_once_with(3213, 3424, radius=2)
+                self.server.map_loader.load_area.assert_not_called()
                 self.assertEqual(player.player_info_state.pending_teleport, (True, 3214 - start_x, 3424 - start_z, 0))
                 self.assertEqual(player.player_info_state.pending_temp_move_speed, 127)
 
@@ -2117,10 +2117,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 with patch("random.shuffle", lambda tiles: tiles.sort(reverse=True)):
                     self.tick(player)
                 self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (x + radius, z + radius, plane))
-                if radius:
-                    loader.load_area.assert_called_once_with(x, z, radius=radius)
-                else:
-                    loader.load_area.assert_not_called()
+                loader.load_area.assert_not_called()
 
     def test_teleport_falls_back_to_centre_if_the_only_exit_is_walled(self):
         player = self.mark_player()
@@ -2161,7 +2158,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 with patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                     self.tick(player)
                 landed = outcome in ("success", "alternate")
-                self.assertEqual(self.server.map_loader.load_area.called, landed)
+                self.server.map_loader.load_area.assert_not_called()
                 destination = (3165, 3479) if outcome == "alternate" else (3213, 3424)
                 self.assertEqual((player.cur_x, player.cur_z), destination if landed else start)
                 self.assertEqual(player.stats[STAT_MAGIC][1], xp + 3500 if landed else xp)

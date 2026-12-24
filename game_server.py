@@ -76,10 +76,10 @@ class GameServer(WorldState):
         # lives on it; see the `tick` property below.
         self.game_cycle: Optional[GameCycle] = None
 
-        # Collision map — loads terrain + locs from cache
-        self.map_loader = GameMapLoader(cache)
-        # Preload around default spawn (Lumbridge)
-        self.map_loader.load_area(3222, 3218, radius=80)
+        # Finish the static world before scripts, actors and network listeners.
+        loader = GameMapLoader(cache)
+        loader.prepare_world()
+        self.map_loader = loader
 
         # Instance region manager (Wave 1) — owns the zone-copy map
         # read by REBUILD_REGION_V2; see api/instances/instance_region.py
@@ -131,9 +131,7 @@ class GameServer(WorldState):
         from net.huffman import load_huffman
         PlayerInfoState.huffman = load_huffman(dumps_path)
 
-        # NPC + entity systems — definitions from osrs-dumps, spawn
-        # positions from cache map file 2 (already buffered by the
-        # load_area call above), world registry shared by all players.
+        # NPC definitions and spawns share the prepared collision map.
         self.entity_defs = EntityDefs(dumps_path).load()
         # Tripwire: INV_SIZES literals vs dump.inv. Warns only.
         from engine.game.inv import verify_inv_sizes
@@ -495,7 +493,11 @@ class OsrsServer:
         self.port = port
         self.revision = revision
         self.cache = CacheStore(cache_dir)
-        self.game = GameServer(self.cache, revision)
+        try:
+            self.game = GameServer(self.cache, revision)
+        except BaseException:
+            self.cache.close()
+            raise
         self._server: Optional[asyncio.AbstractServer] = None
         self._fallback = None
         self._handlers = set()

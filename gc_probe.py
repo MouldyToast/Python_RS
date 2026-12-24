@@ -4,7 +4,7 @@ Place this file alongside main.py in the checkout you want to measure.
     py -V:3.15t gc_probe.py web --cache cache
     py -V:3.15t gc_probe.py world --cache cache
 
-world runs the revision-243 loader offline once and writes gc-world-*.txt.
+world runs production static world preparation offline and writes gc-world-*.txt.
 
 All arguments after main/web go to that launcher. Stop with Ctrl+C. Share
 only the timestamped gc-*.txt file at the printed path. No GC tuning.
@@ -15,13 +15,14 @@ Times are elapsed milliseconds, including waits, summed over all players.
 The five longest individual rebuilds are already included in buildArea.
 jump = pending teleport movement block (including some scripted moves and ladders).
 normal/instance = rebuild packet type. decoded/attempts = terrain decodes / calls
-to load_square for previously unloaded squares. Missing data can skip decoding.
+to load_square. Both should be zero in a prepared world.
 packet/send = construct/send rebuild. zones/npc = visibility resets.
 scan/square = load_area/load_square overhead excluding timed subcalls.
 read/unpack/split = cache group read (possibly cached), decompress and split.
 terrain/tiles = terrain decoding/application. locs/place = scenery decoding and
 placement including collision and indexes. defs = definitions. rest = other work.
-Login initialization and client rendering are outside this breakdown.
+The static map counters cover all calls after the first cycle starts,
+including login and work outside rebuilds. Client rendering is separate.
 """
 import asyncio
 from collections import Counter
@@ -67,7 +68,9 @@ class Metric:
 
 
 class BuildAreas:
-    """Nested detail only inside synchronous PlayerBuildAreaProcessor.process."""
+    """Count map calls throughout play and time nested work during rebuilds."""
+    map_calls = ('scan', 'square', 'terrain', 'tiles', 'locs', 'place')
+
     def __init__(self, phases, cycle):
         from api.npc.npc_info import NpcInfoState
         from engine.map import map_loader
@@ -75,6 +78,7 @@ class BuildAreas:
 
         self.phases = phases
         self.counts = Counter()
+        self.maps = Counter()
         self.slowest = []
         self.row = None
         processor = cycle.post_tick_process.build_area
@@ -82,9 +86,12 @@ class BuildAreas:
 
         def wrap(owner, method, name):
             original = getattr(owner, method)
+            count_map_call = name in self.map_calls
 
             @wraps(original)
             def timed(*args, **kwargs):
+                if count_map_call:
+                    self.maps[name] += 1
                 row = self.row
                 if row is None or not phases.active():
                     return original(*args, **kwargs)
@@ -158,6 +165,8 @@ class BuildAreas:
     def lines(self, origin):
         counts = ' '.join(f'{k}={n}' for k, n in sorted(self.counts.items()))
         yield 'buildArea events ' + (counts or 'none')
+        yield 'static map calls since first tick ' + ' '.join(
+            f'{k}={self.maps[k]}' for k in self.map_calls)
         if not self.slowest:
             return
         keys = 'packet send zones npc scan square read unpack split terrain tiles locs place defs rest'.split()
@@ -492,10 +501,6 @@ def process_memory():
     return sample
 
 
-class WorldIssue(Exception):
-    """A single archive entry that cannot be counted as a prepared square."""
-
-
 class WorldProbe:
     """One sequential loader. Keep timings and counts, never decoded buffers."""
     columns = 'read unpack split terrain tiles locs place defs checks rest'.split()
@@ -504,7 +509,8 @@ class WorldProbe:
         self.phases = Phases()
         self.totals = Counter()
         self.counts = Counter()
-        self.crcs = {}
+        self.partial = {}
+        self.pass_ms = Counter()
         self.xs, self.zs = set(), set()
         self.durations = []
         self.slowest = []
@@ -564,105 +570,44 @@ class WorldProbe:
         for logger in (cache_store.logger, map_loader.logger):
             self.phases.replace(logger, 'disabled', True)
         self.hook(cache, 'read_group', 'read', self.check_read)
-        self.hook(cache_store, 'decompress', 'unpack', self.check_reference)
-        self.hook(map_loader, 'decompress', 'unpack', self.check_unpack)
-        self.hook(map_loader, 'split_group_files', 'split', self.check_files)
+        self.hook(cache_store, 'decompress', 'unpack')
+        self.hook(map_loader, 'decompress', 'unpack')
+        self.hook(map_loader, 'split_group_files', 'split')
         self.hook(map_loader, 'load_loc_types', 'defs')
         self.hook(map_loader, 'decode_terrain', 'terrain')
-        self.hook(map_loader, 'decode_locs', 'locs')
+        self.hook(map_loader, '_decode_scenery', 'locs', self.scenery_decoded)
         self.loader = loader = map_loader.GameMapLoader(cache)
         self.hook(loader, '_apply_terrain', 'tiles', self.terrain_applied)
         self.hook(loader, '_apply_locs', 'place', self.locs_applied)
-        loader._ensure_loc_types()
-
-    def check_reference(self, data, raw):
-        """The map loader verifies archive 5 CRCs. Also check archive 2 here."""
-        from struct import unpack_from
-        from api.cache.cache_store import read_smart2or4
-
-        if not data or len(data) < 8 or data[0] != 7 or data[5] != 4:
-            raise ValueError(f'Unsupported reference layout in 255/{self.archive}')
-        if self.archive == 5:
-            return
-        count, pos = read_smart2or4(data, 6)
-        ids = []
-        group = 0
-        for _ in range(count):
-            delta, pos = read_smart2or4(data, pos)
-            group += delta
-            ids.append(group)
-        for group, crc in zip(ids, unpack_from(f'>{count}I', data, pos)):
-            self.crcs[self.archive, group] = crc
 
     def check_read(self, raw, archive, group):
-        from api.cache.cache_store import container_size
-        from zlib import crc32
-
-        if archive == 255:
-            from hashlib import sha256
-            from config import GAME_CACHE
-            if not raw or sha256(raw).hexdigest() != GAME_CACHE['referenceHashes'][str(group)]:
-                raise ValueError(f'Missing or mismatched reference 255/{group}, expected cache 2796')
-            self.archive = group
-            return
-        if raw is None:
-            raise WorldIssue('missing_group', f'cannot read {archive}/{group}')
-        if len(raw) < 5:
-            raise WorldIssue('malformed', 'short container')
-        if raw[0] not in (0, 1, 2):
-            raise WorldIssue('unsupported', f'compression={raw[0]}')
+        # Classify errors without pre-empting production validation.
         if archive == 5:
-            return  # read_map_buffer checks the container and group CRC
-        end = container_size(raw)
-        if len(raw) - end not in (0, 2) or crc32(memoryview(raw)[:end]) != self.crcs[archive, group]:
-            raise WorldIssue('malformed', f'container length or CRC mismatch {archive}/{group}')
+            if raw is None:
+                self.issue = 'missing_group'
+            elif len(raw) >= 5 and raw[0] not in (0, 1, 2):
+                self.issue = 'unsupported'
 
-    @staticmethod
-    def check_unpack(data, raw):
-        expected = int.from_bytes(raw[5:9] if raw[0] else raw[1:5], 'big')
-        if data is None or len(data) != expected:
-            raise WorldIssue('malformed', 'decompression or size mismatch')
-
-    def check_files(self, files, data, ids):
-        from engine.routefinder.collision_flags import LEVEL_COUNT, MAP_SQUARE_SIZE
-
-        if not files or len(files) != len(ids):
-            raise WorldIssue('malformed', 'invalid file table')
-        if len(ids) > 1:
-            trailer = 1 + 4 * len(ids) * data[-1]
-            if sum(map(len, files.values())) + trailer != len(data):
-                raise WorldIssue('malformed', 'split size mismatch')
-        if self.group is None:  # Location definitions, not a map.
-            return
-        if len(ids) == 38 and all(len(f) == 3 for f in files.values()):
-            raise WorldIssue('non_map', '38 three-byte files')
-        if len(files[0]) < LEVEL_COUNT * MAP_SQUARE_SIZE ** 2 * 2:
-            raise WorldIssue('malformed', 'short terrain')
-        locs = files[1]
-        if locs in (b'', b'\x00'):
+    def scenery_decoded(self, locs, *args):
+        self.counts['decoded_locs'] += len(locs)
+        if not locs:
             self.counts['empty_scenery'] += 1
             self.empty = True
-        elif not locs.endswith(b'\x00\x00'):
-            raise WorldIssue('malformed', 'unterminated scenery')
 
     def terrain_applied(self, count, *args):
         self.counts['terrain_applied'] += 1
         self.counts['terrain_tiles'] += count
         self.terrain_done = True
 
-    def locs_applied(self, result, decoded, collision, square):
-        from engine.map.map_loader import _bridge_level
+    def locs_applied(self, result, key, bridges, locs, collision, square):
+        from engine.map.map_loader import _resolve_level
 
         count, missing = result
-        tiles, locs = decoded.tiles, decoded.locs
         self.counts['scenery_applied'] += 1
-        if not locs:
-            self.counts['empty_scenery'] += 1
-            self.empty = True
-        self.counts['decoded_locs'] += len(locs)
         if missing:
             self.counts['missing_definitions'] += missing
-            raise WorldIssue('incomplete', f'{missing} missing location definitions')
+            self.issue = 'incomplete'
+            return
         self.counts['placements'] += count
         # Count actual placements, including repeated keys. Only inspect bridge
         # exclusions if the production loader skipped something.
@@ -672,41 +617,92 @@ class WorldProbe:
         else:
             self.counts['below_ground'] += len(locs) - count
             self.counts['walls'] += sum(
-                shape in wall_shapes and _bridge_level(tiles, x, z, level) >= 0
+                shape in wall_shapes and _resolve_level(bridges, x, z, level) >= 0
                 for _, x, z, level, shape, _ in locs)
         self.scenery_done = True
 
-    def square(self, group, ids):
-        import struct
+    def measure_pass(self, phase, report, show):
+        """Time the production coordinator's two visits, retaining only numeric totals."""
         from api.instances.instance_region import in_instance_area
         from engine.routefinder.collision_flags import MAP_SQUARE_SIZE
 
-        self.group = group
+        terrain = phase == 'terrain'
+        method = '_prepare_' + phase
+        original = getattr(self.loader, method)
+        groups = self.loader._maps_index.group_file_ids
+        visited = 0
+
+        @wraps(original)
+        def measured(group, *args):
+            nonlocal visited
+            if self.group is None:
+                self.setup = self.finish()
+                show(self.snapshot(f'setup groups={len(groups)}'))
+                show('Setup exclusive ms ' + ' '.join(
+                    f'{k}={self.phases.times[k]:.3f}' for k in self.columns))
+                print('group mx mz status loader_ms', *self.columns, 'detail', file=report)
+            self.group = group
+            mx, mz = divmod(group, 256)
+            ids = groups[group]
+            self.issue = 'malformed'
+            self.empty = False
+            if terrain:
+                self.terrain_done = False
+                self.counts['terrain_file'] += 0 in ids
+                self.counts['scenery_file'] += 1 in ids
+                self.counts['paired'] += 0 in ids and 1 in ids
+            else:
+                earlier = self.partial.pop(group)
+                self.scenery_done = False
+
+            status, reason = 'ok', ''
+            self.begin()
+            try:
+                result = original(group, *args)
+                if terrain:
+                    if result is None:
+                        status = 'instance' if in_instance_area(mx * MAP_SQUARE_SIZE) else 'non_map'
+                    elif self.terrain_done:
+                        status = 'pending'
+                    else:
+                        self.issue = 'incomplete'
+                        raise ValueError('terrain was not applied')
+                elif not (self.loader.is_square_ready(mx, mz) and (self.scenery_done or self.empty)):
+                    self.issue = 'incomplete'
+                    raise ValueError('loader returned before completion')
+                return result
+            except (ValueError, OSError) as exc:
+                status = self.issue
+                if not 0 <= group <= 0xffff:
+                    status = 'unsupported'
+                elif 0 not in ids or 1 not in ids:
+                    status = 'missing_file'
+                reason = str(exc)
+                raise
+            except BaseException:
+                status = 'interrupted'
+                raise
+            finally:
+                self.finish()
+                times = self.phases.times
+                self.pass_ms[phase] += sum(times.values()) - times['checks']
+                if status == 'pending':
+                    self.partial[group] = times
+                elif status != 'interrupted':
+                    if not terrain:
+                        times.update(earlier)
+                    self.record(report, group, status, reason, times)
+                visited += 1
+                if visited % 500 == 0 or (terrain and visited == len(groups)) or (
+                        not terrain and not self.partial):
+                    show(self.snapshot(f'{phase} {visited} failed={self.counts["failed"]}'))
+
+        self.phases.replace(self.loader, method, measured)
+
+    def record(self, report, group, status, reason, times):
         mx, mz = divmod(group, 256)
-        self.terrain_done = self.scenery_done = self.empty = False
         c = self.counts
-        c['terrain_file'] += 0 in ids
-        c['scenery_file'] += 1 in ids
-        c['paired'] += 0 in ids and 1 in ids
-        self.begin()
-        reason = ''
-        try:
-            if not 0 <= group <= 0xffff:
-                raise WorldIssue('unsupported', 'outside packed coordinates')
-            if in_instance_area(mx * MAP_SQUARE_SIZE):
-                raise WorldIssue('instance', 'reserved coordinates')
-            if 0 not in ids or 1 not in ids:
-                raise WorldIssue('missing_file', f'terrain={0 in ids} scenery={1 in ids}')
-            self.loader.load_square(mx, mz)
-            if not (self.loader.is_square_ready(mx, mz) and self.terrain_done
-                    and (self.scenery_done or self.empty)):
-                raise WorldIssue('incomplete', 'loader returned before completion')
-            status = 'ok'
-        except WorldIssue as exc:
-            status, reason = exc.args
-        except (IndexError, KeyError, ValueError, OSError, OverflowError, struct.error) as exc:
-            status, reason = 'malformed', f'{type(exc).__name__}: {exc}'
-        elapsed = self.finish() - self.phases.times['checks']
+        elapsed = sum(times.values()) - times['checks']
         c[status] += 1
         if status == 'ok':
             self.xs.add(mx)
@@ -727,8 +723,8 @@ class WorldProbe:
         detail = 'empty' if self.empty else ''
         if reason:
             detail = f'{self.step} {reason}'
-        times = ' '.join(f'{self.phases.times[k]:.4f}' for k in self.columns)
-        return f'{group} {mx} {mz} {status} {elapsed:.4f} {times} {detail}'.rstrip()
+        values = ' '.join(f'{times[k]:.4f}' for k in self.columns)
+        print(f'{group} {mx} {mz} {status} {elapsed:.4f} {values} {detail}'.rstrip(), file=report)
 
     def snapshot(self, label):
         rss, peak, private = self.memory()
@@ -757,7 +753,8 @@ class WorldProbe:
             'empty_scenery', 'non_map',
             'instance', 'unsupported', 'missing_file', 'missing_group', 'malformed',
             'incomplete', 'marked_without_completion'))
-        yield f'ready_squares={len(loader._loaded_squares)}'
+        yield (f'ready_squares={len(loader._loaded_squares)} world_ready={int(loader.world_ready)} '
+               f'terrain_pass_ms={self.pass_ms["terrain"]:.2f} scenery_pass_ms={self.pass_ms["scenery"]:.2f}')
         if self.failures:
             yield 'First failed group IDs ' + ' '.join(map(str, self.failures))
         yield (f'wall_ms={elapsed:.2f} setup_ms={self.setup:.2f} '
@@ -809,6 +806,7 @@ class WorldProbe:
 
     def run(self, directory, report):
         from api.cache.cache_store import CacheStore
+        from engine.map.map_loader import WorldPreparationError
         from api.instances.instance_region import INSTANCE_AREA_MIN_X
         from config import CACHE_ID, CURRENT_REVISION
 
@@ -835,26 +833,22 @@ class WorldProbe:
             groups = self.loader._maps_index.group_file_ids
             if not groups:
                 raise ValueError('Empty maps index')
-            self.setup = self.finish()
-            show(self.snapshot(f'setup groups={len(groups)}'))
-            layouts = Counter(tuple(ids) for ids in groups.values())
-            for ids, n in layouts.items():
+            for ids, n in Counter(tuple(ids) for ids in groups.values()).items():
                 print(f'Index files={ids} groups={n}', file=report)
-            del layouts
-            show('Setup exclusive ms ' + ' '.join(
-                f'{k}={self.phases.times[k]:.3f}' for k in self.columns))
-            print('group mx mz status loader_ms', *self.columns, 'detail', file=report)
-            for i, group in enumerate(sorted(groups), 1):
-                print(self.square(group, groups[group]), file=report)
-                if i % 200 == 0:
-                    show(self.snapshot(f'{i}/{len(groups)} failed={self.counts["failed"]}'))
+            self.measure_pass('terrain', report, show)
+            self.measure_pass('scenery', report, show)
+            try:
+                self.loader.prepare_world()
+            except WorldPreparationError as exc:
+                if self.group is None:
+                    raise ValueError(str(exc)) from exc
+                show(f'Preparation failed: {exc}')
             elapsed = (perf_counter() - start) * 1000
-        # Hooks and file handles released. The actual world and cache are still live.
-        self.crcs.clear()
+        self.partial.clear()
         show(self.snapshot('retained'))
         for line in self.summary(elapsed):
             show(line)
-        return int(bool(self.counts['failed'] or self.counts['unsupported'] or not self.durations))
+        return int(not self.loader.world_ready or not self.durations)
 
 
 def world_main(argv):

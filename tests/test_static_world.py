@@ -1,4 +1,4 @@
-"""Static world decoding, application and lazy readiness contracts. No game cache required."""
+"""Static world decoding, application and startup readiness contracts. No game cache required."""
 from contextlib import redirect_stderr, redirect_stdout
 import gc
 import gzip
@@ -8,6 +8,7 @@ from pathlib import Path
 from struct import pack
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zlib import crc32
@@ -273,6 +274,121 @@ def disk_fixture(path, maps):
     return {str(a): sha256(raw).hexdigest() for a, (_, raw) in references.items()}
 
 
+class WorldPreparationTests(unittest.TestCase):
+    def loader(self, maps):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        hashes = disk_fixture(self.root, maps)
+        self.enterContext(patch.dict(config.GAME_CACHE, referenceHashes=hashes))
+        cache = cache_store.CacheStore(self.root)
+        self.addCleanup(cache.close)
+        return map_loader.GameMapLoader(cache)
+
+    def test_global_terrain_barrier_and_cross_square_collision(self):
+        west = terrain((0, 63, 0, [82]))
+        east = terrain((0, 0, 0, [82]), (0, 0, 1, [53]), (0, 1, 2, [2, 6]), (1, 1, 2, [51]))
+        loader = self.loader({
+            257: ([0, 1], container(group_data(west, bytes([2, 0x8f, 0xc1, 2, 2, 40, 0, 0])))),
+            513: ([0, 1], container(group_data(east, bytes([2, 67, 40, 0x90, 1, 2, 0, 0])))),
+            514: ([0, 1], container(group_data(terrain(), b''))),
+        })
+        loader._ensure_loc_types()[1]['width'] = 2
+        collision = loader.collision
+        collision.change_occupancy(128, 65, 0, 1, flags.BLOCK_NPCS, 1)
+        events = []
+        apply = loader._apply_terrain
+        decode = map_loader.decode_locs
+
+        def ground(mx, mz, *args):
+            self.assertFalse(loader._loaded_squares)
+            events.append((mx, mz))
+            return apply(mx, mz, *args)
+
+        def scenery(data):
+            self.assertFalse(loader.world_ready)
+            events.append('decode')
+            return decode(data)
+
+        with patch.object(loader, '_apply_terrain', ground), patch.object(map_loader, 'decode_locs', scenery):
+            loader.prepare_world()
+        self.assertEqual(events, [(1, 1), (2, 1), (2, 2), 'decode', 'decode'])
+        self.assertTrue(loader.world_ready)
+        self.assertEqual(loader._loaded_squares, {(1, 1), (2, 1), (2, 2)})
+        self.assertEqual(collision.get_static(128, 64, 0), flags.WALL_WEST | flags.WALL_WEST_PROJ_BLOCKER)
+        mask = flags.ROOF | flags.LOC | flags.LOC_PROJ_BLOCKER
+        self.assertEqual(collision.get(128, 65, 0), mask | flags.BLOCK_NPCS)
+        world = LocWorld(collision, loader._loc_types)
+        world.loc_del(127, 65, 0, 1, 10, 0)
+        self.assertEqual(collision.get(128, 65, 0), flags.ROOF | flags.BLOCK_NPCS)
+        world.loc_add(127, 65, 0, 1, 10, 0)
+        self.assertEqual(collision.get(128, 65, 0), mask | flags.BLOCK_NPCS)
+        self.assertTrue(loader.is_water(129, 66, 0))
+        self.assertEqual(loader.loc_angles[129, 66, 0, 1], (0, 2))
+        self.assertNotIn((129, 66, 1, 1), loader.loc_angles)
+
+    def test_prepared_instances_and_web_counters_without_cache_access(self):
+        from api.instances.instance_region import InstanceRegionManager
+
+        data = group_data(terrain((0, 0, 0, [82])), bytes([2, 1, 2, 0, 0]))
+        loader = self.loader({257: ([0, 1], container(data))})
+        loader.prepare_world()
+        manager = InstanceRegionManager(loader)
+        processor = SimpleNamespace(map_loader=loader, process=lambda session: None)
+        cycle = SimpleNamespace(post_tick_process=SimpleNamespace(build_area=processor))
+        phases = gc_probe.Phases()
+        with patch.object(loader._cache, 'read_group', side_effect=AssertionError), phases.restore:
+            areas = gc_probe.BuildAreas(phases, cycle)
+            loader.prepare_world()
+            region = manager.allocate([257])
+            self.assertIn((region.base_x, region.base_z, 0, 1), loader.static_locs)
+            manager.free(region)
+            room = manager.allocate_zoned([(0, 0, 1, 8, 8, 0, 1)], 1, 1)
+            self.assertEqual(room.slot, region.slot)
+            self.assertEqual(len(loader.loc_angles), 2)
+            manager.free(room)
+            self.assertEqual(len(loader.loc_angles), 1)
+            self.assertIn('scan=0 square=0 terrain=0 tiles=0 locs=0 place=0', ' '.join(areas.lines(0)))
+            # Even a call made outside build-area processing must be visible.
+            self.assertFalse(loader.load_square(1, 2))
+            self.assertEqual(areas.maps, {'square': 1})
+
+    def test_incomplete_world_is_never_published(self):
+        maps = {257: ([0, 1], None),
+                258: ([0, 1], container(group_data(terrain(), b'\x01'))),
+                259: ([0, 1], container(group_data(terrain(), bytes([3, 1, 2, 0, 0])))),
+                260: ([0, 1], container(group_data(terrain(), b'')))}
+        loader = self.loader(maps)
+        with self.assertRaisesRegex(map_loader.WorldPreparationError, '5/257.*5/258.*5/259'):
+            loader.prepare_world()
+        self.assertFalse(loader.world_ready)
+        self.assertEqual(loader._loaded_squares, {(1, 4)})
+
+    def test_silent_skip_or_unpublished_square_blocks_readiness(self):
+        for method in ('_prepare_terrain', '_complete_square'):
+            with self.subTest(method=method):
+                loader = self.loader({257: ([0, 1], container(group_data(terrain(), b'')))})
+                with patch.object(loader, method, return_value=None), self.assertRaisesRegex(
+                        map_loader.WorldPreparationError, '5/257'):
+                    loader.prepare_world()
+                self.assertFalse(loader.world_ready)
+
+    def test_failed_startup_closes_cache_before_instances_or_network(self):
+        from game_server import OsrsServer
+
+        cache = self.loader({257: ([0, 1], None)})._cache
+        with (patch('game_server.CacheStore', return_value=cache),
+              patch('api.cache.world_entity_repository.WorldEntityRepository'),
+              patch('api.sailing.sailing_content.validate_sailing_boat_scenes'),
+              patch('api.cache.db_repository.DbRepository'),
+              patch('api.cache.catalog_tables.read_catalog_tables'),
+              patch('api.instances.instance_region.InstanceRegionManager') as instances,
+              patch('asyncio.start_server') as listen):
+            with self.assertRaisesRegex(map_loader.WorldPreparationError, '5/257'):
+                OsrsServer(self.root, rsa_key=object())
+            instances.assert_not_called()
+            listen.assert_not_called()
+            self.assertTrue(cache._dat_file.closed)
+
+
 class WorldProbeTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -306,7 +422,8 @@ class WorldProbeTests(unittest.TestCase):
             25599: ([0, 1], container(group_data(terrain(), b'\0'))),
             25600: ([0, 1], None),
         }
-        with patch.dict(config.GAME_CACHE, referenceHashes=disk_fixture(self.root, maps)):
+        with (patch.dict(config.GAME_CACHE, referenceHashes=disk_fixture(self.root, maps)),
+              patch.object(map_loader.GameMapLoader, 'load_square', side_effect=AssertionError)):
             text = self.invoke(0)
         for part in ('archive5=5 valid_static=3 decoded=3 skipped=2 failed=0',
                      'empty_scenery=2 non_map=1 instance=1', '25599 99 255 ok',
@@ -315,7 +432,8 @@ class WorldProbeTests(unittest.TestCase):
                      'below_ground=0 missing_definitions=0 repeated_keys=1 repeated_wall_keys=1',
                      'scenery_zones=1 record_bytes=8 zone_offset_bytes=4 wall_offset_bytes=4',
                      'packed_payload_bytes=16',
-                     'ready_squares=3', 'raw_groups=7', 'initial MiB', 'retained MiB', 'peak_rss=',
+                     'ready_squares=3 world_ready=1', 'terrain_pass_ms=', 'scenery_pass_ms=',
+                     'raw_groups=7', 'initial MiB', 'retained MiB', 'peak_rss=',
                      'GC generations', 'Success ms min=', 'median=', 'p95=', 'p99=', 'Slowest'):
             self.assertIn(part, text)
         row = next(line.split() for line in text.splitlines() if line.startswith('257 '))
@@ -357,7 +475,7 @@ class WorldProbeTests(unittest.TestCase):
             text = self.invoke(1)
         for part in ('valid_static=1 decoded=1 skipped=1 failed=8', 'unsupported=1',
                      'missing_file=2 missing_group=1 malformed=4 incomplete=1',
-                     '265 1 9 ok', '266 1 10 malformed', 'CRC mismatch', 'marked_without_completion=0', 'ready_squares=1',
+                     '265 1 9 ok', '266 1 10 malformed', 'CRC mismatch', 'marked_without_completion=0', 'ready_squares=1 world_ready=0',
                      'below_ground=0 missing_definitions=1'):
             self.assertIn(part, text)
 
@@ -368,7 +486,7 @@ class WorldProbeTests(unittest.TestCase):
     def test_interrupt_restores_hooks_and_keeps_partial_report(self):
         maps = {257: ([0, 1], container(group_data(terrain(), b'\0')))}
         with patch.dict(config.GAME_CACHE, referenceHashes=disk_fixture(self.root, maps)), \
-                patch.object(map_loader.GameMapLoader, 'load_square', side_effect=KeyboardInterrupt):
+                patch.object(map_loader.GameMapLoader, '_prepare_terrain', side_effect=KeyboardInterrupt):
             self.assertIn('ABORTED KeyboardInterrupt', self.invoke(130))
 
     def test_existing_modes_still_forward_arguments_and_remove_cycle_hook(self):

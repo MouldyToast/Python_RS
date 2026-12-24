@@ -109,6 +109,21 @@ class PackedSceneryTests(unittest.TestCase):
         self.assertNotIn(key, index)
         self.assertEqual(len(index), 1)
 
+    def test_partner_search_includes_runtime_edits_without_unpacking_all_keys(self):
+        from api.locs.loc_pairs import find_partner_pos
+
+        self.apply([(1, 0, 0, 0, 0, 0), (42, 3, 0, 0, 10, 0),
+                    (42, 1, 0, 1, 10, 0), (43, 2, 0, 0, 10, 0)])
+        index = self.loader.loc_angles
+        with patch.object(LocIndex, '__iter__', side_effect=AssertionError):
+            self.assertEqual(find_partner_pos(index, 42, 66, 64), (67, 64, 0))
+            del index[67, 64, 0, 42]
+            index[65, 64, 1, 42] = (10, 2)
+            index[6400, 64, 0, 42] = (10, 3)
+            self.assertEqual(list(index.keys_for_id(42)), [(65, 64, 1, 42), (6400, 64, 0, 42)])
+            self.assertEqual(find_partner_pos(index, 42, 6401, 64), (6400, 64, 0))
+            self.assertIsNone(find_partner_pos(index, 44, 64, 64))
+
     def test_square_copy_reuse_and_all_zone_rotations(self):
         self.apply([(1, 2, 3, 0, 0, 0), (2, 1, 1, 1, 10, 2)])
         manager = InstanceRegionManager(self.loader)

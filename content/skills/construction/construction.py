@@ -947,7 +947,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             szx += 8
         slvl = style[_STYLE_SRC_LEVEL]
         loader = self.server.map_loader
-        loader.load_square(szx >> 3, szz >> 3)
         sx0, sz0 = szx << 3, szz << 3
         items = zone_items(loader.loc_angles, szx, szz, slvl)
         return [(x - sx0, z - sz0, loc_id, shape, angle)
