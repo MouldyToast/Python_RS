@@ -1,10 +1,13 @@
-import struct
 import logging
+import struct
+from dataclasses import dataclass
+from zlib import crc32
 
 from api.cache.cache_store import (
-    ArchiveIndex, decompress, split_group_files,
+    ArchiveIndex, container_size, decompress, split_group_files,
     read_short_smart, read_incr_short_smart,
 )
+from api.instances.instance_region import INSTANCE_AREA_MIN_X
 from engine.map.terrain_water import is_water_overlay_id
 from engine.map.zone_loc_map import LocIndex, ZoneLocMap
 from engine.routefinder.collision_flags import (
@@ -18,6 +21,42 @@ from engine.game.step_validator import can_travel
 from engine.routefinder.route_finding import find_route
 
 logger = logging.getLogger("rsprox.maploader")
+
+
+class MapDataError(ValueError):
+    """An indexed map is unreadable, incomplete or malformed."""
+
+
+@dataclass(frozen=True, slots=True)
+class MapBuffer:
+    mx: int
+    mz: int
+    terrain: bytes
+    scenery: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class DecodedMap:
+    mx: int
+    mz: int
+    tiles: bytearray
+    locs: list[tuple[int, int, int, int, int, int]]
+    water: bytes = b""
+
+
+def _static_square(mx, mz):
+    return 0 <= mx < INSTANCE_AREA_MIN_X // MAP_SQUARE_SIZE and 0 <= mz < 256
+
+
+def decode_map(buffer: MapBuffer) -> DecodedMap:
+    """Decode one independent pair of files without cache or world access."""
+    water = bytearray(MAP_SQUARE_SIZE ** 2 // 8)
+    try:
+        tiles = decode_terrain(buffer.terrain, water_tiles=water)
+        locs = decode_locs(buffer.scenery) if buffer.scenery not in (b"", b"\0") else []
+    except (IndexError, struct.error, ValueError) as exc:
+        raise MapDataError(f"Invalid map ({buffer.mx},{buffer.mz}): {exc}") from exc
+    return DecodedMap(buffer.mx, buffer.mz, tiles, locs, bytes(water) if any(water) else b"")
 
 
 def decode_terrain(data, *, water_tiles=None):
@@ -42,6 +81,8 @@ def decode_terrain(data, *, water_tiles=None):
                     if opcode == 0:
                         break
                     elif opcode == 1:
+                        if pos == len(data):
+                            raise ValueError("missing terrain height")
                         pos += 1  # height byte
                         break
                     elif opcode <= 49:
@@ -64,6 +105,8 @@ def decode_terrain(data, *, water_tiles=None):
                         # underlay: id = opcode - 81 (always > 0)
                         idx = (z & 0x3F) | ((x & 0x3F) << 6) | ((level & 0x3) << 12)
                         tiles[idx] |= TILE_COLOURED
+                else:
+                    raise ValueError(f"unterminated terrain tile ({x},{z},{level})")
                 if level == 0 and water_tiles is not None and is_water_overlay_id(overlay_id):
                     idx = (x << 6) | z
                     water_tiles[idx >> 3] |= 1 << (idx & 7)
@@ -90,7 +133,9 @@ def decode_locs(data):
     while pos < len(data):
         offset, pos = read_incr_short_smart(data, pos)
         if offset == 0:
-            break
+            if pos != len(data):
+                raise ValueError("data after scenery terminator")
+            return locs
         curr_loc_id += offset
 
         local_coords = 0
@@ -99,6 +144,8 @@ def decode_locs(data):
             if diff == 0:
                 break
             local_coords += diff - 1
+            if local_coords >= LEVEL_COUNT * MAP_SQUARE_SIZE ** 2:
+                raise ValueError("scenery position outside map square")
 
             attribs = data[pos]; pos += 1
             shape = attribs >> 2
@@ -108,6 +155,8 @@ def decode_locs(data):
             level = (local_coords >> 12) & 0x3
             locs.append((curr_loc_id, local_x, local_z, level, shape, angle))
 
+    if data:
+        raise ValueError("unterminated scenery")
     return locs
 
 
@@ -338,7 +387,7 @@ def load_loc_types(cache, selectors=None):
 class GameMapLoader:
     def __init__(self, cache):
         self._cache = cache
-        self._maps_index = ArchiveIndex.parse(cache, 5)  # archive 5 = MAPS
+        self._maps_index = ArchiveIndex.parse(cache, 5, include_crcs=True)
         self._loc_types = None  # lazy load
         self._scenery_selectors = set(), set()
         self._loaded_squares = set()
@@ -356,7 +405,12 @@ class GameMapLoader:
 
     def _ensure_loc_types(self):
         if self._loc_types is None:
-            self._loc_types = load_loc_types(self._cache, self._scenery_selectors)
+            selectors = set(), set()
+            definitions = load_loc_types(self._cache, selectors)
+            if not definitions:
+                raise MapDataError("No location definitions in archive 2 group 6")
+            self._scenery_selectors = selectors
+            self._loc_types = definitions
         return self._loc_types
 
     @property
@@ -369,63 +423,87 @@ class GameMapLoader:
         types = self._ensure_loc_types()
         return types.get(loc_id)
 
-    def load_square(self, mx, mz):
-        """
-        Load a single mapsquare (mx, mz) — terrain + locs.
-        mx/mz are mapsquare coordinates (region_x, region_z).
-
-        Archive 5 layout (revision 243, cache 2796, unnamed groups):
-          Group ID = (mx << 8) | mz
-          File 0 = terrain, File 1 = locs
-          (File 2 exists but is NOT NPC spawns — the Jagex cache carries
-           no spawn data; rsmod packs its own from npcs.toml configs.)
-        """
-        key = (mx, mz)
-        if key in self._loaded_squares:
-            return
-        self._loaded_squares.add(key)
-
-        ms_id = (mx << 8) | mz
-        base_x = mx * MAP_SQUARE_SIZE
-        base_z = mz * MAP_SQUARE_SIZE
-
-        # Read the entire mapsquare group
-        raw = self._cache.read_group(5, ms_id)
+    def read_map_buffer(self, mx, mz) -> MapBuffer | None:
+        """Read archive 5 files 0 and 1. Holes and non-map groups have no buffer."""
+        if not _static_square(mx, mz):
+            return None
+        group = (mx << 8) | mz
+        ids = self._maps_index.group_file_ids.get(group)
+        if ids is None:
+            return None
+        if 0 not in ids or 1 not in ids:
+            raise MapDataError(f"Map 5/{group} requires both terrain and scenery")
+        raw = self._cache.read_group(5, group)
         if raw is None:
-            return
-
+            raise MapDataError(f"Missing indexed map 5/{group}")
+        end = container_size(raw)
+        if len(raw) < 5 or raw[0] not in (0, 1, 2) or len(raw) - end not in (0, 2):
+            raise MapDataError(f"Invalid container for map 5/{group}")
+        expected_crc = self._maps_index.group_crcs.get(group)
+        if expected_crc is not None and crc32(memoryview(raw)[:end]) != expected_crc:
+            raise MapDataError(f"CRC mismatch for map 5/{group}")
         data = decompress(raw)
-        if data is None:
-            logger.info(f"Failed to load mapsquare ({mx},{mz}) group={ms_id} raw={'NONE' if raw is None else f'{len(raw)}B'}")
-            return
+        expected_size = int.from_bytes(raw[5:9] if raw[0] else raw[1:5], "big")
+        if not data or len(data) != expected_size:
+            raise MapDataError(f"Invalid decompression for map 5/{group}")
+        files = split_group_files(data, ids)
+        trailer = 1 + 4 * len(ids) * data[-1]
+        if len(files) != len(ids) or sum(map(len, files.values())) + trailer != len(data):
+            raise MapDataError(f"Invalid file table for map 5/{group}")
+        if len(files) == 38 and all(len(file) == 3 for file in files.values()):
+            return None
+        return MapBuffer(mx, mz, files[0], files[1])
 
-        # Split multi-file group into individual files
-        file_ids = self._maps_index.group_file_ids.get(ms_id, [0])
-        files = split_group_files(data, file_ids)
+    def is_square_ready(self, mx, mz) -> bool:
+        """A neighbour's wall may allocate collision here before this square is ready."""
+        return (mx, mz) in self._loaded_squares
 
-        # --- File 0: Terrain ---
-        tiles = None
-        terrain_data = files.get(0)
-        if terrain_data is not None and len(terrain_data) < LEVEL_COUNT * MAP_SQUARE_SIZE ** 2 * 2:
-            logger.debug("Ignoring non-terrain archive 5 group %s", ms_id)
-            return
-        if terrain_data:
-            water_tiles = bytearray(MAP_SQUARE_SIZE * MAP_SQUARE_SIZE // 8)
-            tiles = decode_terrain(terrain_data, water_tiles=water_tiles)
-            if any(water_tiles):
-                self._water_tiles[key] = water_tiles
-            n = self._apply_terrain(base_x, base_z, tiles)
-            logger.debug(f"Terrain ({mx},{mz}): {len(terrain_data)}B, {n} tiles applied")
+    def load_square(self, mx, mz) -> bool:
+        """Lazy coordinator. Return False for absent squares and propagate bad inputs."""
+        if self.is_square_ready(mx, mz):
+            return True
+        buffer = self.read_map_buffer(mx, mz)
+        if buffer is None:
+            return False
+        self.apply_square(decode_map(buffer))
+        return True
 
-        # --- File 1: Locs ---
-        loc_data = files.get(1)
-        if loc_data and len(loc_data) > 1 and tiles is not None:
-            locs = decode_locs(loc_data)
-            n = self._apply_locs(base_x, base_z, tiles, locs)
-            logger.debug(f"Locs ({mx},{mz}): {len(loc_data)}B, {len(locs)} locs, {n} applied")
+    def apply_square(self, decoded: DecodedMap) -> int:
+        """Construct one square privately. Return the number of placements applied."""
+        key = decoded.mx, decoded.mz
+        if key in self._loaded_squares:
+            return 0
+        if not _static_square(*key) or len(decoded.tiles) != LEVEL_COUNT * MAP_SQUARE_SIZE ** 2:
+            raise MapDataError(f"Invalid decoded map {key}")
+        collision = CollisionFlagMap()
+        self._apply_terrain(decoded, collision)
+        square = None
+        count = 0
+        if decoded.locs:
+            square = ZoneLocMap()
+            count, missing = self._apply_locs(decoded, collision, square)
+            if missing:
+                raise MapDataError(f"Map {key} has {missing} missing location definitions")
+        self._complete_square(key, collision, square, decoded.water)
+        return count
 
-        # (File 2 intentionally ignored — it is not NPC spawn data.
-        #  Spawns load from npc_spawns.json; see extract_rsmod_spawns.py.)
+    def _complete_square(self, key, collision, square, water):
+        """Publish to the shared views on the world thread, with readiness last."""
+        try:
+            if square is not None:
+                self._loc_squares[key] = square
+                self.loc_angles.register(key, square)
+                self.static_locs.register(key, square)
+            if water:
+                self._water_tiles[key] = water
+            self.collision.merge_static(collision)
+        except BaseException:
+            self._water_tiles.pop(key, None)
+            self._loc_squares.pop(key, None)
+            self.loc_angles.unregister(key)
+            self.static_locs.unregister(key)
+            raise
+        self._loaded_squares.add(key)
 
     def is_water(self, x, z, level):
         if level != 0:
@@ -436,7 +514,10 @@ class GameMapLoader:
         idx = ((x & 63) << 6) | (z & 63)
         return bool(water_tiles[idx >> 3] & (1 << (idx & 7)))
 
-    def _apply_terrain(self, base_x, base_z, tiles):
+    @staticmethod
+    def _apply_terrain(decoded, collision):
+        base_x, base_z = decoded.mx * MAP_SQUARE_SIZE, decoded.mz * MAP_SQUARE_SIZE
+        tiles = decoded.tiles
         count = 0
         for level in range(LEVEL_COUNT):
             for x in range(MAP_SQUARE_SIZE):
@@ -455,24 +536,21 @@ class GameMapLoader:
                     abs_z = base_z + z
                     resolved_level = _bridge_level(tiles, x, z, level)
                     if resolved_level >= 0:
-                        self.collision.set(abs_x, abs_z, resolved_level, mask)
+                        collision.set(abs_x, abs_z, resolved_level, mask)
                         count += 1
-        logger.info(
-            f"_apply_terrain base=({base_x},{base_z}): "
-            f"{count} tiles processed, zones={self.collision.zone_count}"
-        )
         return count
 
-    def _apply_locs(self, base_x, base_z, tiles, locs):
-        square = ZoneLocMap()
+    def _apply_locs(self, decoded, collision, square):
+        base_x, base_z = decoded.mx * MAP_SQUARE_SIZE, decoded.mz * MAP_SQUARE_SIZE
         positions = {}
-        count = 0
-        for loc_id, local_x, local_z, level, shape, angle in locs:
+        count = missing = 0
+        for loc_id, local_x, local_z, level, shape, angle in decoded.locs:
             loc_type = self._get_loc_type(loc_id)
             if loc_type is None:
+                missing += 1
                 continue
 
-            visual_level = _bridge_level(tiles, local_x, local_z, level)
+            visual_level = _bridge_level(decoded.tiles, local_x, local_z, level)
             if visual_level < 0:
                 continue
 
@@ -480,7 +558,7 @@ class GameMapLoader:
             abs_z = base_z + local_z
 
             toggle_loc(
-                self.collision, abs_x, abs_z, visual_level,
+                collision, abs_x, abs_z, visual_level,
                 width=loc_type["width"],
                 length=loc_type["length"],
                 shape=shape,
@@ -494,19 +572,14 @@ class GameMapLoader:
             # key already exists. Only the packed index coalesces duplicates.
             square.add(positions, local_x, local_z, visual_level, loc_id, shape, angle)
             count += 1
-        coords = base_x >> 6, base_z >> 6
-        self._loc_squares[coords] = square
-        self.loc_angles.register(coords, square)
-        self.static_locs.register(coords, square)
-        return count
+        return count, missing
 
     def load_area(self, center_x, center_z, radius=80):
         """Load all mapsquares overlapping a square around the center."""
         loaded = 0
         for mx in range((center_x - radius) >> 6, ((center_x + radius) >> 6) + 1):
             for mz in range((center_z - radius) >> 6, ((center_z + radius) >> 6) + 1):
-                if (mx, mz) not in self._loaded_squares:
-                    self.load_square(mx, mz)
+                if not self.is_square_ready(mx, mz) and self.load_square(mx, mz):
                     loaded += 1
         if loaded:
             logger.info(

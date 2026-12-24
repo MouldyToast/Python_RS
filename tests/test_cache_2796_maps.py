@@ -12,7 +12,8 @@ from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
 from engine.game.loc_world import LocWorld
 from engine.map.map_loader import GameMapLoader, _bridge_level, decode_locs, decode_terrain, load_loc_types
 from engine.routefinder.collision_flags import (
-    BLOCK_PLAYERS, BLOCK_TILE, LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW,
+    BLOCK_PLAYERS, BLOCK_TILE, LEVEL_COUNT, LOC, LOC_PROJ_BLOCKER, MAP_SQUARE_SIZE,
+    TILE_LINK_BELOW, WALL_EAST, WALL_EAST_PROJ_BLOCKER, WALL_WEST, WALL_WEST_PROJ_BLOCKER,
 )
 from web.cache_transport import validate_cache
 
@@ -41,6 +42,26 @@ class Cache2796MapTests(unittest.TestCase):
         self.assertFalse(loader.can_travel(0, 3239, 6076, 0, 1))
         loader.collision.add(3240, 6076, 0, BLOCK_PLAYERS)
         self.assertFalse(loader.can_travel(0, 3239, 6076, 1, 0, extra_flag=BLOCK_PLAYERS))
+
+    def test_adjacent_map_collision_is_independent_of_load_order(self):
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        self.addCleanup(cache.close)
+        definitions = load_loc_types(cache)
+        # Actual cache 2796 edges where late terrain used to erase flags.
+        for groups, checks in (
+            ((7534, 7790), {(1920, 7056): WALL_WEST | WALL_WEST_PROJ_BLOCKER,
+                            (1919, 7080): WALL_EAST | WALL_EAST_PROJ_BLOCKER}),
+            ((12850, 12851), {(x, z): LOC | LOC_PROJ_BLOCKER
+                              for x in (3206, 3207) for z in (3264, 3265)}),
+        ):
+            for order in (groups, groups[::-1]):
+                with self.subTest(order=order):
+                    loader = GameMapLoader(cache)
+                    loader._loc_types = definitions
+                    for group in order:
+                        self.assertTrue(loader.load_square(*divmod(group, 256)))
+                    for (x, z), mask in checks.items():
+                        self.assertEqual(loader.collision.get_static(x, z, 0), mask, (x, z))
 
     def test_all_groups_and_charting_placements(self):
         cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))

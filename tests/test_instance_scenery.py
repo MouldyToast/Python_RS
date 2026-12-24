@@ -10,6 +10,7 @@ from api.sailing.boat_scene import alloc_boat_instance
 from content.bosses.toa.crondis_spears import CrondisSpears, ROW_STATUE, SPEAR
 from content.skills.sailing.sailing_defs import SLOOP_TYPE
 from engine.game.loc_world import LocWorld, _lookup_loc
+from engine.map.map_loader import DecodedMap
 from engine.map.zone_loc_map import LocIndex
 from engine.routefinder import collision_flags as flags
 from engine.world import current_world
@@ -32,7 +33,7 @@ class LocalInstanceTests(unittest.TestCase):
     def apply(self, records, mx=1, mz=1):
         for loc_id, *_ in records:
             self.loader._loc_types.setdefault(loc_id, self.loader._loc_types[1])
-        self.loader._apply_locs(mx << 6, mz << 6, bytearray(16384), records)
+        self.loader.apply_square(DecodedMap(mx, mz, bytearray(16384), records))
 
     def test_square_copy_preserves_independent_views_and_removes_current_keys(self):
         self.apply([(1, 2, 3, 0, 0, 2), (1, 2, 3, 0, 10, 0),

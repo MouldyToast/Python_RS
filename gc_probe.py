@@ -573,16 +573,17 @@ class WorldProbe:
         self.loader = loader = map_loader.GameMapLoader(cache)
         self.hook(loader, '_apply_terrain', 'tiles', self.terrain_applied)
         self.hook(loader, '_apply_locs', 'place', self.locs_applied)
-        if not loader._ensure_loc_types():
-            raise ValueError('No location definitions in archive 2 group 6')
+        loader._ensure_loc_types()
 
     def check_reference(self, data, raw):
-        """Capture the CRC column skipped by ArchiveIndex, from its own unpack."""
+        """The map loader verifies archive 5 CRCs. Also check archive 2 here."""
         from struct import unpack_from
         from api.cache.cache_store import read_smart2or4
 
         if not data or len(data) < 8 or data[0] != 7 or data[5] != 4:
             raise ValueError(f'Unsupported reference layout in 255/{self.archive}')
+        if self.archive == 5:
+            return
         count, pos = read_smart2or4(data, 6)
         ids = []
         group = 0
@@ -610,6 +611,8 @@ class WorldProbe:
             raise WorldIssue('malformed', 'short container')
         if raw[0] not in (0, 1, 2):
             raise WorldIssue('unsupported', f'compression={raw[0]}')
+        if archive == 5:
+            return  # read_map_buffer checks the container and group CRC
         end = container_size(raw)
         if len(raw) - end not in (0, 2) or crc32(memoryview(raw)[:end]) != self.crcs[archive, group]:
             raise WorldIssue('malformed', f'container length or CRC mismatch {archive}/{group}')
@@ -647,33 +650,30 @@ class WorldProbe:
         self.counts['terrain_tiles'] += count
         self.terrain_done = True
 
-    def locs_applied(self, count, base_x, base_z, tiles, locs):
+    def locs_applied(self, result, decoded, collision, square):
         from engine.map.map_loader import _bridge_level
 
+        count, missing = result
+        tiles, locs = decoded.tiles, decoded.locs
         self.counts['scenery_applied'] += 1
         if not locs:
             self.counts['empty_scenery'] += 1
             self.empty = True
         self.counts['decoded_locs'] += len(locs)
+        if missing:
+            self.counts['missing_definitions'] += missing
+            raise WorldIssue('incomplete', f'{missing} missing location definitions')
         self.counts['placements'] += count
         # Count actual placements, including repeated keys. Only inspect bridge
-        # and definition exclusions if the production loader skipped something.
+        # exclusions if the production loader skipped something.
         wall_shapes = (0, 1, 2, 3, 9)
         if count == len(locs):
             self.counts['walls'] += sum(loc[4] in wall_shapes for loc in locs)
         else:
-            missing = below = 0
-            for loc_id, x, z, level, shape, _ in locs:
-                if loc_id not in self.loader._loc_types:
-                    missing += 1
-                elif _bridge_level(tiles, x, z, level) < 0:
-                    below += 1
-                elif shape in wall_shapes:
-                    self.counts['walls'] += 1
-            self.counts['missing_definitions'] += missing
-            self.counts['below_ground'] += below
-            if missing:
-                raise WorldIssue('incomplete', f'{missing} missing location definitions')
+            self.counts['below_ground'] += len(locs) - count
+            self.counts['walls'] += sum(
+                shape in wall_shapes and _bridge_level(tiles, x, z, level) >= 0
+                for _, x, z, level, shape, _ in locs)
         self.scenery_done = True
 
     def square(self, group, ids):
@@ -698,7 +698,8 @@ class WorldProbe:
             if 0 not in ids or 1 not in ids:
                 raise WorldIssue('missing_file', f'terrain={0 in ids} scenery={1 in ids}')
             self.loader.load_square(mx, mz)
-            if not self.terrain_done or not (self.scenery_done or self.empty):
+            if not (self.loader.is_square_ready(mx, mz) and self.terrain_done
+                    and (self.scenery_done or self.empty)):
                 raise WorldIssue('incomplete', 'loader returned before completion')
             status = 'ok'
         except WorldIssue as exc:
@@ -715,7 +716,7 @@ class WorldProbe:
             self.slowest.sort(reverse=True)
             del self.slowest[10:]
         else:
-            if status != 'non_map' and (mx, mz) in self.loader._loaded_squares:
+            if status != 'non_map' and self.loader.is_square_ready(mx, mz):
                 c['marked_without_completion'] += 1
             if status in ('instance', 'non_map', 'unsupported'):
                 c['skipped'] += 1
@@ -756,6 +757,7 @@ class WorldProbe:
             'empty_scenery', 'non_map',
             'instance', 'unsupported', 'missing_file', 'missing_group', 'malformed',
             'incomplete', 'marked_without_completion'))
+        yield f'ready_squares={len(loader._loaded_squares)}'
         if self.failures:
             yield 'First failed group IDs ' + ' '.join(map(str, self.failures))
         yield (f'wall_ms={elapsed:.2f} setup_ms={self.setup:.2f} '

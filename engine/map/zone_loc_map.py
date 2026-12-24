@@ -100,6 +100,12 @@ class LocIndex(MutableMapping):
         self._order[coords] = square
         self._count += len(square.walls if self.walls else square.records)
 
+    def unregister(self, coords):
+        """Undo an interrupted first publication of a static square."""
+        square = self._order.pop(coords, None)
+        if square is not None:
+            self._count -= len(square.walls if self.walls else square.records)
+
     def __len__(self):
         return self._count
 

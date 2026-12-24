@@ -1,11 +1,10 @@
-"""Static world contracts and known lazy-loader defects. No game cache required."""
+"""Static world decoding, application and lazy readiness contracts. No game cache required."""
 from contextlib import redirect_stderr, redirect_stdout
 import gc
 import gzip
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
-import struct
 from struct import pack
 import sys
 from tempfile import TemporaryDirectory
@@ -72,8 +71,11 @@ class StaticWorldTests(unittest.TestCase):
         self.assertEqual(collision.get_static(65, 66, 0), 0)
         self.assertEqual(collision.get_static(65, 66, 1), flags.ROOF | flags.BLOCK_WALK)
         self.assertFalse(collision.is_zone_allocated(65, 66, 3))
+        loader = fixture_loader({})
+        collision = loader.collision
         tiles = map_loader.decode_terrain(data)
-        placed = loader._apply_locs(64, 64, tiles, [(1, 1, 2, p, 10, 0) for p in range(3)])
+        placed = loader.apply_square(map_loader.DecodedMap(
+            1, 1, tiles, [(1, 1, 2, p, 10, 0) for p in range(3)]))
         self.assertEqual(placed, 2)
         self.assertEqual(set(loader.loc_angles), {(65, 66, 0, 1), (65, 66, 1, 1)})
         self.assertEqual(collision.get_static(65, 66, 0), flags.LOC | flags.LOC_PROJ_BLOCKER)
@@ -87,8 +89,8 @@ class StaticWorldTests(unittest.TestCase):
             gate: map_loader._decode_loc_type(bytes([18, 0])),  # projectile pass
             stairs: map_loader._decode_loc_type(bytes([14, 2, 15, 3, 0])),
         }
-        loader._apply_locs(64, 64, bytearray(16384), [
-            (door, 2, 2, 0, 0, 3), (gate, 4, 4, 0, 0, 0), (stairs, 8, 8, 0, 10, 1)])
+        loader.apply_square(map_loader.DecodedMap(1, 1, bytearray(16384), [
+            (door, 2, 2, 0, 0, 3), (gate, 4, 4, 0, 0, 0), (stairs, 8, 8, 0, 10, 1)]))
         world = LocWorld(loader.collision, loader._loc_types)
         world.static_locs, world.loc_angles = loader.static_locs, loader.loc_angles
         self.assertEqual(_lookup_loc(world, 66, 66, 0, door), (0, 3))
@@ -105,48 +107,132 @@ class StaticWorldTests(unittest.TestCase):
                 expected = flags.LOC | flags.LOC_PROJ_BLOCKER if x < 75 and z < 74 else 0
                 self.assertEqual(mask(x, z, 0), expected)
 
-    def test_neighbour_order_loses_wall_and_footprint_but_terrain_first_preserves_both(self):
+    def test_neighbour_order_preserves_wall_footprint_roof_and_occupancy(self):
         # Loc 1 at (63,0) facing east, then a 2x1 centrepiece at (63,1).
         west = terrain((0, 63, 0, [82])), bytes([2, 0x8f, 0xc1, 2, 2, 40, 0, 0])
         east = terrain((0, 0, 0, [82]), (0, 0, 1, [53])), b'\0'
-        groups = {257: west, 513: east}
-
-        def load(order, terrain_first):
-            loader = fixture_loader(groups)
-            loader._loc_types[1]['width'] = 2
-            if terrain_first:
-                for mx in order:
-                    tiles = map_loader.decode_terrain(groups[mx * 256 + 1][0])
-                    loader._apply_terrain(mx * 64, 64, tiles)
-                loader._apply_locs(64, 64, map_loader.decode_terrain(west[0]),
-                                   map_loader.decode_locs(west[1]))
-            else:
-                for mx in order:
-                    loader.load_square(mx, 1)
-            mask = loader.collision.get_static
-            self.assertEqual(mask(127, 64, 0), flags.WALL_EAST | flags.WALL_EAST_PROJ_BLOCKER)
-            return mask(128, 64, 0), mask(128, 65, 0)
-
-        expected = (flags.WALL_WEST | flags.WALL_WEST_PROJ_BLOCKER,
-                    flags.ROOF | flags.LOC | flags.LOC_PROJ_BLOCKER)
+        zones = []
         for order in ((1, 2), (2, 1)):
-            self.assertEqual(load(order, terrain_first=True), expected)
-        self.assertEqual(load((2, 1), terrain_first=False), expected)
-        # Current defect. Change to expected once production guarantees order independence.
-        self.assertEqual(load((1, 2), terrain_first=False), (0, flags.ROOF))
+            loader = fixture_loader({257: west, 513: east})
+            loader._loc_types[1]['width'] = 2
+            collision = loader.collision
+            collision.change_occupancy(128, 65, 0, 1, flags.BLOCK_NPCS, 1)
+            for mx in order:
+                self.assertFalse(loader.is_square_ready(mx, 1))
+                self.assertTrue(loader.load_square(mx, 1))
+            self.assertEqual(collision.get_static(127, 64, 0), flags.WALL_EAST | flags.WALL_EAST_PROJ_BLOCKER)
+            self.assertEqual(collision.get_static(128, 64, 0), flags.WALL_WEST | flags.WALL_WEST_PROJ_BLOCKER)
+            expected = flags.ROOF | flags.LOC | flags.LOC_PROJ_BLOCKER
+            self.assertEqual(collision.get_static(128, 65, 0), expected)
+            self.assertEqual(collision.get(128, 65, 0), expected | flags.BLOCK_NPCS)
+            zones.append(collision._zones)
+        self.assertEqual(*zones)
 
-    def test_missing_partial_and_exception_are_marked_before_completion(self):
-        groups = {258: (terrain((0, 0, 0, [50])),), 259: (terrain(), b'\x01\x80')}
-        loader = fixture_loader(groups)
-        loader.load_square(1, 1)  # absent
-        loader.load_square(1, 2)  # no scenery file
-        self.assertEqual(loader.collision.get_static(64, 128, 0), flags.BLOCK_WALK)
-        with self.assertRaises(struct.error):
-            loader.load_square(1, 3)
-        self.assertEqual(loader._loaded_squares, {(1, 1), (1, 2), (1, 3)})
-        groups[257] = (terrain((0, 0, 0, [82])), b'\0')
-        loader.load_square(1, 1)
-        self.assertFalse(loader.collision.is_zone_allocated(64, 64, 0))
+    def test_decode_is_independent_and_completion_is_idempotent(self):
+        data = terrain((0, 0, 0, [2, 6]), (1, 1, 2, [51]))
+        # Plane 0 under the bridge is skipped, plane 1 becomes a ground-level wall.
+        locs = bytes([2, 67, 40, 0x90, 0x01, 2, 0, 0])
+        loader = fixture_loader({257: (data + b'\0', locs)})
+        buffer = loader.read_map_buffer(1, 1)
+        with patch.object(loader._cache, 'read_group', side_effect=AssertionError('unexpected read')):
+            decoded = map_loader.decode_map(buffer)
+            self.assertFalse(loader.is_square_ready(1, 1))
+            self.assertFalse(loader.is_water(64, 64, 0))
+            self.assertFalse(loader.collision.zone_count or loader._loc_squares)
+            self.assertEqual(loader.apply_square(decoded), 1)
+            self.assertTrue(loader.is_square_ready(1, 1))
+            self.assertTrue(loader.is_water(64, 64, 0))
+            self.assertEqual(loader.collision.get_static(64, 64, 0), 0)
+            self.assertEqual(loader.collision.get_static(72, 64, 0), -1)
+            self.assertEqual(loader.loc_angles[65, 66, 0, 1], (0, 2))
+            self.assertFalse(loader.collision.is_zone_allocated(65, 66, 3))
+            self.assertEqual(loader.apply_square(decoded), 0)
+            self.assertTrue(loader.load_square(1, 1))
+            self.assertEqual(len(loader.static_locs), 1)
+            self.assertEqual(len(loader.loc_angles), 1)
+
+    def test_absent_reserved_and_non_map_are_never_ready(self):
+        loader = fixture_loader({257: (terrain(), b''), 25287: (bytes(3),) * 38,
+                                 25600: (terrain(), b'\0')})
+        with patch.object(loader._cache, 'read_group', side_effect=AssertionError('unexpected read')):
+            for key in ((0, 0), (1, -1), (0, 257), (100, 0), (-1, 0)):
+                self.assertFalse(loader.load_square(*key))
+        self.assertFalse(loader.load_square(*divmod(25287, 256)))
+        self.assertFalse(loader._loaded_squares)
+        with self.assertLogs(map_loader.logger, level='INFO') as logs:
+            loader.load_area(64, 64, radius=1)
+        self.assertIn('Loaded 1 mapsquares', logs.output[-1])
+        self.assertEqual(loader._loaded_squares, {(1, 1)})
+        self.assertEqual(loader.collision.zone_count, 0)
+
+    def test_corrupt_and_incomplete_inputs_can_retry_without_publishing(self):
+        wet = terrain((0, 0, 0, [2, 6]))
+        for files in ((wet,), (wet[:-2], b'\0'), (wet[:-2] + b'\0\1', b'\0'),
+                      (wet, b'\1\x80'), (wet, b'\2\1\x28\0'), (wet, b'\0\2\0\0'),
+                      (wet, b'\2\xc0\1\0\0\0'), (wet, bytes([2, 1, 2, 0, 1, 2, 40, 0, 0]))):
+            with self.subTest(lengths=list(map(len, files))):
+                groups = {257: files}
+                loader = fixture_loader(groups)
+                with self.assertRaises(map_loader.MapDataError):
+                    loader.load_square(1, 1)
+                self.assertFalse(loader.is_square_ready(1, 1))
+                self.assertFalse(loader.collision.zone_count or loader._water_tiles or loader._loc_squares)
+                self.assertFalse(loader.loc_angles or loader.static_locs)
+                groups[257] = (wet, b'\0')
+                loader._maps_index.group_file_ids[257] = [0, 1]
+                self.assertTrue(loader.load_square(1, 1))
+                self.assertTrue(loader.is_water(64, 64, 0))
+
+    def test_indexed_read_failures_and_crc_validation(self):
+        files = (terrain(), b'\0')
+        loader = fixture_loader({257: files})
+        raw = container(group_data(*files))
+        loader._maps_index.group_crcs[257] = crc32(raw)
+        for corrupt in (None, b'', raw[:-1], raw[:-1] + b'\x02'):
+            with patch.object(loader._cache, 'read_group', return_value=corrupt):
+                with self.assertRaises(map_loader.MapDataError):
+                    loader.load_square(1, 1)
+            self.assertFalse(loader.is_square_ready(1, 1))
+        with patch.object(loader._cache, 'read_group', return_value=raw + b'\0\1'):
+            self.assertTrue(loader.load_square(1, 1))
+
+    def test_failed_definition_load_is_retryable(self):
+        loader = fixture_loader({257: (terrain(), bytes([2, 1, 2, 0, 0]))})
+        definitions, loader._loc_types = loader._loc_types, None
+        with patch.object(map_loader, "load_loc_types", side_effect=[{}, definitions]):
+            with self.assertRaisesRegex(map_loader.MapDataError, 'location definitions'):
+                loader.load_square(1, 1)
+            self.assertFalse(loader.is_square_ready(1, 1))
+            self.assertFalse(loader.collision.zone_count)
+            self.assertTrue(loader.load_square(1, 1))
+        self.assertEqual(loader.loc_angles[64, 64, 0, 1], (0, 2))
+
+    def test_staging_and_publication_failure_leave_neighbour_intact(self):
+        west = terrain((0, 63, 0, [2, 6])), bytes([2, 0x8f, 0xc1, 2, 0, 0])
+        loader = fixture_loader({257: west, 513: (terrain((0, 0, 0, [53])), b'\0')})
+        loader.load_square(2, 1)
+        for owner, name in ((loader, '_apply_terrain'), (loader, '_apply_locs'),
+                            (loader.static_locs, 'register')):
+            original = getattr(owner, name)
+
+            def interrupted(*args):
+                original(*args)
+                self.assertFalse(loader.is_square_ready(1, 1))
+                raise RuntimeError('interrupted')
+
+            with self.subTest(phase=name), patch.object(owner, name, side_effect=interrupted):
+                with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                    loader.load_square(1, 1)
+                self.assertEqual(loader._loaded_squares, {(2, 1)})
+                self.assertFalse(loader._water_tiles or loader._loc_squares)
+                self.assertFalse(loader.loc_angles or loader.static_locs)
+                self.assertEqual(loader.collision.zone_count, 1)
+                self.assertEqual(loader.collision.get_static(128, 64, 0), flags.ROOF)
+        self.assertTrue(loader.load_square(1, 1))
+        self.assertTrue(loader.is_water(127, 64, 0))
+        self.assertEqual(len(loader.static_locs), 1)
+        self.assertEqual(loader.collision.get_static(128, 64, 0),
+                         flags.ROOF | flags.WALL_WEST | flags.WALL_WEST_PROJ_BLOCKER)
 
 
 def disk_fixture(path, maps):
@@ -229,7 +315,7 @@ class WorldProbeTests(unittest.TestCase):
                      'below_ground=0 missing_definitions=0 repeated_keys=1 repeated_wall_keys=1',
                      'scenery_zones=1 record_bytes=8 zone_offset_bytes=4 wall_offset_bytes=4',
                      'packed_payload_bytes=16',
-                     'raw_groups=7', 'initial MiB', 'retained MiB', 'peak_rss=',
+                     'ready_squares=3', 'raw_groups=7', 'initial MiB', 'retained MiB', 'peak_rss=',
                      'GC generations', 'Success ms min=', 'median=', 'p95=', 'p99=', 'Slowest'):
             self.assertIn(part, text)
         row = next(line.split() for line in text.splitlines() if line.startswith('257 '))
@@ -271,7 +357,7 @@ class WorldProbeTests(unittest.TestCase):
             text = self.invoke(1)
         for part in ('valid_static=1 decoded=1 skipped=1 failed=8', 'unsupported=1',
                      'missing_file=2 missing_group=1 malformed=4 incomplete=1',
-                     '265 1 9 ok', '266 1 10 malformed', 'CRC mismatch', 'marked_without_completion=7',
+                     '265 1 9 ok', '266 1 10 malformed', 'CRC mismatch', 'marked_without_completion=0', 'ready_squares=1',
                      'below_ground=0 missing_definitions=1'):
             self.assertIn(part, text)
 

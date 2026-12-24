@@ -11,8 +11,8 @@ from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, integrate_boats, is_sailable
 from api.sailing.boat_movement import angle_to_fine_delta, tick_boat
 from api.cache.world_entity_repository import WorldEntityType
-from engine.map.map_loader import GameMapLoader
 from engine.routefinder.collision_flags import LOC
+from tests.test_static_world import fixture_loader
 
 
 def terrain_group(mx, mz, tiles):
@@ -27,16 +27,12 @@ def terrain_group(mx, mz, tiles):
                 if blocked:
                     data.extend(pack(">H", 50))
                 data.extend(b"\x00\x00")
-    return b"\x00" + pack(">I", len(data)) + data
+    return bytes(data)
 
 
 def load_map(tiles, *squares):
-    groups = {(mx << 8) | mz: terrain_group(mx, mz, tiles) for mx, mz in squares}
-    cache = Mock()
-    cache.read_group.side_effect = lambda _archive, group: groups.get(group)
-    with patch("engine.map.map_loader.ArchiveIndex.parse",
-               return_value=SimpleNamespace(group_file_ids={}, name_to_group={})):
-        loader = GameMapLoader(cache)
+    groups = {(mx << 8) | mz: (terrain_group(mx, mz, tiles), b"\0") for mx, mz in squares}
+    loader = fixture_loader(groups)
     for mx, mz in squares:
         loader.load_square(mx, mz)
     return loader

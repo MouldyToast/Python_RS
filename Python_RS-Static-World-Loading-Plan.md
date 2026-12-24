@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 1A verified on Windows. Stage 2 implemented and functionally checked. Awaiting local gameplay testing.
+**Status** — The owner confirmed Stage 2. Stage 3 is implemented and functionally checked. Awaiting Windows verification before Stage 4.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -83,7 +83,7 @@ The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/27
 
 - Enumerate the index in ascending ID order. Disk index length includes holes. Do not count holes as missing maps. Unpack the two 8-bit coordinates and exclude the [instance area](api/instances/instance_region.py) starting at tile X 6400 (square X 100). Both tile axes are 14-bit. OpenRune’s 25286 cutoff is unnecessary here.
 - Check archive 5 and 2 reference hashes before trusting their group CRCs. Reject mismatched references. Check each container, decompression length and file split. Identify the non-map group by its payload layout. A short terrain file alone indicates malformed data. Terrain needs at least 32,768 bytes for four 64×64 planes. File 1 must exist. A zero-byte file or single zero terminator is empty. A nonzero single byte is malformed.
-- File counts describe the index, including non-map entries. Each group gets one row. `valid_static` and `decoded` count completed squares only. `skipped` includes non-map, reserved and unsupported groups. `failed` includes missing groups/files, malformed data and incomplete placements. Errors and unsupported groups give a nonzero exit. An aborted report is partial. Review any failures before using totals because applied terrain or placements can survive a later failure in this isolated process.
+- File counts describe the index, including non-map entries. Each group gets one row. `valid_static` and `decoded` count completed squares only. `skipped` includes non-map, reserved and unsupported groups. `failed` includes missing groups/files, malformed data and incomplete placements. Errors and unsupported groups give a nonzero exit. An aborted report is partial. Review any failures before using totals. Phase counts include work done in staging even if that square is discarded. Only completed squares contribute to readiness.
 
 #### Reading the measurements
 
@@ -98,10 +98,10 @@ The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/27
 | `rss peak_rss growth private_commit` | Windows working set, process lifetime peak working set, change from initial working set and private committed memory in MiB. Sampled before cache setup, after definitions, every 200 groups and at completion. Retained memory keeps the world, definitions and raw cache live after hooks and handles close. No forced collection or heap tracing. |
 | Counts and sizes | Placements and walls count applications, including duplicate keys. Dictionary counts are unique entries. Square buckets and their key references are separate. Water and raw group payload bytes exclude container overhead. Shallow dictionary estimates exclude keys, values and nested allocations. Do not add them to RSS. |
 
-#### Confirmed defects and the Stage 2 decision
+#### Defects reproduced in Stage 1 and corrected in Stage 3
 
-1. A wall at the east edge adds west-facing movement and projectile bits in the next square. Later coloured terrain calls `set` there and erases both. A two-tile object also loses its neighbouring footprint while the roof bit survives. Reversing lazy order preserves both masks. The fixture applies all terrain before scenery in both orders and obtains the same correct masks. Preserve this rule during Stages 3–4.
-2. `load_square` inserts into `_loaded_squares` before reading. Missing data, missing scenery and exceptions can all suppress retries. `marked_without_completion` records unsuccessful map attempts already marked by the loader, including those interrupted by probe checks. The two characterisation assertions should change when Stage 3 fixes readiness and Stage 4 fixes ordering.
+1. Later terrain writes erased movement and projectile bits from an adjacent wall and the neighbouring footprint of a multi-tile object. The roof bit survived. Both lazy orders now produce the terrain-first result.
+2. The loader inserted into `_loaded_squares` before reading. Missing or corrupt files and interrupted loads could suppress retries. Stage 3 records readiness last. The diagnostic retains `marked_without_completion` as a regression check.
 
 ### Stage 1A — Pack static scenery before Stage 2
 
@@ -178,16 +178,41 @@ py -V:3.15t gc_probe.py web --cache cache
 3. Board and disembark a sloop. Check both deck zones and the surrounding root scene.
 4. Leave, visit unrelated areas, then recreate instances. Check for stale geometry, collision, scenery changes or delayed reverts in reused slots.
 
-The existing `py -V:3.15t gc_probe.py world --cache cache` remains the offline static comparison. It does not create instances. Wait for the owner's gameplay results before Stage 3.
+The existing `py -V:3.15t gc_probe.py world --cache cache` remains the offline static comparison. It does not create instances. The owner confirmed Stage 2 is working.
 
 ### Stage 3 — Separate decoding, application and readiness
 
-- [ ] Split the responsibilities of `GameMapLoader.load_square()` into reading, decoding, terrain application, scenery application and completion. Keep the current lazy caller available for comparison during this stage.
-- [ ] Mark a square ready only after successful construction. Distinguish absent groups from corrupt inputs. Prevent failed or partial results from being published as ready.
-- [ ] Preserve plane-1 bridge adjustment for terrain and scenery. Skip negative resolved planes. Keep coloured-only zone allocation even where the mask is zero.
-- [ ] Check adjacent squares in opposite loading orders. Terrain uses `set()` and scenery can add masks across square edges. A subsequent terrain write could erase those bits. Stage 1 reproduced this loss. Update the characterisation when ordering is corrected.
+**Checkpoint** — [GameMapLoader](engine/map/map_loader.py) remains the lazy coordinator for build areas, teleport checks, stairs, instances, houses and sailing. No caller starts a world preload. Decoding takes independent inputs as in [OpenRune GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt#L68-L179). All application remains sequential.
 
-**Completion check** — Decoding can run independently of live world mutation. Tests distinguish an absent zone returning -1 from an allocated walkable tile returning zero.
+- [x] `read_map_buffer(mx, mz)` reads a single indexed archive 5 group. It checks the container, CRC, decompressed size and file table. `MapBuffer` holds only terrain and scenery. An unindexed hole, coordinates outside the static range or the 38-file non-map layout return no buffer. A missing indexed group or file is an error.
+- [x] `decode_map(buffer)` needs neither the cache nor a loader. It returns a `DecodedMap` with tile flags, placements and any ground-plane water bitset. The decoder requires complete tiles, heights, scenery positions and terminators. It accepts the observed terrain trailer and both valid forms of empty scenery.
+- [x] `apply_square(decoded)` stages terrain and scenery in a temporary collision map and packed square. Both use the same plane-1 bridge rule and skip negative planes. A coloured tile with zero flags allocates walkable ground. A completely absent zone still reads as -1.
+- [x] `_complete_square` publishes packed views, water and collision before marking readiness. Failed reads, malformed inputs, missing definitions and interrupted construction leave the square retryable. `is_square_ready(mx, mz)` is independent of collision allocation. A neighbouring wall can allocate a zone before its own map arrives.
+
+`load_square` returns true for a completed or already ready square, false for an absent or excluded square, and raises `MapDataError` for invalid indexed data. I/O exceptions propagate. `load_area` counts only new completions. The raw group cache and reference lifetime are unchanged. Restart after replacing corrupt files on disk so cached bytes and indexes are refreshed.
+
+#### Order and ownership
+
+The temporary collision map uses the existing zone lists. [CollisionFlagMap.merge_static](engine/routefinder/collision_map.py) transfers fresh zones and combines overlapping static masks with bitwise OR. Terrain can use `set` on private tiles without clearing adjacent scenery in live zones. Counted actor occupancy stays separate. The shared collision map and both live index objects retain their identity. No decoded tile grid or placement list is retained by the loader.
+
+#### Functional evidence
+
+- On Linux Python 3.12, 110 focused tests and 73 selected cache-backed tests passed. [Synthetic tests](tests/test_static_world.py) cover independent decode, malformed inputs, injected application and publication failures, retries and idempotence. [Cache 2796 edge tests](tests/test_cache_2796_maps.py) check groups 7534/7790 and 12850/12851 in both orders.
+- Across 50 selected cache groups, both orders matched a terrain-first reference across all 6,355 collision zones. The former lazy path lost flags on 43 tiles in ascending order and 59 in descending order. The new path preserved the corresponding placement order, 155,435 placement keys, 39,601 wall entries and 29 water bitsets.
+- Python discovery before adding the final cache-edge fixture ran 2,378 tests with 201 skips. Only the same two pre-existing startup-path assertions failed. The new cache-edge fixture passed separately. No full-world or performance runs were made here.
+
+#### Windows acceptance before Stage 4
+
+From the checkout root on `rev243_pure_python` run
+
+```powershell
+git pull --ff-only origin rev243_pure_python
+$env:OSRS_CACHE_2796 = (Resolve-Path .\cache).Path
+py -V:3.15t -m unittest tests.test_static_world tests.test_zone_loc_map tests.test_instance_scenery tests.test_sailing_movement tests.test_cache_2796_maps.Cache2796MapTests.test_adjacent_map_collision_is_independent_of_load_order
+py -V:3.15t gc_probe.py world --cache cache
+```
+
+Check for `ready_squares=2963`, `valid_static=2963`, `decoded=2963`, `non_map=1`, `failed=0`, `incomplete=0` and `marked_without_completion=0`. Compare placement, wall, zone and water counts with Stage 1A. Archive 5 CRC verification and final publication now contribute to loader time under `rest`. Compare wall time, retained RSS and peak RSS using the same interpreter and cache. Share the timestamped world report. The next decision is whether to proceed with the sequential startup coordinator.
 
 ### Stage 4 — Prepare the complete static world at startup
 
@@ -237,4 +262,4 @@ The scenery work moved to Stage 1A. Revisit collision storage if measured memory
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 2 for local instance testing. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 3 for local verification. Keep revision 243 as the sole target and leave unrelated systems unchanged.

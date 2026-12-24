@@ -8,6 +8,7 @@ from content.skills.construction.construction import (
     ActiveHouse, ConstructionPlugin, FurnitureItem, House, Room,
 )
 from engine.game.loc_world import LocWorld, _lookup_loc
+from engine.map.map_loader import DecodedMap
 from engine.map.zone_loc_map import LocIndex
 from engine.routefinder import collision_flags as flags
 from engine.world import current_world
@@ -25,7 +26,7 @@ class PackedSceneryTests(unittest.TestCase):
     def apply(self, locs, mx=1, mz=1, tiles=None):
         for loc_id, *_ in locs:
             self.loader._loc_types[loc_id] = self.loader._loc_types[1]
-        return self.loader._apply_locs(mx * 64, mz * 64, tiles or bytearray(16384), locs)
+        return self.loader.apply_square(DecodedMap(mx, mz, tiles or bytearray(16384), locs))
 
     def test_duplicate_wall_and_general_keys_have_independent_last_values(self):
         locs = [(1, 2, 3, 0, 10, 1), (2, 2, 3, 0, 0, 0),

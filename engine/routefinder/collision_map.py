@@ -71,6 +71,21 @@ class CollisionFlagMap:
             self._zones[zi] = zone
         zone[ti] = zone[ti] | mask
 
+    def merge_static(self, staged):
+        """Consume a completed square, preserving existing flags and actor occupancy.
+
+        Most zones are new and can transfer directly, including walkable zero
+        zones. A shared zone may already contain a neighbouring wall or loc.
+        Build its combined masks privately before updating the live map.
+        """
+        for index, incoming in staged._zones.items():
+            existing = self._zones.get(index)
+            if existing is not None:
+                for i, mask in enumerate(existing):
+                    incoming[i] |= mask
+        self._zones.update(staged._zones)
+        staged._zones.clear()
+
     def remove(self, x, z, level, mask):
         current = self.get_static(x, z, level)
         self.set(x, z, level, current & ~mask)
