@@ -3,6 +3,7 @@
 from array import array
 from collections.abc import MutableMapping
 from heapq import merge
+from operator import itemgetter
 
 
 # Zone within a square: plane (2 bits), zone X and Z (3 bits each).
@@ -85,7 +86,8 @@ class LocIndex(MutableMapping):
         self.squares = squares
         self.walls = walls
         self._count = 0
-        self._writes = {}
+        self._writes = {}  # destination zone -> {runtime key: insertion order}
+        self._sequence = 0
         self._edits = {}  # overrides of packed records, None marks deletion
         # One marker per cache square, plus individual runtime keys. Preserve
         # insertion order across lazy loads and instances for distance ties.
@@ -146,14 +148,15 @@ class LocIndex(MutableMapping):
                 self._edits[key] = value
                 return
             self._count += 1
-            self._writes.setdefault((x >> 6, z >> 6), {})[key] = None
+            self._writes.setdefault((x >> 3, z >> 3, level), {})[key] = self._sequence
+            self._sequence += 1
         self._order[key] = value
 
     def __delitem__(self, key):
         x, z, level, loc_id = key
         if key in self._order:
             del self._order[key]
-            coords = x >> 6, z >> 6
+            coords = x >> 3, z >> 3, level
             keys = self._writes[coords]
             del keys[key]
             if not keys:
@@ -195,19 +198,66 @@ class LocIndex(MutableMapping):
             else:
                 yield key
 
+    def _runtime_keys(self, x0, z0, x1, z1, levels):
+        # Slot bases are zone aligned, but commonly straddle four squares.
+        # Keep placement order across zones for nearest-loc tie breaking.
+        if not self._writes:
+            return
+        buckets = []
+        for zx in range(x0 >> 3, ((x1 - 1) >> 3) + 1):
+            for zz in range(z0 >> 3, ((z1 - 1) >> 3) + 1):
+                for level in levels:
+                    bucket = self._writes.get((zx, zz, level))
+                    if bucket:
+                        buckets.append(bucket.items())
+        for key, _ in merge(*buckets, key=itemgetter(1)):
+            if x0 <= key[0] < x1 and z0 <= key[1] < z1:
+                yield key
+
     def square_items(self, mx, mz, *, zone=None):
         """Live placements in one 64x64 square, optionally one plane-specific zone."""
         square = self.squares.get((mx, mz))
         if square is not None:
             for key, record in self._packed(mx, mz, square, zone):
                 yield key, self._edits[key] if key in self._edits else self._value(record)
-        for key in self._writes.get((mx, mz), ()):
-            if zone is None or _zone(*key[:3]) == zone:
-                yield key, self._order[key]
+        if zone is None:
+            x, z = mx << 6, mz << 6
+            keys = self._runtime_keys(x, z, x + 64, z + 64, range(4))
+        else:
+            coords = (mx << 3) | ((zone >> 3) & 7), (mz << 3) | (zone & 7), zone >> 6
+            keys = self._writes.get(coords, ())
+        for key in keys:
+            yield key, self._order[key]
 
     def zone_items(self, zx, zz, level):
         """Live placements in one 8x8 zone on one plane."""
         return self.square_items(zx >> 3, zz >> 3, zone=_zone(zx << 3, zz << 3, level))
+
+    def clear_instance(self, x0, z0, x1, z1):
+        """Drop all writes in a zone-aligned slot, including later replacements."""
+        for zx in range(x0 >> 3, x1 >> 3):
+            for zz in range(z0 >> 3, z1 >> 3):
+                for level in range(4):
+                    keys = self._writes.pop((zx, zz, level), ())
+                    for key in keys:
+                        del self._order[key]
+                    self._count -= len(keys)
+
+
+def square_items(index, mx, mz):
+    """Standalone dicts need a local snapshot before writing the destination."""
+    if isinstance(index, LocIndex):
+        return index.square_items(mx, mz)
+    return [(key, value) for key, value in index.items()
+            if key[0] >> 6 == mx and key[1] >> 6 == mz]
+
+
+def instance_items(index, x0, z0, x1, z1, level):
+    """One plane in a half-open instance rectangle, in original placement order."""
+    if isinstance(index, LocIndex):
+        return ((key, index[key]) for key in index._runtime_keys(x0, z0, x1, z1, (level,)))
+    return ((key, value) for key, value in index.items()
+            if key[2] == level and x0 <= key[0] < x1 and z0 <= key[1] < z1)
 
 
 def zone_items(index, zx, zz, level):

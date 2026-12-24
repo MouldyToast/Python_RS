@@ -17,13 +17,14 @@ engine/process/player_zone_update_processor.py (Pattern 2).
 """
 
 import logging
+from collections import UserDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from net.effect_codecs import synth_sound
 from net import zone_codecs as zones
 from engine.routefinder.loc_collision import toggle_loc
 from engine.world import current_world
-from engine.map.zone_loc_map import LocIndex
+from engine.map.zone_loc_map import LocIndex, square_items
 # Canonical packet-send body (batch 1, move #3) — engine ->
 # api.player_output is the one blessed upward import direction.
 from api.player_output.output import _send
@@ -160,7 +161,7 @@ def _lookup_loc(loc_world, x, z, level, loc_id=None):
                 return (entry["shape"], entry["angle"])
         else:
             # Fallback: scan for any wall loc at this tile (legacy compat)
-            for key, entry in static.items():
+            for key, entry in square_items(static, x >> 6, z >> 6):
                 if key[0] == x and key[1] == z and key[2] == level:
                     return (entry["shape"], entry["angle"])
     # loc_angles indexes ALL shapes (trapdoors, centrepieces, etc.)
@@ -232,6 +233,31 @@ class LocPlacement:
         return True
 
 
+class _ZoneChanges(UserDict):
+    """Keep replay order, including edits made directly by construction."""
+
+    def __init__(self):
+        super().__init__()
+        self.zones = {}
+
+    def __setitem__(self, key, value):
+        x, z, level, _ = key
+        self.zones.setdefault((x >> 3, z >> 3, level), {})[key] = None
+        self.data[key] = value
+
+    def __delitem__(self, key):
+        del self.data[key]
+        x, z, level, _ = key
+        zone = x >> 3, z >> 3, level
+        keys = self.zones[zone]
+        del keys[key]
+        if not keys:
+            del self.zones[zone]
+
+    def in_zone(self, zone):
+        return {key: self.data[key] for key in self.zones.get(zone, ())}
+
+
 class LocWorld:
     """Registry of dynamic loc changes (opened doors, etc.)."""
 
@@ -242,14 +268,16 @@ class LocWorld:
         self.collision = collision
         self.loc_types = loc_types
         # (x, z, level, layer) → {id, shape, angle}  or  None (deleted)
-        self._changes = {}
-        self._visual_changes = {}
+        self._changes = _ZoneChanges()
+        self._visual_changes = _ZoneChanges()
         # static_locs set externally by GameServer from map_loader
         self.static_locs = {}
         # loc_angles: (x,z,level,id) → (shape, angle) for ALL shapes.
         # Fallback for _lookup_loc when static_locs (walls only) misses.
         self.loc_angles = {}
         self._revert_queue = {}
+        self._reverts_by_zone = {}  # a gate may touch several zones
+        self._revert_sequence = 0
         self._current_tick = 0
 
     @staticmethod
@@ -300,7 +328,7 @@ class LocWorld:
         due = [(key, change) for key, change in self._revert_queue.items() if change.due <= current_tick]
         for key, change in due:
             if self._revert_queue.get(key) is change:
-                del self._revert_queue[key]
+                self.cancel_revert(key)
                 try:
                     change.expire(all_sessions)
                 except Exception:
@@ -309,18 +337,35 @@ class LocWorld:
     def schedule_revert(self, key, revert_fn, ticks=None, *, tiles, discard=None):
         self.cancel_revert(key)
         due = self._current_tick + (self.REVERT_TICKS if ticks is None else ticks)
-        self._revert_queue[key] = _Revert(due, tuple(tiles), revert_fn, discard)
+        change = _Revert(due, tuple(tiles), revert_fn, discard)
+        self._revert_queue[key] = change
+        for x, z in change.tiles:
+            self._reverts_by_zone.setdefault((x >> 3, z >> 3), {})[key] = self._revert_sequence
+        self._revert_sequence += 1
 
     def cancel_revert(self, key):
-        self._revert_queue.pop(key, None)
+        change = self._revert_queue.pop(key, None)
+        if change is None:
+            return
+        for zone in {(x >> 3, z >> 3) for x, z in change.tiles}:
+            keys = self._reverts_by_zone[zone]
+            del keys[key]
+            if not keys:
+                del self._reverts_by_zone[zone]
 
     def remaining_ticks(self, x, z, level, shape):
         change = self._revert_queue.get((x, z, level, self._shape_to_layer(shape)))
         return None if change is None else max(0, change.due - self._current_tick)
 
-    def visual_changes(self):
+    def visual_changes(self, zone=None):
         """World loc state and the short-lived, client-only overlays above it."""
-        changes = self._changes | self._visual_changes if self._visual_changes else self._changes
+        if zone is not None:
+            changes = self._changes.in_zone(zone)
+            changes.update(self._visual_changes.in_zone(zone))
+            return changes.items()
+        changes = self._changes.data
+        if self._visual_changes:
+            changes = changes | self._visual_changes.data
         return changes.items()
 
     def begin_loc_overlay(self, removed, displayed):
@@ -404,14 +449,28 @@ class LocWorld:
         return shape, angle
 
     def clear_rect(self, x0, z0, x1, z1):
-        for key, change in list(self._revert_queue.items()):
-            if any(x0 <= x < x1 and z0 <= z < z1 for x, z in change.tiles):
+        xs = range(x0 >> 3, ((x1 - 1) >> 3) + 1)
+        zs = range(z0 >> 3, ((z1 - 1) >> 3) + 1)
+        # One callback per gate, in scheduling order, even across zone edges.
+        candidates = {}
+        for zx in xs:
+            for zz in zs:
+                candidates.update(self._reverts_by_zone.get((zx, zz), ()))
+        for key in sorted(candidates, key=candidates.get):
+            change = self._revert_queue.get(key)
+            if change and any(x0 <= x < x1 and z0 <= z < z1 for x, z in change.tiles):
                 self.cancel_revert(key)
                 if change.discard is not None:
                     change.discard()
         for index in (self._changes, self._visual_changes):
-            for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:
-                del index[key]
+            if not index:
+                continue
+            for zx in xs:
+                for zz in zs:
+                    for level in range(4):
+                        for key in tuple(index.zones.get((zx, zz, level), ())):
+                            if x0 <= key[0] < x1 and z0 <= key[1] < z1:
+                                del index[key]
         self.world.zone_updates.clear_rect(x0, z0, x1, z1)
 
     def swap_loc(self, x, z, level, from_id, from_shape, from_angle,

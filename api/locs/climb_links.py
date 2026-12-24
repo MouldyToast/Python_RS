@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from api.instances.instance_region import in_instance_area
+from engine.map.zone_loc_map import instance_items
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
 from engine.routefinder.reach_strategy import footprint_distance, reached
 
@@ -96,8 +97,9 @@ class ClimbLinks:
             return ()
         if in_instance_area(x):
             # Template copies share the placement lookup but have no base-cache square.
-            keys = ((lx, lz, level, id_) for lx, lz, level, id_ in self.world.loc_angles
-                    if level == plane and abs(lx - x) <= radius and abs(lz - z) <= radius)
+            items = instance_items(self.world.loc_angles, x - radius, z - radius,
+                                   x + radius + 1, z + radius + 1, plane)
+            keys = (key for key, _ in items)
         else:
             self.map_loader.load_area(x, z, radius)
             keys = self.map_loader.nearby_loc_keys(x, z, plane, radius)

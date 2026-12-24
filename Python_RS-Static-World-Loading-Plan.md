@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 1 measured. Stage 1A packed scenery ready for Windows comparison.
+**Status** — Stage 1A verified on Windows. Stage 2 implemented and functionally checked. Awaiting local gameplay testing.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -20,7 +20,7 @@ The source references below are pinned to the revisions inspected. Check for sub
 | Startup | [GameServer.prepareGame and loadMap](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/server/app/src/main/kotlin/org/rsmod/server/app/GameServer.kt#L99-L177) wait for map preparation before starting services. | [GameServer._initialize](https://github.com/MouldyToast/Python_RS/blob/59ef76ea1bbd9cef118e75b678b425ec77d1ac06/game_server.py#L60-L87) explicitly requests a radius of 80 around (3222, 3218), covering nine candidate squares. |
 | Static data | [GameMapDecoder.decodeAll](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt) reads eligible buffers, decodes in parallel and completes terrain across all squares before applying scenery. | [GameMapLoader.load_area and load_square](https://github.com/MouldyToast/Python_RS/blob/59ef76ea1bbd9cef118e75b678b425ec77d1ac06/engine/map/map_loader.py#L375-L523) synchronously finish each square before starting the next. |
 | Movement | [PathingEntityCommon.telemove](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/engine/game/src/main/kotlin/org/rsmod/game/entity/util/PathingEntityCommon.kt#L44-L79) checks destination zone validity before moving. | [PlayerBuildAreaProcessor.initialize and process](https://github.com/MouldyToast/Python_RS/blob/59ef76ea1bbd9cef118e75b678b425ec77d1ac06/engine/process/player_build_area_processor.py#L28-L83) load squares during login preparation and normal post-tick rebuilds. |
-| Instances | [RegionRegistry.registerZone](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/region/RegionRegistry.kt#L246-L343) composes terrain and rotated scenery from prepared source zones. | [InstanceRegionManager](https://github.com/MouldyToast/Python_RS/blob/59ef76ea1bbd9cef118e75b678b425ec77d1ac06/api/instances/instance_region.py#L157-L375) can load source squares during allocation. Copy and release paths scan global placement indexes. |
+| Instances | [RegionRegistry.registerZone](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/region/RegionRegistry.kt#L246-L343) composes terrain and rotated scenery from prepared source zones. | [InstanceRegionManager](https://github.com/MouldyToast/Python_RS/blob/59ef76ea1bbd9cef118e75b678b425ec77d1ac06/api/instances/instance_region.py#L157-L375) can load source squares during allocation. At that revision copy and release scanned global placement indexes. Stage 2 replaces these scans below. |
 
 OpenRune filters group IDs to 25286 or below and requires files 0 and 1. Validate Python_RS eligibility against its own archive 5 index. OpenRune's server cache contains additional packed content. The [FileStore 3.0.9 source](https://github.com/OpenRune/OpenRune-FileStore/blob/4c314fbb9b3e2dbeecd1f522fdbef620e8d4576e/filesystem/src/main/kotlin/dev/openrune/filesystem/FileCache.kt) caches recent file reads. The inspected server still decodes terrain and constructs collision at startup. No persistent collision snapshot was evident.
 
@@ -38,7 +38,7 @@ The owner supplied these Windows measurements from [gc_probe.py v3](https://gith
 
 Across the three cold transitions, 629.58 of 643.50 ms went to map processing (97.8%). Terrain decoding took 227.67 ms, terrain application 177.26 ms, scenery decoding 38.17 ms and scenery placement including collision and indexing 186.48 ms. Other work took 13.92 ms. No cyclic collections were observed across 458 gameplay ticks.
 
-These results identify where gameplay time went. Full-world startup duration, memory use and parallel speedup remain unmeasured.
+These results identify where gameplay time went. The Stage 1 and 1A results below measure offline sequential preparation. Production startup and parallel speedup remain unmeasured.
 
 ## Proposed execution flow
 
@@ -105,7 +105,7 @@ The [cache 2796 archive 5 index](https://archive.openrs2.org/caches/runescape/27
 
 ### Stage 1A — Pack static scenery before Stage 2
 
-**Checkpoint** — The [packed index](engine/map/zone_loc_map.py) and [regression tests](tests/test_zone_loc_map.py) are implemented. Repeat the same Windows `world` command above before starting Stage 2. No startup preload, parallelism, collision storage, water or raw cache changes.
+**Checkpoint** — The [packed index](engine/map/zone_loc_map.py) and [regression tests](tests/test_zone_loc_map.py) are implemented. The Windows comparison for [6985e5d](https://github.com/MouldyToast/Python_RS/commit/6985e5df081c6bee63142aa01a62dcf8b119f17b) passed. No startup preload, parallelism, collision storage, water or raw cache changes.
 
 #### Baseline and reconciliation
 
@@ -126,22 +126,59 @@ Python_RS keeps ID-specific lookups. Across 46 selected cache squares, 58 later 
 
 - Store one 64-bit record per unique key. It includes the 14-bit local coordinate with resolved plane, ID, latest shape and angle, and independent wall geometry. A temporary key-to-offset dictionary lasts one square. Each 8×8×1 zone references its records by 32-bit offsets. A second compact offset array preserves wall ordering. No permanent per-placement tuples or wall dictionaries are needed for cache data.
 - `loc_angles` and `static_locs` are mutable views. Point reads inspect one zone, so lookup work depends on zone density. Runtime copies and furniture edits retain normal Python values. `LocWorld` uses the immutable source square for an unchanged key and the replacement object for edits, keeping delayed actions sensitive to identical-looking replacements. Dynamic swaps and expiry remain separate.
-- Nearby stairs merge matching zone offsets in source order. House room and preview scans use zone enumeration. Partner matching, bot discovery, instance stair searches, legacy wall fallback and encounter scans still support global iteration. Global iteration now materialises values on demand. The instance snapshot paths can create large temporary lists and remain a Stage 2 blocker for eager loading.
+- Nearby stairs merge matching zone offsets in source order. House room and preview scans use zone enumeration. Stage 2 extends local reads to instances, the legacy wall fallback and Crondis. Global partner matching and bot discovery remain independent of instance creation and teardown.
 
 #### Local comparison
 
-With the same counts, the array payload should be **63,297,392 bytes (60.37 MiB)**, computed as 12 bytes per unique placement plus 4 per wall. This excludes array headers, spare capacity, zone dictionaries, square objects, definitions, collision and allocator overhead. The probe reports payload and shallow container sizes separately after the retained sample. Never add payload to `arrays_with_capacity`, which already contains it.
+The owner reran the offline probe on the same Windows build and cache 2796. All 2,963 eligible squares decoded with no failures. Placement counts and 256,587 collision zones matched. The 71,769 exclusions were all below ground, with zero missing definitions. The 758 repeated keys include 197 repeated wall keys. Across 176,899 scenery zones the packed payload measured 60.37 MiB, or 77.81 MiB including array capacity. These are overlapping structure measurements, separate from process memory.
 
-Check the invariant counts first. Then compare retained RSS, peak RSS, private commit, `place`, total wall time and GC against the baseline. No speedup or process memory saving is assumed until the Windows rerun. Decide whether collision storage warrants earlier work only after that comparison.
+| Windows measurement | Stage 1 | Stage 1A |
+|---|---:|---:|
+| Retained RSS | 2,277.34 MiB | 708.53 MiB |
+| Peak RSS | 2,277.59 MiB | 708.78 MiB |
+| Private commit | 2,375.84 MiB | 710.66 MiB |
+| Sequential preparation | 46.849 s | 46.575 s |
+| GC collections | 25 | 13 |
+| Total GC pause | 1,912.53 ms | 301.85 ms |
+| Maximum GC pause | 361.15 ms | 88.07 ms |
+| Maximum square | 404.487 ms | 110.659 ms |
+
+Retained RSS fell 68.9% (1.53 GiB). Leave collision storage, water and raw cache unchanged.
 
 ### Stage 2 — Bound instance work to the requested area
 
-- [ ] In `api/instances/instance_region.py`, replace the full `list(index.items())` snapshots in `_copy_square()` with source-square enumeration. Use `square_items(mx, mz)` on each packed view.
-- [ ] Use `loc_angles.zone_items(zx, zz, level)` in `_copy_zones()` for requested source zones. Track destination keys owned by each instance so `_release()` can remove them directly.
-- [ ] Preserve the distinction between whole-square static-mask copying and rotated zone composition. Exclude transient actor occupancy from copies.
-- [ ] Check multi-plane rooms, all four rotations, player-owned houses, room swaps, doors, teardown, slot reuse and repeated creation after unrelated world areas have loaded.
+**Checkpoint** — [InstanceRegionManager](api/instances/instance_region.py) uses the [packed indexes](engine/map/zone_loc_map.py). Production remains sequential and lazy. No startup or readiness changes.
 
-**Completion check** — Copy and release visit only relevant placements and leave no stale collision or scenery in reused slots.
+- Whole squares enumerate the requested square in each view independently. This preserves distinct last-wall and last-placement values for repeated IDs. Copy static collision on the requested planes only, excluding actor occupancy.
+- [OpenRune RegionRegistry](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/region/RegionRegistry.kt#L246-L343) reads the source zone, rotates terrain flags and rebuilds collision from translated locs. Python_RS reads each distinct source zone and plane once per allocation, reuses it for repeated templates and keeps empty house templates walkable. The destination coordinates are already materialised here, so only anchors shifted outside the rectangle need extra ownership records.
+- Runtime keys belong to destination zone buckets. Release removes current entries on all four planes, including later furniture swaps. No second list of every copied loc is needed. A sequence number on runtime entries preserves ordering across zone and square boundaries for stairs and Crondis spear pairing. Only standalone dictionary fixtures use filtering in place of the production indexes.
+- [OpenRune teardown](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/api/registry/src/main/kotlin/org/rsmod/api/registry/region/RegionRegistry.kt#L399-L477) clears border collision and registered zones. The previous Python rectangle could miss a rotated multi-tile anchor or the other side of a wall. Both normal free and partial-copy rollback now clear the slot, its isolated collision border, larger copied footprints and shifted anchors before reuse.
+- Dynamic scenery, visual overlays and pending reverts have local indexes. A gate spanning multiple zones is discarded once. Persistent replay asks for one zone and keeps its delivery filter, including sailing root scenes. The existing transient event queue, ground item lifecycle and tick scheduler remain separate.
+
+#### Functional checks
+
+[Locality tests](tests/test_instance_scenery.py) reject global iteration of either production view. They cover unrelated loaded squares and live slots, repeated templates, all rotations and planes, terrain and projectile flags, runtime replacements, partial failures, oversized footprints, reuse, deck stairs, overlays, gate expiry and encounter ordering.
+
+On Linux Python 3.12, 136 focused checks passed with 19 skips, and 72 selected cache-backed checks passed using a subset of cache 2796. Nine direct comparisons with the Stage 1A region manager matched ordered placements, walls, zone mappings and collision for Crondis, Zebak, the raft, skiff and sloop, and four rotations of a multi-plane template. After release the new manager restored the source indexes and collision in all nine cases.
+
+Full Python discovery ran 2,373 tests with 201 skips. The only failures were two assertions in `StartupSourceTests.test_dump_and_spawn_precedence_and_missing_sources`, reproduced on the unmodified Stage 1A checkout. The test patches `config.__file__` while the fallback resolves from `PROJECT_ROOT`. No production launch, full-world load or performance run was performed here.
+
+#### Windows acceptance before Stage 3
+
+From the repository root on `rev243_pure_python` run
+
+```powershell
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t -m unittest tests.test_instance_scenery tests.test_zone_loc_map tests.test_instance_region tests.test_instance_swap
+py -V:3.15t gc_probe.py web --cache cache
+```
+
+1. Enter and rebuild a house with rotated rooms and stairs. Change furniture and operate doors on multiple levels.
+2. Swap raid rooms, including Crondis. Check wall clipping, projectile blocking and hazards.
+3. Board and disembark a sloop. Check both deck zones and the surrounding root scene.
+4. Leave, visit unrelated areas, then recreate instances. Check for stale geometry, collision, scenery changes or delayed reverts in reused slots.
+
+The existing `py -V:3.15t gc_probe.py world --cache cache` remains the offline static comparison. It does not create instances. Wait for the owner's gameplay results before Stage 3.
 
 ### Stage 3 — Separate decoding, application and readiness
 
@@ -200,4 +237,4 @@ The scenery work moved to Stage 1A. Revisit collision storage if measured memory
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 1A for the comparison report. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 2 for local instance testing. Keep revision 243 as the sole target and leave unrelated systems unchanged.
