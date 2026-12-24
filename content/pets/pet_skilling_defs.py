@@ -2,9 +2,8 @@
 
 Pure data, frozen dataclasses. No engine imports.
 
-Every BaseChance value sourced from the OSRS Wiki's Jagex-confirmed
-tables (Mod Ash / Mod Kieren / Mod Ed / Mod Rice confirmations).
-Every obj/npc ID verified against rev-239 osrs-dumps symbols/.
+Product rates include the pinned OpenRune Heron and skilling pet tables.
+See Python_RS-Skills-Refactor.md for the reference revision.
 
 Core formula:  1 / (BaseChance - (Level * 25))
     Level = unboosted base level, capped at 99.
@@ -25,7 +24,6 @@ Flat exceptions (flat=True):
     Fishing Trawler, minnows, Hallowed Sepulchre, Phoenix, all of Soup.
 
 Source: OSRS Wiki BaseChance tables, August 2026 revision.
-        osrs-dumps rev-239 symbols for ID verification.
 """
 from __future__ import annotations
 
@@ -146,6 +144,9 @@ _S = 10
 _257K = _c(257_770)
 CHANCES.update({
     (_S, 33621):  _c(1_847_827),  # leechfin
+    (_S, 11328):  _c(1_280_862),  # brut_spawning_trout
+    (_S, 11330):  _c(1_280_862),  # brut_spawning_salmon
+    (_S, 11332):  _c(1_280_862),  # brut_sturgeon
     # big_net covers mackerel/cod/bass — one roll per catch
     (_S, 353):    _c(1_147_827),  # raw_mackerel  (big net)
     (_S, 341):    _c(1_147_827),  # raw_cod       (big net)
@@ -269,6 +270,7 @@ CHANCES.update({
     (_S, "tea_stall"):         _c( 68_926),
     (_S, "crafting_stall"):    _c( 47_718),
     (_S, "food_stall"):        _c( 47_718),
+    (_S, "general_stall"):     _c( 36_490),
     (_S, "cannonball_stall"):  _c( 36_490),
     (_S, "wine_stall"):        _c( 36_490),
     (_S, "seed_stall"):        _c( 36_490),
@@ -309,19 +311,19 @@ CHANCES.update({
     (_S, "prifddinas"):             _c( 25_146),
     (_S, "colossal_wyrm_advanced"): _c( 25_406),
     (_S, "brimhaven_agility_arena"):_c( 26_404),
-    (_S, "al_kharid_rooftop"):      _c( 26_648),
+    (_S, "alkharid"):               _c( 26_648),
     (_S, "falador_rooftop"):        _c( 26_806),
     (_S, "colossal_wyrm_basic"):    _c( 28_503),
     (_S, "shayzien_advanced"):      _c( 29_738),
     (_S, "rellekka_rooftop"):       _c( 31_063),
     (_S, "shayzien_basic"):         _c( 31_804),
     (_S, "werewolf"):               _c( 32_597),
-    (_S, "draynor_rooftop"):        _c( 33_005),
+    (_S, "draynor"):                _c( 33_005),
     (_S, "pollnivneach_rooftop"):   _c( 33_422),
     (_S, "ardougne_rooftop"):       _c( 34_440),
     (_S, "wilderness_course"):      _c( 34_666),
     (_S, "seers_village_rooftop"):  _c( 35_205),
-    (_S, "gnome_stronghold"):       _c( 35_609),
+    (_S, "gnome"):                  _c( 35_609),
     (_S, "canifis_rooftop"):        _c( 36_842),
     (_S, "ape_atoll"):              _c( 37_720),
     (_S, "barbarian_outpost"):      _c( 44_376),
@@ -411,10 +413,10 @@ CHANCES.update({
     (_S, "magic_tree"):      _c(  9_368),
     # ── Bushes (different rates per bush) ────────────────────────
     (_S, "redberry_bush"):   _c( 44_966),
-    (_S, "cadava_bush"):     _c( 37_472),
+    (_S, "cadavaberry_bush"): _c( 37_472),
     (_S, "dwellberry_bush"): _c( 32_119),
     (_S, "jangerberry_bush"):_c( 28_104),
-    (_S, "white_berry_bush"):_c( 28_104),
+    (_S, "whiteberry_bush"): _c( 28_104),
     (_S, "poison_ivy_bush"): _c( 28_104),
     # ── Special patches ──────────────────────────────────────────
     (_S, "giant_seaweed"):   _c(  7_500),
@@ -432,7 +434,7 @@ CHANCES.update({
 # ─────────────────────────────────────────────────────────────────────
 #  9. SOUP — Sailing (skill 23)
 #     Key: activity name (str)
-#     ALL rates are flat — Soup does NOT use B - Lvl*25.
+#     Only port tasks scale with level. Soup ignores the 200M bonus.
 # ─────────────────────────────────────────────────────────────────────
 _S = 23
 _FLAT_SOUP = dict(flat=True, no200m=True)

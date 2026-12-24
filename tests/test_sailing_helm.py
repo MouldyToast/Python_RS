@@ -153,6 +153,8 @@ class SailingHelmTests(TestCase):
             1, self.boat, session, session.sailing_region, 2, 1, 1, b"", b"", Mock())
         self.bus = EventBus()
         server = MagicMock(packet_registry=PacketHandlerRegistry())
+        self.pet = self.enterContext(patch("content.pets.pet.try_skilling_pet"))
+        self.trim_server = server
         mast = SimpleNamespace(trim_xp=64, boost_ticks=9)
         server.sailing_content.boat_parts[2].fitted_part.return_value = (4, mast)
         with (patch("content.skills.sailing.sailing_charting.register_charting"),
@@ -168,6 +170,14 @@ class SailingHelmTests(TestCase):
         self.session._trim_gust_active = True
         self.assertTrue(self.bus.publish("loc_op1_text", hash("trim"), session=self.session,
                                          dispatcher=None, info={}))
+
+    def test_trim_rolls_once_per_active_gust(self):
+        from api.stats.stats import STAT_SAILING
+
+        self.prepare_trim()
+        self.trim()
+        self.bus.publish("loc_op1_text", hash("trim"), session=self.session, dispatcher=None, info={})
+        self.pet.assert_called_once_with(self.session, self.trim_server, STAT_SAILING, "trimming_sails")
 
     def test_trim_player_and_tracked_helm_output(self):
         from api.sailing.boat_manager import integrate_boats

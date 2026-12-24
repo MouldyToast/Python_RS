@@ -152,7 +152,9 @@ def handle_trim(session, info, server):
     _send(session, *game_message("You trim the sails, catching the wind for a burst of speed!", msg_type=5),
           "MESSAGE_GAME")
     from api.skills.skill_xp import stat_advance
+    from content.pets.pet import try_skilling_pet
     stat_advance(session, STAT_SAILING, mast.trim_xp)
+    try_skilling_pet(session, server, STAT_SAILING, "trimming_sails")
 
     # 2. Player anim + restore helm face south (the OPLOC dispatcher
     #    set face_square toward the sail loc — snap back, same as

@@ -27,5 +27,8 @@ def award_skilling_product(session, server, stat, xp, costs, outputs, *,
     if on_award is not None:
         on_award()
     if defer_refresh:
-        inventory.inv_send(session, inventory._get_inv(session))
+        # A pet placed in the backpack may already have sent these slots.
+        inv = inventory._get_inv(session)
+        if inv.modified:
+            inventory.inv_send(session, inv)
     return result

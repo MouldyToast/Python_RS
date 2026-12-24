@@ -1484,12 +1484,6 @@ class HunterPlugin(PluginScript):
             fur = self.rng.choice((rp.shabby_id, rp.perfect_id))
             inv_add_or_drop(session, self.server, [(self._big_bones_id, 1), (fur, 1)])
             stat_advance(session, STAT_HUNTER, rp.d.xp)
-            try:
-                from content.pets.pet import try_skilling_pet
-                try_skilling_pet(session, self.server, STAT_HUNTER,
-                                 rp.d.key)
-            except Exception as e:
-                logger.debug(f"hunter pet roll skipped: {e}")
             _mes(session, hd.MSG_CAUGHT_PIT_FMT.format(
                 article=_article(rp.name), name=rp.name))
         self._remove_pit(session, trap)
@@ -1601,16 +1595,13 @@ class HunterPlugin(PluginScript):
         _synth_sound(session, take)
         _mes(session, hd.MSG_DISMANTLE)
         if prey is not None:
-            xp, pet_key, name = prey.d.xp, prey.d.key, prey.name
-            stat_advance(session, STAT_HUNTER, xp)
-            try:
+            stat_advance(session, STAT_HUNTER, prey.d.xp)
+            if style == "portable" and prey.d.trap == "box_trap":
                 from content.pets.pet import try_skilling_pet
-                try_skilling_pet(session, self.server, STAT_HUNTER,
-                                 pet_key)
-            except Exception as e:
-                logger.debug(f"hunter pet roll skipped: {e}")
+                # Box traps return the trap itself and one captured animal.
+                try_skilling_pet(session, self.server, STAT_HUNTER, prey.loot[0][0])
             _mes(session, hd.MSG_CAUGHT_FMT.format(
-                article=_article(name), name=name))
+                article=_article(prey.name), name=prey.name))
         if reset and style in ("net", "portable"):
             def relay(player, now):
                 if style == "portable":

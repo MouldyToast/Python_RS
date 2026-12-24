@@ -749,7 +749,7 @@ class FarmingPlugin(SkillPlugin):
 
         def finish():
             self._take_produce(session, spot)
-            if crop.pet_key:
+            if spot.crop is None and crop.pet_key:
                 from content.pets.pet import try_skilling_pet
                 try_skilling_pet(session, self.server, self.STAT, crop.pet_key)
             if pick_snd is not None:
@@ -916,6 +916,9 @@ class FarmingPlugin(SkillPlugin):
             spot.t = time.time() + fd.TREE_REGROW_S * fd.GROWTH_MULTIPLIER
             self._refresh(session, spot)
             mes(session, "You chop the tree down.")
+            if log is not None:
+                from content.pets.pet import try_skilling_pet
+                try_skilling_pet(session, self.server, STAT_WOODCUTTING, log)
 
         log = self._logs.get(spot.crop.name)
         if log is None:

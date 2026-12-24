@@ -66,6 +66,19 @@ class PetSpawnTest(unittest.TestCase):
         (opcode, _), payload = opnpct(149 << 16, 2, self.inv[2][0], npc.index)
         self.assertTrue(self.dispatcher.handle(self.player, opcode, payload))
 
+    def test_paid_pickpocket_roll_spawns_rocky_and_recognises_ownership(self):
+        from api.stats.stats import STAT_THIEVING, init_stats
+        from content.pets.pet import try_skilling_pet
+
+        self.player.stats = init_stats()
+        with patch("content.pets.pet.random.randint", return_value=1):
+            self.assertTrue(try_skilling_pet(self.player, self.server, STAT_THIEVING, "man"))
+            self.assertEqual(self.player._pet.form.item_id, 20663)
+            original = self.follower()
+            self.assertTrue(try_skilling_pet(self.player, self.server, STAT_THIEVING, "man"))
+            self.assertIs(self.follower(), original)
+        self.assertNotIn((20663, 1), self.inv)
+
     def test_resource_morph_waits_for_reach_and_keeps_the_ore(self):
         npc = self.summon_for_use("skillpetmining", 438)
         self.player.cur_x += 4

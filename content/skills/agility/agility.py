@@ -55,9 +55,6 @@ COURSES = {
 logger = logging.getLogger("rsprox.agility")
 
 
-_STAGE_ATTR = "agility_stage"
-
-
 class AgilityPlugin(SkillPlugin):
     STAT = STAT_AGILITY
     TABLE_KIND = "loc"
@@ -138,8 +135,9 @@ class AgilityPlugin(SkillPlugin):
             return
 
         if ob.index == 1:
-            setattr(session, _STAGE_ATTR, 0)
-        captured = getattr(session, _STAGE_ATTR, 0)
+            session.agility_stage = 0
+            session.agility_course = ob.course
+        captured = getattr(session, "agility_stage", 0)
 
         success = True
         if ob.failable:
@@ -195,13 +193,19 @@ class AgilityPlugin(SkillPlugin):
         lap = False
         course = COURSES.get(ob.course)
         if course is not None and success:
-            lap = (ob.index == course.count
-                   and captured == ob.index - 1)
+            # A stage count alone can include repeated steps or a different course.
+            if ob.index != captured + 1 or getattr(session, "agility_course", None) != ob.course:
+                session.agility_course = None
+            session.agility_stage = captured + 1
+            lap = ob.index == course.count and session.agility_course == ob.course
             if lap:
+                session.agility_course = None
                 xp += course.lap_xp
-            setattr(session, _STAGE_ATTR, captured + 1)
         if xp > 0:
             stat_advance(session, self.STAT, xp)
+        if lap:
+            from content.pets.pet import try_skilling_pet
+            try_skilling_pet(session, self.server, self.STAT, ob.course)
         logger.debug(
             f"[{getattr(session, 'username', '?')}] agility {ob.key} "
             f"{'ok' if success else 'FAIL'} +{xp}xp"

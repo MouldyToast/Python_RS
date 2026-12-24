@@ -2,11 +2,11 @@ import logging
 import random
 from dataclasses import dataclass
 from functools import partial
-from typing import Union
 
 from engine.game.npc_display import face_entity
 from api.config.refs import components
 from api.script.script_dsl import on_op_npc_u, on_overlay_button
+from api.stats.stats import STAT_SAILING, base_level
 from content.pets.pet_defs import PetDef
 from engine.events.event_bus import PluginScript
 from engine.interact.interaction_state import NpcTarget
@@ -499,55 +499,32 @@ def award_pet_item(session, server, pet_item_id: int) -> str | None:
     return "lost"
 
 
-def try_skilling_pet(session, server,
-                     skill_id: int, key: Union[int, str],
-                     *, override_denominator: int = 0) -> bool:
-    """Roll for a skilling pet.  One line per skill plugin.
-
-    key: product obj_id (int) for gathering skills,
-         action/target name (str) for others.
-         Must match a (skill_id, key) entry in pet_skilling_defs.CHANCES.
-    override_denominator: if > 0, bypass the formula entirely.
-
-    Returns True if the pet was awarded (or the already-owned message
-    was shown).
-    """
+def try_skilling_pet(session, server, skill_id: int, key: int | str, *, rolls: int = 1) -> bool:
+    """Resolve one paid action. A batch can award at most one pet."""
     from content.pets.pet_skilling_defs import CHANCES, PET_DEFS, XP_200M_CENTI
 
     chance = CHANCES.get((skill_id, key))
-    if chance is None:
-        return False
-
     pet_info = PET_DEFS.get(skill_id)
-    if pet_info is None:
+    if chance is None or pet_info is None or rolls <= 0:
         return False
 
-    # ── Compute the denominator ──────────────────────────────────
-    if override_denominator > 0:
-        denom = override_denominator
-    elif chance.flat:
-        base = chance.base_chance
-        if not chance.flat_no_200m:
-            stats = getattr(session, "stats", None)
-            if stats and skill_id in stats:
-                if stats[skill_id][1] >= XP_200M_CENTI:
-                    base = max(1, base // 15)
-        denom = max(1, base)
-    else:
-        stats = getattr(session, "stats", None)
-        if stats is None or skill_id not in stats:
-            return False
-        base_level = min(stats[skill_id][0], 99)
-        base = chance.base_chance
-        if stats[skill_id][1] >= XP_200M_CENTI:
-            base = max(1, base // 15)
-        denom = max(1, base - (base_level * 25))
+    stats = getattr(session, "stats", None)
+    if not stats or skill_id not in stats:
+        return False
+    denom = chance.base_chance
+    if not chance.flat_no_200m and stats[skill_id][1] >= XP_200M_CENTI:
+        denom //= 15
+    if skill_id == STAT_SAILING and key == "port_task":
+        # Soup scales from 1/6000 at level 1 to 1/3150 at level 99.
+        denom = int(denom - (2850 / 98) * (base_level(stats, skill_id) - 1))
+    elif not chance.flat:
+        denom -= base_level(stats, skill_id) * 25
+    denom = max(1, denom)
 
-    # ── Roll ─────────────────────────────────────────────────────
-    if random.randint(1, denom) != 1:
+    # Essence occupies individual inventory slots. Stop on the first win.
+    if not any(random.randint(1, denom) == 1 for _ in range(rolls)):
         return False
 
-    # ── Success — delegate to the shared award helper ────────────
     result = award_pet_item(session, server, pet_info.item_id)
     if result is None:
         return False
@@ -570,15 +547,6 @@ def try_skilling_pet(session, server,
         logger.warning(f"[{session.username}] skilling pet "
                        f"{name} LOST — inv full {tag}")
     return True
-
-
-def try_soup_port_task(session, server, sailing_level: int) -> bool:
-    """Convenience: Soup port-task pet roll with level scaling.
-    1 / (6000 - (2850/98) * (level - 1))."""
-    lvl = max(1, min(sailing_level, 99))
-    denom = max(1, int(6000 - (2850 / 98) * (lvl - 1)))
-    return try_skilling_pet(session, server, 23, "port_task",
-                            override_denominator=denom)
 
 
 # ── PluginScript ───────────────────────────────────────────────────────

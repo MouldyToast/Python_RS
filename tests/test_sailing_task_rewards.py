@@ -71,6 +71,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         stack = self.enterContext(ExitStack())
         for name in ("_flush_varps", "_synth_sound"):
             stack.enter_context(patch("api.player_output.output." + name))
+        self.pet = stack.enter_context(patch("content.pets.pet.try_skilling_pet"))
         self.message = stack.enter_context(patch("api.player_output.ui_api.mes"))
         stack.enter_context(patch("engine.game.inv.inv_send"))
         stack.enter_context(patch("engine.game.inv._STACKABLE", self.stackable))
@@ -179,6 +180,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         with patch.object(tasks.random, "random", side_effect=[0.9, 0.0]) as roll:
             self.final_delivery(task)
         self.assertEqual(roll.call_count, 2)
+        self.pet.assert_called_once_with(self.session, self.server, STAT_SAILING, "port_task")
         self.assertEqual(tasks._reward_state(self.session).unclaimed, [34377, 32090])
         self.assertEqual(TaskSlot.read(self.session.varps, self.fields), TaskSlot(0, 0, 0, 0))
         self.xp.assert_called_once_with(self.session, STAT_SAILING, task.reward_xp)
@@ -203,6 +205,7 @@ class PackedTaskRewardTests(unittest.TestCase):
         self.assertEqual(inv_count(back, 34377), 1)
         self.assertEqual(inv_count(back, 32090), 1)
         self.assertEqual(tasks._reward_state(restored).unclaimed, [])
+        self.pet.assert_called_once()
         text = "According to my records, you don't have any port task rewards to claim."
         self.assertIn(interface_output.set_text(231, 6, text),
                       [call.args[:2] for call in restored.packet_writer.send_raw.call_args_list])
@@ -218,6 +221,7 @@ class PackedTaskRewardTests(unittest.TestCase):
             self.assertEqual(self.session.varps.get_varp(tasks.VP_TASKS_COMPLETED), index)
             self.assertEqual(self.box.call_args.args[2].endswith("complete your courier task!"), id == 600)
             self.assertEqual(self.message.call_count, int(id == 600))
+        self.pet.assert_not_called()
         self.assertEqual([c.args[2] for c in self.xp.call_args_list], [100, 150])
         TaskSlot.reset(self.session.varps, self.fields, 599)
         self.bus.publish("npc_op4", self.npc.type_id, session=self.session, npc=self.npc)

@@ -75,6 +75,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.queue = stack.enter_context(patch("engine.game.player_queue.queue_action"))
         self.real_choice = dialogs.choice_dialog
         self.choice = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
+        self.pet = stack.enter_context(patch("content.pets.pet.try_skilling_pet"))
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "active_cargo_capacity", return_value=20))
@@ -335,6 +336,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
         self.assertTrue(self.backpack.is_empty())
         self.xp.assert_not_called()
+        self.pet.assert_not_called()
 
     def test_interrupted_delivery_can_retry_from_saved_progress(self):
         self.start(taken=1)
@@ -349,8 +351,10 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
         self.assertEqual(self.bits[tasks.VB_BUSY], 0)
         self.xp.assert_not_called()
+        self.pet.assert_not_called()
         self.deliver()
         self.queue.call_args.args[2](self.session)
+        self.pet.assert_called_once_with(self.session, self.server, STAT_SAILING, "port_task")
         self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
         self.assertEqual(self.backpack[0], (34377, 1))
 

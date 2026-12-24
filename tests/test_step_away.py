@@ -136,8 +136,13 @@ class StepAwayTest(BankTestCase):
         process_interaction(player, None, self.bus, 100)
         self.assertIsNotNone(player.interaction)
         self.server.tick = player.action_delay
-        with patch.object(skill_xp, "stat_advance", wraps=skill_xp.stat_advance) as award:
+        with (patch.object(skill_xp, "stat_advance", wraps=skill_xp.stat_advance) as award,
+              patch("content.pets.pet.try_skilling_pet") as pet):
             process_interaction(player, None, self.bus, self.server.tick)
+            if net:
+                pet.assert_not_called()
+            else:
+                pet.assert_called_once_with(player, self.server, STAT_HUNTER, 10033)
             award.assert_called_once_with(player, STAT_HUNTER, prey.d.xp)
         self.assertEqual(trap.state, "removed")
         self.assertGreater(player.stats[STAT_HUNTER][1], 0)

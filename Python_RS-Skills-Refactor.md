@@ -71,7 +71,7 @@ Python and Node suites.
 
 ### Inventory, rewards and experience
 
-- [x] **S9. Gathering rewards.** [Skill products](api/skills/skilling_products.py) replace direct adds and primary XP in [scenery](api/skills/gathering_loc.py), [Fishing](content/skills/fishing/fishing.py), Farming and Thieving. [Rejected awards](tests/test_gathering_rewards.py) preserve patch state. [Capped catches](tests/test_fishing_action.py) keep bait and [refused ore](tests/test_gathering_attempt.py) leaves the shared yield intact. Content owns pets and optional [side drops]. Keep active tree time, empty thefts and Hunter’s add-or-drop returns separate.
+- [x] **S9. Gathering rewards.** [Skill products](api/skills/skilling_products.py) replace separate adds and XP in [scenery](api/skills/gathering_loc.py), [Fishing](content/skills/fishing/fishing.py), Farming and Thieving. Content shares [pet rolls](content/pets/pet.py) on eligible completions. Keep tree time, [side drops], empty thefts, Hunter ground returns and Sailing claims distinct. [Refused ore](tests/test_gathering_attempt.py), [capped catches](tests/test_fishing_action.py), [repeat picks](tests/test_gathering_rewards.py) and [incomplete laps](tests/test_skilling_pets.py) give no extra rolls.
 
 - [ ] **S10. Container transformations.**
   Trace [Farming](content/skills/farming/farming.py) `_water`, `_compost`, `_bin_take` and `_bin_potion` through direct remove/add and patch state.

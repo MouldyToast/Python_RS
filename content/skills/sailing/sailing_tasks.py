@@ -581,6 +581,9 @@ def _do_cargo_delivery(session, server, task_id, task, slot_idx, dock):
                 inv_send(s, backpack)
             _count_completion(s)
             stat_advance(s, STAT_SAILING, task.reward_xp)
+            if not task.no_reward:
+                from content.pets.pet import try_skilling_pet
+                try_skilling_pet(s, server, STAT_SAILING, "port_task")
             _synth_sound(s, SYNTH_TASK_COMPLETE)
             if task.quest_delivery:
                 text = f"You deliver the {cargo_name}."

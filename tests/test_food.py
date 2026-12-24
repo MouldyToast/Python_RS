@@ -201,8 +201,9 @@ class FoodTests(unittest.TestCase):
         herblore = HerblorePlugin()
         tar = HerbTar(herb=249, level=1, product=10142, xp=30)
         runes = RunecraftingPlugin()
+        pet = self.enterContext(patch("content.pets.pet.try_skilling_pet"))
         air = SimpleNamespace(essence_ids=(1436, 7936), product_id=556,
-                              node=SimpleNamespace(name="air", mult_div=None, level=1, xp=5))
+                              node=SimpleNamespace(name="air", altar="air_altar", mult_div=None, level=1, xp=5))
 
         def craft():
             interaction = self.player.interaction = InteractionState("loc", 1, "loc_op1_text", hash("craft-rune"))
@@ -235,10 +236,12 @@ class FoodTests(unittest.TestCase):
                 self.assertEqual(self.inv[:], before)
                 self.assertFalse(self.inv.modified)
                 self.assertEqual(tuple(self.player.stats[plugin.STAT]), stats)
+                pet.assert_not_called()
                 self.inv[27] = (product, 2147483647 - amount)
                 step()
                 self.assertEqual(self.inv[27], (product, 2147483647))
                 self.assertNotEqual(tuple(self.player.stats[plugin.STAT]), stats)
+        pet.assert_called_once_with(self.player, self.server, runes.STAT, 556, rolls=2)
 
     def test_ecto_worship_returns_containers_and_awards_tokens_once_per_tick(self):
         plugin = EctofuntusScript()
@@ -440,7 +443,8 @@ class FoodTests(unittest.TestCase):
         plugin._coins_id = 995
         plugin._rogue_worn = set()
         plugin.rng = Mock(randint=lambda low, high: high)
-        node = SimpleNamespace(pocket=SimpleNamespace(level=1, success_level=1, xp=8, randomize=False),
+        pet = self.enterContext(patch("content.pets.pet.try_skilling_pet"))
+        node = SimpleNamespace(pocket=SimpleNamespace(key="man", level=1, success_level=1, xp=8, randomize=False),
                                loot=[(22521, 1, 1, 1)], pre_rolls=[], total_weight=1, pouch_id=22521)
         npc = SimpleNamespace(dead=False, name="Man")
         self.inv[:] = [(385, 1)] * 27 + [None]
@@ -452,6 +456,7 @@ class FoodTests(unittest.TestCase):
             plugin.dispatch(self.player, node, npc, interaction)
             self.assertIsNone(self.inv[27])
             self.assertEqual(tuple(self.player.stats[plugin.STAT]), before)
+            pet.assert_not_called()
             self.inv[26] = None
             self.server.tick += 1
             interaction = self.player.interaction = InteractionState("npc", 3, "npc_op3_text", hash("pickpocket"))
@@ -459,6 +464,7 @@ class FoodTests(unittest.TestCase):
             self.server.tick += 1
             plugin.dispatch(self.player, node, npc, interaction)
         self.assertEqual(self.inv[26:], [(22521, 1), (995, 3)])
+        pet.assert_called_once_with(self.player, self.server, plugin.STAT, "man")
         self.assertNotEqual(tuple(self.player.stats[plugin.STAT]), before)
 
     def new_player(self, name, index, loader=None):

@@ -529,6 +529,8 @@ class ChartingValidationTests(unittest.TestCase):
             for name in ("_flush_varps", "_synth_sound", "_send"):
                 stack.enter_context(patch("api.player_output.output." + name))
             xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
+            pet = stack.enter_context(patch("content.pets.pet.try_skilling_pet"))
+            world = stack.enter_context(patch("engine.world.current_world"))
             charting._complete_chart_task(session, 2, tables=tables)
             self.assertEqual(bits, {})
             self.assertEqual(words, {5016: 6, 5028: 5, 5029: 5})
@@ -538,6 +540,7 @@ class ChartingValidationTests(unittest.TestCase):
             self.assertEqual(xp.call_count, 2)
             charting._complete_chart_task(session, 2, tables=tables)
             self.assertEqual(xp.call_count, 2)
+            pet.assert_called_once_with(session, world.return_value, charting.STAT_SAILING, "sea_charting")
 
     def test_missing_and_duplicate_typed_links_rejected(self):
         db = self.fixture()

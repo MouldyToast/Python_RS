@@ -100,7 +100,9 @@ class FarmingTimerTests(TestCase):
         self.assertEqual((bush.state(), bush.lives), (farming.HEALTH, 7))
         with (patch.object(self.plugin, "_begin", return_value=False),
               patch.object(farming, "stat_advance") as award, patch.object(farming, "mes")):
-            self.plugin._check_health(player, bush, None)
+            with patch("content.pets.pet.try_skilling_pet") as pet:
+                self.plugin._check_health(player, bush, None)
+            pet.assert_called_once_with(player, self.plugin.server, self.plugin.STAT, "poison_ivy_bush")
         award.assert_called_once_with(player, self.plugin.STAT, crop.check_xp)
         self.assertEqual((bush.state(), bush.lives), (farming.GROWN, 7))
 

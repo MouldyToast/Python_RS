@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.skills.skill_registry import SkillRegistry
-from api.stats.stats import init_stats
+from api.stats.stats import STAT_THIEVING, STAT_WOODCUTTING, init_stats
 from content.skills.farming import farming_defs as fd
 from content.skills.farming.farming import FarmingPlugin, FarmSpot
 from content.skills.thieving.thieving import ThievingPickpocketPlugin, ThievingStallsPlugin
@@ -52,14 +52,26 @@ class GatheringRewardTests(BankTestCase):
                 self.assertEqual(self.backpack[0], (556, MAX_STACK_SIZE))
                 if name == "potato":
                     self.assertTrue(spot.is_clear())
+                    self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, crop.pet_key)
                 else:
+                    self.pet.assert_not_called()
                     self.assertEqual(spot.v, crop.regrow[-1] if crop.regrow else crop.clear)
                     self.assertGreater(spot.t, 0)
                 self.xp.assert_called_once_with(self.player, plugin.STAT, crop.harvest_xp)
-                self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, crop.pet_key)
                 self.refresh.assert_called_once()
                 for mock in (self.xp, self.pet, self.refresh):
                     mock.reset_mock()
+
+    def test_only_the_final_harvest_rolls_for_tangleroot(self):
+        plugin, spot = self.farm("snape_grass")
+        spot.lives = 2
+        plugin._lose_life = Mock(side_effect=[False, True, True])
+        for lives in (2, 1, 0):
+            self.pet.assert_not_called()
+            plugin._harvest(self.player, spot, None)
+            self.assertEqual(spot.lives, lives)
+        self.assertTrue(spot.is_clear())
+        self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, "snape_grass")
 
     def test_no_room_for_weeds_or_roots_keeps_original_patch(self):
         plugin, stump = self.farm("oak")
@@ -88,14 +100,39 @@ class GatheringRewardTests(BankTestCase):
         plugin._logs["oak"] = 1521
         self.backpack[:] = [(385, 1)] * 28
         action = self.player.interaction = InteractionState("loc", 1, "loc_op1", 1)
-        with patch("content.skills.farming.farming.best_tool", return_value=Mock()), \
-                patch("content.skills.farming.farming.swing_due", return_value=True):
+        self.enterContext(patch("content.skills.farming.farming.best_tool", return_value=Mock()))
+        self.enterContext(patch("content.skills.farming.farming.swing_due", return_value=True))
+
+        def chop():
             plugin._chop(self.player, spot, action)
             self.server.tick = self.player.action_delay
             plugin._chop(self.player, spot, action)
+
+        chop()
         self.assertEqual((spot.v, spot.t), (spot.crop.grown, -1))
         self.xp.assert_not_called()
         self.refresh.assert_not_called()
+        self.pet.assert_not_called()
+        self.backpack[0] = None
+        chop()
+        self.assertEqual(self.backpack[0], (1521, 1))
+        self.pet.assert_called_once_with(self.player, self.server, STAT_WOODCUTTING, 1521)
+
+    def test_pet_sent_to_backpack_does_not_resend_the_product(self):
+        from api.skills.skilling_products import award_skilling_product
+        from content.pets.pet import award_pet_item
+        from content.pets.pet_defs import BY_ITEM_SYM
+
+        self.player._pet = SimpleNamespace(form=BY_ITEM_SYM["kqpet_walking"])
+        self.refresh.side_effect = lambda session, inv: inv.clear_modified()
+
+        def finish():
+            self.assertEqual(award_pet_item(self.player, self.server, 20663), "inventory")
+
+        self.assertTrue(award_skilling_product(self.player, self.server, STAT_THIEVING, 8, (),
+                                                [(995, 1)], on_award=finish))
+        self.assertEqual(self.backpack[:2], [(995, 1), (20663, 1)])
+        self.refresh.assert_called_once()
 
     def test_stall_refusal_and_empty_success_have_different_effects(self):
         plugin = ThievingStallsPlugin()
@@ -134,16 +171,17 @@ class GatheringRewardTests(BankTestCase):
         plugin._rogue_pieces = [(555, "boots")]
         plugin._double_loot = Mock(return_value=True)
         plugin._roll_loot = Mock(return_value=[(556, 1), (995, 2)])
-        target = SimpleNamespace(pocket=SimpleNamespace(xp=8), pouch_id=556)
+        target = SimpleNamespace(pocket=SimpleNamespace(xp=8, key="man"), pouch_id=556)
         self.backpack[:] = [(556, 2), (995, MAX_STACK_SIZE - 1)] + [(385, 1)] * 26
         plugin._succeed(self.player, self.backpack, target, "man")
         self.assertEqual(self.backpack[:2], [(556, 2), (995, MAX_STACK_SIZE - 1)])
         self.xp.assert_not_called()
         self.refresh.assert_not_called()
+        self.pet.assert_not_called()
         self.backpack[1] = (995, MAX_STACK_SIZE - 2)
         plugin._succeed(self.player, self.backpack, target, "man")
         self.assertEqual(self.backpack[:2], [(556, 3), (995, MAX_STACK_SIZE)])
         self.assertEqual(inv_count(self.backpack, 555), 0)
         self.xp.assert_called_once_with(self.player, plugin.STAT, 8)
         self.refresh.assert_called_once()
-        self.pet.assert_not_called()
+        self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, "man")

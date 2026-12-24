@@ -8,7 +8,7 @@ from content.skills.farming.farming import FarmingPlugin, FarmSpot
 from content.skills.hunter.hunter import HunterPlugin, _Trap
 from content.skills.runecrafting.runecrafting import RunecraftingPlugin
 from content.skills.thieving.thieving import ThievingPickpocketPlugin
-from engine.game.inv import inv_count
+from engine.game.inv import MAX_STACK_SIZE, inv_count
 from engine.interact.interaction_ops import start_npc_op
 from engine.interact.interaction_processor import process_interaction
 from engine.interact.interaction_state import InteractionState
@@ -27,6 +27,7 @@ class SkillInteractionDelayTests(BankTestCase):
         self.player.prev_x, self.player.prev_z = self.player.cur_x, self.player.cur_z
         self.player.player_info_state = Mock()
         self.map_loader = Mock(find_path=Mock(return_value=[]))
+        self.pet = self.enterContext(patch("content.pets.pet.try_skilling_pet"))
 
     def tick(self, tick):
         self.server.tick = tick
@@ -76,6 +77,48 @@ class SkillInteractionDelayTests(BankTestCase):
         self.assertEqual(self.backpack[1], (1436, 1))
         self.assertEqual(self.player.stats[plugin.STAT][1], 1000)
         animate.assert_called_once()
+        self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, 556, rolls=2)
+
+    def test_altar_rolls_per_paid_essence_even_with_multiple_runes(self):
+        plugin = self.click_altar()
+        self.player.stats[plugin.STAT][0] = 22
+        self.tick(100)
+        self.pet.assert_not_called()
+        self.tick(103)
+        self.assertEqual(inv_count(self.backpack, 556), 3)
+        self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, 556, rolls=1)
+
+    def test_binding_a_tiara_is_not_an_essence_roll(self):
+        plugin = self.click_altar()
+        node = next(row.node for row in plugin._nodes.values() if row.product_id == 556)
+        self.backpack[:2] = [(5525, 1), (1438, 1)]
+        plugin._make_altar_use(node, 5525)(self.player, {"obj": 5525})
+        self.assertEqual(inv_count(self.backpack, 5527), 1)
+        self.pet.assert_not_called()
+
+    def test_refresh_failure_cannot_lose_the_paid_altar_roll(self):
+        plugin = self.click_altar()
+        self.tick(100)
+        with patch("engine.game.inv.inv_send", side_effect=OSError), self.assertRaises(OSError):
+            self.tick(103)
+        self.assertEqual(inv_count(self.backpack, 556), 1)
+        self.assertEqual(self.player.stats[plugin.STAT][1], 500)
+        self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, 556, rolls=1)
+
+    def test_dark_fragments_use_the_arceuus_rate_only_after_the_output_fits(self):
+        plugin = self.click_altar(565)
+        self.player.stats[plugin.STAT][0] = 99
+        entry = next(row for row in plugin._nodes.values() if row.node.altar == "archeus_altar_blood")
+        self.enterContext(patch("engine.game.inv._STACKABLE", {565}))
+        self.backpack[:13] = [(565, MAX_STACK_SIZE)] + [(7938, 1)] * 12
+        with patch("content.skills.runecrafting.runecrafting.action_due", return_value=True):
+            plugin._craft(self.player, entry)
+            self.pet.assert_not_called()
+            self.assertEqual(inv_count(self.backpack, 7938), 12)
+            self.backpack[0] = None
+            plugin._craft(self.player, entry)
+        self.assertEqual(inv_count(self.backpack, 565), 12)
+        self.pet.assert_called_once_with(self.player, self.server, plugin.STAT, "blood_runes_arceuus", rolls=12)
 
     def test_reclick_on_due_tick_gets_a_new_delay(self):
         self.click_altar()
@@ -100,6 +143,7 @@ class SkillInteractionDelayTests(BankTestCase):
         self.backpack[0] = None
         self.tick(105)
         self.assertIsNone(self.player.interaction)
+        self.pet.assert_not_called()
         self.assertEqual(self.player.stats[plugin.STAT][1], 0)
         self.player.player_info_state.set_sequence.assert_called_once()
 

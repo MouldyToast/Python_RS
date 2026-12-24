@@ -143,6 +143,8 @@ def _complete_chart_task(session, task_id: int, *, tables: ChartingTables, loc_x
     )
     from api.player_output.output import _synth_sound
     from api.skills.skill_xp import stat_advance
+    from content.pets.pet import try_skilling_pet
+    from engine.world import current_world
 
     chart = tables.by_id.get(task_id)
     if chart is None or chart.interaction is None:
@@ -231,6 +233,7 @@ def _complete_chart_task(session, task_id: int, *, tables: ChartingTables, loc_x
     xp = _chart_task_xp(type_table, level)
     if xp > 0:
         stat_advance(session, STAT_SAILING, xp)
+    try_skilling_pet(session, current_world(), STAT_SAILING, "sea_charting")
 
     # ── 9. Sea completion jingle (fires after main notification) ──
     if sea_just_completed:

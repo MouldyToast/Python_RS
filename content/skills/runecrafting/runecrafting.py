@@ -261,8 +261,14 @@ class RunecraftingPlugin(SkillPlugin):
             return
         essence = sum(count for _, count in costs)
         mult = 1 if node.mult_div is None else math.floor(level / node.mult_div) + 1
+
+        def finish():
+            from content.pets.pet import try_skilling_pet
+            key = "blood_runes_arceuus" if node.altar == "archeus_altar_blood" else entry.product_id
+            try_skilling_pet(session, self.server, self.STAT, key, rolls=essence)
+
         if not award_skilling_product(session, self.server, self.STAT, essence * node.xp,
-                                      costs, [(entry.product_id, essence * mult)],
+                                      costs, [(entry.product_id, essence * mult)], on_award=finish,
                                       full_message="You need some more free inventory space to do this."):
             return
         mes(session, self.BIND_MSG.format(product=node.name))

@@ -433,7 +433,7 @@ CROPS = [
          grow=_R(128, 134), watered=_R(63, 69),
          diseased=(-1, 196, 197, 198, 202, 203, 204),
          dead=(-1, 193, 194, 195, 209, 210, 211),
-         grown=138, seed_qty=3),
+         grown=138, seed_qty=3, pet_key="snape_grass"),
 
     # --- flowers (1 seed, dibber; cycle 5 min; single pick) --------
     _flower("marigold", "marigold_seed", "marigold", 2, 8.5, 47, 8),
@@ -501,7 +501,8 @@ CROPS = [
           (-1,) + _R(181, 187), 60, 59, 254),
     Crop("poison_ivy", BUSH, "poisonivy_bush_seed", "poisonivy_berries",
          70, 20, 0, 90, 150, 120, 45, 675,
-         grow=_R(197, 204), grown=206, clear=205, check=255, lives=4),
+         grow=_R(197, 204), grown=206, clear=205, check=255, lives=4,
+         pet_key="poison_ivy_bush"),
 
     # --- trees (sapling + spade; cycle 40 min) ---------------------
     _tree("oak", 15, 16, 14, 467.3, _R(8, 11), (-1,) + _R(73, 75),

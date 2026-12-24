@@ -389,6 +389,8 @@ class ThievingPickpocketPlugin(SkillPlugin):
             mes(session, f"You pick the {name}'s pocket.")
             if rogue_find:
                 self._rogue_find(session, inv)
+            from content.pets.pet import try_skilling_pet
+            try_skilling_pet(session, self.server, self.STAT, pocket.key)
 
         if not award_skilling_product(session, self.server, self.STAT, pocket.xp, (), loot,
                                       full_message=self.FULL_MSG.format(name=name), on_award=finish):
