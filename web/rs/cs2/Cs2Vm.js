@@ -44,6 +44,14 @@ export class Cs2Error extends Error {
     }
 }
 
+export function createScriptEvent(partial) {
+    return {
+        args: [], widget: null, mouseX: 0, mouseY: 0, opIndex: 0, dragTarget: null,
+        keyTyped: 0, keyPressed: 0, targetName: "", type: 76, opSubIndex: 0,
+        isInteractive: false, ...partial,
+    };
+}
+
 export class Cs2Vm {
     static ONLOAD_MAX_OPCOUNT = 5000000;
     static MAX_OPCOUNT = 500000;
@@ -223,10 +231,10 @@ export class Cs2Vm {
         if (!(args?.[0] > 0)) return false;
         // A JS5 tree contains INVOKEs but may omit a newly installed listener.
         // Use the client's normal mount and listener checks without requeuing the batch.
-        if (this.context.executeScriptListener && !loadScript?.(args[0])) {
+        if (this.context.executeScriptListener && (loadScript === this.context.loadScript || !loadScript?.(args[0]))) {
             return this.context.executeScriptListener(widget, args, event, undefined, eventType);
         }
-        return this.runScriptEvent({...event, widget, eventType, args}, loadScript);
+        return this.runScriptEvent(createScriptEvent({...event, widget, eventType, args}), loadScript);
     }
 
     runScriptEvent(event, loadScript = this.loadScript ?? this.context.loadScript) {
@@ -635,6 +643,7 @@ export class Cs2Vm {
         const scriptId = args[0] = this.popInt();
         widget.hasListener = true;
         widget[eventType] = scriptId === -1 ? null : args;
+        if (eventType === "onTimer") this.widgetManager.updateTimerWidget(widget);
         if (eventType === "onVarTransmit") widget.varTransmitTriggers = triggers?.length ? triggers : undefined;
         if (eventType === "onInvTransmit") widget.invTransmitTriggers = triggers?.length ? triggers : undefined;
         if (eventType === "onStatTransmit") widget.statTransmitTriggers = triggers?.length ? triggers : undefined;

@@ -10,7 +10,6 @@ import { InputManager } from "../web/game/InputManager.js";
 import { INVENTORY_GROUP_ID, MOUSEOVER_COMPONENT, OsrsClient } from "../web/game/OsrsClient.js";
 import { processWidgetKeyboardInput } from "../web/game/widgets/input/widgetKeyboardInput.js";
 import { WidgetInputController } from "../web/game/widgets/WidgetInputController.js";
-import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
 import { Opcodes } from "../web/rs/cs2/Opcodes.js";
 import { registerWidgetOps } from "../web/rs/cs2/handlers/WidgetOps.js";
@@ -79,24 +78,32 @@ test("a hidden run orb catches up once with the latest energy and resets on logo
         rootInterface: 160, root: {initialized: true}, groups: new Map([[160, group]]), interfaceParents: new Map(),
         getAllGroupRoots: () => [orb], getStaticChildrenByParentUid: () => [],
         getWidgetByUid: uid => group.widgets.get(uid), isEffectivelyHidden: () => orb.hidden,
+        isAnyRootDirty: () => false, preciseDirtyWidgets: new Set(), childRebuilds: new Map(),
     };
     const updates = [];
-    const processor = client.widgetTransmitProcessor = new WidgetTransmitProcessor(manager, () => {
-        updates.push(client.runEnergyUnits);
-    });
+    client.widgetManager = manager;
+    manager.clear = () => {};
+    client.runWidgetListener = () => updates.push(client.runEnergyUnits);
+    client.initWidgetTransmitProcessor();
+    const processor = client.widgetTransmitProcessor;
     for (const units of [3500, 4575]) {
         const bytes = Buffer.from([units >> 8, units & 255]).toString("base64");
         await client.applyServerPacket({type: "run_energy", bytes});
-        await processor.processWidgetTransmits();
+        processor.processWidgetTransmits();
+        await client.processScriptEvents();
     }
     assert.deepEqual(updates, []);
     orb.hidden = false;
-    await processor.processWidgetTransmits();
-    await processor.processWidgetTransmits();
+    manager.onWidgetsLoaded();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(updates, [4575]);
     client.resetWidgetSession();
     assert.equal(client.runEnergyUnits, 10000);
-    await processor.processWidgetTransmits();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(updates, [4575]);
 });
 
@@ -113,11 +120,12 @@ test("inventory mouseover restores its primary action on Shift release without p
         groupId: INVENTORY_GROUP_ID, itemId: 385, opBase: "Shark",
         actions: [null, "Eat", null, null, null, null, "Drop"], onOp: [1],
     };
+    const mouseover = {uid: MOUSEOVER_COMPONENT, onTimer: [4725]};
     const manager = {
         root: {groupId: 161, initialized: true},
         groups: new Map([[INVENTORY_GROUP_ID, {widgets: new Map([[inventory.uid, inventory]])}]]),
         getAllGroupRoots: group => group === INVENTORY_GROUP_ID ? [inventory] : [],
-        getWidgetByUid: uid => uid === MOUSEOVER_COMPONENT ? {uid, onTimer: [4725]} : uid === inventory.uid ? inventory : undefined,
+        getWidgetByUid: uid => uid === MOUSEOVER_COMPONENT ? mouseover : uid === inventory.uid ? inventory : undefined,
         getWidgetOpMask: () => 0, getWidgetFlags: () => 0, isEffectivelyHidden: () => false,
         isAnyRootDirty: () => false, preciseDirtyWidgets: new Set(), childRebuilds: new Map(),
         invalidateWidgetRender: widget => invalidated.push(widget),
@@ -135,9 +143,9 @@ test("inventory mouseover restores its primary action on Shift release without p
     const keys = [];
     const options = [];
     const invalidated = [];
-    client.widgetTransmitProcessor = new WidgetTransmitProcessor(manager, () => {
-        options.push(minMenuSnapshot(client).option);
-    });
+    manager.isTimerWidgetActive = () => true;
+    client.runWidgetListener = () => options.push(minMenuSnapshot(client).option);
+    client.initWidgetTransmitProcessor();
     const input = new InputManager(makeCanvas(), client, () => null, () => true, () => false,
         () => client.runMouseFollowingTimers());
     client.worldRenderer = {inputManager: input};

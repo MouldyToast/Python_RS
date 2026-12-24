@@ -1,14 +1,16 @@
+import { markMiscTransmit } from "../../../game/TransmitCycles.js";
+
 export function handleInboundUi(client, type, payload) {
     switch (type) {
         case "run_weight":
             return client.enqueueWidgetWork(() => {
                 client.playerWeight = payload.kg;
-                client.widgetTransmitProcessor?.markMiscTransmit();
+                markMiscTransmit(client.transmitCycles);
             });
         case "run_energy":
             return client.enqueueWidgetWork(() => {
                 client.runEnergyUnits = Math.min(10000, payload.units);
-                client.widgetTransmitProcessor?.markMiscTransmit();
+                markMiscTransmit(client.transmitCycles);
             });
         case "widget": {
             // Standalone scripts stay separate, but a draw must not split the

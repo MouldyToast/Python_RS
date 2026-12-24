@@ -103,7 +103,7 @@ import {VarManager} from "./web/rs/config/vartype/VarManager.js";
 import {registerLongOps} from "./web/rs/cs2/handlers/LongOps.js";
 const client = Object.assign(new OsrsClient(), {
     widgetInventories: new Map(), widgetInventorySizes: new Map(),
-    pendingInventoryMovePredictions: [], widgetTransmitProcessor: {changedInventories: new Set()},
+    pendingInventoryMovePredictions: [],
     clientState: {clearItemSelection() { this.selectedItem = undefined; }},
     enqueueWidgetWork: fn => fn(),
 });
@@ -120,7 +120,7 @@ const slots = client.widgetInventories.get(93);
 assert.equal(slots[1].itemId, 42);
 client.clientState.selectedItem = {itemId:42, slot:1};
 client.pendingInventoryMovePredictions.push("stale");
-client.widgetTransmitProcessor.changedInventories.clear();
+client.transmitCycles.changedInvCount = 0;
 await next();
 assert.equal(client.widgetInventories.get(93), slots);
 assert.equal(client.confirmedBackpack, slots);
@@ -129,7 +129,7 @@ assert.equal(client.widgetInventorySizes.get(93), 2);
 assert.equal(client.clientState.selectedItem, undefined);
 assert.equal(client.pendingInventoryMovePredictions.length, 0);
 await next();
-assert.deepEqual([...client.widgetTransmitProcessor.changedInventories], [93,0x123]);
+assert.deepEqual([...client.transmitCycles.changedInvsBuffer.slice(0, client.transmitCycles.changedInvCount)], [93,0x123]);
 assert.equal(client.widgetInventories.has(0x8123), false);
 await next();
 assert.equal(client.widgetInventories.get(93)[0].itemId, 1);

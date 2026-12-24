@@ -68,6 +68,9 @@ export class WidgetManager {
         this.interfaceParents = new Map();
         this.groups = new Map();
         this.widgetByUid = new Map();
+        this.timerWidgets = new Map();
+        this.activeTimerWidgetUids = new Set();
+        this.timerWidgetPaths = undefined;
         this.staticChildrenByParent = new Map();
         this.rootsByGroup = new Map();
         this.ccByComponent = new Map();
@@ -98,6 +101,7 @@ export class WidgetManager {
     setHidden(widget, hidden) {
         if (!widget || (widget.hidden === hidden && widget.isHidden === hidden)) return;
         widget.hidden = widget.isHidden = hidden;
+        if (!hidden) this.onWidgetsLoaded?.();
         if (hidden) this.invalidateWidgetRender(widget);
         else this.invalidateWidget(widget);
     }
@@ -166,6 +170,7 @@ export class WidgetManager {
         const rootRequest = Symbol();
         this.rootRequest = rootRequest;
         this.rootInterface = groupId;
+        this.timerWidgetPaths = undefined;
         this.root = undefined;
         this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets.clear();
@@ -208,10 +213,11 @@ export class WidgetManager {
         if (pending instanceof Promise) await pending;
         for (const id of retainedGroups) {
             if (this.rootRequest !== rootRequest) return;
-            if (this.getAllGroupRoots(id).some(root => {
+            for (const root of this.getAllGroupRoots(id)) {
                 const [width, height] = dimensions.get(root);
-                return width !== root.width || height !== root.height;
-            })) await this.triggerOnResize(this.groups.get(id));
+                if (root.width !== width || root.height !== height) await this.triggerOnResize(root);
+                if (this.rootRequest !== rootRequest) return;
+            }
         }
         if (this.rootRequest !== rootRequest) return;
         if (retained.size) await this.triggerOnSubChange();
@@ -231,6 +237,7 @@ export class WidgetManager {
     async prepareGroupForOpen(groupId, runOnLoad) {
         const instance = this.loadedGroups.get(groupId) ?? this.lookupGroups.get(groupId);
         if (!instance) return this.loadGroupInstance(groupId, runOnLoad);
+        // Retained gameframes replay onLoad without another JS5 preparation.
         if (runOnLoad && !instance.scripts) instance.scripts = await this.prepareOnLoad?.(instance.widgets);
         return instance;
     }
@@ -243,6 +250,7 @@ export class WidgetManager {
         const byFileId = (a, b) => (a.fileId ?? 0) - (b.fileId ?? 0);
         for (const widget of widgets.values()) {
             this.widgetByUid.set(widget.uid, widget);
+            this.updateTimerWidget(widget);
             if (widget.parentUid === -1) roots.push(widget);
             else {
                 let siblings = this.staticChildrenByParent.get(widget.parentUid);
@@ -260,6 +268,7 @@ export class WidgetManager {
         for (const widget of instance.widgets.values()) {
             this.forgetWidget(widget);
             this.widgetByUid.delete(widget.uid);
+            if (this.timerWidgets.delete(widget.uid)) this.timerWidgetPaths = undefined;
             this.staticChildrenByParent.delete(widget.uid);
             this.ccByComponent.delete(widget.uid);
         }
@@ -276,6 +285,8 @@ export class WidgetManager {
         this.lookupGroups.delete(groupId);
         this.loadedGroups.set(groupId, instance);
         this.groups.set(groupId, instance);
+        this.onWidgetsLoaded?.();
+        this.timerWidgetPaths = undefined;
     }
 
     async openSubInterface(targetUid, groupId, type, runOnLoad = true) {
@@ -312,8 +323,10 @@ export class WidgetManager {
                 if (!current() || this.groups.get(groupId) !== instance) return;
             }
             layoutMounted();
-            await this.triggerOnResize(instance);
-            if (!current()) return;
+            for (const root of this.getAllGroupRoots(groupId)) {
+                await this.triggerOnResize(root);
+                if (!current()) return;
+            }
             layoutMounted();
             await this.triggerOnSubChange();
             if (!current()) return;
@@ -335,6 +348,7 @@ export class WidgetManager {
         }
         if (this.interfaceParents.get(uid) !== parent) return;
         this.interfaceParents.delete(uid);
+        this.timerWidgetPaths = undefined;
         this.groupToContainerUid.delete(parent.group);
         for (const [target, mount] of this.interfaceParents) {
             if (mount.group === parent.group) this.groupToContainerUid.set(parent.group, target);
@@ -362,34 +376,59 @@ export class WidgetManager {
         if (this.rootRequest === request) await this.onInterfaceClose?.(parent.group);
     }
 
-    async triggerOnDialogAbort() {
+    isValidSubChangeListenerNode(widget) {
+        if (!(widget.childIndex >= 0)) return true;
+        return this.getWidgetByUid(widget.id ?? widget.parentUid)?.children?.[widget.childIndex] === widget;
+    }
+
+    async forEachListenerNode(eventType, visit, groups = this.groups.values(), root) {
+        if (!visit) return;
         const request = this.rootRequest;
-        for (const group of this.groups.values()) {
+        for (const group of groups) {
             if (request !== this.rootRequest) return;
-            await this.onDialogAbortInvoker?.(group);
+            if (!group || this.groups.get(group.groupId) !== group) continue;
+            const mount = group.mountId;
+            const stack = root ? [root] : [...this.getAllGroupRoots(group.groupId)];
+            while (stack.length) {
+                const widget = stack.pop();
+                if (!widget || this.getWidgetByUid(widget.uid) !== widget) continue;
+                if (eventType !== "onResize" && !this.isValidSubChangeListenerNode(widget)) continue;
+                const args = widget[eventType];
+                if (args?.[0] > 0) {
+                    const result = visit(args[0], widget);
+                    if (result instanceof Promise) await result;
+                    if (request !== this.rootRequest || group.mountId !== mount ||
+                        this.groups.get(group.groupId) !== group) return;
+                }
+                const children = this.getStaticChildrenByParentUid(widget.uid);
+                for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+                for (let i = (widget.children?.length ?? 0) - 1; i >= 0; i--) stack.push(widget.children[i]);
+            }
+        }
+    }
+
+    triggerOnDialogAbort() {
+        if (this.onDialogAbortInvoker) {
+            return this.forEachListenerNode("onDialogAbort", (_, widget) => this.onDialogAbortInvoker(widget));
         }
     }
 
     async triggerOnSubChange() {
-        const root = this.root;
-        for (const group of this.groups.values()) {
-            if (this.root !== root) return;
-            await this.onSubChangeListener?.(group);
-        }
+        await this.forEachListenerNode("onSubChange", this.onSubChangeListener);
         this.validateAllLayouts();
     }
 
     async triggerResize() {
-        const request = this.rootRequest;
-        for (const group of this.groups.values()) {
-            if (request !== this.rootRequest) return;
-            await this.triggerOnResize(group);
-        }
+        if (!this.root || !this.onResizeListener) return;
+        const groups = [this.root];
+        for (const parent of this.interfaceParents.values()) groups.push(this.groups.get(parent.group));
+        await this.forEachListenerNode("onResize", this.onResizeListener, groups);
+        this.validateAllLayouts();
     }
 
-    async triggerOnResize(group) {
-        if (!group) return;
-        await this.onResizeListener?.(group);
+    async triggerOnResize(root) {
+        const group = this.groups.get(root.groupId ?? root.uid >>> 16);
+        await this.forEachListenerNode("onResize", this.onResizeListener, [group], root);
         this.validateAllLayouts();
     }
 
@@ -674,8 +713,74 @@ export class WidgetManager {
         }
     }
 
+    updateTimerWidget(widget) {
+        if (this.widgetByUid.get(widget.uid) !== widget) return;
+        if (widget.onTimer?.length) {
+            if (this.timerWidgets.get(widget.uid) === widget) return;
+            this.timerWidgets.set(widget.uid, widget);
+        } else if (!this.timerWidgets.delete(widget.uid)) return;
+        this.timerWidgetPaths = undefined;
+    }
+
+    getTimerWidgetPaths() {
+        if (this.timerWidgetPaths) return this.timerWidgetPaths;
+        const paths = [];
+        const roots = this.rootInterface === -1 ? [] : this.getAllGroupRoots(this.rootInterface);
+        const stack = roots.map(widget => ({widget}));
+        if (roots.length) {
+            for (const [containerUid, parent] of this.interfaceParents) {
+                if (parent.group === this.rootInterface) continue;
+                for (const widget of this.getAllGroupRoots(parent.group)) stack.push({widget, containerUid});
+            }
+        }
+        // Keep alternate mounts and hidden ancestors. Visibility can change without a remount.
+        const visitedByMount = new Map();
+        while (stack.length) {
+            const path = stack.pop();
+            const {widget, containerUid} = path;
+            let visited = visitedByMount.get(containerUid);
+            if (!visited) visitedByMount.set(containerUid, visited = new Set());
+            if (!widget.uid || visited.has(widget.uid)) continue;
+            visited.add(widget.uid);
+            if (this.timerWidgets.get(widget.uid) === widget) paths.push(path);
+            const children = this.getStaticChildrenByParentUid(widget.uid);
+            for (let i = children.length - 1; i >= 0; i--) stack.push({widget: children[i], parent: path, containerUid});
+            for (let i = (widget.children?.length ?? 0) - 1; i >= 0; i--) {
+                const child = widget.children[i];
+                if (child) stack.push({widget: child, parent: path, containerUid});
+            }
+        }
+        return this.timerWidgetPaths = paths;
+    }
+
+    isTimerPathVisible(path) {
+        if (path.containerUid !== undefined && this.isEffectivelyHidden(path.containerUid)) return false;
+        for (let current = path; current; current = current.parent) {
+            if (current.widget.hidden || current.widget.isHidden) return false;
+        }
+        return true;
+    }
+
+    getActiveTimerWidgets() {
+        const active = [];
+        const visited = this.activeTimerWidgetUids;
+        visited.clear();
+        for (const path of this.getTimerWidgetPaths()) {
+            if (!visited.has(path.widget.uid) && this.isTimerPathVisible(path)) {
+                visited.add(path.widget.uid);
+                active.push(path.widget);
+            }
+        }
+        return active;
+    }
+
+    isTimerWidgetActive(widget) {
+        return this.getTimerWidgetPaths().some(path => path.widget === widget && this.isTimerPathVisible(path));
+    }
+
     registerWidget(widget) {
         this.widgetByUid.set(widget.uid, widget);
+        this.updateTimerWidget(widget);
         this.indexComponentChild(widget);
         (this.loadedGroups.get(widget.groupId) ?? this.lookupGroups.get(widget.groupId)).widgets.set(widget.uid, widget);
         widget.isLayoutValid = false;
@@ -696,6 +801,7 @@ export class WidgetManager {
         this.forgetWidget(widget);
         this.unindexComponentChild(widget);
         this.widgetByUid.delete(widget.uid);
+        if (this.timerWidgets.delete(widget.uid)) this.timerWidgetPaths = undefined;
         for (const child of widget.children ?? []) {
             if (child) this.unregisterWidgetTree(child);
         }

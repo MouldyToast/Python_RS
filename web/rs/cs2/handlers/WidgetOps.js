@@ -329,6 +329,7 @@ export function registerWidgetOps(handlers) {
             copy[name] = Array.isArray(value) ? value.slice() : value instanceof Map ? new Map(value) : value;
         }
         if (source.submenuActions) copy.submenuActions = source.submenuActions.map(ops => ops?.slice());
+        if (copy.onTimer) ctx.widgetManager.updateTimerWidget(copy);
         setTargetWidget(ctx, intOp, Object.assign(copy, identity));
     });
 

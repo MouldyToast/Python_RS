@@ -88,17 +88,17 @@ assert.equal(vm.popInt(), latest);
                     const input = (key, keyCode) => processWidgetKeyboardInput(client,
                         inputManager.keyDown(new KeyboardEvent("keydown", {key, keyCode, cancelable: true})));
                     client.cs2Vm.varManager.setVarbit(8119, 1);
-                    const loadTree = client.clientScripts.loadScriptTree.bind(client.clientScripts);
+                    const prepare = client.clientScripts.prepareScripts.bind(client.clientScripts);
                     const keyScripts = new Set([...manager.groups.values()].flatMap(group =>
                         [...group.widgets.values()].map(widget => widget.onKey?.[0]).filter(id => id > 0)));
                     let typingScriptRequests = 0;
-                    client.clientScripts.loadScriptTree = ids => {
+                    client.clientScripts.prepareScripts = ids => {
                         if (ids.some(id => keyScripts.has(id))) typingScriptRequests++;
-                        return loadTree(ids);
+                        return prepare(ids);
                     };
                     // A mounted key handler keeps its dependencies even if
-                    // unrelated scripts fill the loader's 128-entry cache.
-                    client.clientScripts.scripts.entries.clear();
+                    // unrelated scripts fill the loader's 1024-entry cache.
+                    client.clientScripts.cache.clear();
                     for (const ch of "pattern1z:wave:hello X") await input(ch, ch.toUpperCase().charCodeAt(0));
                     await input("Backspace", 8);
                     const keyScriptRequests = typingScriptRequests;
@@ -116,9 +116,11 @@ assert.equal(vm.popInt(), latest);
                     cycle++;
                     await client.applyServerPacket({type:"message_game", bytes:btoa("\\0\\0It's a Tree.\\0")});
                     client.addGameMessage("A public message", 2, "Other player");
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await client.processScriptEvents();
                     return {
                         gameTabOnOp, keyScriptRequests,
                         pmUsesLookup,
@@ -189,7 +191,8 @@ assert.equal(vm.popInt(), latest);
                         const text = lines[cycle % lines.length] + " " + count;
                         const start = performance.now();
                         await client.applyServerPacket(packet(text));
-                        await client.widgetTransmitProcessor.processWidgetTransmits();
+                        client.widgetTransmitProcessor.processWidgetTransmits();
+                        await client.processScriptEvents();
                         manager.validateAllLayouts();
                         manager.flushChildRebuilds();
                         const ms = performance.now() - start;
@@ -202,7 +205,8 @@ assert.equal(vm.popInt(), latest);
                     for (let i = 1; i <= 25; i++, cycle++) {
                         const start = performance.now();
                         client.addGameMessage("Public line " + i, 2, "Other player");
-                        await client.widgetTransmitProcessor.processWidgetTransmits();
+                        client.widgetTransmitProcessor.processWidgetTransmits();
+                        await client.processScriptEvents();
                         manager.validateAllLayouts();
                         manager.flushChildRebuilds();
                         const ms = performance.now() - start;
@@ -220,7 +224,8 @@ assert.equal(vm.popInt(), latest);
                         return run(event, ...args);
                     };
                     for (const text of burst) await client.applyServerPacket(packet(text));
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     manager.validateAllLayouts();
                     manager.flushChildRebuilds();
                     const rendered = area.children.filter(w => !w.hidden && w.width > 0 && burst.includes(w.text))
@@ -285,9 +290,11 @@ assert.equal(vm.popInt(), latest);
                     let cycle = 100;
                     client.cs2Vm.context.getClientClock = () => cycle;
                     for (let i = 0; i < 30; i++) client.addGameMessage("Scroll test line " + i);
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await client.processScriptEvents();
 
                     const world = document.querySelector("#world");
                     const overlay = createWidgetsOverlay(document.querySelector("#stage"), client, manifest);

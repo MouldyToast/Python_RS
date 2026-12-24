@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ClientScriptLoader } from "../web/game/cs2/ClientScriptLoader.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { triggeredOpPayload } from "../web/game/widgets/widgetActionPayload.js";
 import { processWidgetShortcutInput } from "../web/game/widgets/input/widgetShortcutInput.js";
@@ -240,7 +241,7 @@ test("JS5 op listeners complete inside the batch and cannot send after a remount
         const group = {mountId: 1}, widget = {uid: 333, groupId: 4, actions: ["Use"], onOp: [2]};
         const trace = [];
         const client = Object.create(OsrsClient.prototype);
-        client.clientScripts = {loadScriptTree: () => loaded};
+        client.clientScripts = {isPrepared: () => false, prepareScripts: () => loaded};
         const vm = client.cs2Vm = fixture({
             executeScriptListener: client.executeScriptListener.bind(client),
             sendWidgetOp(w, op) { trace.push(["send", w.uid, op, vm.widgetManager.depth]); },
@@ -302,9 +303,10 @@ test("component shortcuts target the dynamic layer while event arguments name th
 
 test("client varps publish immediately outside scripts and once per ID after a script", () => {
     const changes = [];
-    const client = Object.assign(Object.create(OsrsClient.prototype), {
-        widgetManager: {beginBatch() {}, endBatch() { changes.push("layout"); }},
-        widgetTransmitProcessor: {recordVarpChange(id) { changes.push(id); }},
+    const client = new OsrsClient();
+    client.widgetManager = {beginBatch() {}, endBatch() { changes.push("layout"); }};
+    client.transmitCycles.changedVarps = new Proxy([], {
+        set(target, index, id) { changes.push(id); return Reflect.set(target, index, id); },
     });
     client.initCs2({});
     const vm = client.cs2Vm;
@@ -363,4 +365,37 @@ test("an explicitly blank Shift action can trigger its enabled item op once, a m
     run();
     assert.deepEqual(listeners, [7, 7, 7]);
     assert.deepEqual(packets, [[uid, 7, 3, 385, 5]]);
+});
+
+test("JS5 concurrent reads share a failure, retry cleanly and never rescan resident INVOKEs", async () => {
+    const reads = [];
+    const loader = new ClientScriptLoader({async getArchive(id) {
+        reads.push(id);
+        if (reads.length === 1) throw new Error("JS5 unavailable");
+        return new Map([[0, script(id, [INVOKE, RETURN], [id === 1 ? 2 : 1, 0])]]);
+    }});
+    loader.parse = (_, decoded) => decoded;
+    const pending = loader.loadWithRetry(1);
+    assert.equal(loader.loadWithRetry(1), pending);
+    await assert.rejects(pending, /JS5 unavailable/);
+    assert.equal(loader.pendingLoads.size, 0);
+    assert.equal(loader.cache.size, 0);
+    const pinned = await loader.prepareScripts([1]);
+    assert.deepEqual([...pinned.keys()], [1, 2]);
+    assert.deepEqual(reads, [1, 1, 2]);
+    for (const value of pinned.values()) {
+        Object.defineProperty(value, "instructions", {get() { assert.fail("rescanned a decoded script"); }});
+    }
+    assert.ok(loader.isPrepared(1));
+    assert.equal(loader.load(1), pinned.get(1));
+    for (let id = 3; id <= ClientScriptLoader.CACHE_CAPACITY + 1; id++) {
+        loader.cacheClientScript(id, script(id, [RETURN], [0]));
+    }
+    assert.equal(loader.cache.size, ClientScriptLoader.CACHE_CAPACITY);
+    assert.equal(loader.load(1), pinned.get(1));
+    assert.equal(loader.cache.has(2), false);
+    assert.equal(loader.isPrepared(1), false);
+    assert.equal(pinned.get(2).id, 2);
+    await loader.prepareScripts([1]);
+    assert.deepEqual(reads, [1, 1, 2, 2]);
 });

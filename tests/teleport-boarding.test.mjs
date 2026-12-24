@@ -3,7 +3,6 @@ import test from "node:test";
 import { GameRenderer } from "../web/game/GameRenderer.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { GameState } from "../web/game/login/GameState.js";
-import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { isCacheable, recordVarReads, terrainCacheKey, varReadsMatch } from "../web/game/worker/MapSquareCache.js";
 import { SceneFrameHold } from "../web/render/SceneFrameHold.js";
 import { LoadingMessageOverlay } from "../web/ui/devoverlay/LoadingMessageOverlay.js";
@@ -58,25 +57,36 @@ test("only the fade waits on a held teleport, closes once, and never closes a re
     const hold = new SceneFrameHold(), calls = [], target = (161 << 16) | 1;
     const groups = new Map();
     for (const groupId of [174, 160]) {
-        const widget = {uid: groupId << 16, onTimer: [groupId]};
+        const widget = {groupId, uid: (groupId << 16) | 2, onTimer: [groupId]};
         groups.set(groupId, {groupId, widgets: new Map([[widget.uid, widget]])});
     }
     const manager = {groups, root: {initialized: true}, interfaceParents: new Map([[target, {group: 174}]]),
         isEffectivelyHidden: () => false, getWidgetByUid: uid => groups.get(uid >>> 16).widgets.get(uid)};
-    const processor = new WidgetTransmitProcessor(manager, (_, args) => calls.push(args[0]), () => hold.isHolding);
+    manager.getActiveTimerWidgets = () => [...groups.values()].flatMap(group =>
+        [...group.widgets.values()].filter(widget => widget.onTimer));
+    const client = new OsrsClient();
+    client.widgetManager = manager;
+    client.worldRenderer = {sceneFrameHold: hold};
+    client.runWidgetListener = (_, args) => calls.push(args[0]);
+    client.initWidgetTransmitProcessor();
+    const processor = client.widgetTransmitProcessor;
     hold.update(true, false, 0);
     await processor.processWidgetTimers();
+    await client.processScriptEvents();
     assert.equal(processor.holdServerClose(target, () => calls.push("close")), true);
     assert.deepEqual(calls, [160]);
     hold.update(true, true, 100);
     await processor.processWidgetTimers();
-    manager.getWidgetByUid(174 << 16).onTimer = undefined;
+    await client.processScriptEvents();
+    manager.getWidgetByUid((174 << 16) | 2).onTimer = undefined;
     await processor.processWidgetTimers();
+    await client.processScriptEvents();
     hold.update(true, false, 200);
     processor.holdServerClose(target, () => calls.push("wrong"));
     processor.onServerOpen(target, 999);
     hold.update(true, false, 10200);
     await processor.processWidgetTimers();
+    await client.processScriptEvents();
     assert.deepEqual(calls, [160, 174, 160, "close", 160, 160]);
     assert.equal(hold.isHolding, false);
 });
@@ -146,7 +156,7 @@ test("cold fade runs the scoped postScript before transmit and cannot draw the r
     const {WidgetsOverlay} = await import("../web/ui/devoverlay/WidgetsOverlay.js");
     const {Cs2Vm} = await import("../web/rs/cs2/Cs2Vm.js");
     const targetUid = (161 << 16) | 1, fadeUid = (174 << 16) | 2;
-    const widget = uid => ({uid, groupId: uid >>> 16, parentUid: -1, type: 0});
+    const widget = uid => ({uid, groupId: uid >>> 16, parentUid: -1, type: 0, onResize: [11], onSubChange: [12]});
     const manager = new WidgetManager({loadWidgetGroup: async id => {
         const uid = id === 161 ? targetUid : fadeUid;
         return {widgets: new Map([[uid, widget(uid)]])};
@@ -155,7 +165,7 @@ test("cold fade runs the scoped postScript before transmit and cannot draw the r
     const events = [], loading = Promise.withResolvers(), vm = new Cs2Vm({});
     const client = Object.assign(Object.create(OsrsClient.prototype), {
         widgetManager: manager, cs2Vm: vm, prepareCs2Types() {}, startClientTickLoop() {},
-        clientScripts: {loadScriptTree: () => loading.promise},
+        clientScripts: {isPrepared: () => false, prepareScripts: () => loading.promise},
         widgetTransmitProcessor: {
             onServerOpen() {},
             triggerInitialVarTransmitForGroup() { events.push("transmit"); },
@@ -164,7 +174,7 @@ test("cold fade runs the scoped postScript before transmit and cannot draw the r
     const overlay = new WidgetsOverlay({style: {}}, {}, {}, {}, {}, client);
     overlay.scheduleDraw = () => events.push("defer");
     manager.onResizeListener = () => overlay.draw();
-    manager.onSubChangeListener = group => { if (group.groupId === 174) events.push("subchange"); };
+    manager.onSubChangeListener = (_, node) => { if (node.groupId === 174) events.push("subchange"); };
     const args = [0, 255, 0, 0, 15];
     vm.run = (script, ints) => {
         assert.equal(vm.activeWidget, manager.getWidgetByUid(targetUid));

@@ -465,7 +465,8 @@ class InventoryTests(TestCase):
                     const empty = children.length === 28 && children.every(widget => widget.hidden);
                     client.cs2Vm.varManager.setVarbit(11556, 1);
                     await send("full");
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     const [weapon, coins, note] = children;
                     const state = [weapon.x, weapon.y, weapon.actions[2], coins.itemQuantity, note.itemId];
                     const icons = new ItemIconRenderer(client.cs2Factory.getModelLoader(), client.cs2Factory.getTextureLoader());
@@ -512,7 +513,8 @@ class InventoryTests(TestCase):
                     await router.handleWidgetAction(weapon, 0);
                     await send("partial");
                     const invalidated = !client.clientState.selectedItem;
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     const hiddenAfterUpdate = weapon.hidden;
                     const parent = {x: 0, y: 0, widget: grid};
                     const moves = [];
@@ -533,11 +535,13 @@ class InventoryTests(TestCase):
                     const after = [children[0].hidden, children[3].itemId, client.pendingInventoryMovePredictions.length];
                     await drag(3, 0);
                     await send("secondSwap");
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     const rejected = [children[0].hidden, children[3].itemId, client.pendingInventoryMovePredictions.length];
                     await drag(3, 0);
                     await send("intervening");
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     const corrected = [children[0].hidden, children[2].hidden, children[3].itemId];
                     for (const key of ["fee", "locked", "chest", "retrieval", "chestFlags"]) await send(key);
                     const chest = manager.getWidgetByUid(602 << 16 | 3).children;
@@ -546,7 +550,8 @@ class InventoryTests(TestCase):
                     await router.handleWidgetAction(button, 1);
                     await send("paid");
                     await send("unlocked");
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     const retrieval = [locked, button.actions[0], chest.length, chest[0].itemId,
                         deriveMenuEntriesForWidget(manager, chest[0]).map(entry => entry.option)];
                     await router.handleWidgetAction(chest[0], 2);

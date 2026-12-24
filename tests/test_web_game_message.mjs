@@ -38,7 +38,6 @@ test("ordered server game messages reach session history without repainting befo
 });
 
 test("CS2 chat listeners coalesce a batch and catch up when a hidden widget becomes visible", async () => {
-    const {WidgetTransmitProcessor} = await import("../web/game/widgets/WidgetTransmitProcessor.js");
     const {Cs2Vm} = await import("../web/rs/cs2/Cs2Vm.js");
     const {Opcodes} = await import("../web/rs/cs2/Opcodes.js");
     const client = new OsrsClient();
@@ -68,25 +67,31 @@ test("CS2 chat listeners coalesce a batch and catch up when a hidden widget beco
     assert.deepEqual(widget.onChatTransmit, [663]);
 
     const messagesSeen = [];
-    client.widgetTransmitProcessor = new WidgetTransmitProcessor(manager, (target, args, context, scripts, eventType) => {
+    client.runWidgetListener = (target, args, context, scripts, eventType) => {
         assert.equal(target, widget);
         assert.deepEqual(args, [663]);
         assert.equal(eventType, "onChatTransmit");
         messagesSeen.push(client.chatHistory.getLength(0));
         if (messagesSeen.length === 1) client.addGameMessage("Added during the listener");
-    });
+    };
+    client.initWidgetTransmitProcessor();
     for (const message of ["First", "Second"]) {
         const payload = Buffer.concat([Buffer.from([0, 0]), Buffer.from(message), Buffer.from([0])]);
         await client.applyServerPacket({type: "message_game", bytes: payload.toString("base64")});
     }
     const {widgetTransmitProcessor: processor} = client;
-    await processor.processWidgetTransmits();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(messagesSeen, []);
     widget.hidden = false;
-    await processor.processWidgetTransmits();
+    manager.onWidgetsLoaded();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(messagesSeen, [2]);
-    await processor.processWidgetTransmits();
-    await processor.processWidgetTransmits();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(messagesSeen, [2, 3]);
 });
 

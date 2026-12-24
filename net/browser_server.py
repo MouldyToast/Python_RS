@@ -128,6 +128,7 @@ ASSETS = {
     "/game/InteractionModes.js": ("game/InteractionModes.js", "text/javascript; charset=utf-8"),
     "/game/sailing/HelmSteering.js": ("game/sailing/HelmSteering.js", "text/javascript; charset=utf-8"),
     "/game/worldview/WorldViewManager.js": ("game/worldview/WorldViewManager.js", "text/javascript; charset=utf-8"),
+    "/game/TransmitCycles.js": ("game/TransmitCycles.js", "text/javascript; charset=utf-8"),
     "/game/cs2/ClientScriptLoader.js": ("game/cs2/ClientScriptLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/db/DbRepository.js": ("rs/config/db/DbRepository.js", "text/javascript; charset=utf-8"),
     "/rs/config/db/DbRowLoader.js": ("rs/config/db/DbRowLoader.js", "text/javascript; charset=utf-8"),

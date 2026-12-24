@@ -126,6 +126,7 @@ class WelcomeScriptTests(unittest.TestCase):
                     client.cs2Vm.context.playSoundEffect = (...args) => sounds.push(args);
                     await client.executeScriptListener(play, play.onOp, {opIndex: 1});
 
+                    client.clientScripts.cache.clear(); // Force a cold listener across the reset.
                     const pending = client.executeScriptListener(play, play.onMouseOver);
                     const queued = send("open");
                     client.resetSession();
@@ -142,10 +143,10 @@ class WelcomeScriptTests(unittest.TestCase):
                     client.stopClientTickLoop();
                     await client.widgetPacketQueue;
                     const router = new WidgetActionRouter(client, () => undefined);
-                    const scripts = client.clientScripts.scripts;
-                    const fetchScript = scripts.fetch;
+                    const scripts = client.clientScripts.scriptIndex;
+                    const fetchScript = scripts.getArchive.bind(scripts);
                     const coldScripts = [];
-                    scripts.fetch = id => {
+                    scripts.getArchive = id => {
                         coldScripts.push(id);
                         return fetchScript(id);
                     };

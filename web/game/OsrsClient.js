@@ -72,7 +72,10 @@ import { initializeWidgetItemModel } from "../widgets/WidgetItemModel.js";
 import { WidgetLoader } from "../widgets/WidgetLoader.js";
 import { WidgetManager } from "../widgets/WidgetManager.js";
 import { triggeredOpPayload } from "./widgets/widgetActionPayload.js";
-import { Cs2Vm } from "../rs/cs2/Cs2Vm.js";
+import {
+    createTransmitCycles, markChatTransmit, markInvTransmit, markStatTransmit, markVarTransmit, markWidgetsLoaded,
+} from "./TransmitCycles.js";
+import { Cs2Vm, createScriptEvent } from "../rs/cs2/Cs2Vm.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { escapeLeavesSidePanel, prepareWidgetKeyListeners, processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
@@ -219,7 +222,7 @@ export class OsrsClient {
         this.pendingWidgetPacket = undefined;
         this.chatHistory = new ChatHistoryStore(
             () => this.cs2Vm?.getClientClock() ?? Math.floor(performance.now() / 20),
-            () => this.widgetTransmitProcessor?.markChatTransmit(),
+            () => markChatTransmit(this.transmitCycles),
         );
         this.promptId = undefined;
         this.widgetInventories = new Map();
@@ -241,14 +244,14 @@ export class OsrsClient {
         this.menuActiveSimpleEntries = [];
         this.menuHoverSignature = "";
         this.mouseFollowingTimerWork = undefined;
-        this.widgetTransmitProcessor?.clear();
+        this.resetTransmitCycles();
         if (this.cs2Vm) {
             // A pending JS5 listener belongs to the old session, including its batch and notifications.
             this.cs2Vm = new Cs2Vm({
                 ...this.cs2Vm.context,
                 varManager: this.createVarManager(this.cs2Types?.varBitTypeLoader ?? this.varBitTypeLoader),
             });
-            this.cs2Vm.onVarpChange = id => this.widgetTransmitProcessor?.recordVarpChange(id);
+            this.cs2Vm.onVarpChange = id => markVarTransmit(this.transmitCycles, id);
         }
     }
 
@@ -576,8 +579,26 @@ export class OsrsClient {
         widgetManager.compassSpriteId = this.graphicsDefaults?.compass ?? -1;
         widgetManager.scrollbarSpriteArchiveId = this.graphicsDefaults?.scrollBars ?? -1;
         this.clientScripts = new ClientScriptLoader(factory.createIndex(12), widgetManager);
-        this.widgetTransmitProcessor = new WidgetTransmitProcessor(widgetManager,
-            (...args) => this.runWidgetListener(...args), () => this.worldRenderer?.sceneFrameHold?.isHolding);
+        this.initWidgetTransmitProcessor();
+    }
+
+    resetTransmitCycles() {
+        this.transmitCycles = createTransmitCycles();
+        this.scriptEvents = [];
+        this.scriptEvents2 = [];
+        this.scriptEvents3 = [];
+        this.widgetTransmitProcessor?.clear();
+    }
+
+    initWidgetTransmitProcessor() {
+        this.widgetManager.onWidgetsLoaded = () => markWidgetsLoaded(this.transmitCycles);
+        this.widgetTransmitProcessor = new WidgetTransmitProcessor({
+            getWidgetManager: () => this.widgetManager,
+            getTransmitCycles: () => this.transmitCycles,
+            queueScriptEvent: (event, priority) => this.queueScriptEvent(event, priority),
+            executeScriptListener: (...args) => this.runWidgetListener(...args),
+            isSceneHeld: () => this.worldRenderer?.sceneFrameHold?.isHolding,
+        });
     }
 
     toggleDisplayFps() {
@@ -601,6 +622,7 @@ export class OsrsClient {
         this.prepareMouseOverFonts = () => loadFonts([494, 495, 496]);
         this.cs2Vm = new Cs2Vm({
             widgetManager,
+            loadScript: id => this.clientScripts.load(id),
             getEnumOverride: id => this.gamemodeContentStore.getEnumOverride(id),
             getDeviceOption: id => id === DEVICE_OPTION_INTERFACE_SCALING
                 ? getOsrsInterfaceScalingPercent(this.isMobileUiZoom()) : this.deviceOptions.get(id) ?? 0,
@@ -667,7 +689,7 @@ export class OsrsClient {
             playSoundEffect: (soundId, delay, repeats) =>
                 void this.soundEffectSystem?.playSoundEffect(soundId, {delay, loops: repeats + 1}, performance.now()),
         });
-        this.cs2Vm.onVarpChange = id => this.widgetTransmitProcessor?.recordVarpChange(id);
+        this.cs2Vm.onVarpChange = id => markVarTransmit(this.transmitCycles, id);
         this.cs2Types = undefined;
         this.cs2TypeRequest = undefined;
         this.cs2Factory = factory;
@@ -677,7 +699,7 @@ export class OsrsClient {
             const groupId = widgets.values().next().value?.groupId;
             const request = widgetManager.rootRequest;
             const [, scripts, repository] = await Promise.all([
-                this.prepareCs2Types(), this.clientScripts.loadScriptTree(scriptIds, groupId), factory.getDbRepository(),
+                this.prepareCs2Types(), this.clientScripts.prepareScripts(scriptIds, groupId), factory.getDbRepository(),
             ]);
             if (request !== widgetManager.rootRequest) return;
             this.cs2Vm.context.dbRepository = repository;
@@ -688,9 +710,12 @@ export class OsrsClient {
             return scripts;
         };
         widgetManager.onLoadListener = (_id, widget) => this.executeWidgetOnLoad(widget);
-        widgetManager.onResizeListener = group => this.widgetTransmitProcessor.runListeners(group, "onResize", () => true);
-        widgetManager.onDialogAbortInvoker = group => this.widgetTransmitProcessor.runListeners(group, "onDialogAbort", () => true);
-        widgetManager.onSubChangeListener = group => this.widgetTransmitProcessor.runListeners(group, "onSubChange", () => true);
+        widgetManager.onResizeListener = (_, widget) =>
+            this.runWidgetListener(widget, widget.onResize, undefined, undefined, "onResize");
+        widgetManager.onDialogAbortInvoker = widget =>
+            this.runWidgetListener(widget, widget.onDialogAbort, undefined, undefined, "onDialogAbort");
+        widgetManager.onSubChangeListener = (_, widget) =>
+            this.runWidgetListener(widget, widget.onSubChange, undefined, undefined, "onSubChange");
         widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
     }
 
@@ -778,7 +803,7 @@ export class OsrsClient {
         };
         varManager.onVarpChange = id => {
             if (this.cs2Vm?.isRunning?.()) this.cs2Vm.queueVarpChange(id);
-            else this.widgetTransmitProcessor?.recordVarpChange(id);
+            else markVarTransmit(this.transmitCycles, id);
             this.applyRoofSettingVars(varManager);
             if (id === TOPLEVEL_TEMP) this.widgetManager?.setMinimapState(varManager.getVarbit(MINIMAP_STATE));
         };
@@ -816,6 +841,40 @@ export class OsrsClient {
         this.cs2Vm.varManager.setVarbit(VARBIT_COMBATLEVEL_TRANSMIT, level);
     }
 
+    queueScriptEvent(event, priority = 0) {
+        const group = this.widgetManager.groups.get(event.widget.groupId);
+        if (!group) return;
+        event.group = group;
+        event.mount = group.mountId;
+        event.request = this.widgetManager.rootRequest;
+        if (priority === 1) this.scriptEvents2.push(event);
+        else if (priority === 2) this.scriptEvents3.push(event);
+        else this.scriptEvents.push(event);
+    }
+
+    isWidgetValid(widget) {
+        return widget && !widget.hidden && !widget.isHidden && this.widgetManager.getWidgetByUid(widget.uid) === widget;
+    }
+
+    async processScriptEvents() {
+        const cycles = this.transmitCycles;
+        for (const name of ["scriptEvents2", "scriptEvents3", "scriptEvents"]) {
+            const events = this[name];
+            if (!events?.length) continue;
+            this[name] = [];
+            for (const event of events) {
+                const {widget, args, group, mount, request, eventType, timerArgsSnapshot} = event;
+                if (request !== this.widgetManager.rootRequest || group !== this.widgetManager.groups.get(widget.groupId) ||
+                    mount !== group.mountId || !this.isWidgetValid(widget) ||
+                    (timerArgsSnapshot && widget.onTimer !== timerArgsSnapshot) ||
+                    (eventType && widget[eventType] !== args)) continue;
+                const result = this.runWidgetListener(widget, args, event, undefined, eventType);
+                if (result instanceof Promise) await result;
+                if (cycles !== this.transmitCycles) return;
+            }
+        }
+    }
+
     executeWidgetOnLoad(widget) {
         return this.runWidgetListener(widget, widget.onLoad, undefined,
             this.widgetManager.groups.get(widget.groupId)?.scripts, "onLoad");
@@ -839,19 +898,27 @@ export class OsrsClient {
     }
 
     executeScriptListener(widget, args, eventContext, scripts, eventType) {
-        if (scripts) return this.cs2Vm.runScriptEvent({...eventContext, widget, args, eventType}, id => scripts.get(id));
-        if (!(args?.[0] > 0)) return Promise.resolve(false);
+        if (!(args?.[0] > 0) || (eventType && widget[eventType] !== args) ||
+            this.widgetManager.getWidgetByUid(widget.uid) !== widget) return false;
+        const event = eventContext?.widget === widget && eventContext.args === args
+            ? eventContext : createScriptEvent({...eventContext, widget, args, eventType});
+        if (scripts?.has(args[0])) return this.cs2Vm.runScriptEvent(event, id => scripts.get(id));
+        if (this.clientScripts.isPrepared(args[0])) {
+            return this.cs2Vm.runScriptEvent(event, this.cs2Vm.context.loadScript);
+        }
         const session = this.cs2Session;
-        const request = this.widgetManager.rootRequest;
-        const group = this.widgetManager.groups?.get(widget.groupId);
+        const cycles = this.transmitCycles;
+        const manager = this.widgetManager;
+        const request = manager.rootRequest;
+        const group = manager.groups?.get(widget.groupId);
         const mount = group?.mountId;
-        return this.clientScripts.loadScriptTree([args[0]]).then(loaded => {
-            if (session !== this.cs2Session || request !== this.widgetManager.rootRequest ||
-                this.widgetManager.groups?.get(widget.groupId) !== group ||
-                group?.mountId !== mount) return false;
-            if (this.widgetManager.getWidgetByUid(widget.uid) !== widget ||
-                (eventType && widget[eventType] !== args)) return false;
-            return this.executeScriptListener(widget, args, eventContext, loaded, eventType);
+        return this.clientScripts.prepareScripts([args[0]]).then(loaded => {
+            if (session !== this.cs2Session || request !== manager.rootRequest ||
+                manager.groups?.get(widget.groupId) !== group || group?.mountId !== mount ||
+                manager.getWidgetByUid(widget.uid) !== widget || (eventType && widget[eventType] !== args)) return false;
+            if (event.group && (cycles !== this.transmitCycles || !this.isWidgetValid(widget))) return false;
+            if (eventType === "onTimer" && !manager.isTimerWidgetActive(widget)) return false;
+            return this.cs2Vm.runScriptEvent(event, id => loaded.get(id));
         });
     }
 
@@ -863,7 +930,10 @@ export class OsrsClient {
     async runClientScript(scriptId, args) {
         const session = this.cs2Session;
         const root = this.widgetManager.rootRequest;
-        const [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree([scriptId])]);
+        if (!this.cs2Types) await this.prepareCs2Types();
+        if (session !== this.cs2Session || root !== this.widgetManager.rootRequest) return false;
+        const scripts = this.clientScripts.isPrepared(scriptId)
+            ? undefined : await this.clientScripts.prepareScripts([scriptId]);
         if (session !== this.cs2Session || root !== this.widgetManager.rootRequest) return false;
         const ints = [], objects = [], longs = [];
         for (const arg of args) {
@@ -871,7 +941,8 @@ export class OsrsClient {
             else if (typeof arg === "bigint") longs.push(arg);
             else objects.push(arg);
         }
-        await this.cs2Vm.run(scripts.get(scriptId), ints, objects, Cs2Vm.MAX_OPCOUNT, longs, id => scripts.get(id));
+        const loadScript = scripts ? id => scripts.get(id) : this.cs2Vm.context.loadScript;
+        await this.cs2Vm.run(loadScript(scriptId), ints, objects, Cs2Vm.MAX_OPCOUNT, longs, loadScript);
         return true;
     }
 
@@ -912,8 +983,7 @@ export class OsrsClient {
 
     async handleWidgetPayload(payload) {
         if (payload.action === "inventory_stop_transmit") {
-            stopInventoryTransmit(this.widgetInventories, payload.inventoryId,
-                this.widgetTransmitProcessor?.changedInventories);
+            stopInventoryTransmit(this.widgetInventories, payload.inventoryId, this.transmitCycles);
             if (payload.inventoryId === BACKPACK_INVENTORY_ID) {
                 this.pendingInventoryMovePredictions.length = 0;
                 this.confirmedBackpack = this.widgetInventories.get(payload.inventoryId) ?? [];
@@ -948,16 +1018,19 @@ export class OsrsClient {
             const request = manager.rootRequest;
             root.initializing = true;
             try {
-                await manager.triggerOnResize(root);
-                if (request !== manager.rootRequest) return;
+                for (const widget of manager.getAllGroupRoots(root.groupId)) {
+                    await manager.triggerOnResize(widget);
+                    if (request !== manager.rootRequest) return;
+                }
                 if (payload.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) await this.runClientScript(SHIFT_CLICK_SETUP_SCRIPT, []);
                 if (request !== manager.rootRequest) return;
                 await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(payload.groupId);
+                if (request !== manager.rootRequest) return;
                 const inputScripts = [prepareWidgetKeyListeners(root, this.clientScripts)];
                 if (root.groupId === RESIZABLE_GAMEFRAME_GROUP_ID) {
                     // toplevel_init installs the stock side-button onOp. TSPS reads it
                     // from its eager script index. Prepare the same scripts for JS5 group reads.
-                    inputScripts.push(this.clientScripts.loadScriptTree([TAB_SWITCH_SCRIPT, TAB_OPEN_SCRIPT]));
+                    inputScripts.push(this.clientScripts.prepareScripts([TAB_SWITCH_SCRIPT, TAB_OPEN_SCRIPT]));
                 }
                 await Promise.allSettled(inputScripts);
             } finally {
@@ -1125,8 +1198,11 @@ export class OsrsClient {
         if (!target || !manager.groups.has(target.groupId)) return;
         const root = manager.root;
         const request = manager.rootRequest;
+        const owner = manager.groups.get(target.groupId);
+        const mount = owner.mountId;
         const current = () => request === manager.rootRequest && root === manager.root &&
-            manager.groups.has(target.groupId) && manager.getWidgetByUid(target.uid) === target;
+            manager.groups.get(target.groupId) === owner && owner.mountId === mount &&
+            manager.getWidgetByUid(target.uid) === target;
         if (target.uid === WORLD_MAP_TARGET_UID && payload.groupId === WORLD_MAP_GROUP_ID) this.worldMap?.cancelInput();
         if (target.uid === INVENTORY_PANE && payload.groupId !== INVENTORY_GROUP_ID) this.clearItemSelection();
         this.widgetTransmitProcessor.onServerOpen(target.uid, payload.groupId);
@@ -1134,7 +1210,7 @@ export class OsrsClient {
         const ids = [...preScripts, ...postScripts].map(script => script.scriptId);
         let scripts;
         if (ids.length || payload.varbits) {
-            [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.loadScriptTree(ids)]);
+            [, scripts] = await Promise.all([this.prepareCs2Types(), this.clientScripts.prepareScripts(ids)]);
             if (!current()) return;
         }
         // JS5 can suspend any listener. Present only the completed mount, including
@@ -1151,16 +1227,17 @@ export class OsrsClient {
             const group = await manager.openSubInterface(target.uid, payload.groupId, payload.mode);
             if (!group || !current()) return;
             group.mountId = payload.mountId;
+            const mounted = () => current() && manager.groups.get(group.groupId) === group && group.mountId === payload.mountId;
             for (const {scriptId, args = []} of postScripts) {
                 const result = this.runWidgetScopedClientScript(target.uid, scriptId, args, scripts);
                 if (result instanceof Promise) await result;
-                if (!current() || manager.groups.get(group.groupId) !== group) return;
+                if (!mounted()) return;
             }
             await this.widgetTransmitProcessor.triggerInitialVarTransmitForGroup(group.groupId);
-            if (!current() || manager.groups.get(group.groupId) !== group) return;
+            if (!mounted()) return;
             for (const uid of payload.hiddenUids ?? []) manager.setHidden(manager.getWidgetByUid(uid), true);
             await prepareWidgetKeyListeners(group, this.clientScripts);
-            if (current() && manager.groups.get(group.groupId) === group) {
+            if (mounted()) {
                 // Modal layout can depend on inventory transmits and a cache size-check
                 // timer. Keep the first frame and its hit regions together until both run.
                 if (payload.mode === 0) root.pendingModalLayout = true;
@@ -1201,8 +1278,12 @@ export class OsrsClient {
     async flushWidgetEvents(loop) {
         const root = this.widgetManager.root;
         try {
-            await this.widgetTransmitProcessor.processWidgetTransmits();
-            if (this.widgetTickLoop === loop) await this.widgetTransmitProcessor.processWidgetTimers();
+            const session = this.cs2Session;
+            this.widgetTransmitProcessor.processWidgetTransmits();
+            await this.widgetTransmitProcessor.processWidgetTimers();
+            if (session === this.cs2Session && this.widgetTickLoop === loop && this.widgetManager.root === root) {
+                await this.processScriptEvents();
+            }
         } finally {
             if (root?.pendingModalLayout) root.pendingModalLayout = false;
         }
@@ -1317,8 +1398,11 @@ export class OsrsClient {
     }
 
     async refreshInventoryWidgets() {
-        this.widgetTransmitProcessor.changedInventories.add(BACKPACK_INVENTORY_ID);
-        await this.widgetTransmitProcessor.processWidgetTransmits();
+        const root = this.widgetManager.rootRequest;
+        markInvTransmit(this.transmitCycles, BACKPACK_INVENTORY_ID);
+        this.widgetTransmitProcessor.processWidgetTransmits();
+        await this.processScriptEvents();
+        if (root !== this.widgetManager.rootRequest) return;
         // A native drag-complete listener also runs when there is no inventory delta.
         this.widgetManager.invalidateWidgetRender();
     }
@@ -1356,7 +1440,7 @@ export class OsrsClient {
         this.widgetInventories.set(payload.id, items);
         const selected = this.clientState.selectedItem;
         if (backpack && selected && items[selected.slot]?.itemId !== selected.itemId) this.clearItemSelection();
-        this.widgetTransmitProcessor?.changedInventories.add(payload.id & 0x7fff);
+        markInvTransmit(this.transmitCycles, payload.id & 0x7fff);
     }
 
     clearLocUpdates() {
@@ -1398,7 +1482,7 @@ export class OsrsClient {
     applyChatFilter(modes) {
         if (!this.cs2Vm) return;
         Object.assign(this.cs2Vm, modes);
-        this.widgetTransmitProcessor.markChatTransmit();
+        markChatTransmit(this.transmitCycles);
     }
 
     addGameMessage(text, type = 0, from = "") {
@@ -1435,7 +1519,7 @@ export class OsrsClient {
         if (uiWork) return uiWork;
         if (type === "stat") return this.enqueueWidgetWork(() => {
             this.widgetStats.set(payload.id, {...payload, baseLevel: getLevelForXp(payload.xp)});
-            this.widgetTransmitProcessor?.changedStats.add(payload.id);
+            markStatTransmit(this.transmitCycles, payload.id);
             if (payload.id <= SkillId.Magic) this.updateCombatLevel();
         });
         if (type === "varp") {
@@ -1467,7 +1551,7 @@ export class OsrsClient {
                 if (this.cs2Vm && this.widgetManager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID) {
                     this.configureDesktopGameframe();
                 }
-                this.widgetTransmitProcessor?.clear();
+                this.resetTransmitCycles();
             });
         }
         if (type === "sound") {

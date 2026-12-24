@@ -18,7 +18,7 @@ export async function prepareWidgetKeyListeners(group, loader, ids) {
     if (!missing.length) return scripts;
     // The browser's cache reads are asynchronous. Keep the resolved CS2
     // dependencies with the widget group so a key can run without cache I/O.
-    for (const [id, script] of await loader.loadScriptTree(missing)) scripts.set(id, script);
+    for (const [id, script] of await loader.prepareScripts(missing)) scripts.set(id, script);
     return scripts;
 }
 
@@ -32,6 +32,7 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
         client.closeModal?.();
         return;
     }
+    const request = manager.rootRequest;
     const widgets = new Map();
     for (const group of manager.groups.values()) {
         for (const widget of group.widgets.values()) {
@@ -42,7 +43,8 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
         const type = keyEvent.keyUp ? "onKeyUp" : "onKeyDown";
         for (const widget of widgets.values()) {
             const group = manager.groups.get(widget.groupId);
-            if (!group || manager.getWidgetByUid(widget.uid) !== widget) continue;
+            const mount = group?.mountId;
+            if (request !== manager.rootRequest || !group || manager.getWidgetByUid(widget.uid) !== widget) continue;
             if (keyEvent.keyTyped >= 0 && widget[type]) {
                 client.widgetKeyControlDown = keyEvent.ctrlKey;
                 try {
@@ -55,12 +57,14 @@ export async function processWidgetKeyboardInput(client, keyEvents) {
             }
             if (keyEvent.keyUp) continue;
             const listener = widget.onKey;
-            if (manager.groups.get(widget.groupId) !== group || manager.getWidgetByUid(widget.uid) !== widget ||
+            if (request !== manager.rootRequest || group.mountId !== mount ||
+                manager.groups.get(widget.groupId) !== group || manager.getWidgetByUid(widget.uid) !== widget ||
                 !(listener?.[0] > 0)) continue;
             let scripts = group.keyScripts;
             if (!scripts?.has(listener[0])) {
                 scripts = await prepareWidgetKeyListeners(group, client.clientScripts, [listener[0]]).catch(() => undefined);
-                if (manager.groups.get(widget.groupId) !== group || manager.getWidgetByUid(widget.uid) !== widget ||
+                if (request !== manager.rootRequest || group.mountId !== mount ||
+                    manager.groups.get(widget.groupId) !== group || manager.getWidgetByUid(widget.uid) !== widget ||
                     widget.onKey !== listener) continue;
             }
             const result = client.runWidgetListener(widget, listener, keyEvent, scripts, "onKey");

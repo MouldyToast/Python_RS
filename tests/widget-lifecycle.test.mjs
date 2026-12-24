@@ -1,8 +1,8 @@
+import { markVarTransmit, markStatTransmit, markInvTransmit } from "../web/game/TransmitCycles.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { SCRIPT_LAYOUT, WidgetManager } from "../web/widgets/WidgetManager.js";
-import { WidgetTransmitProcessor } from "../web/game/widgets/WidgetTransmitProcessor.js";
 import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
 import { Opcodes } from "../web/rs/cs2/Opcodes.js";
 import { registerVarOps } from "../web/rs/cs2/handlers/VarOps.js";
@@ -22,8 +22,11 @@ async function fixture() {
     manager.resize(800, 600);
     await manager.setRootInterface(161);
     const calls = [];
-    const processor = new WidgetTransmitProcessor(manager, (widget, args) => calls.push(args[0]));
-    return {manager, processor, calls};
+    const client = new OsrsClient();
+    client.widgetManager = manager;
+    client.runWidgetListener = (widget, args) => calls.push(args[0]);
+    client.initWidgetTransmitProcessor();
+    return {manager, client, processor: client.widgetTransmitProcessor, calls};
 }
 
 function createChild(manager, parent, type, slot) {
@@ -40,7 +43,7 @@ test("non-fade open applies vars before scoped pre, lifecycle, post, initial tra
     const client = Object.assign(Object.create(OsrsClient.prototype), {
         widgetManager: manager, widgetTransmitProcessor: processor, cs2Vm: vm,
         prepareCs2Types() {}, startClientTickLoop() {},
-        clientScripts: {loadScriptTree: ids => new Map(ids.map(id => [id, {id}]))},
+        clientScripts: {isPrepared: () => false, prepareScripts: ids => new Map(ids.map(id => [id, {id}]))},
     });
     vm.run = (script, ints) => {
         assert.equal(vars.getVarp(5), 3);
@@ -48,18 +51,20 @@ test("non-fade open applies vars before scoped pre, lifecycle, post, initial tra
         assert.equal(manager.groups.has(12), script.id !== 201);
         calls.push([script.id, ...ints]);
     };
-    manager.onResizeListener = group => {
+    await manager.loadGroupForCs2Lookup(12);
+    Object.assign(manager.getWidgetByUid(child), {onResize: [11], onSubChange: [12]});
+    manager.onResizeListener = (_, widget) => {
         calls.push("resize");
-        Object.assign(group.widgets.get(child), {onVarTransmit: [301], varTransmitTriggers: [5]});
+        Object.assign(widget, {onVarTransmit: [301], varTransmitTriggers: [5]});
     };
-    manager.onSubChangeListener = group => { if (group.groupId === 12) calls.push("change"); };
+    manager.onSubChangeListener = (_, widget) => { if (widget.groupId === 12) calls.push("change"); };
     const encoded = id => Buffer.from([105, 0, 0, 0, 0, 7, 0, 0, 0, id]).toString("base64");
     const {payload} = decodeServerPacket("if_open_sub", Uint8Array.of(0, 12, 0, 161, 0, 16, 128), {
         preScripts: [encoded(201)], postScripts: [encoded(202)], hiddenUids: [child],
         varps: {5: 1}, varbits: {4: 1},
     });
-    const initial = processor.executeScriptListener;
-    processor.executeScriptListener = (widget, args) => {
+    const initial = processor.deps.executeScriptListener;
+    processor.deps.executeScriptListener = (widget, args) => {
         assert.equal(manager.root.mountingSubInterface, true);
         assert.ok(!widget.hidden);
         initial(widget, args);
@@ -71,27 +76,32 @@ test("non-fade open applies vars before scoped pre, lifecycle, post, initial tra
 });
 
 test("per-widget cursors skip initial duplicates, catch hidden siblings up and deduplicate inventory refresh", async () => {
-    const {manager, processor, calls} = await fixture();
+    const {manager, processor, client, calls} = await fixture();
     await manager.openSubInterface(host, 12, 0);
     const widget = manager.getWidgetByUid(child | 16);
     Object.assign(widget, {onVarTransmit: [1], varTransmitTriggers: [9], onStatTransmit: [2],
         statTransmitTriggers: [3], onInvTransmit: [4], invTransmitTriggers: [93]});
-    processor.recordVarpChange(9);
+    markVarTransmit(client.transmitCycles, 9);
     await processor.triggerInitialVarTransmitForGroup(12);
-    await processor.processWidgetTransmits();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(calls, [1]);
     manager.setHidden(widget, true);
-    processor.recordVarpChange(9);
-    processor.changedStats.add(3);
-    processor.changedInventories.add(93);
-    await processor.processWidgetTransmits();
+    markVarTransmit(client.transmitCycles, 9);
+    markStatTransmit(client.transmitCycles, 3);
+    markInvTransmit(client.transmitCycles, 93);
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(calls, [1]);
     manager.setHidden(widget, false);
-    await processor.processWidgetTransmits();
-    await processor.processWidgetTransmits();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(calls, [1, 2, 1, 4]);
-    for (let i = 0; i < 33; i++) processor.recordVarpChange(7);
-    await processor.processWidgetTransmits();
+    for (let i = 0; i < 33; i++) markVarTransmit(client.transmitCycles, 7);
+    processor.processWidgetTransmits();
+    await client.processScriptEvents();
     assert.deepEqual(calls, [1, 2, 1, 4, 1, 4]);
 });
 
@@ -167,7 +177,8 @@ test("canvas resize reaches each mounted group and excludes lookup-only widgets"
     const {manager, calls} = await fixture();
     await manager.openSubInterface(host, 12, 0);
     await manager.loadGroupForCs2Lookup(90);
-    manager.onResizeListener = group => calls.push(group.groupId);
+    for (const id of [161, 12, 90]) manager.getWidgetByUid(id << 16).onResize = [11];
+    manager.onResizeListener = (_, widget) => calls.push(widget.groupId);
     manager.resize(1200, 700);
     await manager.triggerResize();
     assert.deepEqual(calls, [161, 12]);
@@ -414,4 +425,114 @@ test("chat listener and operation changes invalidate interaction only, even with
     manager.consumeAllRootDirty();
     manager.invalidateWidgetRender({uid: 1, parentUid: -1, groupId: 0});
     assert.equal(manager.isAnyRootDirty(), false);
+});
+
+test("collection is inert until timers, deferred events and transmits drain in FIFO order", async () => {
+    const {manager, processor, client, calls} = await fixture();
+    const widget = manager.getWidgetByUid(host);
+    Object.assign(widget, {onTimer: [1], onChatTransmit: [4], onStatTransmit: [5]});
+    manager.updateTimerWidget(widget);
+    client.addGameMessage("first");
+    markStatTransmit(client.transmitCycles, 3);
+    processor.processWidgetTransmits();
+    client.queueScriptEvent({widget, args: [2]}, 2);
+    client.queueScriptEvent({widget, args: [3]}, 2);
+    await processor.processWidgetTimers();
+    assert.deepEqual(calls, []);
+    await client.processScriptEvents();
+    assert.deepEqual(calls, [1, 2, 3, 4, 5]);
+    client.runWidgetListener = (_, args) => {
+        calls.push(args[0]);
+        widget.onChatTransmit = [6];
+    };
+    client.addGameMessage("replaced by timer");
+    await client.flushWidgetEvents();
+    assert.deepEqual(calls, [1, 2, 3, 4, 5, 1]);
+    await processor.processWidgetTimers();
+    widget.onTimer = [1];
+    await client.processScriptEvents();
+    assert.deepEqual(calls, [1, 2, 3, 4, 5, 1]);
+});
+
+test("timer paths follow dynamic registration, visibility, alternate mounts, close and reopen", async () => {
+    const {manager} = await fixture();
+    await manager.openSubInterface(host, 12, 0);
+    const parent = manager.getWidgetByUid(child);
+    const timer = createChild(manager, parent, 4, 0);
+    const vm = new Cs2Vm({widgetManager: manager});
+    function setTimer(id) {
+        vm.pushInt(id);
+        vm.pushString("");
+        vm.setEventHandler(timer, "onTimer");
+    }
+    assert.deepEqual(manager.getActiveTimerWidgets(), []);
+    setTimer(77);
+    const paths = manager.getTimerWidgetPaths();
+    assert.deepEqual(manager.getActiveTimerWidgets(), [timer]);
+    manager.setHidden(parent, true);
+    assert.deepEqual(manager.getActiveTimerWidgets(), []);
+    manager.setHidden(parent, false);
+    assert.equal(manager.getTimerWidgetPaths(), paths);
+    const other = createChild(manager, manager.getWidgetByUid(161 << 16), 0, 1);
+    await manager.openSubInterface(other.uid, 12, 0);
+    manager.setHidden(other, true);
+    assert.deepEqual(manager.getActiveTimerWidgets(), [timer]);
+    await manager.closeSubInterface(host);
+    assert.deepEqual(manager.getActiveTimerWidgets(), []);
+    manager.setHidden(other, false);
+    assert.deepEqual(manager.getActiveTimerWidgets(), [timer]);
+    await manager.closeSubInterface(other.uid, false);
+    assert.deepEqual(manager.getActiveTimerWidgets(), []);
+    await manager.openSubInterface(host, 12, 0);
+    assert.deepEqual(manager.getActiveTimerWidgets(), [timer]);
+    setTimer(-1);
+    assert.deepEqual(manager.getActiveTimerWidgets(), []);
+    setTimer(78);
+    manager.unregisterWidgetTree(timer);
+    assert.deepEqual(manager.getActiveTimerWidgets(), []);
+});
+
+test("a suspended timer cannot run after hides, replacement, detachment, remount or session reset", async () => {
+    for (const reason of ["hidden", "listener", "detached", "mount", "session", "none"]) {
+        const {manager, client, processor, calls} = await fixture();
+        const widget = manager.getWidgetByUid(host);
+        widget.onTimer = [7];
+        manager.updateTimerWidget(widget);
+        delete client.runWidgetListener;
+        const loading = Promise.withResolvers();
+        client.clientScripts = {isPrepared: () => false, prepareScripts: () => loading.promise};
+        client.cs2Vm = {runScriptEvent: event => calls.push(event.args[0])};
+        await processor.processWidgetTimers();
+        const drain = client.processScriptEvents();
+        if (reason === "hidden") manager.setHidden(manager.getWidgetByUid(161 << 16), true);
+        if (reason === "listener") widget.onTimer = [7];
+        if (reason === "detached") manager.unregisterWidgetTree(widget);
+        if (reason === "mount") manager.root.mountId = 99;
+        if (reason === "session") {
+            client.cs2Vm = undefined;
+            client.resetWidgetSession();
+            await manager.setRootInterface(161);
+            client.queueScriptEvent({widget: manager.getWidgetByUid(host), args: [8]});
+        }
+        loading.resolve(new Map([[7, {}]]));
+        await drain;
+        assert.deepEqual(calls, reason === "none" ? [7] : [], reason);
+        assert.equal(client.scriptEvents.length, reason === "session" ? 1 : 0);
+        assert.equal(client.widgetListenerErrors.size, 0);
+    }
+});
+
+test("resize, subchange and abort visit dynamic children before static siblings", async () => {
+    const {manager, calls} = await fixture();
+    const root = manager.getWidgetByUid(161 << 16);
+    const dynamic = createChild(manager, root, 4, 0);
+    for (const [i, widget] of [root, dynamic, manager.getWidgetByUid(host)].entries()) {
+        Object.assign(widget, {onResize: [10 + i], onSubChange: [20 + i], onDialogAbort: [30 + i]});
+    }
+    manager.onResizeListener = manager.onSubChangeListener = id => calls.push(id);
+    manager.onDialogAbortInvoker = widget => calls.push(widget.onDialogAbort[0]);
+    await manager.triggerResize();
+    await manager.triggerOnSubChange();
+    await manager.triggerOnDialogAbort();
+    assert.deepEqual(calls, [10, 11, 12, 20, 21, 22, 30, 31, 32]);
 });

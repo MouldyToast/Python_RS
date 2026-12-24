@@ -105,7 +105,10 @@ class CombatOptionsTests(TestCase):
                     await clickTab();
                     tabs.push(active());
                     const states = [read()];
-                    const transmit = () => client.widgetTransmitProcessor.processWidgetTransmits();
+                    const transmit = () => {
+                        client.widgetTransmitProcessor.processWidgetTransmits();
+                        return client.processScriptEvents();
+                    };
                     await send("orbs");
                     client.stopClientTickLoop();
                     const orb = child => manager.getWidgetByUid((160 << 16) | child);
@@ -134,6 +137,7 @@ class CombatOptionsTests(TestCase):
                     const retaliate = widget(32);
                     await client.executeScriptListener(retaliate, retaliate.onMouseRepeat);
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await client.processScriptEvents();
                     await Promise.all([send("hitpoints"), send("magic"), send("dagger"), send("specialEnergy")]);
                     await transmit();
                     const combatLevel = widget(4).text;
@@ -188,6 +192,7 @@ class CombatOptionsTests(TestCase):
                         while (clock < deadline) {
                             clock += 10;
                             await client.widgetTransmitProcessor.processWidgetTimers();
+                            await client.processScriptEvents();
                         }
                         buffs.push(timers());
                     }
