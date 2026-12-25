@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 5 accepted. Stage 6 automatic selection capped at four workers, awaiting integrated gameplay verification on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain evaluation on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -315,7 +315,7 @@ Gameplay covered 102 ticks in 60.4 s. Median/p95/p99 work was 5.00/10.80/15.00 m
 - [x] Read, data and placement errors are reported in archive order and prevent world readiness. Unexpected exceptions and interrupts cancel queued jobs and join running workers. The pool is shut down before the loader becomes ready. Discard a failed loader. No gameplay loading or background pool survives startup.
 - [x] Automate the worker sweep, full-world validation, repeat handling and consolidated diagnostics.
 - [x] Compare sequential and threaded configurations on Windows and select a conservative production default.
-- [ ] Verify the automatic selection and integrated gameplay on Windows before Stage 7.
+- [x] Verify automatic selection and measured gameplay criteria on Windows.
 
 #### Verification
 
@@ -390,22 +390,72 @@ Two to four workers saved 9.677 s. Four to six saved 1.987 s and six to eight sa
 - Without an override, an enabled or undetectable GIL selects zero. Otherwise use `os.process_cpu_count()`, falling back to `os.cpu_count()` only when the process API is absent. Unknown capacity or at most one CPU selects zero. Higher counts select `min(4, available_logical_cpus)`.
 - No startup benchmarking. The loader joins the pool before readiness and before handing the map to instances, scripts, network listeners or ticks. The [startup tests](tests/test_parallel_world.py) exercise both selection modes, invalid values, the handoff and diagnostic output using a small disk fixture.
 
-#### Integrated gameplay validation
+#### Integrated gameplay accepted
 
-**Next action** — On the owner's 12-CPU machine, leave `PYTHON_RS_WORLD_WORKERS` unset and run the production web launcher through the gameplay probe.
+The owner ran `py -V:3.15t gc_probe.py web --cache cache` on Windows CPython 3.15.2 with the GIL disabled, revision 243 and cache 2796. The report confirmed `Static world preparation workers=4 source=automatic`. Accept the measured Stage 6 criteria and the automatic production configuration. Individual manual gameplay scenarios remain unconfirmed unless separately reported.
+
+| Gameplay measurement | Stage 5 | Stage 6 |
+|---|---:|---:|
+| Duration | 60.4 s | 91.6 s |
+| Ticks | 102 | 154 |
+| Median work | 5.00 ms | 5.10 ms |
+| P95 work | 10.80 ms | 11.00 ms |
+| P99 work | 15.00 ms | 26.30 ms |
+| Maximum work | 61.44 ms | 64.79 ms |
+| Median interval | 599.70 ms | 599.50 ms |
+| Maximum interval | 618.86 ms | 631.50 ms |
+| Intervals ≥625 ms | 0 | 1 |
+| Maximum route work | 7.28 ms | 5.66 ms |
+| Maximum normal rebuild | 0.30 ms | 0.40 ms |
+| Instance rebuild | 0.75 ms | 0.78 ms |
+| Maximum instance creation | 5.89 ms | 5.79 ms |
+| GC collections / pauses | 0 / 0 ms | 0 / 0 ms |
+
+Eight normal jump rebuilds, one other normal rebuild, one instance rebuild and five jumps without a rebuild occurred. Throughout gameplay the probe reported `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
+
+Monitor tick tails in future runs. Tick 1 spent 64.79 ms mainly in NPC processing and cleanup. Tick 19 spent 26.30 ms including 19.50 ms in player packet processing. Tick 5 had a 631.50 ms interval without GC overlap. These observations do not establish a regression or justify tick-loop work.
+
+### Stage 7A — Terrain processing
+
+**Awaiting Windows measurements.** [60db2fc](https://github.com/MouldyToast/Python_RS/commit/60db2fcb48ecb8fee7a939b056273a1b37991292) remains the production implementation. The four-worker sweep took 15.340 s. The independent 18.427 s run retained 341.04 MiB and peaked at 351.66 MiB. Its terrain pass took 12.521 s with workers 99.5% busy and 95.5% CPU utilisation. Stage 5 sequential decoding and application cost 17.629 s and 12.998 s respectively. Use fresh Stage 6 controls for comparisons.
+
+#### Reference and scope
+
+[OpenRune GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt) uses the [InlineByteBuf](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/util/InlineByteBuf.kt) overload of [MapTileDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/tile/MapTileDecoder.kt). [MapTileSimpleDefinition](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/tile/MapTileDefinition.kt) ORs flags into one byte per tile in level, x, z order. The decoder waits for terrain before placing scenery. Its [CollisionFlagMap](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/routefinder/src/main/kotlin/org/rsmod/routefinder/collision/CollisionFlagMap.kt) allocates zones on first write, including zero masks. Only plane 1 controls bridge lowering for all four planes. Discard negative resolved levels.
+
+Python_RS already uses a flat bytearray. Keep revision 243 unsigned opcodes, signed overlay IDs, strict truncation errors and ground water classification. Keep the two passes separate so the complete bridge plane is available before ground collision. Keep pending scenery, cache ownership, packed storage, bounded scheduling, failure handling, ordered merges and gameplay unchanged.
+
+#### Isolated candidates
+
+[gc_probe.py](gc_probe.py) selects [terrain candidates](tools/terrain_candidates.py) only in isolated comparison processes, before installing identical timing hooks. No server switch or benchmark runs at startup.
+
+| Variant | Decode | Application |
+|---|---|---|
+| `stage6` | Accepted | Accepted |
+| `decode` | Flat cursor and flag accumulation | Accepted |
+| `apply` | Accepted | Zone-local writes |
+| `both` | Flat cursor and flag accumulation | Zone-local writes |
+
+- Decode traverses the 16,384 packed indexes once, reads big-endian opcodes directly, combines rule bits locally and writes flags at most once per tile. Only ground tiles with a nonzero final overlay require a water predicate. A later zero overlay preserves accumulated colour.
+- Application reads the plane-1 view by local index. Two immutable 4,096-byte tables map that index to a zone and its collision slot. Temporary references for current and lower planes avoid repeated dictionary lookups. A first nonempty tile allocates its resolved zone, even when its mask is zero. Existing zones are reused. Tile writes retain assignment semantics and the coordinator retains the cross-square OR merge.
+
+[Terrain tests](tests/test_terrain_candidates.py) cover flag combinations, one-byte heights, water edges, repeated overlays, truncation, bridge columns, plane transitions, zone boundaries, existing collision, occupancy, failure and restoration. [Comparison tests](tests/test_worker_comparison.py) cover one report, isolated processes, matching controls, repeats and invalid data. A functional Linux CPython 3.12 check on 48 cache-2796 squares matched all 786,432 tile bytes and ground water. All eight scenarios matched 6,198 ordered zones with 396,672 masks, 151,531 placement keys, 39,436 wall keys, packed records and offsets, 27 water bitsets and square readiness. Full-world verification and performance remain pending.
+
+#### Windows comparison
+
+**Next action** — Run once from the project root and return the printed `rsprox-py/logs/gc-world-compare-terrain-*.txt` file.
 
 ```powershell
-py -V:3.15t gc_probe.py web --cache cache
+py -V:3.15t gc_probe.py world --cache cache --compare-terrain
 ```
 
-- Confirm `Static world preparation workers=4 source=automatic` in the startup log and the saved `gc-web-*.txt` report. Check `GIL=0`.
-- Exercise movement, region transitions and returns, teleports, doors, stairs, bridges, collision, NPC movement, combat, projectile blocking, sailing, instance entry and exit, rotated rooms and slot reuse. Check for stale scenery or collision after reuse.
-- Compare against Stage 5 median/p95 tick work of 5.00/10.80 ms, median tick interval of 599.70 ms, maximum normal rebuild of 0.30 ms and instance rebuild of 0.75 ms. Check GC pauses and intervals of at least 625 ms separately.
-- Require `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`. Stop with Ctrl+C and review the final report before considering Stage 7.
+Each variant runs first in the sequential group and again in the four-worker group. The report compares startup and terrain wall times with Stage 6 at the same worker count. Decode and application totals overlap across threads. Do not add them to wall time. Review retained and peak RSS, private commit, GC collections and pauses alongside timings. Optional `--repeat 2` reverses order for the second round and reports medians.
 
-### Stage 7 — Optimise remaining measured costs
+- [x] Gate comparisons on the three accepted SHA-256 values above, readiness, coverage and zero failures. Exclude invalid cases and suppress comparisons without valid controls.
+- [ ] Review Windows results before adopting either candidate. Retain only demonstrated improvements with acceptable memory and correctness. Leave the production cap at four. Defer scenery and tick-loop changes.
 
-- [ ] Investigate flat tile traversal, cached bridge flags, fewer per-tile calls and batched zone writes.
+### Later substages — Deferred
+
 - [ ] Evaluate reusing definitions for consecutive placements of one object ID and reducing temporary tuple allocations.
 - [ ] Consider persistent processed data only if startup remains problematic. Define invalidation for cache changes, object definitions, collision rules and water classification before introducing it.
 
@@ -422,4 +472,4 @@ py -V:3.15t gc_probe.py web --cache cache
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 6 for local verification and explicit approval before Stage 7. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 7A implementation for Windows results. Defer scenery optimisation and later substages. Keep revision 243 as the sole target and leave unrelated systems unchanged.

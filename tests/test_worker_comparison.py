@@ -15,9 +15,9 @@ from tests.test_static_world import disk_fixture
 
 
 def trial(workers, wall=10000):
-    coverage = dict(gc_probe.WORLD_BASELINE, water_sha256='a' * 64, scenery_sha256='b' * 64,
+    coverage = dict(gc_probe.WORLD_BASELINE,
                     empty_scenery=10, gil=int(getattr(sys, '_is_gil_enabled', lambda: True)()))
-    metrics = dict(wall=wall, terrain=wall * .6, scenery=wall * .3,
+    metrics = dict(wall=wall, terrain=wall * .6, scenery=wall * .3, decode=10, apply=5,
                    rss=(300 + workers) << 20, peak=(330 + workers) << 20, private=400 << 20,
                    collections=12, pause=140, longest=26, outstanding=workers * 2)
     for phase in ('terrain', 'scenery'):
@@ -41,7 +41,7 @@ class WorkerComparisonTests(unittest.TestCase):
         self.assertIn(str(report), output.getvalue())
         return report.read_text(encoding='utf-8'), output.getvalue()
 
-    def test_fresh_interpreters_same_cache_one_report(self):
+    def fixture_comparison(self):
         references = disk_fixture(self.root, sample())
         launch = subprocess.run
         counts = []
@@ -60,6 +60,10 @@ class WorkerComparisonTests(unittest.TestCase):
         with (patch('subprocess.run', fixture_child),
               patch.object(gc_probe, 'WORLD_BASELINE', dict(archive5=6, ready_squares=5, world_ready=1))):
             report, output = self.compare()
+        return counts, report, output
+
+    def test_fresh_interpreters_same_cache_one_report(self):
+        counts, report, output = self.fixture_comparison()
         self.assertEqual(counts, [0, 1, 2, 4, 6, 8, 12])
         self.assertEqual(report.count('pid='), 7)
         for field in ('scenery_sha256=', 'water_sha256=', 'masks_sha256=', 'GC generations_',
@@ -70,6 +74,48 @@ class WorkerComparisonTests(unittest.TestCase):
         self.assertIn('Median worker utilisation', report)
         self.assertIn('Fastest valid', output)
         self.assertNotIn('coordinator ms', output)
+
+    def test_terrain_comparison_real_children_share_control_and_report(self):
+        self.args[-1] = '--compare-terrain'
+        counts, report, output = self.fixture_comparison()
+        self.assertEqual(counts, [0] * 4 + [4] * 4)
+        self.assertEqual(report.count('pid='), 8)
+        self.assertIn('decode_ms  apply_ms', report)
+        self.assertIn('Stage 7A medians', output)
+        for n in (0, 4):
+            for name in ('stage6', 'decode', 'apply', 'both'):
+                self.assertEqual(report.count(f'workers={n} variant={name}'), 1)
+        for key in ('masks_sha256', 'water_sha256', 'scenery_sha256'):
+            values = [item for item in report.split() if item.startswith(key + '=')]
+            self.assertEqual(len(values), 8)
+            self.assertEqual(len(set(values)), 1)
+
+    def test_terrain_savings_use_matching_workers_and_exclude_failed_repeats(self):
+        self.args[-1] = '--compare-terrain'
+        calls = []
+
+        def run(directory, n, variant):
+            calls.append((n, variant))
+            result = trial(n, (30000 if n == 0 else 15000) - (0 if variant == 'stage6' else 2000))
+            if n == 4 and variant == 'apply' and len(calls) > 8:
+                result['coverage']['scenery_sha256'] = '1' * 64
+            return result
+
+        with patch.object(gc_probe, 'run_trial', run):
+            report, output = self.compare('--repeat', '2', expected=1)
+        self.assertEqual(calls[8:], calls[:8][::-1])
+        self.assertIn('workers=4 apply excluded', report)
+        self.assertIn('scenery_sha256 expected', report)
+        self.assertEqual(output.count('saved +2.000 s world, +1.200 s terrain'), 5)
+
+    def test_terrain_failure_of_four_worker_control_blocks_its_comparisons(self):
+        self.args[-1] = '--compare-terrain'
+        cases = [trial(n) for n in (0, 4) for _ in range(4)]
+        cases[4]['coverage']['water_sha256'] = '0' * 64
+        with patch.object(gc_probe, 'run_trial', side_effect=cases):
+            report, output = self.compare(expected=1)
+        self.assertIn('workers=4 no comparison', report)
+        self.assertEqual(output.count('saved +0.000 s world'), 3)
 
     def test_invalid_control_stops_without_ranking_or_child_reports(self):
         report, output = self.compare(expected=1)  # Real child, empty cache.
@@ -85,6 +131,7 @@ class WorkerComparisonTests(unittest.TestCase):
                 del result['coverage'][key]
                 self.assertIn(key, ' '.join(gc_probe.trial_errors(result, 2, control)))
         for key, bad in [('masks_sha256', '1' * 64), ('water_sha256', ''), ('scenery_sha256', 'bad'),
+                         ('water_sha256', '1' * 64), ('scenery_sha256', '2' * 64),
                          ('world_ready', 0), ('failed', 1), ('incomplete', 1)]:
             result = trial(0)
             result['coverage'][key] = bad
@@ -96,7 +143,7 @@ class WorkerComparisonTests(unittest.TestCase):
     def test_reverse_rounds_median_invalid_repeat_and_child_failure(self):
         calls = []
 
-        def run(directory, n):
+        def run(directory, n, variant):
             index = calls.count(n)
             calls.append(n)
             if n == 8 and index == 0:
@@ -112,7 +159,7 @@ class WorkerComparisonTests(unittest.TestCase):
         order = list(gc_probe.WORKER_COUNTS)
         self.assertEqual(calls, order + order[::-1] + order)
         self.assertIn('empty_scenery expected 10, got 11', report)
-        self.assertIn('water_sha256 expected ' + 'a' * 64 + ', got ' + 'f' * 64, report)
+        self.assertIn('water_sha256 expected ' + gc_probe.WORLD_BASELINE['water_sha256'] + ', got ' + 'f' * 64, report)
         self.assertIn('child crashed', report)
         self.assertIn('Excluded workers (invalid or incomplete): 8, 12', output)
         self.assertIn('Fastest valid: workers=4, 10.000 s, 3.00x sequential', output)
@@ -139,7 +186,7 @@ class WorkerComparisonTests(unittest.TestCase):
         self.assertNotIn('Fastest valid', output)
 
     def test_options_are_separate_from_individual_runs(self):
-        for args in (self.args + ['--workers', '0'], self.args + ['--collision-runs', '2'],
+        for args in (self.args + ['--compare-terrain'], self.args + ['--workers', '0'], self.args + ['--collision-runs', '2'],
                      self.args + ['--repeat', '0'], self.args[:-1] + ['--repeat', '1']):
             with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 gc_probe.world_main(args)
