@@ -344,7 +344,9 @@ export class SceneBuffer {
             if (end === start) return;
             target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane, ...(allPlanes ? {planeCullLevel: level} : {})});
         }
+        const endCutouts = globalThis.sceneProbe?.span("gapCutouts");
         const sceneryCutouts = fillTerrainGaps && level === 0 ? findSceneryCutouts(scene, groundLocations) : null;
+        endCutouts?.();
         const floorLevels = [level];
         if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
             floorLevels.push(level + 1);
@@ -502,9 +504,12 @@ export class SceneBuffer {
             cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
                 ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
         }
+        const endGaps = globalThis.sceneProbe?.span("gapPacking");
         const gapOffset = vertices.length / 9 * 4;
         for (const range of gapRanges) range.offset += gapOffset;
         for (const value of gapVertices) vertices.push(value);
+        endGaps?.();
+        globalThis.sceneProbe?.count("gap.vertices", gapVertices.length / 9);
         return ranges.concat(gapRanges);
     }
 

@@ -104,7 +104,10 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                     resolve(request.result);
                 };
                 request.onerror = () => reject(request.error);
-                request.onblocked = () => resolve(undefined);
+                request.onblocked = () => {
+                    globalThis.sceneProbe?.count("storage.blocked");
+                    resolve(undefined);
+                };
             });
         }
         return opening;
@@ -113,28 +116,45 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
     let purged = false;
 
     async function readSquare(key) {
+        const layer = globalThis.sceneProbe && (key.startsWith(sourcePrefix) ? "source." : "mesh.");
+        const end = globalThis.sceneProbe?.span(layer + "read");
+        globalThis.sceneProbe?.count(layer + "read.attempt");
         try {
             const db = await open();
-            if (!db) return;
+            if (!db) {
+                globalThis.sceneProbe?.count(layer + "disabled");
+                return;
+            }
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const entry = await requestResult(tx.objectStore("meshes").get(key));
             if (entry) tx.objectStore("sizes").put({key, used: Date.now()});
+            globalThis.sceneProbe?.count(layer + (entry ? "hit" : "miss"));
             return entry;
         } catch {
             // A failed read is a cache miss.
+            globalThis.sceneProbe?.count(layer + "readFailed");
+        } finally {
+            end?.();
         }
     }
 
     async function writeSquare(key, entry) {
+        const layer = globalThis.sceneProbe && (key.startsWith(sourcePrefix) ? "source." : "mesh.");
+        const end = globalThis.sceneProbe?.span(layer + "write");
+        globalThis.sceneProbe?.count(layer + "write.attempt");
         try {
             const db = await open();
-            if (!db) return;
+            if (!db) {
+                globalThis.sceneProbe?.count(layer + "disabled");
+                return;
+            }
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
             // IndexedDB clones the full entry before any filtering or transfer.
             meshes.put(entry, key);
             sizes.put({key, used: Date.now()});
             function drop(old) {
+                globalThis.sceneProbe?.count(layer + (old.startsWith(sourcePrefix) || old.startsWith(terrainPrefix) ? "evictCapacityAttempt" : "purgeAttempt"));
                 meshes.delete(old);
                 sizes.delete(old);
             }
@@ -157,8 +177,12 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                 tx.onabort = () => reject(tx.error);
             });
             purged = true;
+            globalThis.sceneProbe?.count(layer + "committed");
         } catch {
             // A quota error or disabled storage must not prevent rendering.
+            globalThis.sceneProbe?.count(layer + "writeFailed");
+        } finally {
+            end?.();
         }
     }
 

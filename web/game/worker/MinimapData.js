@@ -20,7 +20,10 @@ function pngChunk(type, bytes) {
 }
 
 export async function loadMinimapBlob(renderer, square, level, neighbors, borderSize = 0) {
+    const endRaster = globalThis.sceneProbe?.span("raster");
     const pixels = await renderer.renderMinimap(square, level, neighbors);
+    endRaster?.();
+    const endPng = globalThis.sceneProbe?.span("png");
     const width = (square.size ?? 64) * 4;
     const border = borderSize * 4;
     const size = width - border * 2;
@@ -43,6 +46,8 @@ export async function loadMinimapBlob(renderer, square, level, neighbors, border
     header[8] = 8;
     header[9] = 2;
     const compressed = await new Response(new Blob([rows]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
-    return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", header),
+    const result = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", header),
         pngChunk("IDAT", new Uint8Array(compressed)), pngChunk("IEND", new Uint8Array())], {type: "image/png"});
+    endPng?.();
+    return result;
 }

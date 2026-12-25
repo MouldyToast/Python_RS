@@ -85,6 +85,7 @@ export class WebGLMapSquare {
 
     static prepareLoad(host, data) {
         const sources = mapGeometrySources(data);
+        globalThis.sceneProbe?.upload(data, "prepare", {bytes: sources.reduce((n, source) => n + source.data.byteLength, 0)});
         if (sources.reduce((bytes, source) => bytes + source.data.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES) return true;
         let upload = this.pendingGeometry.get(data);
         if (!upload) {
@@ -92,6 +93,7 @@ export class WebGLMapSquare {
                 source => source.index ? host.createIndexBuffer(null, source.data.byteLength)
                     : host.createBuffer(source.data.byteLength, true), host.writeBuffer, host.releaseBuffer);
             this.pendingGeometry.set(data, upload);
+            if (globalThis.sceneProbe) upload.probeData = data;
         }
         try {
             return upload.step();
@@ -484,6 +486,7 @@ export class WebGLMapSquare {
     }
 
     delete(replacement) {
+        globalThis.sceneProbe?.event("release", {bytes: this.bytes, replaced: !!replacement, parent: globalThis.sceneProbe.owners.get(this)});
         this.deleted = true;
         for (const group of this.sceneryBuffers ?? []) {
             this.host.gl.deleteBuffer(group.indexBuffer);

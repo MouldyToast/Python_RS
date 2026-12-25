@@ -48,9 +48,12 @@ Run the desired command from the repository root with an existing cache. Each pr
 | World preparation with four threads | `py -V:3.15t gc_probe.py world --cache cache --workers 4` |
 | Consolidated worker comparison | `py -V:3.15t gc_probe.py world --cache cache --compare-workers` |
 | Five repeats of collision and routing workloads after preparation | `py -V:3.15t gc_probe.py world --cache cache --collision-runs 5` |
-| WebGL gameplay | `py -V:3.15t gc_probe.py web --cache cache` |
+| WebGL browser scene baseline | `py -V:3.15t browser_probe.py` |
+| Server timing during WebGL gameplay | `py -V:3.15t gc_probe.py web --cache cache` |
 | Native server gameplay | `py -V:3.15t gc_probe.py main --cache cache` |
 
 Offline world runs use their own worker counts. The [worker comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
 
-Both gameplay profilers use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
+For the [Stage 1 browser baseline](Python_RS-WebGL-TSPS-Scene-Loading-Plan.md#8-stage-1-diagnostic-design), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Keep the printed `browser-scene-*.json` report. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
+
+Both `gc_probe.py` gameplay modes use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.

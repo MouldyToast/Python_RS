@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Status — planning only.** This review authorises no implementation. Existing browser features are mapped below. Stage 1 awaits approval to instrument the existing client. The owner runs Windows performance and integrated visual checks. No browser speedup or current visual defect is established here.
+**Status — Stage 1 diagnostics only.** Windows measurements and owner acceptance are pending. Leave all optimisations on hold. The working path runs from the optional launcher through the loopback server, page, pool and workers to the existing grid publication and draw. Collect bounded events first, correlate jobs and actual passes next, then check cancellation, disabled behaviour and shutdown against the unchanged client.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next-session prompt](#copy-ready-prompt-for-the-next-authorised-session)
 
@@ -28,7 +28,7 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 | Objective | Still valid. Preserve Python_RS integration, existing art, interaction and movement. Scope one scene to an ordinary successful attempt. |
 | What prompted the work | Still accurate for the cold cache path. The optional normal border accounts for eight of the 36 scenery visits. Source and mesh hits are independent. |
 | Reference execution flow | Accurate with qualifications. Storage is conditional, sparse failures can restart work, and installation and active-grid publication are separate. |
-| Stage 1 | Open. FPS, server asset logs and specialised capture scripts already exist. They lack a joined request-to-draw trace. |
+| Stage 1 | Diagnostics implemented. The joined request-to-draw baseline awaits Windows measurements and owner acceptance. |
 | Stage 2 | Partial. Affinity, two cache checks, cancellation and upload gating exist. A source-dependent key blocks early lookup. Resolve the key and consumer dependencies before merging jobs. |
 | Stage 3 | Partial. Padded terrain, empty fill, normals and instance composition exist. Ordinary scenery, shadows and collision still follow separate paths. |
 | Stage 4 | Partial. Existing collision output, picks, PNGs, tracks and icons must survive. Distinguish world-map archive rendering from scene icon extraction. |
@@ -238,13 +238,32 @@ Follow [zone replay and transient processing](https://github.com/MouldyToast/Pyt
 
 ## 8. Stage 1 diagnostic design
 
-**Proposed single launch, unavailable at the reviewed commit**
+**Stage 1 launch from the repository root**
 
 ```powershell
 py -V:3.15t browser_probe.py
 ```
 
-Keep `py -V:3.15t start.py` unchanged. Reuse [web.run](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/web/__main__.py#L16-L35) and the same browser origin, cache, settings and interaction flow. The owner plays normally, then stops with Ctrl+C. Print the local URL, a short summary and a single `rsprox-py/logs/browser-scene-YYYYMMDD-HHMMSS-<run>.json` path. The report contains a concise summary, scenario segments, distributions and bounded correlated traces. No second checkout, historical runtime, external telemetry or mandatory browser automation.
+[browser_probe.py](browser_probe.py) uses the normal WebGL server, cache discovery and default port 8080. Leave `start.py`, server worker selection and the browser settings alone. Use the printed URL in your usual browser. Record any visible pause or incorrect content and its location. Keep the tab open and press Ctrl+C once in the terminal to save one `rsprox-py/logs/browser-scene-YYYYMMDD-HHMMSS-<run>.json` file. Repeat with the same origin. Keep every report. Avoid clearing site data.
+
+**First route.** Start in Lumbridge, enter the world and wait for the minimap. Walk and run east past the rock pools across X=3264 near Y=3229, turn the camera and return. Change floors and open a door. Travel away and return, then log out and back in. Revisit after a longer trip if `evict` remains zero. Check section 10 for follow-up routes. Repeat normal play via `start.py` to check for visible probe overhead. Optional `--scenario` labels are `startup`, `travel`, `edits`, `actors` and `instance`.
+
+### Reading schema 1
+
+[The observer](tools/browser_probe.mjs) runs only on the probe server. [The reducer](tools/browser_report.py) runs off the game loop. Each page connection has its own event IDs and time origin. The run ID and page index scope IDs across reloads. Only the local probe receives the measurements. The report includes coordinates, platform, browser and GPU details. It excludes login fields, game packets, player names and asset contents.
+
+| Question | Where to look |
+| --- | --- |
+| Did the capture finish? | Check `errors`, page `final`, `dropped`, `sequenceGaps`, open jobs, requests and holds. A missing final batch means the tail is uncertain. A forced process kill can prevent output. |
+| What did the player wait for? | `transitions` starts at a changed required set, player square, grid revision or refresh. `playerDrawMs` and `viewDrawMs` require a visible, unmasked and unheld draw with current resident data. Missing, stale or superseded views can remain unfinished. `publishMs` can precede the first draw. Welcome time can include waiting for Play. |
+| Which request finished last? | `lastRequired` links to `requests` and the underlying jobs in `trace`. Read queue, send and reply timestamps per attempt, then materials, upload, install, publication and draw. Carried requests can predate the grid. The latest required completion estimates the blocking path. Concurrent work, optional actors and offscreen preparation can overlap. |
+| Which work ran? | Compare resident keys, `recent`, `source`, `mesh`, `mapArchive`, `range`, `chunk` and `path` counts. `bothMiss` means both persistent reads missed. Check DAT2 separately. A restored mesh can still need a source job. `returnAfterEviction` requires a recorded resident eviction. Read worker reply counters by consumer and attempt, including incomplete traversals, overlaps and failures. |
+| Where did time go? | Page `ms` uses nearest rank. `callbackGap` includes paced callbacks. `renderSpacing` spans active world draws. `submit.*` measures render function time including any upload work. Phase totals are per worker reply or browser sampling interval and can nest. `phase.flush` samples the preceding telemetry flush only. Asset times use the local server clock. |
+| How much was retained? | Buffer counts deduplicate known backing stores within one message. Shared sends may reference the same memory repeatedly. Mesh estimates, worker chunk peaks, live minimap URLs, upload bytes, storage estimates and optional JS heap samples have different coverage. Do not sum them. |
+
+The collector flushes every 500 ms, on visibility changes, page hide and shutdown. Shutdown allows one second for acknowledgements. Each page keeps the latest 12,000 non-frame events, 1,200 frame records, 512 requests and transitions, and 120,000 samples per distribution. Lifetime counts, maxima and strict threshold totals survive rollover. Inspect the window and loss fields. A single matching complete repeat can be paired by commit, environment, route, settings and observed cache counts. No result is automatically accepted or ranked.
+
+**Limits.** First draw is a readiness proxy. Confirm actual pixels, actors, movement and minimap behaviour in game. The probe measures CPU submission and worker elapsed time, including waits. GPU execution, physical presentation, total heaps and hardware utilisation remain unknown. Gap packing and cutouts are measured separately while per-tile work stays inside terrain time. Untimed object graphs and unobserved buffers are excluded. Worker overlap can mix shared archive counters. The first policy exchange and subsequent replies bound clock uncertainty. Keep inter-context timings separate when clocks disagree. Instance and deck events are separate from ordinary grid completion.
 
 ### Reuse and instrumentation limits
 
@@ -280,7 +299,7 @@ For an authorised implementation, commit and push only the verified stage to `re
 
 ### Stage 1 — Establish the unmodified browser baseline
 
-**Scope.** Use section 8. Current FPS, asset and specialised tools lack joined measurements. Reference [TSPS queue timestamps](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/streaming2.ts#L193-L265) and [worker profiling](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/RenderDataWorker.ts#L436-L504). Instrument the existing launcher boundary, `MapManager`, worker pool, worker, cache/index readers, `SceneBuilder`, `SdMapDataLoader`, scheduler and frame/upload functions mapped in sections 3–4. Add no optimisation.
+**Scope.** Use section 8. The opt-in probe joins the previously separate browser measurements. Reference [TSPS queue timestamps](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/streaming2.ts#L193-L265) and [worker profiling](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/RenderDataWorker.ts#L436-L504). Instrument the existing launcher boundary, `MapManager`, worker pool, worker, cache/index readers, `SceneBuilder`, `SdMapDataLoader`, scheduler and frame/upload functions mapped in sections 3–4. Add no optimisation.
 
 1. Define the report and event IDs. Implement opt-in activation and reliable local collection first.
 2. Join the two jobs, cache outcomes, actual traversals, worker dispatch and end-to-end draw. Add ownership, frame and error summaries.
@@ -386,37 +405,15 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Unresolved questions and deferred work
 
-- Which operation dominates a real Windows hitch, and does the answer change between cold entry and a restored square? No browser timings were gathered here.
+- Which operation dominates a real Windows hitch, and does the answer change between cold entry and a restored square? Local Windows measurements remain pending.
 - What is the smallest complete resident projection after removing normal source jobs? Check height, actor, variant, interaction, update and late-floor consumers before fixing the format.
 - Does the current normal-border predicate cover every transformed neighbour? Compare shared seams and suppressed placements to the pinned result. Test partial-failure publication and cancellation unwind before sharing mutable state.
 - Which scene-derived world-map icons have a live JS consumer beyond archive icons? Which occupancy overlays are needed locally? Resolve with caller evidence before adding state.
 - Verify how often policy, asset fallback and worker reinitialisation change the effective cache path. Determine timer, memory and storage API support on the owner's browser. Leave unsupported data explicitly unknown.
 - Keep native gameplay, protocol redesign, new server caches, extra parallelism, HD materials, renderer rewrites, broad renaming and unrelated refactors outside this plan.
 
-### Copy-ready prompt for the next authorised session
+### Next action — review Stage 1 evidence
 
-```text
-Implement Stage 1 only of Python_RS-WebGL-TSPS-Scene-Loading-Plan.md.
-Work exclusively on MouldyToast/Python_RS branch rev243_pure_python.
-Fetch first, record the full HEAD and preserve concurrent work. Read AGENTS.md,
-the skills checkpoint, this whole plan and the accepted static-world plan.
-Compare current sources with f17644d44c718418c588f10806210b44a25022f5.
-Keep TSPS client a9988abcad324ebf8cd134a4b7540079e04939ef pinned.
-Preserve revision 243, cache 2796, both clients and the existing launch workflow.
+Review the owner’s Windows reports and visual observations against sections 8 and 10. Keep the original files and compare equivalent cases separately. Report instrumentation gaps and any perturbation. Stop for acceptance before any optimisation. Stage 2 has no implementation approval.
 
-Build the separate opt-in browser baseline described in section 8.
-Use py -V:3.15t browser_probe.py where practical. Keep ordinary start.py
-unchanged. Normal interactive gameplay should yield one timestamped report
-and a concise summary. Link requests, attempts, source and terrain jobs,
-worker activity, archive passes, cache outcomes, uploads, held frames and
-the first correct draw. Label unknowns, estimates and clock limitations.
-Keep gc_probe.py, world preparation and its automatic four-worker cap intact.
-Do not optimise, change scheduling, alter cache identity, change visual
-quality, add end-user dependencies or start Stage 2.
-
-Run appropriate automated functional, disabled-path and integration checks.
-Report the exact commit, differences, failures, skips and remaining gaps.
-Push only verified Stage 1 work to rev243_pure_python and verify the remote.
-Give me one launch command and a short route checklist. I will run Windows
-performance and integrated visual tests. Stop and wait for my results.
-```
+The diagnostic work started from `0b19c34758ecb8c2a7c99fa796e6f36dd104ead5`. The client comparison remains pinned to `a9988abcad324ebf8cd134a4b7540079e04939ef`. The refreshed TSPS main observed during Stage 1 was `9be5c7ba554df99147f7af56f3dcbf5e419d6f78`.

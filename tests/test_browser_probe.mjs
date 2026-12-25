@@ -1,0 +1,107 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buffers, PageProbe, WorkerProbe } from "../tools/browser_probe.mjs";
+import { createMapSquareCache } from "../web/game/worker/MapSquareCache.js";
+import { MapManager } from "../web/game/MapManager.js";
+import { RenderDataWorkerPool } from "../web/game/worker/RenderDataWorkerPool.js";
+
+test("disabled import leaves the page untouched and worker messages unchanged", async t => {
+    assert.equal(globalThis.sceneProbe, undefined);
+    const messages = [];
+    globalThis.Worker = class {
+        postMessage(message) {
+            messages.push(message);
+            queueMicrotask(() => this.onmessage({data: {id: message.id, result: 42}}));
+        }
+        terminate() {}
+    };
+    t.after(() => delete globalThis.Worker);
+    const pool = new RenderDataWorkerPool(1, new AbortController().signal);
+    const input = {square: [50, 50]};
+    assert.equal(await pool.queueLoad("square", input), 42);
+    assert.deepEqual(messages, [{id: 1, operation: "load", payload: {loader: "square", input}}]);
+    pool.terminate();
+});
+
+test("aliases, shared backing and transfer lists count once without detaching", () => {
+    const vertices = new Uint8Array(32);
+    const shared = new SharedArrayBuffer(20);
+    const data = {vertices, other: vertices.subarray(4), shared, chunk: new Int8Array(shared)};
+    assert.deepEqual(buffers(data), {cloned: 32, shared: 20, moved: 0, transferCount: 0});
+    assert.deepEqual(buffers(data, [vertices.buffer]), {cloned: 0, shared: 20, moved: 32, transferCount: 1});
+    assert.equal(vertices.length, 32);
+});
+
+test("installed, masked, held, hidden, invalid and stale frames cannot complete a grid", t => {
+    const events = [];
+    const probe = globalThis.sceneProbe = new PageProbe(e => events.push(e));
+    globalThis.document = {hidden: false};
+    t.after(() => { delete globalThis.document; delete globalThis.sceneProbe; });
+    const key = "50,50";
+    const m = new MapManager(undefined, {signal: new AbortController().signal});
+    m.gridRevision = 1;
+    m.windowKey = key;
+    m.targetMapKeys.add(key);
+    const source = {locRevision: 0};
+    m.activeSquares.set(key, source);
+    m.terrain.set(key, {});
+    probe.grid(m, false);
+    probe.publish(m);
+    const draw = (held = false, masked = false) => probe.draw(m, true, held, masked, false, 0,
+        {orbit: {distance: 10}, getCameraAngles: () => ({yaw: 1, pitch: 2})}, {x: 3202, z: 3210});
+    draw(true);
+    draw(false, true);
+    document.hidden = true;
+    draw();
+    document.hidden = false;
+    m.invalidMapIds.add(key);
+    draw();
+    m.invalidMapIds.clear();
+    source.locRevision = 1;
+    draw();
+    source.locRevision = 0;
+    m.gridTransitionPending = true;
+    draw();
+    assert.equal(events.filter(e => e.type === "viewDraw").length, 0);
+    m.gridTransitionPending = false;
+    draw();
+    draw();
+    assert.deepEqual(events.map(e => e.type), ["grid", "publish", "playerDraw", "viewDraw"]);
+    assert.deepEqual(events[0].resident, [key]);
+});
+
+test("disabled and failing storage remain nonfatal, with distinct outcomes", async t => {
+    const probe = globalThis.sceneProbe = new WorkerProbe();
+    t.after(() => delete globalThis.sceneProbe);
+    probe.receive(1, "load");
+    for (const storage of [null, {open() { throw new Error("unavailable"); }}]) {
+        const cache = createMapSquareCache(storage);
+        assert.equal(await cache.readSquare("terrain:test"), undefined);
+        await cache.writeSquare("terrain:test", {});
+    }
+    const {counts} = probe.reply(1);
+    assert.equal(counts["mesh.disabled"], 2);
+    assert.equal(counts["mesh.readFailed"], 1);
+    assert.equal(counts["mesh.writeFailed"], 1);
+    assert.equal(counts["mesh.committed"], undefined);
+});
+
+test("source retry, mesh, cancellation and late reply keep one request identity", () => {
+    const events = [], probe = new PageProbe(e => events.push(e)), worker = {};
+    const signal = new AbortController().signal, key = "1,2";
+    const manager = new MapManager(undefined, {signal});
+    probe.request(manager, key, signal, {}, "stream");
+    for (const [i, loader] of ["square", "square", "terrain"].entries()) {
+        const job = {loader, signal, input: {square: [1, 2]}};
+        probe.queue(job, 0);
+        if (!i) { probe.cancel(job, "aborted"); continue; }
+        probe.dispatch(job);
+        probe.send(worker, i, "load", job);
+        probe.reply(worker, i, {}, {}, i === 2);
+    }
+    const queue = events.filter(e => e.type === "queue");
+    assert.deepEqual(queue.map(e => e.attempt), [1, 2, 1]);
+    assert.ok(queue.every(e => e.parent === events[0].id));
+    assert.equal(events.at(-1).late, true);
+    assert.equal(events.at(-1).id, queue[2].id);
+});

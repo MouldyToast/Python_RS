@@ -90,6 +90,7 @@ function returnToStart() {
 }
 
 const workerPool = RenderDataWorkerPool.create(getPerformancePolicy().workerCount);
+globalThis.sceneProbe?.event("policy", {preset: getPerformancePolicy().preset, resolution: getPerformancePolicy().sceneResolution});
 const cacheRequest = loadCacheFilesAuto();
 const login = createLoginRenderer(document.querySelector("#login"), {
     onSubmit: startLogin,

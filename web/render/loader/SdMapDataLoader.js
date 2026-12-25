@@ -61,8 +61,10 @@ export async function loadMinimapData(state, input, imageMissing, signal) {
     await Promise.all([locTypes.init(signal), state.mapElementTypeLoader.init(signal)]);
     const {scene, border} = await loadMinimapScene(state, input, signal);
     const vars = VarManager.fromSceneryVars(minimapVars ?? {});
+    const endIcons = globalThis.sceneProbe?.span("icons");
     const {result: minimapIcons, reads} = recordVarReads(vars, tracked => scene.planes.map(plane =>
         extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked)));
+    endIcons?.();
     const result = {minimapIcons, reads};
     if (imageMissing && !locUpdate) {
         result.minimapBlobs = [];
@@ -504,11 +506,13 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     const cornerSamplers = new Map();
     const drawRanges = [];
     if (onlyPlacement === null && includeTerrain) {
+        const endPack = globalThis.sceneProbe?.span("terrainPack");
         const terrainLevels = allPlanes ? scene.planes.map((_, index) => index) : [level];
         for (const terrainLevel of terrainLevels) {
             drawRanges.push(...yield* buffer.addTerrainSteps(scene, terrainLevel, layers, height, vertices,
                 cornerSamplers, roofCutawayGeometry, allPlanes, level, instance, !worldEntity));
         }
+        endPack?.();
     }
     const terrainEnd = vertices.length;
     const floor = addSceneModels && includeTerrain ? Float32Array.from(vertices) : undefined;
@@ -670,7 +674,9 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             for (const border of scene.normalBorders ?? []) {
                 for (const placement of border.locations) neighbors.push(preparePlacement(placement, true, border));
             }
+            const endNormals = globalThis.sceneProbe?.span("normals");
             mergeSceneNormals(neighbors);
+            endNormals?.();
         }
     }
 
@@ -1061,11 +1067,13 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
         }
         const signature = parts.join(";");
         const stored = previous?.get(key);
+        globalThis.sceneProbe?.count(!stored ? "chunk.miss" : stored.signature === signature ? "chunk.match" : "chunk.reject");
         let fragment = stored?.signature === signature ? stored.fragment : undefined;
         if (!fragment) {
             const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: [], sceneryRanges: []};
             yield* buildModels(models, addSceneModel, output, true);
             fragment = buildChunk(output);
+            globalThis.sceneProbe?.count("chunk.rebuilt");
         }
         const offsets = sceneBuffer.appendFragment(fragment, models.map(model => model.index));
         next.set(key, {signature, fragment, ...offsets});

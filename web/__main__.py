@@ -13,7 +13,7 @@ from net.browser_server import serve_browser
 from net.crypto import get_modulus_hex
 
 
-async def run(cache, port, scene_dir, asset_workers=2):
+async def run(cache, port, scene_dir, asset_workers=2, *, probe=None):
     create_directories()
     cache = await asyncio.to_thread(prepare_cache, cache)
     server = await start_server(str(cache))
@@ -27,9 +27,15 @@ async def run(cache, port, scene_dir, asset_workers=2):
         gc.set_threshold(max(gc_thresholds[0], 100_000), *gc_thresholds[1:])
         async with serve_browser(
             port, server.port, int(get_modulus_hex(server.rsa_key), 16),
-            scene_dir, server.game, cache_dir=cache, asset_workers=asset_workers,
+            scene_dir, server.game, cache_dir=cache, asset_workers=asset_workers, probe=probe,
         ) as browser:
-            await browser.wait_closed()
+            if probe:
+                probe.ready(port, server.game, asset_workers)
+            try:
+                await browser.wait_closed()
+            finally:
+                if probe:
+                    await probe.drain()
     finally:
         try:
             await server.stop()

@@ -51,14 +51,17 @@ export class SceneChunkCache {
             } else size += fragment.byteLength;
         }
         for (const buffer of buffers) size += buffer.byteLength;
+        if (size > this.maxBytes) globalThis.sceneProbe?.count("chunk.oversize");
         if (size > this.maxBytes) return;
         this.squares.set(squareId, {chunks, size});
         this.bytes += size;
         for (const [id, square] of this.squares) {
             if (this.squares.size <= this.maxSquares && this.bytes <= this.maxBytes) break;
+            globalThis.sceneProbe?.count(this.squares.size > this.maxSquares ? "chunk.evictCount" : "chunk.evictBytes");
             this.bytes -= square.size;
             this.squares.delete(id);
         }
+        globalThis.sceneProbe?.peak("chunk.retainedBytes", this.bytes);
     }
 
     clear() {

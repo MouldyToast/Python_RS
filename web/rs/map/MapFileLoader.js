@@ -7,10 +7,18 @@ export class MapFileLoader {
     }
 
     async getTerrainData(mapX, mapY) {
-        return (await this.mapIndex.getArchive(getMapSquareId(mapX, mapY)))?.get(0);
+        const end = globalThis.sceneProbe?.span("terrainFile");
+        const data = (await this.mapIndex.getArchive(getMapSquareId(mapX, mapY)))?.get(0);
+        end?.();
+        globalThis.sceneProbe?.count(data ? "terrain.available" : "terrain.missing");
+        return data;
     }
 
     async getLocData(mapX, mapY) {
-        return (await this.mapIndex.getArchive(getMapSquareId(mapX, mapY)))?.get(1);
+        const end = globalThis.sceneProbe?.span("locFile");
+        const data = (await this.mapIndex.getArchive(getMapSquareId(mapX, mapY)))?.get(1);
+        end?.();
+        globalThis.sceneProbe?.count(data ? "loc.available" : "loc.missing");
+        return data;
     }
 }

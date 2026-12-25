@@ -63,6 +63,7 @@ export class GameRenderer extends Renderer {
 
     registerMinimapSource(square, input) {
         this.minimapSources.set(square, input);
+        if (globalThis.sceneProbe) globalThis.sceneProbe.owners.set(input.scene, square);
         this.minimapRequests.delete(square);
     }
 
@@ -84,14 +85,21 @@ export class GameRenderer extends Renderer {
             !this.minimapView?.instanceMap && manager.terrain.get(key) === square;
         let requests = this.minimapRequests.get(square);
         if (!requests) this.minimapRequests.set(square, requests = new Map());
-        if ((requests.get(level) ?? 0) > Date.now()) return;
+        if ((requests.get(level) ?? 0) > Date.now()) {
+            globalThis.sceneProbe?.count("minimap.suppressed");
+            return;
+        }
         requests.set(level, Infinity);
         const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
             this.minimapRequests.get(square) === requests && attached();
         try {
             const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
-            if (!isCurrent()) return;
+            if (!isCurrent()) {
+                globalThis.sceneProbe?.upload(result, "floorDiscard", {key, level});
+                return;
+            }
             if (result?.blob && result.brightness === this.osrsClient.brightness) {
+                globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
                 this.osrsClient.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
                 this.osrsClient.onMinimapRender?.(true);
                 return;

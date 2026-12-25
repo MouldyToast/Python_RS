@@ -357,6 +357,7 @@ export class OsrsClient {
         if (!url) return;
         this.minimapImageUrls.set(key, url);
         const limit = isTouchDevice ? OsrsClient.MAX_MINIMAP_URLS_MOBILE : OsrsClient.MAX_MINIMAP_URLS;
+        globalThis.sceneProbe?.event("minimap", {key: [mapX, mapY].join(","), level, live: this.minimapImageUrls.size});
         if (this.minimapImageUrls.size > limit) {
             this.releaseMinimapImageUrl(this.minimapImageUrls.keys().next().value);
         }
@@ -367,6 +368,7 @@ export class OsrsClient {
         if (!url) return;
         this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
         URL.revokeObjectURL(url);
+        globalThis.sceneProbe?.count("url.released");
         this.minimapImageUrls.delete(key);
     }
 

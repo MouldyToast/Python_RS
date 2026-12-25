@@ -6,8 +6,9 @@ function spawnWorker(signal) {
     const pending = new Map();
     let nextId = 0;
     let failure;
-    worker.onmessage = ({ data: { id, error, result } }) => {
+    worker.onmessage = ({ data: { id, error, result, probe } }) => {
         const request = pending.get(id);
+        globalThis.sceneProbe?.reply(worker, id, result, probe, !request);
         if (!request) return;
         pending.delete(id);
         request.cleanup();
@@ -18,6 +19,7 @@ function spawnWorker(signal) {
         if (failure) return;
         failure = error;
         signal.removeEventListener("abort", abort);
+        globalThis.sceneProbe?.stop(worker, error.name);
         worker.terminate();
         for (const request of pending.values()) {
             request.cleanup();
@@ -39,9 +41,11 @@ function spawnWorker(signal) {
                 const cancel = () => {
                     pending.delete(id);
                     cleanup();
+                    globalThis.sceneProbe?.event("abort", {worker: globalThis.sceneProbe.workers.get(worker)?.worker, message: id});
                     worker.postMessage({ id, operation: "cancelLoad" });
                     reject(requestSignal.reason);
                 };
+                globalThis.sceneProbe?.send(worker, id, operation, payload);
                 worker.postMessage({ id, operation, payload });
                 pending.set(id, { resolve, reject, cleanup });
                 requestSignal?.addEventListener("abort", cancel, { once: true });
@@ -87,9 +91,11 @@ export class RenderDataWorkerPool {
         this.actors.clear();
         for (const job of this.queue.splice(0)) {
             job.signal?.removeEventListener("abort", job.cancel);
+            globalThis.sceneProbe?.cancel(job, "Cache replaced");
             job.reject(new DOMException("Cache replaced", "AbortError"));
         }
         const policy = getWorkerPerformancePolicy();
+        globalThis.sceneProbe?.event("pool", {size: this.size, ...policy});
         return this.runAll(worker => Promise.all([
             worker.request("setPerformancePolicy", policy),
             worker.request("initCache", {cache, npcInstances, transparentTextureIds, configGroups, worldMapEpoch, cacheFiles}),
@@ -144,6 +150,7 @@ export class RenderDataWorkerPool {
             if (loader === "npc") this.actors.set(input.actor, descriptor);
             if (loader === "forget-actor") this.actors.delete(job.actor);
             descriptor.pending++;
+            globalThis.sceneProbe?.dispatch(job);
             descriptor.worker.request("load", {loader, input}, job.signal)
                 .then(job.resolve, job.reject).finally(() => {
                     descriptor.pending--;
@@ -167,8 +174,10 @@ export class RenderDataWorkerPool {
             ? this.workers[((mapX * 31 + mapY) >>> 0) % this.workers.length] : undefined;
         return new Promise((resolve, reject) => {
             const job = { loader, input, actor, worker, signal, resolve, reject };
+            globalThis.sceneProbe?.queue(job, this.queue.length);
             job.cancel = () => {
                 this.queue.splice(this.queue.indexOf(job), 1);
+                globalThis.sceneProbe?.cancel(job, "aborted");
                 reject(signal.reason);
             };
             signal?.addEventListener("abort", job.cancel, {once: true});
@@ -185,16 +194,21 @@ export class RenderDataWorkerPool {
 
     loadNpcPose(input, signal) {
         if (this.disposed || signal?.aborted) return Promise.resolve(undefined);
-        if (this.npcPoseWorkers.size >= this.npcPoseConcurrency) return Promise.resolve({busy: true});
+        if (this.npcPoseWorkers.size >= this.npcPoseConcurrency) {
+            globalThis.sceneProbe?.count("pose.busy");
+            return Promise.resolve({busy: true});
+        }
         const available = this.workers.filter(w => !this.npcPoseWorkers.has(w));
         const descriptor = available.find(w => !w.pending) ?? available[0];
         const reservation = {};
         this.npcPoseWorkers.set(descriptor, reservation);
         const generation = this.npcPoseGeneration;
         return new Promise((resolve, reject) => {
+            const endPose = globalThis.sceneProbe?.span("poseWait");
             const cancel = () => finish(undefined);
             const timeout = setTimeout(cancel, 3000);
             const cleanup = () => {
+                if (endPose && this.npcPoseRequests.has(cancel)) endPose();
                 clearTimeout(timeout);
                 signal?.removeEventListener("abort", cancel);
                 this.npcPoseRequests.delete(cancel);
@@ -217,6 +231,7 @@ export class RenderDataWorkerPool {
         for (const cancel of this.npcPoseRequests) cancel();
         for (const job of this.queue.splice(0)) {
             job.signal?.removeEventListener("abort", job.cancel);
+            globalThis.sceneProbe?.cancel(job, "Scene closed");
             job.reject(new DOMException("Scene closed", "AbortError"));
         }
         for (const {worker} of this.workers) worker.dispose();

@@ -180,6 +180,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const packedAttribute = gl.getAttribLocation(program, "packedTerrain");
     gl.vertexAttribI4ui(packedAttribute, 0, 0, 0, 0);
     const textureSize = assets.textureSize;
+    globalThis.sceneProbe?.settings(renderer, gl, drawBackend, textureSize, smoothTerrain);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
@@ -344,11 +345,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (layers.has(id)) return;
         const layer = textureIdIndexMap.get(id);
         if (layer === undefined) return;
+        const endTexture = globalThis.sceneProbe?.span("textureSubmit");
         for (const [mip, rgba] of levels.entries()) {
             const size = textureSize >> mip;
             gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
                 gl.RGBA, gl.UNSIGNED_BYTE, rgba);
         }
+        endTexture?.();
+        globalThis.sceneProbe?.count("texture.bytes", levels.reduce((n, rgba) => n + rgba.byteLength, 0));
         layers.set(id, layer);
         const scroll = scrolls?.[id];
         if (scroll) {
@@ -446,6 +450,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 build.sceneLocUpdates]);
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
+        const endPartial = globalThis.sceneProbe?.span("partialInstall");
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
             installLocAnimations);
         registerMinimapData(renderer, square, data);
@@ -459,6 +464,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (square.edge === build.edge) square.variantKey = build.variantKey;
         if (instance) square.bytes += bytes;
         else mapManager.addMeshBytes(key, square, bytes);
+        endPartial?.();
+        globalThis.sceneProbe?.install(data, square, signal, key);
         renderer.onLocAnimationReady(build.locAnimationOverrides.values());
         scheduleDraw();
         return scene;
@@ -859,6 +866,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (!current()) return;
             entry.buffer = gl.createBuffer();
             uploadActor(entry.buffer, geometry, undefined, opaqueEnd, type);
+            globalThis.sceneProbe?.event("actorReady", {bundled: !!built, animated: !!entry.animationReady, bytes: geometry.byteLength});
             scheduleDraw();
         } catch (error) {
             if (current() && error.name !== "AbortError") {
@@ -1004,6 +1012,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
         refreshMapGrid = false;
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
+            globalThis.sceneProbe?.draw(mapManager, squareReady, true);
             renderer.interactionView = undefined;
             renderer.osrsClient.sceneGeometry = undefined;
             renderer.osrsClient.runMouseFollowingTimers();
@@ -1259,6 +1268,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             combatOverlay.flush(program, canvas.width, canvas.height);
         });
         if (renderer.worldImageMasked) maskWorldImage(gl);
+        globalThis.sceneProbe?.draw(mapManager, squareReady, false, renderer.worldImageMasked, instanceHost.instance, level, controls, position);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 

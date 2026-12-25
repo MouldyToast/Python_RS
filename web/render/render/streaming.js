@@ -12,6 +12,7 @@ export async function queueStreamMapData(host, data, current, mapId, apply, {ins
     if (!current()) return false;
     const queued = Promise.withResolvers();
     const pending = instance ? host.mapsToLoad : host.pendingStreamMaps;
+    globalThis.sceneProbe?.upload(data, "uploadQueue", {depth: pending.length, instance});
     pending.push({data, mapId, current, apply, resolve: queued.resolve, reject: queued.reject});
     onQueued?.();
     host.scheduleDraw();
@@ -72,7 +73,9 @@ export function takePreparedQueuedMap(host, pending = host.mapsToLoad) {
 
 export function applyQueuedMap(next) {
     try {
+        const start = globalThis.sceneProbe && performance.now();
         next.apply();
+        globalThis.sceneProbe?.upload(next.data, "applied", {ms: performance.now() - start});
         next.resolve(true);
         return true;
     } catch (error) {

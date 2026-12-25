@@ -20,8 +20,9 @@ const wallShadowCorners = [
 ];
 const diagonalShadowCorners = [[[0, 1]], [[1, 1]], [[1, 0]], [[0, 0]]];
 
-function* locationRecords(data) {
+function* locationRecords(data, consumer) {
     if (!data?.length) return;
+    globalThis.sceneProbe?.count("loc." + consumer + ".started");
     const buffer = new ByteBuffer(data);
     let id = -1;
     for (let delta; (delta = buffer.readSmart3()) !== 0;) {
@@ -33,6 +34,7 @@ function* locationRecords(data) {
             yield [id, position >> 6 & 63, position & 63, position >> 12, attributes >> 2, attributes & 3];
         }
     }
+    globalThis.sceneProbe?.count("loc." + consumer + ".completed");
 }
 
 export class SceneBuilder {
@@ -53,6 +55,7 @@ export class SceneBuilder {
     async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials, locUpdates = {}, baseX = 0, baseY = 0, locUpdate) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
         const scene = new Scene(PLANE_COUNT, INSTANCE_SIZE, INSTANCE_SIZE);
+        globalThis.sceneProbe?.count("scene.instance");
         const terrainRowOffsets = new Map();
         const overrides = locOverridesBySlot(locUpdates, baseX, baseY);
         for (let plane = 0; plane < PLANE_COUNT; plane++) {
@@ -81,6 +84,7 @@ export class SceneBuilder {
                         rowOffsets = this.indexTerrainRows(scene, archive.terrain);
                         terrainRowOffsets.set(archive.terrain, rowOffsets);
                     }
+                    globalThis.sceneProbe?.count("instance.terrainChunk");
                     this.decodeInstanceTerrainChunk(scene, archive.terrain, plane, cx * CHUNK_SIZE, cy * CHUNK_SIZE, sourcePlane, sourceChunkX, sourceChunkY, rotation, noiseXOffset, noiseYOffset, rowOffsets);
                 }
             }
@@ -105,6 +109,7 @@ export class SceneBuilder {
                         const source = unpackTemplateChunk(packed);
                         const regionId = ((source.chunkX >> 3) << 8) | (source.chunkY >> 3);
                         const loc = archives.get(regionId)?.loc;
+                        if (loc?.length) globalThis.sceneProbe?.count("instance.locChunk");
                         if (loc?.length) await this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
                             cy * CHUNK_SIZE, source.plane, (source.chunkX & 7) * CHUNK_SIZE,
                             (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal, overrides, locUpdate);
@@ -164,26 +169,32 @@ export class SceneBuilder {
                 }
             }
         } catch (error) {
+            globalThis.sceneProbe?.count("terrain.shortOrFailed");
             // Short world-edge archives leave the rest of the scene at its defaults.
             if (!(error instanceof RangeError) || buffer.offset + 2 < data.byteLength) throw error;
         }
     }
 
-    async loadSquareTerrainScene(mx, my, signal) {
+    async loadSquareTerrainScene(mx, my, signal, consumer = "source") {
         const size = Scene.MAP_SQUARE_SIZE;
         // TSPS builds the core and its six-tile border as one scene.
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
         const span = size + 2 * padding;
         const baseX = mx * size - padding, baseY = my * size - padding;
         const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        globalThis.sceneProbe?.count("scene.allocated");
         const empty = [];
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
             for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
                 signal?.throwIfAborted();
                 const data = await this.mapFileLoader.getTerrainData(x, y);
                 signal?.throwIfAborted();
-                if (data) this.decodeTerrain(scene, data, x * size - baseX, y * size - baseY, baseX, baseY);
-                else if (x === mx && y === my) throw new Error(`Missing terrain for square ${mx},${my}`);
+                if (data) {
+                    globalThis.sceneProbe?.count("terrain." + consumer + ".started");
+                    const endDecode = globalThis.sceneProbe?.span("terrain." + consumer);
+                    this.decodeTerrain(scene, data, x * size - baseX, y * size - baseY, baseX, baseY);
+                    endDecode?.();
+                } else if (x === mx && y === my) throw new Error(`Missing terrain for square ${mx},${my}`);
                 else empty.push([x, y]);
             }
         }
@@ -200,6 +211,7 @@ export class SceneBuilder {
     }
 
     async buildSquareTerrain(square, materials, signal) {
+        const endTerrain = globalThis.sceneProbe?.span("terrain");
         const size = Scene.MAP_SQUARE_SIZE;
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
         const scene = await this.loadSquareTerrainScene(...square.square, signal);
@@ -248,6 +260,7 @@ export class SceneBuilder {
         });
         square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
         this.blendSquareUnderlays(square, materials.components, padding);
+        endTerrain?.();
     }
 
     loadEmptyTerrain(scene, level, startX, startY, endX, endY) {
@@ -360,7 +373,7 @@ export class SceneBuilder {
             return selections.get(key).models;
         };
         const overrides = locOverridesBySlot(locUpdates, (square.square?.[0] ?? 0) * 64, (square.square?.[1] ?? 0) * 64);
-        const placements = [...locationRecords(data)].filter(([id, x, y, level, shape, rotation]) => {
+        const placements = [...locationRecords(data, "core")].filter(([id, x, y, level, shape, rotation]) => {
             const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
             return !isLocSuppressed(overrides, id, x, y, level - Number(bridge), shape, rotation);
         });
@@ -425,6 +438,7 @@ export class SceneBuilder {
         const span = size + 2 * border;
         const baseX = mx * size - border, baseY = mz * size - border;
         const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        globalThis.sceneProbe?.count("scene.allocated");
         for (const [level, flags] of square.terrainBorderRenderFlags.entries()) {
             for (let x = 0; x < span; x++) scene.tileRenderFlags[level][x].set(flags.subarray(x * span, (x + 1) * span));
         }
@@ -436,7 +450,7 @@ export class SceneBuilder {
         const archives = await Promise.all(regions.map(([x, y]) => this.mapFileLoader.getLocData(x, y)));
         signal.throwIfAborted();
         for (const [index, [rx, ry]] of regions.entries()) {
-            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index])) {
+            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index], "collision")) {
                 const x = localX + rx * size - baseX, y = localY + ry * size - baseY;
                 if (x <= 0 || y <= 0 || x >= span - 1 || y >= span - 1) continue;
                 const serverLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
@@ -457,7 +471,8 @@ export class SceneBuilder {
     }
 
     async buildMinimapScene(mapX, mapY, materials, locUpdates, signal) {
-        const scene = await this.loadSquareTerrainScene(mapX, mapY, signal);
+        const endMinimap = globalThis.sceneProbe?.span("minimapScene");
+        const scene = await this.loadSquareTerrainScene(mapX, mapY, signal, "minimap");
         const size = Scene.MAP_SQUARE_SIZE;
         const border = Scene.MAP_SQUARE_BORDER_SIZE;
         const baseX = mapX * size - border, baseY = mapY * size - border;
@@ -476,7 +491,7 @@ export class SceneBuilder {
         const archives = await Promise.all(regions.map(([x, y]) => this.mapFileLoader.getLocData(x, y)));
         signal.throwIfAborted();
         for (const [index, [regionX, regionY]] of regions.entries()) {
-            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index])) {
+            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index], "minimap")) {
                 const x = regionX * size + localX - baseX, y = regionY * size + localY - baseY;
                 if (!inside(x, y)) continue;
                 const serverLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
@@ -492,6 +507,7 @@ export class SceneBuilder {
             append(loc.locId, x, y, level, loc.shape, loc.rotation);
         }
         this.addTileModels(scene, materials);
+        endMinimap?.();
         return scene;
     }
 
@@ -527,7 +543,7 @@ export class SceneBuilder {
         const archives = await Promise.all(regions.map(([x, z]) => this.mapFileLoader.getLocData(x, z)));
         signal.throwIfAborted();
         for (const [index, [rx, rz]] of regions.entries()) {
-            for (const [id, tileX, tileZ, level, shape, rotation] of locationRecords(archives[index])) {
+            for (const [id, tileX, tileZ, level, shape, rotation] of locationRecords(archives[index], "borders")) {
                 const x = tileX + (rx - mx) * size;
                 const z = tileZ + (rz - mz) * size;
                 if (!isInSceneLocBorder(x, z)) continue;
@@ -561,7 +577,7 @@ export class SceneBuilder {
                     const key = (level * span + x + 1) * span + y + 1;
                     corners.set(key, Math.max(corners.get(key) ?? 0, strength));
                 };
-                for (const [id, localX, localY, level, type, rotation] of locationRecords(data)) {
+                for (const [id, localX, localY, level, type, rotation] of locationRecords(data, "shadows")) {
                     if (![0, 1, 3, 10, 11].includes(type)) continue;
                     const x = localX + dx * size, y = localY + dy * size;
                     if (x > size + 1 || y > size + 1) continue;

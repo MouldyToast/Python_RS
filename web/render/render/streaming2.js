@@ -49,6 +49,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     const {edge, variantKey, locAnimationOverrides} = build;
     // Face visibility can change in either direction as border squares enter or leave.
     if (existing?.variantKey === variantKey && existing.edge === edge) {
+        globalThis.sceneProbe?.mark(windowSignal, "reuse");
         existing.sceneryVars = build.minimapVars;
         existing.reloadVersion = version;
         return;
@@ -64,6 +65,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }, windowSignal).result;
     const staticFrames = npcTypes.map(type =>
         loadNpcModel(type, built.then(square => current() ? square.npcModels.get(type) : {skipped: true})));
+    const endActors = globalThis.sceneProbe?.span("terrainAndActors");
     const data = await built;
     if (!current()) {
         await Promise.allSettled(staticFrames);
@@ -71,7 +73,10 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         return;
     }
     try {
+        globalThis.sceneProbe?.upload(data, "materialsStart");
         await Promise.all([uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
+        endActors?.();
+        globalThis.sceneProbe?.upload(data, "materialsReady", {npcRequests: staticFrames.length});
     } catch (error) {
         if (current()) throw error;
     }
@@ -108,6 +113,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                 getSquareNpcBundles(scene);
                 mapManager.setMesh(key, square);
             }
+            globalThis.sceneProbe?.install(data, square, windowSignal, key);
             installed = true;
             // A selector can change while this square is still in the worker
             // and therefore absent from the renderer's batch of resident maps.
@@ -118,6 +124,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         }, {instance: !!instance, onQueued});
     } finally {
         WebGLMapSquare.cancelPreparedLoad(data);
+        if (!installed) globalThis.sceneProbe?.upload(data, "discard");
         if (!installed) square?.delete(existing);
         if (!installed && !instance && !existing && windowCurrent() && !current()) mapManager.refreshGrid();
     }

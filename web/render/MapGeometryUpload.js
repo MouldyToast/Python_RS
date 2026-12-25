@@ -46,6 +46,7 @@ export class MapGeometryUpload {
             }
             if (copied >= MapGeometryUpload.FRAME_BYTES || performance.now() - start >= 2) break;
         }
+        globalThis.sceneProbe?.upload(this.probeData, "slice", {bytes: copied, ms: performance.now() - start});
         return this.sourceIndex === this.sources.length;
     }
 
@@ -58,6 +59,7 @@ export class MapGeometryUpload {
     }
 
     dispose() {
+        globalThis.sceneProbe?.upload(this.probeData, "abandoned", {bytes: this.sources.slice(0, this.sourceIndex).reduce((n, s) => n + s.data.byteLength, this.offset)});
         for (const buffer of this.buffers.values()) this.release(buffer);
         this.buffers.clear();
         this.sources.length = 0;

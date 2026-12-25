@@ -21,6 +21,7 @@ export async function loadMap(request, signal) {
         } catch (error) {
             signal.throwIfAborted();
             if (error.name === "AbortError") throw error;
+            globalThis.sceneProbe?.mark(signal, "retry", {delay});
             console.warn("Retrying map worker request", error);
             await new Promise((resolve, reject) => {
                 const cancel = () => {
@@ -211,6 +212,7 @@ export class MapManager {
             // Keep the entire streaming grid, including prepared offscreen maps.
             // Evicting a grid member here queues it again on the next step.
             if (active.has(key) || this.gridMapIdSet.has(key)) continue;
+            globalThis.sceneProbe?.event("evict", {key, reason: this.terrainBytes > MAX_TERRAIN_BYTES ? "bytes" : "capacity"});
             this.recentSquares.delete(key);
             const mesh = this.terrain.get(key);
             if (!mesh) continue;
@@ -253,6 +255,7 @@ export class MapManager {
         const signal = AbortSignal.any([this.signal, controller.signal]);
         const job = {controller, border, revision: this.getLocRevision(key)};
         this.loadingMapIds.set(key, job);
+        globalThis.sceneProbe?.request(this, key, signal, job, border ? "border" : "stream");
         void this.loadMapSquare(mx, mz, key, signal, job);
         return true;
     }
@@ -263,11 +266,13 @@ export class MapManager {
         const current = () => !signal.aborted && !this.disposed && this.loadingMapIds.get(key) === job;
         try {
             let source = this.recentSquares.get(key);
+            globalThis.sceneProbe?.mark(signal, "recent", {outcome: !source ? "miss" : (source.locRevision ?? 0) === job.revision ? "hit" : "stale"});
             if (!source || (source.locRevision ?? 0) !== job.revision) {
                 source = await this.readSquare(mx, mz, false, signal);
                 if (!current()) return;
                 if (!source) {
                     if (this.windowKey === key) throw new Error(`The player's map square ${key} is unavailable.`);
+                    globalThis.sceneProbe?.mark(signal, "terminal", {reason: "missing"});
                     this.invalidMapIds.add(key);
                     return;
                 }
@@ -281,15 +286,19 @@ export class MapManager {
             if (!current()) return;
             if (!this.terrain.has(key)) throw new Error(`Map square ${key} finished without installed geometry.`);
             this.mapLoadFailures.delete(key);
+            globalThis.sceneProbe?.mark(signal, "terminal", {reason: "ready"});
         } catch (error) {
-            if (current()) this.deferFailedMapLoad(key, error);
+            if (current()) {
+                globalThis.sceneProbe?.mark(signal, "terminal", {reason: "deferred"});
+                this.deferFailedMapLoad(key, error);
+            }
         } finally {
             if (current()) {
                 this.loadingMapIds.delete(key);
                 this.trimSquareCache(this.activeSquares);
                 this.updateMapLoads();
                 this.onDraw();
-            }
+            } else globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "obsolete"});
         }
     }
 
@@ -345,6 +354,7 @@ export class MapManager {
         if (this.gridTransitionPending) {
             this.gridTransitionPending = false;
             this.commitTargetGridAsActive();
+            globalThis.sceneProbe?.publish(this);
             this.initialWindow.resolve(true);
             this.onDraw();
         }
@@ -374,6 +384,7 @@ export class MapManager {
     }
 
     suspend() {
+        globalThis.sceneProbe?.close(this, "suspended");
         for (const {controller} of this.pendingLocReloads.values()) controller.abort();
         this.pendingLocReloads.clear();
         this.gridRevision++;
@@ -479,6 +490,7 @@ export class MapManager {
                 if (!this.gridMapIdSet.has(key)) this.mapLoadFailures.delete(key);
             }
         }
+        globalThis.sceneProbe?.grid(this, refresh);
         if (gridChanged || refresh) this.cancelObsoleteSceneBuilds(refresh ? undefined : this.gridMapIdSet);
         this.updateMapLoads();
     }
@@ -498,16 +510,22 @@ export class MapManager {
         const pending = {controller, group};
         this.pendingLocReloads.set(key, pending);
         const signal = AbortSignal.any([controller.signal, this.signal]);
+        globalThis.sceneProbe?.request(this, key, signal, pending, group);
         const current = () => !signal.aborted && !this.disposed && this.recentSquares.has(key) &&
             this.terrain.get(key) === square && getVersion(key) === request.revision;
         try {
             const resident = this.recentSquares.get(key);
             const source = await install(key, resident, current, signal, square, group, this.getLocRevision(key));
-            if (!current() || !source) return;
+            if (!current() || !source) {
+                globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "obsolete"});
+                return;
+            }
             this.retainSquare(key, source);
             if (this.activeSquares.has(key)) this.activeSquares.set(key, source);
+            globalThis.sceneProbe?.mark(signal, "terminal", {reason: "updated"});
             this.onDraw();
         } catch (error) {
+            globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "failure"});
             if (current()) throw error;
         } finally {
             if (this.pendingLocReloads.get(key) === pending) this.pendingLocReloads.delete(key);
