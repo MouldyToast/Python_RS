@@ -286,7 +286,7 @@ class Page:
         cache = request["cache"]
         outcome = ("reuse" if "reuse" in request else "restored" if cache.get("mesh.accepted") else
                    "sourceHit" if cache.get("source.hit") else "bothMiss" if cache.get("mesh.miss")
-                   and cache.get("source.miss") else "other")
+                   and (cache.get("source.miss") or cache.get("source.build")) else "other")
         self.counts["path." + outcome] += 1
         if request["returnAfterEviction"]:
             self.counts["evictedReturn"] += 1

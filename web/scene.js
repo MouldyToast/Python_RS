@@ -1,4 +1,5 @@
-import { Scene } from "./rs/scene/Scene.js";
+import { VarManager } from "./rs/config/vartype/VarManager.js";
+import { recordVarReads, touchesSquare, varReadsMatch } from "./game/worker/MapSquareCache.js";
 import { sampleHeightAtExactPlane } from "./render/render/terrain/pick.js";
 import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./render/render/worldEntity.js";
 import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
@@ -185,6 +186,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
         clientState, client: renderer.osrsClient, signal, readSquare, installSquare, hasTerrain,
+        completedSquares: clientManifest.source === "cache" && !!assets.textureIds && !center,
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
@@ -374,16 +376,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function squareBuildInput(key, scene, instance, locSourceUpdate) {
         const level = renderer.getPlayerRawPlane();
         const [mx, mz] = scene.square;
-        const cacheLocBorders = !instance && clientManifest.source === "cache" && !!scene.terrainBorderBridges;
+        const cacheLocBorders = !instance && clientManifest.source === "cache" && (scene.pendingBuild || !!scene.terrainBorderBridges);
         const neighbors = cacheLocBorders ? [] : mapNeighbors(scene.square, instance?.sources ?? recentSquares);
         let sceneLocUpdates;
         if (cacheLocBorders) {
             // Cache eligibility covers the full source border, including its
             // outer tile even when decodeLocs skips placements there.
-            const size = Scene.MAP_SQUARE_SIZE, border = Scene.MAP_SQUARE_BORDER_SIZE;
-            const inScene = ({x, y}) => !Number.isInteger(x) || !Number.isInteger(y) ||
-                (x >= mx * size - border && x < (mx + 1) * size + border &&
-                 y >= mz * size - border && y < (mz + 1) * size + border);
+            const inScene = loc => touchesSquare(scene.square, loc);
             sceneLocUpdates = Object.fromEntries(Object.entries(renderer.getLocUpdates())
                 .map(([key, entries]) => [key, entries.filter(inScene)]));
         }
@@ -391,12 +390,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const overrides = instance
             ? (instance.locAnimationOverrides ?? []).filter(loc => (loc.x >> 6) === mx && (loc.y >> 6) === mz)
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
-        const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
-            : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
+        if (scene.pendingBuild) {
+            return {square: scene.square, level, maxLevel: 3, persistentCache: true, allPlanes: true,
+                pendingChange: renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key),
+                locUpdates: renderer.getLocUpdates(mx, mz), sceneLocUpdates, sceneryVars,
+                textureIdIndexMap, textureSize, loadedTextureIds: new Set(layers.keys()), smoothTerrain,
+                minimizeDrawCalls: !drawBackend.supportsMultiDraw, roofCutawayGeometry: renderer.roofCutawayGeometry};
+        }
+        const resolve = tracked => resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance, tracked);
+        const {result, reads} = locSourceUpdate ? {result: {plane: scene.planes[level]}}
+            : instance ? {result: resolve()} : recordVarReads(VarManager.fromSceneryVars(sceneryVars), resolve);
+        const {plane, variantKey: sceneryKey} = result;
         const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
-        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
+        return {key, scene, level, plane, neighbors, edge, reads, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
             minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: true, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
@@ -425,6 +433,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     async function reloadLocGeometry(key, scene, current, signal, square, locUpdate, instance, beforeApply = nextMapFrame, locRevision = scene.locRevision) {
         let locSourceUpdate;
+        if (!instance && scene.compact) {
+            // Only partial edits need decoded placements and model definitions.
+            scene = await readSquare(...scene.square, true, signal);
+            if (!current() || !scene) return;
+        }
         if (!instance && scene.locRevision !== locRevision) {
             const [mx, mz] = scene.square;
             if (clientManifest.source === "cache" && assets.textureIds) {
@@ -443,6 +456,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (!current()) return;
         await beforeApply();
         if (!current()) return;
+        const reads = [...(build.reads ?? []), ...(data.reads ?? [])];
+        if (!instance && !varReadsMatch(VarManager.fromSceneryVars(sceneryVars), reads)) {
+            renderer.reloadMultiLocSquare(...scene.square, "full");
+            return;
+        }
         if (data.locSource) {
             scene = applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
@@ -458,6 +476,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         square.locAnimationOverrides = build.locAnimationOverrides;
         square.locRevision = scene.locRevision ?? 0;
+        if (!instance) {
+            // Door-only work leaves the installed minimap and its selectors intact.
+            if (locUpdate !== "door") square.iconReads = data.iconReads ?? data.reads;
+            square.selectorReads = locUpdate === "door" ? [...reads, ...(square.iconReads ?? [])] : reads;
+        }
         square.sceneryVars = build.minimapVars;
         square.reloadVersion = reloadVersion;
         // Keep the resident terrain edge. A later terrain stream can install newly loaded borders.

@@ -8,7 +8,7 @@ function spawnWorker(signal) {
     let failure;
     worker.onmessage = ({ data: { id, error, result, probe } }) => {
         const request = pending.get(id);
-        globalThis.sceneProbe?.reply(worker, id, result, probe, !request);
+        globalThis.sceneProbe?.reply(worker, id, result, probe, !request || request.cancelled);
         if (!request) return;
         pending.delete(id);
         request.cleanup();
@@ -32,18 +32,20 @@ function spawnWorker(signal) {
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
     return {
-        request(operation, payload, requestSignal) {
+        request(operation, payload, requestSignal, rejectCaller) {
             if (failure) return Promise.reject(failure);
             if (requestSignal?.aborted) return Promise.reject(requestSignal.reason);
             return new Promise((resolve, reject) => {
                 const id = ++nextId;
                 const cleanup = () => requestSignal?.removeEventListener("abort", cancel);
                 const cancel = () => {
-                    pending.delete(id);
+                    // Reject the consumer immediately but keep this worker reserved
+                    // until its cancelled build has unwound and acknowledged.
+                    pending.get(id).cancelled = true;
                     cleanup();
                     globalThis.sceneProbe?.event("abort", {worker: globalThis.sceneProbe.workers.get(worker)?.worker, message: id});
                     worker.postMessage({ id, operation: "cancelLoad" });
-                    reject(requestSignal.reason);
+                    (rejectCaller ?? reject)(requestSignal.reason);
                 };
                 globalThis.sceneProbe?.send(worker, id, operation, payload);
                 worker.postMessage({ id, operation, payload });
@@ -151,7 +153,7 @@ export class RenderDataWorkerPool {
             if (loader === "forget-actor") this.actors.delete(job.actor);
             descriptor.pending++;
             globalThis.sceneProbe?.dispatch(job);
-            descriptor.worker.request("load", {loader, input}, job.signal)
+            descriptor.worker.request("load", {loader, input}, job.signal, job.reject)
                 .then(job.resolve, job.reject).finally(() => {
                     descriptor.pending--;
                     this.scheduleWork();
@@ -168,8 +170,9 @@ export class RenderDataWorkerPool {
             return Promise.reject(signal?.reason ?? new DOMException("Scene closed", "AbortError"));
         const actor = loader === "forget-actor" ? input : input?.actor;
         // Full builds seed the same worker's chunks for the first loc update.
-        const [mapX, mapY] = input?.scene?.square ?? [];
-        const worker = loader === "terrain" && Number.isInteger(mapX) && Number.isInteger(mapY) &&
+        const [mapX, mapY] = (loader === "map" ? input?.square : input?.scene?.square) ?? [];
+        const worker = (loader === "terrain" || loader === "map") && Number.isInteger(mapX) && Number.isInteger(mapY) &&
+            !input.worldEntity && !input.overrideRenderPos && !input.farOnly &&
             !input.instance && input.locUpdate !== "door" && this.workers.length > 1
             ? this.workers[((mapX * 31 + mapY) >>> 0) % this.workers.length] : undefined;
         return new Promise((resolve, reject) => {

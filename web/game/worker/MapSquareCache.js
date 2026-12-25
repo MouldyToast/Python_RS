@@ -91,7 +91,7 @@ export function residentSquare({schema, revision, size, square, planes, terrainB
 }
 
 function recordShape({data, reads, chunks, sceneryKey}) {
-    return JSON.stringify([reads, sceneryKey, chunks?.size, data.textures.map(([id]) => id),
+    return JSON.stringify([reads, data.iconReads, sceneryKey, chunks?.size, data.textures.map(([id]) => id),
         data.minimapIcons.map(icons => icons.length), data.animatedLocations?.length,
         data.nativeScenery?.vertices.length, data.doors?.nativeScenery?.vertices.length,
         data.terrainVertices.length, data.indices.length, data.drawRanges.length, data.terrainPickVertices.length]);

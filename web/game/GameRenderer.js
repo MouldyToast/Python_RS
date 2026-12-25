@@ -1,6 +1,7 @@
 // Adapted from TSPS. See web/runelite/LICENSE-TSPS.
 import { multiLocVariants, multiLocVarps } from "../render/loc/MultiLocVarps.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
+import { varReadsMatch } from "./worker/MapSquareCache.js";
 import { Renderer } from "./render/Renderer.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 
@@ -16,6 +17,14 @@ export class GameRenderer extends Renderer {
 
     // Browser ticks carry sparse scenery selectors independently of the queued UI packets.
     updateSceneryVars(previous, next) {
+        // Tile ids alone cannot reveal suppressed transforms or icon-only reads.
+        const vars = VarManager.fromSceneryVars(next);
+        if (!this.instanceHost?.instance) {
+            for (const map of this.mapManager?.terrain?.values() ?? []) {
+                if (map.selectorReads && !varReadsMatch(vars, map.selectorReads))
+                    this.reloadMultiLocSquare(map.x >> 6, map.z >> 6, "full");
+            }
+        }
         const loader = this.osrsClient.cs2Vm?.varManager?.varBitTypeLoader;
         for (const kind of ["varps", "varbits"]) {
             const before = previous[kind] ?? {}, after = next[kind] ?? {};

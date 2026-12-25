@@ -1,5 +1,7 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
-import { createTerrainInput, mapNeighbors, minimapSquare } from "../loader/SdMapLoaderInput.js";
+import { varReadsMatch } from "../../game/worker/MapSquareCache.js";
+import { VarManager } from "../../rs/config/vartype/VarManager.js";
+import { snapshotMapInput, createTerrainInput, mapNeighbors, minimapSquare } from "../loader/SdMapLoaderInput.js";
 import { loadMap } from "../../game/MapManager.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
@@ -39,16 +41,24 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     const x = mx * 64, z = mz * 64;
     const existing = (instance?.meshes ?? mapManager.terrain).get(key);
     const version = renderer.locReloadVersions?.get(key);
+    const ordinary = scene.pendingBuild;
+    let reads;
     const current = () => windowCurrent() && (instance || version === renderer.locReloadVersions?.get(key) &&
-        (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0));
+        (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0) &&
+        (!reads || varReadsMatch(VarManager.fromSceneryVars(renderer.instanceHost.sceneryVars), reads)));
     if (!current()) {
-        if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
+        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid();
         return;
     }
-    const build = squareBuildInput(key, scene, instance);
-    const {edge, variantKey, locAnimationOverrides} = build;
+    const params = squareBuildInput(key, scene, instance);
+    const input = ordinary && snapshotMapInput(params);
+    const build = ordinary ? {neighbors: [], edge: 0, minimapVars: input.sceneryVars,
+        sceneLocUpdates: input.sceneLocUpdates, locAnimationOverrides: new Map(input.locUpdates.locAnimationOverrides
+            .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]))} : params;
+    const {edge, locAnimationOverrides} = build;
+    let {variantKey} = build;
     // Face visibility can change in either direction as border squares enter or leave.
-    if (existing?.variantKey === variantKey && existing.edge === edge) {
+    if (!ordinary && existing?.variantKey === variantKey && existing.edge === edge) {
         globalThis.sceneProbe?.mark(windowSignal, "reuse");
         existing.sceneryVars = build.minimapVars;
         existing.reloadVersion = version;
@@ -60,16 +70,24 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         if (template && !template.buffer && !template.loading && !template.missing &&
             !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
     }
-    const built = instance?.entityIndex !== undefined ? instance.mapData.get(key) : queueTerrainLoad(worker, {
+    if (ordinary) input.npcTypes = npcTypes;
+    const built = ordinary ? loadMap(() => worker.queueLoad("map", input, windowSignal), windowSignal)
+        : instance?.entityIndex !== undefined ? instance.mapData.get(key) : queueTerrainLoad(worker, {
         ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
     }, windowSignal).result;
     const staticFrames = npcTypes.map(type =>
         loadNpcModel(type, built.then(square => current() ? square.npcModels.get(type) : {skipped: true})));
     const endActors = globalThis.sceneProbe?.span("terrainAndActors");
     const data = await built;
+    if (ordinary) {
+        reads = data.reads;
+        scene = {...data.resident, locRevision: scene.locRevision};
+        variantKey = JSON.stringify([data.sceneryKey, scene.locRevision, [], input.locUpdates.locAnimationOverrides,
+            input.sceneLocUpdates]);
+    }
     if (!current()) {
         await Promise.allSettled(staticFrames);
-        if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
+        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid();
         return;
     }
     try {
@@ -81,7 +99,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         if (current()) throw error;
     }
     if (!current()) {
-        if (!instance && !existing && windowCurrent()) mapManager.refreshGrid();
+        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid();
         return;
     }
     let square;
@@ -111,6 +129,11 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                 instance.meshes.set(key, square);
             } else {
                 getSquareNpcBundles(scene);
+                if (ordinary) {
+                    square.selectorReads = reads;
+                    square.iconReads = data.iconReads;
+                    mapManager.retainSquare(key, scene);
+                }
                 mapManager.setMesh(key, square);
             }
             globalThis.sceneProbe?.install(data, square, windowSignal, key);
@@ -126,7 +149,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         WebGLMapSquare.cancelPreparedLoad(data);
         if (!installed) globalThis.sceneProbe?.upload(data, "discard");
         if (!installed) square?.delete(existing);
-        if (!installed && !instance && !existing && windowCurrent() && !current()) mapManager.refreshGrid();
+        if (!installed && !instance && (ordinary || !existing) && windowCurrent() && !current()) mapManager.refreshGrid();
     }
 }
 

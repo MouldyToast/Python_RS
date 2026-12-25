@@ -27,7 +27,9 @@ test("aborting one square sends its cancellation without stopping the worker", a
     assert.deepEqual(messages[1], { id: messages[0].id, operation: "cancelLoad" });
 
     const next = pool.queueLoad("square", { url: "/next" });
+    assert.equal(messages.length, 2, "worker remains reserved during cancellation");
     worker.onmessage({ data: { id: messages[0].id, error: "late reply" } });
+    await new Promise(resolve => setImmediate(resolve));
     worker.onmessage({ data: { id: messages[2].id, result: "ready" } });
     assert.equal(await next, "ready");
     pool.terminate();
@@ -171,7 +173,7 @@ test("full maps and loc updates share a worker by square while instances use the
         return worker;
     });
     const scene = {square: [50, 51]};
-    const busy = pool.queueLoad("terrain", {scene});
+    const busy = pool.queueLoad("map", {square:scene.square});
     const refresh = pool.queueLoad("terrain", {scene, locUpdate: "loc"});
     assert.equal(jobs.length, 1);
     const instance = pool.queueLoad("terrain", {scene, locUpdate: "loc", instance: true});

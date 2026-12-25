@@ -33,7 +33,8 @@ import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoade
 import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
+import { completedCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
+    isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
     setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
@@ -281,6 +282,83 @@ async function refreshNpcs({scene, level, npcTypes, textureSize, layers}, instan
     return models;
 }
 
+function terrainTransfers(result, transfer, instance, retained) {
+    transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
+        .filter(Boolean).map(array => array.buffer));
+    for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
+        if (!data) continue;
+        transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
+    }
+    transfer.push(
+        ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
+            result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
+            result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
+            result.terrainPickTileOffsets, result.terrainPickTriangles, result.terrainPickVertices, result.terrainPickPlanes]
+            .flat().filter(Boolean).map(array => array.buffer),
+        ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
+    // Instance source arrays can be reused for subsequent partial map refreshes.
+    if (!instance) transfer.push(...(result.collisionDatas ?? []).map(map => map.flags.buffer));
+    transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
+        ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
+    if (result.resident) {
+        const {terrainBorder, terrainBorderBridges, planes} = result.resident;
+        transfer.push(terrainBorder.buffer, terrainBorderBridges.buffer, ...planes.map(p => p.heights.buffer));
+    }
+    // IDB recreates subarray aliases. Keep the packed pair backing worker
+    // fragments attached for subsequent edits, transfer the other buffers.
+    const buffers = new Set(transfer);
+    if (retained?.size) {
+        buffers.delete(result.nativeScenery.vertices.buffer);
+        buffers.delete(result.nativeScenery.indices.buffer);
+    }
+    return [...buffers];
+}
+
+async function loadCompletedSquare(worker, input, signal) {
+    signal.throwIfAborted();
+    const key = completedCacheKey(input);
+    const vars = VarManager.fromSceneryVars(input.sceneryVars);
+    if (key) {
+        const hit = await readSquare(key);
+        signal.throwIfAborted();
+        if (hit) {
+            const end = globalThis.sceneProbe?.span("mesh.validation");
+            const valid = validCompleted(hit, key, input);
+            const matches = valid && varReadsMatch(vars, hit.reads);
+            end?.();
+            if (matches) {
+                globalThis.sceneProbe?.count("mesh.accepted");
+                const {data, resident, reads, sceneryKey, chunks} = hit;
+                const transfer = [];
+                data.npcModels = await refreshNpcs({...input, scene: resident, layers: input.textureIdIndexMap},
+                    npcInstances, transfer, signal);
+                signal.throwIfAborted();
+                if (chunks) mapDataLoader.sceneChunkCache.store(getMapSquareId(...input.square), chunks);
+                dropLoadedTextures(data, input.loadedTextureIds);
+                Object.assign(data, {resident, reads, sceneryKey});
+                return {result: data, transfer: terrainTransfers(data, transfer, false, chunks)};
+            }
+            globalThis.sceneProbe?.count(valid ? "mesh.selectorMismatch" : "mesh.invalid");
+        }
+    } else globalThis.sceneProbe?.count("mesh.ineligible");
+
+    // Reuse the existing algorithms privately. Never bounce the models and
+    // decoded placements through the main thread or consult the source store.
+    globalThis.sceneProbe?.count("source.build");
+    const end = globalThis.sceneProbe?.span("sourcePrepare");
+    const source = await worker.load("square", input, signal, true);
+    signal.throwIfAborted();
+    const scene = source.result;
+    const {result, reads} = recordVarReads(vars, tracked => resolveScenery(scene, input.level,
+        input.sceneryVars, input.locUpdates.locAnimationOverrides, true, tracked));
+    const terrain = createTerrainInput({...input, scene, plane: result.plane, neighbors: [],
+        edgeChanged: true, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
+        assignMaterial: id => input.textureIdIndexMap.get(id)});
+    end?.();
+    return worker.load("terrain", terrain, signal, {key, input, reads, sceneryKey: result.variantKey,
+        resident: residentSquare(scene)});
+}
+
 export const renderDataWorker = {
     setPerformancePolicy(policy) {
         setMapSquareCacheLimit(policy.mapSquareCacheLimit);
@@ -306,7 +384,8 @@ export const renderDataWorker = {
         return {result, transfer: Array.isArray(result) ? result.map(([, geometry]) => geometry.buffer) : []};
     },
 
-    async load(operation, payload, signal) {
+    async load(operation, payload, signal, ordinary) {
+        if (operation === "map") return loadCompletedSquare(this, payload, signal);
         let result;
         let transfer = [];
         if (operation === "default-avatar") {
@@ -373,13 +452,16 @@ export const renderDataWorker = {
             }
         } else if (operation === "terrain") {
             const {locSourceUpdate} = payload;
-            let locSource, sceneryKey;
+            let locSource, sceneryKey, selectorReads;
             if (locSourceUpdate) {
                 locSource = await runWithSparseRetry(workerState,
                     () => loadSquareLocs(payload.scene, locSourceUpdate, signal), signal);
                 const scene = applySquareLocs(payload.scene, locSource);
-                const {plane, variantKey} = resolveScenery(scene, payload.level, locSourceUpdate.sceneryVars,
-                    locSourceUpdate.locUpdates.locAnimationOverrides, payload.allPlanes);
+                const {result: {plane, variantKey}, reads} = recordVarReads(
+                    VarManager.fromSceneryVars(locSourceUpdate.sceneryVars), tracked =>
+                        resolveScenery(scene, payload.level, locSourceUpdate.sceneryVars,
+                            locSourceUpdate.locUpdates.locAnimationOverrides, payload.allPlanes, tracked));
+                selectorReads = reads;
                 scene.planes[payload.level] = {...plane, locPlacements: scene.planes[payload.level].locations};
                 sceneryKey = variantKey;
                 for (const [key, data] of Object.entries(locSource.textures)) {
@@ -396,8 +478,8 @@ export const renderDataWorker = {
             const { scene, level, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
             const instances = locUpdate ? undefined : npcInstances;
             const squareId = getMapSquareId(...scene.square);
-            let key;
-            if (isCacheable(payload)) {
+            let key = ordinary?.key;
+            if (!ordinary && isCacheable(payload)) {
                 try {
                     key = await terrainCacheKey(payload);
                 } catch {
@@ -420,7 +502,7 @@ export const renderDataWorker = {
                     return {result, transfer};
                 }
                 if (hit) globalThis.sceneProbe?.count("mesh.selectorMismatch");
-            } else globalThis.sceneProbe?.count("mesh.ineligible");
+            } else if (!ordinary) globalThis.sceneProbe?.count("mesh.ineligible");
             signal.throwIfAborted();
             if (payload.sceneLocUpdates && locUpdate !== "door" &&
                 scene.planes.some(plane => plane.locations.some(([id, , , shape]) => {
@@ -483,35 +565,30 @@ export const renderDataWorker = {
             signal.throwIfAborted();
             const npcModels = await refreshNpcs(payload, instances, transfer, signal);
             const complete = ![...npcModels.values()].some(model => !model || model.error);
+            if (ordinary) {
+                result.iconReads = result.reads ?? [];
+                result.reads = [...ordinary.reads, ...result.iconReads];
+                result.resident = ordinary.resident;
+                result.sceneryKey = ordinary.sceneryKey;
+            }
             if (key && shouldStore(complete, result)) {
                 const chunks = mapDataLoader.sceneChunkCache.geometryView(squareId,
                     result.nativeScenery?.vertices, result.nativeScenery?.indices);
-                const {reads = [], heightMapTextureData, ...data} = result;
-                if (source) data.heightMapTextureData = heightMapTextureData;
-                await writeSquare(key, {data, reads, chunks});
+                const {reads = [], heightMapTextureData, resident, sceneryKey, ...data} = result;
+                if (source || ordinary) data.heightMapTextureData = heightMapTextureData;
+                if (ordinary) {
+                    const entry = completedRecord({key, data, reads, chunks, resident, sceneryKey});
+                    if (validCompleted(entry, key, ordinary.input)) await writeSquare(key, entry);
+                    else globalThis.sceneProbe?.count("mesh.incompleteRecord");
+                } else await writeSquare(key, {data, reads, chunks});
                 signal.throwIfAborted();
             } else if (key) globalThis.sceneProbe?.count(complete ? "mesh.incompleteAnimation" : "mesh.incompleteNpc");
             if (key) dropLoadedTextures(result, payload.loadedTextureIds);
             result.npcModels = npcModels;
             if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
-            transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
-                .filter(Boolean).map(array => array.buffer));
-            for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
-                if (!data) continue;
-                transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
-            }
-            transfer.push(
-                ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
-                    result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
-                    result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
-                    result.terrainPickTileOffsets, result.terrainPickTriangles, result.terrainPickVertices, result.terrainPickPlanes]
-                    .flat().filter(Boolean).map(array => array.buffer),
-                ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
-            // Instance source arrays can be reused for subsequent partial map refreshes.
-            if (!payload.instance) transfer.push(...(result.collisionDatas ?? []).map(map => map.flags.buffer));
-            transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
-                ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
-            if (locSource) Object.assign(result, {locSource, sceneryKey});
+            transfer = terrainTransfers(result, transfer, payload.instance);
+            if (locSource) Object.assign(result, {locSource, sceneryKey, iconReads: result.reads,
+                reads: [...selectorReads, ...(result.reads ?? [])]});
         } else if (operation === "scenery-animations") {
             result = await mapDataLoader.sceneryAnimations(workerState, payload, payload.locations, signal);
             transfer = [...new Set(result.flatMap(track => track.geometry
@@ -557,8 +634,8 @@ export const renderDataWorker = {
         } else if (operation === "square") {
             const { url, required } = payload;
             const updates = payload.locUpdates;
-            const key = isCacheable(payload) && workerState.sceneBuilder && cacheKey(payload);
-            if (!key) globalThis.sceneProbe?.count("source.ineligible");
+            const key = !ordinary && isCacheable(payload) && workerState.sceneBuilder && cacheKey(payload);
+            if (!ordinary && !key) globalThis.sceneProbe?.count("source.ineligible");
 
             try {
                 if (key) {

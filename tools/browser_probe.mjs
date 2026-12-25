@@ -16,7 +16,7 @@ export function buffers(data, transfer = []) {
         else return;
         seen.add(buffer);
     }
-    for (const obj of [data, data?.scene, data?.nativeScenery, data?.doors?.nativeScenery]) {
+    for (const obj of [data, data?.scene, data?.resident, data?.nativeScenery, data?.doors?.nativeScenery]) {
         if (!obj || Array.isArray(obj) || typeof obj !== "object" || ArrayBuffer.isView(obj)) continue;
         for (const field of Object.values(obj)) add(field);
         for (const map of obj.collisionDatas ?? []) add(map.flags);

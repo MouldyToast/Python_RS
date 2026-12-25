@@ -72,7 +72,7 @@ export class MapManager {
     static VIEW_JUMP_TILES = 8;
 
     constructor(center, { clientState, client = {}, signal, parallelism = Infinity, readSquare, installSquare, releaseMesh, onDraw, hasTerrain = () => true, getLocRevision = () => 0,
-        canReuseMap = () => true, needsBorderUpdate = () => false }) {
+        completedSquares = false, canReuseMap = () => true, needsBorderUpdate = () => false }) {
         this.clientState = clientState;
         this.client = client;
         this.signal = signal;
@@ -81,6 +81,7 @@ export class MapManager {
         this.hasTerrain = hasTerrain;
         this.getLocRevision = getLocRevision;
         this.installSquare = installSquare;
+        this.completedSquares = completedSquares;
         this.canReuseMap = canReuseMap;
         this.needsBorderUpdate = needsBorderUpdate;
         this.releaseMesh = releaseMesh;
@@ -261,13 +262,14 @@ export class MapManager {
     }
 
     async loadMapSquare(mx, mz, key, signal, job) {
-        // Revision 243 supplies a decoded square before the mesh worker job.
-        // Both stages share one streaming request up to the WebGL upload.
         const current = () => !signal.aborted && !this.disposed && this.loadingMapIds.get(key) === job;
         try {
             let source = this.recentSquares.get(key);
             globalThis.sceneProbe?.mark(signal, "recent", {outcome: !source ? "miss" : (source.locRevision ?? 0) === job.revision ? "hit" : "stale"});
-            if (!source || (source.locRevision ?? 0) !== job.revision) {
+            if (this.completedSquares && !job.border && this.hasTerrain(mx, mz)) {
+                // A request descriptor is never published as a resident square.
+                source = {pendingBuild: true, square: [mx, mz], locRevision: job.revision};
+            } else if (!source || (source.locRevision ?? 0) !== job.revision) {
                 source = await this.readSquare(mx, mz, false, signal);
                 if (!current()) return;
                 if (!source) {
