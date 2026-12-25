@@ -82,3 +82,31 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(result["retainedGroups"]["path.restored"]["perSuccessfulBuild"], [])
         for key in ("trace", "requests", "frames"):
             self.assertNotIn(key, result)
+
+    def test_one_job_miss_and_restoration_reconcile_with_full_counts(self):
+        page = Page()
+        for i, counters in enumerate((
+                {"mesh.miss": 1, "source.build": 1, "scene.allocated": 3,
+                 "terrain.source.completed": 9, "loc.shadows.completed": 9},
+                {"mesh.hit": 1, "mesh.accepted": 1})):
+            start = i * 100
+            request, job = start + 1, start + 2
+            page.add(dict(t=start, type="request", id=request, key="50,50", mode="stream", priority="required"))
+            page.add(dict(t=start+2, type="queue", id=job, parent=request, op="map", depth=0))
+            page.add(dict(t=start+3, type="send", id=job, parent=request, op="map", worker=1, epoch=start+3))
+            page.add(dict(t=start+8, type="reply", id=job, parent=request, op="map", worker=1, message=i,
+                          received=start+4, sent=start+7, epoch=start+8, counts=counters, bytes={"moved": 300},
+                          times={"mesh.read": 1.2}))
+            page.add(dict(t=start+10, type="terminal", id=request, reason="ready"))
+        full = page.summary()
+        detail = compact_report(dict(schema=1, pages=[full]))["pages"][0]
+        groups = detail["retainedGroups"]
+        for outcome in ("bothMiss", "restored"):
+            name = "path." + outcome
+            self.assertEqual(groups[name]["n"], full["counts"][name])
+            self.assertEqual(groups[name]["dispatches"], {"map": 1})
+            self.assertEqual(groups[name]["ms"]["map.mesh.read"]["median"], 1.2)
+        self.assertEqual(groups["path.restored"]["perSuccessfulBuild"], [{"builds": 1, "counts": {}}])
+        cold = groups["path.bothMiss"]["perSuccessfulBuild"][0]
+        self.assertEqual(cold["counts"], {"scene.allocated": 3, "terrain.source.completed": 9, "loc.shadows.completed": 9})
+        self.assertEqual(groups["priority.required"]["replyBytes"]["map.moved"], full["counts"]["reply.map.moved"])

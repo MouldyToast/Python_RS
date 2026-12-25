@@ -63,10 +63,10 @@ def job_summary(job, replies, origin):
             result[key] = job[key] - origin
     result["queueMs"] = interval(job, "queued", "send")
     result["roundTripMs"] = interval(job, "send", "reply")
-    if "sent" in reply and reply["epoch"] >= reply["sent"]:
+    if "sent" in reply and "epoch" in reply and reply["epoch"] >= reply["sent"]:
         result["deliveryMs"] = reply["epoch"] - reply["sent"]
     if reply:
-        result.update(message=reply["message"], bytes=reply["bytes"], phases=reply.get("times", {}))
+        result.update(message=reply.get("message"), bytes=reply.get("bytes", {}), phases=reply.get("times", {}))
         for field in ("late", "overlap", "failed"):
             if reply.get(field):
                 result[field] = True
@@ -193,9 +193,14 @@ def compact_page(page):
         "workerEnd", "retry", "queueEnd", "abort", "discard", "floorDiscard", "abandoned")
         or e["type"] == "terminal" and e["reason"] not in ("ready", "updated")
         or e["type"] == "reply" and (e.get("failed") or e.get("late"))]
+    slowest = sorted(requests.values(), key=lambda r: r["end"]-r["t"], reverse=True)
+    # A cancelled login wave can occupy every top slot. Keep successful
+    # completions alongside it, linked to their worker attempts.
+    examples = {r["id"]: r for r in slowest[:5]}
+    for r in [r for r in slowest if r["reason"] in ("ready", "updated")][:3]:
+        examples[r["id"]] = r
     result["outliers"] = {
-        "requests": [request_summary(r, replies, r["t"]) for r in
-                     sorted(requests.values(), key=lambda r: r["end"]-r["t"], reverse=True)[:5]],
+        "requests": [request_summary(r, replies, r["t"]) for r in examples.values()],
         "longTasks": sorted((e for e in events if e["type"] == "longTask"),
                             key=lambda e: e["duration"], reverse=True)[:8],
         "retainedFrames": sorted(page["frames"], key=lambda e: max(e.get("spacing", 0), e.get("cpu", 0),
