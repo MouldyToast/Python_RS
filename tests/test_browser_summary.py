@@ -1,0 +1,81 @@
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.browser_report import Page
+from tools.browser_summary import compact_report, read_full, write_reports
+
+
+class SummaryTests(unittest.TestCase):
+    def report(self):
+        page = Page()
+        def event(t, kind, **fields):
+            page.add(dict(type=kind, t=t, **fields))
+        event(1, "grid", key="a", id=1, required=["a"], resident=[], jumped=True, carried=[])
+        for i, key in [(2, "a"), (4, "b")]:
+            event(i, "request", id=i, priority="required" if i == 2 else "background",
+                  mode="stream", key=key, transition=1)
+            event(i+1, "queue", id=i+1, op="terrain", parent=i, depth=0)
+        event(6, "send", id=3, worker=0, epoch=1006, op="terrain", parent=2)
+        event(16, "reply", id=3, worker=0, message=99, epoch=1016, received=1007, sent=1014,
+              bytes={"cloned": 54}, op="terrain", parent=2, counts={"mesh.accepted": 1},
+              times={"mesh.read": 6.123456})
+        event(17, "uploadQueue", id=3, parent=2)
+        event(18, "queueEnd", id=5)
+        event(19, "install", parent=4)
+        event(20, "terminal", id=4, reason="ready")
+        event(21, "prepare", id=3, parent=2, bytes=10)
+        event(25, "install", parent=2)
+        event(26, "terminal", id=2, reason="ready")
+        event(27, "publish", id=1, missing=[])
+        event(30, "viewDraw", id=1, yaw=0, pitch=2, zoom=3, residentBytes=20)
+        event(31, "grid", key="b", id=6, required=["b"], resident=[], carried=[])
+        for t in range(1203):
+            event(t+32, "frame", active=True, state="draw", spacing=1001 if not t else 16)
+        return json.loads(json.dumps(dict(schema=1, run="example", pages=[page.summary()], errors=0)))
+
+    def test_job_offsets_and_background_are_not_added_to_wall_time(self):
+        p = compact_report(self.report())["pages"][0]
+        grid, pending = p["transitions"]
+        self.assertEqual(pending["status"], "unfinished")
+        self.assertNotIn("critical", pending)
+        self.assertEqual(grid["viewDrawMs"], 29)
+        self.assertEqual(grid["backgroundBeforePublish"], [4])
+        last = grid["critical"]
+        self.assertEqual(last["backgroundDuringWait"], [4])
+        self.assertEqual(last["elapsed"], 24)
+        self.assertEqual(last["uploadWaitMs"], 4)
+        job = last["jobs"][0]
+        self.assertEqual((job["queueMs"], job["deliveryMs"], job["effortMs"]), (3, 2, 7))
+        self.assertEqual(job["phases"]["mesh.read"], 6.123)
+        self.assertEqual(p["retainedGroups"]["completedJumpRequired"]["replyBytes"]["terrain.cloned"], 54)
+        self.assertEqual(p["outliers"]["requests"][0]["id"], 2)
+
+    def test_lossless_archive_and_offline_replay(self):
+        report = self.report()
+        original = deepcopy(report)
+        with TemporaryDirectory() as folder:
+            path, full = write_reports(report, Path(folder) / "session")
+            self.assertEqual(read_full(full), original)
+            self.assertEqual(report, original)
+            compact = json.loads(path.read_text())
+            self.assertEqual(compact_report(read_full(full)), compact)
+            self.assertEqual(compact["pages"][0]["counts"], original["pages"][0]["counts"])
+            with self.assertRaises(FileExistsError):
+                write_reports(report, Path(folder) / "session")
+
+    def test_rollover_preserves_extremes_and_marks_missing_dependencies(self):
+        report = self.report()
+        page = report["pages"][0]
+        page["lostTrace"] = len(page["trace"])
+        page["trace"].clear()
+        result = compact_report(report)["pages"][0]
+        self.assertEqual(result["lostFrames"], 3)
+        self.assertEqual(result["ms"]["renderSpacing"]["max"], 1001)
+        self.assertEqual(result["ms"]["renderSpacing"]["above"]["100"], 1)
+        self.assertTrue(result["transitions"][0]["critical"]["jobs"][0]["replyEvidenceMissing"])
+        self.assertEqual(result["retainedGroups"]["path.restored"]["perSuccessfulBuild"], [])
+        for key in ("trace", "requests", "frames"):
+            self.assertNotIn(key, result)

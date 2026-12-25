@@ -1,0 +1,220 @@
+"""Derive review evidence after collection. Also accepts legacy Stage 1 JSON."""
+
+import argparse
+from collections import Counter, defaultdict
+import gzip
+import json
+from math import ceil
+from pathlib import Path
+from statistics import median
+
+
+def rounded(value):
+    if isinstance(value, float):
+        return round(value, 3)
+    if isinstance(value, dict):
+        return {key: rounded(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [rounded(item) for item in value]
+    return value
+
+
+def distribution(values):
+    values = sorted(values)
+    n = len(values)
+    if not n:
+        return None
+    return dict(n=n, median=median(values), max=values[-1], **{f"p{p}": values[ceil(n*p/100)-1] for p in (50, 95, 99)})
+
+
+def outcome(r):
+    if r["reason"] != "ready":
+        return r["mode"] if r["reason"] == "updated" else r["reason"]
+    cache = r["cache"]
+    if "reuse" in r:
+        return "reuse"
+    if cache.get("mesh.accepted"):
+        return "restored"
+    if cache.get("mesh.ineligible"):
+        return "modifiedOrIneligible"
+    if cache.get("source.hit"):
+        return "sourceHit"
+    if cache.get("mesh.miss") and (cache.get("source.miss") or cache.get("source.build")):
+        return "bothMiss"
+    return "other"
+
+
+def interval(row, start, end):
+    if start in row and end in row:
+        return row[end] - row[start]
+
+
+def job_summary(job, replies, origin):
+    reply = replies.get(job["id"], {})
+    result = {k: job[k] for k in ("id", "op", "worker", "effortMs") if k in job}
+    for key in ("queued", "send", "reply"):
+        if key in job:
+            result[key] = job[key] - origin
+    result["queueMs"] = interval(job, "queued", "send")
+    result["roundTripMs"] = interval(job, "send", "reply")
+    if "sent" in reply and reply["epoch"] >= reply["sent"]:
+        result["deliveryMs"] = reply["epoch"] - reply["sent"]
+    if reply:
+        result.update(message=reply["message"], bytes=reply["bytes"], phases=reply.get("times", {}))
+        for field in ("late", "overlap", "failed"):
+            if reply.get(field):
+                result[field] = True
+    else:
+        result["replyEvidenceMissing"] = True
+    return result
+
+
+def request_summary(r, replies, origin):
+    record = {k: r[k] for k in ("id", "key", "priority", "transition", "reason", "returnAfterEviction") if k in r}
+    return dict(**record, path=outcome(r), elapsed=r["end"]-r["t"],
+                offsets={k: r[k]-origin for k in ("t", "materialsStart", "materialsReady", "uploadQueue",
+                                                  "prepare", "install", "end") if k in r},
+                materialsMs=interval(r, "materialsStart", "materialsReady"),
+                uploadWaitMs=interval(r, "uploadQueue", "prepare"),
+                preparationToInstallMs=interval(r, "prepare", "install"),
+                jobs=[job_summary(job, replies, origin) for job in r["jobs"]])
+
+
+def group_summary(rows, replies):
+    spans = defaultdict(list)
+    dispatches = Counter()
+    byte_totals = Counter()
+    builds = Counter()
+    for r in rows:
+        detail = request_summary(r, replies, r["t"])
+        for k in ("elapsed", "materialsMs", "uploadWaitMs", "preparationToInstallMs"):
+            if detail[k] is not None:
+                spans[k].append(detail[k])
+        passes = Counter()
+        complete = bool(r["jobs"]) and r["reason"] in ("ready", "updated")
+        for job in detail["jobs"]:
+            op = job["op"]
+            if "send" in job:
+                dispatches[op] += 1
+            for name in ("queueMs", "roundTripMs", "deliveryMs", "effortMs", "queued"):
+                if job.get(name) is not None:
+                    spans[op + ("QueuedAfterStartMs" if name == "queued" else "." + name)].append(job[name])
+            for name, amount in job.get("bytes", {}).items():
+                byte_totals[op + "." + name] += amount
+            reply = replies.get(job["id"])
+            if not reply or reply.get("late") or reply.get("failed"):
+                complete = False
+                continue
+            for name, n in reply.get("counts", {}).items():
+                if (name.startswith(("loc.", "terrain.source.", "terrain.minimap.")) and name.endswith(".completed")
+                        or name in ("scene.allocated", "scene.instance")):
+                    passes[name] += n
+        if complete:
+            builds[tuple(sorted(passes.items()))] += 1
+    return dict(n=len(rows), dispatches=dict(dispatches), outcomes=dict(Counter(map(outcome, rows))),
+                replyBytes=dict(byte_totals), ms={k: distribution(v) for k, v in spans.items()},
+                perSuccessfulBuild=[dict(builds=n, counts=dict(signature)) for signature, n in builds.items()])
+
+
+def compact_page(page):
+    result = {k: v for k, v in page.items() if k not in ("requests", "trace", "frames", "transitions")}
+    requests = {r["id"]: r for r in page["requests"]}
+    events = page["trace"]
+    replies = {e["id"]: e for e in events if e["type"] == "reply"}
+    counts = page["counts"]
+    result["coverage"] = dict(retainedRequests=len(requests), retainedEvents=len(events),
+                              retainedFrames=len(page["frames"]),
+                              missingTerminals=max(0, counts.get("terminal", 0)-len(requests)),
+                              retainedReasons=dict(Counter(r["reason"] for r in requests.values())))
+    result["transitions"] = []
+    jump_ids = set()
+    for grid in page["transitions"]:
+        row = dict(grid)
+        last = grid.get("lastRequired") or {}
+        start = grid["t"]
+        row["scenario"] = ("jump" if grid.get("jumped") else "refresh" if grid.get("refresh")
+                           else "resident" if grid.get("required") and set(grid["required"]) <= set(grid["resident"])
+                           else "grid")
+        if grid.get("jumped") and grid["status"] == "drawn":
+            jump_ids.update(grid["dependencies"])
+        if last.get("id") in requests:
+            r = requests[last["id"]]
+            row["critical"] = request_summary(r, replies, start)
+            row["critical"]["backgroundDuringWait"] = [
+                x["id"] for x in requests.values() if x["priority"] == "background"
+                and "uploadQueue" in r and "prepare" in r and r["uploadQueue"] <= x.get("install", -1) < r["prepare"]]
+        if "publishMs" in grid:
+            row["backgroundBeforePublish"] = [
+                x["id"] for x in requests.values() if x["priority"] == "background"
+                and start <= x.get("install", -1) < start + grid["publishMs"] and x["key"] not in grid["required"]]
+        result["transitions"].append(row)
+
+    groups = defaultdict(list)
+    for r in requests.values():
+        groups["path." + outcome(r)].append(r)
+        groups["priority." + r["priority"]].append(r)
+        if r["id"] in jump_ids:
+            groups["completedJumpRequired"].append(r)
+    result["retainedGroups"] = {k: group_summary(v, replies) for k, v in groups.items()}
+    floors = [e for e in events if e["type"] == "queue" and e["op"] in ("minimap", "instance-terrain")]
+    result["specialJobs"] = [
+        dict(id=e["id"], op=e["op"], key=e.get("key"), parent=e.get("parent"), plane=e.get("plane"),
+             view=e.get("view"), partial=e.get("partial"), queued=e["t"],
+             elapsedMs=replies[e["id"]]["t"]-e["t"] if e["id"] in replies else None)
+        for e in floors]
+    result["viewEvents"] = [e for e in events if e["type"] in ("view", "viewEnd", "instancePublished", "instanceDraw")]
+    result["exceptions"] = [e for e in events if e["type"] in (
+        "workerEnd", "retry", "queueEnd", "abort", "discard", "floorDiscard", "abandoned")
+        or e["type"] == "terminal" and e["reason"] not in ("ready", "updated")
+        or e["type"] == "reply" and (e.get("failed") or e.get("late"))]
+    result["outliers"] = {
+        "requests": [request_summary(r, replies, r["t"]) for r in
+                     sorted(requests.values(), key=lambda r: r["end"]-r["t"], reverse=True)[:5]],
+        "longTasks": sorted((e for e in events if e["type"] == "longTask"),
+                            key=lambda e: e["duration"], reverse=True)[:8],
+        "retainedFrames": sorted(page["frames"], key=lambda e: max(e.get("spacing", 0), e.get("cpu", 0),
+                                                                      e.get("gap", 0)), reverse=True)[:6],
+        "workers": [{k: e[k] for k in ("id", "parent", "op", "worker", "message", "t", "times", "bytes") if k in e}
+                    for e in sorted(replies.values(), key=lambda e: e.get("sent", 0)-e.get("received", 0),
+                                    reverse=True)[:5]],
+    }
+    return result
+
+
+def compact_report(report):
+    if report["schema"] != 1:
+        raise ValueError("Expected full browser report schema 1")
+    return rounded({**report, "schema": 2, "fullSchema": 1, "format": "compact",
+                    "notes": ["Transition offsets from grid start, outlier offsets from request start, in ms.",
+                              "Counts and distributions are full collector aggregates. Groups and examples use retained rows.",
+                              "Group p50 is nearest rank. Median averages the middle pair. Groups overlap. Phases nest. Delivery includes scheduling. Traversals are not downloads.",
+                              "Occupancy includes waits. Submission measures CPU elapsed time. Byte counts cover known buffers."],
+                    "pages": [compact_page(page) for page in report["pages"]]})
+
+
+def read_full(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def write_compact(report, path):
+    data = compact_report(report)
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(data, stream, separators=(",", ":"), allow_nan=False)
+    return path
+
+
+def write_reports(report, base):
+    full = base.with_name(base.name + "-full.json.gz")
+    with gzip.open(full, "xt", encoding="utf-8") as stream:
+        json.dump(report, stream, separators=(",", ":"), allow_nan=False)
+    return write_compact(report, base.with_name(base.name + "-compact.json")), full
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", type=Path)
+    path = parser.parse_args().path
+    stem = path.name.removesuffix(".gz").removesuffix(".json").removesuffix("-full")
+    print(write_compact(read_full(path), path.with_name(stem + "-compact.json")))

@@ -129,4 +129,5 @@ class ProbeTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["errors"], 1)
         self.assertTrue(report["pages"][0]["final"])
         self.assertEqual(report["pages"][0]["transitions"][0]["status"], "unfinished")
-        self.assertEqual(len(list(folder.iterdir())), 1)
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        self.assertTrue(path.name.endswith("-compact.json"))

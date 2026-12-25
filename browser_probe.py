@@ -20,6 +20,7 @@ from config import GAME_CACHE, LOGS_DIR, PROJECT_ROOT
 from main import setup_logging
 from net.browser_server import asset_logger
 from tools.browser_report import Page, Samples
+from tools.browser_summary import read_full, write_reports
 from web.__main__ import run
 
 
@@ -53,13 +54,14 @@ def match(report, folder):
     if not current:
         return {"status": "insufficient evidence"}
     candidates = []
-    for path in folder.glob("browser-scene-*.json"):
+    for path in folder.glob("browser-scene-*"):
+        if path.name.endswith("-compact.json") or not path.name.endswith((".json", "-full.json.gz")):
+            continue
         try:
-            with path.open(encoding="utf-8") as stream:
-                other = json.load(stream)
+            other = read_full(path)
             if signature(other) == current:
                 candidates.append((path.name, other["pages"][0]["ms"]))
-        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError, AttributeError):
             continue
     if len(candidates) != 1:
         return {"status": "ambiguous" if candidates else "no exact match"}
@@ -186,9 +188,8 @@ class BrowserProbe(logging.Handler):
                                  "first correct draw proxy", "critical path via last required job"])
         folder.mkdir(parents=True, exist_ok=True)
         report["comparison"] = match(report, folder)
-        path = folder / f"browser-scene-{datetime.now():%Y%m%d-%H%M%S}-{self.run_id[:8]}.json"
-        with path.open("x", encoding="utf-8") as stream:
-            json.dump(report, stream, separators=(",", ":"), allow_nan=False)
+        base = folder / f"browser-scene-{datetime.now():%Y%m%d-%H%M%S}-{self.run_id[:8]}"
+        path, full = write_reports(report, base)
         if not self.pages:
             print("No browser connected. No baseline was recorded.")
         for i, page in enumerate(report["pages"], 1):
@@ -201,7 +202,8 @@ class BrowserProbe(logging.Handler):
                 if stats and stats["count"]:
                     print(f"  {metric} | n={stats['count']} | p50={stats['p50']:.2f} ms | "
                           f"p95={stats['p95']:.2f} ms | max={stats['max']:.2f} ms")
-        print(f"Collector errors={self.errors} | Report {path}")
+        print(f"Collector errors={self.errors} | Keep locally {full}")
+        print(f"UPLOAD THIS COMPACT REPORT  {path}")
         return path
 
 
