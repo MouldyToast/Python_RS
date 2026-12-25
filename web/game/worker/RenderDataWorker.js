@@ -355,7 +355,7 @@ async function loadCompletedSquare(worker, input, signal) {
         edgeChanged: true, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
         assignMaterial: id => input.textureIdIndexMap.get(id)});
     end?.();
-    return worker.load("terrain", terrain, signal, {key, input, reads, sceneryKey: result.variantKey,
+    return worker.load("terrain", terrain, signal, {key: scene.incomplete ? undefined : key, input, reads, sceneryKey: result.variantKey,
         resident: residentSquare(scene)});
 }
 
@@ -647,7 +647,8 @@ export const renderDataWorker = {
                     }
                 }
                 if (payload.square) {
-                    result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1]}, signal);
+                    result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1],
+                        ordinary: ordinary ? payload : undefined}, signal);
                 } else {
                     const response = await fetch(url, {signal});
                     if (response.ok) {

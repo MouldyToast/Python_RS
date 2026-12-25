@@ -9,7 +9,7 @@ import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclus
 import { ModelHashBuffer, getModelHash, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
 import { SceneChunkCache } from "./SceneChunkCache.js";
 import { ContourGroundType, SceneBuffer, geometryBounds, mergeBounds, indexTerrain } from "../buffer/SceneBuffer.js";
-import { finishBuild } from "../../common/utils/BuildSteps.js";
+import { BuildSteps, finishBuild } from "../../common/utils/BuildSteps.js";
 import { sceneryVisibleOnLevel, squareHeight } from "../../scene_geometry.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { mergeSceneNormals, scenerySharesNormals } from "../../rs/scene/SceneNormals.js";
@@ -1312,8 +1312,19 @@ export class SdMapDataLoader {
                 textureIds: state.textureIds, textureSize: 128, sourceTextureIds: [],
                 workerLocs: true, workerShadows: true};
             const materials = await state.floorMaterialsLoader.get(0);
-            await state.sceneBuilder.buildSquareTerrain(square, materials, signal);
-            return square;
+            if (!input.ordinary) {
+                await state.sceneBuilder.buildSquareTerrain(square, materials, signal);
+                return square;
+            }
+            const end = globalThis.sceneProbe?.span("sharedBuild");
+            try {
+                const steps = state.sceneBuilder.buildSceneSteps(square, materials, input.ordinary, signal);
+                await new BuildSteps(signal).run(steps);
+                end?.();
+                return square;
+            } finally {
+                globalThis.sceneProbe?.count("sharedBuild.released");
+            }
         }
         const {templateChunks, regionX, regionY} = input.instance;
         const steps = state.sceneBuilder.buildInstanceSceneSteps(templateChunks, signal, state.floorMaterials,

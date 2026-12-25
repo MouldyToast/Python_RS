@@ -71,3 +71,58 @@ test("Stage 2 reference terrain, bridge flags, shared corners, clipping and base
         "0ac88365592b02ed135c5aafb509872c786cb64f5eb6aa52185b43437e818ad7",
     ]);
 });
+
+function source() {
+    return {square:[50,50],size:64,textureIds:[8,9],sourceTextureIds:[],types:{},
+        planes:Array.from({length:4},() => ({locations:[]}))};
+}
+
+async function shared(f, updates = {}, controller = new AbortController()) {
+    const square = source();
+    const steps = f.builder.buildSceneSteps(square,materials,{sceneLocUpdates:updates,locUpdates:updates},controller.signal);
+    let step;
+    do { step = await steps.next(); } while (!step.done);
+    return {square,scene:step.value};
+}
+
+test("private terrain grid preserves all planes, clipped holes and seam corners", async () => {
+    const f = fixture();
+    const {square,scene} = await shared(f);
+    const control = fixture();
+    const raw = await control.builder.loadSquareTerrainScene(50,50,signal);
+    const expected = source();
+    await control.builder.buildSquareTerrain(expected,materials,signal);
+    assert.equal(scene.sizeX,76);
+    assert.equal(scene.tileHeights[0].length,77);
+    assert.equal(scene.tileLightOcclusions[0][0].length,77);
+    assert.equal(scene.tileRenderFlags[0].length,76);
+    for (const field of ["tileHeights","tileRenderFlags","tileUnderlays","tileOverlays","tileShapes","tileRotations"])
+        assert.deepEqual(scene[field],raw[field],field);
+    for (const field of ["terrainBorder","terrainBorderBridges","terrainBorderRenderFlags","sourceTextureIds"])
+        assert.deepEqual(square[field],expected[field],field);
+    for (const [level,plane] of expected.planes.entries())
+        for (const field of ["heights","colors","overlays","floorTextures","floorIds","renderFlags","underlayCorners"])
+            assert.deepEqual(square.planes[level][field],plane[field],field);
+    assert.equal(f.reads.filter(r=>r[0]==="terrain").length,9);
+    assert.equal(scene.tileHeights[3][75][75],-720);
+    assert.equal(scene.tileUnderlays[0][75][75],0);
+    assert.equal(scene.tileHeights[0][70][71],scene.tileHeights[0][69][71]);
+    assert.deepEqual(await f.builder.buildSquareCollision(square,{},signal),
+        await control.builder.buildSquareCollision(expected,{},signal));
+});
+
+test("a failed or cancelled terrain attempt cannot leak into a clean retry", async () => {
+    const {state,files} = fixture();
+    const loader = new SdMapDataLoader();
+    const input = {mapX:50,mapY:50,ordinary:{sceneLocUpdates:{},locUpdates:{}}};
+    const original = files.getTerrainData;
+    files.getTerrainData = async () => undefined;
+    await assert.rejects(loader.load(state,input,signal),/Missing terrain for square 50,50/);
+    const controller = new AbortController();
+    files.getTerrainData = async () => {controller.abort();};
+    await assert.rejects(loader.load(state,input,controller.signal),{name:"AbortError"});
+    files.getTerrainData = original;
+    const retry = await loader.load(state,input,signal);
+    assert.equal(hash(retry.terrainBorder),"80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8");
+    assert.ok(!("scene" in retry));
+});

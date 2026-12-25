@@ -1,3 +1,4 @@
+import { BuildSteps } from "../../common/utils/BuildSteps.js";
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
 import { LocModelType } from "../config/loctype/LocModelType.js";
 import { LocEntity } from "./entity/LocEntity.js";
@@ -172,20 +173,28 @@ export class SceneBuilder {
             globalThis.sceneProbe?.count("terrain.shortOrFailed");
             // Short world-edge archives leave the rest of the scene at its defaults.
             if (!(error instanceof RangeError) || buffer.offset + 2 < data.byteLength) throw error;
+            scene.shortTerrain = true;
         }
     }
 
-    async loadSquareTerrainScene(mx, my, signal, consumer = "source") {
+    loadSquareTerrainScene(mx, my, signal, consumer = "source") {
+        return new BuildSteps(signal).run(this.loadTerrainSteps(mx, my, signal, consumer));
+    }
+
+    async *loadTerrainSteps(mx, my, signal, consumer) {
         const size = Scene.MAP_SQUARE_SIZE;
         // TSPS builds the core and its six-tile border as one scene.
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
         const span = size + 2 * padding;
         const baseX = mx * size - padding, baseY = my * size - padding;
-        const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        const shared = consumer === "shared";
+        const scene = new Scene(Scene.MAX_LEVELS, span, span, shared ? 1 : 0);
         globalThis.sceneProbe?.count("scene.allocated");
+        globalThis.sceneProbe?.count("scene." + consumer + ".allocated");
         const empty = [];
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
             for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
+                if (shared) yield;
                 signal?.throwIfAborted();
                 const data = await this.mapFileLoader.getTerrainData(x, y);
                 signal?.throwIfAborted();
@@ -199,6 +208,7 @@ export class SceneBuilder {
             }
         }
         for (const [x, y] of empty) {
+            if (shared) yield;
             const startX = Math.max(0, x * size - baseX);
             const startY = Math.max(0, y * size - baseY);
             const endX = Math.min(span, (x + 1) * size - baseX);
@@ -210,11 +220,28 @@ export class SceneBuilder {
         return scene;
     }
 
+    // One private padded grid per integrated attempt. Only the projected
+    // square may cross the loader boundary, including on a retry.
+    async *buildSceneSteps(square, materials, input, signal) {
+        const endTerrain = globalThis.sceneProbe?.span("terrain");
+        const scene = yield* this.loadTerrainSteps(...square.square, signal, "shared");
+        this.projectSquareTerrain(scene, square, materials);
+        if (scene.shortTerrain) square.incomplete = true;
+        endTerrain?.();
+        yield;
+        return scene;
+    }
+
     async buildSquareTerrain(square, materials, signal) {
         const endTerrain = globalThis.sceneProbe?.span("terrain");
+        const scene = await this.loadSquareTerrainScene(...square.square, signal);
+        this.projectSquareTerrain(scene, square, materials);
+        endTerrain?.();
+    }
+
+    projectSquareTerrain(scene, square, materials) {
         const size = Scene.MAP_SQUARE_SIZE;
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
-        const scene = await this.loadSquareTerrainScene(...square.square, signal);
         const span = scene.sizeX;
         square.terrainBorder = this.packTerrainBorder(scene, materials);
         square.terrainBorderBridges = Uint8Array.from({length: span * span}, (_, index) =>
@@ -260,7 +287,6 @@ export class SceneBuilder {
         });
         square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
         this.blendSquareUnderlays(square, materials.components, padding);
-        endTerrain?.();
     }
 
     loadEmptyTerrain(scene, level, startX, startY, endX, endY) {
