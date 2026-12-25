@@ -1,5 +1,4 @@
-"""Run Python_RS with compact phase and cyclic GC timing on either revision-243 branch.
-Place this file alongside main.py in the checkout you want to measure.
+"""Profile revision-243 startup and gameplay with phase and cyclic GC timing.
 
     py -V:3.15t gc_probe.py web --cache cache
     py -V:3.15t gc_probe.py world --cache cache
@@ -1587,7 +1586,7 @@ def compare_world(directory, report, repeat, phase):
     directory = directory.resolve()
     if phase == 'workers':
         cases = [(n, 'standard') for n in WORKER_COUNTS]
-        title = 'Stage 6 worker comparison'
+        title = 'Stage 7E production worker comparison'
     else:
         variants, title = {
             'terrain': (TERRAIN_VARIANTS, 'Stage 7A terrain comparison'),
@@ -1599,7 +1598,11 @@ def compare_world(directory, report, repeat, phase):
     samples = {case: [] for case in cases}
     control = None
     print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
-    if phase == 'decoding':
+    if phase == 'workers':
+        print('Standard production loader with Stage 7D cursor decoding. Explicit worker counts '
+              'bypass automatic selection. Zero runs sequentially. Speedup uses the current '
+              'sequential median.', file=report)
+    elif phase == 'decoding':
         print('stage7c = previous reader, cursor = Stage 7D production, grouped = packed ID runs, '
               'streamed = one run at a time, fused = apply directly from bytes.', file=report)
         print('All cases count walls during insertion instead of rescanning decoded tuples. '

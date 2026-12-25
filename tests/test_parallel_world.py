@@ -1,11 +1,14 @@
 """Bounded preparation, compared with the sequential control on tiny disk fixtures."""
+import asyncio
 from contextlib import redirect_stderr, redirect_stdout
+import gc
 from io import StringIO
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, enumerate as threads, get_ident
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -211,6 +214,66 @@ class ParallelWorldTests(unittest.TestCase):
                     workers, _ = _world_workers()
                     loader.prepare_world(workers=workers)
             self.assertFalse(loader.world_ready)
+
+    def test_web_probe_tracks_rebuilds_and_instances_after_preparation(self):
+        from api.instances.instance_manager import InstanceManager
+        from api.instances.instance_region import InstanceRegionManager
+        from api.instances.instance_settings import InstanceSettings
+        from engine.events.event_bus import EventBus
+        from engine.game_cycle import GameCycle
+        from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
+        from engine.process.player_post_tick_process import PlayerPostTickProcess
+        from engine.world import WorldState
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        loader = self.loader(sample())
+        loader.prepare_world(workers=4)
+        world = WorldState()
+        world.world_workers, world.world_worker_source = 4, 'automatic'
+        world.npc_world = Mock()
+        world.instance_regions = InstanceRegionManager(loader)
+        world.instance_manager = manager = InstanceManager(world.instance_regions, world)
+        area = PlayerBuildAreaProcessor(loader)
+        post = PlayerPostTickProcess(Mock(), Mock(), Mock(), area)
+        bus = EventBus()
+        cycle = GameCycle(world.npc_world, Mock(), Mock(), Mock(), Mock(), post, {}, bus=bus, world=world)
+        player = SimpleNamespace(username='observer', visible_zone_keys=set(), cur_x=128, cur_z=64,
+                                 build_center_x=64, build_center_z=64, player_info_state=None)
+
+        def visit(tick):
+            if tick == 1:
+                area.process(player)
+            else:
+                room = manager.create_server_owned('fixture')
+                player.cur_x, player.cur_z = room.region.base_x, room.region.base_z
+                area.process(player)
+                manager.destroy(room)
+
+        bus.subscribe_unbound('late_cycle', visit)
+
+        async def play():
+            await cycle.run_cycle()
+            await cycle.run_cycle()
+
+        original, callbacks = GameCycle.run_cycle, gc.callbacks.copy()
+        with (patch.object(sys, 'argv', ['gc_probe.py', 'web', '--cache', 'cache']),
+              patch.object(config, 'LOGS_DIR', root), redirect_stdout(StringIO()),
+              patch('web.__main__.main', lambda: asyncio.run(play())),
+              patch('api.instances.instance_manager.get_settings', return_value=InstanceSettings('fixture', [257])),
+              patch('engine.process.player_build_area_processor.send_packet'),
+              patch.object(loader._cache, 'read_group', side_effect=AssertionError) as read):
+            self.assertEqual(gc_probe.main(), 0)
+            read.assert_not_called()
+        self.assertIs(GameCycle.run_cycle, original)
+        self.assertEqual(gc.callbacks, callbacks)
+        self.assertFalse(manager.sessions)
+        path, = root.glob('gc-web-*.txt')
+        report = path.read_text(encoding='utf-8')
+        for field in ('Static world preparation workers=4 source=automatic', 'final seconds=',
+                      'ticks=2', 'interval=', ' work=', 'GC generations_', 'instanceCreate',
+                      'other/normal=1', 'other/instance=1', 'buildArea ms per rebuild',
+                      'static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0'):
+            self.assertIn(field, report)
 
     def test_server_joins_workers_before_instances_and_reports_startup_selection(self):
         from engine.world import current_world

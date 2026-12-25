@@ -22,19 +22,21 @@ For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(
 
 ## Static world startup
 
-Both server launchers prepare terrain, scenery and collision before gameplay. With the GIL disabled and at least two logical CPUs available to the process, Python_RS uses up to four preparation threads. It uses sequential loading if the GIL is enabled or CPU capacity is unknown or limited to one. All preparation threads exit before gameplay.
+Both server launchers prepare the revision-243 world before accepting players. One coordinator reads the cache and publishes results in archive order. All terrain finishes before scenery. The cursor decoder produces temporary per-square placements. The loader retains packed scenery and collision, plus water bitsets. Instances copy prepared zones locally. Gameplay rebuilds should never load static maps.
+
+With the GIL disabled and at least two logical CPUs available to the process, Python_RS uses up to four preparation threads. It uses sequential loading if the GIL is enabled or CPU capacity is unknown or limited to one. All preparation threads exit before gameplay.
 
 Leave `PYTHON_RS_WORLD_WORKERS` unset for automatic selection. To override it, set an integer from `0` to `64` before launch. Zero forces sequential preparation. Positive values request that many threads even with the GIL enabled. Invalid values stop startup. The startup log shows the effective count and its source, for example `Static world preparation workers=4 source=automatic`.
 
-To try eight workers in PowerShell and return to automatic selection afterwards, start in a shell without an existing override.
+### Verify startup and gameplay
+
+Run these optional diagnostics from the repository root. Each prints the path to a report under `rsprox-py/logs`.
 
 ```powershell
-$env:PYTHON_RS_WORLD_WORKERS = '8'
-try {
-    py -V:3.15t -m web --cache cache
-} finally {
-    Remove-Item Env:PYTHON_RS_WORLD_WORKERS
-}
+py -V:3.15t gc_probe.py world --cache cache --compare-workers
+py -V:3.15t gc_probe.py web --cache cache
 ```
 
-The optional [offline comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) uses its own worker counts. Normal startup runs no benchmark.
+The [worker comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) runs the production loader at 0, 1, 2, 4, 6, 8 and 12 workers in fresh interpreters, independent of the server override. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
+
+The web profiler uses normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.

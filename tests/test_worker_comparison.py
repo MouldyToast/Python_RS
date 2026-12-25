@@ -14,6 +14,10 @@ from tests.test_parallel_world import sample
 from tests.test_static_world import disk_fixture
 
 
+EXPERIMENTS = ('tools.terrain_stage6', 'tools.scenery_stage7a',
+               'tools.merge_candidates', 'tools.decoding_candidates')
+
+
 def trial(workers, wall=10000):
     coverage = dict(gc_probe.WORLD_BASELINE,
                     empty_scenery=10, gil=int(getattr(sys, '_is_gil_enabled', lambda: True)()))
@@ -50,17 +54,34 @@ class WorkerComparisonTests(unittest.TestCase):
             self.assertEqual(command[0], sys.executable)
             self.assertEqual(command[command.index('--cache') + 1], str(self.root))
             counts.append(int(command[command.index('--workers') + 1]))
-            # Provide only the tiny archive's reference hashes to the child.
+            # The production sweep must still work after the experiments are removed.
+            blocked = ()
+            if '--compare-workers' in self.args:
+                self.assertEqual(command[command.index('--_trial') + 1], 'standard')
+                blocked = EXPERIMENTS
             script = command.index(str(Path(gc_probe.__file__).resolve()))
-            command[script:script+1] = ['-c', f'import config, gc_probe; '
-                                       f'config.GAME_CACHE["referenceHashes"] = {references!r}; '
-                                       'raise SystemExit(gc_probe.main())']
+            command[script:script+1] = ['-c', f'''
+import sys
+sys.modules.update(dict.fromkeys({blocked!r}))
+import config, gc_probe
+config.GAME_CACHE["referenceHashes"] = {references!r}
+raise SystemExit(gc_probe.main())
+''']
             return launch(command, **kwargs)
 
         with (patch('subprocess.run', fixture_child),
               patch.object(gc_probe, 'WORLD_BASELINE', dict(archive5=6, ready_squares=5, world_ready=1))):
             report, output = self.compare()
         return counts, report, output
+
+    def test_launchers_import_without_diagnostics(self):
+        script = f'''
+import sys
+sys.modules.update(dict.fromkeys({EXPERIMENTS + ('gc_probe',)!r}))
+import main, web.__main__, game_server
+'''
+        result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_fresh_interpreters_same_cache_one_report(self):
         counts, report, output = self.fixture_comparison()
@@ -71,7 +92,10 @@ class WorkerComparisonTests(unittest.TestCase):
             self.assertEqual(report.count(field), 7)
         for field in ('busy_pct=', 'cpu_pct='):
             self.assertEqual(report.count(field), 12)
-        self.assertIn('Median worker utilisation', report)
+        self.assertIn('Stage 7E production worker comparison', report)
+        for field in ('speedup', 'terrain_s', 'scenery_s', 'private_MiB', 'max_gc_ms',
+                      'Median worker utilisation', 'wait_ms', 'merge_ms', 'publish_ms'):
+            self.assertIn(field, report)
         self.assertIn('Fastest valid', output)
         self.assertNotIn('coordinator ms', output)
 

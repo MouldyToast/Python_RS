@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted. Stage 7D cursor accepted and promoted on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted. Stage 7D cursor accepted and promoted on `rev243_pure_python`. Stage 7E awaits Windows scaling and gameplay results.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -363,7 +363,7 @@ py -V:3.15t gc_probe.py world --cache cache --compare-workers
 ```
 
 - [gc_probe.py](gc_probe.py) launches **0, 1, 2, 4, 6, 8 and 12** workers one process at a time with the same executable, GIL mode and absolute cache directory. Zero is direct sequential preparation. One exercises the thread pool. Each child discards the per-square text table and returns the ordinary diagnostic summary and unrounded metrics. The parent records run order, process IDs, progress, any differences and two comparison tables in one file.
-- The first control must pass the revision 243/cache 2796 full-world checks and match the Stage 5 collision hash. Every subsequent run must reproduce all control coverage counts, readiness and all three hashes. Failures, incomplete squares, an exceeded job bound or missing Windows metrics invalidate a run. A bad first control stops the comparison. A later bad control suppresses ranking. Any invalid run gives a nonzero exit status and excludes its entire worker count. Ctrl+C keeps the partial report.
+- The first control must pass the revision 243/cache 2796 full-world checks and match the accepted collision, scenery and water hashes. Every subsequent run must reproduce all control coverage counts, readiness and all three hashes. Failures, incomplete squares, an exceeded job bound or missing Windows metrics invalidate a run. A bad first control stops the comparison. A later bad control suppresses ranking. Any invalid run gives a nonzero exit status and excludes its entire worker count. Ctrl+C keeps the partial report.
 - For close results, append `--repeat 3` to the same command. Each repeat reverses the previous order. Ranking uses median preparation wall time and speedup uses the same invocation's sequential median. Memory, GC and phase columns show medians of individual measurements, including each run's maximum GC pause. Outstanding jobs use the largest observation. The terminal reports retained and peak RSS deltas against sequential and seconds saved per extra worker between adjacent valid counts. Smaller positive savings indicate diminishing returns.
 - Wall time excludes interpreter startup and post-load hashing. Worker busy and CPU percentages divide summed job wall time and thread CPU time by configured workers × pass duration, including diagnostic checks inside jobs. Coordinator wait includes retrieving the next ordered result. Read, unpack, split, wait, merge and publication overlap worker activity. Do not add them to elapsed time. Keep background load stable and allow for filesystem cache warmth.
 - [Comparison tests](tests/test_worker_comparison.py) exercise seven child interpreters on a tiny disk fixture, failed preparation, changed counts and hashes, medians, invalid repeats, interruption and report consolidation. Individual `--workers N` and `--collision-runs N` diagnostics remain available separately.
@@ -652,9 +652,46 @@ The owner ran `py -V:3.15t gc_probe.py world --cache cache --compare-decoding` a
 
 Cursor retains the public tuple list and separate decoding, application and publication. It reads one-byte coordinate deltas directly, keeping the original two-byte reader and extended ID accumulation. Fused finished 201 ms faster at four workers but 909 ms slower sequentially. Streamed and cursor differed by only 1 ms of four-worker scenery elapsed. These single runs do not justify extra production representations or fused validation and placement. Keep the alternatives offline pending final review.
 
+### Stage 7E — Production evaluation in progress
+
+The production reference is [4479f7f](https://github.com/MouldyToast/Python_RS/commit/4479f7f1d0f2659f3a2d26f2d7639ffab2079a19). Keep the four-worker automatic cap until the owner reviews the final measurements.
+
+#### Production review
+
+| Stages | Verified behaviour |
+|---|---|
+| 1A, 2 | [ZoneLocMap and LocIndex](engine/map/zone_loc_map.py) retain packed static records and wall offsets with separate runtime changes. [InstanceRegionManager](api/instances/instance_region.py) copies local squares or rotated zones and clears the slot and collision border on release. A ready world serves instance sources without reading the cache. |
+| 3, 4 | [GameMapLoader](engine/map/map_loader.py) separates decoding, application and publication. As in OpenRune's GameMapDecoder, the global terrain pass finishes before scenery starts. A square becomes ready after its indexes, water and collision are published. Invalid data or incomplete coverage fails startup. Both launchers wait for [GameServer](game_server.py) to finish preparing the world before accepting players. A failed server discards the loader and closes its cache. |
+| 5, 7C | [CollisionFlagMap](engine/routefinder/collision_map.py) transfers new zones and combines overlapping packed masks with whole-buffer OR, skipping existing zero buffers. Signed or wide masks use lists. Actor occupancy remains separate. |
+| 6 | The coordinator alone reads the cache, admits at most two jobs per worker and consumes private results in group order. The pool spans both passes. Its shutdown cancels queued work and joins running workers even on interruption. World readiness follows shutdown. Zero workers uses the direct path. |
+| 7A, 7B, 7D | The [terrain reader](engine/map/terrain.py) and zone writes feed packed collision. The scenery cursor reads common coordinate deltas directly. Temporary tuples survive through placement within a square. Consecutive IDs reuse the definition. Every placement contributes collision before the final index is used, including duplicate keys. |
+
+The production import graph has no dependency on the profiler or candidate modules. Single-square tools still use the public decode and application APIs. Runtime scenery needs reversible collision operations. These paths have distinct callers. Between passes the loader retains encoded scenery, bridge data where needed and water bitsets. The review found no extra production decoder, benchmark switch or persistent placement list to remove.
+
+#### Functional evidence
+
+- [x] Linux CPython 3.12.16 with the GIL enabled, cache 2796 subset. Direct preparation at 0, 1, 2, 4, 6, 8 and 12 workers matched the saved 48-square snapshot, including 6,198 ordered collision zones, 396,672 masks, packed records, offsets, 151,531 placement keys, 39,436 wall keys and 27 water bitsets. The ordinary probe matched coverage and all three subset hashes across the same counts, including 152,817 decoded placements and 39,447 applied walls.
+- [x] [Worker tests](tests/test_worker_comparison.py) import the launchers with diagnostics blocked and run seven fresh production children with historical modules blocked. [World tests](tests/test_parallel_world.py) verify automatic and explicit selections. A two-cycle web probe fixture exercises real normal and instance rebuilds, creation and teardown with network output stubbed and cache reads blocked. All six static counters remained zero. The hooks and GC callbacks were restored.
+- [x] Focused Python run completed with 307 passes and 21 skips. Separate runs using the subset passed 30 door and map checks and four construction stair checks. All 389 Node tests passed. Python discovery ran 2,453 tests with 202 skips and the same two pre-existing dump-path failures in `StartupSourceTests`. The fixture patches `config.__file__` while the resolver uses `PROJECT_ROOT`. The complete extracted cache was unavailable here.
+
+#### Pending Windows verification
+
+Run from the branch root with `PYTHON_RS_WORLD_WORKERS` unset. Each command prints its report path.
+
+```powershell
+py -V:3.15t gc_probe.py world --cache cache --compare-workers
+py -V:3.15t gc_probe.py web --cache cache
+```
+
+- [ ] Review the [worker sweep](#automated-scaling-comparison) against its own sequential median. Optional `--repeat 3` alternates order. All seven counts use the production cursor with ordinary wall accounting. Stage 7D candidate measurements counted walls during insertion, so establish a fresh baseline here. Require all accepted counts and all three SHA-256 values for the first run, then exact agreement on every subsequent run. Compare elapsed time, utilisation, coordinator costs, memory and GC before changing the cap.
+- [ ] Confirm `Static world preparation workers=4 source=automatic` on the 12-CPU free-threaded host. Verify the final acceptance checklist below, including boundaries, teleports, stairs, NPCs, sailing, construction and instance re-entry. Stop with Ctrl+C and inspect tick work, intervals, GC, rebuilds and instance creation. Require `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0` throughout play.
+
+#### Cleanup inventory for review after both reports
+
+Keep the historical comparisons available for now. After review, candidates for removal are `tools/terrain_stage6.py`, `tools/scenery_stage7a.py`, `tools/merge_candidates.py` and `tools/decoding_candidates.py`, their four phase comparison flags, variant installation, structural merge trial, insertion counters, phase rankings and experiment-only tests. Preserve production regression cases when retiring their comparison harnesses. Retain the ordinary world probe, readiness and coverage checks, all hashes, timing and memory, worker sweep and repeats, collision workloads and integrated main/web profiling.
+
 ### Later substages — Deferred
 
-- [ ] After Stage 7D review, revisit final worker scaling, integrated gameplay verification and diagnostic cleanup.
 - [ ] Consider persistent processed data only if startup remains problematic. Define invalidation for cache changes, object definitions, collision rules and water classification before introducing it.
 
 **Completion check** — Each retained change has an isolated local comparison and passes the same correctness checks.
@@ -670,4 +707,4 @@ Cursor retains the public tuple list and separate decoding, application and publ
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Next, evaluate the accepted production loader at Stage 7E. Keep the current worker cap and all comparison commands pending owner review. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Next, review both Stage 7E reports from the owner. Keep the current worker cap and all comparison commands pending owner review. Keep revision 243 as the sole target and leave unrelated systems unchanged.
