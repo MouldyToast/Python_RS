@@ -19,7 +19,7 @@ from engine.routefinder.collision_flags import (
     LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW,
 )
 from engine.routefinder.collision_map import CollisionFlagMap
-from engine.routefinder.loc_collision import toggle_loc
+from engine.routefinder.loc_collision import add_static_loc
 from engine.game.step_validator import can_travel
 from engine.routefinder.route_finding import find_route
 
@@ -668,36 +668,34 @@ class GameMapLoader:
 
     @staticmethod
     def _apply_locs(key, bridges, locs, collision, square, lookup):
+        """Reuse the five collision fields over each archive run of one ID."""
         base_x, base_z = key[0] * MAP_SQUARE_SIZE, key[1] * MAP_SQUARE_SIZE
         positions = {}
         count = missing = 0
-        for loc_id, local_x, local_z, level, shape, angle in locs:
-            loc_type = lookup(loc_id)
-            if loc_type is None:
+        previous = None
+        add = add_static_loc
+        store = square.add
+        for loc_id, x, z, level, shape, angle in locs:
+            if loc_id != previous:
+                previous = loc_id
+                definition = lookup(loc_id)
+                if definition is not None:
+                    width = definition['width']
+                    length = definition['length']
+                    walk = definition['block_walk']
+                    projectiles = definition['block_range']
+                    route = definition['break_route_finding']
+            # Include every missing placement, even if the bridge would lower it below ground.
+            if definition is None:
                 missing += 1
                 continue
-
-            visual_level = _resolve_level(bridges, local_x, local_z, level)
-            if visual_level < 0:
-                continue
-
-            abs_x = base_x + local_x
-            abs_z = base_z + local_z
-
-            toggle_loc(
-                collision, abs_x, abs_z, visual_level,
-                width=loc_type["width"],
-                length=loc_type["length"],
-                shape=shape,
-                angle=angle,
-                block_walk=loc_type["block_walk"],
-                block_range=loc_type["block_range"],
-                break_route_finding=loc_type["break_route_finding"],
-                add=True,
-            )
-            # Every placement contributes collision, even when its lookup
-            # key already exists. Only the packed index coalesces duplicates.
-            square.add(positions, local_x, local_z, visual_level, loc_id, shape, angle)
+            if bridges[(x << 6) | z] & TILE_LINK_BELOW:
+                if level == 0:
+                    continue
+                level -= 1
+            add(collision, base_x + x, base_z + z, level, width, length, shape, angle,
+                walk, projectiles, route)
+            store(positions, x, z, level, loc_id, shape, angle)
             count += 1
         return count, missing
 

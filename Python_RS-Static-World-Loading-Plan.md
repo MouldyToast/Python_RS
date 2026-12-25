@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B scenery diagnostics awaiting Windows results on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -462,7 +462,7 @@ Both changes together reduced sequential preparation by 38.18% and four-worker p
 
 ### Stage 7B — Scenery application
 
-**Awaiting Windows results.** [ec733ea](https://github.com/MouldyToast/Python_RS/commit/ec733ea7cd1d48a7a4dbfb9cc1e18288663ac87c) is the production control. At four workers, scenery took 4.654 s of 9.211 s wall time versus 4.050 s for terrain. Workers spent an aggregate 2.094 s decoding scenery and 12.621 s applying placements. Busy time was 81.9% and CPU utilisation was 73.9%. The coordinator spent 644.687 ms merging scenery collision and 17.025 ms publishing. These measurements overlap. Keep merging and publication unchanged.
+**Accepted and promoted.** [ec733ea](https://github.com/MouldyToast/Python_RS/commit/ec733ea7cd1d48a7a4dbfb9cc1e18288663ac87c) was the production control. At four workers, scenery took 4.654 s of 9.211 s wall time versus 4.050 s for terrain. Workers spent an aggregate 2.094 s decoding scenery and 12.621 s applying placements. Busy time was 81.9% and CPU utilisation was 73.9%. The coordinator spent 644.687 ms merging scenery collision and 17.025 ms publishing. These measurements overlap. Keep merging and publication unchanged.
 
 #### Reference and scope
 
@@ -470,11 +470,11 @@ Both changes together reduced sequential preparation by 38.18% and four-worker p
 
 A structural check of 48 cache-2796 squares found 152,817 decoded placements in 7,686 consecutive ID runs. Of 50,658 blocking footprints, 45,411 were one tile and 45,942 blocked projectiles. These counts motivate testing the application loop first. Keep the decoder's tuple list and the diagnostic coverage traversal identical across cases. Packing or streaming that input would also change how the probe counts skips and times the two phases.
 
-[Offline candidates](tools/scenery_candidates.py) run only inside [gc_probe.py](gc_probe.py) comparison children. The server, dynamic scenery paths, actor occupancy and instance code retain production behaviour.
+Production uses the combined case. Bind [the placement loop](engine/map/map_loader.py) for sequential, worker and partial-square callers, use [static additions](engine/routefinder/loc_collision.py) derived from the existing wall rules and update [packed records](engine/map/zone_loc_map.py). Keep LocWorld, boat scenes and instances on reversible `toggle_loc`. Reconstruct [Stage 7A](tools/scenery_stage7a.py) only in comparison children, then check every configuration against the original subset before publishing.
 
 | Variant | Change relative to the Stage 7A control |
 |---|---|
-| `stage7a` | Production decoder, placement loop, collision and packed records |
+| `stage7a` | Previous placement loop, collision and packed records |
 | `definitions` | Reuse the definition and its five collision fields over consecutive IDs. Resolve bridge flags directly and bind the placement calls locally. Count every missing placement. |
 | `collision` | Combine movement, projectile and route bits per footprint tile. Use direct single-tile writes and derive wall offsets from the existing directional rules. Apply every placement before coalescing lookup keys. |
 | `index` | Use one dictionary insertion or lookup per key and one initial packed record write. Preserve order and independent wall offsets, including nonconsecutive duplicates. |
@@ -484,17 +484,48 @@ A structural check of 48 cache-2796 squares found 152,817 decoded placements in 
 
 - [x] All ten variants and worker-count combinations matched the Stage 7A control on the same 48-square subset, including all 6,198 ordered collision zones, 396,672 masks, 151,531 placement keys, 39,436 wall keys, packed records, offsets, readiness and 27 water bitsets.
 - [x] [Scenery tests](tests/test_scenery_candidates.py) compare 64 shapes, four angles, blocking combinations, rectangular footprints, boundary walls, bridge lowering, repeated keys, malformed files, missing definitions, occupancy, runtime edits, rotated rooms and reuse. [Diagnostic tests](tests/test_worker_comparison.py) exercise fresh children, consolidated reporting, rejected runs and repeat ordering.
-- [ ] Confirm full-world correctness and compare application costs, wall time, memory and GC on Windows. No Stage 7B candidate is accepted yet.
+- [x] Accept all three changes in production. The original loader and all five comparison modes matched again after promotion on the 48-square subset at both worker counts.
 
-#### Windows comparison
+#### Windows comparison and acceptance
 
-**Next action** — From the updated project root, run once and return the one printed `rsprox-py/logs/gc-world-compare-scenery-*.txt` report.
+The owner ran `py -V:3.15t gc_probe.py world --cache cache --compare-scenery` at [ea006ae](https://github.com/MouldyToast/Python_RS/commit/ea006ae23be451b9005a6b98ce1edb53677e40d5) on Windows CPython 3.15.2, GIL disabled, 12 logical CPUs, revision 243 and cache 2796. All ten runs passed the coverage checks and all three Stage 6 hashes above. Each recorded 12 collections and a maximum of zero or eight outstanding jobs respectively. Savings use unrounded times at the same worker count. Scenery decode and application are aggregate exclusive milliseconds.
 
-```powershell
-py -V:3.15t gc_probe.py world --cache cache --compare-scenery
-```
+| Workers | Variant | World s | Saved s | Terrain s | Scenery s | Scenery saved s | Decode ms | Apply ms | RSS MiB | Peak MiB | Private MiB | GC total / max ms |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | stage7a | 28.218 | +0.000 | 13.727 | 13.941 | +0.000 | 1892.31 | 10895.80 | 334.13 | 334.13 | 361.36 | 150.996 / 26.706 |
+| 0 | definitions | 26.303 | +1.915 | 13.425 | 12.372 | +1.569 | 1893.65 | 9331.43 | 333.48 | 333.67 | 360.77 | 144.346 / 26.965 |
+| 0 | collision | 25.350 | +2.868 | 13.435 | 11.411 | +2.530 | 1888.98 | 8376.77 | 333.78 | 334.09 | 360.64 | 143.931 / 26.808 |
+| 0 | index | 27.173 | +1.045 | 13.413 | 13.248 | +0.693 | 1895.37 | 10207.00 | 334.49 | 334.49 | 333.02 | 145.404 / 26.911 |
+| 0 | combined | 23.170 | +5.047 | 13.391 | 9.283 | +4.658 | 1881.66 | 6263.27 | 333.92 | 334.11 | 361.21 | 144.888 / 27.087 |
+| 4 | stage7a | 9.200 | +0.000 | 4.058 | 4.637 | +0.000 | 2117.44 | 12567.62 | 343.40 | 354.34 | 357.74 | 169.318 / 41.924 |
+| 4 | definitions | 8.449 | +0.751 | 4.051 | 3.896 | +0.741 | 2086.50 | 9930.92 | 345.98 | 358.21 | 357.57 | 158.776 / 35.143 |
+| 4 | collision | 8.476 | +0.724 | 3.987 | 3.982 | +0.655 | 2104.12 | 10519.20 | 345.74 | 357.24 | 389.30 | 179.559 / 30.128 |
+| 4 | index | 8.964 | +0.236 | 4.059 | 4.395 | +0.242 | 2099.05 | 11792.06 | 344.80 | 357.21 | 358.37 | 198.045 / 36.075 |
+| 4 | combined | 7.540 | +1.660 | 4.091 | 2.947 | +1.690 | 2095.28 | 6809.34 | 343.95 | 353.98 | 378.66 | 185.740 / 33.249 |
 
-The probe runs each case at zero and four workers in separate processes. It compares each case with the same worker count's production control. Positive savings mean less time. Each pass must match the three accepted hashes, readiness and all control counts. These include 71,769 below-ground skips, 758 repeated placement keys and 197 repeated wall keys. Any invalid repeat excludes that case at its worker count. Invalid controls suppress the affected comparisons. Optional `--repeat 2` reverses the second round and reports medians. Review private commit alongside RSS and peak RSS before deciding what to promote.
+Sequential terrain writes directly, with zero wait, merge and publication time. Coordinator work overlaps parallel jobs. Neither worker sums nor merge savings can be added to elapsed pass times.
+
+| Workers | Variant | Pass | Busy % | CPU % | Wait ms | Merge ms | Publish ms |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 0 | stage7a | scenery | - | - | 0.000 | 566.403 | 14.171 |
+| 0 | definitions | scenery | - | - | 0.000 | 564.468 | 13.988 |
+| 0 | collision | scenery | - | - | 0.000 | 562.299 | 14.019 |
+| 0 | index | scenery | - | - | 0.000 | 562.116 | 14.077 |
+| 0 | combined | scenery | - | - | 0.000 | 561.588 | 13.782 |
+| 4 | stage7a | terrain | 99.4 | 97.5 | 3503.363 | 78.476 | 0.000 |
+| 4 | stage7a | scenery | 81.9 | 76.0 | 3773.973 | 651.570 | 16.805 |
+| 4 | definitions | terrain | 99.4 | 97.3 | 3478.050 | 78.295 | 0.000 |
+| 4 | definitions | scenery | 80.3 | 73.8 | 3048.410 | 639.658 | 16.605 |
+| 4 | collision | terrain | 99.3 | 97.4 | 3433.976 | 78.681 | 0.000 |
+| 4 | collision | scenery | 82.4 | 73.8 | 3124.876 | 647.895 | 17.007 |
+| 4 | index | terrain | 99.1 | 97.6 | 3513.635 | 78.131 | 0.000 |
+| 4 | index | scenery | 81.9 | 73.9 | 3536.668 | 649.882 | 16.980 |
+| 4 | combined | terrain | 99.2 | 97.3 | 3524.471 | 80.266 | 0.000 |
+| 4 | combined | scenery | 79.8 | 72.1 | 2095.022 | 642.770 | 16.499 |
+
+Combined preparation fell 17.89% sequentially and 18.04% at four workers (1.660 s). Four-worker scenery fell 36.45% and aggregate application fell 45.82%. Against the Stage 5 sequential average of 45.670 s, 7.540 s is about 6.06× faster (83.49% less time).
+
+Four-worker retained RSS rose 0.55 MiB and peak fell 0.36 MiB. Monitor private commit (357.74 to 378.66 MiB), total GC pauses (169.318 to 185.740 ms) and maximum pause (41.924 to 33.249 ms). One run per case cannot establish a leak or sustained GC regression.
 
 ### Later substages — Deferred
 
@@ -514,4 +545,4 @@ The probe runs each case at zero and four workers in separate processes. It comp
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 7B diagnostics for Windows results before changing production scenery or starting later substages. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Next, evaluate coordinator collision merging offline against the promoted Stage 7B loader. Keep temporary scenery decoding allocations separate. Keep revision 243 as the sole target and leave unrelated systems unchanged.

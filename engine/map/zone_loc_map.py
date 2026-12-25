@@ -36,26 +36,31 @@ class ZoneLocMap:
         self.walls = array('I')
 
     def add(self, positions, x, z, level, loc_id, shape, angle):
-        # positions lives only for the duration of _apply_locs. Preserve both
-        # the last geometry and the last WALL geometry for the same key.
-        key = _key(x, z, level, loc_id)
-        i = positions.get(key)
+        """Write a new record once, retaining first occurrence order and last geometry."""
+        records = self.records
+        key = (loc_id << 14) | (level << 12) | (x << 6) | z
+        end = len(records)
+        offset = positions.setdefault(key, end)
         attrs = (shape << 2) | angle
-        if i is None:
-            i = len(self.records)
-            positions[key] = i
-            zone = _zone(x, z, level)
-            if zone not in self.zones:
-                self.zones[zone] = array('I')
-            self.zones[zone].append(i)
-            self.records.append((key << 16) | attrs)
+        wall = shape in (0, 1, 2, 3, 9)
+        if offset == end:
+            zone = (level << 6) | (x & 56) | (z >> 3)
+            offsets = self.zones.get(zone)
+            if offsets is None:
+                self.zones[zone] = offsets = array('I')
+            offsets.append(offset)
+            if wall:
+                self.walls.append(offset)
+                attrs |= (attrs + 1) << 8
+            records.append((key << 16) | attrs)
         else:
-            self.records[i] = (self.records[i] & ~255) | attrs
-        if shape in (0, 1, 2, 3, 9):
-            # Zero means absent, so a straight west wall is stored as one.
-            if not self.records[i] & 0xff00:
-                self.walls.append(i)
-            self.records[i] = (key << 16) | ((attrs + 1) << 8) | attrs
+            old = records[offset]
+            if wall:
+                if not old & 0xff00:
+                    self.walls.append(offset)
+                records[offset] = (key << 16) | ((attrs + 1) << 8) | attrs
+            else:
+                records[offset] = (old & ~255) | attrs
 
     def find(self, x, z, level, loc_id):
         key = _key(x, z, level, loc_id)

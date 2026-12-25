@@ -1,4 +1,4 @@
-"""Stage 7B offline experiments compared with the production Stage 7A loader."""
+"""Stage 7B production scenery compared with the Stage 7A references."""
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,21 +16,21 @@ from engine.routefinder import collision_flags as flags
 from engine.routefinder.loc_collision import toggle_loc
 from tests.test_parallel_world import sample, snapshot, square
 from tests.test_static_world import disk_fixture, fixture_loader, terrain
-from tools import scenery_candidates as candidates
+from tools import scenery_stage7a as reference
 
 
 class SceneryTests(unittest.TestCase):
     def test_isolated_bindings_and_restoration_on_interrupt(self):
         def bindings():
-            return (maps.GameMapLoader._apply_locs, maps.toggle_loc, maps.ZoneLocMap.add)
+            return (maps.GameMapLoader._apply_locs, maps.add_static_loc, maps.ZoneLocMap.add)
 
         apply, toggle, store = bindings()
         for name, expected in {
-            'stage7a': (apply, toggle, store),
-            'definitions': (candidates.apply_definitions, toggle, store),
-            'collision': (apply, candidates.add_collision, store),
-            'index': (apply, toggle, candidates.add_record),
-            'combined': (candidates.apply_definitions, candidates.add_collision, candidates.add_record),
+            'stage7a': (reference.apply_locs, toggle_loc, reference.add_record),
+            'definitions': (apply, toggle_loc, reference.add_record),
+            'collision': (reference.apply_locs, toggle, reference.add_record),
+            'index': (reference.apply_locs, toggle_loc, store),
+            'combined': (apply, toggle, store),
         }.items():
             with self.subTest(variant=name):
                 with self.assertRaises(KeyboardInterrupt), gc_probe.preparation_variant(name):
@@ -46,7 +46,7 @@ class SceneryTests(unittest.TestCase):
             args = 127, 127, 3, *dimensions, shape, angle, walk, projectiles, route
             expected, actual = maps.CollisionFlagMap(), maps.CollisionFlagMap()
             toggle_loc(expected, *args)
-            candidates.add_collision(actual, *args)
+            maps.add_static_loc(actual, *args)
             self.assertEqual(list(actual._zones.items()), list(expected._zones.items()), args)
 
     def test_id_runs_count_every_missing_placement_even_below_ground(self):

@@ -1219,13 +1219,14 @@ def preparation_variant(variant):
             if variant in ('stage6', 'decode'):
                 replace(loader, '_apply_terrain', staticmethod(terrain_stage6.apply_terrain))
         elif variant in SCENERY_VARIANTS:
-            from tools import scenery_candidates as scenery
-            if variant in ('definitions', 'combined'):
-                replace(loader, '_apply_locs', staticmethod(scenery.apply_definitions))
-            if variant in ('collision', 'combined'):
-                replace(map_loader, 'toggle_loc', scenery.add_collision)
-            if variant in ('index', 'combined'):
-                replace(map_loader.ZoneLocMap, 'add', scenery.add_record)
+            from tools import scenery_stage7a
+            from engine.routefinder.loc_collision import toggle_loc
+            if variant not in ('definitions', 'combined'):
+                replace(loader, '_apply_locs', staticmethod(scenery_stage7a.apply_locs))
+            if variant not in ('collision', 'combined'):
+                replace(map_loader, 'add_static_loc', toggle_loc)
+            if variant not in ('index', 'combined'):
+                replace(map_loader.ZoneLocMap, 'add', scenery_stage7a.add_record)
         else:
             raise ValueError(f'Unknown comparison variant {variant}')
         yield
@@ -1463,8 +1464,8 @@ def compare_world(directory, report, repeat, phase):
     control = None
     print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
     if phase == 'scenery':
-        print('stage7a = production, definitions = ID runs and placement loop, collision = combined '
-              'static masks, index = packed record writes, combined = all three.', file=report)
+        print('stage7a = previous loader, definitions = ID runs and placement loop, collision = combined '
+              'static masks, index = packed record writes, combined = Stage 7B production.', file=report)
     elif phase == 'terrain':
         print('stage6 = previous loader, decode = flat decoder only, apply = zone writes only, '
               'both = Stage 7A production terrain.', file=report)
