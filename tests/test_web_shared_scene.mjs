@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createHash} from "node:crypto";
+import {BuildSteps} from "../web/common/utils/BuildSteps.js";
+import {WorkerProbe} from "../tools/browser_probe.mjs";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {SdMapDataLoader} from "../web/render/loader/SdMapDataLoader.js";
 
@@ -165,4 +167,60 @@ test("moves suppress the exact bridge source and append animated and rotated des
     assert.equal(border.locations.length,1);
     assert.deepEqual(square.planes[1].locations,[[2,2,3,10,0,[3]]]);
     assert.ok(square.planes[1].shadowCorners.length);
+});
+
+test("cancelling at every shared construction yield closes the attempt", async () => {
+    const f = fixture(), data = terrain(50,50);
+    f.files.getTerrainData = async (x,y) => x === 51 && y === 51 ? undefined : data;
+    const steps = signal => f.builder.buildSceneSteps(source(),materials,{},signal);
+    let yields = 0;
+    for await (const _ of steps(signal)) yields++;
+    assert.equal(yields,21); // nine reads, one hole, nine loc reads, placement and projection
+    for (let position = 1; position <= yields; position++) {
+        const controller = new AbortController();
+        const attempt = steps(controller.signal);
+        const next = attempt.next.bind(attempt);
+        let index = 0;
+        attempt.next = async () => {
+            const result = await next();
+            if (++index === position) controller.abort();
+            return result;
+        };
+        await assert.rejects(new BuildSteps(controller.signal).run(attempt),{name:"AbortError"});
+        assert.equal((await next()).done,true);
+    }
+    assert.equal((await new BuildSteps(signal).run(steps(signal))).locations.length,2);
+});
+
+test("probe separates declared holes, failed reads and missing files across isolated retries", async t => {
+    const f = fixture(), probe = new WorkerProbe();
+    const previous = globalThis.sceneProbe;
+    globalThis.sceneProbe = probe;
+    t.after(() => {globalThis.sceneProbe = previous;});
+    const loader = new SdMapDataLoader();
+    const load = () => loader.load(f.state,{mapX:50,mapY:50,ordinary:{}},signal);
+    const getLoc = f.files.getLocData;
+    f.files.mapIndex = {fileIds:{[50 << 8 | 50]:[0,1]}};
+    f.files.getLocData = async () => {throw new Error("archive unavailable");};
+    await assert.rejects(load(),/archive unavailable/);
+    f.files.getLocData = async () => Uint8Array.of(1);
+    await assert.rejects(load(),RangeError);
+    f.files.getLocData = async () => undefined;
+    assert.equal((await load()).incomplete,true);
+    f.files.getLocData = (x,y) => x === 51 && y === 51 ? undefined : getLoc(x,y);
+    const result = await load();
+    assert.equal(result.incomplete,undefined);
+    assert.equal(result.planes[1].locations.length,1);
+    const counts = probe.active.counts;
+    assert.equal(counts["shared.terrain.absent"],4);
+    assert.equal(counts["shared.terrain.present"],32);
+    assert.equal(counts["shared.loc.absent"],9);
+    assert.equal(counts["shared.loc.missing"],1);
+    assert.equal(counts["shared.loc.failed"],1);
+    assert.equal(counts["shared.loc.present"],9);
+    assert.equal(counts["loc.shared.completed"],8);
+    assert.equal(counts["scene.shared.allocated"],4);
+    assert.equal(counts["sharedBuild.released"],4);
+    assert.equal(counts["sharedBuild.completed"],2);
+    assert.equal(counts["shared.gridBytes"],4 * (77*77*5 + 76*76*11));
 });

@@ -98,7 +98,7 @@ class Page:
 
     def metrics(self, event):
         for name, value in event.get("counts", {}).items():
-            if name in ("range.pending", "range.active", "chunk.retainedBytes"):
+            if name in ("range.pending", "range.active", "chunk.retainedBytes", "shared.gridBytes"):
                 self.peak(name, value)
             else:
                 self.counts[name] += value

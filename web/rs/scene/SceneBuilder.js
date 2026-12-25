@@ -6,6 +6,7 @@ import { preparedLocSequence } from "./LocPacketAnimation.js";
 import { GroupCache } from "../cache/CacheIndex.js";
 import { HEIGHT_MAP_LAYERS, getTileSurfaceKind } from "../../game/scene/TileSurface.js";
 import { isInSceneLocBorder, scenerySharesNormals } from "./SceneNormals.js";
+import { getMapSquareId } from "../map/MapFileIndex.js";
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
@@ -181,6 +182,28 @@ export class SceneBuilder {
         return new BuildSteps(signal).run(this.loadTerrainSteps(mx, my, signal, consumer));
     }
 
+    async readSceneFile(scene, x, y, file) {
+        const loader = this.mapFileLoader;
+        const name = file === 0 ? "shared.terrain." : "shared.loc.";
+        let data;
+        try {
+            data = file === 0 ? await loader.getTerrainData(x, y) : await loader.getLocData(x, y);
+        } catch (error) {
+            globalThis.sceneProbe?.count(name + "failed");
+            throw error;
+        }
+        if (data?.length) {
+            globalThis.sceneProbe?.count(name + "present");
+            return data;
+        }
+        const groups = loader.mapIndex?.fileIds;
+        const absent = groups && !groups[getMapSquareId(x, y)]?.includes(file);
+        globalThis.sceneProbe?.count(name + (absent ? "absent" : "missing"));
+        // Leave unindexed holes cacheable. An unavailable file must not
+        // turn a temporary fallback into a persistent completed record.
+        if (!absent) scene.missingFile = true;
+    }
+
     async *loadTerrainSteps(mx, my, signal, consumer) {
         const size = Scene.MAP_SQUARE_SIZE;
         // TSPS builds the core and its six-tile border as one scene.
@@ -191,12 +214,23 @@ export class SceneBuilder {
         const scene = new Scene(Scene.MAX_LEVELS, span, span, shared ? 1 : 0);
         globalThis.sceneProbe?.count("scene.allocated");
         globalThis.sceneProbe?.count("scene." + consumer + ".allocated");
+        if (shared && globalThis.sceneProbe) {
+            // Each fixed-size row owns its storage. Exclude object and model memory.
+            let bytes = 0;
+            for (const grid of [scene.tileHeights, scene.tileRenderFlags, scene.tileOverlays, scene.tileUnderlays,
+                scene.tileShapes, scene.tileRotations, scene.tileLightOcclusions]) {
+                for (const rows of grid) bytes += rows.length * rows[0].byteLength;
+            }
+            for (const map of scene.collisionMaps) bytes += map.flags.byteLength;
+            globalThis.sceneProbe.peak("shared.gridBytes", bytes);
+        }
         const empty = [];
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
             for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
                 if (shared) yield;
                 signal?.throwIfAborted();
-                const data = await this.mapFileLoader.getTerrainData(x, y);
+                const data = shared ? await this.readSceneFile(scene, x, y, 0) :
+                    await this.mapFileLoader.getTerrainData(x, y);
                 signal?.throwIfAborted();
                 if (data) {
                     globalThis.sceneProbe?.count("terrain." + consumer + ".started");
@@ -237,7 +271,7 @@ export class SceneBuilder {
             for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
                 yield;
                 signal.throwIfAborted();
-                const data = await this.mapFileLoader.getLocData(x, y);
+                const data = await this.readSceneFile(scene, x, y, 1);
                 signal.throwIfAborted();
                 await this.decodeRegionLocs(data, x - mx, y - my, signal, square, scene, overrides);
             }
@@ -251,14 +285,17 @@ export class SceneBuilder {
             if (level >= 0 && level < Scene.MAX_LEVELS)
                 this.addSceneLoc(scene, overrides, loc.locId, x, y, level, loc.level, loc.shape, loc.rotation, true);
         }
+        globalThis.sceneProbe?.count("shared.placements", scene.locations.length);
         endLocs?.();
         yield;
         // Keep original render planes for SceneBuffer and its lighting pass.
         // Only collision links move down. Downstream clipping stays independent until S4.
+        const endProjection = globalThis.sceneProbe?.span("sharedProjection");
         this.projectSquareTerrain(scene, square, materials, true);
-        if (scene.shortTerrain) square.incomplete = true;
+        if (scene.shortTerrain || scene.missingFile) square.incomplete = true;
         this.setFloorCollision(scene);
         scene.applyBridgeCollision();
+        endProjection?.();
         yield;
         return scene;
     }
@@ -531,6 +568,7 @@ export class SceneBuilder {
         const baseX = mx * size - border, baseY = mz * size - border;
         const scene = new Scene(Scene.MAX_LEVELS, span, span);
         globalThis.sceneProbe?.count("scene.allocated");
+        globalThis.sceneProbe?.count("scene.collision.allocated");
         for (const [level, flags] of square.terrainBorderRenderFlags.entries()) {
             for (let x = 0; x < span; x++) scene.tileRenderFlags[level][x].set(flags.subarray(x * span, (x + 1) * span));
         }

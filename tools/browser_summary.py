@@ -55,6 +55,15 @@ def interval(row, start, end):
         return row[end] - row[start]
 
 
+def construction_counts(reply):
+    return {k: n for k, n in reply.get("counts", {}).items()
+            if (k.startswith(("loc.", "terrain.source.", "terrain.minimap.", "terrain.shared."))
+                and k.endswith(".completed")
+                or k.startswith("scene.") and k.endswith(".allocated")
+                or k.startswith(("shared.terrain.", "shared.loc.", "sharedBuild."))
+                or k in ("scene.instance", "terrain.shortOrFailed"))}
+
+
 def job_summary(job, replies, origin):
     reply = replies.get(job["id"], {})
     result = {k: job[k] for k in ("id", "op", "worker", "effortMs") if k in job}
@@ -67,6 +76,11 @@ def job_summary(job, replies, origin):
         result["deliveryMs"] = reply["epoch"] - reply["sent"]
     if reply:
         result.update(message=reply.get("message"), bytes=reply.get("bytes", {}), phases=reply.get("times", {}))
+        counts = reply.get("counts", {})
+        if "scene.shared.allocated" in counts:
+            result["construction"] = construction_counts(reply)
+            result["gridBytes"] = counts.get("shared.gridBytes")
+            result["placements"] = counts.get("shared.placements")
         for field in ("late", "overlap", "failed"):
             if reply.get(field):
                 result[field] = True
@@ -114,13 +128,11 @@ def group_summary(rows, replies):
             if not reply or reply.get("late") or reply.get("failed"):
                 complete = False
                 continue
-            for name in ("sourcePrepare", "mesh.read", "mesh.validation", "mesh.write", "materials"):
+            for name in ("sourcePrepare", "mesh.read", "mesh.validation", "mesh.write", "materials",
+                         "sharedBuild", "sharedPlacements", "sharedProjection"):
                 if name in job["phases"]:
                     spans[op + "." + name].append(job["phases"][name])
-            for name, n in reply.get("counts", {}).items():
-                if (name.startswith(("loc.", "terrain.source.", "terrain.minimap.")) and name.endswith(".completed")
-                        or name in ("scene.allocated", "scene.instance")):
-                    passes[name] += n
+            passes.update(construction_counts(reply))
         if complete:
             builds[tuple(sorted(passes.items()))] += 1
     return dict(n=len(rows), dispatches=dict(dispatches), outcomes=dict(Counter(map(outcome, rows))),
@@ -165,6 +177,18 @@ def compact_page(page):
             row["critical"]["backgroundDuringWait"] = [
                 x["id"] for x in requests.values() if x["priority"] == "background"
                 and "uploadQueue" in r and "prepare" in r and r["uploadQueue"] <= x.get("install", -1) < r["prepare"]]
+        # Grid dependencies are in completion order and include carried work.
+        # The last square to install may have waited on the player square.
+        player = next((requests[i] for i in reversed(grid["dependencies"])
+                       if i in requests and requests[i]["key"] == grid.get("key")), None)
+        if player:
+            row["playerRequestId"] = player["id"]
+            if player["id"] != last.get("id"):
+                row["player"] = request_summary(player, replies, start)
+        elif grid.get("key") in grid["resident"]:
+            row["playerResident"] = True
+        elif grid.get("key") in grid["required"]:
+            row["playerEvidenceMissing"] = True
         if "publishMs" in grid:
             row["backgroundBeforePublish"] = [
                 x["id"] for x in requests.values() if x["priority"] == "background"

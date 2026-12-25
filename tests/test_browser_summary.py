@@ -110,3 +110,30 @@ class SummaryTests(unittest.TestCase):
         cold = groups["path.bothMiss"]["perSuccessfulBuild"][0]
         self.assertEqual(cold["counts"], {"scene.allocated": 3, "terrain.source.completed": 9, "loc.shadows.completed": 9})
         self.assertEqual(groups["priority.required"]["replyBytes"]["map.moved"], full["counts"]["reply.map.moved"])
+
+    def test_player_and_last_required_independent_with_shared_construction(self):
+        report = self.report()
+        page = report["pages"][0]
+        grid = page["transitions"][0]
+        player = deepcopy(next(r for r in page["requests"] if r["id"] == 2))
+        player.update(id=7, key="p", cache={"mesh.ineligible": 1}, end=24)
+        player["jobs"][0].update(id=8, op="map")
+        page["requests"].append(player)
+        grid.update(key="p", required=["p", "a"], dependencies=[7, 2], carried=[7])
+        counts = {"scene.allocated": 3, "scene.shared.allocated": 1, "sharedBuild.released": 1,
+                  "scene.collision.allocated": 1, "scene.minimap.allocated": 1,
+                  "terrain.shared.completed": 8, "shared.terrain.present": 8, "shared.terrain.absent": 1,
+                  "loc.shared.completed": 9, "shared.loc.present": 9, "loc.collision.completed": 9}
+        page["trace"].append(dict(type="reply", id=8, t=16, counts={**counts, "shared.gridBytes": 123},
+                                  times={"sharedBuild": 6, "sharedPlacements": 3}))
+        summary = compact_report(report)["pages"][0]
+        row = summary["transitions"][0]
+        self.assertEqual(row["playerRequestId"], 7)
+        self.assertEqual(row["critical"]["id"], 2)
+        self.assertEqual(row["player"]["path"], "modifiedOrIneligible")
+        self.assertEqual(row["player"]["jobs"][0]["gridBytes"], 123)
+        group = summary["retainedGroups"]["path.modifiedOrIneligible"]
+        self.assertEqual(group["ms"]["map.sharedBuild"]["median"], 6)
+        self.assertEqual(group["perSuccessfulBuild"], [dict(builds=1, counts=counts)])
+        page["requests"].remove(player)
+        self.assertTrue(compact_report(report)["pages"][0]["transitions"][0]["playerEvidenceMissing"])
