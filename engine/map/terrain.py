@@ -1,4 +1,4 @@
-"""Stage 7A candidates for gc_probe only. Stage 6 remains the server control."""
+"""Revision 243 terrain decoding and square-local collision application."""
 from struct import Struct
 
 from engine.map.terrain_water import is_water_overlay_id

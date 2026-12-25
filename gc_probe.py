@@ -1201,16 +1201,16 @@ def terrain_variant(variant):
         yield
         return
     from engine.map import map_loader
-    from tools import terrain_candidates
+    from tools import terrain_stage6
 
     loader = map_loader.GameMapLoader
     with ExitStack() as restore:
-        if variant in ('decode', 'both'):
+        if variant in ('stage6', 'apply'):
             restore.callback(setattr, map_loader, 'decode_terrain', map_loader.decode_terrain)
-            map_loader.decode_terrain = terrain_candidates.decode_terrain
-        if variant in ('apply', 'both'):
+            map_loader.decode_terrain = terrain_stage6.decode_terrain
+        if variant in ('stage6', 'decode'):
             restore.callback(setattr, loader, '_apply_terrain', vars(loader)['_apply_terrain'])
-            loader._apply_terrain = staticmethod(terrain_candidates.apply_terrain)
+            loader._apply_terrain = staticmethod(terrain_stage6.apply_terrain)
         yield
 
 
@@ -1435,8 +1435,8 @@ def compare_world(directory, report, repeat, *, terrain):
     control = None
     print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
     if terrain:
-        print('stage6 = accepted loader, decode = flat decoder only, apply = zone writes only, '
-              'both = combined candidates. No production settings changed.', file=report)
+        print('stage6 = previous loader, decode = flat decoder only, apply = zone writes only, '
+              'both = Stage 7A production terrain.', file=report)
     print('Wall times exclude child startup and checksums. Worker and coordinator times overlap.', file=report)
     print('PASS requires full revision 243 coverage, accepted Stage 5/6 hashes and agreement with the first '
           'sequential run on every count and all three hashes.', file=report)

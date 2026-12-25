@@ -14,7 +14,7 @@ from engine.routefinder import collision_flags as flags
 from engine.routefinder.collision_map import CollisionFlagMap
 from tests.test_parallel_world import sample, square
 from tests.test_static_world import disk_fixture
-from tools import terrain_candidates as candidate
+from tools import terrain_stage6 as reference
 
 
 def words(*opcodes):
@@ -24,11 +24,11 @@ def words(*opcodes):
 class TerrainTests(unittest.TestCase):
     def decode(self, data):
         expected, actual = bytearray(512), bytearray(512)
-        control = maps.decode_terrain(data, water_tiles=expected)
-        tiles = candidate.decode_terrain(data, water_tiles=actual)
+        control = reference.decode_terrain(data, water_tiles=expected)
+        tiles = maps.decode_terrain(data, water_tiles=actual)
         self.assertEqual(tiles, control)
         self.assertEqual(actual, expected)
-        self.assertEqual(candidate.decode_terrain(data), control)
+        self.assertEqual(maps.decode_terrain(data), control)
         return tiles, actual
 
     def test_all_rule_bits_unaligned_heights_and_plane_transitions(self):
@@ -62,9 +62,9 @@ class TerrainTests(unittest.TestCase):
                     bytes(8192) + words(50), bytes(32767), bytes(32766) + words(1)):
             with self.subTest(size=len(raw), tail=raw[-4:]):
                 with self.assertRaises((ValueError, error)) as old:
-                    maps.decode_terrain(raw)
+                    reference.decode_terrain(raw)
                 with self.assertRaises(type(old.exception)) as new:
-                    candidate.decode_terrain(raw)
+                    maps.decode_terrain(raw)
                 self.assertEqual(str(new.exception), str(old.exception))
 
     def apply(self, tiles, mx=99, mz=255):
@@ -75,8 +75,8 @@ class TerrainTests(unittest.TestCase):
             count = apply(mx, mz, tiles, collision)
             return count, collision
 
-        expected, old = snapshot(maps.GameMapLoader._apply_terrain)
-        actual, new = snapshot(candidate.apply_terrain)
+        expected, old = snapshot(reference.apply_terrain)
+        actual, new = snapshot(maps.GameMapLoader._apply_terrain)
         self.assertEqual(actual, expected)
         self.assertEqual(list(new._zones.items()), list(old._zones.items()))
         self.assertEqual(new._occupants, old._occupants)
@@ -110,10 +110,10 @@ class TerrainTests(unittest.TestCase):
     def test_variants_are_independent_and_restore_static_method_after_interruption(self):
         decode, apply = maps.decode_terrain, maps.GameMapLoader._apply_terrain
         for name, decoder, writer in (
-            ('stage6', decode, apply),
-            ('decode', candidate.decode_terrain, apply),
-            ('apply', decode, candidate.apply_terrain),
-            ('both', candidate.decode_terrain, candidate.apply_terrain),
+            ('stage6', reference.decode_terrain, reference.apply_terrain),
+            ('decode', decode, reference.apply_terrain),
+            ('apply', reference.decode_terrain, apply),
+            ('both', decode, apply),
         ):
             with self.subTest(variant=name):
                 with self.assertRaises(KeyboardInterrupt), gc_probe.terrain_variant(name):

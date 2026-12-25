@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain evaluation on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -417,7 +417,7 @@ Monitor tick tails in future runs. Tick 1 spent 64.79 ms mainly in NPC processin
 
 ### Stage 7A — Terrain processing
 
-**Awaiting Windows measurements.** [60db2fc](https://github.com/MouldyToast/Python_RS/commit/60db2fcb48ecb8fee7a939b056273a1b37991292) remains the production implementation. The four-worker sweep took 15.340 s. The independent 18.427 s run retained 341.04 MiB and peaked at 351.66 MiB. Its terrain pass took 12.521 s with workers 99.5% busy and 95.5% CPU utilisation. Stage 5 sequential decoding and application cost 17.629 s and 12.998 s respectively. Use fresh Stage 6 controls for comparisons.
+**Accepted.** [60db2fc](https://github.com/MouldyToast/Python_RS/commit/60db2fcb48ecb8fee7a939b056273a1b37991292) is the Stage 6 reference. The four-worker sweep took 15.340 s. The independent 18.427 s run retained 341.04 MiB and peaked at 351.66 MiB. Its terrain pass took 12.521 s with workers 99.5% busy and 95.5% CPU utilisation. Stage 5 sequential decoding and application cost 17.629 s and 12.998 s respectively. The comparison used fresh Stage 6 controls.
 
 #### Reference and scope
 
@@ -427,7 +427,7 @@ Python_RS already uses a flat bytearray. Keep revision 243 unsigned opcodes, sig
 
 #### Isolated candidates
 
-[gc_probe.py](gc_probe.py) selects [terrain candidates](tools/terrain_candidates.py) only in isolated comparison processes, before installing identical timing hooks. No server switch or benchmark runs at startup.
+[Production terrain](engine/map/terrain.py) uses both changes. [gc_probe.py](gc_probe.py) reconstructs isolated comparisons before installing identical timing hooks. No server switch or benchmark runs at startup.
 
 | Variant | Decode | Application |
 |---|---|---|
@@ -439,20 +439,27 @@ Python_RS already uses a flat bytearray. Keep revision 243 unsigned opcodes, sig
 - Decode traverses the 16,384 packed indexes once, reads big-endian opcodes directly, combines rule bits locally and writes flags at most once per tile. Only ground tiles with a nonzero final overlay require a water predicate. A later zero overlay preserves accumulated colour.
 - Application reads the plane-1 view by local index. Two immutable 4,096-byte tables map that index to a zone and its collision slot. Temporary references for current and lower planes avoid repeated dictionary lookups. A first nonempty tile allocates its resolved zone, even when its mask is zero. Existing zones are reused. Tile writes retain assignment semantics and the coordinator retains the cross-square OR merge.
 
-[Terrain tests](tests/test_terrain_candidates.py) cover flag combinations, one-byte heights, water edges, repeated overlays, truncation, bridge columns, plane transitions, zone boundaries, existing collision, occupancy, failure and restoration. [Comparison tests](tests/test_worker_comparison.py) cover one report, isolated processes, matching controls, repeats and invalid data. A functional Linux CPython 3.12 check on 48 cache-2796 squares matched all 786,432 tile bytes and ground water. All eight scenarios matched 6,198 ordered zones with 396,672 masks, 151,531 placement keys, 39,436 wall keys, packed records and offsets, 27 water bitsets and square readiness. Full-world verification and performance remain pending.
+[Terrain tests](tests/test_terrain_candidates.py) cover flag combinations, one-byte heights, water edges, repeated overlays, truncation, bridge columns, plane transitions, zone boundaries, existing collision, occupancy, failure and restoration. [Comparison tests](tests/test_worker_comparison.py) cover one report, isolated processes, matching controls, repeats and invalid data. A functional Linux CPython 3.12 check on 48 cache-2796 squares matched all 786,432 tile bytes and ground water. All eight scenarios matched 6,198 ordered zones with 396,672 masks, 151,531 placement keys, 39,436 wall keys, packed records and offsets, 27 water bitsets and square readiness.
 
-#### Windows comparison
+#### Windows results and acceptance
 
-**Next action** — Run once from the project root and return the printed `rsprox-py/logs/gc-world-compare-terrain-*.txt` file.
+The owner ran `py -V:3.15t gc_probe.py world --cache cache --compare-terrain` on Windows CPython 3.15.2, GIL disabled, 12 logical CPUs, revision 243 and cache 2796. All eight runs passed coverage, readiness and the three accepted full-world hashes.
 
-```powershell
-py -V:3.15t gc_probe.py world --cache cache --compare-terrain
-```
+| Workers | Variant | World s | Terrain s | Scenery s | RSS MiB | Peak MiB | Private MiB | GC total / max ms |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | Stage 6 | 45.391 | 30.927 | 13.932 | 333.39 | 333.77 | 360.57 | 154.891 / 26.624 |
+| 0 | Decode | 37.993 | 23.467 | 14.028 | 333.33 | 333.77 | 360.52 | 146.174 / 26.443 |
+| 0 | Apply | 35.421 | 20.914 | 14.002 | 333.57 | 334.45 | 360.46 | 144.644 / 26.468 |
+| 0 | Both | 28.060 | 13.554 | 13.997 | 334.18 | 334.35 | 361.22 | 147.612 / 27.032 |
+| 4 | Stage 6 | 15.684 | 10.536 | 4.628 | 343.40 | 354.34 | 356.39 | 193.490 / 37.128 |
+| 4 | Decode | 11.254 | 6.143 | 4.615 | 343.51 | 354.82 | 387.32 | 183.604 / 33.885 |
+| 4 | Apply | 13.641 | 8.563 | 4.573 | 343.06 | 352.59 | 387.93 | 169.290 / 29.628 |
+| 4 | Both | 9.211 | 4.050 | 4.654 | 341.06 | 354.75 | 384.74 | 166.101 / 32.507 |
 
-Each variant runs first in the sequential group and again in the four-worker group. The report compares startup and terrain wall times with Stage 6 at the same worker count. Decode and application totals overlap across threads. Do not add them to wall time. Review retained and peak RSS, private commit, GC collections and pauses alongside timings. Optional `--repeat 2` reverses order for the second round and reports medians.
+Both changes together reduced sequential preparation by 38.18% and four-worker preparation by 41.27% (6.473 s). Four-worker terrain time fell about 61.56%. Retained RSS fell 2.34 MiB and peak rose 0.41 MiB. Private commit rose 28.35 MiB. Monitor that separately in later comparisons. This single observation does not establish a leak. Each run recorded 12 GC collections.
 
-- [x] Gate comparisons on the three accepted SHA-256 values above, readiness, coverage and zero failures. Exclude invalid cases and suppress comparisons without valid controls.
-- [ ] Review Windows results before adopting either candidate. Retain only demonstrated improvements with acceptable memory and correctness. Leave the production cap at four. Defer scenery and tick-loop changes.
+- [x] Promote both changes together. Use the same production functions for sequential startup, worker jobs and partial-square tools. Only the offline terrain comparison substitutes the [Stage 6 reference](tools/terrain_stage6.py) for selected operations. Keep the four-worker cap.
+- [ ] Next, evaluate isolated scenery candidates against this production baseline. Leave coordinator merging and publication for separate investigation.
 
 ### Later substages — Deferred
 
@@ -472,4 +479,4 @@ Each variant runs first in the sequential group and again in the four-worker gro
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 7A implementation for Windows results. Defer scenery optimisation and later substages. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 7B diagnostics for Windows results before changing production scenery or starting later substages. Keep revision 243 as the sole target and leave unrelated systems unchanged.
