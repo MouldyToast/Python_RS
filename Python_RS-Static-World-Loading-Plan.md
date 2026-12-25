@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted. Stage 7D diagnostics awaiting Windows results on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -595,9 +595,49 @@ All 2,963 terrain batches were disjoint, with 224,420 transfers and zero overlap
 
 **Decision.** Keep the simpler packed operation with the empty-existing shortcut. Adding the disjoint batch check finished 2 ms slower at both worker counts despite a lower four-worker merge time. There is no demonstrated elapsed benefit. New and overlapping packed zones still transfer by identity. The coordinator prepares all results privately before updating its dictionary and clearing the staged entries. List overlaps retain exact unbounded integer OR.
 
+### Stage 7D — Temporary scenery decoding allocations
+
+**Control** — [e4c863189a1d3e4857a5b8f73ed6f831095f1efe](https://github.com/MouldyToast/Python_RS/commit/e4c863189a1d3e4857a5b8f73ed6f831095f1efe) is the accepted Stage 7C production loader. Keep the public tuple decoder, partial-square tools, terrain, static collision, packed indexes, runtime edits, scheduling and readiness unchanged.
+
+[OpenRune MapLocListDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/loc/MapLocListDecoder.kt) reads increasing IDs with InlineByteBuf.readIncrShortSmart and resets the coordinate accumulator per ID. It preallocates a fastutil LongArrayList and appends MapLocDefinition values. GameMapDecoder.putLocs iterates packed longs after the terrain barrier. Kotlin's 17-bit ID and 5-bit shape masks would narrow Python inputs. Keep full IDs, 14-bit positions, all eight attribute bits and strict end checks. Python lists hold references and packed integers still need boxing.
+
+Both sequential and threaded paths call `_decode_scenery` then `_stage_locs` with private collision and indexes. The 48-square subset contained 343,381 encoded bytes, 152,817 placements in 7,686 ID runs and 131,558 one-byte coordinate deltas. Linux CPython 3.12 shallow size sums across squares were 13,447,896 bytes for six-field tuples and 1,298,144 bytes for their lists. The largest square had 9,716 placements (940,184 combined bytes). These are cumulative container sizes, excluding referenced integers, separate from retained RSS. Avoid a counting prepass for list sizing.
+
+#### Comparison cases
+
+[gc_probe.py](gc_probe.py) installs [the alternatives](tools/decoding_candidates.py) only in comparison children. Each decoder reads incremental ID deltas using the existing smart reader. The candidates inline one-byte coordinate deltas and use the standard reader for two-byte deltas, preserving error offsets on truncation.
+
+| Case | Temporary representation and application |
+|---|---|
+| `stage7c` | Production tuple list and placement loop. |
+| `cursor` | Same tuple list and application. Isolates the common one-byte read without constructing a helper return tuple. |
+| `grouped` | Materialise ID runs with one list of 22-bit position/attribute integers per run. Read the definition once for each nonempty run. |
+| `streamed` | Consume the same run generator and application loop incrementally. Avoid the outer list and release earlier runs during processing. This isolates materialisation cost relative to grouped. |
+| `fused` | Process the smart stream directly in the placement loop. Avoid temporary placement lists, tuples and packed per-placement integers. |
+
+All cases preserve the final packed index and call the same static collision operation on every applied occurrence. Empty ID runs need no definition. Missing definitions count before bridge exclusion. The deferred paths validate skipped records, coordinate bounds, both terminators and trailing bytes before any publication. A failed square discards its private collision and records. An empty stream publishes no index. A nonempty stream lowered entirely below ground still registers an empty square.
+
+#### Measuring equivalent work
+
+- One invocation produces one timestamped report. Each round launches five fresh processes at zero workers and five at four with the same Python executable, GIL mode, cache and hooks. Optional `--repeat 3` reverses the second round. The first control must pass the accepted revision-243 counts and all three SHA-256 digests above. Each subsequent run must match every control count and hash. An invalid repeat excludes that case at its worker count. An invalid control suppresses its ranking. The report records mismatches.
+- For this comparison only, a common counted square records each applied wall at insertion, including repeated keys. This replaces the ordinary probe's second traversal of decoded tuples in **every** case. All decoding, placement, coverage counting and temporary allocation occur during preparation. As before, final checksums are calculated afterwards. The common counter adds work to application and one field per indexed square in these probes. Compare against the fresh Stage 7C control within the report.
+- `scenery_s` measures the elapsed pass, including checks, waits, merging and publication. `combined_ms` is the median of per-run sums of exclusive decode and application work. Those sums overlap across workers. Only the three materialised cases report separate decode and application work. For streaming and fusion the split would mislabel deferred decoding as application. Use the world-time ranking, then examine scenery time, memory, GC and coordinator costs. Prefer Stage 7C if gains are inconsistent or too small to justify added complexity.
+
+#### Verification and next action
+
+- [x] [Decoder tests](tests/test_decoding_candidates.py) cover empty and repeated IDs, extended smart deltas, high IDs and shape bits, boundary positions, every prefix of a multi-run stream, trailing data, bridges, wall ordering, cross-square collision, occupancy, missing definitions, rollback and worker interruption. [Comparison tests](tests/test_worker_comparison.py) check ten fresh children, one report, alternating order, split timing labels and invalid repeats.
+- [x] A deterministic local comparison of 2,300 generated streams matched Stage 7C results or error messages across all cases. A truncated two-byte coordinate originally lost its byte offset in the inline reader. The standard two-byte path now has a regression test.
+- [x] With the 48-square cache-2796 subset on Linux CPython 3.12.16, all ten configurations matched the saved snapshot of 6,198 ordered collision zones (396,672 masks), packed geometry, offsets, 151,531 keys, 39,436 wall keys, 27 water bitsets and readiness. The instrumented comparison also matched the ordinary probe's complete coverage and hashes, including 152,817 decoded placements, 1,275 exclusions and 39,447 wall applications.
+- [x] Promotion passed 105 focused tests and the diagnostic update passed 115. Both passed 389 Node tests. Python discovery ran 2,440 and 2,450 tests respectively, each with 202 skips and the same two existing dump-path assertions in `StartupSourceTests`. The complete-cache launcher requires more than the subset, so Node checks and Python discovery ran separately. These are functional checks only.
+- [ ] **Windows verification pending.** Run from the updated branch root and return the single printed `rsprox-py/logs/gc-world-compare-decoding-*.txt` report.
+
+```powershell
+py -V:3.15t gc_probe.py world --cache cache --compare-decoding
+```
+
 ### Later substages — Deferred
 
-- [ ] Revisit temporary scenery decoding allocations separately if measured costs justify them.
+- [ ] After Stage 7D review, revisit final worker scaling, integrated gameplay verification and diagnostic cleanup.
 - [ ] Consider persistent processed data only if startup remains problematic. Define invalidation for cache changes, object definitions, collision rules and water classification before introducing it.
 
 **Completion check** — Each retained change has an isolated local comparison and passes the same correctness checks.
@@ -613,4 +653,4 @@ All 2,963 terrain batches were disjoint, with 224,420 transfers and zero overlap
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Next, compare temporary scenery decoding allocations offline against Stage 7C. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 7D diagnostics. Await owner review before promoting any decoder or starting final verification. Keep revision 243 as the sole target and leave unrelated systems unchanged.

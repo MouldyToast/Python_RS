@@ -110,6 +110,51 @@ class WorkerComparisonTests(unittest.TestCase):
             self.assertEqual(len(values), 10)
             self.assertEqual(len(set(values)), 1)
 
+    def test_decoding_children_share_insertion_counts_and_only_split_materialised_work(self):
+        self.args[-1] = '--compare-decoding'
+        counts, report, output = self.fixture_comparison()
+        self.assertEqual(counts, [0] * 5 + [4] * 5)
+        self.assertEqual(report.count('pid='), 10)
+        self.assertEqual(report.count('decode_and_apply='), 4)
+        self.assertEqual(output.count('Fastest valid:'), 2)
+        self.assertIn('Stage 7D medians versus Stage 7C', report)
+        self.assertTrue(next(self.root.glob('gc-world-*.txt')).name.startswith('gc-world-compare-decoding-'))
+        for field in ('walls', 'below_ground', 'decoded_locs', 'masks_sha256', 'water_sha256', 'scenery_sha256'):
+            values = [item for item in report.split() if item.startswith(field + '=')]
+            self.assertEqual(len(values), 10)
+            self.assertEqual(len(set(values)), 1)
+        table = report.split('max_gc_ms jobs\n')[1].split('Median worker utilisation')[0]
+        rows = [line.split() for line in table.splitlines() if line.strip() and line.split()[0] in ('0', '4')]
+        self.assertEqual(len(rows), 10)
+        for row in rows:
+            self.assertEqual(row[6:8] == ['-', '-'], row[1] in ('streamed', 'fused'))
+            self.assertGreater(float(row[8]), 0)
+        for key in ('merge_ms', 'publish_ms', 'wait_ms', 'private_MiB', 'max_gc_ms', 'busy_%', 'cpu_%'):
+            self.assertIn(key, report)
+
+    def test_decoding_reverses_repeats_and_excludes_one_bad_wall_count(self):
+        self.args[-1] = '--compare-decoding'
+        calls = []
+
+        def run(directory, n, variant):
+            index = calls.count((n, variant))
+            calls.append((n, variant))
+            wall = 20000 if n == 0 else 8000
+            if variant == 'fused':
+                wall -= 400 if n == 0 else 200
+            result = trial(n, wall)
+            if index and variant == 'fused' and n == 4:
+                result['coverage']['walls'] -= 1
+            return result
+
+        with patch.object(gc_probe, 'run_trial', run):
+            report, output = self.compare('--repeat', '2', expected=1)
+        self.assertEqual(calls[10:], calls[:10][::-1])
+        self.assertIn('walls expected 833473, got 833472', report)
+        self.assertIn('workers=4 fused excluded', output)
+        self.assertIn('Fastest valid: workers=0 fused, 19.600 s, saved +0.400 s world', output)
+        self.assertIn('Fastest valid: workers=4 stage7c, 8.000 s', output)
+
     def test_merge_comparison_fresh_children_plus_one_structural_pass(self):
         self.args[-1] = '--compare-merge'
         counts, report, output = self.fixture_comparison()
@@ -296,7 +341,8 @@ class WorkerComparisonTests(unittest.TestCase):
         self.assertNotIn('Fastest valid', output)
 
     def test_options_are_separate_from_individual_runs(self):
-        for args in (self.args + ['--compare-merge'], self.args + ['--compare-terrain'], self.args + ['--compare-scenery'],
+        for args in (self.args + ['--compare-decoding'],
+                     self.args + ['--compare-merge'], self.args + ['--compare-terrain'], self.args + ['--compare-scenery'],
                      self.args + ['--workers', '0'], self.args + ['--collision-runs', '2'],
                      self.args + ['--repeat', '0'], self.args[:-1] + ['--repeat', '1']):
             with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
