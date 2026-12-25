@@ -27,7 +27,9 @@ class SummaryTests(unittest.TestCase):
         event(19, "install", parent=4)
         event(20, "terminal", id=4, reason="ready")
         event(21, "prepare", id=3, parent=2, bytes=10)
+        event(22, "slice", id=3, parent=2, ms=0.75, bytes=10)
         event(25, "install", parent=2)
+        event(25.1, "applied", id=3, parent=2, ms=1.5)
         event(26, "terminal", id=2, reason="ready")
         event(27, "publish", id=1, missing=[])
         event(30, "viewDraw", id=1, yaw=0, pitch=2, zoom=3, residentBytes=20)
@@ -47,6 +49,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(last["backgroundDuringWait"], [4])
         self.assertEqual(last["elapsed"], 24)
         self.assertEqual(last["uploadWaitMs"], 4)
+        self.assertEqual(last["upload"], dict(slices=1, sliceSubmissionMs=0.75, sliceBytes=10, installationMs=1.5))
         job = last["jobs"][0]
         self.assertEqual((job["queueMs"], job["deliveryMs"], job["effortMs"]), (3, 2, 7))
         self.assertEqual(job["phases"]["mesh.read"], 6.123)

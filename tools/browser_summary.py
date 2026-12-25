@@ -35,6 +35,12 @@ def outcome(r):
         return "reuse"
     if cache.get("mesh.accepted"):
         return "restored"
+    if cache.get("mesh.invalid"):
+        return "invalidRecord"
+    if cache.get("mesh.selectorMismatch"):
+        return "selectorMismatch"
+    if cache.get("mesh.disabled") or cache.get("mesh.readFailed"):
+        return "storageUnavailable"
     if cache.get("mesh.ineligible"):
         return "modifiedOrIneligible"
     if cache.get("source.hit"):
@@ -71,7 +77,7 @@ def job_summary(job, replies, origin):
 
 def request_summary(r, replies, origin):
     record = {k: r[k] for k in ("id", "key", "priority", "transition", "reason", "returnAfterEviction") if k in r}
-    return dict(**record, path=outcome(r), elapsed=r["end"]-r["t"],
+    return dict(**record, path=outcome(r), cache=r["cache"], upload=r.get("upload", {}), elapsed=r["end"]-r["t"],
                 offsets={k: r[k]-origin for k in ("t", "materialsStart", "materialsReady", "uploadQueue",
                                                   "prepare", "install", "end") if k in r},
                 materialsMs=interval(r, "materialsStart", "materialsReady"),
@@ -90,6 +96,9 @@ def group_summary(rows, replies):
         for k in ("elapsed", "materialsMs", "uploadWaitMs", "preparationToInstallMs"):
             if detail[k] is not None:
                 spans[k].append(detail[k])
+        for name, value in detail["upload"].items():
+            if name.endswith("Ms"):
+                spans[name].append(value)
         passes = Counter()
         complete = bool(r["jobs"]) and r["reason"] in ("ready", "updated")
         for job in detail["jobs"]:
@@ -105,6 +114,9 @@ def group_summary(rows, replies):
             if not reply or reply.get("late") or reply.get("failed"):
                 complete = False
                 continue
+            for name in ("sourcePrepare", "mesh.read", "mesh.validation", "mesh.write", "materials"):
+                if name in job["phases"]:
+                    spans[op + "." + name].append(job["phases"][name])
             for name, n in reply.get("counts", {}).items():
                 if (name.startswith(("loc.", "terrain.source.", "terrain.minimap.")) and name.endswith(".completed")
                         or name in ("scene.allocated", "scene.instance")):
@@ -118,8 +130,18 @@ def group_summary(rows, replies):
 
 def compact_page(page):
     result = {k: v for k, v in page.items() if k not in ("requests", "trace", "frames", "transitions")}
-    requests = {r["id"]: r for r in page["requests"]}
+    requests = {r["id"]: dict(r) for r in page["requests"]}
     events = page["trace"]
+    for event in events:
+        if event["type"] not in ("slice", "applied") or event.get("parent") not in requests:
+            continue
+        upload = requests[event["parent"]].setdefault("upload", {})
+        if event["type"] == "applied":
+            upload["installationMs"] = event["ms"]
+        else:
+            upload["slices"] = upload.get("slices", 0) + 1
+            upload["sliceBytes"] = upload.get("sliceBytes", 0) + event["bytes"]
+            upload["sliceSubmissionMs"] = upload.get("sliceSubmissionMs", 0) + event["ms"]
     replies = {e["id"]: e for e in events if e["type"] == "reply"}
     counts = page["counts"]
     result["coverage"] = dict(retainedRequests=len(requests), retainedEvents=len(events),
@@ -153,6 +175,8 @@ def compact_page(page):
     for r in requests.values():
         groups["path." + outcome(r)].append(r)
         groups["priority." + r["priority"]].append(r)
+        if r["returnAfterEviction"]:
+            groups["evictionReturn"].append(r)
         if r["id"] in jump_ids:
             groups["completedJumpRequired"].append(r)
     result["retainedGroups"] = {k: group_summary(v, replies) for k, v in groups.items()}
@@ -160,6 +184,8 @@ def compact_page(page):
     result["specialJobs"] = [
         dict(id=e["id"], op=e["op"], key=e.get("key"), parent=e.get("parent"), plane=e.get("plane"),
              view=e.get("view"), partial=e.get("partial"), queued=e["t"],
+             counts={k: v for k, v in replies.get(e["id"], {}).get("counts", {}).items()
+                     if k.startswith(("loc.", "terrain.", "scene."))},
              elapsedMs=replies[e["id"]]["t"]-e["t"] if e["id"] in replies else None)
         for e in floors]
     result["viewEvents"] = [e for e in events if e["type"] in ("view", "viewEnd", "instancePublished", "instanceDraw")]
