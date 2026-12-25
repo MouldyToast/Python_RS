@@ -141,7 +141,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
             // A selector can change while this square is still in the worker
             // and therefore absent from the renderer's batch of resident maps.
             const vars = renderer.instanceHost?.sceneryVars;
-            if (vars && vars !== build.minimapVars) renderer.updateSceneryVars(build.minimapVars ?? {}, vars);
+            if (vars && vars !== (ordinary ? params.sceneryVars : build.minimapVars)) renderer.updateSceneryVars(build.minimapVars ?? {}, vars);
             if (!instance) loadVisibleNpcModels();
             if (!instance) renderer.onLocAnimationReady(locAnimationOverrides.values());
         }, {instance: !!instance, onQueued});

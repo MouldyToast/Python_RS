@@ -56,7 +56,7 @@ function fixture() {
     const resident = residentSquare({schema:5, revision:243, size:64, square:input.square, textureScrolls:{},
         terrainBorder: new Int16Array(46208), terrainBorderBridges: new Uint8Array(5776),
         planes: four(() => ({heights:Array(4096).fill(-128),renderFlags:{2:2}}))});
-    const data = {terrainVertices:new Uint32Array(3), indices:new Uint32Array(3), drawRanges:[],
+    const data = {terrainVertices:new Uint32Array(3), indices:new Uint32Array(3), drawRanges:[], animatedLocations:[],
         tileRenderFlags:four(flags), bridgeSurfaceFlags:four(flags), tilePresenceByLevel:four(flags),
         objSurfaceHeights:four(() => new Int16Array(4096)), tileLocOffsetsByLevel:four(() => new Uint32Array(4097)),
         tileLocIdsByLevel:four(() => new Int32Array()), tileLocTypeRotByLevel:four(() => new Uint8Array()),
@@ -65,6 +65,7 @@ function fixture() {
         collisionDatas:four(() => ({sizeX:76,sizeY:76,flags:new Int32Array(5776)})),
         minimapIcons:four(() => []), minimapBlobs:[new Blob(["map"])], minimapPalette:[0.8],
         textures:[[7,[new Uint8Array(4)]]]};
+    data.terrainPickTileOffsets[4096] = 1;
     return completedRecord({key,data,resident,reads:[[0,6,1]],sceneryKey:"[]"});
 }
 
@@ -81,4 +82,159 @@ test("completed storage round trip retains grounding and rejects incomplete prod
     for (const change of [{key:"terrain:v53"}, {reads:[]}, {chunks:new Map()}, {resident:null},
         {data:{...row.data, animatedLocations:[{index:1}]}}, {data:{...row.data,textures:[]}}])
         assert.ok(!validCompleted({...row,...change},key,input));
+});
+
+test("one completed read restores current actors and materials without source work or detached chunks", async t => {
+    const row = fixture();
+    const vertices = new Uint32Array([3,4,5]), indices = new Uint32Array([0,0,0]);
+    row.data.nativeScenery = {vertices, indices, modelTextureData:new Uint16Array(64)};
+    row.data.minimapIcons[0].push({localX:1,localY:2,spriteId:10});
+    row.data.tileLocIdsByLevel[0] = new Int32Array([5555,5556]);
+    row.data.tileLocTypeRotByLevel[0] = new Uint8Array([1,2]);
+    row.data.tileLocOffsetsByLevel[0].fill(2, 1);
+    row.data.collisionDatas[0].flags[0] = 128;
+    row.chunks = new Map([[1,{signature:"loc",fragment:{vertices, indices}}]]);
+    const stored = completedRecord(row);
+    const keys = [];
+    let entry = stored, clone;
+    function request(result) {
+        const req = {result};
+        queueMicrotask(() => req.onsuccess());
+        return req;
+    }
+    const db = {transaction:() => ({objectStore:() => ({
+        get(k) {
+            keys.push(k);
+            clone = structuredClone(entry);
+            return request(clone);
+        },
+        put() {},
+    })})};
+    globalThis.indexedDB = {open:() => request(db)};
+    t.after(() => {delete globalThis.indexedDB;});
+    const {renderDataWorker} = await import("../web/game/worker/RenderDataWorker.js?completed");
+    renderDataWorker.setNpcInstances([]);
+    const load = (change = {}, signal = new AbortController().signal) =>
+        renderDataWorker.load("map", {...input, npcTypes:[2854], ...change}, signal);
+    const hit = await load({loadedTextureIds:new Set([7])});
+    const restored = structuredClone(hit.result, {transfer:hit.transfer});
+    assert.deepEqual(keys,[key]);
+    assert.deepEqual(restored.textures,[]);
+    assert.deepEqual(restored.npcModels.get(2854),{skipped:true});
+    assert.equal(restored.minimapIcons[0][0].spriteId,10);
+    assert.deepEqual([...restored.tileLocIdsByLevel[0]],[5555,5556]);
+    assert.equal(restored.collisionDatas[0].flags[0],128);
+    assert.equal(restored.terrainPickPlanes.length,1);
+    assert.equal(clone.chunks.get(1).fragment.vertices[0],3);
+    assert.equal(clone.data.terrainVertices.byteLength,0);
+    assert.equal(stored.data.terrainVertices.length,3);
+    assert.equal((await load({level:1})).result.textures.length,1);
+    const cancel = new AbortController();
+    const pending = load({}, cancel.signal);
+    cancel.abort();
+    await assert.rejects(pending,{name:"AbortError"});
+
+    // Intercept only the private algorithms. No cache or archive is needed
+    // to establish which path the real worker chooses for a malformed hit.
+    const calls = [];
+    const delegate = {async load(op, payload, signal, ordinary) {
+        calls.push(op);
+        if (op === "square") {
+            const source = structuredClone(row.resident);
+            for (const p of source.planes) p.locations = [];
+            return {result:{...source, textures:{}, types:{}}};
+        }
+        assert.ok(ordinary.resident.compact);
+        assert.equal(payload.scene.planes.length,4);
+        return {result: "built"};
+    }};
+    const rebuild = async change => {
+        calls.length = 0;
+        const reply = await renderDataWorker.load.call(delegate, "map", {...input,
+            loadedTextureIds:new Set(), locUpdates:{locAnimationOverrides:[]}, ...change}, new AbortController().signal);
+        assert.deepEqual(calls,["square","terrain"]);
+        assert.equal(reply.result,"built");
+    };
+    await rebuild({sceneryVars:{}});
+    entry = {data:stored.data,reads:[]};
+    await rebuild({});
+    entry = undefined;
+    await rebuild({});
+    const attempts = keys.length;
+    await rebuild({pendingChange:true});
+    assert.equal(keys.length,attempts);
+    delete globalThis.indexedDB;
+    const isolated = await import("../web/game/worker/RenderDataWorker.js?disabled");
+    await isolated.renderDataWorker.load.call(delegate,"map",{...input,locUpdates:{locAnimationOverrides:[]}},
+        new AbortController().signal);
+    assert.deepEqual(calls,["square","terrain","square","terrain"]);
+});
+
+test("queued selectors, edits and changed generations cannot publish stale replies", async () => {
+    const {queueLoadMap} = await import("../web/render/render/streaming2.js");
+    for (const change of ["selector","edit","generation","upload"]) {
+        const work = Promise.withResolvers();
+        let refreshes = 0, live = true, submitted;
+        const renderer = {locMapRevisions:new Map(),locReloadVersions:new Map(),
+            instanceHost:{sceneryVars:structuredClone(input.sceneryVars)}};
+        const host = {renderer, mapManager:{terrain:new Map(),refreshGrid(){refreshes++;}},
+            squareBuildInput:() => ({...input, sceneryVars:renderer.instanceHost.sceneryVars,
+                locUpdates:{locAnimationOverrides:[]}}),
+            getSquareNpcBundles:() => [], worker:{queueLoad(op, snapshot) {
+                assert.equal(op,"map");
+                submitted = snapshot;
+                return work.promise;
+            }},
+            uploadMaterials() {
+                assert.equal(change,"upload");
+                renderer.instanceHost.sceneryVars.varbits[6] = 0;
+            }};
+        const result = queueLoadMap(host, "50,50", {square:input.square,pendingBuild:true},
+            () => live, new AbortController().signal);
+        if (change === "selector") renderer.instanceHost.sceneryVars.varbits[6] = 0;
+        if (change === "edit") renderer.locReloadVersions.set("50,50", 1);
+        if (change === "generation") live = false;
+        const {resident,reads} = fixture();
+        work.resolve({resident, reads});
+        await result;
+        assert.equal(submitted.sceneryVars.varbits[6],1);
+        assert.equal(refreshes, Number(live));
+        assert.equal(host.mapManager.terrain.size,0);
+    }
+});
+
+test("installed selectors invalidate only affected maps, even without visible loc ids", async () => {
+    const {GameRenderer} = await import("../web/game/GameRenderer.js");
+    const reloads = [];
+    const renderer = {osrsClient:{}, mapManager:{terrain:new Map([[1,{x:3200,z:3200,selectorReads:[[0,6,1]]}]])},
+        reloadMultiLocSquare(...args) {reloads.push(args);}};
+    GameRenderer.prototype.updateSceneryVars.call(renderer,input.sceneryVars,{varbits:{6:1,8:1}});
+    assert.equal(reloads.length,0);
+    GameRenderer.prototype.updateSceneryVars.call(renderer,input.sceneryVars,{});
+    assert.deepEqual(reloads,[[50,50,"full"]]);
+});
+
+test("resident requests skip dispatch until actual eviction, then bypass the ordinary source reader", async () => {
+    const {MapManager} = await import("../web/game/MapManager.js");
+    const ready = Promise.withResolvers();
+    let installed = 0;
+    const manager = new MapManager(undefined,{signal:new AbortController().signal,completedSquares:true,
+        readSquare(){assert.fail("unexpected source job");},releaseMesh(){},onDraw(){ready.resolve();},
+        installSquare(key,descriptor,current) {
+            assert.ok(current() && descriptor.pendingBuild);
+            installed++;
+            manager.retainSquare(key,fixture().resident);
+            manager.setMesh(key,{bytes:1});
+        }});
+    const pos = {key:"50,50",mx:50,mz:50};
+    manager.retainSquare(pos.key,fixture().resident);
+    manager.setMesh(pos.key,{bytes:1});
+    assert.equal(manager.loadMap(pos),false);
+    for (let i=0;i<16;i++) manager.retainSquare(i,{});
+    manager.trimSquareCache(new Map());
+    assert.ok(!manager.terrain.has(pos.key));
+    assert.ok(manager.loadMap(pos));
+    await ready.promise;
+    assert.equal(installed,1);
+    manager.dispose();
 });

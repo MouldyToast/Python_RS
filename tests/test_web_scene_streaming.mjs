@@ -160,7 +160,7 @@ test("cancelling a queued map never dispatches it to a busy worker", async () =>
     pool.terminate();
 });
 
-test("full maps and loc updates share a worker by square while instances use the pool", async () => {
+for (const loader of ["terrain", "map"]) test(`${loader} and loc updates share a worker while instances use the pool`, async () => {
     const jobs = [];
     const pool = new RenderDataWorkerPool(2, new AbortController().signal, () => {
         const worker = {};
@@ -173,7 +173,7 @@ test("full maps and loc updates share a worker by square while instances use the
         return worker;
     });
     const scene = {square: [50, 51]};
-    const busy = pool.queueLoad("map", {square:scene.square});
+    const busy = pool.queueLoad(loader, loader === "map" ? {square: scene.square} : {scene});
     const refresh = pool.queueLoad("terrain", {scene, locUpdate: "loc"});
     assert.equal(jobs.length, 1);
     const instance = pool.queueLoad("terrain", {scene, locUpdate: "loc", instance: true});

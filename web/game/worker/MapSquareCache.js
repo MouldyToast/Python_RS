@@ -91,7 +91,7 @@ export function residentSquare({schema, revision, size, square, planes, terrainB
 }
 
 function recordShape({data, reads, chunks, sceneryKey}) {
-    return JSON.stringify([reads, data.iconReads, sceneryKey, chunks?.size, data.textures.map(([id]) => id),
+    return JSON.stringify([Object.keys(data), Object.keys(data.doors ?? {}), reads, data.iconReads, sceneryKey, chunks?.size, data.textures.map(([id]) => id),
         data.minimapIcons.map(icons => icons.length), data.animatedLocations?.length,
         data.nativeScenery?.vertices.length, data.doors?.nativeScenery?.vertices.length,
         data.terrainVertices.length, data.indices.length, data.drawRanges.length, data.terrainPickVertices.length]);
@@ -110,7 +110,8 @@ export function validCompleted(entry, key, {square, textureSize}) {
             mesh.indices instanceof Uint32Array && mesh.modelTextureData instanceof Uint16Array);
         return entry.key === key && entry.shape === recordShape(entry) && typeof entry.sceneryKey === "string" &&
             r.compact && r.schema === 5 && r.revision === gameCache.revision && r.size === 64 &&
-            r.square.join(",") === square.join(",") && !!r.textureScrolls &&
+            Array.isArray(r.square) && r.square.length === 2 && r.square[0] === square[0] && r.square[1] === square[1] &&
+            !!r.textureScrolls && typeof r.textureScrolls === "object" &&
             four(r.planes, p => p.heights instanceof Int32Array && p.heights.length === 4096 && !!p.renderFlags) &&
             r.terrainBorder instanceof Int16Array && r.terrainBorder.length === 46208 &&
             r.terrainBorderBridges instanceof Uint8Array && r.terrainBorderBridges.length === 5776 &&
@@ -121,6 +122,9 @@ export function validCompleted(entry, key, {square, textureSize}) {
             d.terrainPickTileOffsets instanceof Uint32Array && d.terrainPickTileOffsets.length === 4097 &&
             d.terrainPickVertices instanceof Float32Array && d.terrainPickPlanes instanceof Uint8Array &&
             d.terrainPickVertices.length === d.terrainPickPlanes.length * 9 &&
+            d.terrainPickTileOffsets[4096] === d.terrainPickPlanes.length &&
+            Array.isArray(d.animatedLocations) && Array.isArray(d.drawRanges) &&
+            d.drawRanges.every(range => Number.isFinite(range.offset) && Number.isFinite(range.elements)) &&
             packed(d.nativeScenery) && packed(d.doors?.nativeScenery) &&
             four(d.collisionDatas, c => c.sizeX === 76 && c.sizeY === 76 &&
                 c.flags instanceof Int32Array && c.flags.length === 5776) &&
@@ -129,12 +133,13 @@ export function validCompleted(entry, key, {square, textureSize}) {
             four(d.tileLocOffsetsByLevel, (offsets, i) => offsets instanceof Uint32Array && offsets.length === 4097 &&
                 d.tileLocIdsByLevel[i] instanceof Int32Array && d.tileLocTypeRotByLevel[i] instanceof Uint8Array &&
                 offsets[4096] === d.tileLocIdsByLevel[i].length && offsets[4096] === d.tileLocTypeRotByLevel[i].length) &&
-            four(d.minimapIcons, Array.isArray) &&
+            four(d.minimapIcons, icons => Array.isArray(icons) && icons.every(icon =>
+                Number.isInteger(icon.spriteId) && Number.isInteger(icon.localX) && Number.isInteger(icon.localY))) &&
             d.minimapBlobs.some((b, i) => b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i])) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
-            shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => track.geometry?.vertices &&
-                track.geometry.indices && track.durations?.length) &&
+            shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&
+                ArrayBuffer.isView(track.geometry.indices) && track.durations?.length) &&
             (!chunks || chunks instanceof Map && [...chunks.values()].every(({signature, fragment}) =>
                 typeof signature === "string" && fragment.vertices.buffer === d.nativeScenery.vertices.buffer &&
                 fragment.indices.buffer === d.nativeScenery.indices.buffer));

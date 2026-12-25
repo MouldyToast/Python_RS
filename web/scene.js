@@ -192,8 +192,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
         canReuseMap: (key, source, mesh) =>
             mesh.locRevision === (source.locRevision ?? 0) &&
-            (mesh.reloadVersion === renderer.locReloadVersions?.get(key) ||
-                renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key)),
+            (renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key) ||
+                mesh.reloadVersion === renderer.locReloadVersions?.get(key) &&
+                (!mesh.selectorReads || varReadsMatch(VarManager.fromSceneryVars(sceneryVars), mesh.selectorReads))),
         needsBorderUpdate,
     });
     const { terrain, recentSquares } = mapManager;
