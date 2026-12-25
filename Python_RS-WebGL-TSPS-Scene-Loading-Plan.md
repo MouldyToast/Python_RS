@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Status — Stage 2 implemented, Windows performance and visual acceptance pending.** Stage 1 is accepted for the measured Windows scenarios. Sections 3–7 retain the pinned pre-migration comparison. See [Stage 2](#stage-2--match-scheduling-and-finished-lookup) for the current ordinary path and section 8 for the compact report. Stop for owner review before Stage 3.
+**Status — Stage 2 accepted for the measured Windows scenarios. Stage 3 authorised.** Sections 3–7 retain the earlier source comparison. The ordinary miss in `loadCompletedSquare` calls the private source loader, then the terrain worker logic. First compare padded terrain and clipping fixtures and retain the terrain grid (3A). Then fold the independent core, shadow and normal-border placement reads into that construction using a compatibility projection (3B). Verify ownership, outputs, failure paths and diagnostics (3C). Leave downstream collision and minimap reconstructions, cache identity, streaming and partial jobs in place. Stop for Windows review.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
 
@@ -29,7 +29,7 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 | What prompted the work | Still accurate for the cold cache path. The optional normal border accounts for eight of the 36 scenery visits. Source and mesh hits are independent. |
 | Reference execution flow | Accurate with qualifications. Storage is conditional, sparse failures can restart work, and installation and active-grid publication are separate. |
 | Stage 1 | Diagnostics implemented. Windows baseline accepted for the measured cases. |
-| Stage 2 | One pinned ordinary job now checks completed records before source preparation. Windows comparison pending. |
+| Stage 2 | Accepted for measured scenarios. One pinned ordinary job checks completed records before source preparation. |
 | Stage 3 | Partial. Padded terrain, empty fill, normals and instance composition exist. Ordinary scenery, shadows and collision still follow separate paths. |
 | Stage 4 | Partial. Existing collision output, picks, PNGs, tracks and icons must survive. Distinguish world-map archive rendering from scene icon extraction. |
 | Stage 5, persistence | Partial. Both formats, access tracking, chunk views, animation checks and texture filtering exist. Whole-build variable tracking, admission and lifetime differ. |
@@ -341,6 +341,21 @@ Request 2538 (50,50, jobs 2539 and 2584) was a modified, ineligible build, 2601.
 **Verification on Linux.** Two instrumented login/reload checks on Chromium 149, SwiftShader, cache 2796 and isolated saves gave the same counts. Each first login built and committed nine ordinary squares, each with one `map` dispatch, 18 terrain and 36 scenery traversals and three scene allocations. Each return restored all nine in nine `map` jobs with zero source-store reads, source builds or map traversals. Both pages submitted 53,623,224 geometry bytes. Warm replies still cloned 49,843,956 known bytes to protect retained fragments and transferred 21,067,706. Final capture had zero drops, collector errors, open jobs, requests or holds. Offline replay matched the emitted compact JSON. This is functional evidence only.
 
 All 403 final Node tests and 18 focused Python checks passed, including native login. Full regular Python discovery ran 2,446 tests with two startup-path assertions failing in `test_dump_and_spawn_precedence_and_missing_sources`, also reproduced at `c066486b`. No errors or skips. A further report reconciliation test passed in the focused run. The separate four-login Chromium journey passed first login, Play, Escape and mobile. No Windows speedup, visual parity or acceptance is inferred. Monitor selector refresh, first edits, actor continuity, eviction returns, movement and the section 10 visual matrix on the owner route.
+
+#### Stage 2 Windows acceptance
+
+Control `c066486b` and candidate `93972585b99cd55f7e408d157c50736f02ecbfea` used the settings above. The first candidate run `2d81492d` had 82 ordinary misses and commits, 77 restores and three scenes per miss. Of those misses, 58 had the complete 18 terrain and 36 scenery traversals in section 5, 19 omitted normal borders and five had reduced availability. Median queue, execution and whole request times including background builds were 746.43, 528.60 and 1965.81 ms. Cold draws at 3212,3428 and 2965,3378 took 3432.37 and 2649.76 ms. Their final required jobs waited 2245.03 and 1962.51 ms and executed for 1113.61 and 650.81 ms respectively. Preserve TSPS affinity.
+
+Warm run `7a3fd59a` lasted 81.51 s with no collector errors, event, trace or transition loss, open jobs, requests or holds. Among 139 ready requests there were 135 restores, one background ordinary miss and three modified or ineligible builds. All 77 and 135 restores respectively used one map dispatch each, with no source construction or recorded traversals. Of 22 required jump requests, 20 restored and two were modified or ineligible. Rendered median remained 6.945 ms, p99 went from 20.790 to 13.875 ms. NPC pose round-trip p99 went from 42.995 to 37.945 ms but the worst grew to 301.44 ms. Monitor actor continuity and tails.
+
+| Destination | Stage 1 draw median (ms) | Warm Stage 2 (ms) | Observed change |
+| --- | ---: | ---: | ---: |
+| 3212,3428 | 1087.10 | 499.11 | 54.1% faster |
+| 2965,3378 | 1020.54 | 292.56 | 71.3% faster |
+| 2272,4049 | 221.11 | 109.31 | 50.6% faster |
+| 3222,3218 | 471.56 | 895.64 | 89.9% slower |
+
+Small samples limit these comparisons. Prioritise modified Lumbridge 50,50 in S3–S6. Warm returns took 853.60 and 937.67 ms. The final restored neighbour 49,50 had materials at 85.33 and 128.91 ms then waited 733.96 and 774.16 ms for upload. On the second return player request 1689, job 1690 replied around 844 ms. Source preparation 39.43, terrain 22.44, shadows 7.86, normals 108.40, geometry 698.22, collision 6.60, animation 27.41 and minimap scene 11.83 ms overlap. A costly player rebuild could delay neighbour installation. The invalidating edit is unproven. Door latency was 175.40 → 338.80 → 539.70 ms, with possible source reacquisition after restore. Full dynamic update was 933.18 → 416.64 ms and instance draw 743.24 → 657.40 ms. These individual observations do not justify a policy change here.
 
 ### Stage 3 — Build a shared scene in reference order
 
