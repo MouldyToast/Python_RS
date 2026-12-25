@@ -5,6 +5,7 @@ Place this file alongside main.py in the checkout you want to measure.
     py -V:3.15t gc_probe.py world --cache cache
 
 world runs production static world preparation offline and writes gc-world-*.txt.
+Use --workers 0 for direct sequential loading or --workers N for N worker threads.
 Append --collision-runs 5 for repeated collision checks after the retained sample.
 
 All arguments after main/web go to that launcher. Stop with Ctrl+C. Share
@@ -30,7 +31,7 @@ from collections import Counter
 from contextlib import ExitStack
 from functools import wraps
 from inspect import iscoroutinefunction
-from threading import get_ident
+from threading import get_ident, local
 from datetime import datetime
 import gc
 from math import ceil
@@ -38,7 +39,7 @@ import os
 from pathlib import Path
 from queue import SimpleQueue
 import sys
-from time import perf_counter
+from time import perf_counter, thread_time
 
 
 class Metric:
@@ -502,7 +503,10 @@ def process_memory():
     return sample
 
 
-def collision_storage(collision):
+STAGE5_MASKS = 'c165cb6ea62c61baa8be185859dcca5564f9f10300a9dd022b72cc9c7d17328c'
+
+
+def collision_storage(collision, *, compare_stage5=False):
     """Account for live zone storage after sampling RSS. Also works on Stage 4."""
     from array import array
     from hashlib import sha256
@@ -550,6 +554,11 @@ def collision_storage(collision):
     yield (f'Collision zones={count} positions={count * width} array_I_zones={arrays} '
            f'list_zones={lists} array_element_bytes={packed.itemsize} pointer_bytes={pointer} '
            f'masks_sha256={digest.hexdigest()}')
+    if compare_stage5:
+        matches = digest.hexdigest() == STAGE5_MASKS
+        yield f'stage5_masks_match={int(matches)} expected={STAGE5_MASKS}'
+        if not matches:
+            raise ValueError('Full-world collision differs from the Stage 5 sequential baseline')
     yield (f'Collision shallow bytes dict={sys.getsizeof(zones)} keys={keys} '
            f'zone_containers={containers} packed_payload={payload} '
            f'list_slots={lists * width * pointer} '
@@ -641,34 +650,33 @@ def collision_timings(collision, runs):
                f'result_sha256={sha256(repr(expected).encode()).hexdigest()} {detail}')
 
 
-class WorldProbe:
-    """One sequential loader. Keep timings and counts, never decoded buffers."""
-    columns = 'read unpack split terrain tiles locs place defs checks rest'.split()
+def world_digests(loader):
+    """Include publication order, packed geometry, zone references and water."""
+    from hashlib import sha256
+    from struct import pack
 
+    scenery, water = sha256(), sha256()
+    for (mx, mz), square in loader._loc_squares.items():
+        scenery.update(pack('<BBIII', mx, mz, len(square.records), len(square.walls), len(square.zones)))
+        scenery.update(square.records)
+        scenery.update(square.walls)
+        for zone, offsets in square.zones.items():
+            scenery.update(pack('<BI', zone, len(offsets)))
+            scenery.update(offsets)
+    for (mx, mz), bits in loader._water_tiles.items():
+        water.update(pack('<BBI', mx, mz, len(bits)))
+        water.update(bits)
+    return f'scenery_sha256={scenery.hexdigest()} water_sha256={water.hexdigest()}'
+
+
+class SquareProbe:
+    """One thread owns the timers and counters until the future completes."""
     def __init__(self):
         self.phases = Phases()
-        self.totals = Counter()
         self.counts = Counter()
-        self.partial = {}
-        self.pass_ms = Counter()
-        self.xs, self.zs = set(), set()
-        self.durations = []
-        self.slowest = []
-        self.failures = []
-        self.gc_pause = Metric()
-        self.generations = Counter()
-        self.gc_start = None
-
-    def collect(self, phase, info):
-        now = perf_counter()
-        if phase == 'start':
-            self.gc_start = now
-        elif self.gc_start is not None:
-            self.gc_pause.add((now - self.gc_start) * 1000)
-            self.gc_start = None
-            self.generations[info['generation']] += 1
-            self.counts['collected'] += info['collected']
-            self.counts['uncollectable'] += info['uncollectable']
+        self.issue = 'malformed'
+        self.empty = self.terrain_done = self.scenery_done = False
+        self.thread = None
 
     def begin(self):
         p = self.phases
@@ -676,57 +684,6 @@ class WorldProbe:
         p.current = 'rest'
         self.step = 'selection'
         self.start = p.since = perf_counter()
-
-    def finish(self):
-        self.phases.switch('rest')
-        elapsed = (self.phases.since - self.start) * 1000
-        self.totals.update(self.phases.times)
-        return elapsed
-
-    def hook(self, owner, method, name, check=None):
-        original = getattr(owner, method)
-        p = self.phases
-
-        @wraps(original)
-        def timed(*args, **kwargs):
-            self.step = name
-            parent = p.switch(name)
-            try:
-                result = original(*args, **kwargs)
-                if check:
-                    p.switch('checks')
-                    check(result, *args, **kwargs)
-                return result
-            finally:
-                p.switch(parent)
-
-        p.replace(owner, method, timed)
-
-    def attach(self, cache):
-        from api.cache import cache_store
-        from engine.map import map_loader
-
-        # The report captures failures, including short reads, without flooding stderr.
-        for logger in (cache_store.logger, map_loader.logger):
-            self.phases.replace(logger, 'disabled', True)
-        self.hook(cache, 'read_group', 'read', self.check_read)
-        self.hook(cache_store, 'decompress', 'unpack')
-        self.hook(map_loader, 'decompress', 'unpack')
-        self.hook(map_loader, 'split_group_files', 'split')
-        self.hook(map_loader, 'load_loc_types', 'defs')
-        self.hook(map_loader, 'decode_terrain', 'terrain')
-        self.hook(map_loader, '_decode_scenery', 'locs', self.scenery_decoded)
-        self.loader = loader = map_loader.GameMapLoader(cache)
-        self.hook(loader, '_apply_terrain', 'tiles', self.terrain_applied)
-        self.hook(loader, '_apply_locs', 'place', self.locs_applied)
-
-    def check_read(self, raw, archive, group):
-        # Classify errors without pre-empting production validation.
-        if archive == 5:
-            if raw is None:
-                self.issue = 'missing_group'
-            elif len(raw) >= 5 and raw[0] not in (0, 1, 2):
-                self.issue = 'unsupported'
 
     def scenery_decoded(self, locs, *args):
         self.counts['decoded_locs'] += len(locs)
@@ -739,7 +696,7 @@ class WorldProbe:
         self.counts['terrain_tiles'] += count
         self.terrain_done = True
 
-    def locs_applied(self, result, key, bridges, locs, collision, square):
+    def locs_applied(self, result, key, bridges, locs, collision, square, lookup):
         from engine.map.map_loader import _resolve_level
 
         count, missing = result
@@ -761,6 +718,173 @@ class WorldProbe:
                 for _, x, z, level, shape, _ in locs)
         self.scenery_done = True
 
+
+class WorldProbe(SquareProbe):
+    """One coordinator. Keep timings and counts, never decoded buffers."""
+    columns = 'read unpack split terrain tiles locs place defs merge publish wait checks rest'.split()
+
+    def __init__(self):
+        super().__init__()
+        self.active = local()
+        self.jobs = {}
+        self.high_water = 0
+        self.worker_times = Counter()
+        self.busy = Counter()
+        self.cpu = Counter()
+        self.tasks = Counter()
+        self.totals = Counter()
+        self.partial = {}
+        self.pass_ms = Counter()
+        self.coordinator = {'terrain': Counter(), 'scenery': Counter()}
+        self.xs, self.zs = set(), set()
+        self.durations = []
+        self.slowest = []
+        self.failures = []
+        self.gc_pause = Metric()
+        self.generations = Counter()
+        self.gc_start = None
+
+    def collect(self, phase, info):
+        now = perf_counter()
+        if phase == 'start':
+            self.gc_start = now
+        elif self.gc_start is not None:
+            self.gc_pause.add((now - self.gc_start) * 1000)
+            self.gc_start = None
+            self.generations[info['generation']] += 1
+            self.counts['collected'] += info['collected']
+            self.counts['uncollectable'] += info['uncollectable']
+
+    def finish(self):
+        self.phases.switch('rest')
+        elapsed = (self.phases.since - self.start) * 1000
+        self.totals.update(self.phases.times)
+        return elapsed
+
+    def hook(self, owner, method, name, check=None):
+        original = getattr(owner, method)
+
+        @wraps(original)
+        def timed(*args, **kwargs):
+            probe = getattr(self.active, 'probe', self)
+            probe.step = name
+            p = probe.phases
+            parent = p.switch(name)
+            try:
+                result = original(*args, **kwargs)
+                if check:
+                    p.switch('checks')
+                    check(probe, result, *args, **kwargs)
+                return result
+            finally:
+                p.switch(parent)
+
+        self.phases.replace(owner, method, timed)
+
+    def attach(self, cache):
+        from api.cache import cache_store
+        from engine.map import map_loader
+
+        # The report captures failures, including short reads, without flooding stderr.
+        for logger in (cache_store.logger, map_loader.logger):
+            self.phases.replace(logger, 'disabled', True)
+        self.hook(cache, 'read_group', 'read', WorldProbe.check_read)
+        self.hook(cache_store, 'decompress', 'unpack')
+        self.hook(map_loader, 'decompress', 'unpack')
+        self.hook(map_loader, 'split_group_files', 'split')
+        self.hook(map_loader, 'load_loc_types', 'defs')
+        self.hook(map_loader, 'decode_terrain', 'terrain')
+        self.hook(map_loader, '_decode_scenery', 'locs', WorldProbe.scenery_decoded)
+        self.loader = loader = map_loader.GameMapLoader(cache)
+        self.hook(loader, '_apply_terrain', 'tiles', WorldProbe.terrain_applied)
+        self.hook(loader, '_apply_locs', 'place', WorldProbe.locs_applied)
+
+        self.hook(loader.collision, 'merge_static', 'merge')
+        self.hook(loader, '_complete_square', 'publish')
+
+    def check_read(self, raw, archive, group):
+        # Classify errors without pre-empting production validation.
+        if archive == 5:
+            if raw is None:
+                self.issue = 'missing_group'
+            elif len(raw) >= 5 and raw[0] not in (0, 1, 2):
+                self.issue = 'unsupported'
+
+    def measure_jobs(self, report, show):
+        from engine.map import map_loader
+
+        loader = self.loader
+        jobs = loader._jobs
+        submit = loader._submit
+
+        def measured_jobs(groups, pool, workers, pending=None):
+            phase = 'terrain' if pending is None else 'scenery'
+            if pending is None:
+                self.setup = self.finish()
+                show(self.snapshot(f'setup groups={len(groups)}'))
+                show('Setup exclusive ms ' + ' '.join(
+                    f'{k}={self.phases.times[k]:.3f}' for k in self.columns))
+                print('group mx mz status loader_ms', *self.columns, 'detail', file=report)
+            start = perf_counter()
+            yield from jobs(groups, pool, workers, pending)
+            self.pass_ms[phase] = (perf_counter() - start) * 1000
+
+        def measured_submit(pool, group, pending):
+            # Install the worker's private counter before submit, since
+            # the task can start before the coordinator gets its future.
+            job = SquareProbe()
+            self.jobs[group] = job
+            self.high_water = max(self.high_water, len(self.jobs))
+            self.issue = 'malformed'
+            self.begin()
+            future = submit(pool, group, pending)
+            self.finish()
+            job.inputs = self.phases.times
+            job.read_issue = self.issue
+            job.read_step = self.step
+            return future
+
+        def wrap_build(build, terrain):
+            def measured(source, *args):
+                mx, mz = (source.mx, source.mz) if terrain else source
+                job = self.jobs[(mx << 8) | mz]
+                self.active.probe = job
+                job.thread = get_ident()
+                job.begin()
+                start_cpu = thread_time()
+                try:
+                    return build(source, *args)
+                finally:
+                    job.cpu_ms = (thread_time() - start_cpu) * 1000
+                    job.phases.switch('rest')
+                    del self.active.probe
+            return measured
+
+        self.phases.replace(loader, '_jobs', measured_jobs)
+        self.phases.replace(loader, '_submit', measured_submit)
+        self.phases.replace(map_loader, '_build_terrain', wrap_build(map_loader._build_terrain, True))
+        self.phases.replace(map_loader, '_build_scenery', wrap_build(map_loader._build_scenery, False))
+
+    def collect_job(self, phase, group):
+        job = self.jobs.pop(group)
+        times = job.inputs
+        self.issue = job.read_issue
+        self.step = job.read_step
+        if job.thread is not None:
+            key = phase, job.thread
+            self.busy[key] += sum(job.phases.times.values())
+            self.cpu[key] += job.cpu_ms
+            self.tasks[key] += 1
+            self.worker_times.update(job.phases.times)
+            times.update(job.phases.times)
+            self.counts.update(job.counts)
+            self.terrain_done = job.terrain_done
+            self.scenery_done = job.scenery_done
+            self.empty = job.empty
+            self.issue = job.issue
+            self.step = job.step
+        return times
+
     def measure_pass(self, phase, report, show):
         """Time the production coordinator's two visits, retaining only numeric totals."""
         from api.instances.instance_region import in_instance_area
@@ -775,12 +899,6 @@ class WorldProbe:
         @wraps(original)
         def measured(group, *args):
             nonlocal visited
-            if self.group is None:
-                self.setup = self.finish()
-                show(self.snapshot(f'setup groups={len(groups)}'))
-                show('Setup exclusive ms ' + ' '.join(
-                    f'{k}={self.phases.times[k]:.3f}' for k in self.columns))
-                print('group mx mz status loader_ms', *self.columns, 'detail', file=report)
             self.group = group
             mx, mz = divmod(group, 256)
             ids = groups[group]
@@ -797,8 +915,19 @@ class WorldProbe:
 
             status, reason = 'ok', ''
             self.begin()
+            work = None
             try:
-                result = original(group, *args)
+                if self.workers:
+                    self.phases.switch('wait')
+                    try:
+                        result = original(group, *args)
+                    finally:
+                        self.phases.switch('rest')
+                        # On an interrupt a worker can still be running.
+                        if args[-1].done():
+                            work = self.collect_job(phase, group)
+                else:
+                    result = original(group, *args)
                 if terrain:
                     if result is None:
                         status = 'instance' if in_instance_area(mx * MAP_SQUARE_SIZE) else 'non_map'
@@ -825,7 +954,10 @@ class WorldProbe:
             finally:
                 self.finish()
                 times = self.phases.times
-                self.pass_ms[phase] += sum(times.values()) - times['checks']
+                if work is not None:
+                    times.update(work)
+                for name in ('read', 'unpack', 'split', 'merge', 'publish', 'wait'):
+                    self.coordinator[phase][name] += times[name]
                 if status == 'pending':
                     self.partial[group] = times
                 elif status != 'interrupted':
@@ -842,7 +974,7 @@ class WorldProbe:
     def record(self, report, group, status, reason, times):
         mx, mz = divmod(group, 256)
         c = self.counts
-        elapsed = sum(times.values()) - times['checks']
+        elapsed = sum(times.values()) - times['checks'] - times['wait']
         c[status] += 1
         if status == 'ok':
             self.xs.add(mx)
@@ -900,7 +1032,24 @@ class WorldProbe:
         yield (f'wall_ms={elapsed:.2f} setup_ms={self.setup:.2f} '
                f'loader_ms={sum(self.totals.values()) - self.totals["checks"]:.2f} '
                f'outside_timers_ms={elapsed - sum(self.totals.values()):.2f}')
-        yield 'Exclusive ms ' + ' '.join(f'{k}={self.totals[k]:.3f}' for k in self.columns)
+        combined = self.totals + self.worker_times
+        yield 'Exclusive ms ' + ' '.join(f'{k}={combined[k]:.3f}' for k in self.columns)
+        for phase, costs in self.coordinator.items():
+            yield f'{phase} coordinator ms ' + ' '.join(f'{k}={v:.3f}' for k, v in costs.items())
+        if self.workers:
+            yield (f'Parallel observed_max_in_flight={self.high_water} '
+                   'Exclusive times sum overlapping work. Pass times are elapsed wall ms.')
+            for phase in ('terrain', 'scenery'):
+                keys = [k for k in self.tasks if k[0] == phase]
+                wall = self.pass_ms[phase]
+                busy = sum(self.busy[k] for k in keys)
+                cpu = sum(self.cpu[k] for k in keys)
+                capacity = wall * self.workers
+                yield (f'{phase} threads={len(keys)} jobs={sum(self.tasks[k] for k in keys)} '
+                       f'jobs_per_thread={sorted(self.tasks[k] for k in keys)} '
+                       f'busy_ms={busy:.2f} cpu_ms={cpu:.2f} '
+                       f'busy_pct={100 * busy / capacity if capacity else 0:.1f} '
+                       f'cpu_pct={100 * cpu / capacity if capacity else 0:.1f}')
         if self.durations:
             from statistics import median
             yield (f'Valid square bounds mx={min(self.xs)}..{max(self.xs)} '
@@ -944,9 +1093,9 @@ class WorldProbe:
                f'pause_total_ms={self.gc_pause.total:.3f} max_ms={self.gc_pause.peak:.3f} '
                '(overlaps wall time)')
 
-    def run(self, directory, report, collision_runs=0):
+    def run(self, directory, report, collision_runs=0, workers=0):
         from api.cache.cache_store import CacheStore
-        from engine.map.map_loader import WorldPreparationError
+        from engine.map.map_loader import JOBS_PER_WORKER, WorldPreparationError
         from api.instances.instance_region import INSTANCE_AREA_MIN_X
         from config import CACHE_ID, CURRENT_REVISION
 
@@ -954,10 +1103,13 @@ class WorldProbe:
             print(line, file=report, flush=True)
             print(line, flush=True)
 
+        self.workers = workers
         self.memory = process_memory()
         gil = getattr(sys, '_is_gil_enabled', lambda: True)()
         show(f'Python_RS world revision={CURRENT_REVISION} cache={CACHE_ID} {sys.platform} '
              f'{sys.version.split()[0]} GIL={int(gil)} GC={gc.isenabled()} thresholds={gc.get_threshold()}')
+        show(f'workers={workers} in_flight_limit={workers * JOBS_PER_WORKER} '
+             f'logical_cpus={os.cpu_count()}')
         show(f'Static tile x=0..{INSTANCE_AREA_MIN_X-1} instance x={INSTANCE_AREA_MIN_X}..16383 '
              'z=0..16383 planes=0..3')
         show(self.snapshot('initial'))
@@ -975,10 +1127,11 @@ class WorldProbe:
                 raise ValueError('Empty maps index')
             for ids, n in Counter(tuple(ids) for ids in groups.values()).items():
                 print(f'Index files={ids} groups={n}', file=report)
+            self.measure_jobs(report, show)
             self.measure_pass('terrain', report, show)
             self.measure_pass('scenery', report, show)
             try:
-                self.loader.prepare_world()
+                self.loader.prepare_world(workers=workers)
             except WorldPreparationError as exc:
                 if self.group is None:
                     raise ValueError(str(exc)) from exc
@@ -990,7 +1143,9 @@ class WorldProbe:
             show(line)
         if not self.loader.world_ready or not self.durations:
             return 1
-        for line in collision_storage(self.loader.collision):
+        show(world_digests(self.loader))
+        full = CACHE_ID == 2796 and len(groups) == 2964
+        for line in collision_storage(self.loader.collision, compare_stage5=full):
             show(line)
         if collision_runs:
             for line in collision_timings(self.loader.collision, collision_runs):
@@ -1001,13 +1156,18 @@ class WorldProbe:
 def world_main(argv):
     import argparse
     from config import LOGS_DIR
+    from engine.map.map_loader import MAX_WORLD_WORKERS
 
     parser = argparse.ArgumentParser(prog='gc_probe.py world',
-                                     description='Sequential offline static map diagnostic')
+                                     description='Offline static map diagnostic')
     parser.add_argument('--cache', type=Path, required=True)
+    parser.add_argument('--workers', type=int, default=0,
+                        help='bounded world preparation threads (0 keeps direct sequential loading)')
     parser.add_argument('--collision-runs', type=int, default=0, metavar='N',
                         help='repeat each collision and routing workload N times after world reporting')
     args = parser.parse_args(argv)
+    if not 0 <= args.workers <= MAX_WORLD_WORKERS:
+        parser.error(f'--workers must be between 0 and {MAX_WORLD_WORKERS}')
     if args.collision_runs < 0:
         parser.error('--collision-runs must be nonnegative')
     path = Path(LOGS_DIR) / f'gc-world-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
@@ -1015,7 +1175,7 @@ def world_main(argv):
     with path.open('x', encoding='utf-8') as report:
         print(f'World report: {path}', flush=True)
         try:
-            result = WorldProbe().run(args.cache, report, args.collision_runs)
+            result = WorldProbe().run(args.cache, report, args.collision_runs, args.workers)
         except (KeyboardInterrupt, Exception) as exc:
             message = f'ABORTED {type(exc).__name__}: {exc}'
             print(message, file=report)

@@ -1,5 +1,7 @@
 import logging
 import struct
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
 from time import perf_counter
@@ -432,6 +434,41 @@ def _check_container(raw, index, archive, group):
         raise MapDataError(f"CRC mismatch for {archive}/{group}")
 
 
+# One square per job. A second wave keeps workers fed while the coordinator
+# reads the cache and publishes earlier results in archive order.
+MAX_WORLD_WORKERS = 64
+JOBS_PER_WORKER = 2
+
+
+def _terrain_data(buffer, collision, apply):
+    tiles, water = _decode_ground(buffer)
+    apply(buffer.mx, buffer.mz, tiles, collision)
+    bridges = bytes(tiles[_PLANE_SIZE:2 * _PLANE_SIZE]) if len(buffer.scenery) > 1 else b""
+    return PendingScenery(buffer.scenery, bridges, water)
+
+
+def _stage_locs(key, bridges, locs, collision, apply, lookup):
+    if not locs:
+        return None, 0
+    square = ZoneLocMap()
+    count, missing = apply(key, bridges, locs, collision, square, lookup)
+    if missing:
+        raise MapDataError(f"Map {key} has {missing} missing location definitions")
+    return square, count
+
+
+def _build_terrain(buffer, apply):
+    collision = CollisionFlagMap()
+    return collision, _terrain_data(buffer, collision, apply)
+
+
+def _build_scenery(key, source, apply, definitions):
+    collision = CollisionFlagMap()
+    locs = _decode_scenery(*key, source.scenery)
+    square, count = _stage_locs(key, source.bridges, locs, collision, apply, definitions.get)
+    return collision, square, count
+
+
 class GameMapLoader:
     def __init__(self, cache):
         self._cache = cache
@@ -498,8 +535,10 @@ class GameMapLoader:
             return None
         return MapBuffer(mx, mz, files[0], files[1])
 
-    def prepare_world(self):
-        """Build a fresh static world sequentially, before any gameplay consumers exist."""
+    def prepare_world(self, *, workers=0):
+        """Build before gameplay. Zero keeps the direct sequential control."""
+        if type(workers) is not int or not 0 <= workers <= MAX_WORLD_WORKERS:
+            raise ValueError(f"world workers must be between 0 and {MAX_WORLD_WORKERS}")
         if self.world_ready:
             return
         if self._loaded_squares or self.collision.zone_count or self.loc_angles or self.static_locs:
@@ -509,17 +548,30 @@ class GameMapLoader:
             reference = self._cache.read_group(255, archive)
             if not reference or sha256(reference).hexdigest() != GAME_CACHE["referenceHashes"][str(archive)]:
                 raise WorldPreparationError(f"Missing or mismatched reference 255/{archive}")
-        index = self._maps_index.group_file_ids
-        groups = sorted(index)
+        groups = sorted(self._maps_index.group_file_ids)
         if not groups:
             raise WorldPreparationError("Empty maps index")
         self._ensure_loc_types()
+        pool = ThreadPoolExecutor(workers, thread_name_prefix="world-map") if workers else None
+        try:
+            eligible, placements = self._prepare_groups(groups, pool, workers)
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+        self.world_ready = True
+        logger.info("Static world ready in %.2fs: %d squares, %d skipped, %d zones, "
+                    "%d placements, %d indexed, %d walls, %d water bitsets",
+                    perf_counter() - start, eligible, len(groups) - eligible, self.collision.zone_count,
+                    placements, len(self.loc_angles), len(self.static_locs), len(self._water_tiles))
+
+    def _prepare_groups(self, groups, pool, workers):
+        index = self._maps_index.group_file_ids
         pending = {}
         failures = []
-        logger.info("Preparing static terrain from %d archive 5 groups", len(groups))
-        for i, group in enumerate(groups, 1):
+        logger.info("Preparing static terrain from %d archive 5 groups, workers=%d", len(groups), workers)
+        for i, (group, task) in enumerate(self._jobs(groups, pool, workers), 1):
             try:
-                source = self._prepare_terrain(group)
+                source = self._prepare_terrain(group, task)
                 if source is not None:
                     pending[group] = source
                     del source
@@ -531,12 +583,12 @@ class GameMapLoader:
                 logger.info("Terrain %d/%d groups, %d errors", i, len(groups), len(failures))
 
         # Keep only encoded scenery, plane-1 flags and final water bitsets.
-        # Pop each entry before decoding so no placement lists accumulate.
+        # Release each source as its turn arrives. Decoded placements stay local.
         eligible = len(pending)
         placements = 0
-        for i, group in enumerate(tuple(pending), 1):
+        for i, (group, task) in enumerate(self._jobs(tuple(pending), pool, workers, pending), 1):
             try:
-                placements += self._prepare_scenery(group, pending.pop(group))
+                placements += self._prepare_scenery(group, pending.pop(group), task)
                 if not self.is_square_ready(*divmod(group, 256)):
                     raise MapDataError("square did not reach readiness")
             except (ValueError, OSError) as exc:
@@ -549,26 +601,66 @@ class GameMapLoader:
                 f"Static world incomplete ({len(failures)} failures): " + "; ".join(failures[:10]))
         if not eligible or len(self._loaded_squares) != eligible:
             raise WorldPreparationError(f"Invalid static coverage: {len(self._loaded_squares)}/{eligible}")
-        self.world_ready = True
-        logger.info("Static world ready in %.2fs: %d squares, %d skipped, %d zones, "
-                    "%d placements, %d indexed, %d walls, %d water bitsets",
-                    perf_counter() - start, eligible, len(groups) - eligible, self.collision.zone_count,
-                    placements, len(self.loc_angles), len(self.static_locs), len(self._water_tiles))
+        return eligible, placements
 
-    def _prepare_terrain(self, group):
+    def _jobs(self, groups, pool, workers, pending=None):
+        if pool is None:
+            for group in groups:
+                yield group, None
+            return
+
+        queue = deque()
+        for group in groups:
+            task = self._submit(pool, group, pending)
+            queue.append((group, task))
+            if len(queue) == JOBS_PER_WORKER * workers:
+                yield queue.popleft()
+        while queue:
+            yield queue.popleft()
+
+    def _submit(self, pool, group, pending):
+        # CacheStore shares seek positions. Only the coordinator reads it.
+        # Definitions have been loaded in full and stay read-only until join.
+        if pending is not None:
+            return pool.submit(_build_scenery, divmod(group, 256), pending[group],
+                               self._apply_locs, self._loc_types)
+        try:
+            buffer = self._terrain_buffer(group)
+        except (ValueError, OSError) as exc:
+            # Report read failures alongside decode failures in archive order.
+            task = Future()
+            task.set_exception(exc.with_traceback(None))
+            return task
+        if buffer is None:
+            task = Future()
+            task.set_result(None)
+            return task
+        return pool.submit(_build_terrain, buffer, self._apply_terrain)
+
+    def _terrain_buffer(self, group):
         if not 0 <= group <= 0xffff:
             raise MapDataError("outside packed coordinates")
-        mx, mz = divmod(group, 256)
-        buffer = self.read_map_buffer(mx, mz)
-        if buffer is None:
-            return None
-        tiles, water = _decode_ground(buffer)
-        self._apply_terrain(mx, mz, tiles, self.collision)
-        bridges = bytes(tiles[_PLANE_SIZE:2 * _PLANE_SIZE]) if len(buffer.scenery) > 1 else b""
-        return PendingScenery(buffer.scenery, bridges, water)
+        return self.read_map_buffer(*divmod(group, 256))
 
-    def _prepare_scenery(self, group, source):
+    def _prepare_terrain(self, group, task=None):
+        if task is None:
+            buffer = self._terrain_buffer(group)
+            if buffer is None:
+                return None
+            return _terrain_data(buffer, self.collision, self._apply_terrain)
+        result = task.result()
+        if result is None:
+            return None
+        collision, source = result
+        self.collision.merge_static(collision)
+        return source
+
+    def _prepare_scenery(self, group, source, task=None):
         key = divmod(group, 256)
+        if task is not None:
+            collision, square, count = task.result()
+            self._complete_square(key, collision, square, source.water)
+            return count
         locs = _decode_scenery(*key, source.scenery)
         return self._place_square(key, source.bridges, locs, source.water, CollisionFlagMap())
 
@@ -601,13 +693,7 @@ class GameMapLoader:
         return self._place_square(key, bridges, decoded.locs, decoded.water, collision)
 
     def _place_square(self, key, bridges, locs, water, collision):
-        square = None
-        count = 0
-        if locs:
-            square = ZoneLocMap()
-            count, missing = self._apply_locs(key, bridges, locs, collision, square)
-            if missing:
-                raise MapDataError(f"Map {key} has {missing} missing location definitions")
+        square, count = _stage_locs(key, bridges, locs, collision, self._apply_locs, self._get_loc_type)
         self._complete_square(key, collision, square, water)
         return count
 
@@ -664,12 +750,13 @@ class GameMapLoader:
                         count += 1
         return count
 
-    def _apply_locs(self, key, bridges, locs, collision, square):
+    @staticmethod
+    def _apply_locs(key, bridges, locs, collision, square, lookup):
         base_x, base_z = key[0] * MAP_SQUARE_SIZE, key[1] * MAP_SQUARE_SIZE
         positions = {}
         count = missing = 0
         for loc_id, local_x, local_z, level, shape, angle in locs:
-            loc_type = self._get_loc_type(loc_id)
+            loc_type = lookup(loc_id)
             if loc_type is None:
                 missing += 1
                 continue

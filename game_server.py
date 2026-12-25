@@ -1,5 +1,6 @@
 from engine.world import WorldState, world_scope
 import asyncio
+import os
 import socket
 import logging
 from pathlib import Path
@@ -78,7 +79,7 @@ class GameServer(WorldState):
 
         # Finish the static world before scripts, actors and network listeners.
         loader = GameMapLoader(cache)
-        loader.prepare_world()
+        loader.prepare_world(workers=int(os.environ.get("PYTHON_RS_WORLD_WORKERS", "0")))
         self.map_loader = loader
 
         # Instance region manager (Wave 1) — owns the zone-copy map

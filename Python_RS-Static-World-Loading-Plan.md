@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 4 passed the measured checks. Stage 5 is implemented and awaiting Windows measurements on `rev243_pure_python`.
+**Status** — Stage 5 accepted. Stage 6 worker counts are under evaluation on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -38,7 +38,7 @@ The owner supplied these Windows measurements from [gc_probe.py v3](https://gith
 
 Across the three cold transitions, 629.58 of 643.50 ms went to map processing (97.8%). Terrain decoding took 227.67 ms, terrain application 177.26 ms, scenery decoding 38.17 ms and scenery placement including collision and indexing 186.48 ms. Other work took 13.92 ms. No cyclic collections were observed across 458 gameplay ticks.
 
-These results identify where gameplay time went. The Stage 1 and 1A results below measure offline sequential preparation. Production startup and parallel speedup remain unmeasured.
+These results identify where gameplay time went. The Stage 1 and 1A results below measure offline sequential preparation. Stage 5 records the measured sequential baseline. Parallel speedup remains unmeasured.
 
 ## Proposed execution flow
 
@@ -238,7 +238,7 @@ Over 154 ticks in 91.6 s, eight normal rebuilds peaked at 0.35 ms and one instan
 
 ### Stage 5 — Reduce retained collision memory
 
-**Candidate implemented, awaiting Windows results.** Scenery was completed in Stage 1A. Leave the packed scenery indexes, raw cache admission (11.39 MiB payload), ground-plane water (0.81 MiB payload), GC settings and global preparation order unchanged.
+**Accepted.** Scenery was completed in Stage 1A. Leave the packed scenery indexes, raw cache admission (11.39 MiB payload), ground-plane water (0.81 MiB payload), GC settings and global preparation order unchanged.
 
 #### Storage and access
 
@@ -267,39 +267,89 @@ The estimated container saving is **56.77 MiB** before separate list mask intege
 
 #### Functional verification
 
-[Storage tests](tests/test_collision_storage.py) compare list writes, complete snapshots, signed edge cases, occupancy, cross-square scenery, bridges, rotations, reuse, steps, sight lines and waypoint sequences. [Static world tests](tests/test_static_world.py) cover interruption and readiness. On 48 available cache 2796 groups, Stage 4 and the candidate matched all 6,198 zone keys and 396,672 masks, 74,376 movement checks, 6,198 line-of-sight checks, all four route outcomes, three four-plane square copies and four multi-plane rotations through release. Full Windows world and gameplay comparisons remain open.
+[Storage tests](tests/test_collision_storage.py) compare list writes, complete snapshots, signed edge cases, occupancy, cross-square scenery, bridges, rotations, reuse, steps, sight lines and waypoint sequences. [Static world tests](tests/test_static_world.py) cover interruption and readiness. On 48 available cache 2796 groups, Stage 4 and the candidate matched all 6,198 zone keys and 396,672 masks, 74,376 movement checks, 6,198 line-of-sight checks, all four route outcomes, three four-plane square copies and four multi-plane rotations through release. See Windows acceptance below.
 
-#### Reproduce on Windows
+#### Windows acceptance for Stage 5
 
-Use one PowerShell session. This extracts the pinned Stage 4 tree into a fresh temporary directory and copies the same diagnostic into it. The checkout and cache stay in place. Each process writes its own timestamped report under its respective `rsprox-py\logs`. Keep the printed paths.
+The owner accepted [e0f4487](https://github.com/MouldyToast/Python_RS/commit/e0f4487cf4966b44dfbe0294e8f8e6e490907fb2) on Windows with revision 243, cache 2796, CPython 3.15.2 and the GIL disabled. Retain packed collision. Retained RSS fell about 54% from Stage 4 and 85.4% from Stage 1.
+
+| Measurement | Stage 4 | Stage 5 A | Stage 5 B |
+|---|---:|---:|---:|
+| World loading | 45.286 s | 45.592 s | 45.748 s |
+| Retained RSS | 723.98 MiB | 331.78 MiB | 331.38 MiB |
+| Peak RSS | 724.29 MiB | 331.78 MiB | 331.82 MiB |
+| Private commit | 745.36 MiB | 387.76 MiB | 361.07 MiB |
+| GC pause total | 264.50 ms | 154.52 ms | 140.81 ms |
+| Maximum GC pause | 85.32 ms | 26.03 ms | 26.49 ms |
+| Maximum square | 115.909 ms | 77.756 ms | 77.508 ms |
+
+All Stage 4 coverage counts and zero-error checks above matched. Both runs reported readiness, 2,963 completed squares, 256,587 packed zones, zero list zones, 16,421,568 four-byte positions, 65,686,272 payload bytes, 86,213,232 zone container bytes and 59,528,184 estimated container bytes saved. Both produced the **Stage 5 sequential collision baseline** `c165cb6ea62c61baa8be185859dcca5564f9f10300a9dd022b72cc9c7d17328c`.
+
+| Five-run workload | Median ms | Median operations/s |
+|---|---:|---:|
+| Read | 110.041 | 1,861,131.3 |
+| Add/remove | 76.445 | 1,607,438.6 |
+| Step size 1 | 56.720 | 722,145.1 |
+| Step size 2 | 66.400 | 616,864.7 |
+| Step size 3 | 84.599 | 484,168.2 |
+| Short route | 43.584 | 4,588.8 |
+| Long route | 55.460 | 144.2 |
+| Blocked route | 100.891 | 29.7 |
+| Alternative | 104.415 | 28.7 |
+
+Short and long routes succeeded, the blocked destination failed and nearest fallback succeeded. The equivalent Stage 4 benchmark and full-world mask comparison were not run. Exact differences remain unknown. This does not block Stage 6.
+
+Gameplay covered 102 ticks in 60.4 s. Median/p95/p99 work was 5.00/10.80/15.00 ms with a 61.44 ms first-tick maximum. Median/maximum intervals were 599.70/618.86 ms, none at or above 625 ms. Six normal rebuilds peaked at 0.30 ms and one instance rebuild took 0.75 ms. Zero GC collections and `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
+
+### Stage 6 — Evaluate bounded parallel decoding
+
+**Implemented. Waiting for the owner's Windows comparison.** Stage 5 spent 17.629 s decoding terrain, 12.998 s applying terrain, 1.932 s decoding scenery and 11.085 s applying scenery. Terrain accounted for about 67% of startup. The control remains the default while the tradeoff between worker count, elapsed time and memory is open.
+
+#### Ownership and ordering
+
+[OpenRune GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt) reads cache buffers before dispatching decode work on `Dispatchers.Default` using Kotlin coroutines 1.10.2. Its tile and loc decoders use independent cursors. It waits for the complete terrain pass before loc placement. [GameMapBuilder](https://github.com/OpenRune/OpenRune-Server/blob/8e0825edbba63aa2921b8b854b81ba8c4d3b23aa/or-cache/src/main/kotlin/dev/openrune/map/GameMapBuilder.kt) uses a concurrent zone map and the collision map synchronizes first allocation. Python_RS preserves the global barrier with private results and ordered publication. It avoids keeping a world of decoded tuples or relying on concurrent read-modify-write operations on shared masks.
+
+- [x] [GameMapLoader.prepare_world](engine/map/map_loader.py) with `workers=0` runs the direct sequential path. A positive integer up to 64 creates one standard-library thread pool for both passes. [GameServer](game_server.py) reads `PYTHON_RS_WORLD_WORKERS` at startup and defaults to zero. The offline probe uses its own explicit `--workers` value.
+- [x] Only the coordinator owns cache index and data handles, decompression, splitting, definition loading, pending inputs, live collision, indexes and readiness. Each job handles one square. At most twice the requested thread count can be outstanding, including completed results awaiting their turn. The Stage 4 inter-pass collection still holds encoded scenery, bridge columns and water, without decoded grids or placement lists.
+- [x] Terrain workers decode and apply into private packed zones. The coordinator consumes futures in increasing group order and merges every terrain result before submitting scenery. Scenery workers read the preloaded definitions and build private packed indexes and collision. The coordinator uses the existing completion path for index registration, water, boundary OR merges and readiness. Occupancy remains separate.
+- [x] Read, data and placement errors are reported in archive order and prevent world readiness. Unexpected exceptions and interrupts cancel queued jobs and join running workers. The pool is shut down before the loader becomes ready. Discard a failed loader. No gameplay loading or background pool survives startup.
+- [ ] Compare sequential and worker configurations on Windows. Choose a default only after checking correctness, time and memory. No Stage 7 work yet.
+
+#### Verification
+
+[Threading tests](tests/test_parallel_world.py) force later squares to finish first, check the admission bound and cache owner, compare ordered output and check bridge lowering, duplicate keys, water, occupancy and cross-square collision. Failure cases include missing inputs, malformed terrain and scenery, missing definitions, interruption, failed publication and altered collision digests.
+
+On a 48-group cache 2796 subset, the unchanged Stage 5 loader matched 0, 1, 2, 4 and 8 workers and a repeated 4-worker run. All 6,198 zones and 396,672 masks, 151,531 placement keys, 39,436 wall entries, packed record and offset order and 27 water bitsets matched. A further 74,376 movement and 6,198 sight checks matched for the repeated four-worker build. These functional checks used GIL-enabled Linux CPython 3.12. They establish neither Windows throughput nor full-world equivalence.
+
+#### Windows comparison
+
+From the project root in PowerShell, run each configuration in a fresh process. The single-worker run helps isolate scheduling and staging costs. Both low and higher counts are useful because cache reads and ordered merges remain serial.
 
 ```powershell
 Set-Location C:\Github\Python_RS_pure_python
 git switch rev243_pure_python
 git pull --ff-only origin rev243_pure_python
-$cache = (Resolve-Path .\cache).Path
-$base = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
-git archive --format=tar -o "$base\stage4.tar" d70c89d1f4653c239dc17accaf19690930a956fd
-tar.exe -xf "$base\stage4.tar" -C "$base"
-Copy-Item .\gc_probe.py "$base\gc_probe.py"
-py -V:3.15t "$base\gc_probe.py" world --cache "$cache" --collision-runs 5
-py -V:3.15t .\gc_probe.py world --cache "$cache" --collision-runs 5
-py -V:3.15t .\gc_probe.py web --cache "$cache"
+py -V:3.15t -m unittest tests.test_parallel_world tests.test_static_world tests.test_collision_storage
+foreach ($n in 0, 1, 2, 4, 8) {
+    py -V:3.15t gc_probe.py world --cache cache --workers $n
+    if ($LASTEXITCODE -ne 0) { break }
+}
 ```
 
-1. Check both world reports for 3.15.2, GIL=0, identical cache, readiness, coverage and zero errors. Expect 256,587 list zones for Stage 4 and 256,587 array zones for Stage 5 on Windows. Require identical `masks_sha256` (sorted zone keys and every mask), each `result_sha256`, route success, alternative flags and waypoints. Short and long should succeed exactly. The blocked case should fail and the alternative should succeed nearby.
-2. Compare retained/peak RSS, private commit, startup wall and exclusive phase times, GC and shallow sizes. All additional accounting and optional workloads follow the retained sample and hook removal. Reads and size 1–3 movement use Lumbridge and Prifddinas tiles. Writes add/remove LOC in an isolated copy of sampled masks. Production BFS uses a size-one source at (3222, 3218), targeting (3226, 3219), (3225, 3250) and blocked (3255, 3220) with and without nearest fallback. Compare median ms and operations/s per workload across equal counts. Record background load and file cache warmth. Repeat in reverse order if close or noisy.
-3. In web mode walk, run, cross boundaries, teleport, climb, open doors, test combat and projectiles, sail, rotate a room, leave and re-enter an instance. Stop with Ctrl+C. Check tick work, intervals, rebuilds and zero static calls since first tick. Return both world reports and the web report with observed behaviour.
-4. Keep the candidate only if the measured savings justify the startup and gameplay cost. A rejection can restore just `engine/routefinder/collision_map.py` from `d70c89d` and adjust representation-specific tests while keeping the diagnostic. Stage 6 requires explicit authorisation.
+1. Return each printed `gc-world-*.txt` report. Confirm 3.15.2, GIL=0, cache 2796, readiness, identical coverage and no errors. The full probe fails if `stage5_masks_match` is zero. Compare `scenery_sha256` and `water_sha256` with the new zero-worker report. They cover packed records, wall and zone offsets, water and their insertion order on the same architecture. Hashing and any optional collision workloads follow retained memory sampling.
+2. Compare `wall_ms`, `terrain_pass_ms`, `scenery_pass_ms`, retained/peak RSS, private commit and GC. Pass times now measure elapsed wall time including reporting. The top-level `loader_ms` measures coordinator time including waits, excluding its own checks. Exclusive phase sums include overlapping worker work. Individual square times exclude checks and waiting. Do not sum parallel phases to estimate startup.
+3. Inspect coordinator read, unpack, split, merge, publication and wait times per pass. Wait includes retrieving the next ordered result. Worker busy and CPU percentages divide summed job wall time and thread CPU time respectively by configured threads × pass elapsed time. They include in-job diagnostic checks and can differ with scheduling or clock granularity. Check actual threads, jobs per thread and observed maximum outstanding work. Note cache warmth and background load. Repeat close contenders and the control in reverse order before deciding.
+4. For a gameplay check, use the best correct count in place of the example below. Stop with Ctrl+C and share the `gc-web-*.txt` report. Check movement, teleports, doors, projectile blocking, sailing and instance re-entry. Expect the Stage 5 zero static map counters and normal tick intervals. Leaving the variable unset restores sequential production startup.
 
-### Stage 6 — Evaluate bounded parallel decoding
-
-- [ ] Use standard-library workers for independent buffer decoding under free-threaded Python 3.15. Start with one coordinator reading cache data and applying results.
-- [ ] Keep shared seek/read handles under one owner. Workers should receive independent input buffers and return local data. Do not submit the existing mutating `load_square()` directly to a thread pool.
-- [ ] Bound pending work, propagate failures and wait for the terrain phase before applying scenery. Keep shared boundary writes deterministic.
-- [ ] Compare sequential and parallel startup locally using the same cache. Record worker count, batch size, startup duration, peak memory and collision equivalence.
-
-**Completion check** — Repeated runs produce identical prepared world state. Retain parallelism only if the local results justify its complexity.
+```powershell
+$previous = $env:PYTHON_RS_WORLD_WORKERS
+try {
+    $env:PYTHON_RS_WORLD_WORKERS = '4'
+    py -V:3.15t gc_probe.py web --cache cache
+} finally {
+    $env:PYTHON_RS_WORLD_WORKERS = $previous
+}
+```
 
 ### Stage 7 — Optimise remaining measured costs
 
@@ -320,4 +370,4 @@ py -V:3.15t .\gc_probe.py web --cache "$cache"
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 5 for local verification and explicit approval before Stage 6. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 6 for local verification and explicit approval before Stage 7. Keep revision 243 as the sole target and leave unrelated systems unchanged.
