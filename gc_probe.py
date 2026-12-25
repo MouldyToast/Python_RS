@@ -3,6 +3,7 @@ Place this file alongside main.py in the checkout you want to measure.
 
     py -V:3.15t gc_probe.py web --cache cache
     py -V:3.15t gc_probe.py world --cache cache
+    py -V:3.15t gc_probe.py world --cache cache --compare-merge    # optional --repeat 3
     py -V:3.15t gc_probe.py world --cache cache --compare-scenery
     py -V:3.15t gc_probe.py world --cache cache --compare-terrain
     py -V:3.15t gc_probe.py world --cache cache --compare-workers  # optional --repeat 3
@@ -747,6 +748,7 @@ class WorldProbe(SquareProbe):
         self.totals = Counter()
         self.partial = {}
         self.pass_ms = Counter()
+        self.merge_profile = None
         self.coordinator = {'terrain': Counter(), 'scenery': Counter()}
         self.xs, self.zs = set(), set()
         self.durations = []
@@ -811,6 +813,19 @@ class WorldProbe(SquareProbe):
         self.hook(loader, '_apply_terrain', 'tiles', WorldProbe.terrain_applied)
         self.hook(loader, '_apply_locs', 'place', WorldProbe.locs_applied)
 
+        if self.merge_profile is not None:
+            from tools.merge_candidates import count_merge
+
+            merge = loader.collision.merge_static
+
+            def inspect_merge(staged):
+                # measured_jobs records terrain elapsed only after the last
+                # ordered terrain result, before the first scenery job.
+                phase = 'scenery' if 'terrain' in self.pass_ms else 'terrain'
+                count_merge(self.merge_profile[phase], loader.collision, staged)
+                merge(staged)
+
+            self.phases.replace(loader.collision, 'merge_static', inspect_merge)
         self.hook(loader.collision, 'merge_static', 'merge')
         self.hook(loader, '_complete_square', 'publish')
 
@@ -1181,6 +1196,7 @@ WORKER_COUNTS = (0, 1, 2, 4, 6, 8, 12)
 PHASE_WORKERS = (0, 4)
 TERRAIN_VARIANTS = ('stage6', 'decode', 'apply', 'both')
 SCENERY_VARIANTS = ('stage7a', 'definitions', 'collision', 'index', 'combined')
+MERGE_VARIANTS = ('stage7b', 'skip_zero', 'packed', 'packed_zero', 'disjoint', 'merge_all')
 
 # Guard the control itself against a partial or incorrect revision-243 cache.
 WORLD_BASELINE = dict(
@@ -1218,6 +1234,10 @@ def preparation_variant(variant):
                 replace(map_loader, 'decode_terrain', terrain_stage6.decode_terrain)
             if variant in ('stage6', 'decode'):
                 replace(loader, '_apply_terrain', staticmethod(terrain_stage6.apply_terrain))
+        elif variant in MERGE_VARIANTS:
+            from tools.merge_candidates import CANDIDATES
+            if variant != 'stage7b':
+                replace(map_loader.CollisionFlagMap, 'merge_static', CANDIDATES[variant])
         elif variant in SCENERY_VARIANTS:
             from tools import scenery_stage7a
             from engine.routefinder.loc_collision import toggle_loc
@@ -1239,12 +1259,14 @@ def world_trial(directory, workers, variant='standard'):
     from config import CACHE_ID, CURRENT_REVISION
 
     probe = WorldProbe()
+    if variant == 'structure':
+        probe.merge_profile = {'terrain': Counter(), 'scenery': Counter()}
     lines = StringIO()
     result = dict(pid=os.getpid(), workers=workers, variant=variant)
     try:
         # Keep the regular per-square instrumentation, discard its large text table.
         with (open(os.devnull, 'w', encoding='utf-8') as sink, redirect_stdout(lines),
-              preparation_variant(variant)):
+              preparation_variant('stage7b' if variant == 'structure' else variant)):
             if probe.run(directory, sink, workers=workers):
                 result['error'] = 'World preparation did not complete'
     except Exception as exc:
@@ -1253,6 +1275,14 @@ def world_trial(directory, workers, variant='standard'):
     result['coverage'] = dict(getattr(probe, 'coverage', {}), revision=CURRENT_REVISION,
                               cache=CACHE_ID, gil=int(getattr(sys, '_is_gil_enabled', lambda: True)()))
     if 'error' not in result:
+        if probe.merge_profile is not None:
+            from tools.merge_candidates import structure_lines
+            # Keep coverage and hashes. Never present instrumented timings as a trial.
+            result['detail'] = '\n'.join(structure_lines(probe.merge_profile))
+            result['detail'] += '\n' + ' '.join(f'{k}={v}' for k, v in result['coverage'].items())
+            for phase, counts in probe.merge_profile.items():
+                if counts['batches'] != result['coverage']['ready_squares']:
+                    result['error'] = f'Incomplete structural counts for {phase}: {counts["batches"]} batches'
         rss, peak, private = probe.retained
         exclusive = probe.totals + probe.worker_times
         decode, apply = ('locs', 'place') if variant in SCENERY_VARIANTS else ('terrain', 'tiles')
@@ -1451,19 +1481,78 @@ def phase_summary(samples, repeat, report, phase, variants):
         utilisation(report, rows)
 
 
+def merge_summary(samples, repeat, report):
+    def show(line):
+        print(line)
+        print(line, file=report)
+
+    def memory(key, row, base):
+        value, before = row[key], base[key]
+        if value is None or before is None:
+            return 'unavailable'
+        return f'{mib(value)} ({(value-before)/1048576:+.2f}) MiB'
+
+    show('Stage 7C medians vs Stage 7B at matching workers. Positive savings mean less time.')
+    print('Combined merge is the median of per-run sums. Times overlap worker execution.', file=report)
+    print('workers variant       wall_s wall_saved_s terrain_s scenery_s terrain_merge_ms '
+          'scenery_merge_ms combined_merge_ms merge_saved_ms RSS_MiB peak_MiB private_MiB '
+          '  GC  pause_ms max_gc_ms jobs', file=report)
+    rows = {}
+    for n in PHASE_WORKERS:
+        if len(samples[n, 'stage7b']) != repeat:
+            show(f'workers={n} no comparison due to invalid Stage 7B control')
+            continue
+        valid = {name: aggregate_metrics(samples[n, name]) for name in MERGE_VARIANTS
+                 if len(samples[n, name]) == repeat}
+        base = valid['stage7b']
+        for name in MERGE_VARIANTS:
+            if name not in valid:
+                show(f'workers={n} {name} excluded due to invalid or incomplete runs')
+                continue
+            m = rows[n, name] = valid[name]
+            saved = (base['wall'] - m['wall']) / 1000
+            merge = base['combined_merge'] - m['combined_merge']
+            print(f'{n:7} {name:11} {m["wall"]/1000:8.3f} {saved:+12.3f} '
+                  f'{m["terrain"]/1000:9.3f} {m["scenery"]/1000:9.3f} '
+                  f'{m["terrain_merge"]:16.3f} {m["scenery_merge"]:16.3f} '
+                  f'{m["combined_merge"]:17.3f} {merge:+14.3f} '
+                  f'{mib(m["rss"]):>7} {mib(m["peak"]):>8} {mib(m["private"]):>11} '
+                  f'{m["collections"]:4g} {m["pause"]:9.3f} {m["longest"]:9.3f} '
+                  f'{m["outstanding"]:4}', file=report)
+            if saved < 0 or merge < 0:
+                note = 'faster merge but slower world' if saved < 0 < merge else 'regression'
+                show(f'workers={n} {name} {note}, saved {saved:+.3f} s world, {merge:+.3f} ms merge')
+        fastest = min(valid, key=lambda name: valid[name]['wall'])
+        best = valid[fastest]
+        show(f'Fastest valid: workers={n} {fastest}, {best["wall"]/1000:.3f} s, '
+             f'saved {(base["wall"]-best["wall"])/1000:+.3f} s world, '
+             f'{base["combined_merge"]-best["combined_merge"]:+.3f} ms merge. '
+             f'RSS {memory("rss", best, base)}, peak {memory("peak", best, base)}, '
+             f'private {memory("private", best, base)}.')
+    if rows:
+        utilisation(report, rows)
+
+
 def compare_world(directory, report, repeat, phase):
     directory = directory.resolve()
     if phase == 'workers':
         cases = [(n, 'standard') for n in WORKER_COUNTS]
         title = 'Stage 6 worker comparison'
     else:
-        variants = SCENERY_VARIANTS if phase == 'scenery' else TERRAIN_VARIANTS
+        variants, title = {
+            'terrain': (TERRAIN_VARIANTS, 'Stage 7A terrain comparison'),
+            'scenery': (SCENERY_VARIANTS, 'Stage 7B scenery comparison'),
+            'merge': (MERGE_VARIANTS, 'Stage 7C collision merge comparison'),
+        }[phase]
         cases = [(n, variant) for n in PHASE_WORKERS for variant in variants]
-        title = 'Stage 7B scenery comparison' if phase == 'scenery' else 'Stage 7A terrain comparison'
     samples = {case: [] for case in cases}
     control = None
     print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
-    if phase == 'scenery':
+    if phase == 'merge':
+        print('stage7b = production, skip_zero = skip existing zero masks, packed = whole-zone OR, '
+              'packed_zero = packed with empty existing zone shortcut, disjoint = bulk transfer '
+              'for disjoint batches, merge_all = disjoint plus packed_zero.', file=report)
+    elif phase == 'scenery':
         print('stage7a = previous loader, definitions = ID runs and placement loop, collision = combined '
               'static masks, index = packed record writes, combined = Stage 7B production.', file=report)
     elif phase == 'terrain':
@@ -1476,23 +1565,30 @@ def compare_world(directory, report, repeat, phase):
         warning = 'Warning: GIL enabled. Use py -V:3.15t for free-threaded scaling.'
         print(warning)
         print(warning, file=report)
+
+    def checked_trial(n, variant, label):
+        print(label, end=' ... ', flush=True)
+        print(f'\n{label}', file=report, flush=True)
+        try:
+            result = run_trial(directory, n, variant)
+            print(f'pid={result["pid"]}\n{result["detail"]}', file=report)
+            errors = list(trial_errors(result, n, control))
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            errors = [f'{type(exc).__name__}: {exc}']
+        if errors:
+            print('INVALID -', errors[0])
+            for error in errors:
+                print('INVALID -', error, file=report, flush=True)
+            return None
+        return result
+
     for i in range(repeat):
         for n, variant in (cases if i % 2 == 0 else reversed(cases)):
             label = f'Run {i+1}/{repeat} workers={n}'
             if phase != 'workers':
                 label += f' variant={variant}'
-            print(label, end=' ... ', flush=True)
-            print(f'\n{label}', file=report, flush=True)
-            try:
-                result = run_trial(directory, n, variant)
-                print(f'pid={result["pid"]}\n{result["detail"]}', file=report)
-                errors = list(trial_errors(result, n, control))
-            except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
-                errors = [f'{type(exc).__name__}: {exc}']
-            if errors:
-                print('INVALID -', errors[0])
-                for error in errors:
-                    print('INVALID -', error, file=report, flush=True)
+            result = checked_trial(n, variant, label)
+            if result is None:
                 if control is None:
                     print('No ranking. Sequential control failed.', file=report)
                     print('No ranking. Sequential control failed.')
@@ -1500,13 +1596,23 @@ def compare_world(directory, report, repeat, phase):
                 continue
             if control is None:
                 control = result['coverage']
-            samples[n, variant].append(result['metrics'])
-            message = f'PASS {result["metrics"]["wall"]/1000:.3f} s'
+            metrics = result['metrics']
+            if phase == 'merge':
+                metrics['combined_merge'] = metrics['terrain_merge'] + metrics['scenery_merge']
+            samples[n, variant].append(metrics)
+            message = f'PASS {metrics["wall"]/1000:.3f} s'
             print(message, file=report, flush=True)
             print(message)
     print(file=report)
     if phase == 'workers':
         comparison_summary({n: samples[n, 'standard'] for n in WORKER_COUNTS}, repeat, report)
+    elif phase == 'merge':
+        merge_summary(samples, repeat, report)
+        result = checked_trial(4, 'structure', 'Stage 7B structural counts (4 workers, excluded from timings)')
+        if result is None:
+            return 1
+        print('PASS', file=report)
+        print('PASS')
     else:
         phase_summary(samples, repeat, report, phase, variants)
     return int(any(len(runs) != repeat for runs in samples.values()))
@@ -1521,6 +1627,8 @@ def world_main(argv):
                                      description='Offline static map diagnostic')
     parser.add_argument('--cache', type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--compare-merge', dest='compare', action='store_const', const='merge',
+                      help='compare Stage 7B collision merging and candidates at 0 and 4 workers')
     mode.add_argument('--compare-scenery', dest='compare', action='store_const', const='scenery',
                       help='compare individual and combined scenery changes with Stage 7A at 0 and 4 workers')
     mode.add_argument('--compare-terrain', dest='compare', action='store_const', const='terrain',
@@ -1532,7 +1640,8 @@ def world_main(argv):
     parser.add_argument('--collision-runs', type=int, default=0, metavar='N',
                         help='repeat each collision and routing workload N times after world reporting')
     parser.add_argument('--repeat', type=int, metavar='N', help='repeat the comparison N times')
-    parser.add_argument('--_trial', choices=('standard', *TERRAIN_VARIANTS, *SCENERY_VARIANTS),
+    parser.add_argument('--_trial', choices=('standard', *TERRAIN_VARIANTS, *SCENERY_VARIANTS,
+                                             *MERGE_VARIANTS, 'structure'),
                         help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not 0 <= args.workers <= MAX_WORLD_WORKERS:
@@ -1549,7 +1658,7 @@ def world_main(argv):
         print(json.dumps(world_trial(args.cache, args.workers, args._trial)))
         return 0
     prefix = 'gc-world-compare' if compare else 'gc-world'
-    if compare in ('terrain', 'scenery'):
+    if compare in ('terrain', 'scenery', 'merge'):
         prefix += '-' + compare
     path = Path(LOGS_DIR) / f'{prefix}-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
     path.parent.mkdir(parents=True, exist_ok=True)

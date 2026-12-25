@@ -82,6 +82,11 @@ class ParallelWorldTests(unittest.TestCase):
                     self.assertEqual(snapshot(loader), expected)
 
     def test_bounded_admission_single_owner_and_out_of_order_completion(self):
+        for name in gc_probe.MERGE_VARIANTS:
+            with self.subTest(variant=name), gc_probe.preparation_variant(name):
+                self.check_ordered_completion()
+
+    def check_ordered_completion(self):
         groups = {g: square(terrain((0, 0, 0, [82])), bytes([2, 1, 2, 0, 0]))
                   for g in range(257, 268)}
         loader = self.loader(groups)

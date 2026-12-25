@@ -110,6 +110,78 @@ class WorkerComparisonTests(unittest.TestCase):
             self.assertEqual(len(values), 10)
             self.assertEqual(len(set(values)), 1)
 
+    def test_merge_comparison_fresh_children_plus_one_structural_pass(self):
+        self.args[-1] = '--compare-merge'
+        counts, report, output = self.fixture_comparison()
+        cases = len(gc_probe.MERGE_VARIANTS)
+        self.assertEqual(counts, [0] * cases + [4] * cases + [4])
+        self.assertEqual(report.count('pid='), cases * 2 + 1)
+        timed, structure = report.split('Stage 7B structural counts')
+        for field in ('terrain_merge_ms', 'scenery_merge_ms', 'combined_merge_ms', 'merge_saved_ms',
+                      'private_MiB', 'publish_ms', 'wait_ms', 'pause_ms', 'busy_%', 'cpu_%'):
+            self.assertIn(field, timed)
+        for key in ('masks_sha256', 'water_sha256', 'scenery_sha256'):
+            values = [item for item in timed.split() if item.startswith(key + '=')]
+            self.assertEqual(len(values), cases * 2)
+            self.assertEqual(len(set(values)), 1)
+        self.assertNotIn('overlapping=', timed)
+        self.assertIn('terrain batches=5 disjoint_batches=5 transferred=4', structure)
+        self.assertIn('scenery overlap slots=192 both_zero=184', structure)
+        self.assertIn('changed=5 redundant=187 redundant_nonzero=0', structure)
+        self.assertNotIn('wall_ms=', structure)
+        self.assertEqual(output.count('Fastest valid:'), 2)
+        self.assertTrue(next(self.root.glob('gc-world-*.txt')).name.startswith('gc-world-compare-merge-'))
+
+    def test_merge_repeats_rank_world_over_merge_and_exclude_invalid_repeats(self):
+        self.args[-1] = '--compare-merge'
+        calls = []
+
+        def run(directory, n, variant):
+            r = calls.count((n, variant))
+            calls.append((n, variant))
+            result = trial(n, 10000 if n == 0 else 7000)
+            m = result['metrics']
+            if variant == 'packed':
+                m['wall'] -= 200
+                # Median of sums is 60, sum of medians is 100.
+                m['terrain_merge'], m['scenery_merge'] = [(10, 50), (50, 10), (60, 60)][r]
+                m['private'] += 1024 ** 2
+            elif variant == 'skip_zero':
+                m.update(terrain_merge=1, scenery_merge=1)
+                m['wall'] += 100
+            elif variant == 'merge_all':
+                m['wall'] -= 400
+                if n == 4 and r == 1:
+                    result['coverage']['masks_sha256'] = '1' * 64
+            return result
+
+        with patch.object(gc_probe, 'run_trial', run):
+            report, output = self.compare('--repeat', '3', expected=1)
+        order = [(n, v) for n in (0, 4) for v in gc_probe.MERGE_VARIANTS]
+        self.assertEqual(calls, order + order[::-1] + order + [(4, 'structure')])
+        self.assertIn('workers=4 merge_all excluded', output)
+        self.assertIn('masks_sha256 expected', report)
+        self.assertIn('Fastest valid: workers=0 merge_all, 9.600 s, saved +0.400 s world', output)
+        self.assertIn('Fastest valid: workers=4 packed, 6.800 s, saved +0.200 s world, +40.000 ms merge', output)
+        self.assertIn('private 401.00 (+1.00) MiB', output)
+        self.assertIn('skip_zero faster merge but slower world', output)
+
+    def test_bad_merge_control_and_structural_hash_are_reported(self):
+        self.args[-1] = '--compare-merge'
+
+        def run(directory, n, variant):
+            result = trial(n)
+            if n == 4 and variant in ('stage7b', 'structure'):
+                result['coverage']['water_sha256'] = '2' * 64
+            return result
+
+        with patch.object(gc_probe, 'run_trial', run):
+            report, output = self.compare(expected=1)
+        self.assertIn('workers=4 no comparison', output)
+        self.assertNotIn('Fastest valid: workers=4', output)
+        self.assertIn('Fastest valid: workers=0', output)
+        self.assertEqual(report.count('INVALID - water_sha256 expected'), 2)
+
     def test_scenery_repeats_compare_matched_controls_and_drop_bad_counts(self):
         self.args[-1] = '--compare-scenery'
         calls = []
@@ -224,7 +296,7 @@ class WorkerComparisonTests(unittest.TestCase):
         self.assertNotIn('Fastest valid', output)
 
     def test_options_are_separate_from_individual_runs(self):
-        for args in (self.args + ['--compare-terrain'], self.args + ['--compare-scenery'],
+        for args in (self.args + ['--compare-merge'], self.args + ['--compare-terrain'], self.args + ['--compare-scenery'],
                      self.args + ['--workers', '0'], self.args + ['--collision-runs', '2'],
                      self.args + ['--repeat', '0'], self.args[:-1] + ['--repeat', '1']):
             with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):

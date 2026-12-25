@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C diagnostics awaiting Windows results on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -470,7 +470,7 @@ Both changes together reduced sequential preparation by 38.18% and four-worker p
 
 A structural check of 48 cache-2796 squares found 152,817 decoded placements in 7,686 consecutive ID runs. Of 50,658 blocking footprints, 45,411 were one tile and 45,942 blocked projectiles. These counts motivate testing the application loop first. Keep the decoder's tuple list and the diagnostic coverage traversal identical across cases. Packing or streaming that input would also change how the probe counts skips and times the two phases.
 
-Production uses the combined case. Bind [the placement loop](engine/map/map_loader.py) for sequential, worker and partial-square callers, use [static additions](engine/routefinder/loc_collision.py) derived from the existing wall rules and update [packed records](engine/map/zone_loc_map.py). Keep LocWorld, boat scenes and instances on reversible `toggle_loc`. Reconstruct [Stage 7A](tools/scenery_stage7a.py) only in comparison children, then check every configuration against the original subset before publishing.
+Production uses the combined case. It binds [the placement loop](engine/map/map_loader.py) for sequential, worker and partial-square callers, uses [static additions](engine/routefinder/loc_collision.py) derived from the existing wall rules and updates [packed records](engine/map/zone_loc_map.py). LocWorld, boat scenes and instances still use reversible `toggle_loc`. Only comparison children reconstruct [Stage 7A](tools/scenery_stage7a.py).
 
 | Variant | Change relative to the Stage 7A control |
 |---|---|
@@ -527,9 +527,56 @@ Combined preparation fell 17.89% sequentially and 18.04% at four workers (1.660 
 
 Four-worker retained RSS rose 0.55 MiB and peak fell 0.36 MiB. Monitor private commit (357.74 to 378.66 MiB), total GC pauses (169.318 to 185.740 ms) and maximum pause (41.924 to 33.249 ms). One run per case cannot establish a leak or sustained GC regression.
 
+### Stage 7C — Coordinator collision merging
+
+**Control** — [07dceac62f35239f9e5793d27009646f68c669c8](https://github.com/MouldyToast/Python_RS/commit/07dceac62f35239f9e5793d27009646f68c669c8) is the clean Stage 7B production reference. The observed four-worker pass merges sum to 723.036 ms from the rounded phase values. The report's unrounded aggregate displays 723.037 ms. Neither is a forecast of recoverable elapsed time.
+
+#### Ownership and reference
+
+- [OpenRune GameMapDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt) reads buffers first, awaits parallel decodes and all terrain writes, then applies locations before publishing built zones. The pinned or-cache build uses OR2 FileStore 3.0.9, Kotlin coroutines 1.10.2 and fastutil 8.5.16. GameMapBuilder uses concurrent zone lookup and primitive byte-to-int layer maps. CollisionFlagMapExtensions applies rotated footprints and directional walls to a shared mask map.
+- [OpenRune CollisionFlagMap](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/routefinder/src/main/kotlin/org/rsmod/routefinder/collision/CollisionFlagMap.kt) synchronises first allocation of 64-slot pages and zeroed 64-tile arrays. Missing reads return −1. Its copyFrom shares tile arrays. Keep the terrain barrier and allocation semantics here. Synchronising allocation alone cannot protect Python read-modify-write operations against concurrent cross-square contributions.
+- [GameMapLoader](engine/map/map_loader.py) owns reads, bounded submission and ordered publication. Sequential terrain writes directly. Threaded terrain returns a private map from `_build_terrain` for `_prepare_terrain`. Threaded scenery returns a second private map from `_build_scenery`. Sequential scenery creates it in `_prepare_scenery`. Partial tools stage both passes together. All scenery paths reach `_complete_square`, which registers packed views and water, merges, then marks the square ready. Failed publication rolls back those registrations. Any required failure blocks world readiness and the pool shuts down before handoff.
+- [merge_static](engine/routefinder/collision_map.py) transfers new buffers, including allocated zero zones, and ORs existing flags into the incoming buffer before a single dictionary update. An existing list forces list promotion. Only the staging dictionary is cleared. Occupancy stays independent. Transfer the incoming buffer by identity except when list promotion is required. Leave replaced live buffers untouched and finish computing all overlaps before publication.
+
+#### Candidate selection
+
+A structural observation on 48 cache-2796 squares found 4,723 fresh terrain zones and no terrain overlap. Scenery transferred 1,475 fresh zones and overlapped 3,710, including 1,549 entirely zero existing zones. Of 237,440 overlapping slots, 60,914 existing and 91,991 incoming masks were nonzero, 115,045 had two zeros and all 91,991 nonzero incoming masks changed the result. Only 649 incoming overlap zones had at most eight nonzero slots. This subset is not a world estimate.
+
+Test disjoint batches, skipping existing zero masks and whole-buffer OR independently, then test combinations. Tracking touched incoming tiles would add per-placement worker updates, allocation, retention across queued results and cleanup. It would still require carrying existing-only flags into the incoming buffer or copying live data. Keep workers and temporary representations unchanged. Collect full-world counts separately, verify equivalence and await Windows measurements.
+
+#### Offline cases and comparison
+
+[gc_probe.py](gc_probe.py) installs [merge candidates](tools/merge_candidates.py) only in isolated world comparison processes, before the common timing hooks. Server startup and gameplay use Stage 7B with the existing automatic four-worker cap and explicit overrides. No worker writes to live collision.
+
+| Case | Operation under test |
+|---|---|
+| `stage7b` | Unmodified production merge. Transfer new zones and iterate all 64 existing masks on overlap. |
+| `skip_zero` | Skip scalar writes where the existing mask is zero. A zero incoming mask still needs existing flags. |
+| `packed` | Treat two packed zones as equal-length byte sequences. OR two unsigned integers and write exactly the original byte length back through a view of the incoming array. Matching byte order on both conversions preserves every bit and bitwise OR cannot carry into adjacent tiles. Use scalar Python OR for any list overlap. |
+| `packed_zero` | After reading the existing packed zone, skip conversion of the incoming zone and the write if the entire existing zone is zero. |
+| `disjoint` | Test the batch keys for overlap before transfer. Update and clear directly on disjoint batches. Fall back to Stage 7B for mixed batches, including cross-square contributions. |
+| `merge_all` | Combine the disjoint batch test with `packed_zero` on mixed batches. |
+
+Each round runs six cases at zero and four workers in fresh children with the same interpreter, GIL mode, absolute cache directory and instrumentation. Append `--repeat 3` to reverse the second round and return to forward order for the third. The initial sequential control must pass the revision-243 baseline, including all three exact SHA-256 values recorded above. Every subsequent child must match every control count and hash. Any invalid repeat excludes that case at its worker count. An invalid matching control prevents ranking for that count. Differences appear in the report and failures give a nonzero exit status.
+
+Rank by median world preparation time against the same worker count's control. The combined merge statistic takes the median of per-run terrain plus scenery merge times. Report worker busy and CPU percentages, coordinator waits and publication separately. Check elapsed savings alongside retained and peak RSS, private commit and GC. Faster merges can coincide with slower loading.
+
+After all timed rounds, one additional four-worker Stage 7B child inspects inputs before each merge. It validates the same coverage and hashes and reports counts only. Sequential terrain bypasses merging. The two modes submit equivalent scenery in archive order. Densities and changes use overlapping slots only. Redundant means the incoming mask adds no flags to the live mask. Redundant nonzero excludes zero inputs. Disjoint batches include empty batches. New zones and their nonzero masks are counted separately.
+
+#### Functional verification and next action
+
+- [x] On Linux CPython 3.12.16 with the GIL enabled, production Stage 7B and all 12 timed case configurations matched the saved pre-promotion snapshot on 48 cache-2796 squares. Compared all 6,198 ordered collision zones (396,672 masks), packed records, wall and zone offsets, 151,531 placement keys, 39,436 wall keys, 27 water bitsets and readiness. The structural child reproduced the independent counts above.
+- [x] [Collision cases](tests/test_merge_candidates.py) check signed, wide and unsigned masks, buffer identity and independent occupancy, interruptions, missing readiness, cross-boundary geometry and rotated reuse. [Scheduling tests](tests/test_parallel_world.py) force out-of-order completion for every case. [Comparison tests](tests/test_worker_comparison.py) run 13 real children on a tiny disk fixture and check validation, repeat order, rankings and reporting.
+- [x] Stage 7B passed 94 focused tests. Stage 7C passed 105. Both passed 389 Node tests. Python discovery ran 2,429 then 2,440 tests with 202 skips each. The same two dump-path precedence assertions in `StartupSourceTests` failed at both stages and on the untouched baseline. With only a subset available, the complete-cache launcher could not run. Node verification and Python discovery ran separately. Full-world performance and gameplay remain local Windows checks.
+- [ ] **Windows verification pending.** Run the following from the updated branch root and return the single printed `rsprox-py/logs/gc-world-compare-merge-*.txt` report. Retain Stage 7B until owner review. If elapsed improvements are negligible or inconsistent, keep the simpler production merge.
+
+```powershell
+py -V:3.15t gc_probe.py world --cache cache --compare-merge
+```
+
 ### Later substages — Deferred
 
-- [ ] Revisit temporary decoding allocations and coordinator collision merging separately if measured costs justify them.
+- [ ] Revisit temporary scenery decoding allocations separately if measured costs justify them.
 - [ ] Consider persistent processed data only if startup remains problematic. Define invalidation for cache changes, object definitions, collision rules and water classification before introducing it.
 
 **Completion check** — Each retained change has an isolated local comparison and passes the same correctness checks.
@@ -545,4 +592,4 @@ Four-worker retained RSS rose 0.55 MiB and peak fell 0.36 MiB. Monitor private c
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Next, evaluate coordinator collision merging offline against the promoted Stage 7B loader. Keep temporary scenery decoding allocations separate. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Stop after Stage 7C diagnostics and wait for Windows results before any production merge changes. Keep temporary scenery decoding allocations separate. Keep revision 243 as the sole target and leave unrelated systems unchanged.
