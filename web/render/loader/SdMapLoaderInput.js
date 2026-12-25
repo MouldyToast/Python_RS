@@ -1,5 +1,10 @@
 import { collectBorderScenery } from "../../rs/scene/SceneNormals.js";
 
+// Isolate the queued job from live selector, placement, NPC and material changes.
+export function snapshotMapInput(input) {
+    return structuredClone(input);
+}
+
 export function createTerrainInput({
     key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
     minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
