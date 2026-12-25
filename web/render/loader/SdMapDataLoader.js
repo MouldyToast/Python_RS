@@ -1318,8 +1318,17 @@ export class SdMapDataLoader {
             }
             const end = globalThis.sceneProbe?.span("sharedBuild");
             try {
-                const steps = state.sceneBuilder.buildSceneSteps(square, materials, input.ordinary, signal);
-                await new BuildSteps(signal).run(steps);
+                const builder = state.sceneBuilder;
+                const steps = builder.buildSceneSteps(square, materials, input.ordinary, signal);
+                const scene = await new BuildSteps(signal).run(steps);
+                // Leave the padded grid and placement list here. Model fetches
+                // and geometry need only the compatibility views below.
+                delete square.workerLocs;
+                delete square.workerShadows;
+                square.workerSelections = builder.projectSquareLocs(square, builder.corePlacements(scene), state.modelIndex);
+                square.workerBorder = await builder.buildLocBorders(square, input.ordinary.sceneLocUpdates,
+                    state.modelIndex, signal, scene);
+                signal.throwIfAborted();
                 end?.();
                 return square;
             } finally {

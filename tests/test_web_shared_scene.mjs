@@ -50,7 +50,9 @@ function fixture() {
 
 async function legacy({state,builder,files}, updates = {}) {
     const square = await new SdMapDataLoader().load(state, {mapX:50, mapY:50},signal);
-    builder.decodeLocs(square,await files.getLocData(50,50),state.modelIndex,updates);
+    const core = Object.fromEntries(Object.entries(updates).map(([k,changes]) =>
+        [k,changes.filter(({x,y}) => x >> 6 === 50 && y >> 6 === 50)]));
+    builder.decodeLocs(square,await files.getLocData(50,50),state.modelIndex,core);
     await builder.buildSquareShadows(square,signal);
     const border = await builder.buildLocBorders(square,updates,state.modelIndex,signal);
     const collision = await builder.buildSquareCollision(square,updates,signal);
@@ -125,4 +127,42 @@ test("a failed or cancelled terrain attempt cannot leak into a clean retry", asy
     const retry = await loader.load(state,input,signal);
     assert.equal(hash(retry.terrainBorder),"80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8");
     assert.ok(!("scene" in retry));
+});
+
+async function comparePlacements(updates = {}) {
+    const f = fixture(), reference = fixture();
+    for (const data of [f,reference]) data.types[0].transforms = [1,2];
+    const control = await legacy(reference,updates);
+    const {scene,square} = await shared(f,updates);
+    f.builder.projectSquareLocs(square,f.builder.corePlacements(scene),f.state.modelIndex);
+    const border = await f.builder.buildLocBorders(square,updates,f.state.modelIndex,signal,scene);
+    assert.equal(f.reads.length,18);
+    assert.equal(new Set(f.reads.map(String)).size,18);
+    assert.deepEqual(square.planes,control.square.planes);
+    assert.deepEqual(square.modelIds,control.square.modelIds);
+    assert.deepEqual(square.types,control.square.types);
+    assert.deepEqual(scene.collisionMaps,control.collision);
+    assert.deepEqual(border,control.border);
+    return {scene,border,square};
+}
+
+test("one pass projects transformed bridge walls, neighbouring normals and rotated clipping", async () => {
+    const {scene,square} = await comparePlacements();
+    assert.deepEqual(scene.locations.map(l => [l.id,l.level,l.serverLevel,l.x,l.y,l.sizeX,l.sizeY]),
+        [[1,0,0,5,6,2,1],[0,1,0,8,9,1,2]]);
+    assert.deepEqual(square.planes[1].locations[0][6],{1:[3],2:[3]});
+});
+
+test("moves suppress the exact bridge source and append animated and rotated destinations once", async () => {
+    const move = {x:3199,y:3204,level:0,locId:2,shape:10,rotation:1,replacedRotations:[1]};
+    const {scene,border,square} = await comparePlacements({
+        locOverrides:[{x:3202,y:3203,level:0,locId:0,shape:0,rotation:0}],
+        extraLocs:[move,{...move,x:3202,y:3203,rotation:0}],
+        locAnimationOverrides:[{...move,seqId:99}],
+    });
+    assert.deepEqual(scene.locations.map(l => [l.id,l.added,l.level,l.seqOverride]),
+        [[1,false,0,undefined],[2,true,0,99],[2,true,1,undefined]]);
+    assert.equal(border.locations.length,1);
+    assert.deepEqual(square.planes[1].locations,[[2,2,3,10,0,[3]]]);
+    assert.ok(square.planes[1].shadowCorners.length);
 });

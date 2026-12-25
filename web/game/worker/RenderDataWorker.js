@@ -356,7 +356,7 @@ async function loadCompletedSquare(worker, input, signal) {
         assignMaterial: id => input.textureIdIndexMap.get(id)});
     end?.();
     return worker.load("terrain", terrain, signal, {key: scene.incomplete ? undefined : key, input, reads, sceneryKey: result.variantKey,
-        resident: residentSquare(scene)});
+        border: scene.workerBorder, resident: residentSquare(scene)});
 }
 
 export const renderDataWorker = {
@@ -513,7 +513,8 @@ export const renderDataWorker = {
                 const border = await runWithSparseRetry(workerState, async () => {
                     const builder = workerState.sceneBuilder;
                     await builder.locTypeLoader.init(signal);
-                    const result = await builder.buildLocBorders(scene, payload.sceneLocUpdates, workerState.modelIndex, signal);
+                    const result = ordinary?.border ??
+                        await builder.buildLocBorders(scene, payload.sceneLocUpdates, workerState.modelIndex, signal);
                     await loadSquareLocModels(result, undefined, signal);
                     return result;
                 }, signal);
@@ -667,6 +668,10 @@ export const renderDataWorker = {
                         workerState.sceneBuilder.blendSquareUnderlays(result, materials.components);
                     }
                     let selections;
+                    if (ordinary) {
+                        selections = result.workerSelections;
+                        delete result.workerSelections;
+                    }
                     if (result.workerLocs) {
                         const builder = workerState.sceneBuilder;
                         await builder.locTypeLoader.init(signal);
