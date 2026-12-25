@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted. Stage 7D diagnostics awaiting Windows results on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted. Stage 7D cursor accepted and promoted on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -609,8 +609,8 @@ Both sequential and threaded paths call `_decode_scenery` then `_stage_locs` wit
 
 | Case | Temporary representation and application |
 |---|---|
-| `stage7c` | Production tuple list and placement loop. |
-| `cursor` | Same tuple list and application. Isolates the common one-byte read without constructing a helper return tuple. |
+| `stage7c` | Previous tuple list and placement loop. |
+| `cursor` | Stage 7D production. Same tuple list and application. Isolates the common one-byte read without constructing a helper return tuple. |
 | `grouped` | Materialise ID runs with one list of 22-bit position/attribute integers per run. Read the definition once for each nonempty run. |
 | `streamed` | Consume the same run generator and application loop incrementally. Avoid the outer list and release earlier runs during processing. This isolates materialisation cost relative to grouped. |
 | `fused` | Process the smart stream directly in the placement loop. Avoid temporary placement lists, tuples and packed per-placement integers. |
@@ -629,11 +629,28 @@ All cases preserve the final packed index and call the same static collision ope
 - [x] A deterministic local comparison of 2,300 generated streams matched Stage 7C results or error messages across all cases. A truncated two-byte coordinate originally lost its byte offset in the inline reader. The standard two-byte path now has a regression test.
 - [x] With the 48-square cache-2796 subset on Linux CPython 3.12.16, all ten configurations matched the saved snapshot of 6,198 ordered collision zones (396,672 masks), packed geometry, offsets, 151,531 keys, 39,436 wall keys, 27 water bitsets and readiness. The instrumented comparison also matched the ordinary probe's complete coverage and hashes, including 152,817 decoded placements, 1,275 exclusions and 39,447 wall applications.
 - [x] Promotion passed 105 focused tests and the diagnostic update passed 115. Both passed 389 Node tests. Python discovery ran 2,440 and 2,450 tests respectively, each with 202 skips and the same two existing dump-path assertions in `StartupSourceTests`. The complete-cache launcher requires more than the subset, so Node checks and Python discovery ran separately. These are functional checks only.
-- [ ] **Windows verification pending.** Run from the updated branch root and return the single printed `rsprox-py/logs/gc-world-compare-decoding-*.txt` report.
+- [x] Promote the cursor into [decode_locs](engine/map/map_loader.py) for sequential and parallel scenery, partial-square tools and direct consumers. Preserve the Stage 7C reader in offline diagnostics. Verify public tuples, malformed inputs, bridge handling and ordered snapshots against that reference.
 
-```powershell
-py -V:3.15t gc_probe.py world --cache cache --compare-decoding
-```
+#### Windows acceptance
+
+The owner ran `py -V:3.15t gc_probe.py world --cache cache --compare-decoding` at [0bb13e7](https://github.com/MouldyToast/Python_RS/commit/0bb13e7233a10e3552b9a0178ab0307f16b5be27) on Windows CPython 3.15.2, GIL disabled, revision 243, cache 2796 and 12 logical CPUs. All ten runs passed full coverage and all three hashes. Compare against the same report's Stage 7C control because the wall-counting instrumentation changed. Each recorded 12 GC collections. The decode, apply and combined columns are aggregate work. The pass and world columns are elapsed time.
+
+| Workers | Case | World s | Terrain s | Scenery s | Decode ms | Apply ms | Combined ms | RSS MiB | Peak MiB | Private MiB | GC total / max ms |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | stage7c | 23.278 | 13.784 | 8.980 | 1908.03 | 6699.68 | 8607.71 | 334.51 | 334.70 | 361.21 | 144.990 / 26.718 |
+| 0 | cursor | 22.254 | 13.493 | 8.260 | 1165.40 | 6720.41 | 7885.80 | 334.44 | 334.75 | 332.98 | 154.184 / 32.588 |
+| 0 | grouped | 22.360 | 13.437 | 8.412 | 949.19 | 7101.11 | 8050.29 | 334.00 | 334.19 | 361.23 | 150.088 / 27.017 |
+| 0 | streamed | 22.362 | 13.455 | 8.415 | - | - | 8102.51 | 333.59 | 333.72 | 361.22 | 142.489 / 26.765 |
+| 0 | fused | 23.163 | 13.771 | 8.882 | - | - | 8490.42 | 332.18 | 333.17 | 330.72 | 154.556 / 30.962 |
+| 4 | stage7c | 7.796 | 4.139 | 3.144 | 2301.16 | 8034.31 | 10335.47 | 343.70 | 352.95 | 377.17 | 168.113 / 34.884 |
+| 4 | cursor | 7.334 | 4.154 | 2.673 | 1352.07 | 7371.86 | 8723.93 | 346.39 | 357.96 | 379.23 | 165.787 / 35.403 |
+| 4 | grouped | 7.310 | 4.106 | 2.701 | 1085.29 | 7768.84 | 8854.13 | 344.07 | 356.30 | 379.32 | 179.555 / 36.536 |
+| 4 | streamed | 7.246 | 4.064 | 2.672 | - | - | 8798.67 | 342.38 | 353.27 | 377.04 | 174.535 / 39.887 |
+| 4 | fused | 7.133 | 4.078 | 2.544 | - | - | 8383.30 | 339.89 | 352.20 | 375.30 | 194.880 / 42.771 |
+
+**Accept cursor only.** Sequential preparation fell 4.40% and four-worker preparation fell 5.93%. Scenery elapsed fell 720 ms and 471 ms respectively. Decode work fell from 1,908.03 to 1,165.40 ms sequentially and from 2,301.16 to 1,352.07 ms across four workers. Four-worker retained RSS rose 2.69 MiB, peak rose 5.01 MiB and private commit rose 2.06 MiB.
+
+Cursor retains the public tuple list and separate decoding, application and publication. It reads one-byte coordinate deltas directly, keeping the original two-byte reader and extended ID accumulation. Fused finished 201 ms faster at four workers but 909 ms slower sequentially. Streamed and cursor differed by only 1 ms of four-worker scenery elapsed. These single runs do not justify extra production representations or fused validation and placement. Keep the alternatives offline pending final review.
 
 ### Later substages — Deferred
 
@@ -653,4 +670,4 @@ py -V:3.15t gc_probe.py world --cache cache --compare-decoding
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 7D diagnostics. Await owner review before promoting any decoder or starting final verification. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Next, evaluate the accepted production loader at Stage 7E. Keep the current worker cap and all comparison commands pending owner review. Keep revision 243 as the sole target and leave unrelated systems unchanged.

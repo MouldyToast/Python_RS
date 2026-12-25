@@ -1252,9 +1252,9 @@ def preparation_variant(variant):
                 replace(loader, '_apply_terrain', staticmethod(terrain_stage6.apply_terrain))
         elif variant in DECODING_VARIANTS:
             from tools import decoding_candidates as decoding
-            if variant == 'cursor':
-                replace(map_loader, 'decode_locs', decoding.cursor)
-            elif variant != 'stage7c':
+            if variant == 'stage7c':
+                replace(map_loader, 'decode_locs', decoding.stage7c)
+            elif variant != 'cursor':
                 decode, apply = decoding.CANDIDATES[variant]
                 replace(map_loader, 'decode_locs', decode)
                 replace(map_loader, '_stage_locs', decoding.stage_batch)
@@ -1600,7 +1600,7 @@ def compare_world(directory, report, repeat, phase):
     control = None
     print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
     if phase == 'decoding':
-        print('stage7c = production, cursor = inline coordinate smart, grouped = packed ID runs, '
+        print('stage7c = previous reader, cursor = Stage 7D production, grouped = packed ID runs, '
               'streamed = one run at a time, fused = apply directly from bytes.', file=report)
         print('All cases count walls during insertion instead of rescanning decoded tuples. '
               'Use the Stage 7C control from this run. Scenery elapsed includes all decoding, '

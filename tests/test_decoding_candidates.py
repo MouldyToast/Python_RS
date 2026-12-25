@@ -48,6 +48,20 @@ class DecodingTests(unittest.TestCase):
         loader._ensure_loc_types()[1].update(width=2, break_route_finding=True)
         return loader
 
+    def test_production_cursor_uses_full_reader_only_for_long_coordinates(self):
+        from tools import decoding_candidates
+        production = maps.decode_locs
+        data = group(32768, (126, 63, 3), (253, 1, 2), (253, 0, 0)) + b'\0'
+        expected = decoding_candidates.stage7c(data)
+        with patch.object(maps, 'read_short_smart', wraps=maps.read_short_smart) as reader:
+            self.assertEqual(production(data), expected)
+            reader.assert_called_once_with(data, 5)
+        for name in ('standard', 'cursor', 'stage7c'):
+            with self.subTest(name=name), gc_probe.preparation_variant(name):
+                self.assertIs(maps.decode_locs, decoding_candidates.stage7c if name == 'stage7c' else production)
+                self.assertEqual(maps.decode_locs(data), expected)
+            self.assertIs(maps.decode_locs, production)
+
     def test_empty_stream_empty_runs_and_all_below_ground(self):
         bridge = terrain((1, 0, 0, [51]))
         root = self.fixture({257: square(terrain(), b''), 258: square(terrain(), b'\0'),

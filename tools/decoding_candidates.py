@@ -4,7 +4,7 @@ from struct import error as StructError
 from api.cache.cache_store import read_incr_short_smart, read_short_smart
 from engine.map import map_loader as maps
 from engine.map.zone_loc_map import ZoneLocMap
-from engine.routefinder.collision_flags import TILE_LINK_BELOW
+from engine.routefinder.collision_flags import LEVEL_COUNT, MAP_SQUARE_SIZE, TILE_LINK_BELOW
 from engine.routefinder.loc_collision import add_static_loc
 
 
@@ -22,32 +22,40 @@ class CountedSquare(ZoneLocMap):
         ZoneLocMap.add(self, positions, x, z, level, loc_id, shape, angle)
 
 
-def cursor(data):
-    """Keep production tuples. Inline the common one-byte coordinate smart."""
+def stage7c(data):
+    """
+    Decode the plain loc file after group decompression and splitting.
+    Returns list of (loc_id, local_x, local_z, level, shape, angle).
+    """
     locs = []
-    pos, end, loc_id = 0, len(data), -1
-    while pos < end:
-        delta, pos = read_incr_short_smart(data, pos)
-        if not delta:
-            if pos != end:
+    pos = 0
+    curr_loc_id = -1
+
+    while pos < len(data):
+        offset, pos = read_incr_short_smart(data, pos)
+        if offset == 0:
+            if pos != len(data):
                 raise ValueError("data after scenery terminator")
             return locs
-        loc_id += delta
-        coord = 0
-        while pos < end:
-            diff = data[pos]
-            if diff < 128:
-                pos += 1
-            else:
-                diff, pos = read_short_smart(data, pos)
-            if not diff:
+        curr_loc_id += offset
+
+        local_coords = 0
+        while pos < len(data):
+            diff, pos = read_short_smart(data, pos)
+            if diff == 0:
                 break
-            coord += diff - 1
-            if coord >= 16384:
+            local_coords += diff - 1
+            if local_coords >= LEVEL_COUNT * MAP_SQUARE_SIZE ** 2:
                 raise ValueError("scenery position outside map square")
-            attr = data[pos]
-            pos += 1
-            locs.append((loc_id, (coord >> 6) & 63, coord & 63, coord >> 12, attr >> 2, attr & 3))
+
+            attribs = data[pos]; pos += 1
+            shape = attribs >> 2
+            angle = attribs & 0x3
+            local_z = local_coords & 0x3F
+            local_x = (local_coords >> 6) & 0x3F
+            level = (local_coords >> 12) & 0x3
+            locs.append((curr_loc_id, local_x, local_z, level, shape, angle))
+
     if data:
         raise ValueError("unterminated scenery")
     return locs

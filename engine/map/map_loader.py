@@ -100,39 +100,34 @@ def _bridge_level(tiles, x, z, level):
 
 
 def decode_locs(data):
-    """
-    Decode the plain loc file after group decompression and splitting.
-    Returns list of (loc_id, local_x, local_z, level, shape, angle).
-    """
+    """Decode (loc_id, local_x, local_z, level, shape, angle) tuples in file order."""
     locs = []
-    pos = 0
-    curr_loc_id = -1
-
-    while pos < len(data):
-        offset, pos = read_incr_short_smart(data, pos)
-        if offset == 0:
-            if pos != len(data):
+    pos, end, loc_id = 0, len(data), -1
+    limit = _PLANE_SIZE * LEVEL_COUNT
+    while pos < end:
+        delta, pos = read_incr_short_smart(data, pos)
+        if not delta:
+            if pos != end:
                 raise ValueError("data after scenery terminator")
             return locs
-        curr_loc_id += offset
-
-        local_coords = 0
-        while pos < len(data):
-            diff, pos = read_short_smart(data, pos)
-            if diff == 0:
+        loc_id += delta
+        coord = 0
+        while pos < end:
+            # Most coordinate deltas fit in one byte. Keep the full reader
+            # for two-byte values and its precise truncation errors.
+            diff = data[pos]
+            if diff < 128:
+                pos += 1
+            else:
+                diff, pos = read_short_smart(data, pos)
+            if not diff:
                 break
-            local_coords += diff - 1
-            if local_coords >= LEVEL_COUNT * MAP_SQUARE_SIZE ** 2:
+            coord += diff - 1
+            if coord >= limit:
                 raise ValueError("scenery position outside map square")
-
-            attribs = data[pos]; pos += 1
-            shape = attribs >> 2
-            angle = attribs & 0x3
-            local_z = local_coords & 0x3F
-            local_x = (local_coords >> 6) & 0x3F
-            level = (local_coords >> 12) & 0x3
-            locs.append((curr_loc_id, local_x, local_z, level, shape, angle))
-
+            attr = data[pos]
+            pos += 1
+            locs.append((loc_id, (coord >> 6) & 63, coord & 63, coord >> 12, attr >> 2, attr & 3))
     if data:
         raise ValueError("unterminated scenery")
     return locs
