@@ -1236,7 +1236,7 @@ def preparation_variant(variant):
                 replace(loader, '_apply_terrain', staticmethod(terrain_stage6.apply_terrain))
         elif variant in MERGE_VARIANTS:
             from tools.merge_candidates import CANDIDATES
-            if variant != 'stage7b':
+            if variant != 'packed_zero':
                 replace(map_loader.CollisionFlagMap, 'merge_static', CANDIDATES[variant])
         elif variant in SCENERY_VARIANTS:
             from tools import scenery_stage7a
@@ -1549,8 +1549,8 @@ def compare_world(directory, report, repeat, phase):
     control = None
     print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
     if phase == 'merge':
-        print('stage7b = production, skip_zero = skip existing zero masks, packed = whole-zone OR, '
-              'packed_zero = packed with empty existing zone shortcut, disjoint = bulk transfer '
+        print('stage7b = previous loader, skip_zero = skip existing zero masks, packed = whole-zone OR, '
+              'packed_zero = Stage 7C production, disjoint = bulk transfer '
               'for disjoint batches, merge_all = disjoint plus packed_zero.', file=report)
     elif phase == 'scenery':
         print('stage7a = previous loader, definitions = ID runs and placement loop, collision = combined '

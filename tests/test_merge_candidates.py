@@ -1,4 +1,4 @@
-"""Stage 7C comparisons with the production Stage 7B control."""
+"""Stage 7C comparisons with the previous Stage 7B control."""
 from array import array
 from collections import Counter
 from itertools import product
@@ -24,7 +24,7 @@ from tools import merge_candidates
 class MergeTests(unittest.TestCase):
     def test_isolation_and_restore(self):
         original = CollisionFlagMap.merge_static
-        self.assertEqual(set(gc_probe.MERGE_VARIANTS[1:]), set(merge_candidates.CANDIDATES))
+        self.assertEqual(set(gc_probe.MERGE_VARIANTS) - {'packed_zero'}, set(merge_candidates.CANDIDATES))
         for name in gc_probe.MERGE_VARIANTS:
             with self.subTest(name=name), self.assertRaises(KeyboardInterrupt):
                 with gc_probe.preparation_variant(name):

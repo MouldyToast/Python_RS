@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C diagnostics awaiting Windows results on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B accepted and promoted. Stage 7C packed_zero accepted and promoted on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -550,7 +550,7 @@ Test disjoint batches, skipping existing zero masks and whole-buffer OR independ
 
 | Case | Operation under test |
 |---|---|
-| `stage7b` | Unmodified production merge. Transfer new zones and iterate all 64 existing masks on overlap. |
+| `stage7b` | Original Stage 7B merge. Transfer new zones and iterate all 64 existing masks on overlap. |
 | `skip_zero` | Skip scalar writes where the existing mask is zero. A zero incoming mask still needs existing flags. |
 | `packed` | Treat two packed zones as equal-length byte sequences. OR two unsigned integers and write exactly the original byte length back through a view of the incoming array. Matching byte order on both conversions preserves every bit and bitwise OR cannot carry into adjacent tiles. Use scalar Python OR for any list overlap. |
 | `packed_zero` | After reading the existing packed zone, skip conversion of the incoming zone and the write if the entire existing zone is zero. |
@@ -568,11 +568,32 @@ After all timed rounds, one additional four-worker Stage 7B child inspects input
 - [x] On Linux CPython 3.12.16 with the GIL enabled, production Stage 7B and all 12 timed case configurations matched the saved pre-promotion snapshot on 48 cache-2796 squares. Compared all 6,198 ordered collision zones (396,672 masks), packed records, wall and zone offsets, 151,531 placement keys, 39,436 wall keys, 27 water bitsets and readiness. The structural child reproduced the independent counts above.
 - [x] [Collision cases](tests/test_merge_candidates.py) check signed, wide and unsigned masks, buffer identity and independent occupancy, interruptions, missing readiness, cross-boundary geometry and rotated reuse. [Scheduling tests](tests/test_parallel_world.py) force out-of-order completion for every case. [Comparison tests](tests/test_worker_comparison.py) run 13 real children on a tiny disk fixture and check validation, repeat order, rankings and reporting.
 - [x] Stage 7B passed 94 focused tests. Stage 7C passed 105. Both passed 389 Node tests. Python discovery ran 2,429 then 2,440 tests with 202 skips each. The same two dump-path precedence assertions in `StartupSourceTests` failed at both stages and on the untouched baseline. With only a subset available, the complete-cache launcher could not run. Node verification and Python discovery ran separately. Full-world performance and gameplay remain local Windows checks.
-- [ ] **Windows verification pending.** Run the following from the updated branch root and return the single printed `rsprox-py/logs/gc-world-compare-merge-*.txt` report. Retain Stage 7B until owner review. If elapsed improvements are negligible or inconsistent, keep the simpler production merge.
+- [x] Windows comparison complete. Promote only `packed_zero` in [CollisionFlagMap.merge_static](engine/routefinder/collision_map.py). Keep the scalar control and disjoint variants offline and recheck staged ownership, exceptional masks and all comparison paths.
 
-```powershell
-py -V:3.15t gc_probe.py world --cache cache --compare-merge
-```
+#### Windows acceptance
+
+The owner ran `py -V:3.15t gc_probe.py world --cache cache --compare-merge` on Windows free-threaded CPython 3.15.2, GIL disabled, 12 logical CPUs, revision 243 and cache 2796 at [c5a1dd3](https://github.com/MouldyToast/Python_RS/commit/c5a1dd34e3757fcdab8b60c401f5fa373e7b6e35). All twelve timed runs and the separate structural pass matched the full coverage baseline and all three hashes. Each timed run recorded 12 collections.
+
+| Workers | Variant | World s | Terrain s | Scenery s | Combined merge ms | RSS MiB | Peak MiB | Private MiB | GC total / max ms |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | stage7b | 23.763 | 13.983 | 9.253 | 569.185 | 334.29 | 334.48 | 360.70 | 151.112 / 26.687 |
+| 0 | skip_zero | 22.995 | 13.487 | 9.013 | 404.367 | 334.52 | 334.83 | 361.11 | 143.226 / 26.593 |
+| 0 | packed | 22.994 | 13.705 | 8.795 | 189.559 | 334.46 | 334.64 | 361.15 | 142.934 / 27.424 |
+| 0 | packed_zero | 22.691 | 13.447 | 8.748 | 159.700 | 334.07 | 334.50 | 360.45 | 143.705 / 28.166 |
+| 0 | disjoint | 23.290 | 13.597 | 9.201 | 563.015 | 334.53 | 334.97 | 360.97 | 141.601 / 26.466 |
+| 0 | merge_all | 22.693 | 13.416 | 8.774 | 160.930 | 334.64 | 334.64 | 360.95 | 141.811 / 26.561 |
+| 4 | stage7b | 7.558 | 4.147 | 2.913 | 723.699 | 347.79 | 359.35 | 389.50 | 174.427 / 31.693 |
+| 4 | skip_zero | 7.487 | 4.108 | 2.879 | 548.631 | 344.51 | 354.02 | 358.01 | 194.311 / 36.958 |
+| 4 | packed | 7.451 | 4.143 | 2.805 | 319.640 | 343.45 | 356.96 | 386.75 | 187.865 / 37.888 |
+| 4 | packed_zero | 7.347 | 4.048 | 2.797 | 288.451 | 345.63 | 358.51 | 386.48 | 191.441 / 37.149 |
+| 4 | disjoint | 7.434 | 4.034 | 2.897 | 705.891 | 346.42 | 357.53 | 379.21 | 187.652 / 38.636 |
+| 4 | merge_all | 7.349 | 4.053 | 2.787 | 275.179 | 344.54 | 358.27 | 378.05 | 166.968 / 34.974 |
+
+The accepted implementation cuts merge time by 71.94% sequentially and 60.14% with four workers. Sequential merge savings of 409.486 ms explain only part of the observed 1.071 s elapsed difference. Four-worker merging saved 435.248 ms (terrain 74.185 ms and scenery 214.266 ms remaining). Elapsed time fell 211 ms (2.79%). Retained RSS, peak RSS and private commit fell by 2.16, 0.84 and 3.02 MiB respectively. Both total and maximum GC pauses rose. Monitor these single observations. Worker totals overlap, including 11.128 s terrain decode, 4.837 s terrain application, 2.116 s scenery decode and 6.659 s scenery application.
+
+All 2,963 terrain batches were disjoint, with 224,420 transfers and zero overlapping zones. Of 2,963 scenery batches, 864 were disjoint. Scenery transferred 32,167 zones and overlapped 112,471, of which 36,691 had entirely empty existing masks. Among 7,198,144 overlapping positions, 4,274,077 existing masks and 4,073,427 incoming masks were zero (2,832,905 both zero). Incoming flags changed 3,122,657 positions and were redundant at 4,075,487, including 2,060 nonzero inputs.
+
+**Decision.** Keep the simpler packed operation with the empty-existing shortcut. Adding the disjoint batch check finished 2 ms slower at both worker counts despite a lower four-worker merge time. There is no demonstrated elapsed benefit. New and overlapping packed zones still transfer by identity. The coordinator prepares all results privately before updating its dictionary and clearing the staged entries. List overlaps retain exact unbounded integer OR.
 
 ### Later substages — Deferred
 
@@ -592,4 +613,4 @@ py -V:3.15t gc_probe.py world --cache cache --compare-merge
 
 ## Handover boundaries
 
-The owner runs all performance and full-world diagnostics locally. Stop after Stage 7C diagnostics and wait for Windows results before any production merge changes. Keep temporary scenery decoding allocations separate. Keep revision 243 as the sole target and leave unrelated systems unchanged.
+The owner runs all performance and full-world diagnostics locally. Next, compare temporary scenery decoding allocations offline against Stage 7C. Keep revision 243 as the sole target and leave unrelated systems unchanged.

@@ -4,6 +4,24 @@ from array import array
 from engine.routefinder.collision_map import CollisionFlagMap
 
 
+def stage7b(live, staged):
+    """Consume a completed square, preserving existing flags and actor occupancy.
+
+    Most zones are new and can transfer directly, including walkable zero
+    zones. A shared zone may already contain a neighbouring wall or loc.
+    Build its combined masks privately before updating the live map.
+    """
+    for index, incoming in staged._zones.items():
+        existing = live._zones.get(index)
+        if existing is not None:
+            if isinstance(existing, list) and not isinstance(incoming, list):
+                staged._zones[index] = incoming = list(incoming)
+            for i, mask in enumerate(existing):
+                incoming[i] |= mask
+    live._zones.update(staged._zones)
+    staged._zones.clear()
+
+
 def skip_zero(live, staged):
     """Incoming owns the result, so only nonzero *existing* masks need writes."""
     zones, batch = live._zones, staged._zones
@@ -20,7 +38,7 @@ def skip_zero(live, staged):
     batch.clear()
 
 
-def packed(live, staged, *, skip_empty=False):
+def packed(live, staged):
     """OR equal-length unsigned buffers. Bitwise OR cannot carry between tiles."""
     zones, batch = live._zones, staged._zones
     for index, incoming in batch.items():
@@ -31,8 +49,6 @@ def packed(live, staged, *, skip_empty=False):
             # The same byte order on both conversions preserves native layout
             # on either endian. Write through a view to keep the staged buffer.
             previous = int.from_bytes(existing, 'little')
-            if skip_empty and not previous:
-                continue
             merged = previous | int.from_bytes(incoming, 'little')
             view = memoryview(incoming).cast('B')
             view[:] = merged.to_bytes(view.nbytes, 'little')
@@ -44,10 +60,6 @@ def packed(live, staged, *, skip_empty=False):
                 incoming[i] |= mask
     zones.update(batch)
     batch.clear()
-
-
-def packed_zero(live, staged):
-    packed(live, staged, skip_empty=True)
 
 
 def disjoint_batches(merge):
@@ -66,9 +78,9 @@ def disjoint_batches(merge):
 CANDIDATES = {
     'skip_zero': skip_zero,
     'packed': packed,
-    'packed_zero': packed_zero,
-    'disjoint': disjoint_batches(CollisionFlagMap.merge_static),
-    'merge_all': disjoint_batches(packed_zero),
+    'stage7b': stage7b,
+    'disjoint': disjoint_batches(stage7b),
+    'merge_all': disjoint_batches(CollisionFlagMap.merge_static),
 }
 
 

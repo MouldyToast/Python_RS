@@ -90,21 +90,35 @@ class CollisionFlagMap:
             self.set(x, z, level, zone[ti] | mask)
 
     def merge_static(self, staged):
-        """Consume a completed square, preserving existing flags and actor occupancy.
+        """Consume private static zones on the coordinator, leaving occupancy alone.
 
-        Most zones are new and can transfer directly, including walkable zero
-        zones. A shared zone may already contain a neighbouring wall or loc.
-        Build its combined masks privately before updating the live map.
+        Compute overlaps in staged buffers so existing live buffers stay intact.
+        New zones transfer directly, even if every tile is walkable. Publish the
+        batch only after combining all masks, then release the staged references.
         """
-        for index, incoming in staged._zones.items():
-            existing = self._zones.get(index)
-            if existing is not None:
-                if isinstance(existing, list) and not isinstance(incoming, list):
-                    staged._zones[index] = incoming = list(incoming)
+        zones, batch = self._zones, staged._zones
+        for index, incoming in batch.items():
+            existing = zones.get(index)
+            if existing is None:
+                continue
+            if isinstance(existing, array) and isinstance(incoming, array):
+                # Both buffers use 64 native four-byte unsigned masks. OR has
+                # no carries between tiles. Reading and writing the same byte
+                # order and full width preserves the layout on either endian.
+                previous = int.from_bytes(existing, 'little')
+                if not previous:
+                    continue  # Zero adds no bits to the incoming result.
+                merged = previous | int.from_bytes(incoming, 'little')
+                view = memoryview(incoming).cast('B')
+                view[:] = merged.to_bytes(view.nbytes, 'little')
+            else:
+                # Lists preserve signed and wider masks without truncation.
+                if not isinstance(incoming, list):
+                    batch[index] = incoming = list(incoming)
                 for i, mask in enumerate(existing):
                     incoming[i] |= mask
-        self._zones.update(staged._zones)
-        staged._zones.clear()
+        zones.update(batch)
+        batch.clear()
 
     def remove(self, x, z, level, mask):
         current = self.get_static(x, z, level)
