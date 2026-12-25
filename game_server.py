@@ -3,6 +3,7 @@ import asyncio
 import os
 import socket
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -43,6 +44,23 @@ from api.config import refs
 logger = logging.getLogger("rsprox.gameserver")
 
 
+def _world_workers() -> tuple[int, str]:
+    """Select startup concurrency once. The loader validates the worker range."""
+    override = os.environ.get("PYTHON_RS_WORLD_WORKERS")
+    if override is not None:
+        return int(override), "explicit"
+
+    workers = 0
+    if hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled():
+        try:
+            cpus = getattr(os, "process_cpu_count", os.cpu_count)()
+        except (OSError, NotImplementedError):
+            cpus = None
+        if cpus is not None and cpus > 1:
+            workers = min(4, cpus)
+    return workers, "automatic"
+
+
 class GameServer(WorldState):
     """
     Core game server with a 600ms tick loop.
@@ -79,7 +97,10 @@ class GameServer(WorldState):
 
         # Finish the static world before scripts, actors and network listeners.
         loader = GameMapLoader(cache)
-        loader.prepare_world(workers=int(os.environ.get("PYTHON_RS_WORLD_WORKERS", "0")))
+        self.world_workers, self.world_worker_source = _world_workers()
+        logger.info("Static world preparation workers=%d source=%s",
+                    self.world_workers, self.world_worker_source)
+        loader.prepare_world(workers=self.world_workers)
         self.map_loader = loader
 
         # Instance region manager (Wave 1) — owns the zone-copy map

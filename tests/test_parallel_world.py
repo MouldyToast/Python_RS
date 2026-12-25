@@ -1,11 +1,13 @@
 """Bounded preparation, compared with the sequential control on tiny disk fixtures."""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from threading import Event, enumerate as threads, get_ident
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import config
 import gc_probe
@@ -165,6 +167,102 @@ class ParallelWorldTests(unittest.TestCase):
                 self.assertFalse(loader.world_ready or loader._loaded_squares)
                 self.assertFalse(loader._loc_squares or loader._water_tiles or loader.loc_angles)
                 self.assertFalse(any(t.name.startswith('world-map') for t in threads()))
+
+    def test_automatic_worker_count_respects_process_capacity_and_gil(self):
+        from game_server import _world_workers
+
+        with patch('game_server.os', environ={}) as platform, patch('game_server.sys') as runtime:
+            platform.cpu_count.return_value = 32
+            available = platform.process_cpu_count
+            gil = runtime._is_gil_enabled
+            gil.return_value = True
+            self.assertEqual(_world_workers(), (0, 'automatic'))
+            available.assert_not_called()
+            gil.return_value = False
+            for capacity, expected in ((None, 0), (0, 0), (1, 0), (2, 2), (3, 3), (4, 4), (12, 4)):
+                with self.subTest(capacity=capacity):
+                    available.return_value = capacity
+                    self.assertEqual(_world_workers(), (expected, 'automatic'))
+            available.side_effect = OSError
+            self.assertEqual(_world_workers(), (0, 'automatic'))
+            del platform.process_cpu_count
+            self.assertEqual(_world_workers(), (4, 'automatic'))
+            del runtime._is_gil_enabled
+            self.assertEqual(_world_workers(), (0, 'automatic'))
+
+    def test_explicit_workers_bypass_detection_and_keep_loader_validation(self):
+        from game_server import _world_workers
+
+        loader = self.loader(sample())
+        with (patch.dict(os.environ), patch.object(sys, '_is_gil_enabled', create=True,
+                                                   side_effect=AssertionError),
+              patch.object(maps, 'ThreadPoolExecutor', side_effect=AssertionError)):
+            for n in (0, 1, 8, maps.MAX_WORLD_WORKERS):
+                os.environ['PYTHON_RS_WORLD_WORKERS'] = str(n)
+                self.assertEqual(_world_workers(), (n, 'explicit'))
+            for value in ('', 'invalid', '2.5', '-1', str(maps.MAX_WORLD_WORKERS + 1)):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    os.environ['PYTHON_RS_WORLD_WORKERS'] = value
+                    workers, _ = _world_workers()
+                    loader.prepare_world(workers=workers)
+            self.assertFalse(loader.world_ready)
+
+    def test_server_joins_workers_before_instances_and_reports_startup_selection(self):
+        from engine.world import current_world
+        from game_server import GameServer
+
+        class ReachedInstances(Exception):
+            pass
+
+        def at_instances(loader):
+            server = current_world()
+            self.assertIs(server.map_loader, loader)
+            self.assertTrue(loader.world_ready)
+            self.assertFalse(any(t.name.startswith('world-map') for t in threads()))
+            # Exercise gameplay reporting with a prepared loader and no live client.
+            cycle = Mock(world=server)
+            cycle.post_tick_process.build_area.map_loader = loader
+            probe = gc_probe.Probe('web', None)
+            with probe.phases.restore, patch.object(probe.phases, 'hook'):
+                probe.phases.attach(cycle)
+                probe.record(0, 0, 1, {'other': 0})
+                report = probe.report('final')
+            self.assertIn(expected, report)
+            self.assertIn('static map calls since first tick scan=0 square=0 terrain=0 '
+                          'tiles=0 locs=0 place=0', report)
+            raise ReachedInstances
+
+        with (patch.dict(os.environ), patch.object(sys, '_is_gil_enabled', return_value=False, create=True),
+              patch.object(os, 'process_cpu_count', return_value=12, create=True),
+              patch('api.cache.world_entity_repository.WorldEntityRepository'),
+              patch('api.sailing.sailing_content.validate_sailing_boat_scenes'),
+              patch('api.cache.db_repository.DbRepository'),
+              patch('api.cache.catalog_tables.read_catalog_tables'),
+              patch('api.instances.instance_region.InstanceRegionManager', at_instances)):
+            for override, n, source in ((None, 4, 'automatic'), ('0', 0, 'explicit'), ('8', 8, 'explicit')):
+                if override is None:
+                    os.environ.pop('PYTHON_RS_WORLD_WORKERS', None)
+                else:
+                    os.environ['PYTHON_RS_WORLD_WORKERS'] = override
+                expected = f'Static world preparation workers={n} source={source}'
+                cache = CacheStore(self.fixture(sample()))
+                self.addCleanup(cache.close)
+                with (self.subTest(override=override), self.assertLogs('rsprox.gameserver') as logs,
+                      patch.object(maps, 'ThreadPoolExecutor', wraps=maps.ThreadPoolExecutor) as pool):
+                    with self.assertRaises(ReachedInstances):
+                        GameServer(cache)
+                    self.assertIn(expected, ' '.join(logs.output))
+                    if n:
+                        pool.assert_called_once_with(n, thread_name_prefix='world-map')
+                    else:
+                        pool.assert_not_called()
+
+    def test_offline_zero_ignores_production_override(self):
+        root = self.fixture(sample())
+        with (patch.dict(os.environ, PYTHON_RS_WORLD_WORKERS='8'),
+              patch.object(config, 'LOGS_DIR', root), redirect_stdout(StringIO()),
+              patch.object(maps, 'ThreadPoolExecutor', side_effect=AssertionError)):
+            self.assertEqual(gc_probe.world_main(['--cache', str(root), '--workers', '0']), 0)
 
     def test_control_and_invalid_counts_never_create_a_pool(self):
         loader = self.loader(sample())

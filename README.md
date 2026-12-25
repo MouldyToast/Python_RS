@@ -19,3 +19,22 @@ Pass `--cache PATH` to use an existing directory without downloading or changing
 For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(CACHE_DOWNLOAD_URL)"` to see the download link. Copy the extracted `main_file_cache.dat2` and `main_file_cache.idx*` files directly into `cache/`.
 
 [web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](web/README.md#updating-the-cache-snapshot) when changing revisions.
+
+## Static world startup
+
+Both server launchers prepare terrain, scenery and collision before gameplay. With the GIL disabled and at least two logical CPUs available to the process, Python_RS uses up to four preparation threads. It uses sequential loading if the GIL is enabled or CPU capacity is unknown or limited to one. All preparation threads exit before gameplay.
+
+Leave `PYTHON_RS_WORLD_WORKERS` unset for automatic selection. To override it, set an integer from `0` to `64` before launch. Zero forces sequential preparation. Positive values request that many threads even with the GIL enabled. Invalid values stop startup. The startup log shows the effective count and its source, for example `Static world preparation workers=4 source=automatic`.
+
+To try eight workers in PowerShell and return to automatic selection afterwards, start in a shell without an existing override.
+
+```powershell
+$env:PYTHON_RS_WORLD_WORKERS = '8'
+try {
+    py -V:3.15t -m web --cache cache
+} finally {
+    Remove-Item Env:PYTHON_RS_WORLD_WORKERS
+}
+```
+
+The optional [offline comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) uses its own worker counts. Normal startup runs no benchmark.

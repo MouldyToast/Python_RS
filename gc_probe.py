@@ -248,6 +248,8 @@ class Phases:
         npc = cycle.npc_world
         combat = cycle.combat_system
         instances = cycle.world.instance_manager
+        self.world_workers = getattr(cycle.world, 'world_workers', 'unknown')
+        self.world_worker_source = getattr(cycle.world, 'world_worker_source', 'unknown')
         self.hook(cycle.loc_world, 'begin_cycle', 'world')
         self.hook(npc, 'process_world_main', 'world')
         self.hook(cycle.player_shuffle, 'process', 'shuffle')
@@ -401,6 +403,7 @@ class Probe:
         lines = [
             f'Python_RS GC v3 {self.mode} RSA={self.provider} {sys.platform} {sys.version.split()[0]} '
             f'GIL={int(gil)} enabled={int(self.enabled)} thresholds={self.thresholds}',
+            f'Static world preparation workers={self.phases.world_workers} source={self.phases.world_worker_source}',
             f'{state} seconds={self.elapsed:.1f} ticks={self.work.n} target=600ms '
             'times_ms=p50/p95/p99/max',
             f'interval={self.interval.summary()} work={self.work.summary()}',
