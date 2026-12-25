@@ -116,7 +116,7 @@ class TerrainTests(unittest.TestCase):
             ('both', decode, apply),
         ):
             with self.subTest(variant=name):
-                with self.assertRaises(KeyboardInterrupt), gc_probe.terrain_variant(name):
+                with self.assertRaises(KeyboardInterrupt), gc_probe.preparation_variant(name):
                     self.assertIs(maps.decode_terrain, decoder)
                     self.assertIs(maps.GameMapLoader._apply_terrain, writer)
                     raise KeyboardInterrupt

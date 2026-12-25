@@ -1,6 +1,6 @@
 # Python_RS static world loading plan
 
-**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted on `rev243_pure_python`.
+**Status** — Stage 6 accepted with automatic selection capped at four workers. Stage 7A terrain accepted. Stage 7B scenery diagnostics awaiting Windows results on `rev243_pure_python`.
 
 **Target** — [rev243_pure_python](https://github.com/MouldyToast/Python_RS/tree/rev243_pure_python), revision 243 only, Windows, free-threaded Python 3.15.2 with the GIL disabled.  
 **Scope** — Server-side terrain, scenery and collision. Keep the implementation in pure Python. The project owner will run performance tests locally.
@@ -459,11 +459,46 @@ The owner ran `py -V:3.15t gc_probe.py world --cache cache --compare-terrain` on
 Both changes together reduced sequential preparation by 38.18% and four-worker preparation by 41.27% (6.473 s). Four-worker terrain time fell about 61.56%. Retained RSS fell 2.34 MiB and peak rose 0.41 MiB. Private commit rose 28.35 MiB. Monitor that separately in later comparisons. This single observation does not establish a leak. Each run recorded 12 GC collections.
 
 - [x] Promote both changes together. Use the same production functions for sequential startup, worker jobs and partial-square tools. Only the offline terrain comparison substitutes the [Stage 6 reference](tools/terrain_stage6.py) for selected operations. Keep the four-worker cap.
-- [ ] Next, evaluate isolated scenery candidates against this production baseline. Leave coordinator merging and publication for separate investigation.
+
+### Stage 7B — Scenery application
+
+**Awaiting Windows results.** [ec733ea](https://github.com/MouldyToast/Python_RS/commit/ec733ea7cd1d48a7a4dbfb9cc1e18288663ac87c) is the production control. At four workers, scenery took 4.654 s of 9.211 s wall time versus 4.050 s for terrain. Workers spent an aggregate 2.094 s decoding scenery and 12.621 s applying placements. Busy time was 81.9% and CPU utilisation was 73.9%. The coordinator spent 644.687 ms merging scenery collision and 17.025 ms publishing. These measurements overlap. Keep merging and publication unchanged.
+
+#### Reference and scope
+
+[OpenRune MapLocListDecoder](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/loc/MapLocListDecoder.kt) reads increasing object IDs, then coordinate deltas within each ID. [GameMapDecoder.putLocs](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/dev/openrune/map/GameMapDecoder.kt) lowers columns from plane 1, resolves definitions, writes zone geometry and applies collision per placement through [CollisionFlagMapExtensions](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/or-cache/src/main/kotlin/org/rsmod/game/map/collision/CollisionFlagMapExtensions.kt). [LocRegistry](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/registry/src/main/kotlin/org/rsmod/api/registry/loc/LocRegistry.kt) delegates runtime changes to normal and region registries. Preserve Python_RS's separate last-wall and last-general records, multiple IDs per tile, and missing-definition checks before bridge exclusions.
+
+A structural check of 48 cache-2796 squares found 152,817 decoded placements in 7,686 consecutive ID runs. Of 50,658 blocking footprints, 45,411 were one tile and 45,942 blocked projectiles. These counts motivate testing the application loop first. Keep the decoder's tuple list and the diagnostic coverage traversal identical across cases. Packing or streaming that input would also change how the probe counts skips and times the two phases.
+
+[Offline candidates](tools/scenery_candidates.py) run only inside [gc_probe.py](gc_probe.py) comparison children. The server, dynamic scenery paths, actor occupancy and instance code retain production behaviour.
+
+| Variant | Change relative to the Stage 7A control |
+|---|---|
+| `stage7a` | Production decoder, placement loop, collision and packed records |
+| `definitions` | Reuse the definition and its five collision fields over consecutive IDs. Resolve bridge flags directly and bind the placement calls locally. Count every missing placement. |
+| `collision` | Combine movement, projectile and route bits per footprint tile. Use direct single-tile writes and derive wall offsets from the existing directional rules. Apply every placement before coalescing lookup keys. |
+| `index` | Use one dictionary insertion or lookup per key and one initial packed record write. Preserve order and independent wall offsets, including nonconsecutive duplicates. |
+| `combined` | Apply all three changes together. |
+
+#### Functional checks
+
+- [x] All ten variants and worker-count combinations matched the Stage 7A control on the same 48-square subset, including all 6,198 ordered collision zones, 396,672 masks, 151,531 placement keys, 39,436 wall keys, packed records, offsets, readiness and 27 water bitsets.
+- [x] [Scenery tests](tests/test_scenery_candidates.py) compare 64 shapes, four angles, blocking combinations, rectangular footprints, boundary walls, bridge lowering, repeated keys, malformed files, missing definitions, occupancy, runtime edits, rotated rooms and reuse. [Diagnostic tests](tests/test_worker_comparison.py) exercise fresh children, consolidated reporting, rejected runs and repeat ordering.
+- [ ] Confirm full-world correctness and compare application costs, wall time, memory and GC on Windows. No Stage 7B candidate is accepted yet.
+
+#### Windows comparison
+
+**Next action** — From the updated project root, run once and return the one printed `rsprox-py/logs/gc-world-compare-scenery-*.txt` report.
+
+```powershell
+py -V:3.15t gc_probe.py world --cache cache --compare-scenery
+```
+
+The probe runs each case at zero and four workers in separate processes. It compares each case with the same worker count's production control. Positive savings mean less time. Each pass must match the three accepted hashes, readiness and all control counts. These include 71,769 below-ground skips, 758 repeated placement keys and 197 repeated wall keys. Any invalid repeat excludes that case at its worker count. Invalid controls suppress the affected comparisons. Optional `--repeat 2` reverses the second round and reports medians. Review private commit alongside RSS and peak RSS before deciding what to promote.
 
 ### Later substages — Deferred
 
-- [ ] Evaluate reusing definitions for consecutive placements of one object ID and reducing temporary tuple allocations.
+- [ ] Revisit temporary decoding allocations and coordinator collision merging separately if measured costs justify them.
 - [ ] Consider persistent processed data only if startup remains problematic. Define invalidation for cache changes, object definitions, collision rules and water classification before introducing it.
 
 **Completion check** — Each retained change has an isolated local comparison and passes the same correctness checks.

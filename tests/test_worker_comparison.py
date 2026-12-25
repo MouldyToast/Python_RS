@@ -90,6 +90,44 @@ class WorkerComparisonTests(unittest.TestCase):
             self.assertEqual(len(values), 8)
             self.assertEqual(len(set(values)), 1)
 
+    def test_scenery_runs_ten_real_children_and_reports_each_phase(self):
+        self.args[-1] = '--compare-scenery'
+        counts, report, output = self.fixture_comparison()
+        self.assertEqual(counts, [0] * 5 + [4] * 5)
+        self.assertIn('Stage 7B medians versus Stage 7A', output)
+        self.assertEqual(report.count('pid='), 10)
+        accepted = [line for line in report.splitlines() if line.startswith('PASS ') and line.endswith(' s')]
+        self.assertEqual(len(accepted), 10)
+        self.assertIn('summed exclusive scenery ms', report)
+        self.assertIn('private_MiB', report)
+        self.assertIn('busy_%   cpu_%', report)
+        self.assertIn('merge_ms  publish_ms', report)
+        for n in (0, 4):
+            for name in ('stage7a', 'definitions', 'collision', 'index', 'combined'):
+                self.assertEqual(report.count(f'workers={n} variant={name}'), 1)
+        for key in ('masks_sha256', 'water_sha256', 'scenery_sha256'):
+            values = [item for item in report.split() if item.startswith(key + '=')]
+            self.assertEqual(len(values), 10)
+            self.assertEqual(len(set(values)), 1)
+
+    def test_scenery_repeats_compare_matched_controls_and_drop_bad_counts(self):
+        self.args[-1] = '--compare-scenery'
+        calls = []
+
+        def run(directory, n, variant):
+            calls.append((n, variant))
+            result = trial(n, (30000 if n == 0 else 15000) - (0 if variant == 'stage7a' else 2000))
+            if n == 4 and variant == 'index' and len(calls) > 10:
+                result['coverage']['repeated_wall_keys'] -= 1
+            return result
+
+        with patch.object(gc_probe, 'run_trial', run):
+            report, output = self.compare('--repeat', '2', expected=1)
+        self.assertEqual(calls[10:], calls[:10][::-1])
+        self.assertIn('repeated_wall_keys expected 197, got 196', report)
+        self.assertIn('workers=4 index excluded', report)
+        self.assertEqual(output.count('saved +2.000 s world, +0.600 s scenery'), 7)
+
     def test_terrain_savings_use_matching_workers_and_exclude_failed_repeats(self):
         self.args[-1] = '--compare-terrain'
         calls = []
@@ -186,7 +224,8 @@ class WorkerComparisonTests(unittest.TestCase):
         self.assertNotIn('Fastest valid', output)
 
     def test_options_are_separate_from_individual_runs(self):
-        for args in (self.args + ['--compare-terrain'], self.args + ['--workers', '0'], self.args + ['--collision-runs', '2'],
+        for args in (self.args + ['--compare-terrain'], self.args + ['--compare-scenery'],
+                     self.args + ['--workers', '0'], self.args + ['--collision-runs', '2'],
                      self.args + ['--repeat', '0'], self.args[:-1] + ['--repeat', '1']):
             with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 gc_probe.world_main(args)
