@@ -22,21 +22,35 @@ For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(
 
 ## Static world startup
 
+For normal WebGL startup on Windows with free-threaded CPython 3.15 installed, run the following from the repository root. `start.py` calls the same launcher as `python -m web`.
+
+```powershell
+py -V:3.15t start.py
+```
+
 Both server launchers prepare the revision-243 world before accepting players. One coordinator reads the cache and publishes results in archive order. All terrain finishes before scenery. The cursor decoder produces temporary per-square placements. The loader retains packed scenery and collision, plus water bitsets. Instances copy prepared zones locally. Gameplay rebuilds should never load static maps.
 
 With the GIL disabled and at least two logical CPUs available to the process, Python_RS uses up to four preparation threads. It uses sequential loading if the GIL is enabled or CPU capacity is unknown or limited to one. All preparation threads exit before gameplay.
 
 Leave `PYTHON_RS_WORLD_WORKERS` unset for automatic selection. To override it, set an integer from `0` to `64` before launch. Zero forces sequential preparation. Positive values request that many threads even with the GIL enabled. Invalid values stop startup. The startup log shows the effective count and its source, for example `Static world preparation workers=4 source=automatic`.
 
+For example, set `$env:PYTHON_RS_WORLD_WORKERS = '6'` in PowerShell before launch to try six threads on a higher-capacity machine. Use `Remove-Item Env:PYTHON_RS_WORLD_WORKERS` to return to automatic selection.
+
+The WebGL launcher's `--asset-workers` option controls a separate pool for browser asset delivery (default 2). Changing it leaves server world preparation unchanged. Browser-side workers also build rendering assets on demand.
+
 ### Verify startup and gameplay
 
-Run these optional diagnostics from the repository root. Each prints the path to a report under `rsprox-py/logs`.
+Run the desired command from the repository root with an existing cache. Each prints the path to its report under `rsprox-py/logs`. Normal startup runs without profiling.
 
-```powershell
-py -V:3.15t gc_probe.py world --cache cache --compare-workers
-py -V:3.15t gc_probe.py web --cache cache
-```
+| Purpose | Windows command |
+|---|---|
+| Sequential world preparation, coverage and checksums | `py -V:3.15t gc_probe.py world --cache cache` |
+| World preparation with four threads | `py -V:3.15t gc_probe.py world --cache cache --workers 4` |
+| Consolidated worker comparison | `py -V:3.15t gc_probe.py world --cache cache --compare-workers` |
+| Five repeats of collision and routing workloads after preparation | `py -V:3.15t gc_probe.py world --cache cache --collision-runs 5` |
+| WebGL gameplay | `py -V:3.15t gc_probe.py web --cache cache` |
+| Native server gameplay | `py -V:3.15t gc_probe.py main --cache cache` |
 
-The [worker comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) runs the production loader at 0, 1, 2, 4, 6, 8 and 12 workers in fresh interpreters, independent of the server override. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
+Offline world runs use their own worker counts. The [worker comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
 
-The web profiler uses normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
+Both gameplay profilers use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.

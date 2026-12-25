@@ -2,10 +2,8 @@
 
     py -V:3.15t gc_probe.py web --cache cache
     py -V:3.15t gc_probe.py world --cache cache
-    py -V:3.15t gc_probe.py world --cache cache --compare-decoding # optional --repeat 3
-    py -V:3.15t gc_probe.py world --cache cache --compare-merge    # optional --repeat 3
-    py -V:3.15t gc_probe.py world --cache cache --compare-scenery
-    py -V:3.15t gc_probe.py world --cache cache --compare-terrain
+    py -V:3.15t gc_probe.py world --cache cache --workers 4
+    py -V:3.15t gc_probe.py world --cache cache --collision-runs 5
     py -V:3.15t gc_probe.py world --cache cache --compare-workers  # optional --repeat 3
 
 world runs production static world preparation offline and writes gc-world-*.txt.
@@ -32,7 +30,7 @@ including login and work outside rebuilds. Client rendering is separate.
 """
 import asyncio
 from collections import Counter
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from functools import wraps
 from inspect import iscoroutinefunction
 from threading import get_ident, local
@@ -514,7 +512,7 @@ STAGE5_MASKS = 'c165cb6ea62c61baa8be185859dcca5564f9f10300a9dd022b72cc9c7d17328c
 
 
 def collision_storage(collision, *, compare_stage5=False, coverage=None):
-    """Account for live zone storage after sampling RSS. Also works on Stage 4."""
+    """Account for live packed and exceptional zone storage after sampling RSS."""
     from array import array
     from hashlib import sha256
     from struct import Struct, calcsize
@@ -528,7 +526,7 @@ def collision_storage(collision, *, compare_stage5=False, coverage=None):
     packed = array('I', [0]) * width
     packed_bytes = sys.getsizeof(packed)
     # Hash allocation and every mask in a fixed order. Signed 64-bit fields
-    # distinguish -1 from positive 0xffffffff on both implementations.
+    # distinguish -1 from positive 0xffffffff in both storage formats.
     record = Struct(f'<I{width}q')
     digest = sha256()
     keys = containers = arrays = payload = 0
@@ -748,8 +746,6 @@ class WorldProbe(SquareProbe):
         self.totals = Counter()
         self.partial = {}
         self.pass_ms = Counter()
-        self.merge_profile = None
-        self.decoding_variant = None
         self.coordinator = {'terrain': Counter(), 'scenery': Counter()}
         self.xs, self.zs = set(), set()
         self.durations = []
@@ -809,31 +805,10 @@ class WorldProbe(SquareProbe):
         self.hook(map_loader, 'split_group_files', 'split')
         self.hook(map_loader, 'load_loc_types', 'defs')
         self.hook(map_loader, 'decode_terrain', 'terrain')
-        decoded, applied = WorldProbe.scenery_decoded, WorldProbe.locs_applied
-        if self.decoding_variant:
-            from tools import decoding_candidates as decoding
-            # The same insertion counter replaces the materialised-list scan
-            # for every Stage 7D case, including the production control.
-            self.phases.replace(map_loader, 'ZoneLocMap', decoding.CountedSquare)
-            decoded, applied = decoding.check_empty, decoding.check_applied
-        self.hook(map_loader, '_decode_scenery', 'locs', decoded)
+        self.hook(map_loader, '_decode_scenery', 'locs', WorldProbe.scenery_decoded)
         self.loader = loader = map_loader.GameMapLoader(cache)
         self.hook(loader, '_apply_terrain', 'tiles', WorldProbe.terrain_applied)
-        self.hook(loader, '_apply_locs', 'place', applied)
-
-        if self.merge_profile is not None:
-            from tools.merge_candidates import count_merge
-
-            merge = loader.collision.merge_static
-
-            def inspect_merge(staged):
-                # measured_jobs records terrain elapsed only after the last
-                # ordered terrain result, before the first scenery job.
-                phase = 'scenery' if 'terrain' in self.pass_ms else 'terrain'
-                count_merge(self.merge_profile[phase], loader.collision, staged)
-                merge(staged)
-
-            self.phases.replace(loader.collision, 'merge_static', inspect_merge)
+        self.hook(loader, '_apply_locs', 'place', WorldProbe.locs_applied)
         self.hook(loader.collision, 'merge_static', 'merge')
         self.hook(loader, '_complete_square', 'publish')
 
@@ -1073,11 +1048,7 @@ class WorldProbe(SquareProbe):
                f'loader_ms={sum(self.totals.values()) - self.totals["checks"]:.2f} '
                f'outside_timers_ms={elapsed - sum(self.totals.values()):.2f}')
         combined = self.totals + self.worker_times
-        columns = self.columns
-        if self.decoding_variant in DEFERRED_DECODERS:
-            combined['decode_and_apply'] = combined['locs'] + combined['place']
-            columns = [k for k in columns if k not in ('locs', 'place')] + ['decode_and_apply']
-        yield 'Exclusive ms ' + ' '.join(f'{k}={combined[k]:.3f}' for k in columns)
+        yield 'Exclusive ms ' + ' '.join(f'{k}={combined[k]:.3f}' for k in self.columns)
         self.phase_metrics = {}
         for phase, costs in self.coordinator.items():
             for key in ('wait', 'merge', 'publish'):
@@ -1205,13 +1176,6 @@ class WorldProbe(SquareProbe):
 
 
 WORKER_COUNTS = (0, 1, 2, 4, 6, 8, 12)
-PHASE_WORKERS = (0, 4)
-TERRAIN_VARIANTS = ('stage6', 'decode', 'apply', 'both')
-SCENERY_VARIANTS = ('stage7a', 'definitions', 'collision', 'index', 'combined')
-MERGE_VARIANTS = ('stage7b', 'skip_zero', 'packed', 'packed_zero', 'disjoint', 'merge_all')
-
-DEFERRED_DECODERS = ('streamed', 'fused')
-DECODING_VARIANTS = ('stage7c', 'cursor', 'grouped', *DEFERRED_DECODERS)
 
 # Guard the control itself against a partial or incorrect revision-243 cache.
 WORLD_BASELINE = dict(
@@ -1228,71 +1192,18 @@ WORLD_BASELINE = dict(
     water_sha256='48472478e0012fe24c736d81a1a6a9b3294626bee826b2f3cf1263879d91ed96')
 
 
-@contextmanager
-def preparation_variant(variant):
-    """Install before the common probe hooks and restore after all workers join."""
-    if variant == 'standard':
-        yield
-        return
-    from engine.map import map_loader
-
-    loader = map_loader.GameMapLoader
-    with ExitStack() as restore:
-        def replace(owner, name, value):
-            # Preserve staticmethod descriptors when restoring the class.
-            restore.callback(setattr, owner, name, vars(owner)[name])
-            setattr(owner, name, value)
-
-        if variant in TERRAIN_VARIANTS:
-            from tools import terrain_stage6
-            if variant in ('stage6', 'apply'):
-                replace(map_loader, 'decode_terrain', terrain_stage6.decode_terrain)
-            if variant in ('stage6', 'decode'):
-                replace(loader, '_apply_terrain', staticmethod(terrain_stage6.apply_terrain))
-        elif variant in DECODING_VARIANTS:
-            from tools import decoding_candidates as decoding
-            if variant == 'stage7c':
-                replace(map_loader, 'decode_locs', decoding.stage7c)
-            elif variant != 'cursor':
-                decode, apply = decoding.CANDIDATES[variant]
-                replace(map_loader, 'decode_locs', decode)
-                replace(map_loader, '_stage_locs', decoding.stage_batch)
-                replace(loader, '_apply_locs', staticmethod(apply))
-        elif variant in MERGE_VARIANTS:
-            from tools.merge_candidates import CANDIDATES
-            if variant != 'packed_zero':
-                replace(map_loader.CollisionFlagMap, 'merge_static', CANDIDATES[variant])
-        elif variant in SCENERY_VARIANTS:
-            from tools import scenery_stage7a
-            from engine.routefinder.loc_collision import toggle_loc
-            if variant not in ('definitions', 'combined'):
-                replace(loader, '_apply_locs', staticmethod(scenery_stage7a.apply_locs))
-            if variant not in ('collision', 'combined'):
-                replace(map_loader, 'add_static_loc', toggle_loc)
-            if variant not in ('index', 'combined'):
-                replace(map_loader.ZoneLocMap, 'add', scenery_stage7a.add_record)
-        else:
-            raise ValueError(f'Unknown comparison variant {variant}')
-        yield
-
-
-def world_trial(directory, workers, variant='standard'):
+def world_trial(directory, workers):
     """One child owns the loader. Return summary lines and unrounded measurements."""
     from contextlib import redirect_stdout
     from io import StringIO
     from config import CACHE_ID, CURRENT_REVISION
 
     probe = WorldProbe()
-    if variant in DECODING_VARIANTS:
-        probe.decoding_variant = variant
-    if variant == 'structure':
-        probe.merge_profile = {'terrain': Counter(), 'scenery': Counter()}
     lines = StringIO()
-    result = dict(pid=os.getpid(), workers=workers, variant=variant)
+    result = dict(pid=os.getpid(), workers=workers)
     try:
         # Keep the regular per-square instrumentation, discard its large text table.
-        with (open(os.devnull, 'w', encoding='utf-8') as sink, redirect_stdout(lines),
-              preparation_variant('stage7b' if variant == 'structure' else variant)):
+        with open(os.devnull, 'w', encoding='utf-8') as sink, redirect_stdout(lines):
             if probe.run(directory, sink, workers=workers):
                 result['error'] = 'World preparation did not complete'
     except Exception as exc:
@@ -1301,28 +1212,16 @@ def world_trial(directory, workers, variant='standard'):
     result['coverage'] = dict(getattr(probe, 'coverage', {}), revision=CURRENT_REVISION,
                               cache=CACHE_ID, gil=int(getattr(sys, '_is_gil_enabled', lambda: True)()))
     if 'error' not in result:
-        if probe.merge_profile is not None:
-            from tools.merge_candidates import structure_lines
-            # Keep coverage and hashes. Never present instrumented timings as a trial.
-            result['detail'] = '\n'.join(structure_lines(probe.merge_profile))
-            result['detail'] += '\n' + ' '.join(f'{k}={v}' for k, v in result['coverage'].items())
-            for phase, counts in probe.merge_profile.items():
-                if counts['batches'] != result['coverage']['ready_squares']:
-                    result['error'] = f'Incomplete structural counts for {phase}: {counts["batches"]} batches'
         rss, peak, private = probe.retained
-        exclusive = probe.totals + probe.worker_times
-        scenery = variant in SCENERY_VARIANTS or variant in DECODING_VARIANTS
-        decode, apply = ('locs', 'place') if scenery else ('terrain', 'tiles')
         result['metrics'] = dict(wall=probe.elapsed, terrain=probe.pass_ms['terrain'],
                                  scenery=probe.pass_ms['scenery'], rss=rss, peak=peak,
-                                 decode=exclusive[decode], apply=exclusive[apply],
                                  private=private, collections=probe.gc_pause.n,
                                  pause=probe.gc_pause.total, longest=probe.gc_pause.peak,
                                  outstanding=probe.high_water, **probe.phase_metrics)
     return result
 
 
-def run_trial(directory, workers, variant='standard'):
+def run_trial(directory, workers):
     import json
     import subprocess
 
@@ -1330,14 +1229,12 @@ def run_trial(directory, workers, variant='standard'):
     if hasattr(sys, '_is_gil_enabled'):
         command.extend(['-X', f'gil={int(sys._is_gil_enabled())}'])
     command.extend([str(Path(__file__).resolve()), 'world', '--cache', str(directory),
-                    '--workers', str(workers), '--_trial', variant])
+                    '--workers', str(workers), '--_trial'])
     child = subprocess.run(command, capture_output=True)
     stderr = child.stderr.decode(errors='replace')
     if child.returncode:
         raise RuntimeError(f'Child exited {child.returncode} {stderr}')
     result = json.loads(child.stdout)
-    if result['variant'] != variant:
-        raise ValueError(f'expected variant={variant}, got {result["variant"]}')
     if stderr:
         result['detail'] += stderr
     return result
@@ -1371,7 +1268,7 @@ def trial_errors(result, workers, control):
     if 'error' in result:
         return
     m = result['metrics']
-    required = ['wall', 'terrain', 'scenery', 'decode', 'apply', 'rss', 'peak', 'private',
+    required = ['wall', 'terrain', 'scenery', 'rss', 'peak', 'private',
                 'collections', 'pause', 'longest', 'outstanding']
     for phase in ('terrain', 'scenery'):
         required.extend(f'{phase}_{key}' for key in ('wait', 'merge', 'publish'))
@@ -1406,12 +1303,13 @@ def mib(value):
 
 def utilisation(report, rows):
     print('\nMedian worker utilisation and coordinator wall times', file=report)
-    print('workers variant     phase       busy_%   cpu_%     wait_ms    merge_ms  publish_ms', file=report)
-    for (n, variant), m in rows.items():
+    print('workers phase       busy_%   cpu_%     wait_ms    merge_ms  publish_ms', file=report)
+    for n, m in rows.items():
         for phase in ('terrain', 'scenery'):
             usage = (f'{m[phase + "_busy"]:7.1f} {m[phase + "_cpu"]:7.1f}' if n else '      -       -')
             times = ' '.join(f'{m[phase + "_" + key]:11.3f}' for key in ('wait', 'merge', 'publish'))
-            print(f'{n:7} {variant:11} {phase:10} {usage} {times}', file=report)
+            print(f'{n:7} {phase:10} {usage} {times}', file=report)
+
 
 def comparison_summary(samples, repeat, report):
     from itertools import pairwise
@@ -1442,7 +1340,7 @@ def comparison_summary(samples, repeat, report):
               f'{m["collections"]:4g} {m["pause"]:9.3f} {m["longest"]:9.3f} {m["outstanding"]:4}',
               file=report)
 
-    utilisation(report, {(n, "standard"): row for n, row in rows.items()})
+    utilisation(report, rows)
 
     def cost(key):
         a, b = best[key], control[key]
@@ -1469,186 +1367,36 @@ def comparison_summary(samples, repeat, report):
         show('Seconds saved per additional worker: ' + ', '.join(steps))
 
 
-def phase_summary(samples, repeat, report, phase, variants):
-    def show(line):
-        print(line)
-        print(line, file=report)
-
-    baseline = variants[0]
-    decoding = phase == 'decoding'
-    if decoding:
-        title = 'Stage 7D medians versus Stage 7C'
-        phase = 'scenery'
-    else:
-        title = 'Stage 7B medians versus Stage 7A' if phase == 'scenery' else 'Stage 7A medians versus Stage 6'
-    other = 'terrain' if phase == 'scenery' else 'scenery'
-    show(f'{title} at the same worker count. Positive values indicate time saved.')
-    print(f'Decode and apply are summed exclusive {phase} ms, including overlapping worker activity.', file=report)
-    extra = ' combined_ms' if decoding else ''
-    if decoding:
-        print('Combined is the median of per-run decode plus application work. '
-              'Dashes indicate interleaved operations. Rank by elapsed world time.', file=report)
-    print(f'workers variant       wall_s wall_saved_s {phase}_s {phase}_saved_s decode_ms  apply_ms{extra} {other}_s '
-          'RSS_MiB peak_MiB private_MiB   GC  pause_ms max_gc_ms jobs', file=report)
-    rows = {}
-    for n in PHASE_WORKERS:
-        if len(samples[n, baseline]) != repeat or (not decoding and len(samples[0, baseline]) != repeat):
-            show(f'workers={n} no comparison due to invalid {baseline} control')
-            continue
-        for variant in variants:
-            runs = samples[n, variant]
-            if len(runs) != repeat:
-                show(f'workers={n} {variant} excluded due to invalid or incomplete runs')
-                continue
-            m = rows[n, variant] = aggregate_metrics(runs)
-            base = rows[n, baseline]
-            wall_saved = (base['wall'] - m['wall']) / 1000
-            phase_saved = (base[phase] - m[phase]) / 1000
-            split = f'{m["decode"]:9.2f} {m["apply"]:9.2f}'
-            if decoding:
-                if variant in DEFERRED_DECODERS:
-                    split = f'{"-":>9} {"-":>9}'
-                split += f' {m["combined"]:11.2f}'
-            print(f'{n:7} {variant:11} {m["wall"]/1000:8.3f} {wall_saved:+12.3f} '
-                  f'{m[phase]/1000:9.3f} {phase_saved:+15.3f} '
-                  f'{split} {m[other]/1000:9.3f} '
-                  f'{mib(m["rss"]):>7} {mib(m["peak"]):>8} {mib(m["private"]):>11} '
-                  f'{m["collections"]:4g} {m["pause"]:9.3f} {m["longest"]:9.3f} '
-                  f'{m["outstanding"]:4}', file=report)
-            if variant != baseline:
-                note = ' (slower world)' if decoding and wall_saved < 0 else ''
-                print(f'workers={n} {variant:11} saved {wall_saved:+.3f} s world, '
-                      f'{phase_saved:+.3f} s {phase}{note}')
-        if decoding:
-            best = min((key for key in rows if key[0] == n), key=lambda key: rows[key]['wall'])
-            m = rows[best]
-            show(f'Fastest valid: workers={n} {best[1]}, {m["wall"]/1000:.3f} s, '
-                 f'saved {(base["wall"] - m["wall"])/1000:+.3f} s world, '
-                 f'{(base["scenery"] - m["scenery"])/1000:+.3f} s scenery. '
-                 f'RSS {mib(m["rss"])}, peak {mib(m["peak"])}, private {mib(m["private"])} MiB.')
-    if rows:
-        utilisation(report, rows)
-
-
-def merge_summary(samples, repeat, report):
-    def show(line):
-        print(line)
-        print(line, file=report)
-
-    def memory(key, row, base):
-        value, before = row[key], base[key]
-        if value is None or before is None:
-            return 'unavailable'
-        return f'{mib(value)} ({(value-before)/1048576:+.2f}) MiB'
-
-    show('Stage 7C medians vs Stage 7B at matching workers. Positive savings mean less time.')
-    print('Combined merge is the median of per-run sums. Times overlap worker execution.', file=report)
-    print('workers variant       wall_s wall_saved_s terrain_s scenery_s terrain_merge_ms '
-          'scenery_merge_ms combined_merge_ms merge_saved_ms RSS_MiB peak_MiB private_MiB '
-          '  GC  pause_ms max_gc_ms jobs', file=report)
-    rows = {}
-    for n in PHASE_WORKERS:
-        if len(samples[n, 'stage7b']) != repeat:
-            show(f'workers={n} no comparison due to invalid Stage 7B control')
-            continue
-        valid = {name: aggregate_metrics(samples[n, name]) for name in MERGE_VARIANTS
-                 if len(samples[n, name]) == repeat}
-        base = valid['stage7b']
-        for name in MERGE_VARIANTS:
-            if name not in valid:
-                show(f'workers={n} {name} excluded due to invalid or incomplete runs')
-                continue
-            m = rows[n, name] = valid[name]
-            saved = (base['wall'] - m['wall']) / 1000
-            merge = base['combined_merge'] - m['combined_merge']
-            print(f'{n:7} {name:11} {m["wall"]/1000:8.3f} {saved:+12.3f} '
-                  f'{m["terrain"]/1000:9.3f} {m["scenery"]/1000:9.3f} '
-                  f'{m["terrain_merge"]:16.3f} {m["scenery_merge"]:16.3f} '
-                  f'{m["combined_merge"]:17.3f} {merge:+14.3f} '
-                  f'{mib(m["rss"]):>7} {mib(m["peak"]):>8} {mib(m["private"]):>11} '
-                  f'{m["collections"]:4g} {m["pause"]:9.3f} {m["longest"]:9.3f} '
-                  f'{m["outstanding"]:4}', file=report)
-            if saved < 0 or merge < 0:
-                note = 'faster merge but slower world' if saved < 0 < merge else 'regression'
-                show(f'workers={n} {name} {note}, saved {saved:+.3f} s world, {merge:+.3f} ms merge')
-        fastest = min(valid, key=lambda name: valid[name]['wall'])
-        best = valid[fastest]
-        show(f'Fastest valid: workers={n} {fastest}, {best["wall"]/1000:.3f} s, '
-             f'saved {(base["wall"]-best["wall"])/1000:+.3f} s world, '
-             f'{base["combined_merge"]-best["combined_merge"]:+.3f} ms merge. '
-             f'RSS {memory("rss", best, base)}, peak {memory("peak", best, base)}, '
-             f'private {memory("private", best, base)}.')
-    if rows:
-        utilisation(report, rows)
-
-
-def compare_world(directory, report, repeat, phase):
+def compare_workers(directory, report, repeat):
     directory = directory.resolve()
-    if phase == 'workers':
-        cases = [(n, 'standard') for n in WORKER_COUNTS]
-        title = 'Stage 7E production worker comparison'
-    else:
-        variants, title = {
-            'terrain': (TERRAIN_VARIANTS, 'Stage 7A terrain comparison'),
-            'scenery': (SCENERY_VARIANTS, 'Stage 7B scenery comparison'),
-            'decoding': (DECODING_VARIANTS, 'Stage 7D scenery decoding comparison'),
-            'merge': (MERGE_VARIANTS, 'Stage 7C collision merge comparison'),
-        }[phase]
-        cases = [(n, variant) for n in PHASE_WORKERS for variant in variants]
-    samples = {case: [] for case in cases}
+    samples = {n: [] for n in WORKER_COUNTS}
     control = None
-    print(f'{title}, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
-    if phase == 'workers':
-        print('Standard production loader with Stage 7D cursor decoding. Explicit worker counts '
-              'bypass automatic selection. Zero runs sequentially. Speedup uses the current '
-              'sequential median.', file=report)
-    elif phase == 'decoding':
-        print('stage7c = previous reader, cursor = Stage 7D production, grouped = packed ID runs, '
-              'streamed = one run at a time, fused = apply directly from bytes.', file=report)
-        print('All cases count walls during insertion instead of rescanning decoded tuples. '
-              'Use the Stage 7C control from this run. Scenery elapsed includes all decoding, '
-              'application, checks, merging and publication.', file=report)
-    elif phase == 'merge':
-        print('stage7b = previous loader, skip_zero = skip existing zero masks, packed = whole-zone OR, '
-              'packed_zero = Stage 7C production, disjoint = bulk transfer '
-              'for disjoint batches, merge_all = disjoint plus packed_zero.', file=report)
-    elif phase == 'scenery':
-        print('stage7a = previous loader, definitions = ID runs and placement loop, collision = combined '
-              'static masks, index = packed record writes, combined = Stage 7B production.', file=report)
-    elif phase == 'terrain':
-        print('stage6 = previous loader, decode = flat decoder only, apply = zone writes only, '
-              'both = Stage 7A production terrain.', file=report)
+    print(f'Production worker comparison, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
+    print('Explicit worker counts bypass automatic selection. Zero runs sequentially. '
+          'Speedup uses the current sequential median.', file=report)
     print('Wall times exclude child startup and checksums. Worker and coordinator times overlap.', file=report)
-    print('PASS requires full revision 243 coverage, accepted Stage 5/6 hashes and agreement with the first '
-          'sequential run on every count and all three hashes.', file=report)
+    print('PASS requires the accepted revision 243 counts and hashes. Every subsequent run '
+          'must match the first sequential run on all coverage fields.', file=report)
     if getattr(sys, '_is_gil_enabled', lambda: True)():
         warning = 'Warning: GIL enabled. Use py -V:3.15t for free-threaded scaling.'
         print(warning)
         print(warning, file=report)
 
-    def checked_trial(n, variant, label):
-        print(label, end=' ... ', flush=True)
-        print(f'\n{label}', file=report, flush=True)
-        try:
-            result = run_trial(directory, n, variant)
-            print(f'pid={result["pid"]}\n{result["detail"]}', file=report)
-            errors = list(trial_errors(result, n, control))
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            errors = [f'{type(exc).__name__}: {exc}']
-        if errors:
-            print('INVALID -', errors[0])
-            for error in errors:
-                print('INVALID -', error, file=report, flush=True)
-            return None
-        return result
-
     for i in range(repeat):
-        for n, variant in (cases if i % 2 == 0 else reversed(cases)):
+        for n in (WORKER_COUNTS if i % 2 == 0 else reversed(WORKER_COUNTS)):
             label = f'Run {i+1}/{repeat} workers={n}'
-            if phase != 'workers':
-                label += f' variant={variant}'
-            result = checked_trial(n, variant, label)
-            if result is None:
+            print(label, end=' ... ', flush=True)
+            print(f'\n{label}', file=report, flush=True)
+            try:
+                result = run_trial(directory, n)
+                print(f'pid={result["pid"]}\n{result["detail"]}', file=report)
+                errors = list(trial_errors(result, n, control))
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                errors = [f'{type(exc).__name__}: {exc}']
+            if errors:
+                print('INVALID -', errors[0])
+                for error in errors:
+                    print('INVALID -', error, file=report, flush=True)
                 if control is None:
                     print('No ranking. Sequential control failed.', file=report)
                     print('No ranking. Sequential control failed.')
@@ -1657,26 +1405,12 @@ def compare_world(directory, report, repeat, phase):
             if control is None:
                 control = result['coverage']
             metrics = result['metrics']
-            if phase == 'decoding':
-                metrics['combined'] = metrics['decode'] + metrics['apply']
-            if phase == 'merge':
-                metrics['combined_merge'] = metrics['terrain_merge'] + metrics['scenery_merge']
-            samples[n, variant].append(metrics)
+            samples[n].append(metrics)
             message = f'PASS {metrics["wall"]/1000:.3f} s'
             print(message, file=report, flush=True)
             print(message)
     print(file=report)
-    if phase == 'workers':
-        comparison_summary({n: samples[n, 'standard'] for n in WORKER_COUNTS}, repeat, report)
-    elif phase == 'merge':
-        merge_summary(samples, repeat, report)
-        result = checked_trial(4, 'structure', 'Stage 7B structural counts (4 workers, excluded from timings)')
-        if result is None:
-            return 1
-        print('PASS', file=report)
-        print('PASS')
-    else:
-        phase_summary(samples, repeat, report, phase, variants)
+    comparison_summary(samples, repeat, report)
     return int(any(len(runs) != repeat for runs in samples.values()))
 
 
@@ -1689,48 +1423,36 @@ def world_main(argv):
                                      description='Offline static map diagnostic')
     parser.add_argument('--cache', type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--compare-decoding', dest='compare', action='store_const', const='decoding',
-                      help='compare Stage 7C and scenery decoding candidates at 0 and 4 workers')
-    mode.add_argument('--compare-merge', dest='compare', action='store_const', const='merge',
-                      help='compare Stage 7B collision merging and candidates at 0 and 4 workers')
-    mode.add_argument('--compare-scenery', dest='compare', action='store_const', const='scenery',
-                      help='compare individual and combined scenery changes with Stage 7A at 0 and 4 workers')
-    mode.add_argument('--compare-terrain', dest='compare', action='store_const', const='terrain',
-                      help='compare Stage 6, flat decode, zone application and both at 0 and 4 workers')
-    mode.add_argument('--compare-workers', dest='compare', action='store_const', const='workers',
+    mode.add_argument('--compare-workers', action='store_true',
                       help='compare 0, 1, 2, 4, 6, 8 and 12 workers in separate processes')
     mode.add_argument('--workers', type=int, default=0,
                       help='bounded world preparation threads (0 keeps direct sequential loading)')
     parser.add_argument('--collision-runs', type=int, default=0, metavar='N',
                         help='repeat each collision and routing workload N times after world reporting')
     parser.add_argument('--repeat', type=int, metavar='N', help='repeat the comparison N times')
-    parser.add_argument('--_trial', choices=('standard', *TERRAIN_VARIANTS, *SCENERY_VARIANTS,
-                                             *MERGE_VARIANTS, *DECODING_VARIANTS, 'structure'),
-                        help=argparse.SUPPRESS)
+    parser.add_argument('--_trial', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not 0 <= args.workers <= MAX_WORLD_WORKERS:
         parser.error(f'--workers must be between 0 and {MAX_WORLD_WORKERS}')
     if args.collision_runs < 0:
         parser.error('--collision-runs must be nonnegative')
-    compare = args.compare
+    compare = args.compare_workers
     if args.repeat is not None and (not compare or args.repeat < 1):
         parser.error('--repeat requires a comparison and a positive count')
     if compare and (args.collision_runs or args._trial):
         parser.error('use comparisons separately from individual diagnostics')
     if args._trial:
         import json
-        print(json.dumps(world_trial(args.cache, args.workers, args._trial)))
+        print(json.dumps(world_trial(args.cache, args.workers)))
         return 0
     prefix = 'gc-world-compare' if compare else 'gc-world'
-    if compare in ('terrain', 'scenery', 'merge', 'decoding'):
-        prefix += '-' + compare
     path = Path(LOGS_DIR) / f'{prefix}-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as report:
         print(f'World report: {path}', flush=True)
         try:
             if compare:
-                result = compare_world(args.cache, report, args.repeat or 1, compare)
+                result = compare_workers(args.cache, report, args.repeat or 1)
             else:
                 result = WorldProbe().run(args.cache, report, args.collision_runs, args.workers)
         except (KeyboardInterrupt, Exception) as exc:

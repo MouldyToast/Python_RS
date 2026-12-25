@@ -1,35 +1,25 @@
-"""Stage 7A differential checks against the unmodified Stage 6 algorithms."""
-from pathlib import Path
+"""Revision 243 terrain, bridge resolution, water and packed zone writes."""
 from random import Random
 from struct import error, pack
-from tempfile import TemporaryDirectory
 from threading import enumerate as threads
-import unittest
-from unittest.mock import patch
 
-import config
 import gc_probe
 from engine.map import map_loader as maps
 from engine.routefinder import collision_flags as flags
 from engine.routefinder.collision_map import CollisionFlagMap
-from tests.test_parallel_world import sample, square
-from tests.test_static_world import disk_fixture
-from tools import terrain_stage6 as reference
+from tests.test_parallel_world import WorldFixture, sample, square
 
 
 def words(*opcodes):
     return pack(f'>{len(opcodes)}H', *opcodes)
 
 
-class TerrainTests(unittest.TestCase):
+class TerrainTests(WorldFixture):
     def decode(self, data):
-        expected, actual = bytearray(512), bytearray(512)
-        control = reference.decode_terrain(data, water_tiles=expected)
-        tiles = maps.decode_terrain(data, water_tiles=actual)
-        self.assertEqual(tiles, control)
-        self.assertEqual(actual, expected)
-        self.assertEqual(maps.decode_terrain(data), control)
-        return tiles, actual
+        water = bytearray(512)
+        tiles = maps.decode_terrain(data, water_tiles=water)
+        self.assertEqual(maps.decode_terrain(data), tiles)
+        return tiles, water
 
     def test_all_rule_bits_unaligned_heights_and_plane_transitions(self):
         records = [words(0)] * 16384
@@ -58,29 +48,25 @@ class TerrainTests(unittest.TestCase):
                          [2, 3, 6, 8, 9, 10, 4095])
 
     def test_malformed_opcodes_overlays_heights_and_final_tile(self):
-        for raw in (b'', b'\0', words(1), words(2), words(49) + b'\x01', words(82),
-                    bytes(8192) + words(50), bytes(32767), bytes(32766) + words(1)):
-            with self.subTest(size=len(raw), tail=raw[-4:]):
-                with self.assertRaises((ValueError, error)) as old:
-                    reference.decode_terrain(raw)
-                with self.assertRaises(type(old.exception)) as new:
-                    maps.decode_terrain(raw)
-                self.assertEqual(str(new.exception), str(old.exception))
+        for raw in (words(2), words(49) + b'\x01'):
+            with self.subTest(raw=raw), self.assertRaises(error):
+                maps.decode_terrain(raw)
+        for raw in (words(1), bytes(32766) + words(1)):
+            with self.subTest(size=len(raw)), self.assertRaisesRegex(ValueError, 'missing terrain height'):
+                maps.decode_terrain(raw)
+        for raw, tile in ((b'', (0, 0, 0)), (b'\0', (0, 0, 0)), (words(82), (0, 0, 0)),
+                          (bytes(8192) + words(50), (0, 0, 1)), (bytes(32767), (63, 63, 3))):
+            with self.subTest(size=len(raw)), self.assertRaises(ValueError) as raised:
+                maps.decode_terrain(raw)
+            self.assertEqual(str(raised.exception), 'unterminated terrain tile (%d,%d,%d)' % tile)
 
     def apply(self, tiles, mx=99, mz=255):
-        def snapshot(apply):
-            collision = CollisionFlagMap()
-            collision.set(mx * 64, mz * 64, 0, flags.ROOF)
-            collision.change_occupancy(mx * 64, mz * 64, 0, 1, flags.BLOCK_NPCS, 1)
-            count = apply(mx, mz, tiles, collision)
-            return count, collision
-
-        expected, old = snapshot(reference.apply_terrain)
-        actual, new = snapshot(maps.GameMapLoader._apply_terrain)
-        self.assertEqual(actual, expected)
-        self.assertEqual(list(new._zones.items()), list(old._zones.items()))
-        self.assertEqual(new._occupants, old._occupants)
-        return actual, new
+        collision = CollisionFlagMap()
+        collision.set(mx * 64, mz * 64, 0, flags.ROOF)
+        collision.change_occupancy(mx * 64, mz * 64, 0, 1, flags.BLOCK_NPCS, 1)
+        count = maps.GameMapLoader._apply_terrain(mx, mz, tiles, collision)
+        self.assertEqual(collision._occupants, {(mx * 64, mz * 64, 0): [1, 0]})
+        return count, collision
 
     def test_mixed_bridge_columns_plane_zero_skip_and_zone_edges(self):
         tiles = bytearray(16384)
@@ -99,41 +85,38 @@ class TerrainTests(unittest.TestCase):
                          [0, flags.ROOF, flags.BLOCK_WALK, -1])
 
     def test_sparse_dense_and_unusual_flags_preserve_all_masks_and_zone_order(self):
-        for value in (0, flags.TILE_COLOURED, 255):
-            self.apply(bytearray([value]) * 16384)
         random = Random(243)
-        self.apply(bytearray(random.randbytes(16384)))
         sparse = bytearray(16384)
         sparse[::97] = random.randbytes(len(sparse[::97]))
-        self.apply(sparse)
+        for tiles in (bytes(16384), bytes([flags.TILE_COLOURED]) * 16384, bytes([255]) * 16384,
+                      random.randbytes(16384), sparse):
+            with self.subTest(nonempty=sum(map(bool, tiles))):
+                count, collision = self.apply(tiles)
+                # Use the public single-tile writer to check the bulk zone layout.
+                expected = CollisionFlagMap()
+                expected.set(99 * 64, 255 * 64, 0, flags.ROOF)
+                writes = 0
+                for i, bits in enumerate(tiles):
+                    level, index = divmod(i, 4096)
+                    level -= bool(tiles[4096 + index] & flags.TILE_LINK_BELOW)
+                    if bits and level >= 0:
+                        x, z = divmod(index, 64)
+                        mask = flags.BLOCK_WALK if bits & flags.TILE_BLOCK_MAP_SQUARE else 0
+                        if bits & flags.TILE_REMOVE_ROOFS:
+                            mask |= flags.ROOF
+                        expected.set(99 * 64 + x, 255 * 64 + z, level, mask)
+                        writes += 1
+                self.assertEqual(count, writes)
+                self.assertEqual(list(collision._zones.items()), list(expected._zones.items()))
 
-    def test_variants_are_independent_and_restore_static_method_after_interruption(self):
-        decode, apply = maps.decode_terrain, maps.GameMapLoader._apply_terrain
-        for name, decoder, writer in (
-            ('stage6', reference.decode_terrain, reference.apply_terrain),
-            ('decode', decode, reference.apply_terrain),
-            ('apply', reference.decode_terrain, apply),
-            ('both', decode, apply),
-        ):
-            with self.subTest(variant=name):
-                with self.assertRaises(KeyboardInterrupt), gc_probe.preparation_variant(name):
-                    self.assertIs(maps.decode_terrain, decoder)
-                    self.assertIs(maps.GameMapLoader._apply_terrain, writer)
-                    raise KeyboardInterrupt
-                self.assertIs(maps.decode_terrain, decode)
-                self.assertIs(maps.GameMapLoader._apply_terrain, apply)
-                self.assertIsInstance(vars(maps.GameMapLoader)['_apply_terrain'], staticmethod)
-
-    def test_failed_candidate_restores_control_joins_threads_and_blocks_readiness(self):
+    def test_failed_terrain_restores_hooks_joins_threads_and_blocks_readiness(self):
         original = maps.decode_terrain, vars(maps.GameMapLoader)['_apply_terrain']
-        root = Path(self.enterContext(TemporaryDirectory()))
         groups = sample()
         groups[513] = square(words(1))
-        with patch.dict(config.GAME_CACHE, referenceHashes=disk_fixture(root, groups)):
-            for workers in (0, 4):
-                control = gc_probe.world_trial(root, workers, 'stage6')
-                result = gc_probe.world_trial(root, workers, 'both')
-                self.assertEqual(control['coverage'], result['coverage'])
+        root = self.fixture(groups)
+        for workers in (0, 4):
+            with self.subTest(workers=workers):
+                result = gc_probe.world_trial(root, workers)
                 self.assertIn('error', result)
                 self.assertIn('missing terrain height', result['detail'])
                 self.assertEqual(result['coverage']['world_ready'], 0)

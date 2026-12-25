@@ -47,19 +47,24 @@ def snapshot(loader):
             gc_probe.world_digests(loader))
 
 
-class ParallelWorldTests(unittest.TestCase):
+class WorldFixture(unittest.TestCase):
     def fixture(self, groups):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(config.GAME_CACHE, referenceHashes=disk_fixture(root, groups)))
         return root
 
     def loader(self, groups):
-        cache = CacheStore(self.fixture(groups))
+        return self.open_loader(self.fixture(groups))
+
+    def open_loader(self, root):
+        cache = CacheStore(root)
         self.addCleanup(cache.close)
         loader = maps.GameMapLoader(cache)
         loader._ensure_loc_types()[1]['width'] = 2
         return loader
 
+
+class ParallelWorldTests(WorldFixture):
     def test_complete_terrain_and_scenery_agree_across_worker_counts(self):
         for n in (0, 1, 2, 4, 2):
             with self.subTest(workers=n):
@@ -85,11 +90,6 @@ class ParallelWorldTests(unittest.TestCase):
                     self.assertEqual(snapshot(loader), expected)
 
     def test_bounded_admission_single_owner_and_out_of_order_completion(self):
-        for name in gc_probe.MERGE_VARIANTS:
-            with self.subTest(variant=name), gc_probe.preparation_variant(name):
-                self.check_ordered_completion()
-
-    def check_ordered_completion(self):
         groups = {g: square(terrain((0, 0, 0, [82])), bytes([2, 1, 2, 0, 0]))
                   for g in range(257, 268)}
         loader = self.loader(groups)
