@@ -187,7 +187,7 @@ def compact_page(page):
                 row["player"] = request_summary(player, replies, start)
         elif grid.get("key") in grid["resident"]:
             row["playerResident"] = True
-        elif grid.get("key") in grid["required"]:
+        elif grid.get("key") in grid.get("required", ()):
             row["playerEvidenceMissing"] = True
         if "publishMs" in grid:
             row["backgroundBeforePublish"] = [
