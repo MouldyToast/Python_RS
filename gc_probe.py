@@ -3,6 +3,7 @@ Place this file alongside main.py in the checkout you want to measure.
 
     py -V:3.15t gc_probe.py web --cache cache
     py -V:3.15t gc_probe.py world --cache cache
+    py -V:3.15t gc_probe.py world --cache cache --compare-workers  # optional --repeat 3
 
 world runs production static world preparation offline and writes gc-world-*.txt.
 Use --workers 0 for direct sequential loading or --workers N for N worker threads.
@@ -506,7 +507,7 @@ def process_memory():
 STAGE5_MASKS = 'c165cb6ea62c61baa8be185859dcca5564f9f10300a9dd022b72cc9c7d17328c'
 
 
-def collision_storage(collision, *, compare_stage5=False):
+def collision_storage(collision, *, compare_stage5=False, coverage=None):
     """Account for live zone storage after sampling RSS. Also works on Stage 4."""
     from array import array
     from hashlib import sha256
@@ -551,6 +552,10 @@ def collision_storage(collision, *, compare_stage5=False):
 
     lists = count - arrays
     occupants = collision._occupants
+    if coverage is not None:
+        coverage.update(positions=count * width, array_I_zones=arrays, list_zones=lists,
+                        array_element_bytes=packed.itemsize, occupancy_tiles=len(occupants),
+                        masks_sha256=digest.hexdigest())
     yield (f'Collision zones={count} positions={count * width} array_I_zones={arrays} '
            f'list_zones={lists} array_element_bytes={packed.itemsize} pointer_bytes={pointer} '
            f'masks_sha256={digest.hexdigest()}')
@@ -650,7 +655,7 @@ def collision_timings(collision, runs):
                f'result_sha256={sha256(repr(expected).encode()).hexdigest()} {detail}')
 
 
-def world_digests(loader):
+def world_digests(loader, *, coverage=None):
     """Include publication order, packed geometry, zone references and water."""
     from hashlib import sha256
     from struct import pack
@@ -666,6 +671,8 @@ def world_digests(loader):
     for (mx, mz), bits in loader._water_tiles.items():
         water.update(pack('<BBI', mx, mz, len(bits)))
         water.update(bits)
+    if coverage is not None:
+        coverage.update(scenery_sha256=scenery.hexdigest(), water_sha256=water.hexdigest())
     return f'scenery_sha256={scenery.hexdigest()} water_sha256={water.hexdigest()}'
 
 
@@ -1002,6 +1009,8 @@ class WorldProbe(SquareProbe):
         rss, peak, private = self.memory()
         if label == 'initial':
             self.initial = rss
+        elif label == 'retained':
+            self.retained = rss, peak, private
 
         def mib(value):
             return '-' if value is None else f'{value / 1048576:.2f}'
@@ -1018,15 +1027,21 @@ class WorldProbe(SquareProbe):
         loader, cache, c = self.loader, self.cache, self.counts
         squares = loader._loc_squares
         water = loader._water_tiles
-        yield (f'archive5={len(loader._maps_index.group_file_ids)} valid_static={c["ok"]} '
-               f'decoded={c["ok"]} skipped={c["skipped"]} failed={c["failed"]}')
-        yield ' '.join(f'{k}={c[k]}' for k in (
+        # Share the exact counters printed by individual runs with the comparison.
+        self.coverage = {}
+
+        def fields(**values):
+            self.coverage.update(values)
+            return ' '.join(f'{k}={v}' for k, v in values.items())
+
+        yield fields(archive5=len(loader._maps_index.group_file_ids), valid_static=c['ok'],
+                     decoded=c['ok'], skipped=c['skipped'], failed=c['failed'])
+        yield fields(**{k: c[k] for k in (
             'terrain_file', 'scenery_file', 'paired', 'terrain_applied', 'scenery_applied',
-            'empty_scenery', 'non_map',
-            'instance', 'unsupported', 'missing_file', 'missing_group', 'malformed',
-            'incomplete', 'marked_without_completion'))
-        yield (f'ready_squares={len(loader._loaded_squares)} world_ready={int(loader.world_ready)} '
-               f'terrain_pass_ms={self.pass_ms["terrain"]:.2f} scenery_pass_ms={self.pass_ms["scenery"]:.2f}')
+            'empty_scenery', 'non_map', 'instance', 'unsupported', 'missing_file', 'missing_group',
+            'malformed', 'incomplete', 'marked_without_completion')})
+        yield (fields(ready_squares=len(loader._loaded_squares), world_ready=int(loader.world_ready))
+               + f' terrain_pass_ms={self.pass_ms["terrain"]:.2f} scenery_pass_ms={self.pass_ms["scenery"]:.2f}')
         if self.failures:
             yield 'First failed group IDs ' + ' '.join(map(str, self.failures))
         yield (f'wall_ms={elapsed:.2f} setup_ms={self.setup:.2f} '
@@ -1034,7 +1049,10 @@ class WorldProbe(SquareProbe):
                f'outside_timers_ms={elapsed - sum(self.totals.values()):.2f}')
         combined = self.totals + self.worker_times
         yield 'Exclusive ms ' + ' '.join(f'{k}={combined[k]:.3f}' for k in self.columns)
+        self.phase_metrics = {}
         for phase, costs in self.coordinator.items():
+            for key in ('wait', 'merge', 'publish'):
+                self.phase_metrics[f'{phase}_{key}'] = costs[key]
             yield f'{phase} coordinator ms ' + ' '.join(f'{k}={v:.3f}' for k, v in costs.items())
         if self.workers:
             yield (f'Parallel observed_max_in_flight={self.high_water} '
@@ -1045,11 +1063,14 @@ class WorldProbe(SquareProbe):
                 busy = sum(self.busy[k] for k in keys)
                 cpu = sum(self.cpu[k] for k in keys)
                 capacity = wall * self.workers
+                busy_pct = 100 * busy / capacity if capacity else 0
+                cpu_pct = 100 * cpu / capacity if capacity else 0
+                self.phase_metrics[f'{phase}_busy'] = busy_pct
+                self.phase_metrics[f'{phase}_cpu'] = cpu_pct
                 yield (f'{phase} threads={len(keys)} jobs={sum(self.tasks[k] for k in keys)} '
                        f'jobs_per_thread={sorted(self.tasks[k] for k in keys)} '
                        f'busy_ms={busy:.2f} cpu_ms={cpu:.2f} '
-                       f'busy_pct={100 * busy / capacity if capacity else 0:.1f} '
-                       f'cpu_pct={100 * cpu / capacity if capacity else 0:.1f}')
+                       f'busy_pct={busy_pct:.1f} cpu_pct={cpu_pct:.1f}')
         if self.durations:
             from statistics import median
             yield (f'Valid square bounds mx={min(self.xs)}..{max(self.xs)} '
@@ -1059,18 +1080,18 @@ class WorldProbe(SquareProbe):
             yield (f'Success ms min={d[0]:.3f} median={median(d):.3f} '
                    f'p95={d[ceil(len(d)*.95)-1]:.3f} p99={d[ceil(len(d)*.99)-1]:.3f} max={d[-1]:.3f}')
             yield 'Slowest group=ms ' + ' '.join(f'{g}={ms:.2f}' for ms, g in self.slowest)
-        yield (f'zones={loader.collision.zone_count} terrain_tiles={c["terrain_tiles"]} '
-               f'loc_types={len(loader._loc_types)} decoded_locs={c["decoded_locs"]} '
-               f'placements={c["placements"]} walls={c["walls"]}')
-        yield (f'static_locs={len(loader.static_locs)} loc_angles={len(loader.loc_angles)} '
-               f'loc_squares={len(squares)} indexed_keys={sum(len(s.records) for s in squares.values())} '
-               f'water_bitsets={len(water)} water_payload_bytes={sum(map(len, water.values()))}')
+        yield fields(zones=loader.collision.zone_count, terrain_tiles=c['terrain_tiles'],
+                     loc_types=len(loader._loc_types), decoded_locs=c['decoded_locs'],
+                     placements=c['placements'], walls=c['walls'])
+        yield fields(static_locs=len(loader.static_locs), loc_angles=len(loader.loc_angles),
+                     loc_squares=len(squares), indexed_keys=sum(len(s.records) for s in squares.values()),
+                     water_bitsets=len(water), water_payload_bytes=sum(map(len, water.values())))
         yield (f'raw_groups={len(cache._group_cache)} raw_payload_bytes={cache._group_cache_bytes} '
                f'budget_bytes={cache.group_cache_budget} hits={cache.group_cache_hits} '
                f'misses={cache.group_cache_misses}')
-        yield (f'below_ground={c["below_ground"]} missing_definitions={c["missing_definitions"]} '
-               f'repeated_keys={c["placements"] - len(loader.loc_angles)} '
-               f'repeated_wall_keys={c["walls"] - len(loader.static_locs)}')
+        yield fields(below_ground=c['below_ground'], missing_definitions=c['missing_definitions'],
+                     repeated_keys=c['placements'] - len(loader.loc_angles),
+                     repeated_wall_keys=c['walls'] - len(loader.static_locs))
         # Inspect buffer sizes after the retained sample. No object graph walk.
         records = zones = walls = buffers = 0
         for square in squares.values():
@@ -1080,9 +1101,9 @@ class WorldProbe(SquareProbe):
             for offsets in square.zones.values():
                 zones += len(offsets) * offsets.itemsize
                 buffers += sys.getsizeof(offsets)
-        yield (f'scenery_zones={sum(len(s.zones) for s in squares.values())} '
-               f'record_bytes={records} zone_offset_bytes={zones} wall_offset_bytes={walls} '
-               f'packed_payload_bytes={records + zones + walls}')
+        yield fields(scenery_zones=sum(len(s.zones) for s in squares.values()),
+                     record_bytes=records, zone_offset_bytes=zones, wall_offset_bytes=walls,
+                     packed_payload_bytes=records + zones + walls)
         yield (f'Shallow estimates in bytes arrays_with_capacity={buffers} '
                f'square_dict={sys.getsizeof(squares)} '
                f'zone_dicts={sum(sys.getsizeof(s.zones) for s in squares.values())} '
@@ -1137,20 +1158,243 @@ class WorldProbe(SquareProbe):
                     raise ValueError(str(exc)) from exc
                 show(f'Preparation failed: {exc}')
             elapsed = (perf_counter() - start) * 1000
+        self.elapsed = elapsed
         self.partial.clear()
         show(self.snapshot('retained'))
         for line in self.summary(elapsed):
             show(line)
         if not self.loader.world_ready or not self.durations:
             return 1
-        show(world_digests(self.loader))
+        show(world_digests(self.loader, coverage=self.coverage))
         full = CACHE_ID == 2796 and len(groups) == 2964
-        for line in collision_storage(self.loader.collision, compare_stage5=full):
+        for line in collision_storage(self.loader.collision, compare_stage5=full, coverage=self.coverage):
             show(line)
         if collision_runs:
             for line in collision_timings(self.loader.collision, collision_runs):
                 show(line)
         return 0
+
+
+WORKER_COUNTS = (0, 1, 2, 4, 6, 8, 12)
+
+# Guard the control itself against a partial or incorrect revision-243 cache.
+WORLD_BASELINE = dict(
+    revision=243, cache=2796, archive5=2964, world_ready=1, valid_static=2963,
+    decoded=2963, ready_squares=2963, failed=0, incomplete=0, missing_file=0,
+    missing_group=0, malformed=0, unsupported=0, marked_without_completion=0,
+    missing_definitions=0, zones=256587, array_I_zones=256587, list_zones=0,
+    array_element_bytes=4, positions=16421568, terrain_tiles=13016341,
+    loc_types=63934, decoded_locs=5069551, placements=4997782, loc_angles=4997024,
+    walls=833473, static_locs=833276, scenery_zones=176899, water_bitsets=1662,
+    masks_sha256=STAGE5_MASKS)
+
+
+def world_trial(directory, workers):
+    """One child owns the loader. Return summary lines and unrounded measurements."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from config import CACHE_ID, CURRENT_REVISION
+
+    probe = WorldProbe()
+    lines = StringIO()
+    result = dict(pid=os.getpid(), workers=workers)
+    try:
+        # Keep the regular per-square instrumentation, discard its large text table.
+        with open(os.devnull, 'w', encoding='utf-8') as sink, redirect_stdout(lines):
+            if probe.run(directory, sink, workers=workers):
+                result['error'] = 'World preparation did not complete'
+    except Exception as exc:
+        result['error'] = f'{type(exc).__name__}: {exc}'
+    result['detail'] = lines.getvalue()
+    result['coverage'] = dict(getattr(probe, 'coverage', {}), revision=CURRENT_REVISION,
+                              cache=CACHE_ID, gil=int(getattr(sys, '_is_gil_enabled', lambda: True)()))
+    if 'error' not in result:
+        rss, peak, private = probe.retained
+        result['metrics'] = dict(wall=probe.elapsed, terrain=probe.pass_ms['terrain'],
+                                 scenery=probe.pass_ms['scenery'], rss=rss, peak=peak,
+                                 private=private, collections=probe.gc_pause.n,
+                                 pause=probe.gc_pause.total, longest=probe.gc_pause.peak,
+                                 outstanding=probe.high_water, **probe.phase_metrics)
+    return result
+
+
+def run_trial(directory, workers):
+    import json
+    import subprocess
+
+    command = [sys.executable]
+    if hasattr(sys, '_is_gil_enabled'):
+        command.extend(['-X', f'gil={int(sys._is_gil_enabled())}'])
+    command.extend([str(Path(__file__).resolve()), 'world', '--cache', str(directory),
+                    '--workers', str(workers), '--_trial'])
+    child = subprocess.run(command, capture_output=True)
+    stderr = child.stderr.decode(errors='replace')
+    if child.returncode:
+        raise RuntimeError(f'Child exited {child.returncode} {stderr}')
+    result = json.loads(child.stdout)
+    if stderr:
+        result['detail'] += stderr
+    return result
+
+
+def trial_errors(result, workers, control):
+    from math import isfinite
+    from engine.map.map_loader import JOBS_PER_WORKER
+
+    if 'error' in result:
+        yield result['error']
+        if 'world_ready' not in result['coverage']:
+            return
+    if result['workers'] != workers:
+        yield f'expected workers={workers}, got {result["workers"]}'
+    actual = result['coverage']
+    expected = WORLD_BASELINE if control is None else control
+    for key, value in expected.items():
+        if actual.get(key) != value:
+            yield f'{key} expected {value}, got {actual.get(key, "missing")}'
+    if control is not None:
+        for key in actual.keys() - control.keys():
+            yield f'unexpected {key}={actual[key]}'
+    else:
+        for key in ('scenery_sha256', 'water_sha256'):
+            digest = actual.get(key, '')
+            if len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
+                yield f'invalid or missing {key}'
+        if actual.get('gil') != int(getattr(sys, '_is_gil_enabled', lambda: True)()):
+            yield 'child GIL mode differs from parent'
+    if 'error' in result:
+        return
+    m = result['metrics']
+    required = ['wall', 'terrain', 'scenery', 'rss', 'peak', 'private',
+                'collections', 'pause', 'longest', 'outstanding']
+    for phase in ('terrain', 'scenery'):
+        required.extend(f'{phase}_{key}' for key in ('wait', 'merge', 'publish'))
+        if workers:
+            required.extend((f'{phase}_busy', f'{phase}_cpu'))
+    for key in required:
+        value = m[key]
+        if value is None and key in ('rss', 'peak', 'private') and sys.platform != 'win32':
+            continue
+        if value is None or not isfinite(value) or value < 0 or (
+                key in ('wall', 'terrain', 'scenery') and value == 0):
+            yield f'invalid {key}={value}'
+    if not (1 if workers else 0) <= m['outstanding'] <= workers * JOBS_PER_WORKER:
+        yield f'invalid outstanding job count {m["outstanding"]}'
+
+
+def comparison_summary(samples, repeat, report):
+    from itertools import pairwise
+    from statistics import median
+
+    def show(line):
+        print(line, file=report)
+        print(line)
+
+    valid = {n: runs for n, runs in samples.items() if len(runs) == repeat}
+    if len(valid) != len(samples):
+        excluded = ', '.join(str(n) for n in samples if n not in valid)
+        show(f'Excluded workers (invalid or incomplete): {excluded}')
+    if 0 not in valid:
+        show('No ranking. Sequential control invalid or incomplete.')
+        return
+
+    def aggregate(runs, key):
+        values = [run[key] for run in runs]
+        if None in values:
+            return None
+        return max(values) if key == 'outstanding' else median(values)
+
+    def mib(value):
+        return '-' if value is None else f'{value / 1048576:.2f}'
+
+    rows = {n: {key: aggregate(runs, key) for key in runs[0]} for n, runs in valid.items()}
+    control = rows[0]
+    print(f'Valid configurations by median preparation time (repeats={repeat}). '
+          'Jobs shows the maximum outstanding across runs.', file=report)
+    print('workers   wall_s  speedup  terrain_s  scenery_s  RSS_MiB peak_MiB private_MiB   GC  pause_ms '
+          'max_gc_ms jobs', file=report)
+    for n in sorted(rows, key=lambda n: rows[n]['wall']):
+        m = rows[n]
+        print(f'{n:7} {m["wall"]/1000:8.3f} {control["wall"]/m["wall"]:7.2f}x '
+              f'{m["terrain"]/1000:10.3f} {m["scenery"]/1000:10.3f} '
+              f'{mib(m["rss"]):>8} {mib(m["peak"]):>8} {mib(m["private"]):>11} '
+              f'{m["collections"]:4g} {m["pause"]:9.3f} {m["longest"]:9.3f} {m["outstanding"]:4}',
+              file=report)
+
+    print('\nMedian worker utilisation and coordinator wall times', file=report)
+    print('workers phase       busy_%   cpu_%     wait_ms    merge_ms  publish_ms', file=report)
+    for n, m in rows.items():
+        for phase in ('terrain', 'scenery'):
+            usage = (f'{m[phase + "_busy"]:7.1f} {m[phase + "_cpu"]:7.1f}' if n else '      -       -')
+            times = ' '.join(f'{m[phase + "_" + key]:11.3f}' for key in ('wait', 'merge', 'publish'))
+            print(f'{n:7} {phase:10} {usage} {times}', file=report)
+
+    def cost(key):
+        a, b = best[key], control[key]
+        return 'unavailable' if None in (a, b) else f'{mib(a)} ({(a-b)/1048576:+.2f}) MiB'
+
+    fastest = min(rows, key=lambda n: rows[n]['wall'])
+    best = rows[fastest]
+    show(f'Fastest valid: workers={fastest}, {best["wall"]/1000:.3f} s, '
+         f'{control["wall"]/best["wall"]:.2f}x sequential. '
+         f'Retained RSS {cost("rss")}, peak RSS {cost("peak")} vs sequential.')
+    # Compare adjacent valid counts in worker order, independent of the ranking.
+    steps = []
+    previous = None
+    for low, high in pairwise(sorted(rows)):
+        gain = (rows[low]['wall'] - rows[high]['wall']) / (high - low)
+        note = ''
+        if gain <= 0:
+            note = ' slower' if gain < 0 else ' flat'
+        elif previous is not None and gain < previous:
+            note = ' diminishing'
+        steps.append(f'{low}->{high} {gain/1000:+.3f}{note}')
+        previous = gain
+    if steps:
+        show('Seconds saved per additional worker: ' + ', '.join(steps))
+
+
+def compare_workers(directory, report, repeat):
+    directory = directory.resolve()
+    samples = {n: [] for n in WORKER_COUNTS}
+    control = None
+    print(f'Stage 6 worker comparison, repeats={repeat}\n{sys.executable}\nCache {directory}', file=report)
+    print('Wall times exclude child startup and checksums. Worker and coordinator times overlap.', file=report)
+    print('PASS requires full revision 243 coverage, Stage 5 masks and agreement with the first '
+          'sequential run on every count and all three hashes.', file=report)
+    if getattr(sys, '_is_gil_enabled', lambda: True)():
+        warning = 'Warning: GIL enabled. Use py -V:3.15t for free-threaded scaling.'
+        print(warning)
+        print(warning, file=report)
+    for i in range(repeat):
+        for n in (WORKER_COUNTS if i % 2 == 0 else reversed(WORKER_COUNTS)):
+            label = f'Run {i+1}/{repeat} workers={n}'
+            print(label, end=' ... ', flush=True)
+            print(f'\n{label}', file=report, flush=True)
+            try:
+                result = run_trial(directory, n)
+                print(f'pid={result["pid"]}\n{result["detail"]}', file=report)
+                errors = list(trial_errors(result, n, control))
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                errors = [f'{type(exc).__name__}: {exc}']
+            if errors:
+                print('INVALID -', errors[0])
+                for error in errors:
+                    print('INVALID -', error, file=report, flush=True)
+                if control is None:
+                    print('No ranking. Sequential control failed.', file=report)
+                    print('No ranking. Sequential control failed.')
+                    return 1
+                continue
+            if control is None:
+                control = result['coverage']
+            samples[n].append(result['metrics'])
+            message = f'PASS {result["metrics"]["wall"]/1000:.3f} s'
+            print(message, file=report, flush=True)
+            print(message)
+    print(file=report)
+    comparison_summary(samples, repeat, report)
+    return int(any(len(runs) != repeat for runs in samples.values()))
 
 
 def world_main(argv):
@@ -1161,21 +1405,38 @@ def world_main(argv):
     parser = argparse.ArgumentParser(prog='gc_probe.py world',
                                      description='Offline static map diagnostic')
     parser.add_argument('--cache', type=Path, required=True)
-    parser.add_argument('--workers', type=int, default=0,
-                        help='bounded world preparation threads (0 keeps direct sequential loading)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--compare-workers', action='store_true',
+                      help='compare 0, 1, 2, 4, 6, 8 and 12 workers in separate processes')
+    mode.add_argument('--workers', type=int, default=0,
+                      help='bounded world preparation threads (0 keeps direct sequential loading)')
     parser.add_argument('--collision-runs', type=int, default=0, metavar='N',
                         help='repeat each collision and routing workload N times after world reporting')
+    parser.add_argument('--repeat', type=int, metavar='N', help='repeat the worker comparison N times')
+    parser.add_argument('--_trial', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not 0 <= args.workers <= MAX_WORLD_WORKERS:
         parser.error(f'--workers must be between 0 and {MAX_WORLD_WORKERS}')
     if args.collision_runs < 0:
         parser.error('--collision-runs must be nonnegative')
-    path = Path(LOGS_DIR) / f'gc-world-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
+    if args.repeat is not None and (not args.compare_workers or args.repeat < 1):
+        parser.error('--repeat requires --compare-workers and a positive count')
+    if args.compare_workers and (args.collision_runs or args._trial):
+        parser.error('use --compare-workers separately from individual diagnostics')
+    if args._trial:
+        import json
+        print(json.dumps(world_trial(args.cache, args.workers)))
+        return 0
+    prefix = 'gc-world-compare' if args.compare_workers else 'gc-world'
+    path = Path(LOGS_DIR) / f'{prefix}-{datetime.now():%Y%m%d-%H%M%S-%f}-{os.getpid()}.txt'
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as report:
         print(f'World report: {path}', flush=True)
         try:
-            result = WorldProbe().run(args.cache, report, args.collision_runs, args.workers)
+            if args.compare_workers:
+                result = compare_workers(args.cache, report, args.repeat or 1)
+            else:
+                result = WorldProbe().run(args.cache, report, args.collision_runs, args.workers)
         except (KeyboardInterrupt, Exception) as exc:
             message = f'ABORTED {type(exc).__name__}: {exc}'
             print(message, file=report)
