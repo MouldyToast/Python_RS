@@ -12,6 +12,14 @@ export class GameRenderer extends Renderer {
         this.playerRenderState = {fraction: 1};
     }
 
+    syncMapStreamingPolicy() {
+        // Stock renderer. There is no HD zone streaming or power controller.
+        const trim = this.osrsClient.clientPlugins?.scenerySettings?.()?.trimOffscreenScenery;
+        this.mapManager.setStreamingPolicy(trim === true ? {
+            concurrency: Infinity, waitForVisible: false, preloadOffscreen: false, retainOffscreen: false,
+        } : undefined);
+    }
+
     changedVarps = new Set();
     multiLocBuilds = new WeakMap();
 

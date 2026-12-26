@@ -102,7 +102,8 @@ export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance,
     const renderDistance = host.getFrameRenderDistanceTiles();
     if (!inInstance) {
         const {x, y} = getRenderCullTile(host);
-        host.mapManager.update({x, z: y}, refresh, cameraX, cameraZ, renderDistance);
+        host.syncMapStreamingPolicy?.();
+        host.mapManager.update({x, z: y}, refresh, cameraX, cameraZ, renderDistance, host.retainReducedSceneryUntil);
     }
     return renderDistance;
 }

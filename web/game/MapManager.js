@@ -97,6 +97,7 @@ export class MapManager {
     visibleMapCount = 0;
     terrain = new Map();
     terrainBytes = 0;
+    retainedScenery = new Set();
     targetMapKeys = new Set();
     activeViewKeys = new Set();
     invalidMapIds = new Set();
@@ -222,6 +223,7 @@ export class MapManager {
         if (this.nearKeys?.has(key)) return "near";
         if (this.targetMapKeys.has(key)) return "requiredVisible";
         if (this.visibleKeys?.has(key)) return "optional";
+        if (this.retainedScenery.has(key)) return "retained";
         return "offscreen";
     }
 
@@ -250,19 +252,60 @@ export class MapManager {
         this.recentSquares.set(key, square);
     }
 
+    removeSquare(key, reason) {
+        const mesh = this.terrain.get(key);
+        globalThis.sceneProbe?.event("evict", {key, reason, retained: this.retainedScenery.has(key), bytes: mesh?.bytes});
+        this.retainedScenery.delete(key);
+        this.recentSquares.delete(key);
+        this.pendingLocReloads.get(key)?.controller.abort();
+        if (!mesh) return;
+        this.releaseMesh(mesh);
+        this.terrainBytes -= mesh.bytes;
+        this.terrain.delete(key);
+    }
+
+    retainReadyScenery(outgoing) {
+        const capacity = Math.max(0, this.maxResidentMaps - this.gridMapIdSet.size - this.worldEntityMapIds.size);
+        const candidates = [];
+        for (const key of new Set([...this.retainedScenery, ...outgoing])) {
+            if (this.gridMapIdSet.has(key) || !this.terrain.has(key) || !this.isTargetMapReady(key)) continue;
+            const [x, z] = key.split(",").map(Number);
+            if (!this.worldEntityMapIds.has(getMapSquareId(x, z))) {
+                candidates.push({key, distance: getMapDistanceSq(this.viewX, this.viewZ, x, z)});
+            }
+        }
+        candidates.sort((a, b) => a.distance - b.distance);
+        this.retainedScenery = new Set(candidates.slice(0, capacity).map(row => row.key));
+    }
+
+    releaseRetainedScenery() {
+        for (const key of this.retainedScenery) {
+            if (this.gridMapIdSet.has(key) || this.activeSquares.has(key)) continue;
+            if (!this.worldEntityMapIds.has(getMapSquareId(...key.split(",").map(Number)))) this.removeSquare(key, "expiry");
+        }
+        this.retainedScenery.clear();
+    }
+
+    pruneOutsideGrid() {
+        if (this.clientState?.inInstance) return;
+        for (const key of this.recentSquares.keys()) {
+            if (this.retainedScenery.has(key) || this.activeSquares.has(key)) continue;
+            const outside = !this.gridMapIdSet.has(key);
+            if (!outside && (this.streamingPolicy?.retainOffscreen !== false || this.visibleKeys.has(key))) continue;
+            if (!this.worldEntityMapIds.has(getMapSquareId(...key.split(",").map(Number)))) {
+                this.removeSquare(key, outside ? "grid" : "trim");
+            }
+        }
+    }
+
     trimSquareCache(active) {
         for (const key of this.recentSquares.keys()) {
             if (this.recentSquares.size <= MAX_RESIDENT_SQUARES && this.terrainBytes <= MAX_TERRAIN_BYTES) break;
             // Keep the entire streaming grid, including prepared offscreen maps.
             // Evicting a grid member here queues it again on the next step.
             if (active.has(key) || this.gridMapIdSet.has(key)) continue;
-            globalThis.sceneProbe?.event("evict", {key, reason: this.terrainBytes > MAX_TERRAIN_BYTES ? "bytes" : "capacity"});
-            this.recentSquares.delete(key);
-            const mesh = this.terrain.get(key);
-            if (!mesh) continue;
-            this.releaseMesh(mesh);
-            this.terrainBytes -= mesh.bytes;
-            this.terrain.delete(key);
+            if (this.worldEntityMapIds.size && this.worldEntityMapIds.has(getMapSquareId(...key.split(",").map(Number)))) continue;
+            this.removeSquare(key, this.terrainBytes > MAX_TERRAIN_BYTES ? "bytes" : "capacity");
         }
     }
 
@@ -371,6 +414,7 @@ export class MapManager {
                 this.activeSquares.set(key, this.recentSquares.get(key));
             }
         }
+        this.pruneOutsideGrid();
         this.trimSquareCache(this.activeSquares);
     }
 
@@ -398,6 +442,8 @@ export class MapManager {
             this.onDraw();
         }
 
+        if (this.streamingPolicy?.retainOffscreen === false) this.pruneOutsideGrid();
+
         // Legacy scene exports can still need geometry refreshed as neighbors
         // arrive. It uses the same slots and never gates scene publication.
         for (const square of this.gridMapIds) {
@@ -408,6 +454,7 @@ export class MapManager {
                 this.needsBorderUpdate(source, mesh, this.activeSquares)) this.loadMap(square, true);
         }
 
+        if (this.streamingPolicy?.preloadOffscreen === false || this.streamingPolicy?.retainOffscreen === false) return;
         // A request that moved outside the view already occupies the one
         // offscreen slot, regardless of the reason it was originally queued.
         for (const square of this.gridMapIds) {
@@ -426,6 +473,8 @@ export class MapManager {
         globalThis.sceneProbe?.close(this, "suspended");
         for (const {controller} of this.pendingLocReloads.values()) controller.abort();
         this.pendingLocReloads.clear();
+        this.releaseRetainedScenery();
+        this.gridFocus = undefined;
         this.gridRevision++;
         this.gridMapIdSet.clear();
         this.targetMapKeys.clear();
@@ -454,7 +503,7 @@ export class MapManager {
     }
 
     update(next, refresh = false, cameraX, cameraZ, distance = this.client.worldRenderer?.getFrameRenderDistanceTiles?.()
-        ?? this.client.renderDistance ?? MapManager.SCENE_READY_RANGE_TILES) {
+        ?? this.client.renderDistance ?? MapManager.SCENE_READY_RANGE_TILES, retainReducedSceneryUntil) {
         this.lastUpdate = {position: next, cameraX, cameraZ, distance};
         let {x, z} = next;
         const {baseX, baseY} = this.clientState ?? {};
@@ -478,6 +527,12 @@ export class MapManager {
                 Math.max(Math.abs(x - this.rangeBuiltX), Math.abs(z - this.rangeBuiltZ)) >
                     MapManager.LOW_END_REBUILD_MOVE_TILES));
         const gridChanged = focus !== this.gridFocus || rangeStale;
+        const sameFocus = this.windowKey && this.usingSceneBaseStreaming === anchored && (anchored ?
+            baseX === this.currentSceneBaseX && baseY === this.currentSceneBaseY : key === this.windowKey);
+        const retain = sameFocus && !MapManager.lowEnd && this.streamingPolicy?.retainOffscreen !== false &&
+            retainReducedSceneryUntil !== undefined && performance.now() < retainReducedSceneryUntil;
+        if (!retain && this.retainedScenery.size) this.releaseRetainedScenery();
+        const outgoing = retain && gridChanged && distance < this.viewRangeTiles ? this.gridMapIdSet : [];
         const viewRangeChanged = this.viewRangeTiles !== distance;
         this.usingSceneBaseStreaming = anchored;
         this.currentSceneBaseX = anchored ? baseX : -1;
@@ -532,6 +587,7 @@ export class MapManager {
         this.gridTransitionPending ||= gridChanged || refresh || visible.length !== this.activeViewKeys.size ||
             visible.some(square => !this.activeViewKeys.has(square.key));
         this.gridMapIdSet = new Set(this.gridMapIds.map(square => square.key));
+        if (retain && (gridChanged || this.retainedScenery.size)) this.retainReadyScenery(outgoing);
         this.windowKey = key;
         if (refresh) {
             this.invalidMapIds.clear();
@@ -611,6 +667,7 @@ export class MapManager {
         for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
         this.terrain.clear();
         this.terrainBytes = 0;
+        this.recentSquares.clear();
         this.activeSquares.clear();
         this.visibleMaps.length = this.visibleMapCount = 0;
     }
@@ -624,6 +681,8 @@ export class MapManager {
         for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
         this.visibleMaps.length = this.visibleMapCount = 0;
         this.terrain.clear();
+        this.terrainBytes = 0;
+        this.retainedScenery.clear();
         this.gridMapIdSet.clear();
         this.recentSquares.clear();
         this.squares.clear();

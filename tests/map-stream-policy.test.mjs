@@ -87,3 +87,46 @@ test("affinity worker rechecks priorities after movement without migrating work"
     assert.ok(calls.every(row => row[0] === pool.workers[0].worker));
     pool.terminate();
 });
+
+test("a same-focus reduction retains ready meshes until reuse or expiry with single disposal", async () => {
+    const {manager, released} = fixture({
+        hasTerrain: (x, z) => z === 50 && x >= 48 && x <= 51,
+        readSquare: (x, z) => ({square: [x, z]}),
+    });
+    await turn();
+    const update = (range, until) => manager.update(position, false, 3212, 3232, range, until);
+    const original = manager.terrain.get("48,50");
+    assert.ok(original);
+    update(25, Infinity);
+    assert.deepEqual([...manager.retainedScenery], ["48,50"]);
+    update(60, Infinity);
+    assert.equal(manager.terrain.get("48,50"), original);
+    update(25, Infinity);
+    update(25, 0);
+    assert.deepEqual(released, ["48,50"]);
+    assert.equal(manager.terrainBytes, 300);
+    manager.dispose();
+    assert.equal(new Set(released).size, 4);
+    assert.equal(manager.terrainBytes, 0);
+});
+
+test("memory trim drains a previously visible job and resumes one preload after readiness", async () => {
+    const {manager, pending, released} = fixture();
+    manager.setStreamingPolicy({retainOffscreen: false, preloadOffscreen: false});
+    manager.update(position);
+    pending[2].finish();
+    await turn();
+    assert.deepEqual(released, []);
+    pending[0].finish();
+    pending[1].finish();
+    await turn();
+    assert.deepEqual(released, ["51,50"]);
+    assert.equal(pending.length, 3);
+    manager.setStreamingPolicy(undefined);
+    manager.update(position);
+    assert.equal(pending.length, 4);
+    assert.equal(pending[3].x, 51);
+    manager.update({...position, x: 3213});
+    assert.equal(pending.length, 4);
+    manager.dispose();
+});
