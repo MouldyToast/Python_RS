@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 53; // Complete texture levels, selector reads and packed geometry.
+const TERRAIN_FORMAT = 54; // Scene-lit ModelData, including merged parts and native UVs.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 11;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
@@ -100,7 +100,7 @@ export function completedCacheKey(input) {
     if (completedExclusion(input)) return;
     // NPC templates are refreshed independently on every return. The current
     // minimap floor and uploaded texture subset do not identify all-plane geometry.
-    return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, input.maxLevel,
+    return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, TERRAIN_FORMAT, input.maxLevel,
         input.textureSize, [...input.textureIdIndexMap].sort(([a], [b]) => a - b),
         input.smoothTerrain, input.minimizeDrawCalls, input.roofCutawayGeometry]);
 }

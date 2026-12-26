@@ -130,6 +130,7 @@ export class Scene {
     }
 
     light(lightX, lightY, lightZ) {
+        const end = globalThis.sceneProbe?.span("normals");
         const tiles = new Map();
         const key = (level, x, y) => (level * this.sizeX + x) * this.sizeY + y;
         const tileAt = (level, x, y) => {
@@ -163,53 +164,67 @@ export class Scene {
             this.mergeTileGeometryNormals(tile, tiles, key);
             this.lightTileGeometry(tile, lightX, lightY, lightZ);
         }
+        end?.();
     }
 
     mergeTileGeometryNormals(tile, tiles, key) {
         const mesh = part => this.staticModels.get(part?.modelKey);
-        const mergeNeighbors = (loc, width, length, floor) => {
-            for (const part of loc.models) {
-                const model = mesh(part);
-                if (!(model instanceof ModelData)) continue;
-                const baseHeight = this.getCenterHeight(tile.level, tile.x, tile.y);
-                for (let level = tile.level; level <= Math.min(this.tileHeights.length - 1, tile.level + Number(!floor)); level++) {
-                    const same = level === tile.level;
-                    for (let x = Math.max(0, tile.x - Number(!same)); x <= Math.min(this.sizeX - 1, tile.x + width); x++) {
-                        for (let y = Math.max(0, tile.y - 1); y <= Math.min(this.sizeY - 1, tile.y + length); y++) {
-                            if (same && x < tile.x + width && y < tile.y + length &&
-                                (floor || y >= tile.y || x === tile.x)) continue;
-                            const other = tiles.get(key(level, x, y));
-                            if (!other) continue;
-                            const dy = this.getCenterHeight(level, x, y) - baseHeight;
-                            const neighbors = floor ? [other.floor] : [other.wall, ...other.locs];
-                            for (const neighbor of neighbors) {
-                                if (!neighbor) continue;
-                                const large = neighbor.type === 10 || neighbor.type === 11;
-                                const dx = (neighbor.x - tile.x) * 128 + ((large ? neighbor.sizeX : 1) - width) * 64;
-                                const dz = (neighbor.y - tile.y) * 128 + ((large ? neighbor.sizeY : 1) - length) * 64;
-                                for (const otherPart of neighbor.models) {
-                                    const target = mesh(otherPart);
-                                    if (target instanceof ModelData) ModelData.mergeNormals(model, target, dx, dy, dz, same);
-                                }
-                            }
+        if (tile.wall) {
+            const [first, second] = tile.wall.models.map(mesh);
+            if (first instanceof ModelData) this.mergeLargeLocNormals(first, tile, tiles, key, 1, 1);
+            if (second instanceof ModelData) this.mergeLargeLocNormals(second, tile, tiles, key, 1, 1);
+            if (first instanceof ModelData && second instanceof ModelData)
+                ModelData.mergeNormals(first, second, 0, 0, 0, false);
+        }
+        for (const loc of tile.locs) {
+            if (loc.x !== tile.x || loc.y !== tile.y) continue;
+            const model = mesh(loc.models[0]);
+            if (!(model instanceof ModelData)) continue;
+            const large = loc.type === 10 || loc.type === 11;
+            this.mergeLargeLocNormals(model, tile, tiles, key, large ? loc.sizeX : 1, large ? loc.sizeY : 1);
+        }
+        const floor = mesh(tile.floor?.models[0]);
+        if (floor instanceof ModelData) this.mergeFloorNormals(floor, tile, tiles, key);
+    }
+
+    mergeLargeLocNormals(model, tile, tiles, key, width, length) {
+        const baseHeight = this.getCenterHeight(tile.level, tile.x, tile.y);
+        const endX = tile.x + width, endY = tile.y + length;
+        for (let level = tile.level; level <= tile.level + 1 && level < this.tileHeights.length; level++) {
+            const same = level === tile.level;
+            for (let x = Math.max(0, tile.x - Number(!same)); x <= endX && x < this.sizeX; x++) {
+                for (let y = Math.max(0, tile.y - 1); y <= endY && y < this.sizeY; y++) {
+                    if (same && x < endX && y < endY && (y >= tile.y || x === tile.x)) continue;
+                    const other = tiles.get(key(level, x, y));
+                    if (!other) continue;
+                    const dy = this.getCenterHeight(level, x, y) - baseHeight;
+                    for (const neighbor of [other.wall, ...other.locs]) {
+                        if (!neighbor) continue;
+                        const large = neighbor.type === 10 || neighbor.type === 11;
+                        const dx = (neighbor.x - tile.x) * 128 + ((large ? neighbor.sizeX : 1) - width) * 64;
+                        const dz = (neighbor.y - tile.y) * 128 + ((large ? neighbor.sizeY : 1) - length) * 64;
+                        for (const part of neighbor.models) {
+                            const target = this.staticModels.get(part.modelKey);
+                            if (target instanceof ModelData) ModelData.mergeNormals(model, target, dx, dy, dz, same);
                         }
                     }
                 }
             }
-        };
-        if (tile.wall) {
-            mergeNeighbors(tile.wall, 1, 1, false);
-            const [first, second] = tile.wall.models.map(mesh);
-            if (first instanceof ModelData && second instanceof ModelData) {
-                ModelData.mergeNormals(first, second, 0, 0, 0, false);
+        }
+    }
+
+    mergeFloorNormals(model, tile, tiles, key) {
+        const baseHeight = this.getCenterHeight(tile.level, tile.x, tile.y);
+        for (let x = tile.x; x <= tile.x + 1 && x < this.sizeX; x++) {
+            for (let y = Math.max(0, tile.y - 1); y <= tile.y + 1 && y < this.sizeY; y++) {
+                if (x === tile.x && y <= tile.y) continue;
+                const floor = tiles.get(key(tile.level, x, y))?.floor;
+                const target = this.staticModels.get(floor?.models[0].modelKey);
+                if (!(target instanceof ModelData)) continue;
+                ModelData.mergeNormals(model, target, (x - tile.x) * 128,
+                    this.getCenterHeight(tile.level, x, y) - baseHeight, (y - tile.y) * 128, true);
             }
         }
-        for (const loc of tile.locs) {
-            if (loc.x !== tile.x || loc.y !== tile.y) continue;
-            const large = loc.type === 10 || loc.type === 11;
-            mergeNeighbors(loc, large ? loc.sizeX : 1, large ? loc.sizeY : 1, false);
-        }
-        if (tile.floor) mergeNeighbors(tile.floor, 1, 1, true);
     }
 
     lightTileGeometry(tile, lightX, lightY, lightZ) {

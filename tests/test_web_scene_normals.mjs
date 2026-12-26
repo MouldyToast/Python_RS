@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { collectBorderScenery } from "../web/rs/scene/SceneNormals.js";
 import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
-import { sceneryModelLights } from "../web/rs/model/SceneryLighting.js";
+import { ModelData } from "../web/rs/model/ModelData.js";
 
 function geometry(first, second, { shared, secondLevel = 0, width = 1, height = () => 0 }) {
     const ground = {
@@ -93,11 +93,14 @@ test("native scenery shading truncates directional light before adding ambient",
         [[0, 1, 2], 76, 72],
         [[0, 2, 1], 52, 56],
     ]) {
+        const vertices = points.map(n => n * 128);
         const faces = [...indices, 127];
-        assert.equal(sceneryModelLights({ faces }, points, false).light(0, 0), smooth);
-        assert.equal(sceneryModelLights({ faces, flatFaces: { 0: true } }, points, false).light(0, 0), flat);
-        const reflected = [0, 0, 0, 1, 0, 0, 0, 0, -1];
-        assert.equal(sceneryModelLights({ faces }, reflected, true).light(0, 0), smooth);
+        const light = data => data.light(64, 768, -50, -10, -50).faceColors1[0] >> 17;
+        assert.equal(light(ModelData.fromMesh({vertices, faces})), smooth);
+        assert.equal(light(ModelData.fromMesh({vertices, faces, flatFaces: {0:true}})), flat);
+        const mirrored = ModelData.fromMesh({vertices, faces});
+        mirrored.mirror();
+        assert.equal(light(mirrored), smooth);
     }
 });
 
@@ -133,4 +136,38 @@ test("cache loc borders include static neighbors before their squares stream and
         locOverrides: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 1}],
     }, cache, signal);
     assert.deepEqual(replaced.locations, [[3, 64, 25, 10, 0, [3], 3, 1]]);
+});
+
+test("an adjacent upper floor smooths the exported lower floor without hiding or emitting its neighbour", () => {
+    const left = [64, 0, -64, 64, 0, 64, 0, -64, 0];
+    const right = [-64, 0, -64, -64, 0, 64, 0, -64, 0];
+    const upper = geometry(left, right, {shared:true, secondLevel:1});
+    const sameLevel = geometry(left, right, {shared:true});
+    assert.deepEqual(upper, sameLevel.slice(0,27));
+    assert.notDeepEqual(upper, geometry(left, right, {shared:false, secondLevel:1}));
+});
+
+test("scene lights each tile immediately and a later packet cannot merge against converted models", async () => {
+    const {Scene} = await import("../web/rs/scene/Scene.js");
+    const scene = new Scene(4,8,8);
+    function add(x, edge) {
+        const model = ModelData.fromMesh({vertices:[edge,0,0,edge,-20,0,edge,0,32],faces:[0,1,2,80]});
+        Object.assign(model,{ambient:64,contrast:768});
+        scene.staticModels.set(x,model);
+        scene.locations.push({level:0,x,y:2,type:22,models:[{modelKey:x}]});
+    }
+    add(3,64);
+    add(1,64);
+    const visit = scene.mergeTileGeometryNormals.bind(scene);
+    scene.mergeTileGeometryNormals = (tile, ...args) => {
+        if (tile.x > 1) assert.ok(scene.staticModels.get(1).faceColors3);
+        visit(tile,...args);
+    };
+    scene.light(-50,-10,-50);
+    const first = scene.staticModels.get(1);
+    add(2,-64);
+    scene.light(-50,-10,-50);
+    assert.equal(scene.staticModels.get(1),first);
+    assert.ok(first.faceColors3[0] >= 0);
+    assert.ok(scene.staticModels.get(2).faceColors3[0] >= 0);
 });

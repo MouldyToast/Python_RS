@@ -97,9 +97,10 @@ function isFloorOpening(plane, tile) {
 
 // Shaped tiles can have openings on either side of the overlay boundary.
 // Authored faces still draw when the missing faces expose below-floor scenery.
-export function findSceneryCutouts(scene, locations) {
+export function findSceneryCutouts(scene, locations, renderModels) {
     const openings = new Set();
-    for (const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] of locations) {
+    for (const placement of locations) {
+        const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] = placement;
         if (!modelIds.length) continue;
         const type = scene.types[id];
         const footprint = scene.types[baseId] ?? type;
@@ -117,7 +118,8 @@ export function findSceneryCutouts(scene, locations) {
 
         const scaleY = type.resize?.[1] ?? 128;
         const offsetY = type.offset?.[1] ?? 0;
-        const belowFloor = modelIds.some(modelId => {
+        const belowFloor = renderModels ? renderModels.get(placement)?.parts.some(
+            ({model}) => model.faceCount && model.verticesY.some(y => y > 0)) : modelIds.some(modelId => {
             const mesh = scene.models[modelId];
             if (!mesh?.faces.length) return false;
             for (let i = 1; i < mesh.vertices.length; i += 3) {

@@ -1,9 +1,11 @@
+import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
 import { BuildSteps } from "../../common/utils/BuildSteps.js";
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
+import { LocModelLoader } from "../config/loctype/LocModelLoader.js";
+import { ModelData } from "../model/ModelData.js";
 import { LocModelType } from "../config/loctype/LocModelType.js";
 import { LocEntity } from "./entity/LocEntity.js";
-import { preparedLocSequence } from "./LocPacketAnimation.js";
-import { GroupCache } from "../cache/CacheIndex.js";
+import { preparedLocSequence, scenerySequence } from "./LocPacketAnimation.js";
 import { HEIGHT_MAP_LAYERS, getTileSurfaceKind } from "../../game/scene/TileSurface.js";
 import { isInSceneLocBorder, scenerySharesNormals } from "./SceneNormals.js";
 import { getMapSquareId } from "../map/MapFileIndex.js";
@@ -15,6 +17,18 @@ function locModelShape(type) {
     if (type === 11) return 10;
     if (type >= 5 && type <= 8) return 4;
     return type;
+}
+
+export function sceneryOrientations(shape, angle) {
+    const reverse = (angle + 2) & 3;
+    switch (shape) {
+        case 11: return [angle + 4];
+        case 2: return [angle + 4, (angle + 1) & 3];
+        case 6: return [angle + 4];
+        case 7: return [reverse + 4];
+        case 8: return [angle + 4, reverse + 4];
+        default: return [angle];
+    }
 }
 
 const wallShadowCorners = [
@@ -44,15 +58,6 @@ export class SceneBuilder {
         this.locModelLoader = locModelLoader;
         this.locTypeLoader = locTypeLoader;
         this.mapFileLoader = mapFileLoader;
-        this.shadowStrengths = new GroupCache(async key => {
-            const rotation = key % 4;
-            const diagonal = (key >> 2) & 1;
-            const loc = this.locTypeLoader.load(Math.floor(key / 8));
-            const model = await this.locModelLoader.getLocModelData(loc, 10, rotation);
-            if (!model) return 0;
-            if (diagonal) model.rotate(256);
-            return Math.min(30, model.getXZRadius() >> 2);
-        }, 2048);
     }
     async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials, locUpdates = {}, baseX = 0, baseY = 0, locUpdate) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
@@ -119,19 +124,6 @@ export class SceneBuilder {
                 }
             }
         }
-        for (const loc of overrides.added.values()) {
-            const x = loc.x - baseX, y = loc.y - baseY;
-            if (x <= 0 || y <= 0 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1 ||
-                !this.locTypeLoader.load(loc.locId)) continue;
-            const bridge = !!(scene.tileRenderFlags[1][x][y] & 2);
-            const level = loc.level + Number(bridge);
-            if (level < scene.tileHeights.length) {
-                const seqId = getLocAnimationOverride(overrides, loc.locId, x, y, loc.level, loc.shape, loc.rotation);
-                await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level,
-                    seqId, seqId === undefined ? undefined : false, level, locUpdate === "door");
-                scene.locations.at(-1).added = true;
-            }
-        }
         yield;
         if (floorMaterials && !locUpdate) {
             this.addTileModels(scene, floorMaterials);
@@ -140,6 +132,7 @@ export class SceneBuilder {
         this.setFloorCollision(scene);
         if (locUpdate !== "door") scene.light(-50, -10, -50);
         scene.applyBridgeCollision();
+        await this.addLocsToBuiltScene(scene, overrides, baseX, baseY, locUpdate === "door", signal);
         return scene;
     }
     addTileModels(scene, materials) {
@@ -264,6 +257,8 @@ export class SceneBuilder {
         scene.baseX = mx * size - padding;
         scene.baseY = my * size - padding;
         scene.doorOnly = input.locUpdate === "door";
+        scene.noModels = scene.doorOnly || !!input.minimapOnly;
+        scene.locTypeLoader = this.locTypeLoader;
         const changes = input.sceneLocUpdates ?? input.locUpdates ?? {};
         const overrides = locOverridesBySlot(changes, scene.baseX, scene.baseY);
         // A deletion of a transient spawn can leave a suppression that matches
@@ -283,47 +278,54 @@ export class SceneBuilder {
                 await this.decodeRegionLocs(data, x - mx, y - my, signal, square, scene, overrides);
             }
         }
-        // Revision 243 delivers moves as deletion and addition. Apply the
-        // destination once, after all source regions, on its own bridge plane.
-        for (const loc of overrides.added.values()) {
-            const x = loc.x - scene.baseX, y = loc.y - scene.baseY;
-            if (x <= 0 || y <= 0 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1) continue;
-            const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
-            if (level >= 0 && level < Scene.MAX_LEVELS)
-                this.addSceneLoc(scene, overrides, loc.locId, x, y, level, loc.level, loc.shape, loc.rotation, true);
-        }
-        globalThis.sceneProbe?.count("shared.placements", scene.locations.length);
         endLocs?.();
         yield;
-        // Keep original render planes for SceneBuffer and its lighting pass.
+        // Keep original render planes for Scene.light and SceneBuffer.
         // Only collision links move down.
         const endProjection = globalThis.sceneProbe?.span("sharedProjection");
         this.projectSquareTerrain(scene, square, materials, true);
         if (scene.shortTerrain || scene.missingFile) square.incomplete = true;
         this.setFloorCollision(scene);
-        scene.applyBridgeCollision();
         endProjection?.();
+        if (!scene.noModels) scene.light(-50, -10, -50);
+        scene.applyBridgeCollision();
+        await this.addLocsToBuiltScene(scene, overrides, scene.baseX, scene.baseY, scene.noModels, signal, input.minimapOnly);
+        globalThis.sceneProbe?.count("shared.placements", scene.locations.length);
         yield;
         return scene;
     }
 
-    addSceneLoc(scene, overrides, id, x, y, level, serverLevel, type, rotation, added) {
-        const loc = this.locTypeLoader.load(id);
-        if (!loc) return;
-        this.addLocCollision(scene.collisionMaps[level], loc, x, y, type, rotation);
-        // Original region and local coordinates follow from base + tile.
-        // Keep the definition id until the worker records transform reads.
-        scene.locations.push({id, x, y, level, serverLevel, type, rotation, added,
-            sizeX: rotation & 1 ? loc.sizeY : loc.sizeX, sizeY: rotation & 1 ? loc.sizeX : loc.sizeY,
-            seqOverride: overrides.animations.size ?
-                getLocAnimationOverride(overrides, id, x, y, serverLevel, type, rotation) : undefined});
+    async addLocsToBuiltScene(scene, overrides, baseX, baseY, noModels, signal, skipLighting = false) {
+        if (!overrides.added.size) return;
+        for (const loc of overrides.added.values()) {
+            signal?.throwIfAborted();
+            const x = loc.x - baseX, y = loc.y - baseY;
+            if (x <= 0 || y <= 0 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1) continue;
+            await this.addLocToBuiltScene(scene, overrides, loc, x, y, noModels);
+        }
+        if (!skipLighting) scene.light(-50, -10, -50);
+    }
+
+    async addLocToBuiltScene(scene, overrides, loc, x, y, noModels) {
+        // Bridge collision is already linked. Heights and the native render
+        // placement still use the original map plane.
+        const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+        if (level < 0 || level >= scene.tileHeights.length) return;
+        const seq = getLocAnimationOverride(overrides, loc.locId, x, y, loc.level, loc.shape, loc.rotation);
+        const added = await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level,
+            seq, seq === undefined ? undefined : false, level, noModels);
+        if (added) {
+            added.serverLevel = loc.level;
+            added.added = true;
+        }
     }
 
     *corePlacements(scene) {
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
-        for (const {id, x, y, level, type, rotation} of scene.locations) {
+        for (const loc of scene.locations) {
+            const {id, x, y, level, type, rotation} = loc;
             if (isInSceneLocBorder(x - padding, y - padding)) continue;
-            yield [id, x - padding, y - padding, level, type, rotation];
+            yield [id, x - padding, y - padding, level, type, rotation, loc];
         }
     }
 
@@ -500,7 +502,7 @@ export class SceneBuilder {
         return this.projectSquareLocs(square, placements, modelIndex);
     }
 
-    projectSquareLocs(square, placements, modelIndex) {
+    projectSquareLocs(square, placements, modelIndex, projected) {
         const ids = new Set();
         const selections = new Map();
         const select = (loc, shape) => {
@@ -514,7 +516,7 @@ export class SceneBuilder {
             }
             return selections.get(key).models;
         };
-        for (const [id, x, y, level, type, rotation] of placements) {
+        for (const [id, x, y, level, type, rotation, source] of placements) {
             const loc = this.locTypeLoader.load(id);
             if (!loc) continue;
             const shape = locModelShape(type);
@@ -532,6 +534,7 @@ export class SceneBuilder {
                 placement.push(variants);
             } else if (!models.length) continue;
             square.planes[level].locations.push(placement);
+            projected?.set(placement, source);
         }
         square.modelIds = [...ids];
         return selections;
@@ -591,14 +594,9 @@ export class SceneBuilder {
                 }
             }
         }
-        for (const loc of overrides.added.values()) {
-            const x = loc.x - baseX, y = loc.y - baseY;
-            if (x <= 0 || y <= 0 || x >= span - 1 || y >= span - 1) continue;
-            const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
-            this.addLocCollision(scene.collisionMaps[level], this.locTypeLoader.load(loc.locId), x, y, loc.shape, loc.rotation);
-        }
         this.setFloorCollision(scene);
         scene.applyBridgeCollision();
+        await this.addLocsToBuiltScene(scene, overrides, baseX, baseY, true, signal, true);
         return scene.collisionMaps;
     }
 
@@ -643,20 +641,106 @@ export class SceneBuilder {
         return scene;
     }
 
-    async buildLocBorders(square, locUpdates, modelIndex, signal, shared) {
+    // Synchronous exported squares already contain resolved mesh IDs. Decode
+    // that input at the boundary and share the cache model transforms and light pass.
+    static buildProjectedScene(square, level, height, onlyPlacement, allPlanes) {
+        const pad = Scene.MAP_SQUARE_BORDER_SIZE, size = Scene.MAP_SQUARE_SIZE + pad * 2;
+        const scene = new Scene(Scene.MAX_LEVELS, size, size);
+        const sources = new Map();
+        const renderModels = new Map();
+        const heights = new Set();
+        function place(source, placement, plane, core) {
+            const [id, x, z, shape, angle, ids, parent = id, mapLevel = plane, override] = placement;
+            if (!ids?.length) return;
+            const def = source.types[id], base = source.types[parent] ?? def;
+            const sizeX = angle & 1 ? base.length : base.width;
+            const sizeY = angle & 1 ? base.width : base.length;
+            const tx = x + pad, ty = z + pad;
+            if (!scene.isWithinBounds(mapLevel, tx, ty)) return;
+            const type = locModelShape(shape);
+            const mergeNormals = onlyPlacement === null && def.mergeNormals && id === parent &&
+                (shape < 4 || shape >= 9) && scenerySequence(parent, shape, def, base, override).seqId < 0;
+            const contourGroundType = def.contourLimit ? 2 : def.contourGround ? 1 : def.groundConforming ? 4 : 0;
+            const loc = {id, models: {[type]: ids}, isRotated: def.mirror, mergeNormals,
+                contourGroundType, contourGroundParam: def.contourLimit,
+                resize: def.resize, offset: def.offset, ambient: def.ambient, contrast: def.contrast,
+                recolor: Object.entries(def.recolor ?? {}).map(pair => pair.map(Number)),
+                retexture: Object.entries(def.retexture ?? {}).map(pair => pair.map(Number))};
+            const sample = (u, v, l) => Math.round(-128 * height(u - pad, v - pad, l));
+            for (const l of contourGroundType === 4 ? [mapLevel, mapLevel + 1] : [mapLevel]) {
+                if (heights.has(l) || l >= square.planes.length) continue;
+                heights.add(l);
+                const grid = scene.tileHeights[l];
+                for (let u = 0; u <= size; u++) for (let v = 0; v <= size; v++) grid[u][v] = sample(u, v, l);
+            }
+            const entityX = tx * 128 + sizeX * 64, entityZ = ty * 128 + sizeY * 64;
+            const grid = scene.tileHeights[mapLevel];
+            const left = entityX >> 7, right = (entityX + 127) >> 7;
+            const bottom = entityZ >> 7, top = (entityZ + 127) >> 7;
+            const sceneHeight = (grid[left]?.[bottom] + grid[left]?.[top] + grid[right]?.[bottom] + grid[right]?.[top]) >> 2;
+            const contour = {heightMap: grid, heightMapAbove: scene.tileHeights[mapLevel + 1], entityX, entityZ, entityY: sceneHeight};
+            let loader = sources.get(source);
+            if (!loader) {
+                loader = new LocModelLoader({getModel: id => source.models?.[id] && ModelData.fromMesh(source.models[id])});
+                sources.set(source, loader);
+            }
+            const models = [];
+            for (const rotation of sceneryOrientations(shape, angle)) {
+                const model = loader.getModel(loc, type, rotation, contour);
+                if (!model) continue;
+                const modelKey = scene.staticModels.size;
+                scene.staticModels.set(modelKey, model);
+                models.push({modelKey, rotation, sceneHeight});
+            }
+            scene.locations.push({x: tx, y: ty, level: mapLevel, type: shape, sizeX, sizeY, models});
+            if (core) renderModels.set(placement, {parts: models});
+        }
+        for (const [index, placement] of square.planes[level].locations.entries()) {
+            if (onlyPlacement === null || index === onlyPlacement) place(square, placement, level, true);
+        }
+        if (onlyPlacement === null) {
+            // Single-floor exports still receive light from adjacent floors.
+            // Resolved visible placements are already present on the active floor.
+            if (!allPlanes) {
+                const adjacent = new Set();
+                for (const plane of heights) {
+                    if (plane > 0) adjacent.add(plane - 1);
+                    if (plane + 1 < square.planes.length) adjacent.add(plane + 1);
+                }
+                adjacent.delete(level);
+                for (const plane of adjacent) {
+                    for (const placement of square.planes[plane].locations ?? []) {
+                        const [id, x, z, shape] = placement;
+                        if (!scenerySharesNormals(square.types[id], shape)) continue;
+                        if (!sceneryVisibleOnLevel(square, level, plane, x * 64 + z)) place(square, placement, plane, false);
+                    }
+                }
+            }
+            for (const border of square.normalBorders ?? []) {
+                for (const placement of border.locations) place(border, placement, level, false);
+            }
+            scene.light(-50, -10, -50);
+        }
+        for (const {parts} of renderModels.values()) {
+            for (const part of parts) part.model = scene.staticModels.get(part.modelKey);
+        }
+        return renderModels;
+    }
+
+    async buildLocBorders(square, locUpdates, modelIndex, signal) {
         // Match SceneBuilder.decodeLocs in the padded TSPS scene. The outermost
         // tile is reserved for height/shadow sampling.
         const [mx, mz] = square.square;
         const size = Scene.MAP_SQUARE_SIZE;
         const border = Scene.MAP_SQUARE_BORDER_SIZE;
         const span = size + 2 * border;
-        const overrides = shared ? undefined : locOverridesBySlot(locUpdates, mx * size, mz * size);
+        const overrides = locOverridesBySlot(locUpdates, mx * size, mz * size);
         const locations = [], types = {};
         const ids = new Set();
         const bridge = (x, z) => square.terrainBorderBridges[(z + border) * span + x + border];
-        const append = (id, x, z, level, shape, rotation, serverLevel, seqOverride) => {
-            if (level >= Scene.MAX_LEVELS || (shared ? seqOverride :
-                getLocAnimationOverride(overrides, id, x, z, serverLevel, shape, rotation)) >= 0) return;
+        const append = (id, x, z, level, shape, rotation, serverLevel) => {
+            if (level >= Scene.MAX_LEVELS ||
+                getLocAnimationOverride(overrides, id, x, z, serverLevel, shape, rotation) >= 0) return;
             const loc = this.locTypeLoader.load(id);
             const type = loc?.squareType();
             if (!type || !scenerySharesNormals(type, shape)) return;
@@ -666,14 +750,6 @@ export class SceneBuilder {
             types[id] = type;
             for (const model of modelIds) ids.add(model);
         };
-        if (shared) {
-            for (const loc of shared.locations) {
-                const x = loc.x - border, z = loc.y - border;
-                if (isInSceneLocBorder(x, z))
-                    append(loc.id, x, z, loc.level, loc.type, loc.rotation, loc.serverLevel, loc.seqOverride);
-            }
-            return {locations, types, modelIds: [...ids]};
-        }
         const regions = [];
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
             for (let z = Math.max(0, mz - 1); z <= Math.min(255, mz + 1); z++) {
@@ -713,8 +789,8 @@ export class SceneBuilder {
         }
     }
 
-    // Shadow casters use raw cache placements, even when a live slot edit
-    // suppresses its mesh. Large footprints can reach in from outside the grid.
+    // The archive-only shadow export has no live overrides. The shared
+    // scene casts shadows only for placements admitted before bridge linking.
     async decodeRegionLocs(data, dx, dy, signal, square, scene, overrides) {
         const size = Scene.MAP_SQUARE_SIZE;
         const span = size + 3;
@@ -733,6 +809,7 @@ export class SceneBuilder {
         for (const [id, localX, localY, level, type, rotation] of locationRecords(data, scene ? "shared" : "shadows")) {
             if (level < 0 || level >= Scene.MAX_LEVELS) throw new Error("Invalid location plane");
             const x = localX + dx * size, y = localY + dy * size;
+            let placed;
             if (scene && x > -padding && y > -padding && x < size + padding - 1 && y < size + padding - 1) {
                 const sx = x + padding, sy = y + padding;
                 const serverLevel = level - Number(!!(scene.tileRenderFlags[1][sx][sy] & 2));
@@ -743,10 +820,19 @@ export class SceneBuilder {
                 }
                 if ((!overrides.added.size && !overrides.removed.size) ||
                     !isLocSuppressed(overrides, id, sx, sy, serverLevel, type, rotation)) {
-                    this.addSceneLoc(scene, overrides, id, sx, sy, level, serverLevel, type, rotation, false);
+                    signal.throwIfAborted();
+                    const seq = getLocAnimationOverride(overrides, id, sx, sy, serverLevel, type, rotation);
+                    placed = await this.addLoc(scene, level, sx, sy, id, type, rotation, level,
+                        seq, seq === undefined ? undefined : false, level, scene.noModels);
+                    if (placed) {
+                        placed.serverLevel = serverLevel;
+                        placed.added = false;
+                    }
+                } else {
+                    continue;
                 }
             }
-            if (scene?.doorOnly) continue;
+            if (scene && (!placed || scene.noModels)) continue;
             if (type !== 0 && type !== 1 && type !== 3 && type !== 10 && type !== 11) continue;
             const low = scene ? -padding : -1, high = size - low;
             if (x > high || y > high) continue;
@@ -761,8 +847,11 @@ export class SceneBuilder {
             const endY = y + (rotation & 1 ? loc.sizeX : loc.sizeY);
             if (endX < low || endY < low) continue;
             signal.throwIfAborted();
-            const strength = loc.seqId !== -1 || loc.transforms || loc.mergeNormals ? 15 :
-                await this.shadowStrengths.get(id * 8 + (type - 10) * 4 + rotation);
+            let model = scene?.staticModels.get(placed.models[0].modelKey);
+            if (!scene && loc.seqId === -1 && !loc.transforms && !loc.mergeNormals) {
+                model = await this.locModelLoader.getModel(loc, 10, rotation + (type === 11 ? 4 : 0));
+            }
+            const strength = model?.faceColors3 ? Math.min(30, model.getXZRadius() >> 2) : 15;
             for (let u = Math.max(low, x); u <= Math.min(endX, high); u++) {
                 for (let v = Math.max(low, y); v <= Math.min(endY, high); v++) write(level, u, v, strength);
             }
@@ -809,6 +898,7 @@ export class SceneBuilder {
 
     async addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level, entitiesOnly = false) {
         const locType = this.locTypeLoader.load(id);
+        if (!locType) return;
         this.addLocCollision(scene.collisionMaps[collisionLevel], locType, x, y, type, rotation);
         const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
         const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
@@ -824,28 +914,10 @@ export class SceneBuilder {
 
         // Keep both model requests for paired walls and diagonal decorations in draw order.
         const modelType = locModelShape(type);
-        let rotations = [rotation];
-        switch (type) {
-            case 2:
-                rotations = [rotation + 4, (rotation + 1) & 3];
-                break;
-            case 5:
-            case 6:
-            case 7:
-            case 8: {
-                const insideRotation = ((rotation + 2) & 3) + 4;
-                if (type === 6) rotations = [rotation + 4];
-                if (type === 7) rotations = [insideRotation];
-                if (type === 8) rotations = [rotation + 4, insideRotation];
-                break;
-            }
-            case 11:
-                rotations = [rotation + 4];
-                break;
-        }
+        const rotations = sceneryOrientations(type, rotation);
         const seqId = seqOverride ?? locType.seqId ?? -1;
         const seqRandomStart = seqRandomStartOverride ?? locType.seqRandomStart ?? true;
-        const isEntity = entitiesOnly || seqId !== -1 || (seqOverride === undefined && preparedLocSequence(id, type) !== undefined) ||
+        const isEntity = entitiesOnly || seqId !== -1 || preparedLocSequence(id, type) !== undefined ||
             locType.transforms !== undefined;
         const models = [];
         const entityX = (x << 7) + (sizeX << 6), entityZ = (y << 7) + (sizeY << 6);
@@ -858,10 +930,11 @@ export class SceneBuilder {
             const part = { type: modelType, rotation: modelRotation };
             if (locType.models?.[modelType]?.length) {
                 const key = (id * 64 + modelType) * 8 + modelRotation;
-                const model = await this.locModelLoader.getModel({...locType, id}, modelType, modelRotation, {
+                const model = await this.locModelLoader.getModel(locType.id === id ? locType : {...locType, id}, modelType, modelRotation, {
                     heightMap: heights, heightMapAbove: scene.tileHeights[heightLevel + 1],
                     entityX, entityY: centerHeight, entityZ,
                 });
+                if (!model) scene.missingModel = true;
                 if (model) {
                     part.modelKey = locType.mergeNormals || model.contourVerticesY ? -(scene.staticModels.size + 1) : key;
                     scene.staticModels.set(part.modelKey, model);
@@ -869,11 +942,13 @@ export class SceneBuilder {
             }
             models.push(part);
         }
-        scene.locations.push({
+        const placement = {
             id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight, seqOverride,
             entityX, entityZ, sizeX, sizeY,
             models,
-        });
+        };
+        scene.locations.push(placement);
+        return placement;
     }
 
     async loadInstanceRegionArchives(templateChunks, signal) {

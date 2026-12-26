@@ -88,7 +88,7 @@ export function farFaceHasArea(a, b, c) {
 
 export function simplifyFarModel(part, origin) {
     const {mesh, points, contouredY} = part;
-    if (contouredY || mesh.faces.length < 16) return part;
+    if (contouredY || (mesh.faceCount ?? mesh.faces.length / 4) < 4) return part;
     const vertices = [];
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     // Restore model-local cache units before assigning 32-unit cells.
@@ -110,8 +110,16 @@ export function simplifyFarModel(part, origin) {
     }
     if (![...groups.values()].some(group => group.length > 1)) return part;
     const hidden = new Set(part.hidden);
-    for (let i = 0; i < mesh.faces.length / 4; i++) if (mesh.hiddenFaces?.[i]) hidden.add(i);
-    if (!isClosedMesh(vertices, mesh.faces, hidden)) return part;
+    const faces = mesh.faces ?? [];
+    if (!mesh.faces) {
+        for (let f = 0; f < mesh.faceCount; f++) {
+            faces.push(mesh.indices1[f], mesh.indices2[f], mesh.indices3[f], mesh.faceColors[f]);
+            if (mesh.faceColors3[f] === -2) hidden.add(f);
+        }
+    } else {
+        for (let i = 0; i < faces.length / 4; i++) if (mesh.hiddenFaces?.[i]) hidden.add(i);
+    }
+    if (!isClosedMesh(vertices, faces, hidden)) return part;
     const reduced = points.slice();
     for (const group of groups.values()) {
         if (group.length < 2) continue;
@@ -123,7 +131,6 @@ export function simplifyFarModel(part, origin) {
             }
         }
     }
-    const faces = mesh.faces;
     for (let i = 0; i < faces.length; i += 4) {
         if (!farFaceHasArea(vertices[faces[i]], vertices[faces[i+1]], vertices[faces[i+2]])) hidden.add(i / 4);
     }

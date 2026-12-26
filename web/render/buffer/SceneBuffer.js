@@ -346,7 +346,7 @@ export class SceneBuffer {
             target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane, ...(allPlanes ? {planeCullLevel: level} : {})});
         }
         const endCutouts = globalThis.sceneProbe?.span("gapCutouts");
-        const sceneryCutouts = fillTerrainGaps && level === 0 ? findSceneryCutouts(scene, groundLocations) : null;
+        const sceneryCutouts = fillTerrainGaps && level === 0 ? findSceneryCutouts(scene, groundLocations, sharedScene?.renderModels) : null;
         endCutouts?.();
         const floorLevels = [level];
         if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {

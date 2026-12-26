@@ -47,43 +47,20 @@ export class ModelHashBuffer {
     }
 }
 
-// Include topology, colors, face rules and texture mapping once per source mesh.
+// Keep the existing mesh and placement signature split. Transformations
+// and lighting are already reflected in the extracted model arrays.
 export function getMeshSignature(buffer, mesh) {
-    const faces = values => values && Object.entries(values).flatMap(([face, value]) => [Number(face), value]);
-    const materials = Object.entries(mesh.materials).flatMap(([face, mapping]) => [Number(face), ...mapping]);
-    return buffer.hash([mesh.faces, faces(mesh.facePriorities), faces(mesh.faceOpacities), faces(mesh.hiddenFaces), faces(mesh.flatFaces),
-        mesh.posedColors, mesh.posedUvs, materials, [Number(!!mesh.hasFaceSkins)]]);
+    return buffer.hash([mesh.indices1, mesh.indices2, mesh.indices3, mesh.faceColors,
+        mesh.faceRenderPriorities, mesh.faceAlphas, mesh.faceTextures, mesh.uvs, [Number(!!mesh.faceSkins)]]);
 }
 
-// Positions and final lighting can change when adjacent placements contribute normals.
 export function getModelSignature(buffer, part, origin) {
-    const {points, restPoints, mirrored, contouredY, hidden, lights} = part;
-    const vertexLights = new Int32Array(lights.counts.length);
-    for (let vertex = 0; vertex < vertexLights.length; vertex++) vertexLights[vertex] = lights.vertexLight(vertex);
-    // Keep the signature independent of which placement appears first.
+    const {points, contouredY, hidden, mesh} = part;
     const local = origin ? points.map((v, i) => v - origin[i % 3]) : points;
-    return buffer.hash([local, restPoints === points ? null : restPoints, contouredY,
-        lights.faceLights, vertexLights, hidden && [...hidden], [Number(mirrored)]]);
+    return buffer.hash([local, contouredY, mesh.faceColors1, mesh.faceColors2, mesh.faceColors3, hidden && [...hidden]]);
 }
 
-
-// In the native scenery path the model identity is local to the model.
-// Placement height and post-placement contour vertices do not split a group.
-export function getModelHash(buffer, part, type) {
-    const {mesh, local, lights, mirrored} = part;
-    const faceColors = [], faceTextures = [], faceAlphas = [];
-    const shaded = [[], [], []];
-    for (let i = 0; i < mesh.faces.length; i += 4) {
-        const face = i / 4;
-        const color = mesh.faces[i + 3];
-        const texture = mesh.materials?.[face]?.[0] ?? -1;
-        faceColors.push(type.recolor?.[color] ?? color);
-        faceTextures.push(type.retexture?.[texture] ?? texture);
-        faceAlphas.push(255 - (mesh.faceOpacities?.[face] ?? 255));
-        for (let corner = 0; corner < 3; corner++) {
-            const index = mesh.faces[i + (mirrored ? 2 - corner : corner)];
-            shaded[corner].push(lights.light(face, index));
-        }
-    }
-    return buffer.hash([local, faceColors, ...shaded, faceAlphas, faceTextures]);
+export function getModelHash(buffer, mesh) {
+    return buffer.hash([mesh.verticesX, mesh.verticesY, mesh.verticesZ, mesh.faceColors,
+        mesh.faceColors1, mesh.faceColors2, mesh.faceColors3, mesh.faceAlphas, mesh.faceTextures]);
 }

@@ -1,6 +1,5 @@
 import { Scene } from "./rs/scene/Scene.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
-import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
 import { compressPriority } from "./render/buffer/VertexBuffer.js";
 import { clampModelLight, faceColor } from "./rs/util/ColorUtil.js";
 import { textureCoordinates } from "./rs/model/TextureMapper.js";
@@ -132,7 +131,7 @@ export function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
     return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
 }
 
-export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false, tracked) {
+export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false, tracked, selected) {
     const overrides = locAnimationOverrides.length
         ? locOverridesBySlot({locAnimationOverrides}, scene.square[0] * 64, scene.square[1] * 64)
         : undefined;
@@ -142,7 +141,8 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
     const mapLevels = allPlanes || level === 0 ? scene.planes.map((_, mapLevel) => mapLevel) :
         [level, level + 1].filter(mapLevel => mapLevel < scene.planes.length);
     for (const mapLevel of mapLevels) {
-        for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
+        for (const placement of scene.planes[mapLevel].locations) {
+            const [id, x, z, shape, angle, baseModels, models] = placement;
             const tile = x * 64 + z;
             if (!allPlanes && !sceneryVisibleOnLevel(scene, level, mapLevel, tile)) continue;
             const bridge = !!(scene.planes[1]?.renderFlags?.[tile] & 2);
@@ -151,6 +151,7 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
             if (!models) {
                 locations.push([id, x, z, shape, angle, baseModels, id, mapLevel]);
                 if (seqOverride !== undefined) locations.at(-1).push(seqOverride);
+                selected?.(placement, locations.at(-1));
                 continue;
             }
             const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
@@ -162,6 +163,7 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
             if (modelIds?.length) {
                 locations.push([target, x, z, shape, angle, modelIds, id, mapLevel]);
                 if (seqOverride !== undefined) locations.at(-1).push(seqOverride);
+                selected?.(placement, locations.at(-1));
             }
         }
     }

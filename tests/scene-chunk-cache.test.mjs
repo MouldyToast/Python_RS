@@ -424,28 +424,26 @@ test("rigid model signatures are shared across chunks while placement height rem
 
 test("ordinary placements share local lighting before contouring but merged normals stay independent", async () => {
     const {LocModelLoader} = await import("../web/rs/config/loctype/LocModelLoader.js");
-    const loader = new LocModelLoader();
-    const get = (origin, rotation = 0, shared = false, definition = type) =>
-        loader.getSceneModel(model, definition, 10, rotation, origin, shared);
-    const a = get([0,0,0]), b = get([4,1,8]);
-    assert.equal(a.lighting, b.lighting);
-    assert.notEqual(a.points, b.points);
-    assert.deepEqual(b.points, a.points.map((value, i) => value + [4,1,8][i % 3]));
-    assert.notEqual(get([0,0,0], 1).lighting, a.lighting);
-    assert.notEqual(get([0,0,0], 0, false, {...type, ambient: 12}).lighting, a.lighting);
-    const merged = get([0,0,0], 0, true);
-    assert.notEqual(merged.lighting, a.lighting);
-    const other = get([0,0,0], 0, true);
-    assert.notEqual(merged.lighting, other.lighting);
-    assert.equal(merged.local, other.local);
-    assert.equal(merged.lighting.projected, other.lighting.projected);
-    const before = other.lighting.vertexLight(0);
-    merged.lighting.add(0, {projected:[1000000], counts:[1]}, 0);
-    assert.notEqual(merged.lighting.vertexLight(0), before);
-    assert.equal(other.lighting.vertexLight(0), before);
-    assert.equal(a.lighting.vertexLight(0), before);
+    const {ModelData} = await import("../web/rs/model/ModelData.js");
+    const loader = new LocModelLoader({getModel: () => ModelData.fromMesh(model)});
+    const type = {id: 1, models: {10:[1]}};
+    const a = await loader.getModel(type, 10, 0);
+    assert.equal(await loader.getModel(type, 10, 0), a);
+    assert.notEqual(await loader.getModel(type, 10, 1), a);
+    assert.notEqual(await loader.getModel({...type, id:2, ambient:12}, 10, 0), a);
+    const shared = {...type, id:3, mergeNormals:true};
+    const first = await loader.getModel(shared, 10, 0);
+    const other = await loader.getModel(shared, 10, 0);
+    assert.notEqual(first, other);
+    assert.equal(first.normals, other.normals);
+    assert.equal(first.verticesX, other.verticesX);
+    ModelData.mergeNormals(first, first.copy(), 0, 0, 0, true);
+    assert.equal(first.faceRenderTypes[0], 2);
+    assert.equal(other.faceRenderTypes, undefined);
+    assert.equal(other.mergedNormals, undefined);
+    assert.equal((await loader.getModel(shared, 10, 0)).mergedNormals, undefined);
     loader.clearCache();
-    assert.notEqual(get([0,0,0]).lighting, a.lighting);
+    assert.notEqual(await loader.getModel(type, 10, 0), a);
 });
 
 test("roof masks cut one upper tile in both terrain and scenery draw lists", async () => {

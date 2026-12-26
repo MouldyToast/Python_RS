@@ -255,7 +255,7 @@ def fragment_jobs(requests, replies, page):
                 values.update(geometry=geometry, models=model_state(counts), seed=seed_path(counts),
                               evicted=r.get("returnAfterEviction"), far=r.get("far"))
             for phase in ("mesh.read", "mesh.validation", "mesh.write", "seed.read", "sourcePrepare", "modelLookup",
-                          "mergeModelPrep", "modelGroups", "chunkSignatures", "locFaces", "locBuffers",
+                          "modelDecode", "mergeModelPrep", "modelGroups", "chunkSignatures", "locFaces", "locBuffers",
                           "locFinalize", "normals", "geometry"):
                 if phase in times:
                     values[phase + "Ms"] = times[phase]

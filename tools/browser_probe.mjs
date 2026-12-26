@@ -48,7 +48,7 @@ class Metrics {
     peak(name, n) { this.counts[name] = Math.max(n, this.counts[name] ?? 0); }
     group(cache, id) {
         if (cache.probeLayer) this.count(cache.probeLayer +
-            (cache.entries.has(id) ? ".hit" : cache.pending.has(id) ? ".pending" : ".miss"));
+            ((cache.modelDataCache ?? cache.entries).has(id) ? ".hit" : cache.pending?.has(id) ? ".pending" : ".miss"));
     }
 }
 
@@ -74,8 +74,13 @@ export class WorkerProbe {
         if (seen.has(id)) return;
         if (seen.size >= 4096) return this.peak("model.truncated", 1);
         seen.add(id);
-        this.count(cache.entries.has(id) ? "model.firstHit" :
-            cache.pending.has(id) ? "model.firstPending" : "model.firstMiss");
+        this.count((cache.modelDataCache ?? cache.entries).has(id) ? "model.firstHit" :
+            cache.pending?.has(id) ? "model.firstPending" : "model.firstMiss");
+    }
+
+    modelReuse(loader, id) {
+        this.peak("model.retained", loader.modelDataCache.size);
+        if (!this.load?.models?.has(id)) this.group(loader, id);
     }
 
     receive(id, operation) {

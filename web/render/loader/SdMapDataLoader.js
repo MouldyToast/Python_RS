@@ -11,12 +11,8 @@ import { ModelHashBuffer, getModelHash, getMeshSignature, getModelSignature } fr
 import { SceneChunkCache } from "./SceneChunkCache.js";
 import { ContourGroundType, SceneBuffer, geometryBounds, mergeBounds, indexTerrain } from "../buffer/SceneBuffer.js";
 import { BuildSteps, finishBuild } from "../../common/utils/BuildSteps.js";
-import { sceneryVisibleOnLevel, squareHeight } from "../../scene_geometry.js";
-import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
-import { mergeSceneNormals, scenerySharesNormals } from "../../rs/scene/SceneNormals.js";
-import { adjustHslLight, clampModelLight } from "../../rs/util/ColorUtil.js";
+import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { compressPriority } from "../buffer/VertexBuffer.js";
-import { textureCoordinates } from "../../rs/model/TextureMapper.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
 import { isRoofLocModelType, isDoorLocType, isLowDetail, getLocPlaneCullLevel, getSceneLocs, isLowDetailInstanceLoc, markRoofGeometry } from "../loc/SceneLocs.js";
@@ -25,6 +21,7 @@ import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
+import { SceneBuilder, sceneryOrientations } from "../../rs/scene/SceneBuilder.js";
 import { Scene } from "../../rs/scene/Scene.js";
 import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
 import {
@@ -271,7 +268,7 @@ function animationGroupKey(type, entity) {
     return [type.id, entity.type, entity.rotation, entity.seqId].join(",");
 }
 
-export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false, {locUpdate, residentAnimations} = {}) {
+export async function addLocEntities(scene, builder, vars = {}, signal, transparentTextures = new Set(), smooth = false, {locUpdate, residentAnimations, selected, farOnly} = {}) {
     const loader = builder.locTypeLoader;
     const varManager = VarManager.fromSceneryVars(vars);
     scene.sceneModels = [];
@@ -281,6 +278,8 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
     const groups = new Map();
     scene.residentLocAnimations = [];
     for (const placement of scene.locations) {
+        const shown = selected?.get(placement);
+        if (selected && !shown) continue;
         for (const entity of placement.models) {
             if (!(entity instanceof LocEntity)) continue;
             signal?.throwIfAborted();
@@ -288,7 +287,7 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
             let type = parent;
             let animatedEntity = entity;
             if (parent.transforms) {
-                type = parent.transform(varManager, loader);
+                type = shown ? loader.load(shown[0]) : parent.transform(varManager, loader);
                 if (!type) continue;
                 const source = defaultLocSequence(type) !== -1 ? type : parent;
                 animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
@@ -302,9 +301,9 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                 animatedEntity = new LocEntity(entity.id, entity.type, entity.rotation, entity.level,
                     entity.tileX, entity.tileY, prepared, false);
             }
-            const isDoor = animatedEntity.seqId === -1 && isDoorLocType(type);
+            const isDoor = isDoorLocType(type);
             if ((locUpdate === "door" && !isDoor) || (locUpdate === "loc" && isDoor)) continue;
-            if ((isDoor || animatedEntity.seqId === -1) && type.models?.[entity.type]?.length) {
+            if ((selected || isDoor || animatedEntity.seqId === -1) && type.models?.[entity.type]?.length) {
                 const swap = entity.rotation === 1 || entity.rotation === 3;
                 const width = swap ? parent.sizeY : parent.sizeX;
                 const length = swap ? parent.sizeX : parent.sizeY;
@@ -319,15 +318,21 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                 const model = await builder.locModelLoader.getModelAnimated(type, entity.type, entity.rotation,
                     -1, -1, {heightMap: heights, heightMapAbove: scene.tileHeights[entity.level + 1],
                         entityX: (x << 7) + (width << 6), entityY: sceneHeight, entityZ: (y << 7) + (length << 6)});
+                if (!model) scene.missingModel = true;
                 if (model) {
                     const target = isDoor ? scene.doorSceneModels : scene.sceneModels;
-                    target.push({entity, placement, model, interactId: type.id, sceneHeight,
+                    const sequence = {seqId: animatedEntity.seqId, seqRandomStart: animatedEntity.seqRandomStart,
+                        prepared: prepared !== undefined};
+                    target.push({entity, placement, model, sequence, interactId: type.id, sceneHeight,
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
             const loc = {placement, part: entity, entity: animatedEntity, interactId: type.id, preparedOrigin: prepared === undefined
                 ? undefined : {tileX: entity.tileX, tileY: entity.tileY, shape: entity.type}};
             resolved.push(loc);
+            // Ordinary tracks are keyed by the installed placement index. Group
+            // their frames before packing, then attach the writer's final spans.
+            if (selected || farOnly) continue;
             if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
                 const key = animationGroupKey(type, animatedEntity);
                 loc.geometryKey = [placement.x, placement.y, placement.level, entity.id, key].join(",");
@@ -465,17 +470,6 @@ export function applySquareLocs(scene, locs) {
         textureScrolls: {...scene.textureScrolls, ...locs.textureScrolls}};
 }
 
-export function sceneryOrientations(shape, angle) {
-    const reverse = (angle + 2) & 3;
-    switch (shape) {
-        case 2: return [angle + 4, (angle + 1) & 3];
-        case 6: return [angle + 4];
-        case 7: return [reverse + 4];
-        case 8: return [angle + 4, reverse + 4];
-        default: return [angle];
-    }
-}
-
 // The padded grid stores signed cache heights. Match the surface texture
 // and keep the existing clamped fallback outside the six-tile border.
 function heightSampler(scene, level, heights, sharedScene) {
@@ -583,126 +577,10 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         }
     }
     const animatedLocations = [];
-    const belongsToGroup = ([id, , , , , , , , seqOverride]) => locGroup === "all" ||
-        (!(seqOverride >= 0) && isDoorLocType(scene.types[id])) === (locGroup === "door");
+    const belongsToGroup = ([id]) => locGroup === "all" || isDoorLocType(scene.types[id]) === (locGroup === "door");
+    const renderModels = sharedScene?.renderModels ?? (locations.length
+        ? SceneBuilder.buildProjectedScene(scene, level, height, onlyPlacement, allPlanes) : new Map());
     const {wallDisplacements, diagonalWalls} = sharedScene?.walls ?? wallOffsets(scene, level);
-    const locModelLoader = sharedScene?.models ?? new LocModelLoader();
-    function preparePlacement(placement, shared = false, source = scene) {
-        const parts = [];
-        const [id, x, z, shape, angle, modelIds, baseId = id, mapLevel = level, seqOverride] = placement;
-        const cornerHeight = cornerSamplers.get(mapLevel) ?? ((x, z) => height(x, z, mapLevel));
-        const type = source.types[id];
-        const footprint = source.types[baseId] ?? type;
-        const [width, length] = angle % 2 ? [footprint.length, footprint.width] : [footprint.width, footprint.length];
-        const centerX = x + width / 2, centerZ = z + length / 2;
-        let cx = centerX, cz = centerZ;
-        if (shape >= 4 && shape <= 8) {
-            const tile = (mapLevel * 64 + x) * 64 + z;
-            const [dx, dz] = decorationOffset(shape, angle, wallDisplacements.get(tile), diagonalWalls.get(tile));
-            cx += dx / 128;
-            cz += dz / 128;
-        }
-        const animated = scenerySequence(baseId, shape, type, footprint, seqOverride).seqId >= 0;
-        // Sample the grid points around the center of the rotated footprint.
-        const base = centerHeight(centerX, centerZ, cornerHeight);
-        // Scene.getDeltaHeight uses the placement's anchor tile even when the
-        // rendered model height is sampled at the center of a larger footprint.
-        const mergeYShift = shared ? Math.ceil(128 * (cornerHeight(x, z) + cornerHeight(x + 1, z) +
-            cornerHeight(x, z + 1) + cornerHeight(x + 1, z + 1)) / 4) - base * 128 : 0;
-        const origin = [cx - 32, base - 1.5, cz - 32];
-        const scaleY = type.resize[1], offsetY = type.offset[1];
-        const contourLimit = type.contourLimit ?? 0;
-        for (const orientation of sceneryOrientations(shape, angle)) {
-            let minModelY = 0;
-            if (contourLimit) {
-                for (const modelId of modelIds) {
-                    const coordinates = source.models[modelId].vertices;
-                    for (let i = 1; i < coordinates.length; i += 3) {
-                        const y = coordinates[i];
-                        minModelY = Math.min(minModelY, Math.trunc(y * scaleY / 128) + offsetY);
-                    }
-                }
-            }
-            for (const modelId of modelIds) {
-                const mesh = source.models[modelId];
-                const {mirrored, points, lighting, local} = locModelLoader.getSceneModel(
-                    mesh, type, shape, orientation, origin, shared);
-                const contouredY = type.contourGround || contourLimit ? new Float64Array(points.length / 3) : null;
-                if (contouredY) {
-                    for (let i = 0; i < points.length; i += 3) {
-                        contouredY[i / 3] = points[i + 1];
-                        const modelY = (base - 1.5 - points[i + 1]) * 128;
-                        let weight = 1;
-                        if (contourLimit) {
-                            const ratio = ((modelY << 16) / minModelY) | 0;
-                            if (ratio >= contourLimit) continue;
-                            weight = (contourLimit - ratio) / contourLimit;
-                        }
-                        const px = points[i] + 32 - (cx - centerX);
-                        const pz = points[i + 2] + 32 - (cz - centerZ);
-                        const tileX = Math.floor(px), tileZ = Math.floor(pz);
-                        const u = px - tileX, v = pz - tileZ;
-                        // The cache renderer rounds downward at each step in its Y-down space.
-                        const south = Math.ceil(128 * (cornerHeight(tileX, tileZ) * (1 - u) +
-                            cornerHeight(tileX + 1, tileZ) * u));
-                        const north = Math.ceil(128 * (cornerHeight(tileX, tileZ + 1) * (1 - u) +
-                            cornerHeight(tileX + 1, tileZ + 1) * u));
-                        const sampled = Math.ceil(south * (1 - v) + north * v);
-                        // The contoured model stores the result as a signed integer in Y-down units.
-                        const vertexY = Math.trunc(modelY + (base * 128 - sampled) * weight);
-                        contouredY[i / 3] = base - 1.5 - vertexY / 128;
-                    }
-                }
-                parts.push({
-                    mesh, points, restPoints: points, local, mirrored, contouredY, orientation, mergeYShift,
-                    normals: shared ? lighting : null,
-                    lights: lighting,
-                    hidden: shared ? new Set() : null,
-                });
-            }
-        }
-        return {
-            parts, type, animated, x, z, level: mapLevel, sceneX: cx * 128, sceneZ: cz * 128,
-            origin,
-            planeCullLevel: source === scene ? getLocPlaneCullLevel(scene, mapLevel, x, z, shape) : mapLevel,
-            lowDetail: source === scene && isLowDetail(scene.planes[mapLevel], x, z, type, shape),
-            floor: shape === 22, corner: shape === 2,
-            width: shape === 10 || shape === 11 ? width : 1,
-            length: shape === 10 || shape === 11 ? length : 1,
-        };
-    }
-
-    const sharedPlacements = new Map();
-    if (onlyPlacement === null) {
-        function sharesNormals([id, , , shape, , , baseId = id]) {
-            return baseId === id && scenerySharesNormals(scene.types[id], shape);
-        }
-
-        const endModels = globalThis.sceneProbe?.span("mergeModelPrep");
-        for (const [index, placement] of locations.entries()) {
-            if (belongsToGroup(placement) && sharesNormals(placement)) sharedPlacements.set(index, preparePlacement(placement, true));
-        }
-        if (sharedPlacements.size) {
-            const neighbors = [...sharedPlacements.values()];
-            const adjacentLevels = new Set(neighbors.flatMap(({ level }) => [level - 1, level + 1]));
-            adjacentLevels.delete(level); // This plane has already been resolved.
-            for (const mapLevel of adjacentLevels) {
-                for (const [id, x, z, shape, angle, models] of scene.planes[mapLevel]?.locations ?? []) {
-                    // Visible placements already appear in the resolved list.
-                    if (sceneryVisibleOnLevel(scene, level, mapLevel, x * 64 + z)) continue;
-                    const placement = [id, x, z, shape, angle, models, id, mapLevel];
-                    if (belongsToGroup(placement) && sharesNormals(placement)) neighbors.push(preparePlacement(placement, true));
-                }
-            }
-            for (const border of scene.normalBorders ?? []) {
-                for (const placement of border.locations) neighbors.push(preparePlacement(placement, true, border));
-            }
-            endModels?.();
-            const endNormals = globalThis.sceneProbe?.span("normals");
-            mergeSceneNormals(neighbors);
-            endNormals?.();
-        } else endModels?.();
-    }
 
     const modelHashes = new WeakMap();
     const commandModels = new WeakMap();
@@ -712,10 +590,10 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         const {level, planeCullLevel, sceneX, sceneZ, lowDetail, doubleSided, type, parts} = model;
         const shape = model.placement[3];
         const modelKey = parts.map(part => {
-            let hash = modelHashes.get(part.lights);
+            let hash = modelHashes.get(part.mesh);
             if (hash === undefined) {
-                hash = getModelHash(modelHashBuf, part, type);
-                modelHashes.set(part.lights, hash);
+                hash = getModelHash(modelHashBuf, part.mesh);
+                modelHashes.set(part.mesh, hash);
             }
             return hash;
         }).join(",");
@@ -735,7 +613,36 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     function* sceneModels() {
         for (const [index, placement] of locations.entries()) {
             if (onlyPlacement !== null ? index !== onlyPlacement : !belongsToGroup(placement)) continue;
-            const model = sharedPlacements.get(index) ?? preparePlacement(placement);
+            const record = renderModels.get(placement);
+            if (!record?.parts.length) continue;
+            const [id, x, z, shape, angle, , parent = id, mapLevel = level, override] = placement;
+            const type = scene.types[id], base = scene.types[parent] ?? type;
+            const {render} = record;
+            const tile = (mapLevel * 64 + x) * 64 + z;
+            const [dx, dz] = render ? [render.dx, render.dz] :
+                decorationOffset(shape, angle, wallDisplacements.get(tile), diagonalWalls.get(tile));
+            const width = render?.width ?? (shape === 10 || shape === 11 ? (angle & 1 ? base.length : base.width) : 1);
+            const length = render?.length ?? (shape === 10 || shape === 11 ? (angle & 1 ? base.width : base.length) : 1);
+            const cx = render ? render.sceneX - SCENE_BORDER_SIZE * 128 : x * 128 + width * 64;
+            const cz = render ? render.sceneZ - SCENE_BORDER_SIZE * 128 : z * 128 + length * 64;
+            const origin = [(cx + dx) / 128 - 32, -record.parts[0].sceneHeight / 128 - 1.5, (cz + dz) / 128 - 32];
+            const parts = record.parts.map(({model: mesh, rotation, sceneHeight}, i) => {
+                const points = [];
+                const contouredY = mesh.contourVerticesY && new Float64Array(mesh.verticesCount);
+                const y = -sceneHeight / 128 - 1.5;
+                for (let v = 0; v < mesh.verticesCount; v++) {
+                    points.push(((i ? cx : cx + dx) + mesh.verticesX[v]) / 128 - 32, y - mesh.verticesY[v] / 128,
+                        ((i ? cz : cz + dz) + mesh.verticesZ[v]) / 128 - 32);
+                    if (contouredY) contouredY[v] = y - mesh.contourVerticesY[v] / 128;
+                }
+                return {mesh, points, contouredY, orientation: rotation};
+            });
+            const animated = !isDoorLocType(type) && (sharedScene ? record.sequence?.seqId :
+                scenerySequence(parent, shape, type, base, override).seqId) >= 0;
+            const model = {parts, type, animated, x, z, level: mapLevel, sceneX: cx + dx, sceneZ: cz + dz,
+                origin, planeCullLevel: render?.planeCullLevel ?? getLocPlaneCullLevel(scene, mapLevel, x, z, shape),
+                lowDetail: isLowDetail(scene.planes[mapLevel], x, z, type, shape), floor: shape === 22,
+                width: shape === 10 || shape === 11 ? width : 1, length: shape === 10 || shape === 11 ? length : 1};
             const sceneModel = {...model, index, placement, doubleSided: placement[3] >= 12 && placement[3] <= 21};
             if (farOnly) {
                 if (model.animated || model.lowDetail) continue;
@@ -771,7 +678,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             const command = sceneryCommandModel(model);
             if (command.forceMerge) continue;
             const key = sceneryModelKey(command);
-            const count = model.parts.reduce((total, part) => total + part.mesh.faces.length / 4, 0);
+            const count = model.parts.reduce((total, part) => total + part.mesh.faceCount, 0);
             totals.set(key, (totals.get(key) ?? 0) + count);
         }
         for (const model of list) {
@@ -791,42 +698,30 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         const keepRestY = !far && contourCandidates.has(model);
         const opaqueRestY = keepRestY ? [] : undefined;
         const alphaRestY = keepRestY ? [] : undefined;
-        for (const { mesh, points, restPoints, mirrored, lights, contouredY, hidden } of parts) {
-            // TSPS ModelData.mirror swaps the first and third face indices after reflecting Z.
-            const vertexOrder = mirrored ? [2, 1, 0] : [0, 1, 2];
-            for (let i = 0; i < mesh.faces.length; i += 4) {
-                if (mesh.hiddenFaces?.[i / 4] || hidden?.has(i / 4)) continue;
-                const priority = mesh.facePriorities?.[i / 4] ?? 0;
-                const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
-                const a = mesh.faces[i] * 3, b = mesh.faces[i + 1] * 3, c = mesh.faces[i + 2] * 3;
-                const color = mesh.faces[i + 3];
-                const packed = type.recolor[color] ?? color;
-                // Cache alpha 254 is TSPS render type 3 for untextured faces.
-                const constantShade = color === 128 && mesh.faceOpacities?.[i / 4] === 2;
-                const material = mesh.materials[i / 4];
-                const textureId = material && (type.retexture[material[0]] ?? material[0]);
+        for (const {mesh, points, contouredY, hidden} of parts) {
+            for (let f = 0; f < mesh.faceCount; f++) {
+                if (mesh.faceColors3[f] === -2 || hidden?.has(f)) continue;
+                const priority = mesh.faceRenderPriorities?.[f] ?? 0;
+                const opacity = Math.min(255, 256 - ((mesh.faceAlphas?.[f] ?? 0) & 255));
+                const textureId = mesh.faceTextures?.[f] ?? -1;
                 const translucent = opacity < 255 || (transparentTextures
-                    ? transparentTextures.has(textureId) : animated && mesh.hasFaceSkins);
+                    ? transparentTextures.has(textureId) : animated && mesh.faceSkins);
                 const faceVertices = translucent ? [] : vertices;
                 const layer = layers.get(textureId) ?? -1;
-                const face = [a, b, c];
-                const uvs = layer < 0 ? [[0, 0], [0, 0], [0, 0]] :
-                    textureCoordinates(restPoints, face, material.slice(1), mirrored);
+                const face = [mesh.indices1[f], mesh.indices2[f], mesh.indices3[f]];
                 const faceStart = faceVertices.length;
                 const restY = translucent ? (keepRestY ? [] : undefined) : opaqueRestY;
                 const restStart = restY?.length;
                 for (let corner = 0; corner < 3; corner++) {
-                    const vertex = vertexOrder[corner];
-                    const index = face[vertex];
-                    const light = lights.light(i / 4, index / 3);
-                    const textureShade = clampModelLight(light) / 128;
-                    const litHsl = adjustHslLight(packed, light);
-                    // A negative red component marks packed HSL in the existing colour slot.
-                    const shade = layer < 0 ? [-1 - (constantShade ? 128 : litHsl), 0, 0]
-                        : [textureShade, textureShade, textureShade];
+                    const index = face[corner] * 3;
+                    const color = mesh.faceColors3[f] === -1 || corner === 0 ? mesh.faceColors1[f]
+                        : corner === 1 ? mesh.faceColors2[f] : mesh.faceColors3[f];
+                    const light = color / 128;
+                    const shade = layer < 0 ? [-1 - (color & 0xffff), 0, 0] : [light, light, light];
                     const packedLayer = layer + (transparentTextures ? compressPriority(priority) : priority & 7) / 8 + (255 - opacity) / 2048;
-                    const u = uvs[vertex][0];
-                    const v = uvs[vertex][1];
+                    const uv = f * 6 + corner * 2;
+                    const u = layer >= 0 && Number.isFinite(mesh.uvs?.[uv]) ? mesh.uvs[uv] : 0;
+                    const v = layer >= 0 && Number.isFinite(mesh.uvs?.[uv + 1]) ? mesh.uvs[uv + 1] : 0;
                     const y = points[index + 1];
                     restY?.push(y - model.origin[1]);
                     if (onlyPlacement === null && !animated && !far) {
@@ -1011,7 +906,7 @@ function createModelGroups(sceneModels, buffer, geometry, minimizeDrawCalls, get
 // Merged normals, contouring and animation can change individual vertices.
 function rigidModelKey(model) {
     const part = model.parts[0];
-    if (model.animated || model.parts.length !== 1 || part.normals || part.contouredY) return;
+    if (model.animated || model.parts.length !== 1 || model.type.mergeNormals || part.contouredY) return;
     const [id, , , shape, angle, ids] = model.placement;
     return `${id}:${ids[0]}:${shape}:${angle}`;
 }
@@ -1203,12 +1098,12 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
 // Models arrive transformed into square space. Reuse simplification across
 // translations only when all model-local transforms and face masks agree.
 function simplifyPlacement(part, model, simplified) {
-    if (part.contouredY || part.hidden?.size || part.mesh.faces.length < 16) {
+    if (part.contouredY || part.hidden?.size || part.mesh.faceCount < 4) {
         return part.hidden?.size ? simplifyFarModel(part, model.origin) : part;
     }
     let variants = simplified.get(part.mesh);
     if (!variants) simplified.set(part.mesh, variants = new Map());
-    const key = [model.placement[3], part.orientation, part.mirrored, ...model.type.resize, ...model.type.offset].join(",");
+    const key = [model.placement[3], part.orientation].join(",");
     if (!variants.has(key)) {
         const reduced = simplifyFarModel(part, model.origin);
         variants.set(key, reduced === part ? null : {
@@ -1296,10 +1191,7 @@ export class SdMapDataLoader {
 
     *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, worldEntity, farOnly, minimizeDrawCalls, allPlanes, roofCutawayGeometry}, signal, transparentTextures, sharedScene) {
         const height = heightSampler(scene, level, heights, sharedScene);
-        if (sharedScene) {
-            sharedScene.walls = wallOffsets(scene, level);
-            sharedScene.models = new LocModelLoader();
-        }
+
         const result = buildTileLocData(scene);
         if (instance) {
             result.instanceLocs = new Map();
@@ -1325,7 +1217,6 @@ export class SdMapDataLoader {
                 indexTerrain(result, scene);
                 endIndex?.();
                 if (farOnly) {
-                    if (sharedScene) sharedScene.models = undefined;
                     return compactFarMap(result);
                 }
                 const endPick = globalThis.sceneProbe?.span("terrainPick");
@@ -1340,8 +1231,25 @@ export class SdMapDataLoader {
                 {includeTerrain: false, sharedScene, locGroup: "door", allPlanes, addSceneModels, appendFarSceneModels, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance});
             endDoors?.();
         }
-        if (sharedScene) sharedScene.models = undefined;
         return result;
+    }
+
+    async prepareAnimations(state, input, signal, scene) {
+        const {level, scene: square} = input;
+        const locations = [];
+        scene.walls = wallOffsets(square, level);
+        for (const [index, placement] of square.planes[level].locations.entries()) {
+            const record = scene.renderModels.get(placement);
+            if (record?.sequence?.seqId >= 0 && !isDoorLocType(square.types[placement[0]])) locations.push({index});
+        }
+        const tracks = new Map();
+        if (locations.length) {
+            for (const track of await this.sceneryAnimations(state, input, locations, signal, scene)) {
+                if (!tracks.has(track.index)) tracks.set(track.index, []);
+                tracks.get(track.index).push(track);
+            }
+        }
+        return tracks;
     }
 
     // Ordinary inputs already contain the selected variants and placement spans.
@@ -1383,7 +1291,8 @@ export class SdMapDataLoader {
             const ids = type?.models?.[modelType];
             if (!ids?.length || ids.length !== models.length || models.some((m, i) => m !== ids[i])) continue;
             const placed = scene.types[parent];
-            const source = scenerySequence(parent, shape, scene.types[id], placed, override);
+            const source = sharedScene?.renderModels.get(placements[range.index])?.sequence ??
+                scenerySequence(parent, shape, scene.types[id], placed, override);
             if (source.seqId < 0) continue;
             const [width, length] = angle & 1 ? [placed.length, placed.width] : [placed.width, placed.length];
             const x = tx + width / 2, z = tz + length / 2;
@@ -1395,7 +1304,7 @@ export class SdMapDataLoader {
             const [pickX, pickZ] = wallDecorationOffset(shape, angle, wallDisplacements.get(tile) ?? 16);
             const bridge = scene.planes[1]?.renderFlags?.[tx * 64 + tz] & TILE_FLAG_BRIDGE;
             const preparedOrigin = source.prepared ? {tileX: tx, tileY: tz, shape, rotation: angle, locId: parent} : undefined;
-            const orientations = shape === 11 ? [angle + 4] : sceneryOrientations(shape, angle);
+            const orientations = sceneryOrientations(shape, angle);
             const parts = [];
             for (const [part, rotation] of orientations.entries()) {
                 const entity = new LocEntity(parent, modelType, rotation, plane, tx, tz, source.seqId, source.seqRandomStart);
@@ -1437,6 +1346,44 @@ export class SdMapDataLoader {
             (plane, x, z) => squareHeight(heights, plane, x, z, scene));
     }
 
+    extractSceneModels(scene, square, selected, extracted, locUpdate) {
+        const textures = new Set(square.sourceTextureIds);
+        const entities = new Map();
+        for (const records of [scene.sceneModels, scene.doorSceneModels]) {
+            for (const record of records) entities.set(record.entity, record);
+        }
+        scene.renderModels = new Map();
+        square.objSurfaceHeights = createObjSurfaceHeights();
+        for (const [loc, placement] of selected) {
+            const render = extracted.get(loc);
+            const [id, x, z, shape] = placement;
+            const type = square.types[id];
+            const door = isDoorLocType(type);
+            if (locUpdate === "door" ? !door : locUpdate === "loc" && door) continue;
+            const parts = [];
+            let height = 0;
+            for (const part of loc.models) {
+                const entity = entities.get(part);
+                const model = entity?.model ?? scene.staticModels.get(part.modelKey);
+                if (!model?.faceColors3) continue;
+                if (model.faceTextures) for (const texture of model.faceTextures) {
+                    if (texture !== -1) textures.add(texture);
+                }
+                if (!entity && type.supportItems && isObjSurface(shape)) {
+                    for (let i = 0; i < model.usedVertexCount; i++) height = Math.max(height, -model.verticesY[i]);
+                }
+                parts.push({model, rotation: part.rotation, sceneHeight: entity?.sceneHeight ?? loc.centerHeight});
+            }
+            if (height) {
+                for (let dx = 0; dx < render.width; dx++) for (let dz = 0; dz < render.length; dz++)
+                    setObjSurfaceHeight(square.objSurfaceHeights, loc.heightLevel, x + dx, z + dz, height);
+            }
+            if (parts.length) scene.renderModels.set(placement, {parts, render,
+                sequence: entities.get(loc.models[0])?.sequence});
+        }
+        square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
+    }
+
     async load(state, input, signal) {
         if (!input.instance) {
             const square = {schema: 5, revision: gameCache.revision, square: [input.mapX, input.mapY], size: 64,
@@ -1457,10 +1404,26 @@ export class SdMapDataLoader {
             const scene = attempt.scene = await new BuildSteps(signal).run(steps);
             delete square.workerLocs;
             delete square.workerShadows;
-            attempt.selections = builder.projectSquareLocs(square, builder.corePlacements(scene), state.modelIndex);
-            if (!scene.doorOnly) {
-                attempt.border = await builder.buildLocBorders(square, attempt.input.sceneLocUpdates,
-                    state.modelIndex, signal, scene);
+            const projected = new Map();
+            builder.projectSquareLocs(square, builder.corePlacements(scene), state.modelIndex, projected);
+            delete square.modelIds;
+            const {level, sceneryVars = {}, locUpdates, locUpdate, minimapOnly, farOnly} = attempt.input;
+            if (!minimapOnly) {
+                const extracted = getSceneLocs(scene);
+                const selected = new Map();
+                const {result, reads} = recordVarReads(VarManager.fromSceneryVars(sceneryVars), tracked =>
+                    resolveScenery(square, level, sceneryVars, locUpdates?.locAnimationOverrides, true, tracked,
+                        (raw, resolved) => {
+                            const loc = projected.get(raw);
+                            if (extracted.has(loc)) selected.set(loc, resolved);
+                        }));
+                attempt.reads = reads;
+                attempt.sceneryKey = result.variantKey;
+                attempt.plane = result.plane;
+                await addLocEntities(scene, builder, sceneryVars, signal, state.transparentTextures, false,
+                    {locUpdate, selected, farOnly});
+                this.extractSceneModels(scene, square, selected, extracted, locUpdate);
+                if (scene.missingModel) square.incomplete = true;
             }
             signal.throwIfAborted();
             end?.();
@@ -1596,11 +1559,8 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         const models = (resolvedModels.get(loc) ?? []).slice();
         if ((door && locUpdate !== "loc") || (!door && locUpdate !== "door")) {
             for (const part of loc.models) {
-                let model = scene.staticModels.get(part.modelKey);
-                if (model && !model.faceColors3) {
-                    model = model.light(model.ambient, model.contrast, -50, -10, -50);
-                }
-                if (model) models.push({model, door, part, interactId: loc.id, sceneHeight: loc.centerHeight});
+                const model = scene.staticModels.get(part.modelKey);
+                if (model?.faceColors3) models.push({model, door, part, interactId: loc.id, sceneHeight: loc.centerHeight});
             }
         }
         if (type?.supportItems && isObjSurface(loc.type) && loc.seqOverride === undefined) {

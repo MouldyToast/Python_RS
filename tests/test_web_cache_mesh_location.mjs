@@ -1,3 +1,4 @@
+import {LocModelLoader} from "../web/rs/config/loctype/LocModelLoader.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -31,9 +32,13 @@ test("rev 243 multilocs and extended loc opcodes preserve the subsequent model f
     for (const opcode of [93, 95, 96, 100, 101, 102]) assert.equal(loader.load(opcode).ambient, -7);
 });
 
-function triangle(transparency = 0) {
+function triangleBytes(transparency = 0) {
     const footer = [0, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 255, 253];
-    return ModelData.decode(Int8Array.of(0, 1, 4, 1, transparency, 64, 65, 65, 0x15, 0x18, 65, 65, ...footer));
+    return Int8Array.of(0, 1, 4, 1, transparency, 64, 65, 65, 0x15, 0x18, 65, 65, ...footer);
+}
+
+function triangle(transparency) {
+    return ModelData.decode(triangleBytes(transparency));
 }
 
 test("signed alpha distinguishes flat translucent and hidden model faces", () => {
@@ -87,4 +92,94 @@ test("worn models use kit coverage, ordered recolors, transforms and cape priori
     assert.equal(mesh.faces.at(-5), 33);
     const bodyVertex = mesh.faces.at(-8) * 3;
     assert.deepEqual(mesh.vertices.slice(bodyVertex, bodyVertex + 3), [-3, 2, 3]);
+});
+
+test("decoded loc data isolates mirror state, topology, materials and mutable vertices", async () => {
+    const original = ModelData.fromMesh({vertices:[10,-2,20, 128,0,0, 0,0,128],
+        faces:[0,1,2,12], materials:{0:[7,0,1,2]}});
+    const reads = [];
+    const loader = new LocModelLoader({getModel(id) { reads.push(id); return original; }});
+    const plain = await loader.getModelData(42, false);
+    const reflected = await loader.getModelData(42, true);
+    assert.equal(await loader.getModelData(42, true), reflected);
+    assert.equal(await loader.getModelData(42, false), plain);
+    assert.deepEqual(reads, [42,42]);
+    assert.equal(loader.modelDataCache.get(65536 + 42), reflected);
+    assert.deepEqual([plain.verticesZ[0], plain.indices1[0], reflected.verticesZ[0], reflected.indices1[0]], [20,0,-20,2]);
+    const raw = {models:{4:[42], 10:[42]}};
+    const untouched = await loader.getLocModelData(raw,10,0);
+    assert.equal(untouched.verticesX, plain.verticesX);
+    assert.equal(untouched.faceColors, plain.faceColors);
+    assert.notEqual(untouched.faceTextures, plain.faceTextures);
+    const data = await loader.getLocModelData({...raw, resize:[256,128,64], offset:[8,1,4],
+        recolor:[[12,16]], retexture:[[7,18]]},4,5);
+    assert.deepEqual([data.verticesX[0], data.verticesY[0], data.verticesZ[0], data.hdUvOrientation], [-68,-1,-29,768]);
+    assert.equal(data.indices1, plain.indices1);
+    assert.notEqual(data.verticesX, plain.verticesX);
+    assert.deepEqual([data.faceColors[0],data.faceTextures[0]], [16,18]);
+    assert.deepEqual([plain.verticesX[0],plain.verticesY[0],plain.verticesZ[0],plain.faceColors[0],plain.faceTextures[0]],
+        [10,-2,20,12,7]);
+    assert.equal(await loader.getLocModelData(raw,5,0), undefined);
+});
+
+test("multipart lookup visits missing parts together, retries misses and welds common vertices before lighting", async () => {
+    const reads = [];
+    let ready = false;
+    const loader = new LocModelLoader({getModel(id) {
+        reads.push(id);
+        if (!ready && id !== 2) return;
+        return ModelData.fromMesh({vertices:[0,0,0,128,0,0,0,-id,128], faces:[0,1,2,id]});
+    }});
+    const type = {id:55, models:{10:[1,2,3]}, mergeNormals:true};
+    assert.equal(await loader.getModel(type,10,0),undefined);
+    assert.deepEqual(reads, [1,2,3]);
+    assert.equal(loader.entityCache.size,0);
+    ready = true;
+    const merged = await loader.getModel(type,10,0);
+    assert.deepEqual(reads,[1,2,3,1,3]);
+    assert.deepEqual([...merged.faceColors],[1,2,3]);
+    assert.equal(merged.verticesCount,5);
+    assert.equal(merged.normals[0].magnitude,3);
+    assert.equal(merged.normals[1].magnitude,3);
+    assert.equal(merged.light(64,768,-50,-10,-50).faceColors3.length,3);
+});
+
+test("a sparse group is fetched and reread before a loc can be lit", async () => {
+    const {CacheIndex} = await import("../web/rs/cache/CacheIndex.js");
+    const {GroupMissingError} = await import("../web/rs/cache/js5/GroupMissingError.js");
+    const {IndexModelLoader} = await import("../web/rs/model/ModelLoader.js");
+    const order = [];
+    const data = triangleBytes();
+    let ready = false;
+    const store = {read(index,id) {
+        order.push(["read",index,id]);
+        if (!ready) throw new GroupMissingError(index,id,0,100);
+        return Int8Array.of(0,0,0,0,data.length,...data);
+    }};
+    const js5 = {async requestGroup(index,id) {order.push(["fetch",index,id]); ready = true;}};
+    const index = new CacheIndex(7,{5:[0]},undefined,undefined,(i,id) => CacheIndex.read(i,id,store,js5));
+    const loader = new LocModelLoader(new IndexModelLoader(index));
+    const model = await loader.getModel({id:7,models:{10:[5]}},10,0);
+    assert.equal(model.faceCount,1);
+    assert.deepEqual(order,[["read",7,5],["fetch",7,5],["read",7,5]]);
+});
+
+test("multipart failure drains outstanding sparse reads before cleanup", async () => {
+    let finish;
+    const pending = new Promise(resolve => {finish = resolve;});
+    const loader = new LocModelLoader({async getModel(id) {
+        if (id === 1) throw new Error("missing archive");
+        await pending;
+        return ModelData.fromMesh({vertices:[0,0,0,1,0,0,0,0,1],faces:[0,1,2,50]});
+    }});
+    let rejected = false;
+    const attempt = assert.rejects(loader.getModel({id:3,models:{10:[1,2]}},10,0), /missing archive/)
+        .then(() => {rejected = true;});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(rejected,false);
+    finish();
+    await attempt;
+    assert.equal(loader.modelDataCache.size,1);
+    loader.clearCache();
+    assert.equal(loader.modelDataCache.size,0);
 });

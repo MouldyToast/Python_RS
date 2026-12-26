@@ -1,23 +1,136 @@
 // DAT2 model decode and merge from TSPS 50f1ef1. See web/LICENSE-cache-model-reader.
+import { Int32IndexMap } from "../../common/utils/Int32IndexMap.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 
 import { Model } from "./Model.js";
 import { computeTextureCoords } from "./TextureMapper.js";
 
 export class ModelData extends Model {
+    static copyFrom(source, shallowIndices, shallowVertices, shallowColors, shallowTextures) {
+        const copy = new ModelData();
+        copy.copyFrom(source, shallowIndices, shallowVertices, shallowColors, shallowTextures);
+        return copy;
+    }
+
+    copyFrom(source, shallowIndices, shallowVertices, shallowColors, shallowTextures) {
+        // Topology, skinning, texture mapping and unmerged normals are read-only.
+        // Copy only the arrays that the requested transformations may write.
+        Object.assign(this, source);
+        this.isBoundsCalculated = false;
+        this.contourVerticesY = undefined;
+        if (!shallowIndices) {
+            this.indices1 = source.indices1.slice(0, this.faceCount);
+            this.indices2 = source.indices2.slice(0, this.faceCount);
+            this.indices3 = source.indices3.slice(0, this.faceCount);
+        }
+        if (!shallowVertices) {
+            this.verticesX = source.verticesX.slice(0, this.verticesCount);
+            this.verticesY = source.verticesY.slice(0, this.verticesCount);
+            this.verticesZ = source.verticesZ.slice(0, this.verticesCount);
+        }
+        if (!shallowColors) this.faceColors = source.faceColors.slice(0, this.faceCount);
+        if (!shallowTextures) this.faceTextures = source.faceTextures?.slice(0, this.faceCount);
+    }
+
+    copy() {
+        const copy = ModelData.copyFrom(this, true, true, true, true);
+        copy.faceRenderTypes = this.faceRenderTypes?.slice();
+        copy.mergedNormals = undefined;
+        return copy;
+    }
+
+    // Standalone/exported squares carry the old JSON mesh shape, without
+    // cache bytes. Restore the SD fields before using the same loc operations.
+    static fromMesh(mesh) {
+        const data = new ModelData();
+        data.verticesCount = data.usedVertexCount = mesh.vertices.length / 3;
+        data.faceCount = mesh.faces.length / 4;
+        data.textureFaceCount = 0;
+        const vertices = offset => Int32Array.from({length: data.verticesCount}, (_, i) => mesh.vertices[i * 3 + offset]);
+        const faces = offset => Int32Array.from({length: data.faceCount}, (_, i) => mesh.faces[i * 4 + offset]);
+        data.verticesX = vertices(0);
+        data.verticesY = vertices(1);
+        data.verticesZ = vertices(2);
+        data.indices1 = faces(0);
+        data.indices2 = faces(1);
+        data.indices3 = faces(2);
+        data.faceColors = Uint16Array.from(faces(3));
+        data.priority = mesh.priority ?? 0;
+        if (mesh.facePriorities) data.faceRenderPriorities = Int8Array.from({length: data.faceCount},
+            (_, i) => mesh.facePriorities[i] ?? 0);
+        if (mesh.hasFaceSkins) data.faceSkins = new Int32Array(data.faceCount);
+        if (mesh.hiddenFaces || mesh.flatFaces) data.faceRenderTypes = Int8Array.from({length: data.faceCount},
+            (_, i) => mesh.hiddenFaces?.[i] ? 2 : mesh.flatFaces?.[i] ? 1 : 0);
+        if (mesh.faceOpacities) data.faceAlphas = Int8Array.from({length: data.faceCount},
+            (_, i) => mesh.faceOpacities[i] === undefined ? 0 : 256 - mesh.faceOpacities[i]);
+        const materials = Object.entries(mesh.materials ?? {});
+        if (materials.length) {
+            data.textureFaceCount = materials.length;
+            data.faceTextures = new Int16Array(data.faceCount).fill(-1);
+            data.textureCoords = new Int32Array(data.faceCount).fill(-1);
+            data.textureRenderTypes = new Int8Array(materials.length);
+            data.textureMappingP = new Int16Array(materials.length);
+            data.textureMappingM = new Int16Array(materials.length);
+            data.textureMappingN = new Int16Array(materials.length);
+            for (const [index, [face, [texture, p, m, n]]] of materials.entries()) {
+                data.faceTextures[face] = texture;
+                data.textureCoords[face] = index;
+                data.textureMappingP[index] = p;
+                data.textureMappingM[index] = m;
+                data.textureMappingN[index] = n;
+            }
+        }
+        return data;
+    }
+
+    calculateBounds() {
+        if (this.isBoundsCalculated) return;
+        const heights = this.contourVerticesY ?? this.verticesY;
+        this.minX = this.minY = this.minZ = Infinity;
+        this.maxX = this.maxY = this.maxZ = -Infinity;
+        for (let i = 0; i < this.usedVertexCount; i++) {
+            this.minX = Math.min(this.minX, this.verticesX[i]);
+            this.maxX = Math.max(this.maxX, this.verticesX[i]);
+            this.minY = Math.min(this.minY, heights[i]);
+            this.maxY = Math.max(this.maxY, heights[i]);
+            this.minZ = Math.min(this.minZ, this.verticesZ[i]);
+            this.maxZ = Math.max(this.maxZ, this.verticesZ[i]);
+        }
+        this.height = Math.max(0, -this.minY);
+        this.minHeight = Math.max(0, this.maxY);
+        this.isBoundsCalculated = true;
+    }
+
+    static mergeModelNormalsCount = 0;
+    static mergedNormalsModel0Cache = new Int32Array(10000);
+    static mergedNormalsModel1Cache = new Int32Array(10000);
+
     static mergeNormals(first, second, offsetX, offsetY, offsetZ, hideOccludedFaces) {
+        first.calculateBounds();
         first.calculateVertexNormals();
+        second.calculateBounds();
         second.calculateVertexNormals();
+        const stamp = ++ModelData.mergeModelNormalsCount;
         const firstY = first.contourVerticesY ?? first.verticesY;
         const secondY = second.contourVerticesY ?? second.verticesY;
-        const vertices = new Map();
-        for (let j = 0; j < second.usedVertexCount; j++) {
-            if (!second.normals[j].magnitude) continue;
-            const key = second.verticesX[j] * 0x80000000 + second.verticesZ[j];
-            if (!vertices.has(key)) vertices.set(key, []);
-            vertices.get(key).push(j);
+        if (first.maxX - offsetX < second.minX || first.minX - offsetX > second.maxX ||
+            first.maxZ - offsetZ < second.minZ || first.minZ - offsetZ > second.maxZ ||
+            first.minY - offsetY > second.minHeight) return;
+
+        const matchedFirst = ModelData.mergedNormalsModel0Cache;
+        const matchedSecond = ModelData.mergedNormalsModel1Cache;
+        const bucket = (x, z) => Math.imul(x, 0x01000193) ^ z;
+        let heads, next;
+        function buildVertexMap() {
+            heads = new Int32IndexMap(second.usedVertexCount);
+            next = new Int32Array(second.usedVertexCount);
+            for (let j = second.usedVertexCount - 1; j >= 0; j--) {
+                if (!second.normals[j].magnitude) continue;
+                const key = bucket(second.verticesX[j], second.verticesZ[j]);
+                next[j] = heads.get(key) ?? -1;
+                heads.set(key, j);
+            }
         }
-        const matchedFirst = new Set(), matchedSecond = new Set();
         let count = 0;
         function add(model, vertex, normal) {
             model.mergedNormals ??= new Array(model.usedVertexCount);
@@ -29,20 +142,22 @@ export class ModelData extends Model {
         }
         for (let i = 0; i < first.usedVertexCount; i++) {
             if (!first.normals[i].magnitude) continue;
-            const key = (first.verticesX[i] - offsetX) * 0x80000000 + first.verticesZ[i] - offsetZ;
-            for (const j of vertices.get(key) ?? []) {
-                if (firstY[i] - offsetY !== secondY[j]) continue;
+            const x = first.verticesX[i] - offsetX, z = first.verticesZ[i] - offsetZ, y = firstY[i] - offsetY;
+            if (y > second.minHeight || x < second.minX || x > second.maxX || z < second.minZ || z > second.maxZ) continue;
+            if (!heads) buildVertexMap();
+            for (let j = heads.get(bucket(x, z)) ?? -1; j >= 0; j = next[j]) {
+                if (x !== second.verticesX[j] || y !== secondY[j] || z !== second.verticesZ[j]) continue;
                 add(first, i, second.normals[j]);
                 add(second, j, first.normals[i]);
-                matchedFirst.add(i);
-                matchedSecond.add(j);
+                matchedFirst[i] = stamp;
+                matchedSecond[j] = stamp;
                 count++;
             }
         }
         if (!hideOccludedFaces || count < 3) return;
         for (const [model, matched] of [[first, matchedFirst], [second, matchedSecond]]) {
             for (let f = 0; f < model.faceCount; f++) {
-                if (matched.has(model.indices1[f]) && matched.has(model.indices2[f]) && matched.has(model.indices3[f])) {
+                if (matched[model.indices1[f]] === stamp && matched[model.indices2[f]] === stamp && matched[model.indices3[f]] === stamp) {
                     model.faceRenderTypes ??= new Int8Array(model.faceCount);
                     model.faceRenderTypes[f] = 2;
                 }

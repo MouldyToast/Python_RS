@@ -47,7 +47,7 @@ export function createTerrainInput({
     const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     return {
         source, farOnly, minimapVars, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
-        scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
+        scene: { square: scene.square, planes, types: scene.types, models: scene.models, objSurfaceHeights: scene.objSurfaceHeights, normalBorders, smoothTerrain,
             terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
             terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>

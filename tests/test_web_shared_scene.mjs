@@ -4,6 +4,8 @@ import {createHash} from "node:crypto";
 import {BuildSteps} from "../web/common/utils/BuildSteps.js";
 import {renderDataWorker} from "../web/game/worker/RenderDataWorker.js";
 import {WorkerProbe} from "../tools/browser_probe.mjs";
+import {LocModelLoader} from "../web/rs/config/loctype/LocModelLoader.js";
+import {ModelData} from "../web/rs/model/ModelData.js";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {resolveScenery} from "../web/scene_geometry.js";
 import {createTerrainInput} from "../web/render/loader/SdMapLoaderInput.js";
@@ -48,8 +50,11 @@ function fixture() {
     };
     const types = [0,1,2].map(id => ({id, clipType:1, sizeX:1, sizeY:2, blocksProjectile:true,
         models:{0:[3],10:[3]}, clipped:true, mergeNormals:true, seqId:-1,
-        squareType:() => ({mergeNormals:true,retexture:{}})}));
-    const sceneBuilder = new SceneBuilder(files, {async init(){},load:id => types[id]});
+        squareType:() => ({width:1,length:2,mergeNormals:true,retexture:{},recolor:{},resize:[128,128,128],offset:[0,0,0]})}));
+    const models = new LocModelLoader({getModel: () => ModelData.fromMesh({
+        vertices:[0,0,0,64,0,0,0,0,64],faces:[0,1,2,80],materials:{},
+    })});
+    const sceneBuilder = new SceneBuilder(files, {async init(){},load:id => types[id]}, models);
     const state = {sceneBuilder, textureIds:[8,9], modelIndex:{3:[0]}, floorMaterialsLoader:{get:async () => materials}};
     return {state, files, reads, types, builder:sceneBuilder};
 }
@@ -142,7 +147,18 @@ async function comparePlacements(updates = {}) {
     const control = await legacy(reference,updates);
     const {scene,square} = await shared(f,updates);
     f.builder.projectSquareLocs(square,f.builder.corePlacements(scene),f.state.modelIndex);
-    const border = await f.builder.buildLocBorders(square,updates,f.state.modelIndex,signal,scene);
+    // Border lighting now consumes the live padded placements directly.
+    const border = {locations:[], types:{}, modelIds:[]};
+    for (const loc of scene.locations) {
+        if (loc.x >= 6 && loc.y >= 6 && loc.x < 70 && loc.y < 70) continue;
+        const model = scene.staticModels.get(loc.models[0].modelKey);
+        if (!model) continue;
+        assert.ok(model.faceColors3);
+        const type = f.types[loc.id], ids = type.models[loc.type];
+        border.locations.push([loc.id,loc.x-6,loc.y-6,loc.type,loc.rotation,ids,loc.id,loc.level]);
+        border.types[loc.id] = type.squareType();
+        for (const id of ids) if (!border.modelIds.includes(id)) border.modelIds.push(id);
+    }
     assert.equal(f.reads.length,18);
     assert.equal(new Set(f.reads.map(String)).size,18);
     // Compare the raw grid with the old sparse shadow representation.
@@ -150,6 +166,10 @@ async function comparePlacements(updates = {}) {
         const expected = new Map();
         for (const [x,y,v] of plane.shadowCorners) {
             const key = x * 100 + y;
+            // TSPS suppresses a removed archive wall before writing its shadow.
+            // Packet additions follow the terrain pass.
+            if (level === 1 && (updates.locOverrides?.some(loc => loc.locId === 0) ||
+                updates.extraLocs?.some(loc => loc.x === 3202 && loc.y === 3203 && loc.shape === 0))) continue;
             expected.set(key,Math.max(v,expected.get(key) ?? 0));
         }
         for (let x=-1;x<=65;x++) for (let y=-1;y<=65;y++)
@@ -194,7 +214,7 @@ test("moves suppress the exact bridge source and append animated and rotated des
         [[1,false,0,undefined],[2,true,0,99],[2,true,1,undefined]]);
     assert.equal(border.locations.length,1);
     assert.deepEqual(square.planes[1].locations,[[2,2,3,10,0,[3]]]);
-    assert.ok(scene.tileLightOcclusions[1][8][9]);
+    assert.equal(scene.tileLightOcclusions[1][8][9],0);
 });
 
 test("cancelling at every shared construction yield closes the attempt", async () => {
@@ -254,7 +274,7 @@ test("probe separates declared holes, failed reads and missing files across isol
 
 async function products(f, square, border, padded) {
     const mesh = {vertices:[0,0,0,64,0,0,0,0,64],faces:[0,1,2,80],materials:{}};
-    for (const view of [square,border]) {
+    for (const view of [square,border].filter(Boolean)) {
         view.models = {3:mesh};
         for (const type of Object.values(view.types)) Object.assign(type,{width:1,length:2,resize:[128,128,128],
             offset:[0,0,0],recolor:{},ambient:0,contrast:0});
@@ -263,7 +283,11 @@ async function products(f, square, border, padded) {
     const {plane} = resolveScenery(square,0,{},[],true);
     const input = createTerrainInput({scene:square,plane,level:0,allPlanes:true,layers:new Map(),neighbors:[],
         edgeChanged:true,sceneLocUpdates:{},textureIdIndexMap:new Map([[8,0],[9,1]]),roofCutawayGeometry:true});
-    input.scene.normalBorders = [border];
+    if (border) input.scene.normalBorders = [border];
+    if (padded) {
+        // Keep the exact selected placement objects used by the private scene.
+        input.scene.planes[0].locations = [...padded.renderModels.keys()];
+    }
     const loader = new SdMapDataLoader();
     const result = loader.buildGeometry(input,signal,new Set(),padded);
     f.state.mapElementTypeLoader = {async init(){}};
@@ -276,13 +300,13 @@ test("Stage 3 terrain, lighting, indexed models, door, roof, pick, height and ic
     const {square,border} = await legacy(f);
     const expected = await products(f,square,border);
     assert.deepEqual(expected,[
-        "6b8f3384cf20c714e47b95f320bf213f23ca206ac75afc401fc22d1e47db903e",
+        "756b575f13456e7e7975100374dc3e2623630b718bed0116106fa696a44959a5",
         "80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8",
         "2b5138fed09a6f90b0e2f87e8d7889e58df2419edbd7d23bfd46c06c30149472",
     ]);
     const candidate = fixture();
     const observed = await runAttempt(candidate,signal,(attempt,source) =>
-        products(candidate,source,attempt.border,attempt.scene));
+        products(candidate,source,undefined,attempt.scene));
     assert.deepEqual(observed,expected);
 });
 
@@ -391,7 +415,9 @@ test("only narrow batches omit the resident and terrain product, all share colli
                 assert.equal(attempt.resident,undefined);
             }
             assert.equal(attempt.scene.collisionMaps.length,4);
-            assert.equal(!attempt.border,mode === "door");
+            assert.equal(attempt.border,undefined);
+            assert.equal(attempt.scene.noModels,mode === "door");
+            assert.equal(attempt.scene.staticModels.size, mode === "door" ? 0 : 2);
             assert.equal(!attempt.scene.tileModels,mode === "door");
             return {result:{}};
         },mode);
@@ -427,4 +453,103 @@ test("replayed bridge replacement restores fresh placements, clipping and shadow
     assert.deepEqual(restored.square.planes, fresh.square.planes);
     assert.deepEqual(restored.scene.collisionMaps, fresh.scene.collisionMaps);
     assert.deepEqual(restored.scene.tileLightOcclusions, fresh.scene.tileLightOcclusions);
+});
+
+test("worker retains only loc repeats, isolates replacement, and clears on abort, failure, minimap and instance", async t => {
+    const {Dat2CacheLoaderFactory} = await import("../web/rs/cache/loader/Dat2CacheLoaderFactory.js");
+    const factory = Dat2CacheLoaderFactory.prototype;
+    const f = fixture();
+    const archive = terrain(50,50);
+    f.files.getTerrainData = async () => archive;
+    f.types[0].squareType = () => ({name:"Gate", width:1, length:2, mergeNormals:true, recolor:{}, retexture:{}});
+    f.types[0].name = "Gate";
+    f.types[1].models[10] = [4];
+    const requests = [];
+    t.mock.method(factory, "getMapFileLoader", () => f.files);
+    t.mock.method(factory, "getLocTypeLoader", () => f.builder.locTypeLoader);
+    t.mock.method(factory, "getModelLoader", () => ({getModel(id) {
+        requests.push(id);
+        return f.builder.locModelLoader.modelLoader.getModel();
+    }}));
+    t.mock.method(MinimapImageRenderer.prototype, "getMapScenes", async () => []);
+    const cache = {2:{1:[0],4:[0]},5:{},7:{3:[0],4:[0]},9:{0:[]}};
+    const init = () => renderDataWorker.initCache(cache, [], [], {1:Int8Array.of(0),4:Int8Array.of(0)});
+    const old = globalThis.sceneProbe;
+    t.after(() => {globalThis.sceneProbe = old; renderDataWorker.initCache(undefined, [], []);});
+    init();
+    const input = {square:[50,50],level:0,allPlanes:true,sceneLocUpdates:{},locUpdates:{locAnimationOverrides:[]},
+        sceneryVars:{},textureIdIndexMap:new Map(),loadedTextureIds:new Set()};
+    async function job(mode, signalOverride = signal) {
+        const probe = globalThis.sceneProbe = new WorkerProbe();
+        probe.receive(1,"load");
+        const reply = await renderDataWorker.load("map",{...input,locOnly:mode==="loc",doorOnly:mode==="door",
+            minimapOnly:mode==="minimap"},signalOverride);
+        structuredClone(reply.result, {transfer:reply.transfer});
+        return probe.active.counts;
+    }
+    assert.equal((await job("full"))["model.remaining"],0);
+    assert.deepEqual(requests.splice(0),[4,3]);
+    assert.equal((await job("loc"))["model.firstMiss"],2);
+    assert.deepEqual(requests.splice(0),[4,3]);
+    const warm = await job("loc");
+    assert.equal(warm["model.firstHit"],2);
+    assert.equal(warm["model.remaining"],2);
+    assert.equal(warm["model.miss"],undefined);
+    assert.equal((await job("door"))["model.remaining"],0);
+    assert.deepEqual(requests,[]);
+    await job("door");
+    assert.deepEqual(requests.splice(0),[3]);
+    await job("full");
+    assert.deepEqual(requests.splice(0),[4,3]);
+    await job("loc");
+    init();
+    assert.equal((await job("loc"))["model.firstMiss"],2);
+    requests.length = 0;
+    assert.equal((await job("minimap"))["model.remaining"],0);
+    assert.deepEqual(requests,[]);
+    await job("loc");
+    const original = f.files.getLocData;
+    f.files.getLocData = async () => {throw new Error("failed scenery");};
+    await assert.rejects(job("loc"), /failed scenery/);
+    assert.equal(sceneProbe.active.counts["model.remaining"],2);
+    await assert.rejects(job("full"), /failed scenery/);
+    assert.equal(sceneProbe.active.counts["model.remaining"],0);
+    f.files.getLocData = original;
+    await job("loc");
+    const controller = new AbortController();
+    f.files.getLocData = async () => controller.abort();
+    await assert.rejects(job("full",controller.signal),{name:"AbortError"});
+    assert.equal(sceneProbe.active.counts["model.remaining"],0);
+    f.files.getLocData = original;
+    await job("loc");
+    t.mock.method(SceneBuilder.prototype,"loadInstanceRegionArchives", async () => {throw new Error("instance failed");});
+    globalThis.sceneProbe = new WorkerProbe();
+    await assert.rejects(renderDataWorker.load("instance-terrain", {locUpdate:"loc",instance:{}},signal),/instance failed/);
+    assert.equal(sceneProbe.active.counts["model.remaining"],0);
+});
+
+test("transformed gate selects its shown group and animated variant before packing", async () => {
+    for (const [mode, seq, count] of [["door",-1,1],["loc",-1,0],["door",42,0],["loc",42,1]]) {
+        const f = fixture();
+        const parent = f.types[0], variant = f.types[2];
+        parent.transforms = [2];
+        const base = parent.squareType();
+        parent.squareType = () => ({...base, multiloc:{varp:6,varbit:null,variants:[2],fallback:-1}});
+        variant.name = "Gate";
+        variant.seqId = seq;
+        variant.squareType = () => ({...base, name:"Gate", seqId:seq < 0 ? null : seq});
+        await runAttempt(f, signal, attempt => {
+            assert.deepEqual(attempt.reads, [[1,6,0]]);
+            const records = [...attempt.scene.renderModels];
+            assert.equal(records.length, count);
+            if (count) {
+                const [[placement, record]] = records;
+                assert.equal(placement[0],2);
+                assert.equal(placement[6],0);
+                assert.equal(record.sequence.seqId,seq);
+                assert.ok(record.parts[0].model.faceColors3);
+            }
+            return {result:{}};
+        }, mode);
+    }
 });
