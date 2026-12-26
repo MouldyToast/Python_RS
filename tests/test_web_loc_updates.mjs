@@ -10,7 +10,7 @@ import { beginLocReloadBatch } from "../web/render/render/map.js";
 import { applyWorldEntityLoc } from "../web/render/render/worldEntity.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { animationTrack } from "../web/scene_actor.js";
-import { getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
+import { scheduleLocReload, getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "../web/rs/scene/LocOverride.js";
 
 test("revision 243 zone envelopes and both loc-add formats follow the native producers", () => {
@@ -294,4 +294,21 @@ test("a gate cannot publish one prepared half on failure or a superseded selecto
         else await result;
         assert.deepEqual(installed,[]);
     }
+});
+
+test("only diagnostic batches label mixed door and loc causes separately from full refreshes", t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const host = {};
+    const old = globalThis.sceneProbe;
+    t.after(() => { globalThis.sceneProbe = old; });
+    globalThis.sceneProbe = undefined;
+    scheduleLocReload(host,3200,3200,"door");
+    scheduleLocReload(host,3200,3200,"loc");
+    assert.deepEqual(host.pendingLocReloadMaps.get("50,50"),{revision:2,group:"full"});
+    globalThis.sceneProbe = {};
+    scheduleLocReload(host,3264,3200,"door");
+    scheduleLocReload(host,3264,3200,"loc");
+    scheduleLocReload(host,3328,3200,"full");
+    assert.deepEqual(host.pendingLocReloadMaps.get("51,50"),{revision:2,group:"full",groups:3});
+    assert.deepEqual(host.pendingLocReloadMaps.get("52,50"),{revision:1,group:"full",groups:0});
 });

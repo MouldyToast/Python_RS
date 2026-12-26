@@ -173,6 +173,7 @@ def fragment_jobs(requests, replies):
                 continue
             path = "restore" if counts.get("mesh.accepted") else "attempt"
             if path == "attempt":
+                values["requestMs"] = r["end"] - r["t"]
                 for phase in ("seed.read", "sourcePrepare", "modelLookup", "chunkSignatures", "locFaces",
                               "locBuffers", "normals", "geometry"):
                     if phase in reply.get("times", {}):

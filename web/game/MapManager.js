@@ -512,7 +512,10 @@ export class MapManager {
         const pending = {controller, group};
         this.pendingLocReloads.set(key, pending);
         const signal = AbortSignal.any([controller.signal, this.signal]);
-        globalThis.sceneProbe?.request(this, key, signal, pending, group);
+        if (globalThis.sceneProbe) {
+            pending.groups = (previous?.groups ?? 0) | (request.groups ?? 0);
+            globalThis.sceneProbe.request(this, key, signal, pending, pending.groups === 3 ? "mixed" : group);
+        }
         const current = () => !signal.aborted && !this.disposed && this.recentSquares.has(key) &&
             this.terrain.get(key) === square && getVersion(key) === request.revision;
         try {
