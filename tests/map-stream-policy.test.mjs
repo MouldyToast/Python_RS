@@ -130,3 +130,21 @@ test("memory trim drains a previously visible job and resumes one preload after 
     assert.equal(pending.length, 4);
     manager.dispose();
 });
+
+test("a deck streams around the projected root tile and an instance exit reanchors without stale work", async () => {
+    const {manager, pending} = fixture({hasTerrain: (x, z) => z === 50 && [49,50,51,60].includes(x)});
+    manager.update({x: 3850, z: 3232, streamAroundPlayer: true});
+    assert.equal(manager.windowKey, "60,50");
+    assert.equal(manager.usingSceneBaseStreaming, false);
+    assert.ok(pending.slice(0, 3).every(p => p.signal.aborted));
+    manager.suspend();
+    assert.ok(pending[3].signal.aborted);
+    manager.update(position);
+    pending.forEach(p => p.finish());
+    await turn();
+    assert.ok(manager.isSceneReady());
+    assert.equal(manager.windowKey, "50,50");
+    assert.equal(manager.usingSceneBaseStreaming, true);
+    assert.ok(!manager.terrain.has("60,50"));
+    manager.dispose();
+});

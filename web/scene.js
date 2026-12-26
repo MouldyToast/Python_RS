@@ -1044,7 +1044,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x + 0.5, position.z + 0.5);
         const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
-            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
+            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid, isDeckActor(local));
         refreshMapGrid = false;
         if (!instanceHost.instance && mapManager.isWaitingForFullScene()) squareReady = false;
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {

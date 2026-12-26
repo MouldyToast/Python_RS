@@ -12,9 +12,9 @@ export class GameRenderer extends Renderer {
         this.playerRenderState = {fraction: 1};
     }
 
-    syncMapStreamingPolicy() {
+    syncMapStreamingPolicy(settings) {
         // Stock renderer. There is no HD zone streaming or power controller.
-        const trim = this.osrsClient.clientPlugins?.scenerySettings?.()?.trimOffscreenScenery;
+        const trim = settings?.trimOffscreenScenery;
         this.mapManager.setStreamingPolicy(trim === true ? {
             concurrency: Infinity, waitForVisible: false, preloadOffscreen: false, retainOffscreen: false,
         } : undefined);

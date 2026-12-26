@@ -1,3 +1,4 @@
+import { sceneryBuildOptions } from "../render/SceneryPolicy.js";
 import { resolveMapLoadingPadding } from "../render/RenderDistancePolicy.js";
 import { getMapIndexFromTile, getMapSquareId } from "../rs/map/MapFileIndex.js";
 
@@ -133,7 +134,7 @@ export class MapManager {
         const mx = getMapIndexFromTile(tileX), mz = getMapIndexFromTile(tileZ);
         if (!this.hasTerrain(mx, mz)) return true;
         const key = `${mx},${mz}`;
-        return this.invalidMapIds.has(key) || this.activeSquares.has(key) && this.terrain.has(key);
+        return this.invalidMapIds.has(key) || this.activeSquares.has(key) && this.terrain.has(key) && !this.terrain.get(key).farOnly;
     }
 
     jumpedSinceUpdate(tileX, tileZ) {
@@ -232,7 +233,8 @@ export class MapManager {
     }
 
     getMapForWorldTile(x, z) {
-        return this.renderMeshes?.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
+        const mesh = this.renderMeshes?.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
+        return mesh?.farOnly ? undefined : mesh;
     }
 
     updateVisibleMaps(sources, meshes, playerX, playerZ, renderDistance, inInstance, isInFrustum) {
@@ -255,6 +257,7 @@ export class MapManager {
     removeSquare(key, reason) {
         const mesh = this.terrain.get(key);
         globalThis.sceneProbe?.event("evict", {key, reason, retained: this.retainedScenery.has(key), bytes: mesh?.bytes});
+        if (mesh) globalThis.sceneProbe?.removed?.(mesh);
         this.retainedScenery.delete(key);
         this.recentSquares.delete(key);
         this.pendingLocReloads.get(key)?.controller.abort();
@@ -321,7 +324,8 @@ export class MapManager {
         if (this.invalidMapIds.has(key)) return true;
         const source = this.recentSquares.get(key) ?? this.activeSquares.get(key);
         const mesh = this.terrain.get(key);
-        return !!(source && mesh && (source.locRevision ?? 0) === this.getLocRevision(key) &&
+        return !!(source && mesh && !(mesh.farOnly && this.nearKeys?.has(key)) &&
+            (source.locRevision ?? 0) === this.getLocRevision(key) &&
             this.canReuseMap(key, source, mesh));
     }
 
@@ -330,18 +334,34 @@ export class MapManager {
         return this.isTargetMapReady(key);
     }
 
-    loadMap({mx, mz, key}, border = false, first = false) {
+    wantsFar({mx, mz, key, mapId}, margin = 0) {
+        return this.completedSquares && !this.clientState?.inInstance && !this.lastUpdate?.position.streamAroundPlayer &&
+            !this.nearKeys?.has(key) &&
+            !this.worldEntityMapIds.has(mapId) && sceneryBuildOptions(this.client, mx, mz, margin).farOnly;
+    }
+
+    loadMap(square, border = false, first = false, changeDetail = false) {
+        const {mx, mz, key} = square;
+        const pending = this.loadingMapIds.get(key);
+        if (pending?.farOnly && !this.wantsFar(square)) {
+            this.loadingMapIds.delete(key);
+            pending.controller.abort();
+        }
         // Give a newly prioritized square a worker slot if an existing job
         // already reached the upload gate and is waiting for that square.
+        if (changeDetail && !this.visibleKeys.has(key) && !this.canPreloadOffscreen()) return false;
         const limit = Math.min(this.parallelism, this.streamingPolicy?.concurrency ?? Infinity);
         const hasSlot = this.loadingMapIds.size < limit || (first &&
             [...this.loadingMapIds.values()].filter(job => !job.waitingForUpload).length < limit);
         if (this.loadingMapIds.has(key) || this.pendingLocReloads.has(key) || !hasSlot ||
-            (!border && this.isTargetMapReady(key)) ||
+            (!border && !changeDetail && this.isTargetMapReady(key)) ||
             Date.now() < (this.mapLoadFailures.get(key)?.retryAfter ?? 0)) return false;
+        const farOnly = !border && this.wantsFar(square);
+        const existing = this.terrain.get(key);
+        const detail = existing && !!existing.farOnly !== farOnly ? (farOnly ? "downgrade" : "promotion") : undefined;
         const controller = new AbortController();
         const signal = AbortSignal.any([this.signal, controller.signal]);
-        const job = {controller, border, revision: this.getLocRevision(key)};
+        const job = {controller, border, farOnly, detail, revision: this.getLocRevision(key)};
         this.loadingMapIds.set(key, job);
         globalThis.sceneProbe?.request(this, key, signal, job, border ? "border" : "stream");
         void this.loadMapSquare(mx, mz, key, signal, job);
@@ -355,7 +375,7 @@ export class MapManager {
             globalThis.sceneProbe?.mark(signal, "recent", {outcome: !source ? "miss" : (source.locRevision ?? 0) === job.revision ? "hit" : "stale"});
             if (this.completedSquares && !job.border && this.hasTerrain(mx, mz)) {
                 // A request descriptor is never published as a resident square.
-                source = {pendingBuild: true, square: [mx, mz], locRevision: job.revision};
+                source = {pendingBuild: true, farOnly: job.farOnly, downgrade: job.detail === "downgrade", square: [mx, mz], locRevision: job.revision};
             } else if (!source || (source.locRevision ?? 0) !== job.revision) {
                 source = await this.readSquare(mx, mz, false, signal);
                 if (!current()) return;
@@ -418,6 +438,16 @@ export class MapManager {
         this.trimSquareCache(this.activeSquares);
     }
 
+    canPreloadOffscreen() {
+        if (this.gridTransitionPending || this.streamingPolicy?.preloadOffscreen === false ||
+            this.streamingPolicy?.retainOffscreen === false) return false;
+        // Include jobs admitted when their square was still visible.
+        for (const key of this.loadingMapIds.keys()) {
+            if (this.gridMapIdSet.has(key) && !this.visibleKeys.has(key)) return false;
+        }
+        return true;
+    }
+
     updateMapLoads() {
         if (!this.windowKey || this.disposed || this.signal.aborted) return;
         for (const square of this.foreground) {
@@ -454,12 +484,7 @@ export class MapManager {
                 this.needsBorderUpdate(source, mesh, this.activeSquares)) this.loadMap(square, true);
         }
 
-        if (this.streamingPolicy?.preloadOffscreen === false || this.streamingPolicy?.retainOffscreen === false) return;
-        // A request that moved outside the view already occupies the one
-        // offscreen slot, regardless of the reason it was originally queued.
-        for (const square of this.gridMapIds) {
-            if (!this.isMapInView(square.mapId) && this.loadingMapIds.has(square.key)) return;
-        }
+        if (!this.canPreloadOffscreen()) return;
         for (const square of this.gridMapIds) {
             if (!this.isMapInView(square.mapId) && this.loadMap(square)) return;
         }
@@ -507,7 +532,7 @@ export class MapManager {
         this.lastUpdate = {position: next, cameraX, cameraZ, distance};
         let {x, z} = next;
         const {baseX, baseY} = this.clientState ?? {};
-        const anchored = Number.isFinite(baseX) && Number.isFinite(baseY) && baseX >= 0 && baseY >= 0;
+        const anchored = !next.streamAroundPlayer && Number.isFinite(baseX) && Number.isFinite(baseY) && baseX >= 0 && baseY >= 0;
         const size = MapManager.SCENE_STREAM_SIZE_TILES;
         const centerX = baseX + MapManager.SCENE_STREAM_HALF_TILES;
         const centerZ = baseY + MapManager.SCENE_STREAM_HALF_TILES;
@@ -604,6 +629,13 @@ export class MapManager {
 
     async reloadLocGeometry(key, request, getVersion, install) {
         const square = this.terrain.get(key);
+        if (square?.farOnly) {
+            // A horizon has neither door buffers nor interactive loc tables.
+            // Rebuild from current inputs and leave the old mesh live until swap.
+            this.refreshGrid(key);
+            return;
+        }
+        if (this.loadingMapIds.get(key)?.farOnly) this.refreshGrid(key);
         if (!square || !this.recentSquares.has(key)) {
             // An in-flight initial build may already have captured older loc data.
             if (this.gridMapIdSet.has(key)) this.refreshGrid(key);

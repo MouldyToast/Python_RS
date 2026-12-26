@@ -51,8 +51,11 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     const existing = (instance?.meshes ?? mapManager.terrain).get(key);
     const version = renderer.locReloadVersions?.get(key);
     const ordinary = scene.pendingBuild;
+    const far = scene.farOnly && {mx, mz, key, mapId: getMapSquareId(mx, mz)};
+    const margin = scene.downgrade ? 64 : 0;
     let reads;
-    const current = () => windowCurrent() && (instance || version === renderer.locReloadVersions?.get(key) &&
+    const current = () => windowCurrent() && (!far || mapManager.wantsFar(far, margin)) &&
+        (instance || version === renderer.locReloadVersions?.get(key) &&
         (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0) &&
         (!reads || varReadsMatch(VarManager.fromSceneryVars(renderer.instanceHost.sceneryVars), reads)));
     if (!current()) {
