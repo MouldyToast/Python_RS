@@ -238,3 +238,15 @@ test("resident requests skip dispatch until actual eviction, then bypass the ord
     assert.equal(installed,1);
     manager.dispose();
 });
+
+test("a modified scene can only use the matching base as a fragment candidate", async () => {
+    const {fragmentCacheKey,completedExclusion} = await import("../web/game/worker/MapSquareCache.js");
+    const changed = {...input,sceneLocUpdates:{locOverrides:[{x:3195,y:3210,level:0}]}};
+    assert.equal(completedExclusion(changed),"removal");
+    assert.equal(completedCacheKey(changed),undefined);
+    assert.equal(fragmentCacheKey(changed),key);
+    for (const flag of [{locUpdate:"door"},{pendingChange:true},{worldEntity:true},{instance:true},
+        {persistentCache:false},{mapRegionReplacements:new Map([[50*256+50,1]])}])
+        assert.equal(fragmentCacheKey({...changed,...flag}),undefined);
+    assert.notEqual(fragmentCacheKey({...changed,roofCutawayGeometry:true}),key);
+});

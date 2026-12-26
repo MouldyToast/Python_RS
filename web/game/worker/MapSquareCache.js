@@ -87,6 +87,15 @@ export function completedExclusion(input) {
     }
 }
 
+// This key permits a fragment lookup only. Dynamic inputs must still run
+// the loader, including all transforms, neighbour lighting and clipping.
+export function fragmentCacheKey(input) {
+    if (input.locUpdate === "door" || (input.pendingChange && !input.locUpdate)) return;
+    if (!input.locUpdate && !input.sceneLocUpdates && !input.locUpdates) return;
+    return completedCacheKey({...input, locUpdate: undefined, pendingChange: false,
+        residentAnimations: undefined, locUpdates: undefined, sceneLocUpdates: undefined});
+}
+
 export function completedCacheKey(input) {
     if (completedExclusion(input)) return;
     // NPC templates are refreshed independently on every return. The current
@@ -231,8 +240,8 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
 
     let purged = false;
 
-    async function readSquare(key) {
-        const layer = globalThis.sceneProbe && (key.startsWith(sourcePrefix) ? "source." : "mesh.");
+    async function readSquare(key, fragmentsOnly = false) {
+        const layer = globalThis.sceneProbe && (fragmentsOnly ? "seed." : key.startsWith(sourcePrefix) ? "source." : "mesh.");
         const end = globalThis.sceneProbe?.span(layer + "read");
         globalThis.sceneProbe?.count(layer + "read.attempt");
         try {

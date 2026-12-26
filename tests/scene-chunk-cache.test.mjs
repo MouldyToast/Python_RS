@@ -535,3 +535,28 @@ test("stock roof cutoff keeps actors' logical plane and filters the loaded upper
     host.getPlayerRawPlane = () => 1;
     assert.deepEqual(computeTileAt(host, ray), {x: 3204, y: 3203, plane: 1});
 });
+
+test("restored fragments survive an evicted edit, rebase and reject displaced views", () => {
+    const original = new SdMapDataLoader(), input = buildInput();
+    const squareId = (50 << 8) | 50;
+    const {nativeScenery: mesh} = original.buildGeometry(input);
+    const chunks = original.sceneChunkCache.geometryView(squareId, mesh.vertices, mesh.indices);
+    const cache = new SceneChunkCache(1, 1 << 20);
+    cache.restore(squareId, chunks, mesh);
+    assert.equal(cache.chunksOf(squareId),chunks);
+    cache.store(1,new Map());
+    assert.equal(cache.chunksOf(squareId),undefined);
+    const copied = structuredClone({mesh,chunks});
+    const loader = new SdMapDataLoader();
+    loader.sceneChunkCache = cache;
+    cache.restore(squareId,copied.chunks,copied.mesh);
+    const tree = buildInput([[2,2,1],[2,9,1],[1,17,1]]);
+    const edited = loader.buildGeometry(tree);
+    assert.deepEqual(edited,new SdMapDataLoader().buildGeometry(tree));
+    transfer(edited);
+    assertGeometry(input,loader.buildGeometry(input));
+    cache.clear();
+    chunks.values().next().value.indexOffset++;
+    cache.restore(squareId,chunks,mesh);
+    assert.equal(cache.chunksOf(squareId),undefined);
+});

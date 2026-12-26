@@ -33,7 +33,7 @@ import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoade
 import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { completedCacheKey, completedExclusion, completedRecord, validCompleted, residentSquare, recordVarReads,
+import { completedCacheKey, completedExclusion, fragmentCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
     isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
     setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
@@ -317,6 +317,9 @@ function terrainTransfers(result, transfer, instance, retained) {
 async function loadCompletedSquare(worker, input, signal) {
     signal.throwIfAborted();
     const key = completedCacheKey(input);
+    const chunks = mapDataLoader.sceneChunkCache;
+    const squareId = getMapSquareId(...input.square);
+    if (input.locUpdate !== "door") chunks.noteLookup(squareId);
     const vars = VarManager.fromSceneryVars(input.sceneryVars);
     if (key) {
         const hit = await readSquare(key);
@@ -328,21 +331,35 @@ async function loadCompletedSquare(worker, input, signal) {
             end?.();
             if (matches) {
                 globalThis.sceneProbe?.count("mesh.accepted");
-                const {data, resident, reads, sceneryKey, chunks} = hit;
+                const {data, resident, reads, sceneryKey} = hit;
                 const transfer = [];
                 data.npcModels = await refreshNpcs({...input, scene: resident, layers: input.textureIdIndexMap},
                     npcInstances, transfer, signal);
                 signal.throwIfAborted();
-                if (chunks) mapDataLoader.sceneChunkCache.store(getMapSquareId(...input.square), chunks);
+                chunks.restore(squareId, hit.chunks, data.nativeScenery);
                 dropLoadedTextures(data, input.loadedTextureIds);
                 Object.assign(data, {resident, reads, sceneryKey});
-                return {result: data, transfer: terrainTransfers(data, transfer, false, chunks)};
+                return {result: data, transfer: terrainTransfers(data, transfer, false, hit.chunks)};
             }
             globalThis.sceneProbe?.count(valid ? "mesh.selectorMismatch" : "mesh.invalid");
+            if (valid && !chunks.chunksOf(squareId)) chunks.restore(squareId, hit.chunks, hit.data.nativeScenery);
         }
     } else if (globalThis.sceneProbe) {
         globalThis.sceneProbe.count("mesh.ineligible");
         globalThis.sceneProbe.count("eligibility." + completedExclusion(input));
+    }
+
+    // Revisit after eviction. The base record can supply candidates but
+    // never a completed hit for a modified square. Compare after lighting.
+    if (!key && !chunks.chunksOf(squareId)) {
+        const seed = fragmentCacheKey(input);
+        if (seed) {
+            const entry = await readSquare(seed, true);
+            signal.throwIfAborted();
+            if (entry && validCompleted(entry, seed, input))
+                chunks.restore(squareId, entry.chunks, entry.data.nativeScenery);
+            else if (entry) globalThis.sceneProbe?.count("seed.invalid");
+        }
     }
 
     // Only the integrated job owns this attempt. Wait for every consumer
@@ -510,7 +527,7 @@ export const renderDataWorker = {
                 signal.throwIfAborted();
                 if (hit && varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), hit.reads)) {
                     globalThis.sceneProbe?.count("mesh.accepted");
-                    if (hit.chunks) mapDataLoader.sceneChunkCache.store(squareId, hit.chunks);
+                    mapDataLoader.sceneChunkCache.restore(squareId, hit.chunks, hit.data.nativeScenery);
                     result = hit.data;
                     // Export keys omit surface materials. Recreate a missing height map
                     // only when the renderer needs a new one.
