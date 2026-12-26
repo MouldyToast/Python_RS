@@ -148,3 +148,40 @@ test("a deck streams around the projected root tile and an instance exit reancho
     assert.ok(!manager.terrain.has("60,50"));
     manager.dispose();
 });
+
+test("only current map retries can wake the renderer and teardown releases their timers", t => {
+    const timers = new Set();
+    t.mock.method(globalThis, "setTimeout", (callback, delay) => {
+        const timer = {callback, delay};
+        timers.add(timer);
+        return timer;
+    });
+    t.mock.method(globalThis, "clearTimeout", timer => timers.delete(timer));
+    t.mock.method(console, "warn", () => {});
+    for (const close of ["suspend", "dispose"]) {
+        let draws = 0;
+        const {manager} = fixture({onDraw() { draws++; }});
+        manager.deferFailedMapLoad("49,50", new Error("retry"));
+        const [old] = timers;
+        assert.equal(old.delay, 250);
+        manager.deferFailedMapLoad("49,50", new Error("retry again"));
+        manager.deferFailedMapLoad("50,50", new Error("different square"));
+        manager.cancelObsoleteSceneBuilds(new Set(["49,50"]));
+        assert.equal(timers.size, 1);
+        const [current] = timers;
+        assert.equal(current.delay, 500);
+        const before = draws;
+        old.callback();
+        assert.equal(draws, before);
+        timers.delete(current);
+        current.callback();
+        assert.equal(draws, before + 1);
+        manager.deferFailedMapLoad("49,50", new Error("last retry"));
+        const [last] = timers;
+        manager[close]();
+        assert.equal(timers.size, 0);
+        assert.equal(manager.mapLoadFailures.size, 0);
+        last.callback();
+        assert.equal(draws, before + 1);
+    }
+});

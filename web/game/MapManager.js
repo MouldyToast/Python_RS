@@ -313,6 +313,9 @@ export class MapManager {
     }
 
     cancelObsoleteSceneBuilds(required) {
+        for (const key of this.mapLoadFailures.keys()) {
+            if (!required?.has(key)) this.clearMapFailure(key);
+        }
         for (const [key, job] of this.loadingMapIds) {
             if (!job.border && required?.has(key) && job.revision === this.getLocRevision(key)) continue;
             job.controller.abort();
@@ -383,6 +386,7 @@ export class MapManager {
                     if (this.windowKey === key) throw new Error(`The player's map square ${key} is unavailable.`);
                     globalThis.sceneProbe?.mark(signal, "terminal", {reason: "missing"});
                     this.invalidMapIds.add(key);
+                    this.clearMapFailure(key);
                     return;
                 }
                 this.retainSquare(key, source);
@@ -394,7 +398,7 @@ export class MapManager {
             });
             if (!current()) return;
             if (!this.terrain.has(key)) throw new Error(`Map square ${key} finished without installed geometry.`);
-            this.mapLoadFailures.delete(key);
+            this.clearMapFailure(key);
             globalThis.sceneProbe?.mark(signal, "terminal", {reason: "ready"});
         } catch (error) {
             if (current()) {
@@ -411,13 +415,22 @@ export class MapManager {
         }
     }
 
+    clearMapFailure(key) {
+        const failure = this.mapLoadFailures.get(key);
+        if (!failure) return;
+        clearTimeout(failure.timer);
+        this.mapLoadFailures.delete(key);
+    }
+
     deferFailedMapLoad(key, error) {
         const failures = Math.min(6, (this.mapLoadFailures.get(key)?.failures ?? 0) + 1);
         const delay = Math.min(5000, 250 * 2 ** (failures - 1));
+        this.clearMapFailure(key);
         const failure = {failures, retryAfter: Date.now() + delay};
         this.mapLoadFailures.set(key, failure);
         console.warn("Map square failed", key, error);
-        setTimeout(() => {
+        failure.timer = setTimeout(() => {
+            failure.timer = undefined;
             if (!this.disposed && !this.signal.aborted && this.mapLoadFailures.get(key) === failure) {
                 this.updateMapLoads();
                 this.onDraw();
@@ -614,14 +627,7 @@ export class MapManager {
         this.gridMapIdSet = new Set(this.gridMapIds.map(square => square.key));
         if (retain && (gridChanged || this.retainedScenery.size)) this.retainReadyScenery(outgoing);
         this.windowKey = key;
-        if (refresh) {
-            this.invalidMapIds.clear();
-            this.mapLoadFailures.clear();
-        } else if (gridChanged) {
-            for (const key of this.mapLoadFailures.keys()) {
-                if (!this.gridMapIdSet.has(key)) this.mapLoadFailures.delete(key);
-            }
-        }
+        if (refresh) this.invalidMapIds.clear();
         globalThis.sceneProbe?.grid(this, refresh);
         if (gridChanged || refresh) this.cancelObsoleteSceneBuilds(refresh ? undefined : this.gridMapIdSet);
         this.updateMapLoads();
