@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Status — Stage 3 implemented. Windows performance and visual acceptance pending.** Stage 2 is accepted for the measured Windows scenarios. Sections 3–7 retain the original comparison. See section 9 for the current ordinary build and its remaining duplicate work. Keep the completed-cache contract and all policies fixed. Stop for independent review before Stage 4.
+**Stage 3 accepted for the measured Windows scenarios. Stage 4 in progress.** Trace `loadCompletedSquare` through the private source and terrain jobs to `SdMapDataLoader`, `SceneBuffer`, local masks, minimap and transfers. Compare each step against `d4efaa98` and the pinned TSPS loader. First retain the scene through consumption and share model preparation, normals and heights. Then return its collision maps. Finally project its floor and icon data into the existing rasteriser and verify release and report retention. Leave chunk reuse, invalidation, partial jobs and streaming policy unchanged. Stop for Windows review.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
 
@@ -389,6 +389,33 @@ The reference remains the linked TSPS client at `a9988abcad324ebf8cd134a4b754007
 **Functional evidence.** [Regression fixtures](tests/test_web_shared_scene.mjs) cover all planes, shared corners, unresident borders, transformed walls, both move endpoints, animated spawns, holes, read failures and retries. Cancellation at all 21 yields of the hole fixture closed the iterator. A separate cache 2796 comparison to `93972585` matched clipping on all four planes, core and border projections across eight squares with 32,925 padded placement records, including 12696 and 5555/5556. That check isolated placement and clipping using fixed shadow strength and model availability. The offline exporter produced byte-identical files and manifests for 48,49 and 50,50 against Stage 2.
 
 **Browser evidence.** With real revision-243 assets, Linux Chromium 149 and SwiftShader, the first login built and committed nine ordinary squares. Each matched the Stage 3 row above. A same-origin return restored all nine with no construction. The 341 stored field comparisons across those nine squares matched Stage 2, including resident data, selectors, meshes, collision, textures, tracks and minimap products. Live NPC state and optional worker chunk fragments were outside the digest. Both pages submitted 53,623,224 geometry bytes, drew the required view and ended with no collector errors, drops, lost events or outstanding work. Fixed grids and clipping flags occupied 372,724 bytes per private scene. The 88,045-byte compact report reproduced exactly from the full gzip, including player and last-required requests on both pages. The native login checks and four-scenario Chromium journey passed. The two startup-path assertion failures also reproduce at `93972585`. These functional checks do not establish Windows timing or in-game visual parity.
+
+#### Stage 3 Windows acceptance
+
+Run `ae859de3` on `d4efaa9828b1187347baa17c2b4d6dc22e51df6f` used the same Windows settings as above. In 173.32 s all 408 requests were retained (316 ready, six updated, eight obsolete, 78 aborted). No collector errors, drops, lost transitions, open jobs, requests or holds. The event ring evicted 2,622 older events, leaving full construction detail for 275 of 300 restores and ten of twelve modified or ineligible builds. The 300 restores used one map job each. Four ordinary misses and ten detailed modified builds matched the 18 terrain, 27 scenery and three scene counts above. Across attempts there were 21 shared allocations and exits, 101,998 placements, 189 terrain and 185 scenery traversals in shared construction.
+
+| Metric (ms) | Warm Stage 2 | Stage 3 |
+| --- | ---: | ---: |
+| Render spacing median / p99 | 6.945 / 13.875 | 6.945 / 13.970 |
+| CPU draw submission median | 1.825 | 1.705 |
+| NPC pose p99 / maximum | 37.945 / 301.44 | 28.010 / 151.76 |
+| Hold median | 497.805 | 431.350 |
+| Modified or ineligible median | 875.845 | 767.095 |
+| Restored median | 314.625 | 343.425 |
+| Required jump square median | 288.795 | 282.830 |
+
+Of 52 required completed teleport requests, 48 restored and four were modified or ineligible. Eligible draw medians were 432.81 ms at 3212,3428, 314.59 at 2965,3378, 121.95 at 2272,4049 and 869.02 at 3222,3218. The four ordinary misses were background work with median worker execution 914.075 ms. The 82 Stage 2 misses at 528.60 ms covered a different workload. No cold performance verdict is possible.
+
+**Modified Lumbridge 50,50.** Geometry dominated the worker span. Treat nested phase times separately.
+
+| Player request | Shared build (ms) | Geometry (ms) | Eligible draw (ms) |
+| --- | ---: | ---: | ---: |
+| 1711 | 28.670 | 623.285 | 809.210 |
+| 2134 | 23.690 | 697.720 | 875.360 |
+| 3770 | 27.325 | 632.735 | 862.685 |
+| 3977 | 25.670 | 749.550 | 941.360 |
+
+Job 3978 executed for 833.160 ms with terrain packing 29.905, normals 124.865, collision 6.295, animation 27.405 and minimap scene 12.050 ms. A restored neighbour had materials ready at 134.53 ms then waited 774.405 ms for upload preparation. In movement transitions 3033 and 3222 only 50,50 was missing. Geometry took 745.520 and 292.535 ms, publication 912.875 and 425.530 ms, draw 1204.425 and 625.315 ms respectively. The cause of invalidation and effect of scheduling remain open for Stages 5 and 6.
 
 ### Stage 4 — Derive all ordinary outputs from the shared scene
 

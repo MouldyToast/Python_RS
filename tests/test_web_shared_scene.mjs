@@ -4,7 +4,9 @@ import {createHash} from "node:crypto";
 import {BuildSteps} from "../web/common/utils/BuildSteps.js";
 import {WorkerProbe} from "../tools/browser_probe.mjs";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
-import {SdMapDataLoader} from "../web/render/loader/SdMapDataLoader.js";
+import {resolveScenery} from "../web/scene_geometry.js";
+import {createTerrainInput} from "../web/render/loader/SdMapLoaderInput.js";
+import {loadMinimapData,SdMapDataLoader} from "../web/render/loader/SdMapDataLoader.js";
 
 const materials = {underlays: [[0x1234, 8]], overlays: [[0x5678, 9]], components: {1:[37,35,89,50,1]}};
 const signal = new AbortController().signal;
@@ -223,4 +225,35 @@ test("probe separates declared holes, failed reads and missing files across isol
     assert.equal(counts["sharedBuild.released"],4);
     assert.equal(counts["sharedBuild.completed"],2);
     assert.equal(counts["shared.gridBytes"],4 * (77*77*5 + 76*76*11));
+});
+
+async function products(f, square, border, padded) {
+    const mesh = {vertices:[0,0,0,64,0,0,0,0,64],faces:[0,1,2,80],materials:{}};
+    for (const view of [square,border]) {
+        view.models = {3:mesh};
+        for (const type of Object.values(view.types)) Object.assign(type,{width:1,length:2,resize:[128,128,128],
+            offset:[0,0,0],recolor:{},ambient:0,contrast:0});
+    }
+    square.textures = {};
+    const {plane} = resolveScenery(square,0,{},[],true);
+    const input = createTerrainInput({scene:square,plane,level:0,allPlanes:true,layers:new Map(),neighbors:[],
+        edgeChanged:true,sceneLocUpdates:{},textureIdIndexMap:new Map([[8,0],[9,1]]),roofCutawayGeometry:true});
+    input.scene.normalBorders = [border];
+    input.sharedScene = padded;
+    const loader = new SdMapDataLoader();
+    const result = loader.buildGeometry(input,signal,new Set());
+    f.state.mapElementTypeLoader = {async init(){}};
+    const minimap = await loadMinimapData(f.state,input,false,signal);
+    return [hash(result),hash(loader.buildHeightMapTexture(input)),hash(minimap)];
+}
+
+test("Stage 3 terrain, lighting, indexed models, door, roof, pick, height and icon products",async () => {
+    const f = fixture();
+    const {square,border} = await legacy(f);
+    const expected = await products(f,square,border);
+    assert.deepEqual(expected,[
+        "6b8f3384cf20c714e47b95f320bf213f23ca206ac75afc401fc22d1e47db903e",
+        "80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8",
+        "2b5138fed09a6f90b0e2f87e8d7889e58df2419edbd7d23bfd46c06c30149472",
+    ]);
 });
