@@ -435,7 +435,15 @@ test("ordinary placements share local lighting before contouring but merged norm
     assert.notEqual(get([0,0,0], 0, false, {...type, ambient: 12}).lighting, a.lighting);
     const merged = get([0,0,0], 0, true);
     assert.notEqual(merged.lighting, a.lighting);
-    assert.notEqual(merged.lighting, get([0,0,0], 0, true).lighting);
+    const other = get([0,0,0], 0, true);
+    assert.notEqual(merged.lighting, other.lighting);
+    assert.equal(merged.local, other.local);
+    assert.equal(merged.lighting.projected, other.lighting.projected);
+    const before = other.lighting.vertexLight(0);
+    merged.lighting.add(0, {projected:[1000000], counts:[1]}, 0);
+    assert.notEqual(merged.lighting.vertexLight(0), before);
+    assert.equal(other.lighting.vertexLight(0), before);
+    assert.equal(a.lighting.vertexLight(0), before);
     loader.clearCache();
     assert.notEqual(get([0,0,0]).lighting, a.lighting);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createHash} from "node:crypto";
 import {BuildSteps} from "../web/common/utils/BuildSteps.js";
+import {renderDataWorker} from "../web/game/worker/RenderDataWorker.js";
 import {WorkerProbe} from "../tools/browser_probe.mjs";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {resolveScenery} from "../web/scene_geometry.js";
@@ -120,7 +121,7 @@ test("private terrain grid preserves all planes, clipped holes and seam corners"
 test("a failed or cancelled terrain attempt cannot leak into a clean retry", async () => {
     const {state,files} = fixture();
     const loader = new SdMapDataLoader();
-    const input = {mapX:50,mapY:50,ordinary:{sceneLocUpdates:{},locUpdates:{}}};
+    const input = {mapX:50,mapY:50,ordinary:{input:{sceneLocUpdates:{},locUpdates:{}}}};
     const original = files.getTerrainData;
     files.getTerrainData = async () => undefined;
     await assert.rejects(loader.load(state,input,signal),/Missing terrain for square 50,50/);
@@ -142,6 +143,17 @@ async function comparePlacements(updates = {}) {
     const border = await f.builder.buildLocBorders(square,updates,f.state.modelIndex,signal,scene);
     assert.equal(f.reads.length,18);
     assert.equal(new Set(f.reads.map(String)).size,18);
+    // Compare the raw grid with the old sparse shadow representation.
+    for (const [level,plane] of control.square.planes.entries()) {
+        const expected = new Map();
+        for (const [x,y,v] of plane.shadowCorners) {
+            const key = x * 100 + y;
+            expected.set(key,Math.max(v,expected.get(key) ?? 0));
+        }
+        for (let x=-1;x<=65;x++) for (let y=-1;y<=65;y++)
+            assert.equal(scene.tileLightOcclusions[level][x+6][y+6],expected.get(x*100+y) ?? 0);
+        delete plane.shadowCorners;
+    }
     assert.deepEqual(square.planes,control.square.planes);
     assert.deepEqual(square.modelIds,control.square.modelIds);
     assert.deepEqual(square.types,control.square.types);
@@ -168,7 +180,7 @@ test("moves suppress the exact bridge source and append animated and rotated des
         [[1,false,0,undefined],[2,true,0,99],[2,true,1,undefined]]);
     assert.equal(border.locations.length,1);
     assert.deepEqual(square.planes[1].locations,[[2,2,3,10,0,[3]]]);
-    assert.ok(square.planes[1].shadowCorners.length);
+    assert.ok(scene.tileLightOcclusions[1][8][9]);
 });
 
 test("cancelling at every shared construction yield closes the attempt", async () => {
@@ -199,8 +211,7 @@ test("probe separates declared holes, failed reads and missing files across isol
     const previous = globalThis.sceneProbe;
     globalThis.sceneProbe = probe;
     t.after(() => {globalThis.sceneProbe = previous;});
-    const loader = new SdMapDataLoader();
-    const load = () => loader.load(f.state,{mapX:50,mapY:50,ordinary:{}},signal);
+    const load = () => runAttempt(f,signal,(_attempt,square) => square);
     const getLoc = f.files.getLocData;
     f.files.mapIndex = {fileIds:{[50 << 8 | 50]:[0,1]}};
     f.files.getLocData = async () => {throw new Error("archive unavailable");};
@@ -241,7 +252,7 @@ async function products(f, square, border, padded) {
     input.scene.normalBorders = [border];
     input.sharedScene = padded;
     const loader = new SdMapDataLoader();
-    const result = loader.buildGeometry(input,signal,new Set());
+    const result = loader.buildGeometry(input,signal,new Set(),padded);
     f.state.mapElementTypeLoader = {async init(){}};
     const minimap = await loadMinimapData(f.state,input,false,signal);
     return [hash(result),hash(loader.buildHeightMapTexture(input)),hash(minimap)];
@@ -256,4 +267,48 @@ test("Stage 3 terrain, lighting, indexed models, door, roof, pick, height and ic
         "80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8",
         "2b5138fed09a6f90b0e2f87e8d7889e58df2419edbd7d23bfd46c06c30149472",
     ]);
+    const candidate = fixture();
+    const observed = await runAttempt(candidate,signal,(attempt,source) =>
+        products(candidate,source,attempt.border,attempt.scene));
+    assert.deepEqual(observed,expected);
+});
+
+// Exercise the real integrated worker boundary with fixture archives.
+async function runAttempt(f, signal, consume) {
+    const loader = new SdMapDataLoader();
+    let square;
+    const worker = {async load(op, input, signal, ordinary) {
+        if (op === "square") {
+            square = await loader.load(f.state,{mapX:50,mapY:50,ordinary},signal);
+            square.textures = {};
+            return {result:square};
+        }
+        assert.equal(op,"terrain");
+        assert.equal(ordinary.scene.sizeX,76);
+        return consume(ordinary,square,input);
+    }};
+    return renderDataWorker.load.call(worker,"map",{square:[50,50],level:0,sceneLocUpdates:{},
+        locUpdates:{locAnimationOverrides:[]},sceneryVars:{},textureIdIndexMap:new Map(),loadedTextureIds:new Set()},signal);
+}
+
+test("scene stays live through asynchronous consumers and unwinds on failure and abort",async t => {
+    const probe = new WorkerProbe(), old = globalThis.sceneProbe;
+    globalThis.sceneProbe = probe;
+    t.after(() => {globalThis.sceneProbe = old;});
+    for (const abort of [false,true]) {
+        const cancel = new AbortController();
+        let owner;
+        await assert.rejects(runAttempt(fixture(),cancel.signal,async attempt => {
+            owner = attempt;
+            await Promise.resolve();
+            assert.equal(owner.scene.locations.length,2);
+            if (abort) cancel.abort();
+            cancel.signal.throwIfAborted();
+            throw new Error("consumer failed");
+        }),abort ? {name:"AbortError"} : /consumer failed/);
+        assert.equal(owner.scene,undefined);
+        assert.equal(owner.border,undefined);
+    }
+    assert.equal(probe.active.counts["sharedLifetime.completed"],2);
+    assert.equal(probe.active.counts["sharedBuild.released"],2);
 });

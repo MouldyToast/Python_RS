@@ -1,3 +1,4 @@
+import { Scene } from "../../rs/scene/Scene.js";
 import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
 import { addFarTerrainChunk } from "../loader/FarScene.js";
 import { VertexBuffer, compressPriority } from "./VertexBuffer.js";
@@ -331,7 +332,7 @@ export class SceneBuffer {
             contoured: shared && shaderContour, segments};
     }
 
-    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = true) {
+    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = true, sharedScene) {
         const groundLocations = level === 0 && allPlanes
             ? scene.planes[activeLevel].locations.filter(([, x, z, , , , , sourceLevel = activeLevel]) =>
                 sceneryVisibleOnLevel(scene, 0, sourceLevel, x * 64 + z))
@@ -362,34 +363,43 @@ export class SceneBuffer {
             if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
             // Include one corner beyond each edge for the centered lighting differences.
             const stride = 67;
-            const cornerHeights = new Float64Array(stride * stride);
-            const shadows = new Uint8Array(stride * stride);
-            for (const [x, z, strength = 50] of shadowCorners ?? wallShadowCorners ?? []) {
-                const index = (x + 1) * stride + z + 1;
-                shadows[index] = Math.max(shadows[index], strength);
-            }
-            for (let x = -1; x <= 65; x++) {
-                for (let z = -1; z <= 65; z++) {
-                    cornerHeights[(x + 1) * stride + z + 1] = height(x, z, mapLevel);
-                }
-            }
-            // Reuse the same corner normal for underlays, overlays and textured faces.
-            const lights = new Int32Array(65 * 65);
-            for (let x = 0; x <= 64; x++) {
-                for (let z = 0; z <= 64; z++) {
+            let {cornerHeights, lights} = sharedScene?.terrainLighting?.[mapLevel] ?? {};
+            if (!lights) {
+                cornerHeights = new Float64Array(stride * stride);
+                const shadows = sharedScene ? undefined : new Uint8Array(stride * stride);
+                if (shadows) for (const [x, z, strength = 50] of shadowCorners ?? wallShadowCorners ?? []) {
                     const index = (x + 1) * stride + z + 1;
-                    const dx = (cornerHeights[index - stride] - cornerHeights[index + stride]) * 128;
-                    const dz = (cornerHeights[index - 1] - cornerHeights[index + 1]) * 128;
-                    const length = Math.trunc(Math.sqrt(dx * dx + dz * dz + 65536));
-                    const nx = Math.trunc((dx << 8) / length);
-                    const ny = Math.trunc(65536 / length);
-                    const nz = Math.trunc((dz << 8) / length);
-                    const directional = Math.trunc((-50 * nx - 10 * ny - 50 * nz) / TERRAIN_LIGHT_INTENSITY);
-                    const occlusion = (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
-                        (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
-                        (shadows[index] >> 1);
-                    lights[x * 65 + z] = 96 + directional - occlusion;
+                    shadows[index] = Math.max(shadows[index], strength);
                 }
+                for (let x = -1; x <= 65; x++) {
+                    for (let z = -1; z <= 65; z++) {
+                        cornerHeights[(x + 1) * stride + z + 1] = height(x, z, mapLevel);
+                    }
+                }
+                // Reuse the same corner normal for underlays, overlays and textured faces.
+                const grid = sharedScene?.tileLightOcclusions[mapLevel];
+                lights = new Int32Array(65 * 65);
+                for (let x = 0; x <= 64; x++) {
+                    for (let z = 0; z <= 64; z++) {
+                        const index = (x + 1) * stride + z + 1;
+                        const dx = (cornerHeights[index - stride] - cornerHeights[index + stride]) * 128;
+                        const dz = (cornerHeights[index - 1] - cornerHeights[index + 1]) * 128;
+                        const length = Math.trunc(Math.sqrt(dx * dx + dz * dz + 65536));
+                        const nx = Math.trunc((dx << 8) / length);
+                        const ny = Math.trunc(65536 / length);
+                        const nz = Math.trunc((dz << 8) / length);
+                        const directional = Math.trunc((-50 * nx - 10 * ny - 50 * nz) / TERRAIN_LIGHT_INTENSITY);
+                        const sx = x + Scene.MAP_SQUARE_BORDER_SIZE, sz = z + Scene.MAP_SQUARE_BORDER_SIZE;
+                        const occlusion = grid ? (grid[sx-1][sz] >> 2) + (grid[sx][sz-1] >> 2) +
+                            (grid[sx+1][sz] >> 3) + (grid[sx][sz+1] >> 3) + (grid[sx][sz] >> 1)
+                            : (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
+                            (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
+                            (shadows[index] >> 1);
+                        lights[x * 65 + z] = 96 + directional - occlusion;
+                    }
+                }
+                // Linked surfaces can revisit the same raw plane on the next level.
+                if (sharedScene) (sharedScene.terrainLighting ??= [])[mapLevel] = {cornerHeights, lights};
             }
             for (let cx = 0; cx < 64; cx += 8) for (let cz = 0; cz < 64; cz += 8) {
                 yield;

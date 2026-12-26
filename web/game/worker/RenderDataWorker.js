@@ -342,21 +342,33 @@ async function loadCompletedSquare(worker, input, signal) {
         }
     } else globalThis.sceneProbe?.count("mesh.ineligible");
 
-    // Reuse the existing algorithms privately. Never bounce the models and
-    // decoded placements through the main thread or consult the source store.
-    globalThis.sceneProbe?.count("source.build");
-    const end = globalThis.sceneProbe?.span("sourcePrepare");
-    const source = await worker.load("square", input, signal, true);
-    signal.throwIfAborted();
-    const scene = source.result;
-    const {result, reads} = recordVarReads(vars, tracked => resolveScenery(scene, input.level,
-        input.sceneryVars, input.locUpdates.locAnimationOverrides, true, tracked));
-    const terrain = createTerrainInput({...input, scene, plane: result.plane, neighbors: [],
-        edgeChanged: true, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
-        assignMaterial: id => input.textureIdIndexMap.get(id)});
-    end?.();
-    return worker.load("terrain", terrain, signal, {key: scene.incomplete ? undefined : key, input, reads, sceneryKey: result.variantKey,
-        border: scene.workerBorder, resident: residentSquare(scene)});
+    // Only the integrated job owns this attempt. Wait for every consumer
+    // before dropping the grid, even when a later step rejects or is aborted.
+    const attempt = {input, key};
+    try {
+        globalThis.sceneProbe?.count("source.build");
+        const end = globalThis.sceneProbe?.span("sourcePrepare");
+        const source = await worker.load("square", input, signal, attempt);
+        signal.throwIfAborted();
+        const scene = source.result;
+        const {result, reads} = recordVarReads(vars, tracked => resolveScenery(scene, input.level,
+            input.sceneryVars, input.locUpdates.locAnimationOverrides, true, tracked));
+        const terrain = createTerrainInput({...input, scene, plane: result.plane, neighbors: [],
+            edgeChanged: true, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
+            assignMaterial: id => input.textureIdIndexMap.get(id)});
+        if (scene.incomplete) attempt.key = undefined;
+        attempt.reads = reads;
+        attempt.sceneryKey = result.variantKey;
+        attempt.resident = residentSquare(scene);
+        end?.();
+        return await worker.load("terrain", terrain, signal, attempt);
+    } finally {
+        if (attempt.endLifetime) {
+            attempt.endLifetime();
+            globalThis.sceneProbe.count("sharedBuild.released");
+        }
+        attempt.scene = attempt.border = attempt.selections = undefined;
+    }
 }
 
 export const renderDataWorker = {
@@ -523,7 +535,7 @@ export const renderDataWorker = {
             }
             const endGeometry = globalThis.sceneProbe?.span("geometry");
             result = await runWithSparseRetry(workerState,
-                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures)), signal);
+                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures, ordinary?.scene)), signal);
             result.collisionDatas = scene.collisionDatas;
             endGeometry?.();
             if (scene.terrainBorderRenderFlags) {
@@ -543,7 +555,7 @@ export const renderDataWorker = {
             // TSPS persists the finished square, including its animated loc groups.
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
                 const endAnimation = globalThis.sceneProbe?.span("animation");
-                result.sceneryTracks = await mapDataLoader.sceneryAnimations(workerState, payload, result.animatedLocations, signal);
+                result.sceneryTracks = await mapDataLoader.sceneryAnimations(workerState, payload, result.animatedLocations, signal, ordinary?.scene);
                 endAnimation?.();
             }
             const minimapImageMissing = !payload.instance && !locUpdate &&
@@ -649,7 +661,7 @@ export const renderDataWorker = {
                 }
                 if (payload.square) {
                     result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1],
-                        ordinary: ordinary ? payload : undefined}, signal);
+                        ordinary}, signal);
                 } else {
                     const response = await fetch(url, {signal});
                     if (response.ok) {
@@ -669,8 +681,8 @@ export const renderDataWorker = {
                     }
                     let selections;
                     if (ordinary) {
-                        selections = result.workerSelections;
-                        delete result.workerSelections;
+                        selections = ordinary.selections;
+                        ordinary.selections = undefined;
                     }
                     if (result.workerLocs) {
                         const builder = workerState.sceneBuilder;

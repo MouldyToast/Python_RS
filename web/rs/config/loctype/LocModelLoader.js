@@ -64,21 +64,20 @@ export class LocModelLoader {
     getSceneModel(mesh, type, shape, orientation, origin, shared) {
         const mirrored = type.mirror || (shape === 2 && orientation >= 4);
         const key = (shape << 3) + orientation;
-        let variants;
-        if (!shared) {
-            let types = this.entityCache.get(mesh);
-            if (!types) this.entityCache.set(mesh, types = new Map());
-            variants = types.get(type);
-            if (!variants) types.set(type, variants = new Map());
-        }
-        let model = variants?.get(key);
+        let types = this.entityCache.get(mesh);
+        if (!types) this.entityCache.set(mesh, types = new Map());
+        let variants = types.get(type);
+        if (!variants) types.set(type, variants = new Map());
+        let model = variants.get(key);
         if (!model) {
             const local = transformVertices(mesh.vertices, type, shape, orientation, mirrored);
-            const lighting = sceneryModelLights(mesh, local, mirrored, type.ambient, type.contrast, shared);
+            const lighting = sceneryModelLights(mesh, local, mirrored, type.ambient, type.contrast);
             model = {local, lighting};
-            variants?.set(key, model);
+            variants.set(key, model);
         }
-        return {points: placeVertices(model.local, origin), mirrored, lighting: model.lighting, local: model.local};
+        // TSPS caches unmerged normals and copies before per-placement merges.
+        return {points: placeVertices(model.local, origin), mirrored, local: model.local,
+            lighting: shared ? model.lighting.copy() : model.lighting};
     }
 
     async getLocModelData(locType, type, rotation) {

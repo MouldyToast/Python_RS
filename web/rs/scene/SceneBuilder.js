@@ -254,8 +254,7 @@ export class SceneBuilder {
         return scene;
     }
 
-    // One private padded grid per integrated attempt. Only the projected
-    // square may cross the loader boundary, including on a retry.
+    // The ordinary worker owns this grid until all consumers finish.
     async *buildSceneSteps(square, materials, input, signal) {
         const endTerrain = globalThis.sceneProbe?.span("terrain");
         const scene = yield* this.loadTerrainSteps(...square.square, signal, "shared");
@@ -291,7 +290,7 @@ export class SceneBuilder {
         // Keep original render planes for SceneBuffer and its lighting pass.
         // Only collision links move down. Downstream clipping stays independent until S4.
         const endProjection = globalThis.sceneProbe?.span("sharedProjection");
-        this.projectSquareTerrain(scene, square, materials, true);
+        this.projectSquareTerrain(scene, square, materials);
         if (scene.shortTerrain || scene.missingFile) square.incomplete = true;
         this.setFloorCollision(scene);
         scene.applyBridgeCollision();
@@ -327,7 +326,7 @@ export class SceneBuilder {
         endTerrain?.();
     }
 
-    projectSquareTerrain(scene, square, materials, includeShadows = false) {
+    projectSquareTerrain(scene, square, materials) {
         const size = Scene.MAP_SQUARE_SIZE;
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
         const span = scene.sizeX;
@@ -343,17 +342,6 @@ export class SceneBuilder {
 
         const textures = new Set(square.sourceTextureIds);
         square.planes.forEach((plane, level) => {
-            if (includeShadows) {
-                // SceneBuffer samples one additional corner on each side.
-                plane.shadowCorners = [];
-                for (let x = -1; x <= size + 1; x++) {
-                    const row = scene.tileLightOcclusions[level][x + padding];
-                    for (let y = -1; y <= size + 1; y++) {
-                        const strength = row[y + padding];
-                        if (strength) plane.shadowCorners.push([x, y, strength]);
-                    }
-                }
-            }
             plane.underlayRows = scene.tileUnderlays[level];
             plane.floorIds = new Uint32Array(size * size);
             plane.heights = [];
