@@ -36,6 +36,12 @@ test("source rows, plane, rotated overlays and relative destination heights", as
         assert.equal(scene.tileRenderFlags[1][x][y], 2);
         assert.equal(scene.tileRotations[1][x][y], (2 + r) & 3);
     }
+    // The next template is absent on both planes. It must not inherit
+    // an overlay, underlay, bridge or rotation from the last source row.
+    for (let level = 0; level < 2; level++) {
+        for (const tiles of [scene.tileOverlays, scene.tileUnderlays, scene.tileRenderFlags, scene.tileRotations])
+            assert.equal(tiles[level][36][10], 0);
+    }
     assert.equal(scene.tileLightOcclusions[0][102][102], 127);
 });
 
