@@ -130,7 +130,7 @@ export function validCompleted(entry, key, {square, textureSize}) {
             [0, 1, 2, 3].every(i => check(values[i], i));
         const packed = mesh => !mesh || (mesh.vertices instanceof Uint32Array &&
             mesh.indices instanceof Uint32Array && mesh.modelTextureData instanceof Uint16Array);
-        return entry.key === key && entry.shape === recordShape(entry) && typeof entry.sceneryKey === "string" &&
+        return !d.farOnly && !r.farOnly && entry.key === key && entry.shape === recordShape(entry) && typeof entry.sceneryKey === "string" &&
             r.compact && r.schema === 5 && r.revision === gameCache.revision && r.size === 64 &&
             Array.isArray(r.square) && r.square.length === 2 && r.square[0] === square[0] && r.square[1] === square[1] &&
             !!r.textureScrolls && typeof r.textureScrolls === "object" &&

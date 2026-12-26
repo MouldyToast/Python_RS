@@ -72,6 +72,8 @@ function fixture() {
 test("completed storage round trip retains grounding and rejects incomplete products", () => {
     const row = structuredClone(fixture());
     assert.ok(validCompleted(row,key,input));
+    const horizon = completedRecord({...row, data: {...row.data, farOnly: true}});
+    assert.ok(!validCompleted(horizon, key, input));
     assert.equal(squareHeight(new Map([["50,50",row.resident]]),0,3200,3200),-1);
     assert.equal(row.resident.planes[1].renderFlags[2],2);
     for (const field of Object.keys(row.data)) {
@@ -245,7 +247,7 @@ test("a modified scene can only use the matching base as a fragment candidate", 
     assert.equal(completedExclusion(changed),"removal");
     assert.equal(completedCacheKey(changed),undefined);
     assert.equal(fragmentCacheKey(changed),key);
-    for (const flag of [{locUpdate:"door"},{pendingChange:true},{worldEntity:true},{instance:true},
+    for (const flag of [{locUpdate:"door"},{pendingChange:true},{farOnly:true},{worldEntity:true},{instance:true},
         {persistentCache:false},{mapRegionReplacements:new Map([[50*256+50,1]])}])
         assert.equal(fragmentCacheKey({...changed,...flag}),undefined);
     assert.notEqual(fragmentCacheKey({...changed,roofCutawayGeometry:true}),key);

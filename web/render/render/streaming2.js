@@ -61,6 +61,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }
     const params = squareBuildInput(key, scene, instance);
     const input = ordinary && snapshotMapInput(params);
+    if (ordinary && scene.farOnly) input.farOnly = true;
     const build = ordinary ? ordinaryBuild(input, params.locUpdates.locAnimationOverrides) : params;
     const {edge, locAnimationOverrides} = build;
     let {variantKey} = build;
@@ -73,7 +74,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }
 
     const npcTypes = [];
-    for (const { template, instances } of (instance ? [] : getSquareNpcBundles(scene))) {
+    for (const { template, instances } of (instance || input?.farOnly ? [] : getSquareNpcBundles(scene))) {
         if (template && !template.buffer && !template.loading && !template.missing &&
             !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
     }
@@ -88,8 +89,9 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     const endActors = globalThis.sceneProbe?.span("terrainAndActors");
     const data = await built;
     if (ordinary) {
+        if (!!data.farOnly !== !!input.farOnly) throw new Error("Map detail mismatch");
         reads = data.reads;
-        scene = {...data.resident, locRevision: scene.locRevision};
+        scene = {...data.resident, locRevision: scene.locRevision, farOnly: !!data.farOnly};
         variantKey = JSON.stringify([data.sceneryKey, scene.locRevision, [], input.locUpdates.locAnimationOverrides,
             input.sceneLocUpdates]);
     }
@@ -126,7 +128,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                     sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
                 });
             }
-            if (square.worldViewId === undefined) registerMinimapData(renderer, square, data);
+            if (!square.farOnly && square.worldViewId === undefined) registerMinimapData(renderer, square, data);
             if (data.sceneryTracks?.length) {
                 square.bytes += installLocAnimations(square, data.sceneryTracks);
                 square.updateLocBounds();
@@ -141,7 +143,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                     square.selectorReads = reads;
                     square.iconReads = data.iconReads;
                     mapManager.retainSquare(key, scene);
-                    retireUnmatchedRemovals(renderer, data.unmatchedRemovals);
+                    if (!data.farOnly) retireUnmatchedRemovals(renderer, data.unmatchedRemovals);
                 }
                 mapManager.setMesh(key, square);
             }

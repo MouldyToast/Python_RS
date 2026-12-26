@@ -318,10 +318,14 @@ function terrainTransfers(result, transfer, instance, retained) {
 
 async function loadCompletedSquare(worker, input, signal) {
     signal.throwIfAborted();
+    const farOnly = input.farOnly && !input.locUpdate && !input.instance && !input.worldEntity &&
+        !input.overrideRenderPos && !input.minimapOnly;
+    if (input.farOnly) input = {...input, farOnly, roofCutawayGeometry: !farOnly && input.roofCutawayGeometry};
     const key = completedCacheKey(input);
     const chunks = mapDataLoader.sceneChunkCache;
     const squareId = getMapSquareId(...input.square);
-    if (input.locUpdate !== "door") chunks.noteLookup(squareId);
+    if (farOnly) globalThis.sceneProbe?.count("detail.far");
+    else if (input.locUpdate !== "door") chunks.noteLookup(squareId);
     else globalThis.sceneProbe?.count("chunk.excludedDoor");
     if (input.locUpdate) globalThis.sceneProbe?.count("partial." + input.locUpdate);
     const vars = VarManager.fromSceneryVars(input.sceneryVars);
@@ -355,7 +359,7 @@ async function loadCompletedSquare(worker, input, signal) {
 
     // Revisit after eviction. The base record can supply candidates but
     // never a completed hit for a modified square. Compare after lighting.
-    if (!key && !chunks.chunksOf(squareId)) {
+    if (!farOnly && !key && !chunks.chunksOf(squareId)) {
         const seed = fragmentCacheKey(input);
         if (seed) {
             const entry = await readSquare(seed, true);
@@ -523,7 +527,7 @@ export const renderDataWorker = {
             const instances = locUpdate ? undefined : npcInstances;
             const squareId = getMapSquareId(...scene.square);
             let key = ordinary?.key;
-            if (!ordinary && isCacheable(payload)) {
+            if (!ordinary && !payload.farOnly && isCacheable(payload)) {
                 try {
                     key = await terrainCacheKey(payload);
                 } catch {
@@ -597,7 +601,7 @@ export const renderDataWorker = {
             }
             const minimapImageMissing = !payload.instance && !locUpdate &&
                 (!result.minimapBlobs?.[level] || result.minimapPalette?.[level] !== getPaletteBrightness());
-            if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
+            if (!payload.farOnly && locUpdate !== "door" && (!payload.instance || locUpdate) &&
                 (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
                 Object.assign(result, await runWithSparseRetry(workerState,
                     () => loadMinimapData(workerState, payload, minimapImageMissing, signal, ordinary?.scene), signal));
@@ -613,7 +617,7 @@ export const renderDataWorker = {
             }));
             endMaterials?.();
             signal.throwIfAborted();
-            const npcModels = await refreshNpcs(payload, instances, transfer, signal);
+            const npcModels = payload.farOnly ? new Map() : await refreshNpcs(payload, instances, transfer, signal);
             const complete = ![...npcModels.values()].some(model => !model || model.error);
             if (ordinary) {
                 result.iconReads = result.reads ?? [];

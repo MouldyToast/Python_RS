@@ -821,6 +821,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function getSquareNpcBundles(scene, worldViewId) {
+        if (scene.farOnly) return [];
         let bundles = npcBundles.get(scene);
         if (!bundles) {
             const deckView = worldViewId === undefined ? undefined : worldViews().getWorldView(worldViewId);

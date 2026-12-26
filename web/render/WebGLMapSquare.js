@@ -110,6 +110,7 @@ export class WebGLMapSquare {
 
     constructor(host, data, existing) {
         this.host = host;
+        this.farOnly = !!data.farOnly;
         this.floor = data.floor;
         this.drawRanges = data.drawRanges;
         this.drawRangesLod = data.drawRangesLod;
