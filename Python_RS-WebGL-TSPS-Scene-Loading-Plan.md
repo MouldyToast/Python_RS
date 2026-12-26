@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Stage 3 accepted for the measured Windows scenarios. Stage 4 in progress.** Trace `loadCompletedSquare` through the private source and terrain jobs to `SdMapDataLoader`, `SceneBuffer`, local masks, minimap and transfers. Compare each step against `d4efaa98` and the pinned TSPS loader. First retain the scene through consumption and share model preparation, normals and heights. Then return its collision maps. Finally project its floor and icon data into the existing rasteriser and verify release and report retention. Leave chunk reuse, invalidation, partial jobs and streaming policy unchanged. Stop for Windows review.
+**Stage 3 accepted for the measured Windows scenarios. Stage 4 implemented. Windows performance and visual acceptance pending.** See [current shared consumers](#implemented-consumer-boundaries) and the [Windows route](#next-action). Sections 3–5 retain the original review and source links for comparison. Stage 5 has not started.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
 
@@ -30,8 +30,8 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 | Reference execution flow | Accurate with qualifications. Storage is conditional, sparse failures can restart work, and installation and active-grid publication are separate. |
 | Stage 1 | Diagnostics implemented. Windows baseline accepted for the measured cases. |
 | Stage 2 | Accepted for measured scenarios. One pinned ordinary job checks completed records before source preparation. |
-| Stage 3 | Shared padded construction implemented. The ordinary projection supplies core scenery, shadow corners and normal borders. Downstream collision and initial minimap still rebuild. Windows review pending. |
-| Stage 4 | Partial. Existing collision output, picks, PNGs, tracks and icons must survive. Distinguish world-map archive rendering from scene icon extraction. |
+| Stage 3 | Accepted. Construct the private padded scene once per ordinary source attempt. |
+| Stage 4 | Geometry, clipping, initial minimap and icons now consume it. Late floors and separate world-map geography remain independent. |
 | Stage 5, persistence | Partial. Both formats, access tracking, chunk views, animation checks and texture filtering exist. Whole-build variable tracking, admission and lifetime differ. |
 | Stage 5, chunks and modes | Partial. Existing 8 × 8 fragments, doors, locs, late floors and rotated rooms are real. Separate compact far builds remain a gap. |
 | Stage 6 | Partial. Near priority, active-grid commit, upload budget and a background slot already exist. TSPS policy switches and detail transitions need separate work. |
@@ -392,7 +392,7 @@ The reference remains the linked TSPS client at `a9988abcad324ebf8cd134a4b754007
 
 #### Stage 3 Windows acceptance
 
-Run `ae859de3` on `d4efaa9828b1187347baa17c2b4d6dc22e51df6f` used the same Windows settings as above. In 173.32 s all 408 requests were retained (316 ready, six updated, eight obsolete, 78 aborted). No collector errors, drops, lost transitions, open jobs, requests or holds. The event ring evicted 2,622 older events, leaving full construction detail for 275 of 300 restores and ten of twelve modified or ineligible builds. The 300 restores used one map job each. Four ordinary misses and ten detailed modified builds matched the 18 terrain, 27 scenery and three scene counts above. Across attempts there were 21 shared allocations and exits, 101,998 placements, 189 terrain and 185 scenery traversals in shared construction.
+Run `browser-scene-20261226-093019-ae859de3-compact.json` on `d4efaa9828b1187347baa17c2b4d6dc22e51df6f` used the same Windows settings as above. In 173.32 s all 408 requests were retained (316 ready, six updated, eight obsolete, 78 aborted). No collector errors, drops, lost transitions, open jobs, requests or holds. The event ring evicted 2,622 older events, leaving full construction detail for 275 of 300 restores and ten of twelve modified or ineligible builds. The 300 restores used one map job each. Four ordinary misses and ten detailed modified builds matched the 18 terrain, 27 scenery and three scene counts above. Across attempts there were 21 shared allocations and exits, 101,998 placements, 189 terrain and 185 scenery traversals in shared construction.
 
 | Metric (ms) | Warm Stage 2 | Stage 3 |
 | --- | ---: | ---: |
@@ -421,11 +421,41 @@ Job 3978 executed for 833.160 ms with terrain packing 29.905, normals 124.865, c
 
 **Prerequisite.** S3 plane, light and placement parity. Follow [TSPS packing](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SdMapDataLoader.ts#L2156-L2210), [icons and raster](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SdMapDataLoader.ts#L2513-L2564) and [output](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SdMapDataLoader.ts#L2734-L2765). Current `RenderDataWorker.js` still orchestrates independent consumers.
 
-1. **4A.** Adapt `SdMapDataLoader.js`, `SceneBuffer.js`, `scene_geometry.js` and `SceneNormals.js` for terrain, loc and door buffers, surface data, animated tracks, heights, picks, roofs and material layout. Match existing gap and water fixes.
-2. **4B.** Return scene `collisionDatas` directly to `WebGLMapSquare.js`. Verify all masks, border walls, overlaps, movement reconstruction, collision replacement and interactions. Preserve the existing renderer's height ownership.
-3. **4C.** Adapt `loadMinimapData`, `MinimapData.js`, `GameRenderer.js` and `minimap.js` for direct raster and per-level icons. Check world-map consumers independently. An empty `sceneLocUpdates` object is truthy. Bypassing that branch without providing padded data loses the border.
+#### Implemented consumer boundaries
 
-**Gate.** On a complete ordinary attempt with nine present sources, at most nine terrain and nine scenery passes across the entire job, one padded scene, no extra map pass for lighting, collision, initial raster or icons. Compare geometry, masks, pixels, animation continuity, upload bytes, CPU cost and visible waits. Revert by consumer. Retire ordinary calls to `buildSquareShadows`, `buildLocBorders`, `buildSquareCollision` and `buildMinimapScene` only once each replacement passes. Keep the late-floor path. Stop for visual review.
+The authority remains the [pinned client](https://github.com/RSPSApp/tsps/tree/a9988abcad324ebf8cd134a4b7540079e04939ef/client) at `a9988abcad324ebf8cd134a4b7540079e04939ef`. Upstream main refreshes observed `88d8d6726156159e39e3efe9ebcdd074d228e004` and `dbedf37d011d38f5a3d092ebea5b0b58eb6547ff` for provenance only.
+
+**Owner and release.** A validated completed hit still skips construction. On a miss [loadCompletedSquare](web/game/worker/RenderDataWorker.js) keeps the scene on the private attempt until the awaited terrain operation finishes, including preparation, animated tracks, initial minimap, NPC refresh and any cache clone. Its `finally` clears references on return, rejection or cancellation. The pool can subsequently reject a stale generation without owning this scene. A fresh source attempt gets its own grid. Consumer retries can read the same completed grid. Neither the resident projection nor a persistent record contains the scene. No record version change was necessary.
+
+**4A geometry.** As in TSPS, work on original render levels with the (-50, -10, -50) light and neighbouring normal merges before packing. Bridge links demote collision separately. [SceneBuffer](web/render/buffer/SceneBuffer.js) reads raw occlusion and reuses corner lighting when a linked surface revisits a plane. [SdMapDataLoader](web/render/loader/SdMapDataLoader.js) uses padded heights, shared wall offsets and one attempt-local model loader for scenery and doors. Keep the clamped height fallback beyond the grid and the existing renderer height texture. [LocModelLoader](web/rs/config/loctype/LocModelLoader.js) shares transformed vertices and original normals while each merged placement owns accumulated lighting. [SceneNormals](web/rs/scene/SceneNormals.js) bounds candidate pairs, indexes vertices in typed chains and checks exact XYZ in original order, following TSPS ModelData. Door work yields through the same cancellable steps.
+
+Python_RS still projects core placements and the narrow normal border from the same grid for variant selection, model dependencies, placement indices and interactions. The ordinary path needs neither a separate shadow pass nor another border archive pass. Keep the existing 8 × 8 lit fragments, simplified and detailed ranges, translucent ordering, roof picks, scrolling materials, water and gap corrections. Animated groups still use the Python_RS fallback and track contract. The optional source/export, partial, rotated instance and deck paths keep their distinct inputs.
+
+**4B collision.** Return the four `scene.collisionMaps` as `collisionDatas` after floor clipping and bridge demotion. The ordinary job no longer flattens render flags or calls `buildSquareCollision`. The cache clone completes before transfer. Installed flags remain available to compact RUN reconstruction until replacement, with actor occupancy separate and server collision authoritative. The independent builder remains for legacy inputs.
+
+**4C minimap.** Use the same padded underlay blends and effective locations to project four bridge-adjusted planes. Even with `sceneLocUpdates: {}` the initial raster includes the six-tile border before the PNG crop. Resolve floor decorations and record their variable reads. The ordinary job renders the requested floor, instances keep all floors and late floor requests still use `buildMinimapScene` when needed. GameRenderer deduplication, palette checks and URL disposal remain intact. TSPS also emits world-map icons. The widget here uses separate archive geography and projected, deduplicated icons, so the migration leaves that path intact.
+
+#### What to measure
+
+[Browser reporting](tools/browser_report.py) now retains map construction counts, phases and delivery evidence with bounded request jobs before the trace rolls over. [Offline reduction](tools/browser_summary.py) uses a retained reply only when the trace lacks it, labels that fallback and excludes failed, late and incomplete attempts from successful signatures. The existing request and attempt limits still apply. Older reports cannot recover evidence already lost.
+
+- `sharedBuild` ends after construction and projections. `sharedLifetime` includes downstream work until release. `sharedBuild.released` counts exits, including failed attempts. `collision.shared` marks a handoff. Mask construction happens in shared placement and projection. `minimap.shared` marks the view, with icons, raster and PNG measured separately. Fixed grid bytes exclude model, tile object and allocator overhead. Transfer bytes are separate.
+- Review `terrainPack`, `mergeModelPrep`, `normals`, `modelGroups`, `chunkSignatures`, `locFaces`, `locBuffers`, `locFinalize`, `terrainIndex`, `terrainPick` and `doorPack` within geometry. These spans can include cooperative yields. In one modified 50,50 Node fixture, face generation took 296.38 ms within 589.26 ms geometry, fragment buffers 80.59 ms and normals 54.51 ms. This local attribution sample does not establish a Windows speed change. Do not sum nested spans. Compare player and final required square independently with upload, publication and eligible draw.
+- Stage 5 still owns record eligibility, invalidation, chunk reuse, partial modes and residency. Stage 6 still owns preload, foreground priority, installation and distance policy. Worker settings, scheduling, quality, server and gameplay rules are unchanged.
+
+#### Structural and functional verification
+
+| Successful complete job | Padded scenes | Terrain passes | Scenery passes | Independent collision / initial minimap scenes |
+| --- | ---: | ---: | ---: | ---: |
+| Stage 3 miss | 3 | 18 | 27 | 1 / 1 |
+| Stage 4 miss or modified full build | 1 | 9 | 9 | 0 / 0 |
+| Valid completed restore | 0 | 0 | 0 | 0 / 0 |
+
+Nine cache-2796 worker comparisons on six squares including all four Lumbridge floors, the bridge square and two synthetic live edits matched Stage 3 across 360 result fields after transfer. Each recorded one shared scene and release, nine terrain and nine scenery passes. [Fixtures](tests/test_web_shared_scene.mjs) compare clipped holes, missing sources, retry, cancellation, masks, placement lighting, bridge selectors and all four cropped minimaps against independent paths. [Movement checks](tests/test_web_player_corners.mjs) exercise transferred flags during replacement. Count holes, missing files, sparse retries and abandoned attempts separately. Archive visits measure decode work, independent of network acquisition.
+
+**Gate.** With all nine source pairs available, require at most nine terrain and nine scenery traversals in the entire successful ordinary job and one private padded scene. Lighting, collision, initial raster and icons must add no archive pass. Preserve output, cancellation, storage and movement checks. Compare CPU work, upload bytes, actor continuity and visible waits by scenario before acceptance. Keep each consumer independently reversible.
+
+**Browser verification.** Linux Chromium 149 with SwiftShader built and committed nine squares in nine map jobs. Each matched the Stage 4 row above. A same-origin reload restored nine in nine jobs without source work. The 341 stored fields matched Stage 3 across all nine squares. Live actors and optional chunk fragments were excluded from this digest. Both required views drew with 53,623,224 geometry bytes each, no collector errors, drops, trace loss or open work. The 91,869-byte compact report reproduced exactly from the full gzip. Both selected exports matched Stage 3 and the native and browser login checks passed. The two existing startup-path assertions also failed on unmodified Stage 3. Windows performance and visual acceptance remain pending.
 
 ### Stage 5 — Complete cache lifetime, chunk reuse and partial modes
 
@@ -497,13 +527,16 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Unresolved questions and deferred work
 
-- Which operation dominates a real Windows hitch, and does the answer change between cold entry and a restored square? Compare Stage 3 cold and warm Windows measurements against the separated Stage 2 cases.
-- Confirm the resident projection on Windows across travel, edits, late floors, bridge heights and actor continuity.
-- Does the current normal-border predicate cover every transformed neighbour? Compare shared seams and suppressed placements to the pinned result. Test partial-failure publication and cancellation unwind before sharing mutable state.
-- Which scene-derived world-map icons have a live JS consumer beyond archive icons? Which occupancy overlays are needed locally? Resolve with caller evidence before adding state.
+- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the Stage 3 control.
+- Confirm the resident projection across travel, edits, late floors, bridge heights and actor continuity. Check transformed neighbour seams, suppressed placements and generation changes in game.
 - Verify how often policy, asset fallback and worker reinitialisation change the effective cache path. Determine timer, memory and storage API support on the owner's browser. Leave unsupported data explicitly unknown.
 - Keep native gameplay, protocol redesign, new server caches, extra parallelism, HD materials, renderer rewrites, broad renaming and unrelated refactors outside this plan.
 
 ### Next action
 
-Run `py -V:3.15t browser_probe.py` once. Use a new dedicated Edge profile at the printed localhost URL so compatible Stage 2 records cannot mask Stage 3 misses. Leave existing profiles and IndexedDB intact. Restore High, 240 FPS limit, distance 25, 1312 × 1266 and DPR 1. A fresh profile also starts with cold browser assets. Keep the same profile, origin and probe throughout. Visit 3222,3218 → 3212,3428 → 2965,3378 → 2272,4049 → 3222,3218. Let work settle, reload at the same origin, log back in and repeat before any scenery edit. Check the compact report for actual misses and restorations. A reload creates two page entries in one report, so the single-page automatic comparison will say `insufficient evidence`. Compare the per-page groups and transitions directly. Then operate a door and repeat the Lumbridge return. Walk and run across X=3264 near Y=3229, rotate the camera, change floors, check the section 10 controls and visit an instance if practical. Press Ctrl+C with the page open. Upload the compact JSON, retain the full gzip locally and wait for independent review. Stage 4 requires explicit authorisation.
+Run `py -V:3.15t browser_probe.py` once from the repository root. Open the printed URL in a **new, unsynced Edge profile**. Leave existing profiles and their IndexedDB intact. Set High, 240 FPS, distance 25, 1312 × 1266 and DPR 1 before login. Keep automatic workers, the same character, camera and origin. A new profile also starts with cold asset storage.
+
+1. Start at Lumbridge (3222,3218). Use `::tele 3212 3428`, `::tele 2965 3378`, `::tele 2272 4049` and `::tele 3222 3218`. Pause at each stop for the scene and background work to settle.
+2. Reload the **same tab and URL**, log back in and repeat before editing scenery. Confirm `bothMiss` and `restored` separately from resident reuse. A reload gives two pages in one report. The single-page comparison can say `insufficient evidence`. Compare per-page paths and transitions directly.
+3. Open a Lumbridge door, walk through, then leave and return via Varrock. Check the tapestries, rat, masks, picks and animation. Walk and run across X=3264 near Y=3229 in both directions. Change floors on stairs and return. Check bridge 12696 near 3116,3198. Use `::inst` to enter the test instance and `::instfree` to return.
+4. With the tab open, press Ctrl+C in the probe terminal. Upload only `*-compact.json` and retain `*-full.json.gz` locally. Await independent review of Windows timing and visuals and explicit authorisation before Stage 5.
