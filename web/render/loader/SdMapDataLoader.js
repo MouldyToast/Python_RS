@@ -55,11 +55,11 @@ function extractMinimapIcons(plane, size, border, locTypes, elements, vars) {
     return icons;
 }
 
-export async function loadMinimapData(state, input, imageMissing, signal) {
+export async function loadMinimapData(state, input, imageMissing, signal, sharedScene) {
     const {level, instance, minimapVars, locUpdate} = input;
     const locTypes = state.sceneBuilder.locTypeLoader;
     await Promise.all([locTypes.init(signal), state.mapElementTypeLoader.init(signal)]);
-    const {scene, border} = await loadMinimapScene(state, input, signal);
+    const {scene, border} = await loadMinimapScene(state, input, signal, sharedScene);
     const vars = VarManager.fromSceneryVars(minimapVars ?? {});
     const endIcons = globalThis.sceneProbe?.span("icons");
     const {result: minimapIcons, reads} = recordVarReads(vars, tracked => scene.planes.map(plane =>
@@ -78,7 +78,14 @@ export async function loadMinimapData(state, input, imageMissing, signal) {
     return result;
 }
 
-async function loadMinimapScene(state, {scene, sceneLocUpdates}, signal) {
+async function loadMinimapScene(state, {scene, sceneLocUpdates}, signal, sharedScene) {
+    if (sharedScene) {
+        const end = globalThis.sceneProbe?.span("minimapScene");
+        const view = minimapScene(sharedScene);
+        globalThis.sceneProbe?.count("minimap.shared");
+        end?.();
+        return {scene: view, border: Scene.MAP_SQUARE_BORDER_SIZE};
+    }
     if (!sceneLocUpdates) return {scene, border: 0};
     const materials = await state.floorMaterialsLoader.get(0);
     const bordered = await state.sceneBuilder.buildMinimapScene(...scene.square, materials, sceneLocUpdates, signal);

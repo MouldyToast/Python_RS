@@ -373,7 +373,9 @@ export class SceneBuilder {
             }
         });
         square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
-        this.blendSquareUnderlays(square, materials.components, padding);
+        // Keep the padded blends for the initial minimap and project the same corners for geometry.
+        if (shared) this.addTileModels(scene, materials);
+        this.blendSquareUnderlays(square, materials.components, padding, scene.tileModels);
     }
 
     loadEmptyTerrain(scene, level, startX, startY, endX, endY) {
@@ -424,13 +426,13 @@ export class SceneBuilder {
         return data;
     }
 
-    blendSquareUnderlays(square, components, offset = 4) {
+    blendSquareUnderlays(square, components, offset = 4, tileModels) {
         const tileUnderlays = square.planes.map(plane => plane.underlayRows);
         const size = square.size;
         const span = tileUnderlays[0].length;
         const scene = {sizeX: span, sizeY: span, tileUnderlays};
         square.planes.forEach((plane, level) => {
-            const colors = this.blendUnderlays(scene, level, components);
+            const colors = tileModels?.[level].blended ?? this.blendUnderlays(scene, level, components);
             plane.underlayCorners = [];
             for (let x = offset; x <= size + offset; x++) {
                 for (let y = offset; y <= size + offset; y++) {

@@ -7,7 +7,8 @@ import {WorkerProbe} from "../tools/browser_probe.mjs";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {resolveScenery} from "../web/scene_geometry.js";
 import {createTerrainInput} from "../web/render/loader/SdMapLoaderInput.js";
-import {loadMinimapData,SdMapDataLoader} from "../web/render/loader/SdMapDataLoader.js";
+import {MinimapImageRenderer} from "../web/rs/map/MinimapImageRenderer.js";
+import {loadMinimap,loadMinimapData,SdMapDataLoader} from "../web/render/loader/SdMapDataLoader.js";
 
 const materials = {underlays: [[0x1234, 8]], overlays: [[0x5678, 9]], components: {1:[37,35,89,50,1]}};
 const signal = new AbortController().signal;
@@ -263,11 +264,10 @@ async function products(f, square, border, padded) {
     const input = createTerrainInput({scene:square,plane,level:0,allPlanes:true,layers:new Map(),neighbors:[],
         edgeChanged:true,sceneLocUpdates:{},textureIdIndexMap:new Map([[8,0],[9,1]]),roofCutawayGeometry:true});
     input.scene.normalBorders = [border];
-    input.sharedScene = padded;
     const loader = new SdMapDataLoader();
     const result = loader.buildGeometry(input,signal,new Set(),padded);
     f.state.mapElementTypeLoader = {async init(){}};
-    const minimap = await loadMinimapData(f.state,input,false,signal);
+    const minimap = await loadMinimapData(f.state,input,false,signal,padded);
     return [hash(result),hash(loader.buildHeightMapTexture(input)),hash(minimap)];
 }
 
@@ -324,4 +324,41 @@ test("scene stays live through asynchronous consumers and unwinds on failure and
     }
     assert.equal(probe.active.counts["sharedLifetime.completed"],2);
     assert.equal(probe.active.counts["sharedBuild.released"],2);
+});
+
+test("initial and late minimaps agree on four cropped floors, border sprites and bridge selectors", async () => {
+    const f = fixture();
+    const read = f.files.getLocData;
+    f.files.getLocData = (x,y) => {
+        const data = read(x,y);
+        return x === 50 && y === 50 ? locData(0,2,3,1,22,0) : data;
+    };
+    f.types[0].transforms = [2];
+    f.types[0].transform = (vars,types) => types.load(vars.getVarp(6));
+    f.types[2].mapFunctionId = 8;
+    f.types[1].mapSceneId = 0;
+    f.state.mapElementTypeLoader = {async init(){}, load:id => ({minimapVisible:true,spriteId:id+10})};
+    const sprite = {frameWidth:16,frameHeight:8,x:0,y:0,pixels:new Uint8Array(16*8*4).fill(255)};
+    f.state.minimapImageRenderer = new MinimapImageRenderer(f.builder.locTypeLoader,
+        async () => [sprite], {getAverageHsl:async () => 123});
+    const {scene,square} = await shared(f);
+    const input = {scene:square,sceneLocUpdates:{},minimapVars:{varps:{6:2}},neighbors:[]};
+    for (const level of [0,1,2,3]) {
+        input.level = level;
+        const before = f.reads.length;
+        const initial = await loadMinimapData(f.state,input,true,signal,scene);
+        assert.equal(f.reads.length,before);
+        assert.deepEqual(initial.minimapIcons,[[{localX:2,localY:3,spriteId:18}],[],[],[]]);
+        assert.deepEqual(initial.reads,[[1,6,2]]);
+        const late = await loadMinimap(f.state,input,signal);
+        assert.equal(f.reads.length,before+18);
+        assert.deepEqual(await initial.minimapBlobs[level].arrayBuffer(), await late.blob.arrayBuffer());
+    }
+    const updates = {locOverrides:[{x:3202,y:3203,level:0,shape:22,rotation:0,locId:0}]};
+    const changed = await shared(f,updates);
+    const edited = {...input,scene:changed.square,sceneLocUpdates:updates};
+    const actual = await loadMinimapData(f.state,edited,false,signal,changed.scene);
+    assert.deepEqual(actual,await loadMinimapData(f.state,edited,false,signal));
+    assert.deepEqual(actual.reads,[]);
+    assert.deepEqual(actual.minimapIcons,[[],[],[],[]]);
 });

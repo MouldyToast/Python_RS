@@ -568,7 +568,7 @@ export const renderDataWorker = {
             if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
                 (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
                 Object.assign(result, await runWithSparseRetry(workerState,
-                    () => loadMinimapData(workerState, payload, minimapImageMissing, signal), signal));
+                    () => loadMinimapData(workerState, payload, minimapImageMissing, signal, ordinary?.scene), signal));
                 signal.throwIfAborted();
             }
             // A cacheable build must include every material, even if this
