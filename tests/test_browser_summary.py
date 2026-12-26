@@ -151,7 +151,9 @@ class SummaryTests(unittest.TestCase):
             page.add(dict(t=start+1, type="queue", id=job, parent=start, op="map", depth=0))
             page.add(dict(t=start+2, type="send", id=job, parent=start, op="map", worker=0, epoch=start+2))
             counts = {"mesh.accepted": 1} if index == 1 else {
-                **signature, "shared.placements": 42, "shared.gridBytes": 500, "mesh.ineligible": 1}
+                **signature, "shared.placements": 42, "shared.gridBytes": 500, "mesh.ineligible": 1,
+                "chunk.match": 64, "chunk.reject.placement": 1, "model.hit": 26, "seed.hit": 1,
+                "eligibility.removal": 1, "chunk.retainedBytes": 1000}
             page.add(dict(t=start+7, type="reply", id=job, parent=start, op="map", worker=0,
                           received=start+3, sent=start+6, epoch=start+7, counts=counts, failed=index == 3,
                           times={"mesh.read": 1} if index == 1 else {"geometry": 2, "locFaces": 1.123456}))
@@ -165,6 +167,14 @@ class SummaryTests(unittest.TestCase):
         after = summary()
         self.assertGreater(after["lostTrace"], 0)
         self.assertEqual(after["retainedGroups"], original["retainedGroups"])
+        self.assertEqual(after["fragmentJobs"], original["fragmentJobs"])
+        table = after["fragmentJobs"]["attempt"]
+        self.assertEqual(len(table["rows"]), 3)
+        row = dict(zip(table["columns"], table["rows"][0]))
+        self.assertEqual((row["request"], row["job"], row["worker"], row["square"]), (1, 2, 0, "a"))
+        self.assertEqual((row["chunk.match"], row["chunk.reject.placement"], row["locFacesMs"]), (64, 1, 1.123))
+        self.assertEqual((row["model.hit"], row["seed.hit"], row["eligibility.removal"]), (26, 1, 1))
+        self.assertEqual(after["peaks"]["chunk.retainedBytes"], 1000)
         builds = after["retainedGroups"]["priority.required"]["perSuccessfulBuild"]
         self.assertEqual(builds, [dict(builds=1, counts=signature), dict(builds=1, counts={})])
         job = after["transitions"][0]["critical"]["jobs"][0]

@@ -300,7 +300,8 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             // Bound decoded sources separately from finished squares.
             const prefix = prefixes.find(prefix => key.startsWith(prefix)) ?? terrainPrefix;
             const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
-            const excess = await requestResult(sizes.count(range)) - MAX_SQUARES;
+            const count = await requestResult(sizes.count(range));
+            const excess = count - MAX_SQUARES;
             if (excess > 0) {
                 const entries = await requestResult(sizes.getAll(range));
                 const oldest = entries.filter(entry => entry.key !== key).sort((a, b) => a.used - b.used);
@@ -312,6 +313,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             });
             purged = true;
             globalThis.sceneProbe?.count(layer + "committed");
+            if (prefix === completedPrefix) globalThis.sceneProbe?.peak("storage.completedRecords", Math.min(count, MAX_SQUARES));
         } catch {
             // A quota error or disabled storage must not prevent rendering.
             cancel?.();

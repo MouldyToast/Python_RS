@@ -65,14 +65,17 @@ def construction_counts(reply):
                          "sharedLifetime.completed"))}
 
 
+MAP_COUNTERS = ("chunk.", "model.", "eligibility.", "seed.", "partial.", "edit.", "storage.", "mesh.", "source.")
+
+
 def map_evidence(reply):
     """Keep map signatures with their bounded request, independent of trace retention."""
     evidence = {key: reply[key] for key in ("sent", "epoch", "message", "late", "failed", "overlap", "bytes", "times")
                 if key in reply}
     evidence["counts"] = construction_counts(reply)
-    for key in ("shared.gridBytes", "shared.placements"):
-        if key in reply.get("counts", {}):
-            evidence["counts"][key] = reply["counts"][key]
+    for key, value in reply.get("counts", {}).items():
+        if key in ("shared.gridBytes", "shared.placements") or key.startswith(MAP_COUNTERS):
+            evidence["counts"][key] = value
     return evidence
 
 
@@ -143,7 +146,8 @@ def group_summary(rows, replies):
                 complete = False
                 continue
             for name in ("sourcePrepare", "mesh.read", "mesh.validation", "mesh.write", "materials",
-                         "sharedBuild", "sharedPlacements", "sharedProjection", "sharedLifetime", "geometry"):
+                         "sharedBuild", "sharedPlacements", "sharedProjection", "sharedLifetime", "geometry",
+                         "seed.read", "modelLookup", "chunkSignatures", "locFaces", "locBuffers", "normals"):
                 if name in job["phases"]:
                     spans[op + "." + name].append(job["phases"][name])
             passes.update(construction_counts(reply))
@@ -152,6 +156,37 @@ def group_summary(rows, replies):
     return dict(n=len(rows), dispatches=dict(dispatches), outcomes=dict(Counter(map(outcome, rows))),
                 replyBytes=dict(byte_totals), ms={k: distribution(v) for k, v in spans.items()},
                 perSuccessfulBuild=[dict(builds=n, counts=dict(signature)) for signature, n in builds.items()])
+
+
+def fragment_jobs(requests, replies):
+    """Columnar map evidence. Short restore rows avoid repeating build-only columns."""
+    rows = defaultdict(list)
+    for r in requests.values():
+        for job in r["jobs"]:
+            if job["op"] != "map":
+                continue
+            reply = replies.get(job["id"], job.get("mapEvidence", {}))
+            counts = reply.get("counts", {})
+            values = {k: v for k, v in counts.items() if k.startswith(MAP_COUNTERS)
+                      and not k.endswith((".completed", ".attempt", ".build"))}
+            if not values:
+                continue
+            path = "restore" if counts.get("mesh.accepted") else "attempt"
+            if path == "attempt":
+                for phase in ("seed.read", "sourcePrepare", "modelLookup", "chunkSignatures", "locFaces",
+                              "locBuffers", "normals", "geometry"):
+                    if phase in reply.get("times", {}):
+                        values[phase + "Ms"] = reply["times"][phase]
+            ids = [r["id"], job["id"], r["key"], job.get("worker"), outcome(r)]
+            if reply.get("late") or reply.get("failed") or reply.get("overlap"):
+                values.update({k: True for k in ("late", "failed", "overlap") if reply.get(k)})
+            rows[path].append((ids, values))
+    tables = {}
+    for path, entries in rows.items():
+        columns = sorted({name for _, values in entries for name in values})
+        tables[path] = dict(columns=["request", "job", "square", "worker", "outcome", *columns],
+                            rows=[ids + [values.get(k) for k in columns] for ids, values in entries])
+    return tables
 
 
 def compact_page(page):
@@ -169,6 +204,7 @@ def compact_page(page):
             upload["sliceBytes"] = upload.get("sliceBytes", 0) + event["bytes"]
             upload["sliceSubmissionMs"] = upload.get("sliceSubmissionMs", 0) + event["ms"]
     replies = {e["id"]: e for e in events if e["type"] == "reply"}
+    result["fragmentJobs"] = fragment_jobs(requests, replies)
     counts = page["counts"]
     result["coverage"] = dict(retainedRequests=len(requests), retainedEvents=len(events),
                               retainedFrames=len(page["frames"]),
@@ -223,7 +259,7 @@ def compact_page(page):
         dict(id=e["id"], op=e["op"], key=e.get("key"), parent=e.get("parent"), plane=e.get("plane"),
              view=e.get("view"), partial=e.get("partial"), queued=e["t"],
              counts={k: v for k, v in replies.get(e["id"], {}).get("counts", {}).items()
-                     if k.startswith(("loc.", "terrain.", "scene."))},
+                     if k.startswith(("loc.", "terrain.", "scene.", "chunk."))},
              elapsedMs=replies[e["id"]]["t"]-e["t"] if e["id"] in replies else None)
         for e in floors]
     result["viewEvents"] = [e for e in events if e["type"] in ("view", "viewEnd", "instancePublished", "instanceDraw")]

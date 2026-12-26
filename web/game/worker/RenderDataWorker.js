@@ -143,6 +143,7 @@ async function loadSquareLocModels(square, selections, signal, residentMaterials
     await Promise.all(Array.from({length: Math.min(ids.length, 8)}, loadModels));
     delete square.modelIds;
     endModelLookup?.();
+    globalThis.sceneProbe?.peak("model.retained", squareModels.entries.size);
     if (!selections) return;
     const textures = new Set(square.sourceTextureIds);
     const meshTextures = new Map();
@@ -321,6 +322,8 @@ async function loadCompletedSquare(worker, input, signal) {
     const chunks = mapDataLoader.sceneChunkCache;
     const squareId = getMapSquareId(...input.square);
     if (input.locUpdate !== "door") chunks.noteLookup(squareId);
+    else globalThis.sceneProbe?.count("chunk.excludedDoor");
+    if (input.locUpdate) globalThis.sceneProbe?.count("partial." + input.locUpdate);
     const vars = VarManager.fromSceneryVars(input.sceneryVars);
     if (key) {
         const hit = await readSquare(key);
@@ -368,6 +371,7 @@ async function loadCompletedSquare(worker, input, signal) {
     const attempt = {input, key};
     try {
         globalThis.sceneProbe?.count("source.build");
+        if (input.locUpdate) globalThis.sceneProbe?.count("partial.compactSource");
         const end = globalThis.sceneProbe?.span("sourcePrepare");
         const source = await worker.load("square", input, signal, attempt);
         signal.throwIfAborted();
@@ -462,6 +466,7 @@ export const renderDataWorker = {
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
+            globalThis.sceneProbe?.count(payload.worldEntity ? "chunk.excludedDeck" : "chunk.excludedInstance");
             const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures, state.floorMaterials);
             if (payload.worldEntity) {
                 // Keep the deck's source and geometry in one worker job. Requeuing
