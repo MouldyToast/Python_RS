@@ -105,3 +105,30 @@ test("source retry, mesh, cancellation and late reply keep one request identity"
     assert.equal(events.at(-1).late, true);
     assert.equal(events.at(-1).id, queue[2].id);
 });
+
+test("first blocked upload records the real head once and samples live priority at dispatch and install", () => {
+    const events = [], probe = new PageProbe(e => events.push(e));
+    const manager = new MapManager(null, {});
+    const worker = {}, signal = new AbortController().signal, data = {};
+    const blocker = {}, key = "49,50";
+    manager.windowKey = "50,50";
+    manager.loadingMapIds.set(manager.windowKey, blocker);
+    probe.owners.set(blocker, 99);
+    manager.visibleKeys = new Set([key]);
+    probe.request(manager, key, signal, {}, "stream");
+    const job = {loader: "map", signal, input: {square: [49, 50]}};
+    probe.queue(job, 1);
+    manager.nearKeys = new Set([key]);
+    probe.dispatch(job);
+    probe.send(worker, 1, "load", job);
+    probe.reply(worker, 1, data, {}, false);
+    const pending = [{data}];
+    for (let i = 0; i < 5; i++) probe.blocked(manager, pending, (50 << 8) | 50);
+    manager.foreground = [{key}];
+    probe.install(data, {}, signal, key);
+    const blocks = events.filter(e => e.type === "uploadBlocked");
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].blocker, 99);
+    assert.equal(blocks[0].player, true);
+    assert.deepEqual(events.filter(e => e.effective).map(e => e.effective), ["optional", "optional", "near", "head"]);
+});

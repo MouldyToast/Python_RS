@@ -140,7 +140,10 @@ class Page:
                     request["jobs"].pop(0)
                     self.counts["attemptOverflow"] += 1
                     request["attemptsLost"] = True
-                request["jobs"].append(dict(id=key, op=event["op"], queued=t))
+                attempt = dict(id=key, op=event["op"], queued=t)
+                if event.get("effective"):
+                    attempt["queuedAs"] = event["effective"]
+                request["jobs"].append(attempt)
             return
         previous = self.pending.pop(key, None)
         op = event.get("op")
@@ -150,6 +153,8 @@ class Page:
                 attempt[kind] = t
                 if kind == "send":
                     attempt["worker"] = event.get("worker")
+                    if event.get("effective"):
+                        attempt.update(dispatchedAs=event["effective"], dispatchGrid=event.get("grid"))
                 if kind == "reply" and "received" in event:
                     attempt["effortMs"] = event["sent"] - event["received"]
                     if op == "map":
@@ -207,6 +212,9 @@ class Page:
             self.grid = None
         elif kind == "publish":
             grid["missing"] = event["missing"]
+            if "retained" in event:
+                self.peak("retainedSquares", event["retained"])
+                self.peak("retainedMeshBytes", event["retainedBytes"])
         elif kind in ("playerDraw", "viewDraw"):
             self.sample(kind, elapsed)
             if kind == "viewDraw":
@@ -255,6 +263,9 @@ class Page:
             self.requests[event["id"]] = dict(event, jobs=[], cache={}, returnAfterEviction=event["key"] in self.evicted)
         if kind == "evict":
             self.evicted.add(event["key"])
+            if event.get("retained"):
+                self.counts["retained.release"] += 1
+                self.counts["retained.releaseBytes"] += event.get("bytes") or 0
         request = self.requests.get(event.get("parent") or event.get("id"))
         if kind in ("send", "reply", "queue", "queueEnd", "workerEnd"):
             self.job(event, request)
@@ -268,6 +279,13 @@ class Page:
         if kind == "minimap":
             self.peak("liveMinimapUrls", event["live"])
         if request:
+            if kind == "uploadBlocked":
+                request["blocked"] = {k: event[k] for k in ("gate", "player", "key", "blocker", "grid") if k in event}
+                request["blocked"]["afterMs"] = t - request["t"]
+            if kind in ("uploadQueue", "prepare", "install") and event.get("effective"):
+                request.setdefault(kind + "As", event["effective"])
+                if kind == "install":
+                    request["installGrid"] = event["grid"]
             if kind == "prepare" and "prepare" not in request:
                 self.counts["geometryBytes"] += event["bytes"]
                 if "uploadQueue" in request:

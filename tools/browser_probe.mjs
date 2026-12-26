@@ -94,6 +94,17 @@ export class PageProbe extends Metrics {
     queued = new WeakMap();
     results = new WeakMap();
     grids = new WeakMap();
+    scheduling = new WeakMap();
+    gates = new WeakMap();
+    preloaded = new WeakSet();
+    targets = new WeakMap();
+    detailTarget(mesh, far) {
+        if (this.targets.has(mesh) && this.targets.get(mesh) !== far) this.count("detail.thresholdCrossing");
+        this.targets.set(mesh, far);
+    }
+    removed(mesh) {
+        if (this.preloaded.delete(mesh)) this.count("preload.discardedUnused");
+    }
     owners = new WeakMap();
     frames = new WeakMap();
     nextWorker = 0;
@@ -114,13 +125,17 @@ export class PageProbe extends Metrics {
     }
     grid(m, refresh) {
         const required = [...m.targetMapKeys];
-        const signature = [m.gridRevision, m.windowKey, ...required].join("/");
+        const head = m.foreground?.[0]?.key;
+        const signature = [m.gridRevision, m.windowKey, head, ...required].join("/");
+        for (const key of m.visibleKeys ?? []) {
+            if (this.preloaded.delete(m.terrain.get(key))) this.count("preload.reuse");
+        }
         const old = this.grids.get(m);
         if (!refresh && old?.signature === signature) return;
         this.close(m, "superseded");
         const id = ++this.seq;
         this.grids.set(m, {id, signature, required});
-        this.event("grid", {id, grid: m.gridRevision, key: m.windowKey, required, refresh,
+        this.event("grid", {id, head, waitForVisible: !!m.streamingPolicy?.waitForVisible, grid: m.gridRevision, key: m.windowKey, required, refresh,
             tile: [m.viewX, m.viewZ], jumped: m.viewJumped, distance: m.viewRangeTiles,
             plane: m.client.worldRenderer?.getPlayerRawPlane?.(),
             resident: required.filter(k => !m.invalidMapIds.has(k) && m.isTargetMapReady(k)),
@@ -133,7 +148,9 @@ export class PageProbe extends Metrics {
     }
     publish(m) {
         const grid = this.grids.get(m);
-        if (grid) this.event("publish", {id: grid.id, missing: grid.required.filter(k => m.invalidMapIds.has(k))});
+        if (grid) this.event("publish", {id: grid.id, retained: m.retainedScenery.size,
+            retainedBytes: [...m.retainedScenery].reduce((sum, key) => sum + (m.terrain.get(key)?.bytes ?? 0), 0),
+            missing: grid.required.filter(k => m.invalidMapIds.has(k))});
     }
     draw(m, ready, held, masked, instance, plane, controls, position) {
         this.frameState = held ? "held" : masked ? "masked" : "draw";
@@ -164,11 +181,13 @@ export class PageProbe extends Metrics {
     }
     request(m, key, signal, job, mode) {
         const id = ++this.seq;
-        const request = {id, attempts: {}};
+        const request = {id, attempts: {}, manager: new WeakRef(m), key};
         this.requests.set(signal, request);
         this.owners.set(job, id);
         this.event("request", {id, transition: this.grids.get(m)?.id, grid: m.gridRevision, key,
             revision: m.getLocRevision(key), reload: m.client.worldRenderer?.locReloadVersions?.get(key),
+            effective: m.streamPriority(key), far: !!job.farOnly, detail: job.detail,
+            sameDetail: mode === "stream" && m.terrain.has(key) && !!m.terrain.get(key).farOnly === !!job.farOnly,
             mode, priority: key === m.windowKey ? "player" : m.targetMapKeys.has(key) ? "required" :
                 m.activeViewKeys.has(key) ? "visible" : "background", prior: this.owners.get(m.terrain.get(key))});
     }
@@ -185,6 +204,7 @@ export class PageProbe extends Metrics {
         const attempt = owner ? (owner.attempts[attemptKey] ?? 0) + 1 : 1;
         if (owner) owner.attempts[attemptKey] = attempt;
         const record = {id: ++this.seq, parent, op, key, attempt, depth, pinned: !!job.worker,
+            effective: owner?.manager?.deref()?.streamPriority(key),
             plane: input?.level, allPlanes: input?.allPlanes, partial: input?.locUpdate,
             view: input?.worldEntity ? "entity" : input?.instance ? "instance" : "root"};
         this.queued.set(job, record);
@@ -193,7 +213,10 @@ export class PageProbe extends Metrics {
     cancel(job, reason) {
         this.event("queueEnd", {id: this.queued.get(job)?.id, reason});
     }
-    dispatch(job) { this.next = this.queued.get(job); }
+    dispatch(job) {
+        this.next = this.queued.get(job);
+        this.dispatchOwner = this.requests.get(job.signal);
+    }
     send(worker, message, operation, payload) {
         let state = this.workers.get(worker);
         if (!state) {
@@ -205,7 +228,11 @@ export class PageProbe extends Metrics {
         const bytes = buffers(operation === "load" ? payload.input : payload);
         const job = {id, parent, op, worker: state.worker, message};
         state.jobs.set(message, job);
-        this.event("send", {...job, bytes, epoch: epoch()});
+        const owner = this.dispatchOwner;
+        this.dispatchOwner = undefined;
+        if (owner?.manager) this.scheduling.set(job, owner);
+        const m = owner?.manager?.deref();
+        this.event("send", {...job, bytes, epoch: epoch(), effective: m?.streamPriority(owner.key), grid: m?.gridRevision});
     }
     reply(worker, message, result, stats, late) {
         const state = this.workers.get(worker);
@@ -224,13 +251,33 @@ export class PageProbe extends Metrics {
     stop(worker, reason) {
         for (const job of this.workers.get(worker)?.jobs.values() ?? []) this.event("workerEnd", {...job, reason});
     }
+    blocked(m, pending, head, front) {
+        const gate = front?.mapId ?? head;
+        const key = `${gate >> 8},${gate & 255}`;
+        for (const entry of pending) {
+            if (entry === front) continue;
+            const job = this.results.get(entry.data);
+            if (!job || this.gates.has(entry)) continue;
+            this.gates.set(entry, true);
+            this.event("uploadBlocked", {parent: job.parent, grid: m.gridRevision, key,
+                blocker: this.owners.get(m.loadingMapIds.get(key)), player: key === m.windowKey,
+                gate: !front ? "awaitHead" : gate === head ? "prepareHead" : "ordered"});
+        }
+    }
     upload(data, type, fields) {
         const job = this.results.get(data);
+        if (type === "install" || type === "prepare" || type === "uploadQueue") {
+            const owner = this.scheduling.get(job);
+            const m = owner?.manager?.deref();
+            if (m) fields = {...fields, effective: m.streamPriority(owner.key), grid: m.gridRevision};
+        }
         this.event(type, {id: job?.id, parent: job?.parent, ...fields});
     }
     install(data, square, signal, key) {
         const parent = this.requests.get(signal)?.id ?? this.results.get(data)?.id;
         if (parent) this.owners.set(square, parent);
+        const m = this.requests.get(signal)?.manager?.deref();
+        if (m?.streamPriority(key) === "offscreen") this.preloaded.add(square);
         this.upload(data, "install", {key, parent, bytes: square.bytes, worldView: square.worldViewId,
             icons: !!data.minimapIcons, floors: data.minimapBlobs?.map(Boolean), tracks: data.sceneryTracks?.length});
     }

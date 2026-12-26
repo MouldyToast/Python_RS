@@ -30,6 +30,8 @@ def distribution(values):
 def outcome(r):
     if r["reason"] != "ready":
         return r["mode"] if r["reason"] == "updated" else r["reason"]
+    if r.get("far"):
+        return "far"
     cache = r["cache"]
     if "reuse" in r:
         return "reuse"
@@ -81,7 +83,7 @@ def map_evidence(reply):
 
 def job_summary(job, replies, origin):
     reply = replies.get(job["id"], job.get("mapEvidence", {}))
-    result = {k: job[k] for k in ("id", "op", "worker", "effortMs") if k in job}
+    result = {k: job[k] for k in ("id", "op", "worker", "effortMs", "queuedAs", "dispatchedAs", "dispatchGrid") if k in job}
     for key in ("queued", "send", "reply"):
         if key in job:
             result[key] = job[key] - origin
@@ -107,7 +109,9 @@ def job_summary(job, replies, origin):
 
 
 def request_summary(r, replies, origin):
-    record = {k: r[k] for k in ("id", "key", "priority", "transition", "reason", "returnAfterEviction") if k in r}
+    record = {k: r[k] for k in ("id", "key", "priority", "transition", "reason", "returnAfterEviction",
+                                     "effective", "uploadQueueAs", "prepareAs", "installAs", "installGrid",
+                                     "detail", "far", "blocked") if k in r}
     return dict(**record, path=outcome(r), cache=r["cache"], upload=r.get("upload", {}), elapsed=r["end"]-r["t"],
                 offsets={k: r[k]-origin for k in ("t", "materialsStart", "materialsReady", "uploadQueue",
                                                   "prepare", "install", "end") if k in r},
@@ -190,6 +194,66 @@ def fragment_jobs(requests, replies):
     return tables
 
 
+def scheduling(requests):
+    """Retained milestones survive trace rollover. Intervals may overlap."""
+    groups = defaultdict(lambda: defaultdict(list))
+    paths, gates, detail, preloads = Counter(), Counter(), Counter(), Counter()
+    changes, behind = [], []
+    jobs = defaultdict(list)
+    optional = {"optional", "offscreen"}
+    required = {"head", "near", "requiredVisible"}
+    for r in requests.values():
+        if not r.get("effective"):
+            continue
+        key = r["effective"]
+        end = r.get("installAs")
+        paths[(key, end or r["reason"])] += 1
+        if key == "offscreen" and r["mode"] == "stream" and not r.get("detail"):
+            preloads["starts"] += 1
+            preloads[r["reason"]] += 1
+            if end and end != key:
+                preloads["approached"] += 1
+        if "blocked" in r:
+            gates[r["blocked"]["gate"]] += 1
+        if r["mode"] == "stream":
+            detail["far" if r.get("far") else "full"] += 1
+            if r.get("sameDetail"):
+                detail["sameDetailReplacement"] += 1
+        if r.get("detail"):
+            kind = r["detail"]
+            detail[kind + "." + r["reason"]] += 1
+            changes.append([r["id"], r["key"], kind, r["reason"], r["end"] - r["t"]])
+            if end:
+                groups[kind]["ready"].append(r["install"] - r["t"])
+        for job in r["jobs"]:
+            dispatch = job.get("dispatchedAs")
+            if dispatch and "send" in job:
+                groups[dispatch]["workerQueue"].append(job["send"] - job["queued"])
+                jobs[job["worker"]].append(job)
+        for label, start, finish in (("uploadWait", "uploadQueue", "prepare"),
+                                     ("materialsToPrepare", "materialsReady", "prepare"),
+                                     ("materialsToInstall", "materialsReady", "install")):
+            if finish in r and start in r:
+                groups[r.get(finish + "As", key)][label].append(r[finish] - r[start])
+    # Report observed same-worker overlap only. A running job can change
+    # priority while in flight and is never preempted by the scheduler.
+    for lane in jobs.values():
+        previous = None
+        for job in sorted(lane, key=lambda j: j["send"]):
+            if previous and previous["dispatchedAs"] in optional and job["dispatchedAs"] in required:
+                overlap = min(job["send"], previous.get("reply", 0)) - max(job["queued"], previous["send"])
+                if overlap > 0:
+                    behind.append([job["id"], previous["id"], overlap])
+            previous = job
+    repeated = Counter(row[1] for row in changes)
+    detail["repeatChanges"] = sum(n - 1 for n in repeated.values())
+    return dict(admissionToInstall={f"{a}>{b}": n for (a, b), n in paths.items()},
+                firstUploadBlock=dict(gates), detail=dict(detail), preloads=dict(preloads),
+                ms={k: {name: distribution(values) for name, values in group.items()} for k, group in groups.items()},
+                changes=sorted(changes, key=lambda row: -row[-1])[:8],
+                sameWorkerOverlap=len(behind), worstJobPairsMs=sorted(behind, key=lambda row: -row[-1])[:6])
+
+
 def compact_page(page):
     result = {k: v for k, v in page.items() if k not in ("requests", "trace", "frames", "transitions")}
     requests = {r["id"]: dict(r) for r in page["requests"]}
@@ -206,6 +270,8 @@ def compact_page(page):
             upload["sliceSubmissionMs"] = upload.get("sliceSubmissionMs", 0) + event["ms"]
     replies = {e["id"]: e for e in events if e["type"] == "reply"}
     result["fragmentJobs"] = fragment_jobs(requests, replies)
+    if any("effective" in row for row in requests.values()):
+        result["scheduling"] = scheduling(requests)
     counts = page["counts"]
     result["coverage"] = dict(retainedRequests=len(requests), retainedEvents=len(events),
                               retainedFrames=len(page["frames"]),
@@ -241,6 +307,11 @@ def compact_page(page):
         elif grid.get("key") in grid.get("required", ()):
             row["playerEvidenceMissing"] = True
         if "publishMs" in grid:
+            if "scheduling" in result:
+                before = [x for x in requests.values() if start <= x.get("install", -1) < start + grid["publishMs"]
+                          and x.get("installAs") in ("optional", "offscreen")]
+                if before:
+                    row["optionalBeforePublish"] = [[x["id"], x["installAs"], x["install"] - start] for x in before]
             row["backgroundBeforePublish"] = [
                 x["id"] for x in requests.values() if x["priority"] == "background"
                 and start <= x.get("install", -1) < start + grid["publishMs"] and x["key"] not in grid["required"]]

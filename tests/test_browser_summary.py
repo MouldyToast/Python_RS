@@ -38,6 +38,41 @@ class SummaryTests(unittest.TestCase):
             event(t+32, "frame", active=True, state="draw", spacing=1001 if not t else 16)
         return json.loads(json.dumps(dict(schema=1, run="example", pages=[page.summary()], errors=0)))
 
+    def test_effective_scheduling_survives_trace_eviction(self):
+        page = Page()
+        def event(t, kind, **fields):
+            page.add(dict(type=kind, t=t, **fields))
+        event(1, "grid", key="a", id=1, required=["a"], resident=[], carried=[])
+        for i, key, role in [(2, "b", "optional"), (4, "a", "offscreen")]:
+            event(i, "request", id=i, key=key, mode="stream", priority="background", effective=role, transition=1)
+            event(i+.1, "queue", id=i+1, op="map", parent=i, depth=0, effective=role)
+            if i == 2:
+                event(3, "send", id=3, op="map", worker=0, epoch=3, parent=2, effective=role)
+        event(6, "reply", id=3, op="map", worker=0, epoch=6, received=4, sent=5, parent=2)
+        event(7, "send", id=5, op="map", worker=0, epoch=7, parent=4, effective="head", grid=2)
+        event(8, "install", parent=2, effective="optional", grid=2)
+        event(9, "terminal", id=2, reason="ready")
+        event(10, "reply", id=5, op="map", worker=0, epoch=10, received=8, sent=9, parent=4)
+        event(11, "materialsReady", parent=4)
+        event(12, "uploadQueue", parent=4, effective="head")
+        event(13, "uploadBlocked", parent=4, gate="ordered", blocker=9)
+        event(15, "prepare", parent=4, effective="head", bytes=12)
+        event(17, "install", parent=4, effective="head", grid=2)
+        event(18, "terminal", id=4, reason="ready")
+        event(19, "publish", id=1, missing=[], retained=1, retainedBytes=70)
+        page.trace.clear()
+        result = compact_report({"schema": 1, "pages": [page.summary()]})["pages"][0]
+        grid = result["transitions"][0]
+        self.assertEqual(grid["optionalBeforePublish"], [[2, "optional", 7]])
+        self.assertEqual(grid["critical"]["blocked"]["blocker"], 9)
+        self.assertEqual(grid["critical"]["jobs"][0]["dispatchedAs"], "head")
+        self.assertEqual(result["peaks"]["retainedMeshBytes"], 70)
+        summary = result["scheduling"]
+        self.assertEqual(summary["worstJobPairsMs"], [[5, 3, 1.9]])
+        self.assertEqual(summary["preloads"]["approached"], 1)
+        self.assertEqual(summary["ms"]["head"]["materialsToInstall"]["p95"], 6)
+        self.assertEqual(summary["ms"]["head"]["uploadWait"]["max"], 3)
+
     def test_job_offsets_and_background_are_not_added_to_wall_time(self):
         p = compact_report(self.report())["pages"][0]
         grid, pending = p["transitions"]
