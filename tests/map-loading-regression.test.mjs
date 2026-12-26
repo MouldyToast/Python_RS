@@ -27,7 +27,7 @@ test("a new map window aborts obsolete downloads and installs the latest window"
                 lastInstall.resolve();
                 await finishing.promise;
             }
-            mapManager.setMesh(key, {bytes: 0});
+            mapManager.addMap(key, {bytes: 0});
         },
         releaseMesh() {},
         onDraw() {},
@@ -67,7 +67,7 @@ test("near squares finish login while farther squares are still downloading", as
         },
         installSquare(key) {
             installed.add(key);
-            mapManager.setMesh(key, {bytes: 0});
+            mapManager.addMap(key, {bytes: 0});
         },
         releaseMesh() {},
         onDraw() { if (installed.size === 9) farInstalled.resolve(); },
@@ -103,7 +103,7 @@ test("a stalled near source leaves a slot for visible geometry and gates offscre
         },
         installSquare(key) {
             events.push(`upload ${key}`);
-            map.setMesh(key, {bytes: 0});
+            map.addMap(key, {bytes: 0});
             if (key === "51,50") optionalInstalled.resolve();
         },
         releaseMesh() {},
@@ -151,7 +151,7 @@ test("a failed required neighbor keeps a resident player square from satisfying 
         async readSquare(mx, mz) { return {square: [mx, mz]}; },
         async installSquare(key) {
             if (key === "49,50") throw new Error("GPU upload failed");
-            mapManager.setMesh(key, {bytes: 0});
+            mapManager.addMap(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -173,7 +173,7 @@ test("moving inside the start square updates the near group while login is pendi
             }
             return {square: [mx, mz]};
         },
-        installSquare(key) { mapManager.setMesh(key, {bytes: 0}); },
+        installSquare(key) { mapManager.addMap(key, {bytes: 0}); },
         releaseMesh() {}, onDraw() {},
     });
     mapManager.update({x: 3208, z: 3208});
@@ -205,7 +205,7 @@ test("a draw-distance change republishes the current near group on the same stre
                 installStarted.resolve(signal);
                 await release.promise;
             }
-            if (current()) map.setMesh(key, {bytes: 0});
+            if (current()) map.addMap(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -286,7 +286,7 @@ test("a cache square without terrain does not block installation of neighboring 
             return {square: [mx, mz]};
         },
         async installSquare(key) {
-            mapManager.setMesh(key, {bytes: 0});
+            mapManager.addMap(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -329,7 +329,7 @@ test("in-play transitions publish the near group before warming one offscreen sq
         async installSquare(key) {
             if (key === "65,65") secondStart.resolve();
             installed.push(key);
-            mapManager.setMesh(key, {bytes: 0});
+            mapManager.addMap(key, {bytes: 0});
         },
         releaseMesh() {},
         onDraw() {
@@ -409,7 +409,7 @@ test("walking toward a preloading square promotes its pending read without resta
             }
             return {square: [x,z]};
         },
-        async installSquare(key) { manager.setMesh(key, {bytes: 0}); },
+        async installSquare(key) { manager.addMap(key, {bytes: 0}); },
         releaseMesh() {},
         onDraw() {
             if (manager.activeSquares.has("51,50")) published.resolve();
@@ -440,7 +440,7 @@ test("a warm walk reuses the whole prepared grid under cache pressure", async ()
         },
         async installSquare(key, source) {
             installs.push(key);
-            manager.setMesh(key, {key, locRevision: source.locRevision, bytes: 18 * 1024 * 1024});
+            manager.addMap(key, {key, locRevision: source.locRevision, bytes: 18 * 1024 * 1024});
         },
         releaseMesh(mesh) { released.push(mesh.key); },
         onDraw() {},
@@ -480,7 +480,7 @@ test("newly visible borders refresh after resident squares are published", async
                 await finish.promise;
             }
             const borderRevisions = mapNeighbors(source.square, manager.recentSquares).map(s => s?.locRevision);
-            manager.setMesh(key, {bytes: 1, borderRevisions});
+            manager.addMap(key, {bytes: 1, borderRevisions});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -509,7 +509,7 @@ test("scene base keeps the grid on a round trip and moves it on a server rebuild
         },
         async installSquare(key) {
             installs.push(key);
-            manager.setMesh(key, {key, bytes: 1024});
+            manager.addMap(key, {key, bytes: 1024});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -558,7 +558,7 @@ test("a retained offscreen read stays live without blocking a different approach
             }
             return {square: [x, z]};
         },
-        async installSquare(key) { manager.setMesh(key, {bytes: 0}); },
+        async installSquare(key) { manager.addMap(key, {bytes: 0}); },
         releaseMesh() {}, onDraw() {},
     });
     // The camera favours the northwest diagonal. Walking north only brings
@@ -590,7 +590,7 @@ test("an anchored stock grid starts the authoritative scene-base square first", 
         async readSquare(x,z) { return {square: [x,z]}; },
         async installSquare(key) {
             installed.push(key);
-            manager.setMesh(key, {bytes: 0});
+            manager.addMap(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -617,7 +617,7 @@ test("a ready neighbor uploads while the player's square is building", async () 
             await waitForPlayer;
             if (!current()) return;
             installed.push(key);
-            manager.setMesh(key, {bytes: 0});
+            manager.addMap(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -652,7 +652,7 @@ test("the anchored draw footprint includes optional visible squares on both side
                 optionalStarted.resolve();
                 await finishOptional.promise;
             }
-            manager.setMesh(key, {bytes: 0});
+            manager.addMap(key, {bytes: 0});
         },
         releaseMesh() {}, onDraw() {},
     });
@@ -684,7 +684,7 @@ test("Low with a longer draw distance uses the TSPS square footprint budget", as
         client: {mapRadius: 2, worldRenderer: {getFrameRenderDistanceTiles: () => 90}},
         signal: new AbortController().signal, parallelism: 4,
         async readSquare(x, z) { return {square: [x, z]}; },
-        async installSquare(key) { manager.setMesh(key, {bytes: 0}); },
+        async installSquare(key) { manager.addMap(key, {bytes: 0}); },
         releaseMesh() {}, onDraw() {},
     });
     try {

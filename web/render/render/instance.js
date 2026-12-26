@@ -158,6 +158,8 @@ function replaceSceneWithInstance(host, instance, build, sources, meshes, minima
         if (!previous?.locTracks?.length) continue;
         LocAnimated.carryOver(previous.locTracks, square.locTracks);
     }
+    // Keep the suspended world drawn until its instance replacement is complete.
+    if (!host.instanceTerrain) host.mapManager?.clearMaps();
     releaseMeshes(host.instanceTerrain?.meshes);
     host.osrsClient?.clearMinimapImageUrls();
     if (minimapMap) registerMinimapData(host, minimapMap, minimapMap);

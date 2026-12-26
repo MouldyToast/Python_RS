@@ -300,7 +300,8 @@ async function runAttempt(f, signal, consume, locUpdate) {
         assert.equal(ordinary.scene.sizeX,76);
         return consume(ordinary,square,input);
     }};
-    return renderDataWorker.load.call(worker,"map",{locUpdate,square:[50,50],level:0,sceneLocUpdates:{},
+    const mode = locUpdate ? {doorOnly:locUpdate === "door",locOnly:locUpdate === "loc",pendingChange:true} : {};
+    return renderDataWorker.load.call(worker,"map",{...mode,square:[50,50],level:0,sceneLocUpdates:{},
         locUpdates:{locAnimationOverrides:[]},sceneryVars:{},textureIdIndexMap:new Map(),loadedTextureIds:new Set()},signal);
 }
 
@@ -376,13 +377,19 @@ test("only known deletions absent from a complete core are retirement candidates
     assert.deepEqual([...host.locOverrides.values()],[wall,entries[2],entries[3]]);
 });
 
-test("ordinary partial inputs share collision without a resident copy, terrain upload or completed write", async () => {
+test("only narrow batches omit the resident and terrain product, all share collision without a completed write", async () => {
     for (const mode of ["door", "loc", "full"]) {
         const reply = await runAttempt(fixture(),signal,(attempt,source,input) => {
-            assert.equal(input.locUpdate,mode);
-            assert.equal(input.heightMapSquares,null);
             assert.equal(attempt.key,undefined);
-            assert.equal(attempt.resident,undefined);
+            if (mode === "full") {
+                assert.equal(input.locUpdate,undefined);
+                assert.ok(input.heightMapSquares.has("50,50"));
+                assert.ok(attempt.resident.compact);
+            } else {
+                assert.equal(input.locUpdate,mode);
+                assert.equal(input.heightMapSquares,null);
+                assert.equal(attempt.resident,undefined);
+            }
             assert.equal(attempt.scene.collisionMaps.length,4);
             assert.equal(!attempt.border,mode === "door");
             assert.equal(!attempt.scene.tileModels,mode === "door");

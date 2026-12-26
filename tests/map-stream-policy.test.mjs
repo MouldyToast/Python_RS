@@ -16,7 +16,7 @@ function fixture(options = {}) {
             pending.push({x, signal, finish: () => read.resolve({square: [x, z]})});
             return read.promise;
         },
-        installSquare(key) { manager.setMesh(key, {key, bytes: 100}); },
+        installSquare(key) { manager.addMap(key, {key, bytes: 100}); },
         releaseMesh(mesh) { released.push(mesh.key); }, onDraw() {}, ...options,
     });
     manager.update(position, false, 3260, 3232, 60);
@@ -26,7 +26,7 @@ function fixture(options = {}) {
 test("the head gates ready uploads, then required wins over camera-favoured optional scenery", async () => {
     const {manager, pending} = fixture();
     assert.deepEqual(pending.map(p => p.x), [50, 49, 51]);
-    const host = {mapManager: manager, pendingStreamMaps: [], scheduleDraw() {}, createBuffer() { return {}; }, writeBuffer() {}};
+    const host = {mapManager: manager, pendingStreamMapsByGeneration: new Map(), scheduleDraw() {}, createBuffer() { return {}; }, writeBuffer() {}};
     const installed = [];
     for (const x of [51, 49]) {
         void queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)},
@@ -35,7 +35,7 @@ test("the head gates ready uploads, then required wins over camera-favoured opti
     assert.equal(applyReadyStreamGenerationBatch(host), 0);
     pending[0].finish();
     await turn();
-    while (host.pendingStreamMaps.length) applyReadyStreamGenerationBatch(host);
+    while (host.pendingStreamMapsByGeneration.size) applyReadyStreamGenerationBatch(host);
     assert.deepEqual(installed, [49, 51]);
     pending[1].finish();
     await turn();

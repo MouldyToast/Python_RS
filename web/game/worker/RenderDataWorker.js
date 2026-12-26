@@ -318,6 +318,11 @@ function terrainTransfers(result, transfer, instance, retained) {
 
 async function loadCompletedSquare(worker, input, signal) {
     signal.throwIfAborted();
+    // Only the two narrow groups omit the terrain product.
+    if (input.doorOnly || input.locOnly) {
+        const {doorOnly, locOnly, ...native} = input;
+        input = {...native, locUpdate: doorOnly ? "door" : "loc"};
+    } else if (input.doorOnly === false && input.locOnly === false) globalThis.sceneProbe?.count("partial.full");
     const farOnly = input.farOnly && !input.locUpdate && !input.instance && !input.worldEntity &&
         !input.overrideRenderPos && !input.minimapOnly;
     if (input.farOnly) input = {...input, farOnly, roofCutawayGeometry: !farOnly && input.roofCutawayGeometry};

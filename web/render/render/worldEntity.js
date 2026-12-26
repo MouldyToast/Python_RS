@@ -14,7 +14,7 @@ export function applyWorldEntityLoc(host, entityIndex, type, payload, receivedAt
             locMapRevisions: new Map(),
             locRevision: 0,
             locReloadFlushDelay: 150,
-            refreshLocGeometry: () => scheduleWorldEntityLocRebuild(host, entityIndex),
+            beginLocReloadBatch: () => scheduleWorldEntityLocRebuild(host, entityIndex),
         };
         host.worldEntityLocs.set(entityIndex, deck);
     }

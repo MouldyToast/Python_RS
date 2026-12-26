@@ -110,6 +110,8 @@ export class WebGLMapSquare {
 
     constructor(host, data, existing) {
         this.host = host;
+        this.doors = this.terrainBuffer = this.indexBuffer = undefined;
+        this.animatedAlphaStarts = this.animatedOpaqueStarts = this.sceneryBuffers = undefined;
         this.farOnly = !!data.farOnly;
         this.floor = data.floor;
         this.drawRanges = data.drawRanges;
@@ -227,6 +229,24 @@ export class WebGLMapSquare {
             ...this.sceneryAnimations.filter(track => track.usesScrollingTexture).map(track => track.bounds));
     }
 
+    refreshSceneGeometry(data, installLocAnimations) {
+        // Build every replacement buffer before retiring any of the drawn scene.
+        const next = new WebGLMapSquare(this.host, data, this);
+        try {
+            if (data.sceneryTracks?.length) {
+                next.bytes += installLocAnimations(next, data.sceneryTracks);
+                next.updateLocBounds();
+            }
+        } catch (error) {
+            next.delete(this);
+            throw error;
+        }
+        const bytes = this.bytes;
+        this.delete(next);
+        Object.assign(this, next, {deleted: false, bytes});
+        return next.bytes - bytes;
+    }
+
     refreshDoorGeometry(data) {
         const prepared = WebGLMapSquare.takePreparedLoad(data);
         let doors;
@@ -246,11 +266,10 @@ export class WebGLMapSquare {
 
     refreshLocGeometry(data, tracks, instanceLocations) {
         const prepared = WebGLMapSquare.takePreparedLoad(data);
-        let doors, nativeScenery;
+        let nativeScenery;
         let delta;
         try {
             nativeScenery = this.createSceneryGeometry(data.nativeScenery, prepared);
-            if (data.doors) doors = this.createDoorGeometry(data.doors, prepared);
             if (instanceLocations) {
                 delta = this.installInstanceLocTracks(instanceLocations);
                 this.animatedAlphaStarts = this.animatedOpaqueStarts = undefined;
@@ -258,7 +277,6 @@ export class WebGLMapSquare {
                 delta = this.installSceneryAnimations(tracks);
             }
         } catch (error) {
-            this.deleteDoorGeometry(doors);
             this.deleteSceneryGeometry(nativeScenery);
             throw error;
         } finally {
@@ -279,11 +297,6 @@ export class WebGLMapSquare {
         this.sceneryDrawRangesAlpha = data.sceneryDrawRangesAlpha;
         this.locBounds = data.bounds;
         this.locScrollBounds = data.scrollBounds;
-        if (doors) {
-            delta += doors.bytes - (this.doors?.bytes ?? 0);
-            this.deleteDoorGeometry(this.doors);
-            this.doors = doors;
-        }
         this.refreshLocSceneMetadata(data);
         this.updateLocBounds();
         return delta + this.tileBytes - tileBytes;

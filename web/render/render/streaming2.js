@@ -1,11 +1,13 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 import { varReadsMatch } from "../../game/worker/MapSquareCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { snapshotMapInput, createTerrainInput, mapNeighbors, minimapSquare } from "../loader/SdMapLoaderInput.js";
+import { snapshotMapInput, createTerrainInput, mapNeighbors } from "../loader/SdMapLoaderInput.js";
 import { loadMap } from "../../game/MapManager.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
-import { retireUnmatchedRemovals } from "./locs.js";
+import { applySquareLocs } from "../loader/SdMapDataLoader.js";
+import { loadMap as installMap, resolveLocReloadBatchMap } from "./map.js";
+import { clearLocGroup, locUpdateGroup } from "./locs.js";
 import { queueStreamMapData } from "./streaming.js";
 
 export { mapNeighbors };
@@ -43,133 +45,174 @@ export function ordinaryBuild(input, overrides) {
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]))};
 }
 
-export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal, instance, onQueued) {
+export async function queueLoadMap(host, key, {scene, current, signal, instance, onQueued, batchId, request}) {
+    if (batchId === undefined) return buildMap(host, key, scene, current, signal, instance, onQueued);
+    const {renderer, mapManager} = host;
+    const batch = renderer.pendingLocReloadBatches.get(batchId);
+    const controller = new AbortController();
+    signal = AbortSignal.any([mapManager.signal, controller.signal]);
+    const job = {...request, controller, signal, batchId};
+    current = job.current = () => !signal.aborted && renderer.activeLocReloads.get(key) === job;
+    renderer.activeLocReloads.get(key)?.controller.abort();
+    renderer.activeLocReloads.set(key, job);
+    globalThis.sceneProbe?.request(mapManager, key, signal, job, job.groups === 3 ? "mixed" : job.group);
+    let reason = "obsolete";
+    try {
+        const square = key.split(",").map(Number);
+        while (current()) {
+            const source = mapManager.recentSquares.get(key);
+            const locRevision = mapManager.getLocRevision(key);
+            if (source?.compact || mapManager.completedSquares) {
+                scene = {square, locRevision, pendingBuild: true};
+            } else if (!source || source.locRevision !== locRevision && !host.locSourceUpdate) {
+                scene = await mapManager.readSquare(...square, true, signal);
+            } else scene = source;
+            if (!current() || !scene) return;
+            if (job.revision === renderer.locReloadVersions.get(key) &&
+                await buildMap(host, key, scene, current, signal, undefined, undefined, job)) {
+                reason = "updated";
+                return;
+            }
+            // A changed version before worker completion retries in the original
+            // batch. After handoff to the frame the successor owns its own batch.
+            const pending = renderer.pendingLocReloadMaps.get(key);
+            if (!current() || !pending || !renderer.pendingLocReloadBatches.get(batchId)?.pendingMapIds.has(key)) return;
+            renderer.pendingLocReloadMaps.delete(key);
+            Object.assign(job, pending);
+        }
+    } catch (error) {
+        if (current()) {
+            reason = "failure";
+            console.warn("Could not refresh loc geometry", key, error);
+            if (renderer.locReloadVersions.get(key) === job.revision) clearLocGroup(renderer, key);
+        }
+    } finally {
+        if (renderer.pendingLocReloadBatches.get(batchId) === batch) resolveLocReloadBatchMap(host, batchId, key);
+        globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : reason});
+        if (renderer.activeLocReloads.get(key) === job) {
+            renderer.activeLocReloads.delete(key);
+            mapManager.trimSquareCache(mapManager.activeSquares);
+            mapManager.updateMapLoads();
+            mapManager.onDraw();
+        }
+    }
+}
+
+async function buildMap(host, key, scene, windowCurrent, windowSignal, instance, onQueued, job) {
     const {renderer, mapManager, uploadHost, squareBuildInput, worker, getSquareNpcBundles,
-        loadNpcModel, uploadMaterials, registerMinimapData, loadVisibleNpcModels, installLocAnimations} = host;
+        loadNpcModel, uploadMaterials} = host;
     const [mx, mz] = scene.square;
-    const x = mx * 64, z = mz * 64;
+    const mapId = getMapSquareId(mx, mz);
     const existing = (instance?.meshes ?? mapManager.terrain).get(key);
     const version = renderer.locReloadVersions?.get(key);
+    const revision = renderer.locMapRevisions.get(key) ?? 0;
     const ordinary = scene.pendingBuild;
-    const far = scene.farOnly && {mx, mz, key, mapId: getMapSquareId(mx, mz)};
+    const far = scene.farOnly && {mx, mz, key, mapId};
     const margin = scene.downgrade ? 64 : 0;
+    const group = !instance && locUpdateGroup(renderer, key);
+    const narrow = job && existing && !existing.farOnly && mapManager.recentSquares.has(key);
+    const doorOnly = !!narrow && group === "door" && !renderer.pendingLocGeometryUpdates.has(key);
+    const locOnly = !!narrow && group === "loc" && !renderer.pendingDoorLocUpdates.has(key);
+    const partial = doorOnly ? "door" : locOnly ? "loc" : undefined;
     let reads;
     const current = () => windowCurrent() && (!far || mapManager.wantsFar(far, margin)) &&
         (instance || version === renderer.locReloadVersions?.get(key) &&
-        (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0) &&
-        (!reads || varReadsMatch(VarManager.fromSceneryVars(renderer.instanceHost.sceneryVars), reads)));
-    if (!current()) {
-        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid(key);
-        return;
+        revision === (renderer.locMapRevisions.get(key) ?? 0) &&
+        (!group || !!locUpdateGroup(renderer, key)) &&
+        (!reads?.length || varReadsMatch(VarManager.fromSceneryVars(renderer.instanceHost.sceneryVars), reads)));
+    const stale = () => {
+        if (instance || !windowCurrent()) return;
+        if (!job && windowSignal !== renderer.activeLocReloads?.get(key)?.signal) mapManager.refreshGrid(key);
+        else if (job && version === renderer.locReloadVersions.get(key) && locUpdateGroup(renderer, key)) {
+            renderer.reloadMultiLocSquare(mx, mz, "full");
+        }
+    };
+    if (!current() || !instance && !job && revision !== (scene.locRevision ?? 0)) return stale();
+    const locSourceUpdate = job && !ordinary && scene.locRevision !== revision
+        ? host.locSourceUpdate(mx, mz, revision) : undefined;
+    const params = squareBuildInput(key, scene, instance, locSourceUpdate);
+    if (job) {
+        Object.assign(params, {doorOnly, locOnly, locSourceUpdate, pendingChange: true});
+        if (!ordinary) params.locUpdate = partial;
+        if (partial) params.residentAnimations = new Set(existing?.sceneryAnimations.map(track => track.geometryKey));
     }
-    const params = squareBuildInput(key, scene, instance);
     const input = ordinary && snapshotMapInput(params);
     if (ordinary && scene.farOnly) input.farOnly = true;
     const build = ordinary ? ordinaryBuild(input, params.locUpdates.locAnimationOverrides) : params;
-    const {edge, locAnimationOverrides} = build;
-    let {variantKey} = build;
-    // Face visibility can change in either direction as border squares enter or leave.
-    if (!ordinary && existing?.variantKey === variantKey && existing.edge === edge) {
+    if (!job && !ordinary && existing?.variantKey === build.variantKey && existing.edge === build.edge) {
         globalThis.sceneProbe?.mark(windowSignal, "reuse");
         existing.sceneryVars = build.minimapVars;
         existing.reloadVersion = version;
-        return;
+        return true;
     }
 
     const npcTypes = [];
-    for (const { template, instances } of (instance || input?.farOnly ? [] : getSquareNpcBundles(scene))) {
+    for (const { template, instances } of (instance || partial || input?.farOnly ? [] : getSquareNpcBundles(scene))) {
         if (template && !template.buffer && !template.loading && !template.missing &&
             !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
     }
     if (ordinary) input.npcTypes = npcTypes;
-    const built = ordinary ? loadMap(() => worker.queueLoad("map", input, windowSignal,
-        () => mapManager.streamPriority?.(key)), windowSignal)
+    const dispatch = () => worker.queueLoad("map", input, windowSignal, () => mapManager.streamPriority?.(key));
+    const built = ordinary ? dispatch()
         : instance?.entityIndex !== undefined ? instance.mapData.get(key) : queueTerrainLoad(worker, {
-        ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
-    }, windowSignal).result;
+            ...build, edgeChanged: !partial && (!!job || existing?.edge !== build.edge), instance: !!instance, npcTypes,
+        }, windowSignal, !!instance).result;
     const staticFrames = npcTypes.map(type =>
         loadNpcModel(type, built.then(square => current() ? square.npcModels.get(type) : {skipped: true})));
     const endActors = globalThis.sceneProbe?.span("terrainAndActors");
-    const data = await built;
-    if (ordinary) {
-        if (!!data.farOnly !== !!input.farOnly) throw new Error("Map detail mismatch");
-        reads = data.reads;
-        scene = {...data.resident, locRevision: scene.locRevision, farOnly: !!data.farOnly};
-        variantKey = JSON.stringify([data.sceneryKey, scene.locRevision, [], input.locUpdates.locAnimationOverrides,
-            input.sceneLocUpdates]);
-    }
-    if (!current()) {
-        await Promise.allSettled(staticFrames);
-        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid(key);
-        return;
-    }
+    let data;
     try {
+        data = await built;
+        if (!data) throw new Error(`Missing geometry for ${key}`);
+    } catch (error) {
+        await Promise.allSettled(staticFrames);
+        if (current()) throw error;
+        return stale();
+    }
+    let installed = false;
+    try {
+        if (ordinary) {
+            if (!!data.farOnly !== !!input.farOnly) throw new Error("Map detail mismatch");
+            scene = partial ? {...mapManager.recentSquares.get(key), square: scene.square, locRevision: revision,
+                textureScrolls: data.textureScrolls} : {...data.resident, locRevision: revision, farOnly: !!data.farOnly};
+        } else if (data.locSource) scene = applySquareLocs(scene, data.locSource);
+        if (ordinary || data.locSource) {
+            build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
+                build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
+                build.sceneLocUpdates]);
+        }
+        reads = [...(build.reads ?? []), ...(data.reads ?? [])];
+        if (!current()) {
+            await Promise.allSettled(staticFrames);
+            return false;
+        }
         globalThis.sceneProbe?.upload(data, "materialsStart");
         await Promise.all([uploadMaterials(data.textures, scene.textureScrolls, current), ...staticFrames]);
         endActors?.();
         globalThis.sceneProbe?.upload(data, "materialsReady", {npcRequests: staticFrames.length});
-    } catch (error) {
-        if (current()) throw error;
-    }
-    if (!current()) {
-        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid(key);
-        return;
-    }
-    let square;
-    let installed = false;
-    try {
-        await queueStreamMapData(uploadHost, data, current, getMapSquareId(mx, mz), () => {
-            square = new WebGLMapSquare(uploadHost, data, existing);
-            Object.assign(square, { x, z, edge, variantKey, locAnimationOverrides,
-                sceneryVars: build.minimapVars, reloadVersion: version, locRevision: scene.locRevision ?? 0,
-                borderRevisions: build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined),
-            });
-            square.worldViewId = instance?.entityIndex;
-            if (!instance && data.minimapBlobs?.length) {
-                renderer.registerMinimapSource(square, {
-                    scene: build.sceneLocUpdates ? {square: scene.square} : minimapSquare(scene),
-                    sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
-                });
-            }
-            if (!square.farOnly && square.worldViewId === undefined) registerMinimapData(renderer, square, data);
-            if (data.sceneryTracks?.length) {
-                square.bytes += installLocAnimations(square, data.sceneryTracks);
-                square.updateLocBounds();
-            }
-            if (instance) {
-                square.bytes += square.installInstanceLocTracks(scene.locAnimations ?? []);
-                square.updateLocBounds();
-                instance.meshes.set(key, square);
-            } else {
-                getSquareNpcBundles(scene);
-                if (ordinary) {
-                    square.selectorReads = reads;
-                    square.iconReads = data.iconReads;
-                    mapManager.retainSquare(key, scene);
-                    if (!data.farOnly) retireUnmatchedRemovals(renderer, data.unmatchedRemovals);
-                }
-                mapManager.setMesh(key, square);
-            }
-            globalThis.sceneProbe?.install(data, square, windowSignal, key);
-            installed = true;
-            // A selector can change while this square is still in the worker
-            // and therefore absent from the renderer's batch of resident maps.
-            const vars = renderer.instanceHost?.sceneryVars;
-            if (vars && vars !== (ordinary ? params.sceneryVars : build.minimapVars)) renderer.updateSceneryVars(build.minimapVars ?? {}, vars);
-            if (!instance) loadVisibleNpcModels();
-            if (!instance) renderer.onLocAnimationReady(locAnimationOverrides.values());
-        }, {instance: !!instance, onQueued});
+        if (!current()) return false;
+        const apply = () => installMap(host, key, data, {scene, build, instance, version, reads,
+            signal: windowSignal, partial, existing, varsAtDispatch: ordinary ? params.sceneryVars : build.minimapVars});
+        if (job) {
+            const queued = Promise.withResolvers();
+            resolveLocReloadBatchMap(host, job.batchId, key, {key, mapId, batchId: job.batchId,
+                data, current, apply, resolve: queued.resolve, reject: queued.reject});
+            installed = await queued.promise;
+        } else {
+            installed = await queueStreamMapData(uploadHost, data, current, mapId, apply, {instance: !!instance, onQueued});
+        }
+        return installed;
     } finally {
         WebGLMapSquare.cancelPreparedLoad(data);
         if (!installed) globalThis.sceneProbe?.upload(data, "discard");
-        if (!installed) square?.delete(existing);
-        if (!installed && !instance && (ordinary || !existing) && windowCurrent() && !current()) mapManager.refreshGrid(key);
+        if (!installed && !current()) stale();
     }
 }
 
-export function queueTerrainLoad(workerPool, build, signal) {
+export function queueTerrainLoad(workerPool, build, signal, retry = true) {
     const input = createTerrainInput(build);
-    return { input, result: loadMap(() => workerPool.queueLoad("terrain", input, signal), signal) };
+    const dispatch = () => workerPool.queueLoad("terrain", input, signal);
+    return {input, result: retry ? loadMap(dispatch, signal) : dispatch()};
 }
 
 export function needsBorderUpdate(source, mesh, incoming) {

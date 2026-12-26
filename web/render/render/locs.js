@@ -78,13 +78,35 @@ export function locGeometryGroup(host, id) {
     return type ? (isDoorLoc(type, host.osrsClient.varManager, loader) ? "door" : "loc") : "full";
 }
 
+export function locUpdateGroup(host, key) {
+    if (host.pendingLocUpdates?.has(key)) return "full";
+    if (host.pendingDoorLocUpdates?.has(key)) return "door";
+    if (host.pendingLocGeometryUpdates?.has(key)) return "loc";
+}
+
+export function clearLocGroup(host, key) {
+    host.pendingDoorLocUpdates?.delete(key);
+    host.pendingLocGeometryUpdates?.delete(key);
+    host.pendingLocUpdates?.delete(key);
+}
+
 export function scheduleLocGeometryUpdate(host, mapX, mapY, group) {
-    const previous = host.pendingLocReloadMaps?.get(`${mapX},${mapY}`);
-    const request = {group: previous && previous.group !== group ? "full" : group};
+    const key = `${mapX},${mapY}`;
+    const request = {group};
     if (globalThis.sceneProbe) {
-        // Keep the cause of a full refresh without changing its worker mode.
-        request.groups = (previous?.groups ?? 0) | (group === "door" ? 1 : group === "loc" ? 2 : 0);
+        const prior = host.pendingLocReloadMaps?.get(key) ?? host.activeLocReloads?.get(key);
+        request.groups = (prior?.groups ?? 0) | (group === "door" ? 1 : group === "loc" ? 2 : 0);
     }
+    const previous = locUpdateGroup(host, key);
+    if (previous && previous !== group) group = "full";
+    if (group === "door") (host.pendingDoorLocUpdates ??= new Set()).add(key);
+    else if (group === "loc") (host.pendingLocGeometryUpdates ??= new Set()).add(key);
+    else {
+        host.pendingDoorLocUpdates?.delete(key);
+        host.pendingLocGeometryUpdates?.delete(key);
+        (host.pendingLocUpdates ??= new Set()).add(key);
+    }
+    request.group = group;
     scheduleLocReload(host, mapX, mapY, request);
 }
 

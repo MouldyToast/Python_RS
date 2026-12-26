@@ -92,7 +92,6 @@ export class MapManager {
         this.recentSquares = new Map(this.squares);
     }
 
-    pendingLocReloads = new Map();
     loadingMapIds = new Map();
     visibleMaps = [];
     visibleMapCount = 0;
@@ -260,7 +259,8 @@ export class MapManager {
         if (mesh) globalThis.sceneProbe?.removed?.(mesh);
         this.retainedScenery.delete(key);
         this.recentSquares.delete(key);
-        this.pendingLocReloads.get(key)?.controller.abort();
+        this.cancelMapLoad(key);
+        this.client.worldRenderer?.cancelLocReload?.(key);
         if (!mesh) return;
         this.releaseMesh(mesh);
         this.terrainBytes -= mesh.bytes;
@@ -334,7 +334,7 @@ export class MapManager {
 
     isStreamMapReady(mapId) {
         const key = `${mapId >> 8},${mapId & 0xff}`;
-        return this.isTargetMapReady(key);
+        return this.terrain.has(key) || this.invalidMapIds.has(key);
     }
 
     wantsFar({mx, mz, key, mapId}, margin = 0) {
@@ -343,7 +343,7 @@ export class MapManager {
             !this.worldEntityMapIds.has(mapId) && sceneryBuildOptions(this.client, mx, mz, margin).farOnly;
     }
 
-    loadMap(square, border = false, first = false, changeDetail = false) {
+    loadMap(square, border = false, first = false, forceReload = false) {
         const {mx, mz, key} = square;
         const pending = this.loadingMapIds.get(key);
         if (pending?.farOnly && !this.wantsFar(square)) {
@@ -352,12 +352,12 @@ export class MapManager {
         }
         // Give a newly prioritized square a worker slot if an existing job
         // already reached the upload gate and is waiting for that square.
-        if (changeDetail && !this.visibleKeys.has(key) && !this.canPreloadOffscreen()) return false;
+        if (forceReload && !this.visibleKeys.has(key) && !this.canPreloadOffscreen()) return false;
         const limit = Math.min(this.parallelism, this.streamingPolicy?.concurrency ?? Infinity);
         const hasSlot = this.loadingMapIds.size < limit || (first &&
             [...this.loadingMapIds.values()].filter(job => !job.waitingForUpload).length < limit);
-        if (this.loadingMapIds.has(key) || this.pendingLocReloads.has(key) || !hasSlot ||
-            (!border && !changeDetail && this.isTargetMapReady(key)) ||
+        if ((!forceReload && this.terrain.has(key)) || this.invalidMapIds.has(key) ||
+            this.loadingMapIds.has(key) || !hasSlot ||
             Date.now() < (this.mapLoadFailures.get(key)?.retryAfter ?? 0)) return false;
         const farOnly = !border && this.wantsFar(square);
         const existing = this.terrain.get(key);
@@ -464,7 +464,12 @@ export class MapManager {
     updateMapLoads() {
         if (!this.windowKey || this.disposed || this.signal.aborted) return;
         for (const square of this.foreground) {
-            this.loadMap(square, false, square === this.foreground[0]);
+            const key = square.key;
+            const resident = this.terrain.get(key);
+            const promote = resident?.farOnly && this.nearKeys.has(key);
+            // Native meshes require their compact source for collision, border and NPC queries.
+            const missing = resident && !this.recentSquares.has(key);
+            this.loadMap(square, false, square === this.foreground[0], !!(promote || missing));
         }
 
         if (!this.isTargetGridReady()) {
@@ -493,8 +498,8 @@ export class MapManager {
             const {key} = square;
             const source = this.activeSquares.get(key);
             const mesh = this.terrain.get(key);
-            if (source && mesh && !this.pendingLocReloads.has(key) &&
-                this.needsBorderUpdate(source, mesh, this.activeSquares)) this.loadMap(square, true);
+            if (source && mesh && !this.client.worldRenderer?.activeLocReloads?.has(key) &&
+                this.needsBorderUpdate(source, mesh, this.activeSquares)) this.loadMap(square, true, false, true);
         }
 
         if (!this.canPreloadOffscreen()) return;
@@ -509,8 +514,6 @@ export class MapManager {
 
     suspend() {
         globalThis.sceneProbe?.close(this, "suspended");
-        for (const {controller} of this.pendingLocReloads.values()) controller.abort();
-        this.pendingLocReloads.clear();
         this.releaseRetainedScenery();
         this.gridFocus = undefined;
         this.gridRevision++;
@@ -523,15 +526,18 @@ export class MapManager {
         this.cancelObsoleteSceneBuilds();
     }
 
+    cancelMapLoad(key) {
+        const job = this.loadingMapIds.get(key);
+        if (!job) return;
+        this.loadingMapIds.delete(key);
+        job.controller.abort();
+    }
+
     refreshGrid(key) {
         if (key !== undefined) {
             // Only this snapshot went stale. Keep every compatible neighbour,
             // including partially prepared GPU buffers and affinity-bound jobs.
-            const job = this.loadingMapIds.get(key);
-            if (job) {
-                this.loadingMapIds.delete(key);
-                job.controller.abort();
-            }
+            this.cancelMapLoad(key);
             if (this.gridMapIdSet.has(key)) queueMicrotask(() => this.updateMapLoads());
             return;
         }
@@ -627,77 +633,34 @@ export class MapManager {
         this.gridMapIdSet = new Set(this.gridMapIds.map(square => square.key));
         if (retain && (gridChanged || this.retainedScenery.size)) this.retainReadyScenery(outgoing);
         this.windowKey = key;
-        if (refresh) this.invalidMapIds.clear();
+        if (refresh) {
+            this.invalidMapIds.clear();
+            // Explicit invalidation also covers native selector changes during suspension.
+            for (const square of this.foreground) {
+                const id = square.key;
+                const renderer = this.client.worldRenderer;
+                if (this.terrain.has(id) && !this.isTargetMapReady(id) &&
+                    !renderer?.pendingLocReloadMaps?.has(id) && !renderer?.activeLocReloads?.has(id)) {
+                    this.removeSquare(id, "invalidated");
+                    this.activeSquares.delete(id);
+                }
+            }
+        }
         globalThis.sceneProbe?.grid(this, refresh);
         if (gridChanged || refresh) this.cancelObsoleteSceneBuilds(refresh ? undefined : this.gridMapIdSet);
         this.updateMapLoads();
     }
 
-    async reloadLocGeometry(key, request, getVersion, install) {
-        const square = this.terrain.get(key);
-        if (square?.farOnly) {
-            // A horizon has neither door buffers nor interactive loc tables.
-            // Rebuild from current inputs and leave the old mesh live until swap.
-            this.refreshGrid(key);
-            return;
-        }
-        if (this.loadingMapIds.get(key)?.farOnly) this.refreshGrid(key);
-        if (!square || !this.recentSquares.has(key)) {
-            // An in-flight initial build may already have captured older loc data.
-            if (this.gridMapIdSet.has(key)) this.refreshGrid(key);
-            return;
-        }
-
-        const previous = this.pendingLocReloads.get(key);
-        previous?.controller.abort();
-        const controller = new AbortController();
-        const group = previous && previous.group !== request.group ? "full" : request.group;
-        const pending = {controller, group};
-        this.pendingLocReloads.set(key, pending);
-        const signal = AbortSignal.any([controller.signal, this.signal]);
-        if (globalThis.sceneProbe) {
-            pending.groups = (previous?.groups ?? 0) | (request.groups ?? 0);
-            globalThis.sceneProbe.request(this, key, signal, pending, pending.groups === 3 ? "mixed" : group);
-        }
-        const current = () => !signal.aborted && !this.disposed && this.recentSquares.has(key) &&
-            this.terrain.get(key) === square && getVersion(key) === request.revision;
-        try {
-            const resident = this.recentSquares.get(key);
-            const source = await install(key, resident, current, signal, square, group, this.getLocRevision(key));
-            if (!current() || !source) {
-                globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "obsolete"});
-                return false;
-            }
-            this.retainSquare(key, source);
-            if (this.activeSquares.has(key)) this.activeSquares.set(key, source);
-            globalThis.sceneProbe?.mark(signal, "terminal", {reason: "updated"});
-            this.onDraw();
-        } catch (error) {
-            globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "failure"});
-            if (current()) throw error;
-            return false;
-        } finally {
-            if (this.pendingLocReloads.get(key) === pending) {
-                this.pendingLocReloads.delete(key);
-                if (this.gridTransitionPending) this.updateMapLoads();
-            }
-        }
-    }
-
-    setMesh(key, mesh) {
+    addMap(key, mesh, source = this.recentSquares.get(key), byteDelta = 0) {
+        this.clearMapFailure(key);
+        this.invalidMapIds.delete(key);
+        if (source) this.retainSquare(key, source);
         const existing = this.terrain.get(key);
-        if (existing) this.releaseMesh(existing, mesh);
-        this.terrainBytes += mesh.bytes - (existing?.bytes ?? 0);
+        if (existing && existing !== mesh) this.releaseMesh(existing, mesh);
+        this.terrainBytes += mesh.bytes - (existing?.bytes ?? 0) + byteDelta;
+        mesh.bytes += byteDelta;
         this.terrain.set(key, mesh);
-        const source = this.recentSquares.get(key);
-        if (source && this.activeViewKeys.has(key)) this.activeSquares.set(key, source);
-    }
-
-    addMeshBytes(key, mesh, bytes) {
-        if (this.terrain.get(key) !== mesh) return;
-        mesh.bytes += bytes;
-        this.terrainBytes += bytes;
-        this.trimSquareCache(this.squares);
+        if (source && (this.activeViewKeys.has(key) || this.activeSquares.has(key))) this.activeSquares.set(key, source);
     }
 
     clearMaps() {
@@ -714,8 +677,6 @@ export class MapManager {
         this.disposed = true;
         this.initialWindow.resolve(false);
         this.cancelObsoleteSceneBuilds();
-        for (const {controller} of this.pendingLocReloads.values()) controller.abort();
-        this.pendingLocReloads.clear();
         for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
         this.visibleMaps.length = this.visibleMapCount = 0;
         this.terrain.clear();

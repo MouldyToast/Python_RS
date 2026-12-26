@@ -197,7 +197,7 @@ test("a resident frame reads the synchronized player floor even with no valid pi
     renderer.osrsClient = {renderer: scene, setWorldMenuEntries() {}};
     renderer.forceResize = () => {};
     const endFrame = {endFrame() {}};
-    const host = {renderer, uploadHost: {mapsToLoad: [], pendingStreamMaps: []}, spotAnimCache: endFrame,
+    const host = {renderer, uploadHost: {mapsToLoad: [], pendingStreamMapsByGeneration: new Map()}, spotAnimCache: endFrame,
         playerRenderer: endFrame, groundItems: endFrame, draw: (_, level) => level};
     let previous;
     for (const level of [1, 0, 1, 2, 0]) {

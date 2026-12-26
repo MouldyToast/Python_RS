@@ -138,7 +138,8 @@ test("map retries retain timer and active groups and only aggregate the frozen e
     const key = "50,50", signal = new AbortController().signal;
     const renderer = {pendingLocReloadMaps: new Map([[key, {group: "door", revision: 4}]])};
     const manager = new MapManager(null, {client: {worldRenderer: renderer}, getLocRevision: () => 7});
-    manager.pendingLocReloads.set(key, {group: "full", groups: 3});
+    renderer.activeLocReloads = new Map();
+    renderer.activeLocReloads.set(key, {group: "full", groups: 3});
     manager.terrain.set(key, {});
     probe.request(manager, key, signal, {}, "stream");
     const local = {extraLocs: [], locOverrides: [], locAnimationOverrides: []};
@@ -147,7 +148,7 @@ test("map retries retain timer and active groups and only aggregate the frozen e
     const job = {loader: "map", signal, input};
     probe.queue(job, 0);
     renderer.pendingLocReloadMaps.clear();
-    manager.pendingLocReloads.clear();
+    renderer.activeLocReloads.clear();
     probe.queue({...job}, 0);
     probe.queue({...job, input: {...input, pendingChange: false}}, 0);
     const [first, retry, fresh] = events.slice(1);

@@ -209,8 +209,8 @@ test("queued selectors, edits and changed generations cannot publish stale repli
                 assert.equal(change,"upload");
                 renderer.instanceHost.sceneryVars.varbits[6] = 0;
             }};
-        const result = queueLoadMap(host, "50,50", {square:input.square,pendingBuild:true},
-            () => live, new AbortController().signal);
+        const result = queueLoadMap(host, "50,50", {scene: {square:input.square,pendingBuild:true},
+            current: () => live, signal: new AbortController().signal});
         if (change === "selector") renderer.instanceHost.sceneryVars.varbits[6] = 0;
         if (change === "edit") renderer.locReloadVersions.set("50,50", 1);
         if (change === "generation") live = false;
@@ -244,11 +244,11 @@ test("resident requests skip dispatch until actual eviction, then bypass the ord
             assert.ok(current() && descriptor.pendingBuild);
             installed++;
             manager.retainSquare(key,fixture().resident);
-            manager.setMesh(key,{bytes:1});
+            manager.addMap(key,{bytes:1});
         }});
     const pos = {key:"50,50",mx:50,mz:50};
     manager.retainSquare(pos.key,fixture().resident);
-    manager.setMesh(pos.key,{bytes:1});
+    manager.addMap(pos.key,{bytes:1});
     assert.equal(manager.loadMap(pos),false);
     for (let i=0;i<16;i++) manager.retainSquare(i,{});
     manager.trimSquareCache(new Map());

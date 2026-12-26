@@ -182,7 +182,7 @@ export class PageProbe extends Metrics {
         if (!grid || grid.done) return;
         const key = m.windowKey;
         const present = k => m.activeSquares.has(k) && m.terrain.has(k) &&
-            !m.invalidMapIds.has(k) && !m.pendingLocReloads.has(k) && m.isTargetMapReady(k);
+            !m.invalidMapIds.has(k) && !m.client.worldRenderer?.activeLocReloads?.has(k) && m.isTargetMapReady(k);
         if (!present(key) || [(position.x + .5) >> 6, (position.z + .5) >> 6].join(",") !== key) return;
         if (!grid.player) {
             grid.player = true;
@@ -215,7 +215,7 @@ export class PageProbe extends Metrics {
         if (this.snapshots.has(input)) return this.snapshots.get(input);
         const renderer = manager?.client.worldRenderer;
         const queued = renderer?.pendingLocReloadMaps?.get(key);
-        const active = manager?.pendingLocReloads.get(key);
+        const active = renderer?.activeLocReloads?.get(key);
         const group = request => request?.groups === 3 ? "mixed" : request?.group ?? "none";
         const edits = changes => changes && [changes.extraLocs?.length, changes.locOverrides?.length,
             changes.locAnimationOverrides?.length];
@@ -237,7 +237,8 @@ export class PageProbe extends Metrics {
         if (owner) owner.attempts[attemptKey] = attempt;
         const record = {id: ++this.seq, parent, op, key, attempt, depth, pinned: !!job.worker,
             effective: owner?.manager?.deref()?.streamPriority(key),
-            plane: input?.level, allPlanes: input?.allPlanes, partial: input?.locUpdate,
+            plane: input?.level, allPlanes: input?.allPlanes, partial: input?.doorOnly ? "door" : input?.locOnly ? "loc" :
+                input?.doorOnly === false && input?.locOnly === false ? "full" : input?.locUpdate,
             view: input?.worldEntity ? "entity" : input?.instance ? "instance" : "root"};
         if (op === "map") record.snapshot = this.mapSnapshot(input, owner?.manager?.deref(), key);
         this.queued.set(job, record);

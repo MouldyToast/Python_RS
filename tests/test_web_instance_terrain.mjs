@@ -396,13 +396,16 @@ test("roof overhang frames reverse the winding of each transparent texture face"
 
 test("replacing an instance keeps the installed mesh until all new squares are ready", async () => {
     const released = [];
+    let cleared = 0;
     let finishSecond, reachedSecond;
     const building = new Promise(resolve => { reachedSecond = resolve; });
     const host = {
+        mapManager: {clearMaps() {cleared++;}},
         workerPool: {async queueLoad(_, {instance}) {
             return {squares: new Map(instance.templateChunks.map(key => [key, {hasTemplate: true}]))};
         }},
         async installSquare(key, square, current, signal, instance) {
+            if (key === "old") assert.equal(cleared, 0);
             if (key === "second") {
                 reachedSecond();
                 await new Promise(resolve => { finishSecond = resolve; });
@@ -414,6 +417,7 @@ test("replacing an instance keeps the installed mesh until all new squares are r
     await loadInstanceScene(host, ["old"], 401, 400);
     const pending = loadInstanceScene(host, ["first", "second"], 401, 400);
     await building;
+    assert.equal(cleared, 1);
     assert.deepEqual([...host.instanceTerrain.meshes.keys()], ["old"]);
     clearInstance(host);
     finishSecond();

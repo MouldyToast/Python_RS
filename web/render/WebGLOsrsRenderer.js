@@ -40,6 +40,15 @@ export class WebGLOsrsRenderer extends GameRenderer {
     locAnimTimers = new Map();
     locMapRevisions = new Map();
     locRevision = 0;
+    pendingDoorLocUpdates = new Set();
+    pendingLocGeometryUpdates = new Set();
+    pendingLocUpdates = new Set();
+    locReloadVersions = new Map();
+    pendingLocReloadMaps = new Map();
+    activeLocReloads = new Map();
+    nextLocReloadBatchId = 1;
+    pendingLocReloadBatches = new Map();
+    queuedLocReloadBatchByMap = new Map();
     worldEntityLocs = new Map();
     worldEntityOverlays = new Map();
     worldEntityAnimator = new WorldEntityAnimator();

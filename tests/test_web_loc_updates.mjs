@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeServerPacket } from "../web/network/packet/ServerBinaryDecoder.js";
 import { handleInboundWorld } from "../web/network/serverConnection/handlers/inboundWorld.js";
-import { clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "../web/render/render/locs.js";
+import { clearLocGroup, clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "../web/render/render/locs.js";
 import { LocAnimated } from "../web/render/loc/LocAnimated.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { LOC_RELOAD_FLUSH_DELAY_MS } from "../web/render/render/constants.js";
-import { beginLocReloadBatch } from "../web/render/render/map.js";
+import { render } from "../web/render/render/frame/render.js";
+import { beginLocReloadBatch, cancelLocReload, clearMaps } from "../web/render/render/map.js";
 import { applyWorldEntityLoc } from "../web/render/render/worldEntity.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { animationTrack } from "../web/scene_actor.js";
@@ -37,7 +38,7 @@ test("replayed add preserves the cache replacement, and a delete restores the ot
     let rebuilds = 0;
     const host = {addedLocs: new Map(), locOverrides: new Map(), locMapRevisions: new Map(),
         locAnimationOverrides: new Map(), locAnimTimers: new Map(),
-        locRevision: 0, refreshLocGeometry: () => rebuilds++};
+        locRevision: 0, beginLocReloadBatch: () => rebuilds++};
     const tile = {x: 3226, y: 3237};
     const zone = {x: 3224, y: 3232, level: 2};
     const client = {
@@ -176,7 +177,7 @@ test("door and tree packets queue geometry only for their own squares", t => {
         [3, {name: "Tree stump", seqId: -1}]]);
     const host = {addedLocs: new Map(), locOverrides: new Map(), locMapRevisions: new Map(),
         locAnimationOverrides: new Map(), locAnimTimers: new Map(), locRevision: 0,
-        osrsClient: {locTypeLoader: {load: id => types.get(id)}}, refreshLocGeometry: batch => batches.push(batch)};
+        osrsClient: {locTypeLoader: {load: id => types.get(id)}}, beginLocReloadBatch: batch => batches.push(batch)};
     const door = {x: 3202, y: 3201};
     const tree = {x: 3266, y: 3201};
     onLocAddChange(host, 1, door, 0, 0, 0);
@@ -222,78 +223,179 @@ test("a loc refresh keeps the square, terrain, and advancing animation buffers",
     assert.equal(refreshed.frame, 1);
 });
 
-test("only the latest locally queued geometry update can publish", async () => {
-    const square = {};
-    const untouched = {};
-    let revision = 1;
-    let finishRead;
-    const source = {square: [50, 50], locRevision: 0};
-    const manager = new MapManager(source, {signal: new AbortController().signal,
-        getLocRevision: () => revision, onDraw: () => {}});
-    manager.terrain.set("50,50", square);
-    manager.terrain.set("51,50", untouched);
-    const installs = [];
-    const install = async (id, resident, current, signal, mesh, group, locRevision) => {
-        assert.equal(resident, source);
-        if (locRevision === 1) await new Promise(resolve => {finishRead = resolve;});
-        if (current()) {
-            installs.push([locRevision, mesh, group]);
-            return {...resident, locRevision};
-        }
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function residentScene(t) {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const installed = [], work = [];
+    const renderer = {
+        locMapRevisions: new Map(), locReloadVersions: new Map(), pendingLocReloadMaps: new Map(),
+        pendingDoorLocUpdates: new Set(), pendingLocGeometryUpdates: new Set(), pendingLocUpdates: new Set(),
+        nextLocReloadBatchId: 1, pendingLocReloadBatches: new Map(), queuedLocReloadBatchByMap: new Map(),
+        activeLocReloads: new Map(), forceResize() {}, getPlayerRawPlane: () => 0,
+        instanceHost: {sceneryVars: {varbits: {6: 1}}}, onLocAnimationReady() {}, registerMinimapSource() {},
+        reloadMultiLocSquare: (...args) => scheduleLocGeometryUpdate(renderer, ...args),
     };
-    const first = manager.reloadLocGeometry("50,50", {revision, group: "door"}, () => revision, install);
-    revision++;
-    await manager.reloadLocGeometry("50,50", {revision, group: "loc"}, () => revision, install);
-    finishRead();
-    await first;
-    assert.deepEqual(installs, [[2, square, "full"]]);
+    const manager = renderer.mapManager = new MapManager(null, {
+        client: {worldRenderer: renderer}, signal: new AbortController().signal, completedSquares: true,
+        getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
+        canReuseMap: (key, source, mesh) => mesh.reloadVersion === renderer.locReloadVersions.get(key),
+        hasTerrain: (x, z) => x === 50 && z === 50,
+        onDraw() {}, releaseMesh() {}, installSquare() {assert.fail("unexpected ordinary build");},
+    });
+    const uploadHost = {mapManager: manager, mapsToLoad: [], pendingStreamMapsByGeneration: new Map(), scheduleDraw() {}};
+    const host = renderer.mapLoadHost = {
+        renderer, mapManager: manager, uploadHost, getSquareNpcBundles: () => [], uploadMaterials() {},
+        registerMinimapData() {}, loadVisibleNpcModels() {},
+        installLocAnimations: (mesh, tracks, data) => mesh.refreshLocGeometry(data),
+        squareBuildInput: (key, scene) => ({square: scene.square, sceneryVars: renderer.instanceHost.sceneryVars,
+            locUpdates: {locAnimationOverrides: []}}),
+        worker: {queueLoad(op, input, signal) {
+            assert.equal(op, "map");
+            const task = Promise.withResolvers();
+            work.push({...task, signal, input, finish(reads = []) {
+                task.resolve({reads, resident: {compact: true, square: input.square}});
+            }});
+            return task.promise;
+        }},
+    };
+    renderer.beginLocReloadBatch = batch => beginLocReloadBatch(host, batch);
+    renderer.cancelLocReload = key => cancelLocReload(host, key);
+    for (const x of [50, 51]) {
+        const key = x + ",50";
+        const install = group => { installed.push([key, group]); return 2; };
+        manager.activeViewKeys.add(key);
+        manager.addMap(key, {sceneryAnimations: [], bytes: 10,
+            refreshDoorGeometry: () => install("door"), refreshLocGeometry: () => install("loc"),
+            refreshSceneGeometry: () => install("full")}, {compact: true, square: [x, 50], locRevision: 0});
+    }
+    const end = {endFrame() {}};
+    const frame = async () => {
+        render({renderer, uploadHost, draw() {}, groundItems: end, spotAnimCache: end, playerRenderer: end});
+        await settle();
+    };
+    const edit = (x, group) => {
+        const key = x + ",50";
+        renderer.locMapRevisions.set(key, manager.getLocRevision(key) + 1);
+        scheduleLocGeometryUpdate(renderer, x, 50, group);
+    };
+    const flush = () => t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
+    return {host, manager, renderer, work, installed, frame, edit, flush};
+}
+
+test("fractional movement before flush cannot admit a stale resident or declare it ready", async t => {
+    const {manager, renderer, work, installed, frame, edit, flush} = residentScene(t);
+    manager.update({x: 3225, z: 3225});
+    edit(50, "door");
+    manager.update({x: 3225.125, z: 3225});
+    assert.equal(manager.loadingMapIds.size, 0);
+    assert.equal(manager.isTargetMapReady("50,50"), false);
+    assert.equal(work.length, 0);
+    flush();
+    assert.ok(work[0].input.doorOnly);
+    assert.ok(renderer.pendingDoorLocUpdates.has("50,50"));
+    work[0].finish();
+    await settle();
+    assert.equal(manager.isTargetMapReady("50,50"), false);
+    await frame();
+    assert.deepEqual(installed, [["50,50", "door"]]);
+    assert.ok(manager.isTargetMapReady("50,50"));
+    assert.equal(renderer.activeLocReloads.size + renderer.pendingDoorLocUpdates.size, 0);
+});
+
+test("only the latest locally queued geometry update can publish", async t => {
+    const {manager, renderer, work, installed, frame, edit, flush} = residentScene(t);
+    const square = manager.terrain.get("50,50"), untouched = manager.terrain.get("51,50");
+    edit(50, "door");
+    flush();
+    edit(50, "loc");
+    flush();
+    assert.equal(work[0].signal.aborted, true);
+    assert.equal(work[1].input.doorOnly || work[1].input.locOnly, false);
+    work[0].finish();
+    await settle();
+    assert.equal(renderer.activeLocReloads.get("50,50").revision, 2);
+    work[1].finish();
+    await settle();
+    await frame();
+    assert.deepEqual(installed, [["50,50", "full"]]);
+    assert.equal(manager.terrain.get("50,50"), square);
     assert.equal(manager.terrain.get("51,50"), untouched);
     assert.equal(manager.squares.get("50,50").locRevision, 2);
+    assert.equal(manager.terrainBytes, 22);
 });
 
-test("loc batch installs together after every square is ready", async () => {
-    const slow = Promise.withResolvers();
-    const fastReady = Promise.withResolvers();
-    const nextFrame = Promise.withResolvers();
-    const frameRequested = Promise.withResolvers();
-    const installs = [];
-    const pending = beginLocReloadBatch(new Map([["51,50", "door"], ["50,50", "door"]]),
-        async (key, group, beforeApply) => {
-            if (key === "50,50") await slow.promise;
-            const apply = beforeApply();
-            if (key === "51,50") fastReady.resolve();
-            await apply;
-            installs.push([key, group]);
-        }, () => {
-            frameRequested.resolve();
-            return nextFrame.promise;
-        });
-    await fastReady.promise;
-    assert.deepEqual(installs, []);
-    slow.resolve();
-    await frameRequested.promise;
-    assert.deepEqual(installs, []);
-    nextFrame.resolve();
-    await pending;
-    assert.deepEqual(installs, [["50,50", "door"], ["51,50", "door"]]);
+test("loc batch installs together after every square is ready", async t => {
+    const {host, renderer, work, installed, frame, edit, flush} = residentScene(t);
+    edit(51, "door");
+    edit(50, "door");
+    flush();
+    assert.deepEqual(work.map(task => task.input.square[0]), [50, 51]);
+    work[1].finish();
+    await settle();
+    assert.deepEqual(host.uploadHost.mapsToLoad, []);
+    work[0].finish();
+    await settle();
+    assert.deepEqual(installed, []);
+    assert.equal(renderer.queuedLocReloadBatchByMap.size, 2);
+    await frame();
+    assert.deepEqual(installed, [["50,50", "door"], ["51,50", "door"]]);
+    assert.equal(renderer.queuedLocReloadBatchByMap.size + renderer.pendingLocReloadBatches.size, 0);
 });
 
-test("a gate cannot publish one prepared half on failure or a superseded selector", async () => {
-    for (const reason of ["failure", "cancelled", "selector"]) {
-        const installed = [];
-        let current = true;
-        const result = beginLocReloadBatch(new Map([["50,50","door"],["51,50","door"]]),
-            async (key, group, ready) => {
-                if (key === "51,50") {
-                    if (reason === "failure") throw new Error("missing model");
-                    if (reason === "cancelled") return false;
-                }
-                if (await ready(() => key === "50,50" || current)) installed.push(key);
-            }, () => { current = false; });
-        if (reason === "failure") await assert.rejects(result,/missing model/);
-        else await result;
-        assert.deepEqual(installed,[]);
-    }
+for (const reason of ["failure", "cancelled", "selector"]) {
+    test("TSPS gate publishes available leaves after " + reason + " and recovers on a later edit", async t => {
+        const {host, renderer, work, installed, frame, edit, flush} = residentScene(t);
+        const warn = t.mock.method(console, "warn", () => {});
+        edit(50, "door");
+        edit(51, "door");
+        flush();
+        work[0].finish();
+        await settle();
+        assert.deepEqual(host.uploadHost.mapsToLoad, []);
+        if (reason === "failure") work[1].reject(new Error("missing model"));
+        else {
+            work[1].finish([[0, 6, 1]]);
+            await settle();
+            if (reason === "cancelled") cancelLocReload(host, "51,50");
+            else renderer.instanceHost.sceneryVars.varbits[6] = 0;
+        }
+        await settle();
+        await frame();
+        assert.deepEqual(installed, [["50,50", "door"]]);
+        assert.equal(warn.mock.callCount(), Number(reason === "failure"));
+        assert.equal(renderer.activeLocReloads.size + renderer.pendingLocReloadBatches.size, 0);
+        edit(51, "door");
+        edit(50, "door");
+        flush();
+        work[2].finish();
+        work[3].finish();
+        await settle();
+        await frame();
+        assert.deepEqual(installed.slice(1), [["50,50", "door"], ["51,50", reason === "selector" ? "full" : "door"]]);
+        assert.equal(renderer.queuedLocReloadBatchByMap.size, 0);
+    });
+}
+
+test("teardown settles waiting members and a late reply cannot consume the next session", async t => {
+    const {host, renderer, work, installed, frame, edit, flush} = residentScene(t);
+    edit(50, "loc");
+    edit(51, "loc");
+    flush();
+    work[1].finish();
+    await settle();
+    edit(51, "door");
+    clearMaps(host);
+    assert.equal(renderer.pendingLocReloadFlushTimer, undefined);
+    assert.equal(renderer.locReloadVersions.size + renderer.pendingLocReloadMaps.size + renderer.pendingLocReloadBatches.size, 0);
+    edit(50, "loc");
+    flush();
+    work[0].finish();
+    work[2].finish();
+    await settle();
+    await frame();
+    assert.deepEqual(installed, [["50,50", "loc"]]);
+    assert.equal(renderer.activeLocReloads.size, 0);
 });
 
 test("only diagnostic batches label mixed door and loc causes separately from full refreshes", t => {
@@ -483,7 +585,8 @@ test("two gate leaves and adjacent lighting share group selection with selector 
     const {host} = installedTile(t);
     host.osrsClient.manifest = {source: "cache"};
     host.mapManager.gridMapIdSet = new Set(["50,50", "51,50"]);
-    host.mapManager.terrain = new Map();
+    host.mapManager.terrain = new Map([["50,50", {}], ["51,50", {}]]);
+    host.beginLocReloadBatch = batch => batch.forEach((_, key) => clearLocGroup(host, key));
     const west = {x:3263, y:3225}, east = {x:3264, y:3225};
     const groups = () => [...host.pendingLocReloadMaps.values()].map(r => r.group);
     onLocAddChange(host, 1540, west, 0, 0, 0);
@@ -502,4 +605,108 @@ test("two gate leaves and adjacent lighting share group selection with selector 
     assert.deepEqual([...host.pendingLocReloadMaps.keys()], ["51,50"]);
     assert.deepEqual(groups(), ["loc"]);
     assert.equal(host.locRevision, 6);
+});
+
+test("a newer version before the timer flush retries inside the original batch", async t => {
+    const {renderer, work, installed, frame, edit, flush} = residentScene(t);
+    edit(50, "door");
+    edit(51, "door");
+    flush();
+    edit(50, "loc");
+    work[1].finish();
+    work[0].finish();
+    await settle();
+    assert.equal(renderer.activeLocReloads.get("50,50").batchId, 1);
+    assert.equal(work[2].input.doorOnly || work[2].input.locOnly, false);
+    flush();
+    await frame();
+    assert.deepEqual(installed, []);
+    work[2].finish();
+    await settle();
+    await frame();
+    assert.deepEqual(installed, [["50,50", "full"], ["51,50", "door"]]);
+    assert.equal(work.length, 3);
+});
+
+test("an explicit whole load and an edit on the same revision install only once", async t => {
+    const {host, manager, renderer, work, installed, frame, edit, flush} = residentScene(t);
+    const {queueLoadMap} = await import("../web/render/render/streaming2.js");
+    edit(50, "loc");
+    flush();
+    const ordinary = queueLoadMap(host, "50,50", {current: () => true, signal: manager.signal,
+        scene: {square: [50, 50], locRevision: 1, pendingBuild: true}});
+    assert.ok(work[0].input.locOnly && !work[1].input.locOnly && !work[1].input.doorOnly);
+    work[0].finish();
+    work[1].finish();
+    await settle();
+    await frame();
+    assert.ok(await ordinary);
+    assert.deepEqual(installed, [["50,50", "full"]]);
+    assert.equal(renderer.activeLocReloads.size, 0);
+});
+
+for (const mismatch of ["group", "missing source", "missing resident"]) {
+    test("a partial with " + mismatch + " requests one whole product", async t => {
+        const {host, manager, renderer, work, installed, frame, edit, flush} = residentScene(t);
+        edit(50, "door");
+        flush();
+        work[0].finish();
+        await settle();
+        if (mismatch === "group") renderer.pendingLocUpdates.add("50,50");
+        else if (mismatch === "missing source") manager.recentSquares.delete("50,50");
+        else {
+            manager.terrain.delete("50,50");
+            manager.terrainBytes -= 10;
+        }
+        await frame();
+        assert.deepEqual(installed, []);
+        assert.equal(work.length, 2);
+        assert.ok(!work[1].input.locOnly && !work[1].input.doorOnly);
+        Object.assign(host.uploadHost, {createBuffer: () => ({}), createIndexBuffer: () => ({}),
+            gl: {createTexture: () => ({}), bindTexture() {}, texParameteri() {}, texImage3D() {}, activeTexture() {}}});
+        work[1].resolve({resident: {compact: true, square: [50, 50]}, animatedLocations: [],
+            heightMapTextureData: new Int16Array(1)});
+        await settle();
+        await frame();
+        assert.equal(work.length, 2);
+        assert.equal(renderer.activeLocReloads.size + renderer.pendingLocUpdates.size, 0);
+        assert.ok(manager.isTargetMapReady("50,50"));
+        if (mismatch === "missing resident") assert.ok(manager.terrain.get("50,50") instanceof WebGLMapSquare);
+        else assert.deepEqual(installed, [["50,50", "full"]]);
+    });
+}
+
+test("a missing compact source forces reconstruction without a narrow request", async t => {
+    const {manager, work, edit, flush, installed, frame} = residentScene(t);
+    manager.recentSquares.delete("50,50");
+    edit(50, "door");
+    flush();
+    assert.ok(!work[0].input.doorOnly && !work[0].input.locOnly);
+    work[0].finish();
+    await settle();
+    await frame();
+    assert.deepEqual(installed, [["50,50", "full"]]);
+    assert.equal(manager.recentSquares.get("50,50").locRevision, 1);
+});
+
+test("eviction during upload invalidates the old group and preserves a successor's token", async t => {
+    const {host, manager, renderer, work, edit, flush, installed, frame} = residentScene(t);
+    const gate = Promise.withResolvers();
+    host.uploadMaterials = () => gate.promise;
+    edit(50, "loc");
+    flush();
+    work[0].finish();
+    await settle();
+    manager.removeSquare("50,50", "grid");
+    const job = {controller: new AbortController()};
+    manager.loadingMapIds.set("50,50", job);
+    edit(50, "door");
+    flush();
+    gate.resolve();
+    await settle();
+    await frame();
+    assert.equal(work.length, 1);
+    assert.equal(manager.loadingMapIds.get("50,50"), job);
+    assert.equal(renderer.pendingLocReloadBatches.size + renderer.activeLocReloads.size, 0);
+    assert.deepEqual(installed, []);
 });

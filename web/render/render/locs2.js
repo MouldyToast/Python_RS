@@ -3,7 +3,8 @@ import { LocAnimated } from "../loc/LocAnimated.js";
 import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
 import { shapeSlotOverride, suppressShapeSlotAt } from "../loc/LocSlots.js";
 import { getLocIdsAtTileAllLevels } from "./collision.js";
-import { clearLocAnimation, locGeometryGroup, locKey, placementChanged, scheduleLocGeometryUpdate } from "./locs.js";
+import { discardStreamMap } from "./streaming.js";
+import { clearLocGroup, clearLocAnimation, locGeometryGroup, locKey, placementChanged, scheduleLocGeometryUpdate } from "./locs.js";
 
 export function onLocDel(host, tile, level, shape, rotation) {
     const {x, y} = tile;
@@ -101,12 +102,26 @@ export function scheduleLocReload(host, mapX, mapY, request) {
     const versions = host.locReloadVersions ??= new Map();
     request.revision = (versions.get(key) ?? 0) + 1;
     versions.set(key, request.revision);
+    const manager = host.mapManager;
+    if (manager?.terrain && !host.instanceHost?.instance) {
+        const discarded = discardStreamMap(host.mapLoadHost?.uploadHost, mapX, mapY);
+        if (!manager.terrain.has(key)) {
+            // A running initial build rechecks its version. Restart only a completed one.
+            if (discarded) manager.refreshGrid(key);
+            return;
+        }
+        if (discarded) manager.cancelMapLoad(key);
+    }
     pending.set(key, request);
     if (host.pendingLocReloadFlushTimer !== undefined) return;
     host.pendingLocReloadFlushTimer = setTimeout(() => {
         host.pendingLocReloadFlushTimer = undefined;
+        if (!pending.size) return;
         const batch = new Map(pending);
         pending.clear();
-        host.refreshLocGeometry?.(batch);
+        if (!manager || host.instanceHost?.instance) {
+            for (const id of batch.keys()) clearLocGroup(host, id);
+        }
+        host.beginLocReloadBatch?.(batch);
     }, host.locReloadFlushDelay ?? LOC_RELOAD_FLUSH_DELAY_MS);
 }

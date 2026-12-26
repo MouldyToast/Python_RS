@@ -10,7 +10,7 @@ import { getMapSquareId } from "../web/rs/map/MapFileIndex.js";
 function context() {
     const released = [], writes = [], frames = [];
     const host = {
-        mapsToLoad: [], pendingStreamMaps: [], gl: {deleteTexture(texture) { released.push(texture); }, deleteBuffer(buffer) {released.push(buffer);}},
+        mapsToLoad: [], pendingStreamMapsByGeneration: new Map(), gl: {deleteTexture(texture) { released.push(texture); }, deleteBuffer(buffer) {released.push(buffer);}},
         createIndexBuffer: (_buffer, _indices, prepared) => prepared ?? {},
         createBuffer: () => ({}), releaseBuffer: buffer => released.push(buffer),
         writeBuffer(buffer, bytes, offset) { writes.push({buffer, bytes, offset}); },
@@ -198,8 +198,8 @@ test("the renderer hands worker geometry to the stream and publishes it on uploa
         registerMinimapData: () => events.push("minimap"),
         loadVisibleNpcModels: () => events.push("npcs"),
     };
-    const loading = queueLoadMap(host, key, scene, () => true, new AbortController().signal,
-        undefined, enteredQueue.resolve);
+    const loading = queueLoadMap(host, key, {scene, current: () => true, signal: new AbortController().signal,
+        onQueued: enteredQueue.resolve});
     await enteredQueue.promise;
     assert.deepEqual(events, ["worker", "materials"]);
     assert.equal(frames.shift()(), 1);
@@ -220,7 +220,7 @@ test("a rebase can build its new first square with a retained upload holding the
         installSquare(key, {square: [x, z]}, current, signal, instance, onQueued) {
             return queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)}, current, getMapSquareId(x, z), () => {
                 installed.push(x);
-                map.setMesh(key, {bytes: 0});
+                map.addMap(key, {bytes: 0});
             }, {onQueued() {
                 onQueued();
                 queued.get(x).resolve(signal);
@@ -310,6 +310,84 @@ test("a stale worker result cannot upload materials or enter the publication que
         getSquareNpcBundles: () => [],
         uploadMaterials: () => calls.push("materials"),
     };
-    await queueLoadMap(host, key, scene, () => true, new AbortController().signal);
+    await queueLoadMap(host, key, {scene, current: () => true, signal: new AbortController().signal});
     assert.deepEqual(calls, ["refresh"]);
+});
+
+test("a rebase carries prepared work, drops out-of-grid results and cancels replaced uploads", async () => {
+    const {host, released} = context();
+    const id = getMapSquareId(50, 50);
+    const data = () => ({terrainVertices: new Uint8Array(MapGeometryUpload.FRAME_BYTES + 4), indices: new Uint32Array(3)});
+    let grid = [id, id + 1];
+    Object.assign(host.mapManager, {gridRevision: 1, getGridMapIdsSnapshot: () => grid});
+    const first = data();
+    const submit = (id, data) => queueStreamMapData(host, data, () => true, id, () => assert.fail("stale install"));
+    const visible = submit(id, first), gone = submit(id + 1, data());
+    assert.equal(applyReadyStreamGenerationBatch(host), 0);
+    assert.ok(WebGLMapSquare.pendingGeometry.has(first));
+    grid = [id];
+    host.mapManager.gridRevision++;
+    const next = submit(id, data());
+    assert.deepEqual(await Promise.all([gone, visible, submit(id + 1, data())]), [false, false, false]);
+    assert.equal(released.length, 1);
+    assert.ok(!WebGLMapSquare.pendingGeometry.has(first));
+    assert.equal(host.pendingStreamMapsByGeneration.size, 1);
+    cancelPendingMapUploads(host);
+    assert.equal(await next, false);
+    assert.equal(host.pendingStreamMapsByGeneration.size, 0);
+});
+
+test("an edit cancels partially prepared data immediately, restarting only absent completed work", async () => {
+    const {scheduleLocGeometryUpdate} = await import("../web/render/render/locs.js");
+    for (const resident of [true, false]) {
+        const {host, released} = context();
+        const calls = [];
+        const renderer = {mapLoadHost: {uploadHost: host}, mapManager: host.mapManager};
+        Object.assign(host.mapManager, {terrain: new Map(resident ? [["50,50", {}]] : []),
+            refreshGrid: key => calls.push(["restart", key]), cancelMapLoad: key => calls.push(["release", key])});
+        const data = {terrainVertices: new Uint8Array(MapGeometryUpload.FRAME_BYTES + 4), indices: new Uint32Array(3)};
+        const queued = queueStreamMapData(host, data, () => true, getMapSquareId(50, 50), () => assert.fail());
+        assert.equal(applyReadyStreamGenerationBatch(host), 0);
+        scheduleLocGeometryUpdate(renderer, 50, 50, "door");
+        clearTimeout(renderer.pendingLocReloadFlushTimer);
+        assert.equal(await queued, false);
+        assert.equal(released.length, 1);
+        assert.equal(renderer.pendingLocReloadMaps.size, Number(resident));
+        assert.deepEqual(calls, [[resident ? "release" : "restart", "50,50"]]);
+        assert.equal(host.pendingStreamMapsByGeneration.size, 0);
+    }
+});
+
+test("a full resident refresh owns terrain, picks, support heights and tracks only after successful allocation", () => {
+    const {host, released} = context();
+    Object.assign(host.gl, {createTexture: () => ({}), activeTexture() {}, bindTexture() {}, texImage3D() {}, texParameteri() {}});
+    const base = {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3), heightMapTextureData: new Int16Array(1),
+        animatedLocations: [{}], terrainPickVertices: new Float32Array(9)};
+    const square = new WebGLMapSquare(host, base);
+    const manager = new MapManager(null, {});
+    manager.addMap("50,50", square);
+    square.sceneryStarts.set("fire", 123);
+    const {terrainBuffer, indexBuffer, heightMapTexture, bytes} = square;
+    const next = {...base, terrainPickVertices: new Float32Array(18), objSurfaceHeights: [new Int16Array([41])],
+        sceneryTracks: [{key: "fire"}]};
+    assert.throws(() => square.refreshSceneGeometry(next, () => {throw new Error("track upload");}), /track upload/);
+    assert.equal(square.terrainBuffer, terrainBuffer);
+    assert.equal(square.terrainPickVertices, base.terrainPickVertices);
+    assert.equal(manager.terrainBytes, bytes);
+    assert.ok(!released.includes(terrainBuffer) && !released.includes(heightMapTexture));
+    const delta = square.refreshSceneGeometry(next, (replacement, tracks) => {
+        assert.equal(replacement.sceneryStarts.get(tracks[0].key), 123);
+        return 0;
+    });
+    manager.addMap("50,50", square, undefined, delta);
+    assert.equal(manager.terrain.get("50,50"), square);
+    assert.equal(manager.terrainBytes, bytes + 38);
+    assert.equal(square.bytes, manager.terrainBytes);
+    assert.equal(square.deleted, false);
+    assert.equal(square.terrainPickVertices, next.terrainPickVertices);
+    assert.equal(square.getObjSurfaceHeight(0, 0, 0), 41);
+    for (const old of [terrainBuffer, indexBuffer, heightMapTexture]) {
+        assert.equal(released.filter(resource => resource === old).length, 1);
+    }
+    square.delete();
 });

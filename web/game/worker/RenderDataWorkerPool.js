@@ -194,7 +194,7 @@ export class RenderDataWorkerPool {
         const [mapX, mapY] = (loader === "map" ? input?.square : input?.scene?.square) ?? [];
         const worker = (loader === "terrain" || loader === "map") && Number.isInteger(mapX) && Number.isInteger(mapY) &&
             !input.worldEntity && !input.overrideRenderPos && !input.farOnly &&
-            !input.instance && input.locUpdate !== "door" && this.workers.length > 1
+            !input.instance && !input.doorOnly && input.locUpdate !== "door" && this.workers.length > 1
             ? this.workers[((mapX * 31 + mapY) >>> 0) % this.workers.length] : undefined;
         return new Promise((resolve, reject) => {
             const job = { loader, input, actor, worker, signal, resolve, reject, priority };
