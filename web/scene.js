@@ -49,7 +49,7 @@ import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads } from "./render/render/streaming.js";
 import { snapshotMapInput } from "./render/loader/SdMapLoaderInput.js";
 import { retireUnmatchedRemovals } from "./render/render/locs.js";
-import { ordinaryBuild, mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
+import { ordinaryBuild, mapNeighbors, needsBorderUpdate, pendingPlacementReload, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { installOrbit } from "./camera.js";
@@ -192,6 +192,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
+        pendingPlacementReload: (key, source, mesh) => pendingPlacementReload(renderer, uploadHost, key, source, mesh),
         canReuseMap: (key, source, mesh) =>
             mesh.locRevision === (source.locRevision ?? 0) &&
             (renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key) ||
@@ -461,7 +462,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const reads = [...(build.reads ?? []), ...(data.reads ?? [])];
         const valid = () => current() && (instance || varReadsMatch(VarManager.fromSceneryVars(sceneryVars), reads));
         if (await beforeApply(valid) === false || !valid()) {
-            if (!instance && current()) renderer.reloadMultiLocSquare(...scene.square, "full");
+            // A deferred ordinary load resumes at manager cleanup on a veto.
+            if (!instance && current() &&
+                !(mapManager.pendingLocReloads.get(key)?.deferred && mapManager.gridMapIdSet.has(key))) {
+                renderer.reloadMultiLocSquare(...scene.square, "full");
+            }
             return;
         }
         if (integrated || data.locSource) {

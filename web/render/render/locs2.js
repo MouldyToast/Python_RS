@@ -97,14 +97,25 @@ export function getLocAnimationDurationMs(sequence) {
     return cycles > 0 ? Math.max(600, Math.min(10000, cycles * 20 + 120)) : 2400;
 }
 
-export function scheduleLocReload(host, x, y, group = "loc") {
+export function scheduleLocReload(host, x, y, group = "loc", placement) {
     const key = `${x >> 6},${y >> 6}`;
     const pending = host.pendingLocReloadMaps ??= new Map();
     const versions = host.locReloadVersions ??= new Map();
     const previous = pending.get(key);
-    const revision = (versions.get(key) ?? 0) + 1;
+    const base = versions.get(key);
+    const revision = (base ?? 0) + 1;
     versions.set(key, revision);
     const request = {revision, group: previous && previous.group !== group ? "full" : group};
+    // Only a continuous run of like placement edits explains both revision changes.
+    // A border, animation or selector reload in this timer invalidates that proof.
+    if (placement && (request.group === "door" || request.group === "loc")) {
+        // A superseded owner can finish just before the next timer fires.
+        const prior = previous ?? host.mapManager?.pendingLocReloads?.get(key)?.deferred;
+        if (!prior) request.placement = {...placement, base};
+        else if (prior.group === group && prior.revision === base && prior.placement?.to === placement.from) {
+            request.placement = {...prior.placement, to: placement.to};
+        }
+    }
     if (globalThis.sceneProbe) {
         // Keep the cause of a full refresh without changing its worker mode.
         request.groups = (previous?.groups ?? 0) | (group === "door" ? 1 : group === "loc" ? 2 : 0);
@@ -115,6 +126,13 @@ export function scheduleLocReload(host, x, y, group = "loc") {
         host.pendingLocReloadFlushTimer = undefined;
         const batch = new Map(pending);
         pending.clear();
-        host.refreshLocGeometry?.(batch);
+        const manager = host.mapManager;
+        try {
+            host.refreshLocGeometry?.(batch);
+        } finally {
+            // beginLocReloadBatch takes ownership in microtasks. Resume any
+            // admissions left behind if the renderer or a batch member vanished.
+            if (manager?.deferredLocLoads?.size) queueMicrotask(() => manager.resumeDeferredLocLoads());
+        }
     }, host.locReloadFlushDelay ?? LOC_RELOAD_FLUSH_DELAY_MS);
 }

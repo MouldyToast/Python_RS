@@ -29,8 +29,13 @@ export function locGeometryGroup(host, id) {
 }
 
 export function scheduleLocGeometryUpdate(host, x, y, group) {
-    host.locMapRevisions.set(`${x >> 6},${y >> 6}`, ++host.locRevision);
-    scheduleLocReload(host, x, y, group);
+    const key = `${x >> 6},${y >> 6}`;
+    const from = host.locMapRevisions.get(key) ?? 0;
+    const to = ++host.locRevision;
+    host.locMapRevisions.set(key, to);
+    // Leave the whole six-tile source border to normal streaming and batch validation.
+    const interior = (x & 63) >= 6 && (x & 63) < 58 && (y & 63) >= 6 && (y & 63) < 58;
+    scheduleLocReload(host, x, y, group, interior ? {from, to} : undefined);
     const maps = host.mapManager;
     if (!maps || host.osrsClient?.manifest?.source !== "cache" || host.osrsClient.clientState?.inInstance) return;
     for (let mx = (x >> 6) - 1; mx <= (x >> 6) + 1; mx++) {
