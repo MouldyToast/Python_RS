@@ -1049,6 +1049,97 @@ export function* addSceneModels(sceneModels, addSceneModel, output, chunkLocal =
     }
 }
 
+// As in TSPS, one scratch buffer per worker. A yield runs only between
+// chunks. Every retained signature owns its exact slice.
+let signatureScratch = new Float64Array(1024);
+
+function chunkSignature(models, layout, stored, hashBuffer, meshSignatures, modelSignatures) {
+    const previous = stored?.signature;
+    // Compatible v1 records keep the original joined signature. Compare it
+    // once, then carry the numeric representation in the worker cache.
+    const legacy = typeof previous === "string" ? [layout.slots] : undefined;
+    let reason = stored && !legacy && stored.layout?.slots !== layout.slots ? "layout" : undefined;
+    let at = 0;
+    const put = value => {
+        if (at === signatureScratch.length) {
+            const next = new Float64Array(at * 2);
+            next.set(signatureScratch);
+            signatureScratch = next;
+        }
+        signatureScratch[at++] = value == null ? -Infinity : Number(value);
+    };
+    // Attribute the first difference without keeping per-model traces.
+    function compare(start, category) {
+        if (!stored || legacy || reason) return;
+        for (let i = start; i < at; i++) {
+            if (previous[i] !== signatureScratch[i]) {
+                reason = category;
+                return;
+            }
+        }
+    }
+    function mapping(values) {
+        const keys = Object.keys(values ?? {});
+        put(keys.length);
+        for (const key of keys) {
+            put(key);
+            put(values[key]);
+        }
+    }
+    for (const model of models) {
+        const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
+        const rigid = rigidModelKey(model);
+        if (legacy) {
+            legacy.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail,
+                model.planeCullLevel, type.groundConforming, type.contourGround, type.recolor, type.retexture]));
+            if (rigid !== undefined) legacy.push(model.origin.join(","));
+        }
+        const start = at;
+        put(placement.length);
+        for (let i = 0; i < placement.length; i++) {
+            if (i === 5) {
+                put(placement[i].length);
+                for (const id of placement[i]) put(id);
+            } else put(placement[i]);
+        }
+        put(sceneX); put(sceneZ); put(animated); put(doubleSided);
+        put(model.lowDetail); put(model.planeCullLevel);
+        put(type.groundConforming); put(type.contourGround); put(type.contourLimit);
+        put(rigid !== undefined);
+        if (rigid !== undefined) for (const value of model.origin) put(value);
+        put(model.parts.length);
+        compare(start, "placement");
+        const material = at;
+        mapping(type.recolor);
+        mapping(type.retexture);
+        compare(material, "material");
+        for (const part of model.parts) {
+            let mesh = meshSignatures.get(part.mesh);
+            if (mesh === undefined) {
+                mesh = getMeshSignature(hashBuffer, part.mesh);
+                meshSignatures.set(part.mesh, mesh);
+            }
+            let lit = modelSignatures.get(rigid);
+            if (lit === undefined) {
+                lit = getModelSignature(hashBuffer, part, rigid === undefined ? undefined : model.origin);
+                if (rigid !== undefined) modelSignatures.set(rigid, lit);
+            }
+            if (legacy) legacy.push(`${mesh},${lit}`);
+            put(mesh);
+            compare(at - 1, "mesh");
+            put(lit);
+            compare(at - 1, "litTransform");
+        }
+    }
+    if (legacy) {
+        if (previous !== legacy.join(";")) reason = previous.startsWith(layout.slots + ";") ? "legacy" : "layout";
+    } else if (stored && previous.length !== at) reason ??= "placement";
+    const match = !!stored && !reason;
+    if (reason) globalThis.sceneProbe?.count("chunk.reject." + reason);
+    const signature = match && !legacy ? previous : signatureScratch.slice(0, at);
+    return {signature, match};
+}
+
 /**
  * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
  * One square keeps only the fragments from its latest loc-only build.
@@ -1068,38 +1159,19 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
     endGroups?.();
     const meshSignatures = new Map();
     const modelSignatures = new Map();
+    const layout = {slots: textureSlots};
     const previous = cache.chunksOf(squareId);
     const next = new Map();
     for (const [key, models] of byChunk) {
         yield;
         signal?.throwIfAborted();
         const endSignature = globalThis.sceneProbe?.span("chunkSignatures");
-        const parts = [textureSlots];
-        for (const model of models) {
-            const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
-            parts.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail, model.planeCullLevel,
-                type.groundConforming, type.contourGround, type.recolor, type.retexture]));
-            const rigid = rigidModelKey(model);
-            if (rigid !== undefined) parts.push(model.origin.join(","));
-            for (const part of model.parts) {
-                let meshSignature = meshSignatures.get(part.mesh);
-                if (meshSignature === undefined) {
-                    meshSignature = getMeshSignature(hashBuffer, part.mesh);
-                    meshSignatures.set(part.mesh, meshSignature);
-                }
-                let hash = modelSignatures.get(rigid);
-                if (hash === undefined) {
-                    hash = getModelSignature(hashBuffer, part, rigid === undefined ? undefined : model.origin);
-                    if (rigid !== undefined) modelSignatures.set(rigid, hash);
-                }
-                parts.push(`${meshSignature},${hash}`);
-            }
-        }
-        const signature = parts.join(";");
-        endSignature?.();
         const stored = previous?.get(key);
-        globalThis.sceneProbe?.count(!stored ? "chunk.miss" : stored.signature === signature ? "chunk.match" : "chunk.reject");
-        let fragment = stored?.signature === signature ? stored.fragment : undefined;
+        const {signature, match} = chunkSignature(models, layout, stored, hashBuffer, meshSignatures, modelSignatures);
+        endSignature?.();
+        globalThis.sceneProbe?.count(!stored ? "chunk.miss" : match ? "chunk.match" : "chunk.reject");
+        if (previous && !stored) globalThis.sceneProbe?.count("chunk.absent");
+        let fragment = match ? stored.fragment : undefined;
         if (!fragment) {
             const output = {vertices: [], translucentVertices: [], animatedLocations: [], translucentLocations: [], sceneryRanges: []};
             const endFaces = globalThis.sceneProbe?.span("locFaces");
@@ -1111,7 +1183,8 @@ export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, add
             globalThis.sceneProbe?.count("chunk.rebuilt");
         }
         const offsets = sceneBuffer.appendFragment(fragment, models.map(model => model.index));
-        next.set(key, {signature, fragment, ...offsets});
+        globalThis.sceneProbe?.count(match ? "chunk.reusedBytes" : "chunk.rebuiltBytes", fragment.byteLength);
+        next.set(key, {signature, layout, fragment, ...offsets});
     }
     cache.store(squareId, next);
 }

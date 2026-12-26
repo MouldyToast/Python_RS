@@ -51,11 +51,13 @@ export class SceneChunkCache {
             globalThis.sceneProbe?.count("chunk.unavailable");
             return;
         }
-        for (const [id, {fragment: f, vertexOffset, indexOffset, signature}] of chunks) {
+        for (const [id, chunk] of chunks) {
+            const {fragment: f, vertexOffset, indexOffset, signature, layout} = chunk ?? {};
             const view = (array, whole, offset) => array instanceof Uint32Array &&
                 array.buffer === whole.buffer && array.byteOffset === whole.byteOffset + offset * 4 &&
                 offset >= 0 && offset + array.length <= whole.length;
-            if (!Number.isInteger(id) || typeof signature !== "string" ||
+            if (!Number.isInteger(id) || !f || !(typeof signature === "string" ||
+                signature instanceof Float64Array && typeof layout?.slots === "string") ||
                 !Number.isInteger(vertexOffset) || !Number.isInteger(indexOffset) ||
                 !view(f.vertices, mesh.vertices, vertexOffset * 3) || f.vertices.length % 3 ||
                 !view(f.indices, mesh.indices, indexOffset) || f.indexBase !== vertexOffset ||
@@ -78,13 +80,17 @@ export class SceneChunkCache {
         this.forget(squareId);
         let size = 0;
         const buffers = new Set();
-        for (const {signature, fragment} of chunks.values()) {
-            size += signature.length * 2;
+        const layouts = new Set();
+        for (const {signature, fragment, layout} of chunks.values()) {
+            if (typeof layout?.slots === "string") layouts.add(layout);
+            if (typeof signature === "string") size += signature.length * 2;
+            else buffers.add(signature.buffer);
             if (fragment.vertices) {
                 buffers.add(fragment.vertices.buffer);
                 buffers.add(fragment.indices.buffer);
             } else size += fragment.byteLength;
         }
+        for (const layout of layouts) size += layout.slots.length * 2;
         for (const buffer of buffers) size += buffer.byteLength;
         if (size > this.maxBytes) globalThis.sceneProbe?.count("chunk.oversize");
         if (size > this.maxBytes) return;

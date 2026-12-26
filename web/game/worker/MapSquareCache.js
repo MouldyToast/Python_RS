@@ -163,7 +163,8 @@ export function validCompleted(entry, key, {square, textureSize}) {
             shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&
                 ArrayBuffer.isView(track.geometry.indices) && track.durations?.length) &&
             (!chunks || chunks instanceof Map && [...chunks.values()].every(({signature, fragment}) =>
-                typeof signature === "string" && fragment.vertices.buffer === d.nativeScenery.vertices.buffer &&
+                (typeof signature === "string" || signature instanceof Float64Array) &&
+                fragment.vertices.buffer === d.nativeScenery.vertices.buffer &&
                 fragment.indices.buffer === d.nativeScenery.indices.buffer));
     } catch {
         return false;

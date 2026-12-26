@@ -556,7 +556,15 @@ test("restored fragments survive an evicted edit, rebase and reject displaced vi
     transfer(edited);
     assertGeometry(input,loader.buildGeometry(input));
     cache.clear();
-    chunks.values().next().value.indexOffset++;
+    const first = chunks.values().next().value;
+    assert.ok(first.signature instanceof Float64Array);
+    assert.equal(first.signature.byteLength, first.signature.buffer.byteLength);
+    const layout = first.layout;
+    delete first.layout;
+    cache.restore(squareId,chunks,mesh);
+    assert.equal(cache.chunksOf(squareId),undefined);
+    first.layout = layout;
+    first.indexOffset++;
     cache.restore(squareId,chunks,mesh);
     assert.equal(cache.chunksOf(squareId),undefined);
 });
