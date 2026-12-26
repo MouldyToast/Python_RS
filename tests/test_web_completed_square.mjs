@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {WorkerProbe} from "../tools/browser_probe.mjs";
 import {snapshotMapInput} from "../web/render/loader/SdMapLoaderInput.js";
 import {completedCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
     varReadsMatch, touchesSquare} from "../web/game/worker/MapSquareCache.js";
@@ -163,8 +164,25 @@ test("one completed read restores current actors and materials without source wo
     entry = undefined;
     await rebuild({});
     const attempts = keys.length;
+    const probe = globalThis.sceneProbe = new WorkerProbe();
+    t.after(() => { delete globalThis.sceneProbe; });
+    probe.receive(1, "load");
     await rebuild({pendingChange:true});
     assert.equal(keys.length,attempts);
+    const pendingCounts = probe.reply(1).counts;
+    assert.equal(pendingCounts["eligibility.pending"], 1);
+    assert.equal(pendingCounts["chunk.resident"], 0);
+    assert.equal(pendingCounts["seed.ineligible"], 1);
+    assert.equal(pendingCounts["seed.read.attempt"], undefined);
+    probe.receive(2, "load");
+    await rebuild({locUpdates:{extraLocs:[{}], locAnimationOverrides:[]}});
+    assert.equal(keys.length, attempts + 1);
+    assert.equal(keys.at(-1), key);
+    const editedCounts = probe.reply(2).counts;
+    assert.equal(editedCounts["eligibility.addition"], 1);
+    assert.equal(editedCounts["seed.miss"], 1);
+    assert.equal(editedCounts["seed.ineligible"], undefined);
+    delete globalThis.sceneProbe;
     delete globalThis.indexedDB;
     const isolated = await import("../web/game/worker/RenderDataWorker.js?disabled");
     await isolated.renderDataWorker.load.call(delegate,"map",{...input,locUpdates:{locAnimationOverrides:[]}},

@@ -17,8 +17,10 @@ export class SceneChunkCache {
 
     // Keep only bounded IDs for diagnostic attribution. No evicted data.
     noteLookup(squareId) {
-        if (globalThis.sceneProbe && !this.squares.has(squareId))
-            globalThis.sceneProbe.count(this.evicted?.has(squareId) ? "chunk.priorEviction" : "chunk.noPrior");
+        if (!globalThis.sceneProbe) return;
+        const chunks = this.chunksOf(squareId);
+        globalThis.sceneProbe.count("chunk.resident", chunks?.size ?? 0);
+        if (!chunks) globalThis.sceneProbe.count(this.evicted?.has(squareId) ? "chunk.priorEviction" : "chunk.noPrior");
     }
 
     chunksOf(squareId) {

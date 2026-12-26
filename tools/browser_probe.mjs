@@ -60,9 +60,23 @@ export class WorkerProbe {
     get active() { return this.load ?? this.idle; }
     count(...args) { this.active.count(...args); }
     peak(...args) { this.active.peak(...args); }
-    span(name) { return this.active.span(name); }
+    span(name) {
+        if (name === "geometry") this.count("geometry.started");
+        return this.active.span(name);
+    }
     range(...args) { this.active.range(...args); }
-    group(...args) { this.active.group(...args); }
+    group(cache, id) {
+        this.active.group(cache, id);
+        if (cache.probeLayer !== "model" || !this.load) return;
+        // Border preparation can hit meshes loaded earlier in this same job.
+        // Count first accesses separately, retaining only bounded numeric IDs.
+        const seen = this.load.models ??= new Set();
+        if (seen.has(id)) return;
+        if (seen.size >= 4096) return this.peak("model.truncated", 1);
+        seen.add(id);
+        this.count(cache.entries.has(id) ? "model.firstHit" :
+            cache.pending.has(id) ? "model.firstPending" : "model.firstMiss");
+    }
 
     receive(id, operation) {
         const job = new Metrics();
@@ -92,6 +106,7 @@ export class PageProbe extends Metrics {
     workers = new WeakMap();
     requests = new WeakMap();
     queued = new WeakMap();
+    snapshots = new WeakMap();
     results = new WeakMap();
     grids = new WeakMap();
     scheduling = new WeakMap();
@@ -195,6 +210,23 @@ export class PageProbe extends Metrics {
         const request = this.requests.get(signal);
         if (request) this.event(type, {id: request.id, ...fields});
     }
+    mapSnapshot(input, manager, key) {
+        // loadMap retries the same frozen input after the live timer may have fired.
+        if (this.snapshots.has(input)) return this.snapshots.get(input);
+        const renderer = manager?.client.worldRenderer;
+        const queued = renderer?.pendingLocReloadMaps?.get(key);
+        const active = manager?.pendingLocReloads.get(key);
+        const group = request => request?.groups === 3 ? "mixed" : request?.group ?? "none";
+        const edits = changes => changes && [changes.extraLocs?.length, changes.locOverrides?.length,
+            changes.locAnimationOverrides?.length];
+        const snapshot = {
+            pending: input.pendingChange, timer: renderer ? group(queued) : undefined,
+            active: manager ? group(active) : undefined, timerRevision: queued?.revision,
+            resident: manager?.terrain.has(key), local: edits(input.locUpdates), padded: edits(input.sceneLocUpdates),
+        };
+        this.snapshots.set(input, snapshot);
+        return snapshot;
+    }
     queue(job, depth) {
         const {input, loader: op} = job;
         const key = (input?.square ?? input?.scene?.square)?.join?.(",");
@@ -207,11 +239,13 @@ export class PageProbe extends Metrics {
             effective: owner?.manager?.deref()?.streamPriority(key),
             plane: input?.level, allPlanes: input?.allPlanes, partial: input?.locUpdate,
             view: input?.worldEntity ? "entity" : input?.instance ? "instance" : "root"};
+        if (op === "map") record.snapshot = this.mapSnapshot(input, owner?.manager?.deref(), key);
         this.queued.set(job, record);
         this.event("queue", record);
     }
     cancel(job, reason) {
-        this.event("queueEnd", {id: this.queued.get(job)?.id, reason});
+        const record = this.queued.get(job);
+        this.event("queueEnd", {id: record?.id, parent: record?.parent, op: record?.op, reason});
     }
     dispatch(job) {
         this.next = this.queued.get(job);

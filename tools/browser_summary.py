@@ -70,13 +70,21 @@ def construction_counts(reply):
 MAP_COUNTERS = ("chunk.", "model.", "eligibility.", "seed.", "partial.", "edit.", "storage.", "mesh.", "source.")
 
 
+# These counters are shared with other worker operations. Compare only map replies.
+MAP_TOTALS = ("mesh.miss", "mesh.accepted", "mesh.ineligible", "eligibility.pending", "seed.hit",
+              "chunk.match", "chunk.miss", "chunk.reject", "chunk.rebuilt", "chunk.rebuiltBytes",
+              "model.hit", "model.miss", "model.pending", "source.build", "geometry.started", "geometry.completed",
+              "seed.ineligible", "seed.miss", "chunk.restored")
+
+
 def map_evidence(reply):
     """Keep map signatures with their bounded request, independent of trace retention."""
     evidence = {key: reply[key] for key in ("sent", "epoch", "message", "late", "failed", "overlap", "bytes", "times")
                 if key in reply}
     evidence["counts"] = construction_counts(reply)
     for key, value in reply.get("counts", {}).items():
-        if key in ("shared.gridBytes", "shared.placements") or key.startswith(MAP_COUNTERS):
+        if key.startswith(MAP_COUNTERS) or key in ("shared.gridBytes", "shared.placements",
+                                                    "geometry.started", "geometry.completed"):
             evidence["counts"][key] = value
     return evidence
 
@@ -111,7 +119,7 @@ def job_summary(job, replies, origin):
 def request_summary(r, replies, origin):
     record = {k: r[k] for k in ("id", "key", "priority", "transition", "reason", "returnAfterEviction",
                                      "effective", "uploadQueueAs", "prepareAs", "installAs", "installGrid",
-                                     "detail", "far", "blocked") if k in r}
+                                     "detail", "far", "blocked", "revision", "reload", "installedJob") if k in r}
     return dict(**record, path=outcome(r), cache=r["cache"], upload=r.get("upload", {}), elapsed=r["end"]-r["t"],
                 offsets={k: r[k]-origin for k in ("t", "materialsStart", "materialsReady", "uploadQueue",
                                                   "prepare", "install", "end") if k in r},
@@ -162,36 +170,109 @@ def group_summary(rows, replies):
                 perSuccessfulBuild=[dict(builds=n, counts=dict(signature)) for signature, n in builds.items()])
 
 
-def fragment_jobs(requests, replies):
-    """Columnar map evidence. Short restore rows avoid repeating build-only columns."""
+def model_state(counts):
+    if counts.get("model.truncated") or counts.get("model.firstPending"):
+        return "unknown"
+    if counts.get("model.firstHit"):
+        return "mixed" if counts.get("model.firstMiss") else "warm"
+    return "cold" if counts.get("model.firstMiss") else "unknown"
+
+
+def build_path(counts, snapshot, job):
+    if counts.get("mesh.accepted"):
+        return "restore"
+    if job.get("partial") or counts.get("eligibility.partial"):
+        return "partial"
+    if snapshot.get("pending") or counts.get("eligibility.pending"):
+        return "pending"
+    if any(counts.get("eligibility." + name) for name in ("removal", "addition", "animation", "edit", "override")):
+        return "edited"
+    if counts.get("mesh.selectorMismatch"):
+        return "selectorMismatch"
+    if counts.get("chunk.resident"):
+        return "residentChunks"
+    if (counts.get("mesh.miss") and counts.get("source.build") and counts.get("geometry.completed")
+            and counts.get("chunk.resident") == 0
+            and counts.get("chunk.miss") and counts.get("chunk.miss") == counts.get("chunk.rebuilt")
+            and not any(counts.get("chunk." + k) for k in ("reject", "match", "restored"))
+            and snapshot.get("pending") is False and snapshot.get("local") == [0, 0, 0]
+            and snapshot.get("padded") == [0, 0, 0]):
+        return "cleanMiss"
+    return "unknown"
+
+
+def seed_path(counts):
+    for name in ("invalid", "readFailed", "disabled", "miss", "hit", "ineligible"):
+        if counts.get("seed." + name):
+            return name
+    if counts.get("seed.read.attempt"):
+        return "attempted"
+    if counts.get("chunk.resident"):
+        return "resident"
+    if counts.get("mesh.read.attempt") or counts.get("chunk.excludedDoor"):
+        return "bypassed"
+    return "unknown"
+
+
+def fragment_jobs(requests, replies, page):
+    """Keep attempt outcomes separate from the enclosing request and grid."""
     rows = defaultdict(list)
+    retained = Counter()
+    totals = page.get("mapTotals")
+    gaps = page.get("dropped") or page["counts"].get("sequenceGaps")
     for r in requests.values():
         for job in r["jobs"]:
             if job["op"] != "map":
                 continue
             reply = replies.get(job["id"], job.get("mapEvidence", {}))
             counts = reply.get("counts", {})
+            if reply:
+                retained["replies"] += 1
+                retained.update({k: v for k, v in counts.items() if k in MAP_TOTALS})
             values = {k: v for k, v in counts.items() if k.startswith(MAP_COUNTERS)
                       and not k.endswith((".completed", ".attempt", ".build"))}
-            if not values:
-                continue
-            path = "restore" if counts.get("mesh.accepted") else "attempt"
+            snapshot = job.get("snapshot", {})
+            build = build_path(counts, snapshot, job)
+            path = "restore" if build == "restore" else "attempt"
+            installed = r.get("installedJob")
+            values.update(snapshot, build=build, mode=r["mode"], revision=r.get("revision"), reload=r.get("reload"),
+                          attempt=job.get("attempt"), plane=job.get("plane"), message=reply.get("message"),
+                          transition=r.get("transition"), priority=job.get("dispatchedAs", r["priority"]),
+                          workerMs=job.get("effortMs"), requestMs=r["end"] - r["t"])
+            if installed is not None:
+                values["installed"] = installed == job["id"]
+                if values["installed"]:
+                    values["installMs"] = interval(r, "t", "install")
+                    values["installGrid"] = r.get("installGrid")
+            elif "snapshot" in job and "install" not in r and not gaps:
+                values["installed"] = False
+            if not reply:
+                values["missingReply"] = job.get("cancelReason") or ("workerEnd" if "workerEnd" in job else "unknown")
+            times = reply.get("times", {})
             if path == "attempt":
-                values["requestMs"] = r["end"] - r["t"]
-                for phase in ("seed.read", "sourcePrepare", "modelLookup", "chunkSignatures", "locFaces",
-                              "locBuffers", "normals", "geometry"):
-                    if phase in reply.get("times", {}):
-                        values[phase + "Ms"] = reply["times"][phase]
+                geometry = ("complete" if "geometry" in times else "interrupted" if counts.get("geometry.started")
+                            else "before" if "counts" in reply and "snapshot" in job else "unknown")
+                values.update(geometry=geometry, models=model_state(counts), seed=seed_path(counts),
+                              evicted=r.get("returnAfterEviction"), far=r.get("far"))
+            for phase in ("mesh.read", "mesh.validation", "mesh.write", "seed.read", "sourcePrepare", "modelLookup",
+                          "mergeModelPrep", "modelGroups", "chunkSignatures", "locFaces", "locBuffers",
+                          "locFinalize", "normals", "geometry"):
+                if phase in times:
+                    values[phase + "Ms"] = times[phase]
             ids = [r["id"], job["id"], r["key"], job.get("worker"), outcome(r)]
-            if reply.get("late") or reply.get("failed") or reply.get("overlap"):
-                values.update({k: True for k in ("late", "failed", "overlap") if reply.get(k)})
+            values.update({k: True for k in ("late", "failed", "overlap") if reply.get(k)})
             rows[path].append((ids, values))
     tables = {}
     for path, entries in rows.items():
         columns = sorted({name for _, values in entries for name in values})
         tables[path] = dict(columns=["request", "job", "square", "worker", "outcome", *columns],
                             rows=[ids + [values.get(k) for k in columns] for ids, values in entries])
-    return tables
+    # Lifetime reply counts can exceed retained rows after eviction or during shutdown.
+    difference = None
+    if totals is not None:
+        difference = {k: totals.get(k, 0) - retained[k] for k in ("replies", *MAP_TOTALS)
+                      if totals.get(k, 0) != retained[k]}
+    return tables, difference
 
 
 def scheduling(requests):
@@ -269,11 +350,11 @@ def compact_page(page):
             upload["sliceBytes"] = upload.get("sliceBytes", 0) + event["bytes"]
             upload["sliceSubmissionMs"] = upload.get("sliceSubmissionMs", 0) + event["ms"]
     replies = {e["id"]: e for e in events if e["type"] == "reply"}
-    result["fragmentJobs"] = fragment_jobs(requests, replies)
+    result["fragmentJobs"], difference = fragment_jobs(requests, replies, page)
     if any("effective" in row for row in requests.values()):
         result["scheduling"] = scheduling(requests)
     counts = page["counts"]
-    result["coverage"] = dict(retainedRequests=len(requests), retainedEvents=len(events),
+    result["coverage"] = dict(unattributedMapTotals=difference, retainedRequests=len(requests), retainedEvents=len(events),
                               retainedFrames=len(page["frames"]),
                               missingTerminals=max(0, counts.get("terminal", 0)-len(requests)),
                               retainedReasons=dict(Counter(r["reason"] for r in requests.values())))

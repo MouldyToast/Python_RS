@@ -132,3 +132,55 @@ test("first blocked upload records the real head once and samples live priority 
     assert.equal(blocks[0].player, true);
     assert.deepEqual(events.filter(e => e.effective).map(e => e.effective), ["optional", "optional", "near", "head"]);
 });
+
+test("map retries retain timer and active groups and only aggregate the frozen edits", () => {
+    const events = [], probe = new PageProbe(e => events.push(e));
+    const key = "50,50", signal = new AbortController().signal;
+    const renderer = {pendingLocReloadMaps: new Map([[key, {group: "door", revision: 4}]])};
+    const manager = new MapManager(null, {client: {worldRenderer: renderer}, getLocRevision: () => 7});
+    manager.pendingLocReloads.set(key, {group: "full", groups: 3});
+    manager.terrain.set(key, {});
+    probe.request(manager, key, signal, {}, "stream");
+    const local = {extraLocs: [], locOverrides: [], locAnimationOverrides: []};
+    const input = {square: [50, 50], pendingChange: true, locUpdates: local,
+        sceneLocUpdates: {...local, extraLocs: [{x: 3199, locId: 12345}]}};
+    const job = {loader: "map", signal, input};
+    probe.queue(job, 0);
+    renderer.pendingLocReloadMaps.clear();
+    manager.pendingLocReloads.clear();
+    probe.queue({...job}, 0);
+    probe.queue({...job, input: {...input, pendingChange: false}}, 0);
+    const [first, retry, fresh] = events.slice(1);
+    assert.equal(events[0].revision, 7);
+    assert.deepEqual(first.snapshot, {timer: "door", timerRevision: 4, active: "mixed", pending: true,
+        resident: true, local: [0, 0, 0], padded: [1, 0, 0]});
+    assert.deepEqual(retry.snapshot, first.snapshot);
+    assert.equal(retry.attempt, 2);
+    assert.equal(fresh.snapshot.timer, "none");
+    assert.equal(fresh.snapshot.active, "none");
+    assert.ok(!JSON.stringify(events).includes("locId"));
+    probe.cancel(job, "aborted");
+    assert.equal(events.at(-1).parent, events[0].id);
+});
+
+test("within-job model reuse is distinct from first-access hits and does not retain IDs in replies", () => {
+    const probe = new WorkerProbe(), cache = {probeLayer: "model", entries: new Map(), pending: new Map()};
+    probe.receive(1, "load");
+    probe.group(cache, 5);
+    cache.entries.set(5, {});
+    probe.group(cache, 5);
+    probe.span("geometry");
+    const first = probe.reply(1, undefined, true);
+    assert.deepEqual(first.counts, {"model.miss": 1, "model.firstMiss": 1, "model.hit": 1, "geometry.started": 1});
+    assert.equal(first.models, undefined);
+    probe.receive(2, "load");
+    probe.group(cache, 5);
+    cache.pending.set(6, true);
+    probe.group(cache, 6);
+    for (let id = 7; id < 4200; id++) probe.group(cache, id);
+    const {counts} = probe.reply(2);
+    assert.equal(counts["model.firstHit"], 1);
+    assert.equal(counts["model.firstPending"], 1);
+    assert.equal(counts["model.firstMiss"], 4094);
+    assert.equal(counts["model.truncated"], 1);
+});

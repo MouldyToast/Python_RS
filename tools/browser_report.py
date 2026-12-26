@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict, deque
 from math import ceil, isfinite
 
-from tools.browser_summary import map_evidence
+from tools.browser_summary import MAP_TOTALS, map_evidence
 
 
 class Samples:
@@ -72,6 +72,7 @@ class Page:
         self.samples = defaultdict(Samples)
         self.counts = Counter()
         self.peaks = Counter()
+        self.map_totals = Counter(replies=0)
         self.workers = defaultdict(Worker)
         self.trace = deque(maxlen=12000)
         self.transitions = deque(maxlen=512)
@@ -141,16 +142,24 @@ class Page:
                     self.counts["attemptOverflow"] += 1
                     request["attemptsLost"] = True
                 attempt = dict(id=key, op=event["op"], queued=t)
+                if event["op"] == "map":
+                    attempt.update({k: event[k] for k in ("snapshot", "attempt", "plane", "partial") if k in event})
                 if event.get("effective"):
                     attempt["queuedAs"] = event["effective"]
                 request["jobs"].append(attempt)
             return
         previous = self.pending.pop(key, None)
         op = event.get("op")
+        # Abort rejects the caller before the worker acknowledges cancellation.
+        # Attach late evidence to the bounded history even if the trace rolls over.
+        if op == "map" and not request and event.get("parent") is not None:
+            request = next((r for r in reversed(self.paths) if r["id"] == event["parent"]), None)
         if request:
             attempt = next((job for job in reversed(request["jobs"]) if job["id"] == key), None)
             if attempt:
                 attempt[kind] = t
+                if kind == "queueEnd":
+                    attempt["cancelReason"] = event.get("reason")
                 if kind == "send":
                     attempt["worker"] = event.get("worker")
                     if event.get("effective"):
@@ -165,6 +174,9 @@ class Page:
                 priority = request["priority"] if request else "other"
                 self.sample(f"queue.{priority}.{op}", t - previous["t"])
         elif kind == "reply":
+            if op == "map":
+                self.map_totals["replies"] += 1
+                self.map_totals.update({k: v for k, v in event.get("counts", {}).items() if k in MAP_TOTALS})
             self.metrics(event)
             self.metrics(event.get("outside", {}))
             for flag in ("late", "overlap", "failed"):
@@ -184,7 +196,7 @@ class Page:
                     self.counts["unalignedClocks"] += 1
             else:
                 self.counts["unpaired"] += 1
-            if request:
+            if request and "end" not in request:
                 request["cache"].update({k: v for k, v in event.get("counts", {}).items()
                                          if k.startswith(("mesh.", "source.", "range.", "sparseWait."))})
         if kind in ("send", "reply"):
@@ -286,6 +298,8 @@ class Page:
                 request.setdefault(kind + "As", event["effective"])
                 if kind == "install":
                     request["installGrid"] = event["grid"]
+            if kind == "install" and "id" in event:
+                request["installedJob"] = event["id"]
             if kind == "prepare" and "prepare" not in request:
                 self.counts["geometryBytes"] += event["bytes"]
                 if "uploadQueue" in request:
@@ -335,6 +349,7 @@ class Page:
                     lostFrames=self.counts["frame"] - len(self.frames),
                     openJobs=len(self.pending), openRequests=len(self.requests), openHold=self.held is not None,
                     settings=list(self.settings), counts=dict(self.counts), peaks=dict(self.peaks),
+                    mapTotals=dict(self.map_totals),
                     ms={name: samples.summary() for name, samples in self.samples.items()},
                     workers={k: worker.summary(window) for k, worker in self.workers.items()},
                     requests=list(self.paths), transitions=list(self.transitions), trace=list(self.trace), frames=list(self.frames))

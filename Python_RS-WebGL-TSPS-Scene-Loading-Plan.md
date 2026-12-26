@@ -696,6 +696,10 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Next action
 
+Follow the [scene construction checkpoint](Python_RS-WebGL-Scene-Construction-Stages-8-13.md#current-checkpoint) for Stage 8 and the Windows capture. Stage 7 acceptance remains a separate owner decision.
+
+#### Stage 7 reference route
+
 Run from the updated branch root with the normal Edge profile, origin, settings and browser storage unchanged. Keep the same window size where practical.
 
 ```powershell

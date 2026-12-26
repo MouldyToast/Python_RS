@@ -367,7 +367,7 @@ async function loadCompletedSquare(worker, input, signal) {
             if (entry && validCompleted(entry, seed, input))
                 chunks.restore(squareId, entry.chunks, entry.data.nativeScenery);
             else if (entry) globalThis.sceneProbe?.count("seed.invalid");
-        }
+        } else globalThis.sceneProbe?.count("seed.ineligible");
     }
 
     // Only the integrated job owns this attempt. Wait for every consumer
