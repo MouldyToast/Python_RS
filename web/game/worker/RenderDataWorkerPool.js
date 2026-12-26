@@ -140,12 +140,27 @@ export class RenderDataWorkerPool {
         for (const descriptor of this.workers) {
             if (descriptor.pending || this.npcPoseWorkers.has(descriptor)) continue;
             const pinned = this.queue.findIndex(job => job.worker === descriptor);
-            const i = pinned >= 0 ? pinned : this.queue.findIndex(job => {
+            let i = pinned >= 0 ? pinned : this.queue.findIndex(job => {
                 if (job.worker) return false;
                 const owner = this.actors.get(job.actor);
                 return !owner || owner === descriptor;
             });
             if (i < 0) continue;
+            // Re-rank waiting map snapshots only. Preserve the selected affinity
+            // lane, actor ownership, pose reservations and FIFO ties.
+            if (this.queue[i].priority) {
+                const ranks = {head: 0, near: 1, requiredVisible: 2, optional: 3, offscreen: 4};
+                let best = ranks[this.queue[i].priority()];
+                for (let j = i + 1; best > 0 && j < this.queue.length; j++) {
+                    const candidate = this.queue[j];
+                    if (candidate.worker !== this.queue[i].worker || !candidate.priority) continue;
+                    const rank = ranks[candidate.priority()];
+                    if (rank < best) {
+                        best = rank;
+                        i = j;
+                    }
+                }
+            }
             const [job] = this.queue.splice(i, 1);
             job.signal?.removeEventListener("abort", job.cancel);
             const {loader, input} = job;
@@ -165,7 +180,7 @@ export class RenderDataWorkerPool {
         return this.queueLoad("minimap", {...input, level}, signal);
     }
 
-    queueLoad(loader, input, signal) {
+    queueLoad(loader, input, signal, priority) {
         if (this.disposed || signal?.aborted)
             return Promise.reject(signal?.reason ?? new DOMException("Scene closed", "AbortError"));
         const actor = loader === "forget-actor" ? input : input?.actor;
@@ -176,7 +191,7 @@ export class RenderDataWorkerPool {
             !input.instance && input.locUpdate !== "door" && this.workers.length > 1
             ? this.workers[((mapX * 31 + mapY) >>> 0) % this.workers.length] : undefined;
         return new Promise((resolve, reject) => {
-            const job = { loader, input, actor, worker, signal, resolve, reject };
+            const job = { loader, input, actor, worker, signal, resolve, reject, priority };
             globalThis.sceneProbe?.queue(job, this.queue.length);
             job.cancel = () => {
                 this.queue.splice(this.queue.indexOf(job), 1);

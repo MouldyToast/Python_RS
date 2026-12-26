@@ -32,7 +32,7 @@ export function applyReadyStreamGenerationBatch(host) {
         next.resolve(false);
     }
     const order = host.mapManager.getGridMapIdsSnapshot();
-    const first = order[0];
+    const first = host.mapManager.foreground?.length === 0 ? undefined : order[0];
     const playerChunkReady = first === undefined || host.mapManager.isStreamMapReady(first) ||
         pending.some(next => next.mapId === first);
     if (!playerChunkReady) return 0;

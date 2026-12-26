@@ -1039,12 +1039,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         view = updateCameraFollow(renderer, controls.orbit, position, y, baseX, baseZ,
             canvas.width / canvas.height, frameCycle);
         const eye = view.ray(0, 0).eye;
-        const squareReady = instanceHost.instance
+        let squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x + 0.5, position.z + 0.5);
         const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
             !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
         refreshMapGrid = false;
+        if (!instanceHost.instance && mapManager.isWaitingForFullScene()) squareReady = false;
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
             globalThis.sceneProbe?.draw(mapManager, squareReady, true);
             renderer.interactionView = undefined;

@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { MapManager } from "../web/game/MapManager.js";
+import { RenderDataWorkerPool } from "../web/game/worker/RenderDataWorkerPool.js";
+import { applyReadyStreamGenerationBatch, queueStreamMapData } from "../web/render/render/streaming.js";
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+const position = {x: 3212, z: 3232};
+function fixture(options = {}) {
+    const pending = [], released = [];
+    const manager = new MapManager(undefined, {
+        signal: new AbortController().signal, clientState: {baseX: 3176, baseY: 3176},
+        hasTerrain: (x, z) => z === 50 && x >= 49 && x <= 51,
+        readSquare(x, z, required, signal) {
+            const read = Promise.withResolvers();
+            pending.push({x, signal, finish: () => read.resolve({square: [x, z]})});
+            return read.promise;
+        },
+        installSquare(key) { manager.setMesh(key, {key, bytes: 100}); },
+        releaseMesh(mesh) { released.push(mesh.key); }, onDraw() {}, ...options,
+    });
+    manager.update(position, false, 3260, 3232, 60);
+    return {manager, pending, released};
+}
+
+test("the head gates ready uploads, then required wins over camera-favoured optional scenery", async () => {
+    const {manager, pending} = fixture();
+    assert.deepEqual(pending.map(p => p.x), [50, 49, 51]);
+    const host = {mapManager: manager, pendingStreamMaps: [], scheduleDraw() {}, createBuffer() { return {}; }, writeBuffer() {}};
+    const installed = [];
+    for (const x of [51, 49]) {
+        void queueStreamMapData(host, {terrainVertices: new Uint32Array(9), indices: new Uint32Array(3)},
+            () => true, (x << 8) | 50, () => installed.push(x));
+    }
+    assert.equal(applyReadyStreamGenerationBatch(host), 0);
+    pending[0].finish();
+    await turn();
+    while (host.pendingStreamMaps.length) applyReadyStreamGenerationBatch(host);
+    assert.deepEqual(installed, [49, 51]);
+    pending[1].finish();
+    await turn();
+    assert.ok(manager.isSceneReady());
+    manager.setStreamingPolicy({waitForVisible: true});
+    manager.update(position, false, 3200, 3232, 60);
+    assert.ok(manager.isWaitingForFullScene());
+    assert.equal(manager.streamPriority("51,50"), "requiredVisible");
+    assert.equal(manager.gridRevision, 1);
+    pending[2].finish();
+    await turn();
+    assert.ok(manager.isSceneReady());
+    assert.equal(pending.length, 3);
+    manager.dispose();
+});
+
+test("a stale snapshot retries only its key and a compatible carried square publishes once", async () => {
+    const {manager, pending} = fixture();
+    manager.clientState.baseX += 8;
+    manager.update(position, false, 3200, 3232, 60);
+    manager.refreshGrid("50,50");
+    await turn();
+    assert.deepEqual(pending.map(p => p.signal.aborted), [true, false, false, false]);
+    pending.slice(0, 3).forEach(p => p.finish());
+    await turn();
+    assert.equal(manager.terrain.has("50,50"), false);
+    assert.equal(manager.isSceneReady(), false);
+    pending[3].finish();
+    await turn();
+    assert.ok(manager.isSceneReady());
+    assert.equal(manager.gridRevision, 2);
+    manager.dispose();
+});
+
+test("affinity worker rechecks priorities after movement without migrating work", async () => {
+    const blocker = Promise.withResolvers(), calls = [];
+    const pool = new RenderDataWorkerPool(2, new AbortController().signal, () => ({
+        request(op, {input}) { calls.push([this, input.square[0]]); return blocker.promise; },
+        dispose() {},
+    }));
+    let moving = "offscreen";
+    const jobs = [pool.queueLoad("map", {square: [50, 50]}),
+        pool.queueLoad("map", {square: [52, 50]}, undefined, () => "optional"),
+        pool.queueLoad("map", {square: [54, 50]}, undefined, () => moving)];
+    moving = "near";
+    blocker.resolve();
+    await Promise.all(jobs);
+    assert.deepEqual(calls.map(row => row[1]), [50, 54, 52]);
+    assert.ok(calls.every(row => row[0] === pool.workers[0].worker));
+    pool.terminate();
+});

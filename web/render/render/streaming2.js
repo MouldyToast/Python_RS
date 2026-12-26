@@ -56,7 +56,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         (scene.locRevision ?? 0) === (renderer.locMapRevisions.get(key) ?? 0) &&
         (!reads || varReadsMatch(VarManager.fromSceneryVars(renderer.instanceHost.sceneryVars), reads)));
     if (!current()) {
-        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid();
+        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid(key);
         return;
     }
     const params = squareBuildInput(key, scene, instance);
@@ -78,7 +78,8 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
             !(template.retryAt > performance.now())) npcTypes.push(instances[0].type);
     }
     if (ordinary) input.npcTypes = npcTypes;
-    const built = ordinary ? loadMap(() => worker.queueLoad("map", input, windowSignal), windowSignal)
+    const built = ordinary ? loadMap(() => worker.queueLoad("map", input, windowSignal,
+        () => mapManager.streamPriority?.(key)), windowSignal)
         : instance?.entityIndex !== undefined ? instance.mapData.get(key) : queueTerrainLoad(worker, {
         ...build, edgeChanged: existing?.edge !== edge, instance: !!instance, npcTypes,
     }, windowSignal).result;
@@ -94,7 +95,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }
     if (!current()) {
         await Promise.allSettled(staticFrames);
-        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid();
+        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid(key);
         return;
     }
     try {
@@ -106,7 +107,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         if (current()) throw error;
     }
     if (!current()) {
-        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid();
+        if (!instance && (ordinary || !existing) && windowCurrent()) mapManager.refreshGrid(key);
         return;
     }
     let square;
@@ -157,7 +158,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
         WebGLMapSquare.cancelPreparedLoad(data);
         if (!installed) globalThis.sceneProbe?.upload(data, "discard");
         if (!installed) square?.delete(existing);
-        if (!installed && !instance && (ordinary || !existing) && windowCurrent() && !current()) mapManager.refreshGrid();
+        if (!installed && !instance && (ordinary || !existing) && windowCurrent() && !current()) mapManager.refreshGrid(key);
     }
 }
 

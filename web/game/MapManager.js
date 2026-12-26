@@ -182,8 +182,51 @@ export class MapManager {
         return visible.sort((a, b) => a.distance - b.distance).map(square => square.key);
     }
 
+    setStreamingPolicy(policy) {
+        const old = this.streamingPolicy;
+        this.policyChanged ||= old?.waitForVisible !== policy?.waitForVisible ||
+            old?.concurrency !== policy?.concurrency || old?.preloadOffscreen !== policy?.preloadOffscreen ||
+            old?.retainOffscreen !== policy?.retainOffscreen;
+        this.streamingPolicy = policy;
+    }
+
+    isWaitingForFullScene() {
+        return this.streamingPolicy?.waitForVisible === true && !this.clientState?.inInstance && !this.isTargetGridReady();
+    }
+
+    // Preserve the authoritative grid head within its tier. A camera-favoured
+    // optional square must not gate the player's upload after a move.
+    orderStream(key) {
+        const near = [], visible = [], offscreen = [];
+        for (const square of this.gridMapIds) {
+            if (!this.isMapInView(square.mapId)) offscreen.push(square);
+            else if (this.requiresFullDetail(square.mapId)) near.push(square);
+            else visible.push(square);
+        }
+        if (near.length && near[0] !== this.gridMapIds[0]) {
+            const player = near.findIndex(square => square.key === key);
+            if (player > 0) near.unshift(...near.splice(player, 1));
+        }
+        this.foreground = [...near, ...visible];
+        this.streamOrder = [...this.foreground, ...offscreen];
+        this.nearKeys = new Set(near.map(square => square.key));
+        this.visibleKeys = new Set(this.foreground.map(square => square.key));
+        const required = this.streamingPolicy?.waitForVisible ? this.visibleKeys : this.nearKeys;
+        this.gridTransitionPending ||= required.size !== this.targetMapKeys.size ||
+            [...required].some(id => !this.targetMapKeys.has(id));
+        this.targetMapKeys = new Set(required);
+    }
+
+    streamPriority(key) {
+        if (this.foreground?.[0]?.key === key) return "head";
+        if (this.nearKeys?.has(key)) return "near";
+        if (this.targetMapKeys.has(key)) return "requiredVisible";
+        if (this.visibleKeys?.has(key)) return "optional";
+        return "offscreen";
+    }
+
     getGridMapIdsSnapshot() {
-        return this.gridMapIds?.map(square => square.mapId) ?? [];
+        return this.streamOrder?.map(square => square.mapId) ?? [];
     }
 
     getMapForWorldTile(x, z) {
@@ -241,15 +284,16 @@ export class MapManager {
 
     isStreamMapReady(mapId) {
         const key = `${mapId >> 8},${mapId & 0xff}`;
-        return this.terrain.has(key) || this.invalidMapIds.has(key);
+        return this.isTargetMapReady(key);
     }
 
     loadMap({mx, mz, key}, border = false, first = false) {
         // Give a newly prioritized square a worker slot if an existing job
         // already reached the upload gate and is waiting for that square.
-        const hasSlot = this.loadingMapIds.size < this.parallelism || (first &&
-            [...this.loadingMapIds.values()].filter(job => !job.waitingForUpload).length < this.parallelism);
-        if (this.loadingMapIds.has(key) || !hasSlot ||
+        const limit = Math.min(this.parallelism, this.streamingPolicy?.concurrency ?? Infinity);
+        const hasSlot = this.loadingMapIds.size < limit || (first &&
+            [...this.loadingMapIds.values()].filter(job => !job.waitingForUpload).length < limit);
+        if (this.loadingMapIds.has(key) || this.pendingLocReloads.has(key) || !hasSlot ||
             (!border && this.isTargetMapReady(key)) ||
             Date.now() < (this.mapLoadFailures.get(key)?.retryAfter ?? 0)) return false;
         const controller = new AbortController();
@@ -332,15 +376,8 @@ export class MapManager {
 
     updateMapLoads() {
         if (!this.windowKey || this.disposed || this.signal.aborted) return;
-        // TSPS gates uploads on the ordered grid head. The cache bridge also
-        // queues it when the authoritative grid centre lies outside the view.
-        const first = this.gridMapIds[0];
-        if (first && !this.isStreamMapReady(first.mapId)) this.loadMap(first, false, true);
-        for (const square of this.gridMapIds) {
-            if (this.targetMapKeys.has(square.key)) this.loadMap(square);
-        }
-        for (const square of this.gridMapIds) {
-            if (this.isMapInView(square.mapId) && !this.targetMapKeys.has(square.key)) this.loadMap(square);
+        for (const square of this.foreground) {
+            this.loadMap(square, false, square === this.foreground[0]);
         }
 
         if (!this.isTargetGridReady()) {
@@ -399,7 +436,18 @@ export class MapManager {
         this.cancelObsoleteSceneBuilds();
     }
 
-    refreshGrid() {
+    refreshGrid(key) {
+        if (key !== undefined) {
+            // Only this snapshot went stale. Keep every compatible neighbour,
+            // including partially prepared GPU buffers and affinity-bound jobs.
+            const job = this.loadingMapIds.get(key);
+            if (job) {
+                this.loadingMapIds.delete(key);
+                job.controller.abort();
+            }
+            if (this.gridMapIdSet.has(key)) queueMicrotask(() => this.updateMapLoads());
+            return;
+        }
         if (!this.lastUpdate || this.disposed) return;
         const {position, cameraX, cameraZ, distance} = this.lastUpdate;
         this.update(position, true, cameraX, cameraZ, distance);
@@ -435,7 +483,7 @@ export class MapManager {
         this.currentSceneBaseX = anchored ? baseX : -1;
         this.currentSceneBaseY = anchored ? baseY : -1;
         this.viewRangeTiles = distance;
-        if (!refresh && !gridChanged && !viewRangeChanged && this.windowKey && x === this.viewX && z === this.viewZ) return;
+        if (!refresh && !this.policyChanged && !gridChanged && !viewRangeChanged && this.windowKey && x === this.viewX && z === this.viewZ) return;
         const jumped = this.gridRevision > 0 &&
             Math.max(Math.abs(x - this.viewX), Math.abs(z - this.viewZ)) > MapManager.VIEW_JUMP_TILES;
         this.viewX = x;
@@ -477,8 +525,9 @@ export class MapManager {
             this.gridFocus = focus;
             this.gridMapIds = grid;
         }
-        const visible = this.gridMapIds.filter(square => this.isMapInView(square.mapId));
-        this.targetMapKeys = new Set(visible.filter(square => this.requiresFullDetail(square.mapId)).map(square => square.key));
+        this.policyChanged = false;
+        this.orderStream(key);
+        const visible = this.foreground;
         this.viewJumped ||= jumped;
         this.gridTransitionPending ||= gridChanged || refresh || visible.length !== this.activeViewKeys.size ||
             visible.some(square => !this.activeViewKeys.has(square.key));
@@ -501,7 +550,7 @@ export class MapManager {
         const square = this.terrain.get(key);
         if (!square || !this.recentSquares.has(key)) {
             // An in-flight initial build may already have captured older loc data.
-            if (this.targetMapKeys.has(key) || this.windowKey === key) this.refreshGrid();
+            if (this.gridMapIdSet.has(key)) this.refreshGrid(key);
             return;
         }
 
@@ -534,7 +583,10 @@ export class MapManager {
             if (current()) throw error;
             return false;
         } finally {
-            if (this.pendingLocReloads.get(key) === pending) this.pendingLocReloads.delete(key);
+            if (this.pendingLocReloads.get(key) === pending) {
+                this.pendingLocReloads.delete(key);
+                if (this.gridTransitionPending) this.updateMapLoads();
+            }
         }
     }
 
