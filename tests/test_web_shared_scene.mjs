@@ -105,7 +105,7 @@ test("private terrain grid preserves all planes, clipped holes and seam corners"
     assert.equal(scene.tileRenderFlags[0].length,76);
     for (const field of ["tileHeights","tileRenderFlags","tileUnderlays","tileOverlays","tileShapes","tileRotations"])
         assert.deepEqual(scene[field],raw[field],field);
-    for (const field of ["terrainBorder","terrainBorderBridges","terrainBorderRenderFlags","sourceTextureIds"])
+    for (const field of ["terrainBorder","terrainBorderBridges","sourceTextureIds"])
         assert.deepEqual(square[field],expected[field],field);
     for (const [level,plane] of expected.planes.entries())
         for (const field of ["heights","colors","overlays","floorTextures","floorIds","renderFlags","underlayCorners"])
@@ -114,7 +114,8 @@ test("private terrain grid preserves all planes, clipped holes and seam corners"
     assert.equal(scene.tileHeights[3][75][75],-720);
     assert.equal(scene.tileUnderlays[0][75][75],0);
     assert.equal(scene.tileHeights[0][70][71],scene.tileHeights[0][69][71]);
-    assert.deepEqual(await f.builder.buildSquareCollision(square,{},signal),
+    assert.equal(square.terrainBorderRenderFlags,undefined);
+    assert.deepEqual(scene.collisionMaps,
         await control.builder.buildSquareCollision(expected,{},signal));
 });
 
@@ -167,6 +168,18 @@ test("one pass projects transformed bridge walls, neighbouring normals and rotat
     assert.deepEqual(scene.locations.map(l => [l.id,l.level,l.serverLevel,l.x,l.y,l.sizeX,l.sizeY]),
         [[1,0,0,5,6,2,1],[0,1,0,8,9,1,2]]);
     assert.deepEqual(square.planes[1].locations[0][6],{1:[3],2:[3]});
+});
+
+test("four-plane wall rotations, diagonals and overlapping projectile masks match independent clipping", async () => {
+    const extraLocs = [];
+    for (let level=0; level<4; level++) for (let rotation=0; rotation<4; rotation++) {
+        for (const shape of [0,1,2,3,10]) extraLocs.push({
+            level,rotation,shape,locId:1,x:3200+rotation*5,y:3220+shape,replacedRotations:[],
+        });
+    }
+    extraLocs.push({...extraLocs.at(-1),rotation:0,locId:2});
+    const {scene} = await comparePlacements({extraLocs});
+    for (const map of scene.collisionMaps) assert.ok(map.flags.some(flag => flag & 0x20000));
 });
 
 test("moves suppress the exact bridge source and append animated and rotated destinations once", async () => {

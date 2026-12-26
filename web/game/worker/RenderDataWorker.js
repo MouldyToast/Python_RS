@@ -536,9 +536,14 @@ export const renderDataWorker = {
             const endGeometry = globalThis.sceneProbe?.span("geometry");
             result = await runWithSparseRetry(workerState,
                 () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures, ordinary?.scene)), signal);
-            result.collisionDatas = scene.collisionDatas;
             endGeometry?.();
-            if (scene.terrainBorderRenderFlags) {
+            if (ordinary) {
+                // The worker transfers only the finished masks, after all consumers and cache writes.
+                const endCollision = globalThis.sceneProbe?.span("collision");
+                result.collisionDatas = ordinary.scene.collisionMaps;
+                globalThis.sceneProbe?.count("collision.shared");
+                endCollision?.();
+            } else if (scene.terrainBorderRenderFlags) {
                 const endCollision = globalThis.sceneProbe?.span("collision");
                 result.collisionDatas = await runWithSparseRetry(workerState, async () => {
                     const builder = workerState.sceneBuilder;
@@ -546,7 +551,7 @@ export const renderDataWorker = {
                     return builder.buildSquareCollision(scene, payload.sceneLocUpdates ?? {}, signal);
                 }, signal);
                 endCollision?.();
-            }
+            } else result.collisionDatas = scene.collisionDatas;
             if (heightMapSquares || (key && scene.terrainBorder)) {
                 result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
             }

@@ -288,9 +288,9 @@ export class SceneBuilder {
         endLocs?.();
         yield;
         // Keep original render planes for SceneBuffer and its lighting pass.
-        // Only collision links move down. Downstream clipping stays independent until S4.
+        // Only collision links move down.
         const endProjection = globalThis.sceneProbe?.span("sharedProjection");
-        this.projectSquareTerrain(scene, square, materials);
+        this.projectSquareTerrain(scene, square, materials, true);
         if (scene.shortTerrain || scene.missingFile) square.incomplete = true;
         this.setFloorCollision(scene);
         scene.applyBridgeCollision();
@@ -326,7 +326,7 @@ export class SceneBuilder {
         endTerrain?.();
     }
 
-    projectSquareTerrain(scene, square, materials) {
+    projectSquareTerrain(scene, square, materials, shared = false) {
         const size = Scene.MAP_SQUARE_SIZE;
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
         const span = scene.sizeX;
@@ -334,7 +334,7 @@ export class SceneBuilder {
         square.terrainBorderBridges = Uint8Array.from({length: span * span}, (_, index) =>
             Number(!!(scene.tileRenderFlags[1][index % span][Math.floor(index / span)] & 2)));
 
-        square.terrainBorderRenderFlags = scene.tileRenderFlags.map(rows => {
+        if (!shared) square.terrainBorderRenderFlags = scene.tileRenderFlags.map(rows => {
             const flags = new Uint8Array(span * span);
             for (let x = 0; x < span; x++) flags.set(rows[x], x * span);
             return flags;
