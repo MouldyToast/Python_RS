@@ -235,3 +235,25 @@ test("invalidating a floor drops stale world input without clearing streamed map
     assert.equal(renderer.mapManager.renderMeshes, maps);
     assert.equal(maps.size, 1);
 });
+
+test("pool startup releases earlier workers if a later worker fails to start", t => {
+    const controller = new AbortController();
+    const error = new Error("worker unavailable");
+    let created = 0, disposed = 0;
+    const originalWorker = globalThis.Worker;
+    globalThis.Worker = class {
+        constructor() {
+            if (++created === 2) throw error;
+        }
+        terminate() { disposed++; }
+    };
+    t.after(() => {
+        if (originalWorker === undefined) delete globalThis.Worker;
+        else globalThis.Worker = originalWorker;
+    });
+    assert.throws(() => new RenderDataWorkerPool(3, controller.signal), cause => cause === error);
+    assert.equal(created, 2);
+    assert.equal(disposed, 1);
+    controller.abort();
+    assert.equal(disposed, 1);
+});

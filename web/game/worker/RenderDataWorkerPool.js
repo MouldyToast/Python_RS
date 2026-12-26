@@ -64,7 +64,13 @@ export class RenderDataWorkerPool {
 
     constructor(size, signal, createWorker = spawnWorker) {
         this.size = size;
-        this.workers = Array.from({length: size}, () => ({ worker: createWorker(signal), pending: 0 }));
+        this.workers = [];
+        try {
+            for (let i = 0; i < size; i++) this.workers.push({worker: createWorker(signal), pending: 0});
+        } catch (error) {
+            for (const {worker} of this.workers) worker.dispose();
+            throw error;
+        }
         this.signal = signal;
         this.onAbort = () => this.terminate();
         signal.addEventListener("abort", this.onAbort, {once: true});
