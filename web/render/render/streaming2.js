@@ -10,31 +10,6 @@ import { queueStreamMapData } from "./streaming.js";
 
 export { mapNeighbors };
 
-// An edit timer can own a placement delta, never an independent scene rebuild.
-// Check the installed inputs directly: canReuseMap relaxes checks during a reload.
-export function pendingPlacementReload(renderer, uploadHost, key, source, mesh) {
-    const request = renderer.pendingLocReloadMaps?.get(key);
-    const delta = request?.placement;
-    if (!delta || (request.group !== "door" && request.group !== "loc") ||
-        renderer.pendingLocReloadFlushTimer === undefined || !renderer.refreshLocGeometry ||
-        renderer.instanceHost?.instance || renderer.mapManager !== uploadHost.mapManager ||
-        request.revision !== renderer.locReloadVersions?.get(key) || mesh.reloadVersion !== delta.base ||
-        delta.to !== renderer.locMapRevisions.get(key) || delta.from !== source.locRevision ||
-        mesh.locRevision !== delta.from || delta.to <= delta.from) return;
-
-    // Cache texture slots and terrain resources belong to a single upload host.
-    if (mesh.host !== uploadHost || mesh.worldViewId !== undefined || mesh.borderRevisions?.length !== 0 ||
-        !mesh.terrainBuffer || !mesh.indexBuffer || !mesh.heightMapTexture || !mesh.terrainPickTileOffsets ||
-        !source.compact || source.farOnly || source.incomplete || source.schema !== 5 ||
-        source.revision !== gameCache.revision || source.size !== 64 || !Array.isArray(source.square) || source.square.join(",") !== key ||
-        mesh.x !== source.square[0] * 64 || mesh.z !== source.square[1] * 64 ||
-        !source.textureScrolls || source.terrainBorder?.length !== 46208 || source.terrainBorderBridges?.length !== 5776 ||
-        !Array.isArray(source.planes) || source.planes.length !== 4 ||
-        !source.planes.every(plane => plane?.heights?.length === 4096 && plane.renderFlags)) return;
-    const vars = renderer.instanceHost?.sceneryVars;
-    if (vars && Array.isArray(mesh.selectorReads) && varReadsMatch(VarManager.fromSceneryVars(vars), mesh.selectorReads)) return request;
-}
-
 export async function readSquare(renderer, mx, mz, required, requestSignal) {
     const { manifest, mapFileIndex, workerPool } = renderer.osrsClient;
     const entry = manifest.squares?.[`${mx},${mz}`];
