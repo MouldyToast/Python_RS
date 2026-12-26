@@ -1,10 +1,35 @@
 # Python_RS WebGL map loading and scene building
 
-**Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
+**Migration record and Windows handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Stage 5A–5D accepted for measured Windows scenarios. Stage 6 implemented. Windows performance and visual acceptance pending.** Use the same Edge profile, storage and settings. Compare by effective priority, cache outcome and destination. Stage 7 requires independent review and explicit authorisation.
+**Stage 6 accepted with qualifications. Stage 7 implementation verified. Final Windows acceptance pending.** Keep the existing Edge profile, origin and storage. The owner route is in section 10. No merge authorised.
 
-**Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
+**Reading guide** · [Final execution](#final-production-architecture) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
+
+## Final production architecture
+
+The migration control is `1e1f253408137aec644e4bc556a398970101f235` (tree `e092c78168943591d24090aaa1c5a1861a4d88d4`). Sections 1–8 preserve the **original review** and design constraints. In particular, the early source dispatch and repeated scene passes in sections 3–5 describe the old client. Section 9 records what shipped. Use this map for the final client.
+
+All paths below start in Python_RS `web/` (.js) or [pinned TSPS client](https://github.com/RSPSApp/tsps/tree/a9988abcad324ebf8cd134a4b7540079e04939ef/client) (.ts). Matching stems in both columns refer to separate implementations. Upstream main was refreshed for provenance only.
+
+| Production owner and consumers | Pinned reference | Contract and deliberate differences |
+|---|---|---|
+| `game/OsrsClientApp`, `game/OsrsClient`, `scene` → `game/worker/RenderDataWorkerPool` | `game/worker/RenderDataWorkerPool`, `game/worker/RenderDataWorker` | App pool and standalone creation, cache epochs, world map, actor/model work and NPC pose reservations. Python_RS uses native module messages, abort IDs and acknowledgements. Queued work can leave immediately. An active cancellation keeps the slot until reply or shutdown. |
+| `game/MapManager` → `render/render/streaming2.queueLoadMap` → worker `map` | `game/MapManager`, `render/render/streaming2.queueLoadMap`, `game/worker/MapSquareCache` | Player, required, visible and limited offscreen admission. Reprioritise compatible work across grids. Check eligibility and completed data before source work. Retain Python_RS revision, selectors, dynamic exclusions, record and transfer formats. |
+| `game/worker/RenderDataWorker` → `rs/scene/SceneBuilder` → `render/loader/SdMapDataLoader` | Same stems, especially [worker completion](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/RenderDataWorker.ts#L478-L513) | Misses use internal square and terrain stages within one job. A complete 3×3 footprint feeds one private four-plane scene per attempt, nine terrain and nine scenery traversals. Geometry, collision, initial minimap and icons share it. Save eligible outputs before consumer filtering and transfer. Release attempt state even on sparse retry or cancellation. |
+| `render/loader/SceneChunkCache`, `render/SceneryPolicy`, `render/loader/FarMapData` | Same stems and `game/worker/MapSquareCache` | Budget reusable fragments separately from complete meshes and worker model caches. Validate old string and numeric records. Keep pending updates conservative. Compact distant results only under supplied policy, promote before interaction. Stock settings stay full-detail. |
+| `render/render/streaming`, `streaming2`, `frame/render` and `render/WebGLMapSquare` | `render/render/streaming`, `streaming2`, [square disposal](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/WebGLMapSquare.ts#L1422-L1486) | Head-first incremental preparation continues under holds. Revalidate before installation and active grid publication. Cancel incomplete uploads, preserve resources shared with replacements, release displaced geometry, door buffers and animation data. The renderer owns shared textures. Active, retained and visible references do not each own a mesh. |
+| `scene`, `render/render/map`, `locs`, `locs2`, `game/MapManager`, `render/WebGLMapSquare` | `render/render/map`, `render/WebGLMapSquare`, `render/loader/SdMapDataLoader` | Door, location, mixed and full updates preserve packet identity, neighbouring edits and revision checks. Prepare the affected batch before publishing. Carry collision, picking and minimap changes with the right revision. |
+| `render/render/instance`, `worldEntity`, `worldEntity2`, `game/GameRenderer`, `render/render/minimap` | `render/render/instance`, `worldEntity`, `worldEntity2`, `minimap` and `game/worker/MinimapData` | Instance templates, deck overlays and slot reuse have distinct lifetimes. Invalidate stale work and release replaced meshes. Floor requests use separate scene input. Revoke displaced minimap URLs. Geography and world-map icons remain separate from scene thumbnails. |
+
+### Caller and retirement audit
+
+- **Production** · Preserve worker `load` dispatch, `square` and `terrain` operations, source records and `buildSquareShadows`. The integrated job still invokes internal stages. Independent source and terrain calls also remain in `streaming2`. Keep `buildLocBorders`, `buildSquareCollision` and `buildMinimapScene` for partial, standalone or additional-floor work.
+- **Special modes** · Preserve bootstrap, exported JSON and `web.export_scene`, rotated instances, world entities, login and cache transport. Static routes in `net/browser_server.py`, string-based operations and dynamic imports count as callers.
+- **Persistent compatibility** · Keep source and completed namespaces, old signatures, selector checks, fragment recovery, cloning before transfer and IndexedDB cancellation. An empty fresh database cannot prove older readers obsolete.
+- **Regression and diagnostics** · Retain fixtures, bounded opt-in collection, offline summarisation, the compact and full reports, `browser_probe.py` and the independent `gc_probe.py`. No temporary candidate switch needs to be shipped.
+- **Uncertain** · Keep projections and aliases reachable via payloads, field access or test doubles where absence of an external reader cannot be established.
+
 
 ## 1. Decision and evidence
 
@@ -12,21 +37,21 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 
 | Reference | What was checked |
 | --- | --- |
-| [Python_RS reviewed](https://github.com/MouldyToast/Python_RS/tree/f17644d44c718418c588f10806210b44a25022f5) | `rev243_pure_python` at `f17644d44c718418c588f10806210b44a25022f5` after fetch. All Python_RS source links below point to this pre-documentation commit. |
+| [Python_RS reviewed](https://github.com/MouldyToast/Python_RS/tree/f17644d44c718418c588f10806210b44a25022f5) | `rev243_pure_python` at `f17644d44c718418c588f10806210b44a25022f5` after fetch. Absolute links to this commit identify the original architecture. Relative paths track the final branch. |
 | [Original comparison](https://github.com/MouldyToast/Python_RS/compare/b92e190e7ee28fc4cf2b3a5b5b0fc5a06ac49268...f17644d44c718418c588f10806210b44a25022f5) | `b92e190e7ee28fc4cf2b3a5b5b0fc5a06ac49268`. Local two-tree diff covered 42 files. Both `web/` trees have Git tree ID `9a4b4b833a03e40250b4dffe1d0f99cbca45e7e3`. No changes to `net/browser_server.py`, `start.py` or `main.py`. Server, instance, collision, diagnostics and tests changed. |
 | [TSPS client](https://github.com/RSPSApp/tsps/tree/a9988abcad324ebf8cd134a4b7540079e04939ef/client) | Detached and verified `a9988abcad324ebf8cd134a4b7540079e04939ef`. This is the browser authority throughout. Upstream main observed at `c268ef65aaa87ca164b9142f4156c1bb98055083` for provenance only. |
 | [Project instructions](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/AGENTS.md#L1-L21) and [skills checkpoint](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/Python_RS-Skills-Refactor.md#L1-L16) | Explicit branch and review scope govern. Leave skills, native client and gameplay untouched. [OpenRune](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338) remains the server reference. No server migration or fresh OpenRune parity claim. |
 | [Historical plan](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/Python_RS-WebGL-TSPS-Scene-Loading-Plan.md#L1-L150) | The supplied `Python_RS-WebGL-TSPS-Scene-Loading-Plan(1).md` and checked-in text agree after trailing whitespace normalisation. Section-by-section disposition follows. |
 | [Snapshot](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/web/game-cache.json#L1-L4) | Checked the supplied OpenRS2 2796 archive with [validate_cache](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/web/cache_transport.py#L55-L60), inspected packed definitions and placements, and cross-checked repository dumps. This was a data check only. |
 
-**Evidence language.** “Current” and “reference” describe source inspection. Windows numbers are prior owner measurements. Counts below are derived bounds. Possible stalls and memory savings are hypotheses. All stages, diagnostic commands and new interfaces are proposals unless identified as existing.
+**Evidence language.** In the historical sections “current” refers to the source inspected at the time. Windows numbers are prior owner measurements. Counts below are derived bounds. Possible stalls and memory savings are hypotheses. All stages, diagnostic commands and new interfaces are proposals unless identified as existing.
 
 ### Disposition of the earlier handover
 
 | Original section | Finding and correction |
 | --- | --- |
 | Objective | Still valid. Preserve Python_RS integration, existing art, interaction and movement. Scope one scene to an ordinary successful attempt. |
-| What prompted the work | Still accurate for the cold cache path. The optional normal border accounts for eight of the 36 scenery visits. Source and mesh hits are independent. |
+| What prompted the work | Historical cold cache accounting. The optional normal border accounts for eight of the 36 scenery visits. Source and mesh hits are independent. |
 | Reference execution flow | Accurate with qualifications. Storage is conditional, sparse failures can restart work, and installation and active-grid publication are separate. |
 | Stage 1 | Diagnostics implemented. Windows baseline accepted for the measured cases. |
 | Stage 2 | Accepted for measured scenarios. One pinned ordinary job checks completed records before source preparation. |
@@ -34,8 +59,8 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 | Stage 4 | Accepted shared geometry, collision, initial minimap and icons. Late floors and world-map geography remain independent. |
 | Stage 5, persistence | Keep compatible completed records and distinguish dynamic exclusions, selector misses and candidate-only reads. |
 | Stage 5, chunks and modes | Reuse post-light fragments after eviction, keep compact edits worker-local and validate partial batches. Preserve dedicated instance and deck paths. Accepted on the measured Windows route. |
-| Stage 6 | Implemented. Verify foreground ordering, publication and movement in Edge. The ordinary profile keeps full detail. |
-| Stage 7 | Open. Preserve all old visual, gameplay, cache and cancellation checks. Add cache-backed fixtures, repeatable controls and disposal accounting. |
+| Stage 6 | Scheduling accepted. Repeat pacing and movement checks in Edge. The ordinary profile keeps full detail. |
+| Stage 7 | Implementation audit and controlled comparisons complete. Windows visual and performance decision pending. |
 | Next session | Superseded by section 10. Server preparation and experiment removal are complete. Browser measurement is next. |
 
 ## 2. Server boundary and launch
@@ -61,7 +86,7 @@ From `C:\Github\Python_RS_pure_python` keep `py -V:3.15t start.py` and `python -
 
 The automatic four-worker web sample covered 102 ticks, median/P95 work 5.10/12.30 ms, median/max interval 599.50/614.06 ms, zero collections, seven normal rebuilds at most 0.25 ms and zero static scan, square, terrain, tiles, locs and placement calls after ticking began. **No instance rebuild occurred in that sample.** Manual route, reuse and broader gameplay checks remain open. [Cleanup ea213ae3](https://github.com/MouldyToast/Python_RS/commit/ea213ae377ce2e4771ccaf231bfcb9c1c2f7966a) removed the four experiment modules and phase comparisons after those measurements. [Production diagnostics](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/README.md#L39-L56) remain. The server record also identifies two pre-existing startup path assertions and skipped cache tests. Recheck their status in future code runs. These figures cannot establish browser frame time, upload cost or transition latency.
 
-## 3. Current execution and ownership
+## 3. Historical execution and ownership
 
 A square is 64 × 64 tiles. A loc is a placed scenery object. The scene's horizontal coordinates are X and Y in parts of TSPS, X and Z in Python_RS. “Level” means the plane. “Source” below is the decoded JavaScript square. A group is a packed cache archive. Source, archive and finished square are different cache entries.
 
@@ -129,7 +154,7 @@ This covers a successful ordinary job. A late miss can invalidate the pass too. 
 
 The links in each row identify the affected functions for the stages below. S1 through S7 denote the browser stages here, independently of the skills roadmap. Keep the existing module names where the responsibilities already match. The integration contract in the last column is also the minimum regression check.
 
-| Responsibility | Python_RS today | Pinned TSPS | Migration and check |
+| Responsibility | Python_RS before migration | Pinned TSPS | Migration and check |
 | --- | --- | --- | --- |
 | Readiness and dispatch | [MapManager.requiresFullDetail, updateMapLoads](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/web/game/MapManager.js#L146-L168) and the two operations in section 3. The constructor defaults to unlimited outstanding requests and `drawScene` supplies no finite override. Pool concurrency still bounds active work. | [GameRenderer constructs MapManager with pool size](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/GameRenderer.ts#L275-L284). [loadMap](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/MapManager.ts#L430-L455) checks policy concurrency or Infinity. See [gatesScene and readiness](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/MapManager.ts#L603-L678), [update](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/MapManager.ts#L943-L993). | S2/S6. Separate admission, queue order, upload readiness and publication. Test a changed grid head while other jobs wait for upload. |
 | Input snapshot | [squareBuildInput](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/web/scene.js#L370-L398) needs a decoded source, current selectors and texture layout. | [queueLoadMap](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/streaming2.ts#L193-L320) captures epochs, replacements, versions, flags, raw minimap floor and maximum level. [snapshotMapInput](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SdMapLoaderInput.ts#L123-L132) copies mutable map values and extra locs. | S2. Snapshot before queueing. Bind renderer, definition, template, selector and loc revisions. Copy mutable values that could change before dispatch. Reject an old reply even after returning to the same coordinates. |
@@ -543,7 +568,7 @@ Stage 4 recorded 195 chunk matches and 455 misses and rebuilds. Stage 5 recorded
 
 ### Stage 6 — Match streaming, foreground and distance policy
 
-Investigate transition 1742 (3212,3428). Last required request 1749, square 49,54, jobs 1750/1772 started at 0.2 ms, source dispatch/result at 156.8/364.7, terrain enqueue/dispatch at 396.6/410.9 and materials ready at 554.9 ms, preparation at 1077.4, install at 1119.1, publication at 1119.8 and draw at 1129.6. Background requests 1751, 1753, 1755, 1757 and 1759 installed during its wait. Measure the effect before changing upload order. Stage 2 leaves this policy alone.
+Historical investigation target from the original baseline, transition 1742 (3212,3428). Last required request 1749, square 49,54, jobs 1750/1772 started at 0.2 ms, source dispatch/result at 156.8/364.7, terrain enqueue/dispatch at 396.6/410.9 and materials ready at 554.9 ms, preparation at 1077.4, install at 1119.1, publication at 1119.8 and draw at 1129.6. Background requests 1751, 1753, 1755, 1757 and 1759 installed during its wait. Measure the effect before changing upload order. Stage 2 leaves this policy alone.
 
 **Prerequisite.** S5 invalidation and lifecycle checks. Compare [TSPS MapManager.update](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/MapManager.ts#L943-L993), [SceneryPolicy](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/SceneryPolicy.ts#L7-L49) and [compactFarMap](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/FarMapData.ts#L64-L91) with JS `MapManager`, `RenderDistancePolicy`, `frame/render`, `streaming`, `streaming2`, `SdMapDataLoader` and `WebGLMapSquare`.
 
@@ -577,17 +602,55 @@ At publication prune outside the grid except entity-owned and retained scenery. 
 
 The 250 ms scan checks approach first, with one attempt, 64 additional tiles of downgrade hysteresis and ten-second suppression for unresolved requests. A near requirement forces promotion independently. Discard incompatible downgrades before installation. A compact mesh cannot pass playable readiness or picking. Revert promotion independently to leave the full path in use. Retain the construction fallback and every Stage 5 exclusion.
 
-**Evidence and limits.** [Scheduling tests](tests/map-stream-policy.test.mjs) and [distance tests](tests/map-far.test.mjs) control completion order, policy changes, rapid moves, camera changes, retention, stale jobs and both thresholds. Real 2796 worker comparisons matched the accepted full and partial products, including post-eviction recovery. Cold and restored Chromium products matched Stage 5 across nine squares. Controlled horizon builds at 50,50 and 48,49 verified referenced indices, transfer and isolation. A separate browser fixture on 51,50 went from full to far and back, restoring the initial byte count and interactive products through a completed hit. The compact `scheduling` section uses retained request milestones even after trace rollover. It separates effective roles, first observed upload blockers, queue tails, materials to preparation and installation, overlapping worker jobs, preloads and detail changes. `fragmentJobs` and original priority remain available. A same-worker overlap only records concurrent intervals. Confirm causality from the detailed trace. Windows pacing, movement, graphics and disposal over longer routes remain open. Stage 7 stays closed.
+**Evidence and limits.** [Scheduling tests](tests/map-stream-policy.test.mjs) and [distance tests](tests/map-far.test.mjs) control completion order, policy changes, rapid moves, camera changes, retention, stale jobs and both thresholds. Real 2796 worker comparisons matched the accepted full and partial products, including post-eviction recovery. Cold and restored Chromium products matched Stage 5 across nine squares. Controlled horizon builds at 50,50 and 48,49 verified referenced indices, transfer and isolation. A separate browser fixture on 51,50 went from full to far and back, restoring the initial byte count and interactive products through a completed hit. The compact `scheduling` section uses retained request milestones even after trace rollover. It separates effective roles, first observed upload blockers, queue tails, materials to preparation and installation, overlapping worker jobs, preloads and detail changes. `fragmentJobs` and original priority remain available. A same-worker overlap only records concurrent intervals. Confirm causality from the detailed trace. The owner review below supersedes the implementation checkpoint.
 
-### Stage 7 — Verify parity and retire superseded paths
+#### Stage 6 acceptance and remaining measurements
 
-**Prerequisite.** Accepted S1–S6 reports. Recheck the source map against the exact candidate, especially [TSPS disposal](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/WebGLMapSquare.ts#L1422-L1486), [worker release](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/RenderDataWorker.ts#L478-L513) and [grid cleanup](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/MapManager.ts#L1030). Review JS loader, worker, cache, renderer, export and test callers together.
+The owner accepted Stage 6 scheduling and architecture with performance and visual qualifications. Compare `browser-scene-20261226-125528-cd3af483-compact.json` (Stage 5) with `browser-scene-20261226-132905-a25e98a6-compact.json` (Stage 6). Windows 11, free-threaded Python 3.15.2 with GIL off, Edge 159, RTX 3060 Ti, High, 240 FPS cap, distance 25, 1311×1266 at DPR 1. Four automatic static workers, two asset workers, three browser workers.
 
-1. Run applicable full functional and integration checks and the route matrix in section 10. Compare each scenario to the original baseline and last accepted control. Confirm counts, visual equivalence and bounded resources over repeated eviction, login and instance cycles.
-2. Search for old operation strings, cache prefixes, helper calls, direct field access, worker routes, test mocks and exported JSON paths. Remove proved-unused code in isolated cleanup commits. Retain permanent regressions and the lean opt-in probe. No historical candidate implementations in production.
-3. Repeat equivalent checks after cleanup. Record exact commit, environment, source mappings, remaining exceptions, failed or skipped checks, browser results and owner decision.
+Stage 6 ran 188.86 s with 450 requests versus 306 over 146.22 s. There were 433 ready, 12 updated, five aborted, zero obsolete. No lost evidence, open work or collector errors were reported at finish. Late failed replies followed cancellations 3266 and 3760. All 428 restorations used one map job without scene construction. Five modified or ineligible builds each used a shared scene with nine traversals of each kind. Of 82 required jump requests, 80 restored and two were modified or ineligible. No ordinary cold or far sample was available on Windows.
 
-**Gate.** Accept only equivalent functionality and fidelity with credible matched evidence. Revert cleanup separately on any regression. No unmeasured performance claim or automatic merge. Stop for final owner acceptance.
+| Windows metric, ms unless marked | Stage 5 | Stage 6 |
+|---|---:|---:|
+| Player queue p95 | 232.725 | 11.695 |
+| Required queue p95 / max | 218.450 / 258.275 | 109.310 / 144.965 |
+| Render spacing p50 / p95 / p99 | 6.945 / 7.045 / 7.175 | 6.945 / 7.055 / 13.800 |
+| Callback p99 / CPU draw submission p50 | 13.905 / 1.560 | 13.925 / 1.785 |
+| Intervals above 16.67 / 33.33 / 50 / 100 ms per thousand | 4.65 / 0.89 / 0.78 / 0.73 | 4.73 / 1.08 / 0.88 / 0.88 |
+| Hold median / max | 256.865 / 621.945 | 261.030 / 683.850 |
+| Restored median / required jump median | 219.340 / 156.970 | 240.355 / 183.190 |
+| Modified median / door update median | 298.235 / 103.490 | 386.910 / 45.882 |
+| NPC pose p99 / max | 29.555 / 143.790 | 20.815 / 52.305 |
+| Peak JS heap / resident mesh / retained chunk estimates, MiB | 557.8 / 244.8 / 63.5 | 597.9 / 276.2 / 65.2 |
+
+| Eligible draw median, ms | Stage 1 | Stage 5 | Stage 6 |
+|---|---:|---:|---:|
+| Varrock | 1087.098 | 348.465 | 341.498 |
+| Falador | 1020.540 | 258.490 | 212.370 |
+| 2272,4049 | 221.110 | 109.093 | 122.270 |
+| Clean Lumbridge | 471.555 | 139.803 | 162.800 |
+| Modified Lumbridge | — | 499.220 | 506.858 |
+
+There was no measured same-worker priority overlap or background installation in the final required upload waits. Keep effective-priority ordering, compatible carry, head gating and publication. Recovery matched 65/65 fragments for 3294 and 64/65 for 3792 (222.330 and 260.585 ms geometry). Pending request 3375 rebuilt 65, with 317.930 ms in loc faces within 657.505 ms geometry and 759.830 ms elapsed. Investigate pending dependencies later without relaxing the write exclusion or adding nested times.
+
+### Stage 7 — Final parity and retirement decision
+
+**7A–7B · Baseline and consumers.** See [final architecture](#final-production-architecture). The authority remains `a9988abcad324ebf8cd134a4b7540079e04939ef`. Main moved from `52e5dd850b33663e5a6c8083685720cdd61cf5bd` to `eca6bcd3fcc2fe1837bf9a8ac20801f69920f9ce` during provenance checks. Keep revision 243, cache 2796 and the accepted server and browser configuration. The native and browser entry points remain independent.
+
+**7C · Ownership.** [Pool construction](web/game/worker/RenderDataWorkerPool.js) now releases workers already started if another creation throws. [Map failure handling](web/game/MapManager.js) now clears the timer as well as the record on replacement, success, terminal absence, grid departure, refresh, suspension or disposal. Compatible retries keep exponential backoff and the stale-callback guard. Both defects reproduced under failure injection. See the [worker startup](tests/test_web_scene_streaming.mjs) and [retry lifetime](tests/map-stream-policy.test.mjs) checks. No evidence links them to ordinary draw timing.
+
+Scene shutdown cancels upload preparation and instance and deck work, disconnects the renderer, controls and resize callback, releases active and retained meshes and disposes actor resources. A page-level worker pool can survive logout. Do not terminate it on every grid change. Worker attempt cleanup, budgeted chunk eviction, transaction abort and URL revocation have separate owners. Repeated login, travel, eviction, edit, instance and logout controls before and after the fixes returned to zero minimap URLs and stable final GL object counts. Each run completed three login/logout cycles, including two trips to Varrock and back, 36 evictions, two edit sequences and two instance round trips. After logout, the sampled main-isolate heap rose from 63.27 to 64.38 MiB before the fixes and 63.17 to 64.28 MiB after them. In both cases the texture balance was 711, 910, 910. These are create/delete counts and exclude deferred driver reclamation. At settled Varrock the full grid accounted for 161,808,904 bytes on both builds. The 128 MiB trimming target protects grid members, so it is not a hard upper bound. The probe samples resident bytes at eligible draw, potentially before offscreen work finishes. The repeated cycles used explicit garbage collection and had bounded frame-history rollover. Exclude those runs from frame pacing comparisons. These short checks cannot establish long-run heap or GPU memory bounds.
+
+**7D · Regression review.** At 240 FPS limit the reports recorded no paced frames. The p99 shift falls near twice 6.945 ms. Draw intervals span held frames, while callback gaps measure consecutive active callbacks. Holds rose from 12 to 21, held frames from 330 to 607. The long-gap rates and callback tails changed much less than draw p99. Sparse retained frame details cannot attribute all intervals near the percentile. CPU submission also moved at p95 (2.230 to 2.420 ms). It does not measure GPU execution.
+
+Across restorations, median read time rose from 42.105 to 45.748 ms and worker elapsed from 42.520 to 47.080 ms. Validation stayed at 0.110 ms. With matching last-required square and transferred size, Falador 45,53 had higher median reads (61.520 to 69.885 ms) yet earlier eligible draws. Jobs run concurrently. Compare the actual dependency intervals. The stock client skips the optional detail scan. A controlled resident streaming loop with and without the probe showed a small increase in update work, insufficient on its own to explain the Windows CPU difference. Single-run SwiftShader draw p99 rose from 166.66 to 383.32 ms on cold startup and stayed near 150 ms on the restored page. The cold page closed with two outstanding pose messages. All map requests finished. The separate repeated logout controls drained observed work. Keep these software results separate from Windows. No specific rendering regression established. Preserve the scheduler and repeat the hardware route.
+
+Windows recorded 125 finished preloads, 25 reuses and 91 unused discards. Peak live minimap URLs stayed at 105. A settled grid simulation with distance 25 reused six of 15 offscreen installations over 256 northbound tile steps and zero of 41 over two teleport circuits on both candidates. These figures illustrate route dependence under controlled completion. They cannot predict real frame or movement latency.
+
+**7E–7F · Cleanup and verification.** The lifecycle fixes replaced untracked retry callbacks and duplicate grid failure pruning with cancellation by MapManager. Replaced obsolete roadmap directions. No production file, worker operation, cache namespace, visual feature or diagnostic was proven safe to delete. Keep the compatibility paths above. Cache-backed worker outputs, old-signature replay, partial edits, far fixtures, completed record field hashes and two square exports matched the control. A one-group variation during legacy fixture seeding disappeared on paired replay with identical outputs. The Node suite, focused Python checks and live Chromium journey passed. Full Python verification reproduced the control's two assertions in `StartupSourceTests.test_dump_and_spawn_precedence_and_missing_sources`. The checkout's `osrs-dumps` wins over temporary fixture paths. Leave path resolution and expectations unchanged.
+
+**Acceptance pending.** Preserve the Windows visual matrix, especially seams, bridge placement, actor motion, gate coherence, floor selection and picking. Longer travel, repeated cold and warm measurements, resource plateaus and pacing require separate evidence. Rotated rooms, deck slot reuse and far thresholds have automated coverage. Do not infer a hardware visual pass from those checks. Final acceptance and merge remain owner decisions.
+
 
 ## 10. Repeatable checks and next handover
 
@@ -608,7 +671,7 @@ The examples below are historical risk areas. **Verified data does not establish
 | [Table end 24279](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/data/osrs-dumps/config/dump.loc#L281880-L281887) | `(3042,3378,0,10,0)` | Inspect adjoining edges, normals, mirrored faces and depth from four headings. |
 | [Rat 2854](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/data/osrs-dumps/config/dump.npc#L70538-L70549) | [Repository spawn](https://github.com/MouldyToast/Python_RS/blob/f17644d44c718418c588f10806210b44a25022f5/data/npc_spawns.json#L108066-L108070) at `(3205,3209,0)`. Confirm the active spawn file and live position. | Watch idle through several loops, then movement, facing, region exit and return. Check skipped idle, sliding, stalled poses and missing sequences. |
 
-**Proposed route protocol.** Use the same character, starting tile, plane, initial world state, renderer settings and camera for each pair. Record exact actual yaw, pitch, zoom, viewport and resolution scale. For stills start facing north at a fixed mid pitch and zoom, then repeat one quarter turn east and one low oblique sweep. Capture unobstructed views at the same player tile. Use the targets as landmarks and choose nearby walkable positions. Keep visual capture separate from timed gameplay.
+**Route protocol.** Use the same character, starting tile, plane, initial world state, renderer settings and camera for each pair. Record exact actual yaw, pitch, zoom, viewport and resolution scale. For stills start facing north at a fixed mid pitch and zoom, then repeat one quarter turn east and one low oblique sweep. Capture unobstructed views at the same player tile. Use the targets as landmarks and choose nearby walkable positions. Keep visual capture separate from timed gameplay.
 
 | Scenario | Functional and visual checks | Compare locally |
 | --- | --- | --- |
@@ -626,7 +689,7 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Unresolved questions and deferred work
 
-- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the accepted Stage 5 control.
+- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the accepted Stage 6 control.
 - Confirm the resident projection across travel, edits, late floors, bridge heights and actor continuity. Check transformed neighbour seams, suppressed placements and generation changes in game.
 - Verify how often policy, asset fallback and worker reinitialisation change the effective cache path. Determine timer, memory and storage API support on the owner's browser. Leave unsupported data explicitly unknown.
 - Keep native gameplay, protocol redesign, new server caches, extra parallelism, HD materials, renderer rewrites, broad renaming and unrelated refactors outside this plan.
@@ -639,10 +702,11 @@ Run from the updated branch root with the normal Edge profile, origin, settings 
 py -V:3.15t browser_probe.py
 ```
 
-1. Start at `::tele 3222 3218`. Before scenery edits, repeat this loop twice, waiting for each draw. Use `::tele 3212 3428`, `::tele 2965 3378`, `::tele 2272 4049`, then `::tele 3222 3218`.
-2. Walk east across X 3264 near Y 3229, turn the camera and run back. Follow the road north towards Varrock across several square boundaries. Rotate while running. Return with `::tele 3222 3218`.
-3. Jump to Varrock, then Falador and back to Lumbridge as quickly as the commands allow. Let the last view settle. Open a Lumbridge door, walk through and repeat the original four-stop loop with pauses.
-4. Go upstairs and downstairs twice. Check roofs, icons, floor images and interactions. Use `::inst`, move, turn and interact, then `::instfree`. Allow the final view to settle.
-5. With the tab open press Ctrl+C in the terminal. Send the indicated `-compact.json` and observations to independent review. Keep `-full.json.gz` locally.
+1. Use the same character, world, camera and graphics. Let login finish. Start at `::tele 3222 3218`. Before touching scenery, run the loop below **twice**. Wait three seconds after the first visible playable draw at every stop, including the return.
+   - `::tele 3212 3428` → `::tele 2965 3378` → `::tele 2272 4049` → `::tele 3222 3218`
+2. Check NPC 2854 near 3205,3209 and decorations 5555 and 5556 at 3205,3220 and 3210,3211. Walk east across X=3264 near Y=3229 and run back. Follow the north road toward Varrock across several square boundaries, alternating walking and running while rotating the camera. Check bridge wall 12696 at 3116,3198 on a separate stop, then return to `::tele 3222 3218`. Avoid editing scenery until the next step.
+3. Open, traverse and close the same Lumbridge door twice. Open it again. Repeat the same four-stop loop twice with identical pauses. Check the door state, movement, selection and neighbours on each return. Classify actual results by the report, since an edit alone cannot guarantee an ineligible build.
+4. Go up and down stairs twice. Inspect roofs, icons, floor images, interaction and animation. Use `::inst`, move and rotate, then `::instfree`. Wait for the ordinary view. Log out and back in once, dismiss the welcome screen and let the final view settle.
+5. Leave the tab open and press Ctrl+C in the terminal. Send only the indicated `-compact.json` and visual observations for independent review. Keep `-full.json.gz` locally.
 
-Record the location and action for any pause, missing scenery, unexpected change in detail, selection failure or animation break. Compare by actual cache outcome. Stop for Windows review and explicit Stage 7 approval.
+Record the location and action for any pause, hole, incorrect draw, stale pick or interrupted animation. Ordinary play remains `py -V:3.15t start.py`. Stop for the owner's final Windows decision.
