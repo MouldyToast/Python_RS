@@ -33,7 +33,7 @@ import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoade
 import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { completedCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
+import { completedCacheKey, completedExclusion, completedRecord, validCompleted, residentSquare, recordVarReads,
     isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
     setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
@@ -340,7 +340,10 @@ async function loadCompletedSquare(worker, input, signal) {
             }
             globalThis.sceneProbe?.count(valid ? "mesh.selectorMismatch" : "mesh.invalid");
         }
-    } else globalThis.sceneProbe?.count("mesh.ineligible");
+    } else if (globalThis.sceneProbe) {
+        globalThis.sceneProbe.count("mesh.ineligible");
+        globalThis.sceneProbe.count("eligibility." + completedExclusion(input));
+    }
 
     // Only the integrated job owns this attempt. Wait for every consumer
     // before dropping the grid, even when a later step rejects or is aborted.
@@ -361,7 +364,12 @@ async function loadCompletedSquare(worker, input, signal) {
         attempt.sceneryKey = result.variantKey;
         attempt.resident = residentSquare(scene);
         end?.();
-        return await worker.load("terrain", terrain, signal, attempt);
+        const reply = await worker.load("terrain", terrain, signal, attempt);
+        if (!scene.incomplete && attempt.scene?.unmatched?.size) {
+            reply.result.unmatchedRemovals = [...attempt.scene.unmatched];
+            globalThis.sceneProbe?.count("edit.unmatched", attempt.scene.unmatched.size);
+        }
+        return reply;
     } finally {
         if (attempt.endLifetime) {
             attempt.endLifetime();
@@ -596,9 +604,9 @@ export const renderDataWorker = {
                 if (source || ordinary) data.heightMapTextureData = heightMapTextureData;
                 if (ordinary) {
                     const entry = completedRecord({key, data, reads, chunks, resident, sceneryKey});
-                    if (validCompleted(entry, key, ordinary.input)) await writeSquare(key, entry);
+                    if (validCompleted(entry, key, ordinary.input)) await writeSquare(key, entry, signal);
                     else globalThis.sceneProbe?.count("mesh.incompleteRecord");
-                } else await writeSquare(key, {data, reads, chunks});
+                } else await writeSquare(key, {data, reads, chunks}, signal);
                 signal.throwIfAborted();
             } else if (key) globalThis.sceneProbe?.count(complete ? "mesh.incompleteAnimation" : "mesh.incompleteNpc");
             if (key) dropLoadedTextures(result, payload.loadedTextureIds);
@@ -712,7 +720,7 @@ export const renderDataWorker = {
                 }
                 if (key && result && !signal.aborted) {
                     result.sourceCacheKey = key;
-                    await writeSquare(key, {data: result});
+                    await writeSquare(key, {data: result}, signal);
                 }
                 if (signal.aborted) return;
             } catch (error) {

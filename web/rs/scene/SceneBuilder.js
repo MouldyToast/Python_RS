@@ -263,7 +263,14 @@ export class SceneBuilder {
         const size = Scene.MAP_SQUARE_SIZE, padding = Scene.MAP_SQUARE_BORDER_SIZE;
         scene.baseX = mx * size - padding;
         scene.baseY = my * size - padding;
-        const overrides = locOverridesBySlot(input.sceneLocUpdates ?? input.locUpdates ?? {}, scene.baseX, scene.baseY);
+        const changes = input.sceneLocUpdates ?? input.locUpdates ?? {};
+        const overrides = locOverridesBySlot(changes, scene.baseX, scene.baseY);
+        // A deletion of a transient spawn can leave a suppression that matches
+        // no archive record. Prove absence on the complete core before retiring it.
+        if (changes.locOverrides?.length) {
+            scene.unmatched = new Set(changes.locOverrides.filter(loc =>
+                (loc.x >> 6) === mx && (loc.y >> 6) === my && Number.isInteger(loc.locId)));
+        }
         await this.locTypeLoader.init(signal);
         const endLocs = globalThis.sceneProbe?.span("sharedPlacements");
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
@@ -724,6 +731,11 @@ export class SceneBuilder {
             if (scene && x > -padding && y > -padding && x < size + padding - 1 && y < size + padding - 1) {
                 const sx = x + padding, sy = y + padding;
                 const serverLevel = level - Number(!!(scene.tileRenderFlags[1][sx][sy] & 2));
+                if (!dx && !dy && scene.unmatched?.size) {
+                    for (const loc of overrides.removed.get(`${sx},${sy},${serverLevel},${type}`) ?? []) {
+                        if (loc.locId === id && loc.rotation === rotation) scene.unmatched.delete(loc);
+                    }
+                }
                 if ((!overrides.added.size && !overrides.removed.size) ||
                     !isLocSuppressed(overrides, id, sx, sy, serverLevel, type, rotation)) {
                     this.addSceneLoc(scene, overrides, id, sx, sy, level, serverLevel, type, rotation, false);

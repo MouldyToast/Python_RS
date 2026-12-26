@@ -5,6 +5,7 @@ import { snapshotMapInput, createTerrainInput, mapNeighbors, minimapSquare } fro
 import { loadMap } from "../../game/MapManager.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
+import { retireUnmatchedRemovals } from "./locs.js";
 import { queueStreamMapData } from "./streaming.js";
 
 export { mapNeighbors };
@@ -133,6 +134,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
                     square.selectorReads = reads;
                     square.iconReads = data.iconReads;
                     mapManager.retainSquare(key, scene);
+                    retireUnmatchedRemovals(renderer, data.unmatchedRemovals);
                 }
                 mapManager.setMesh(key, square);
             }

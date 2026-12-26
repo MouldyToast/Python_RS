@@ -362,3 +362,16 @@ test("initial and late minimaps agree on four cropped floors, border sprites and
     assert.deepEqual(actual.reads,[]);
     assert.deepEqual(actual.minimapIcons,[[],[],[],[]]);
 });
+
+test("only known deletions absent from a complete core are retirement candidates", async () => {
+    const {retireUnmatchedRemovals} = await import("../web/render/render/locs.js");
+    const wall = {x:3202,y:3203,level:0,locId:0,shape:0,rotation:0};
+    const absent = {...wall,locId:2};
+    const entries = [wall, absent, {...wall,locId:undefined}, {...absent,x:3199}];
+    const {scene} = await shared(fixture(),{locOverrides:entries});
+    assert.deepEqual([...scene.unmatched],[absent]);
+    const host = {locOverrides:new Map(entries.map(loc =>
+        [[loc.x,loc.y,loc.level,loc.shape,loc.rotation,loc.locId ?? -1].join(","),loc]))};
+    retireUnmatchedRemovals(host,scene.unmatched);
+    assert.deepEqual([...host.locOverrides.values()],[wall,entries[2],entries[3]]);
+});

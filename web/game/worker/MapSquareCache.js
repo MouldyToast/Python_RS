@@ -61,21 +61,34 @@ export function touchesSquare([mx, my], {x, y, level, moveToX, moveToY}) {
         ((moveToX !== undefined || moveToY !== undefined) && inside(moveToX, moveToY));
 }
 
-export function completedCacheKey(input) {
-    if (!input.persistentCache || !cacheKey(input) || !input.allPlanes || !isCacheable(input) ||
-        input.minimapOnly || input.locOnly || input.doorOnly || input.farOnly || input.overrideRenderPos ||
-        input.extraLocs?.length || input.pendingChange ||
-        Object.values(input.locUpdates ?? {}).some(entries => entries.length)) return;
+// Diagnostic reason and production admission use the same decision.
+export function completedExclusion(input) {
+    if (!input.persistentCache) return "disabled";
+    if (!cacheKey(input) || !input.allPlanes) return "source";
+    if (input.worldEntity || input.instance || input.overrideRenderPos || input.farOnly) return "special";
+    if (input.minimapOnly || input.locOnly || input.doorOnly || input.locUpdate || input.locSourceUpdate) return "partial";
+    if (input.extraNpcs?.length || input.extraLocs?.length || input.residentAnimations?.size) return "extras";
+    if (input.pendingChange) return "pending";
+    for (const changes of [input.locUpdates, input.sceneLocUpdates]) {
+        for (const [kind, list] of Object.entries(changes ?? {})) {
+            if (list.length) return kind === "locAnimationOverrides" ? "animation" :
+                kind === "locOverrides" ? "removal" : kind === "extraLocs" ? "addition" : "edit";
+        }
+    }
     for (const edits of [input.locOverrides, input.locSpawns, input.terrainOverrides]) {
         for (const [key, change] of edits ?? []) {
             const [x, y, level] = String(key).split(",").map(v => v.trim() ? Number(v) : NaN);
-            if (touchesSquare(input.square, {...change, x, y, level})) return;
+            if (touchesSquare(input.square, {...change, x, y, level})) return "override";
         }
     }
     for (const id of input.mapRegionReplacements?.keys() ?? []) {
         if (!Number.isInteger(id) || id < 0 || id > 65535 ||
-            Math.abs((id >> 8) - input.square[0]) <= 1 && Math.abs((id & 255) - input.square[1]) <= 1) return;
+            Math.abs((id >> 8) - input.square[0]) <= 1 && Math.abs((id & 255) - input.square[1]) <= 1) return "region";
     }
+}
+
+export function completedCacheKey(input) {
+    if (completedExclusion(input)) return;
     // NPC templates are refreshed independently on every return. The current
     // minimap floor and uploaded texture subset do not identify all-plane geometry.
     return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, input.maxLevel,
@@ -193,7 +206,12 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                     request.result.createObjectStore("meshes");
                     request.result.createObjectStore("sizes", { keyPath: "key" });
                 };
+                let blocked = false;
                 request.onsuccess = () => {
+                    if (blocked) {
+                        request.result.close();
+                        return;
+                    }
                     request.result.onversionchange = () => {
                         request.result.close();
                         opening = undefined;
@@ -202,6 +220,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                 };
                 request.onerror = () => reject(request.error);
                 request.onblocked = () => {
+                    blocked = true;
                     globalThis.sceneProbe?.count("storage.blocked");
                     resolve(undefined);
                 };
@@ -235,7 +254,9 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
         }
     }
 
-    async function writeSquare(key, entry) {
+    async function writeSquare(key, entry, signal) {
+        if (signal?.aborted) return;
+        let cancel;
         const layer = globalThis.sceneProbe && (key.startsWith(sourcePrefix) ? "source." : "mesh.");
         const end = globalThis.sceneProbe?.span(layer + "write");
         globalThis.sceneProbe?.count(layer + "write.attempt");
@@ -245,7 +266,12 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                 globalThis.sceneProbe?.count(layer + "disabled");
                 return;
             }
+            if (signal?.aborted) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
+            cancel = () => {
+                try { tx.abort(); } catch { /* Transaction already settled. */ }
+            };
+            signal?.addEventListener("abort", cancel, {once: true});
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
             // IndexedDB clones the full entry before any filtering or transfer.
             meshes.put(entry, key);
@@ -257,7 +283,8 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             }
             if (!purged) {
                 for (const old of await requestResult(sizes.getAllKeys())) {
-                    if (!prefixes.some(prefix => old.startsWith(prefix))) drop(old);
+                    if (typeof old === "string" && /^(square|terrain|completed):/.test(old) &&
+                        !prefixes.some(prefix => old.startsWith(prefix))) drop(old);
                 }
             }
             // Bound decoded sources separately from finished squares.
@@ -277,8 +304,10 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             globalThis.sceneProbe?.count(layer + "committed");
         } catch {
             // A quota error or disabled storage must not prevent rendering.
-            globalThis.sceneProbe?.count(layer + "writeFailed");
+            cancel?.();
+            globalThis.sceneProbe?.count(layer + (signal?.aborted ? "writeCancelled" : "writeFailed"));
         } finally {
+            if (cancel) signal?.removeEventListener("abort", cancel);
             end?.();
         }
     }

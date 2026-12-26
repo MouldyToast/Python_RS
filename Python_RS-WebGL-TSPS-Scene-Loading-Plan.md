@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Stage 3 accepted for the measured Windows scenarios. Stage 4 implemented. Windows performance and visual acceptance pending.** See [current shared consumers](#implemented-consumer-boundaries) and the [Windows route](#next-action). Sections 3–5 retain the original review and source links for comparison. Stage 5 has not started.
+**Stage 4 accepted for shared consumers and measured Windows scenarios. Stage 5 in progress.** Trace `loadCompletedSquare` through storage and post-lighting chunk packing, then follow `reloadLocGeometry` through batch installation and dedicated instance and deck ownership. Compare against Stage 4 and pinned TSPS. First validate record lifetime and invalidation. Next recover eligible fragments within existing budgets. Then verify partial changes and special modes, preserving dedicated paths.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
 
@@ -534,9 +534,4 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Next action
 
-Run `py -V:3.15t browser_probe.py` once from the repository root. Open the printed URL in a **new, unsynced Edge profile**. Leave existing profiles and their IndexedDB intact. Set High, 240 FPS, distance 25, 1312 × 1266 and DPR 1 before login. Keep automatic workers, the same character, camera and origin. A new profile also starts with cold asset storage.
-
-1. Start at Lumbridge (3222,3218). Use `::tele 3212 3428`, `::tele 2965 3378`, `::tele 2272 4049` and `::tele 3222 3218`. Pause at each stop for the scene and background work to settle.
-2. Reload the **same tab and URL**, log back in and repeat before editing scenery. Confirm `bothMiss` and `restored` separately from resident reuse. A reload gives two pages in one report. The single-page comparison can say `insufficient evidence`. Compare per-page paths and transitions directly.
-3. Open a Lumbridge door, walk through, then leave and return via Varrock. Check the tapestries, rat, masks, picks and animation. Walk and run across X=3264 near Y=3229 in both directions. Change floors on stairs and return. Check bridge 12696 near 3116,3198. Use `::inst` to enter the test instance and `::instfree` to return.
-4. With the tab open, press Ctrl+C in the probe terminal. Upload only `*-compact.json` and retain `*-full.json.gz` locally. Await independent review of Windows timing and visuals and explicit authorisation before Stage 5.
+Complete Stage 5 verification against the accepted branch. Keep the owner's usual Edge profile, origin and existing browser data. Use isolated implementation fixtures for controlled misses.
