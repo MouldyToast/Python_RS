@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Stage 4 accepted. Stage 5A–5D implemented. Windows performance and visual acceptance pending.** Compare `fragmentJobs` and the player and last required requests on the same route. Keep the normal Edge profile and existing records. Stage 6 awaits independent review and explicit approval.
+**Stage 5A–5D accepted for measured Windows scenarios. Stage 6 implemented. Windows performance and visual acceptance pending.** Use the same Edge profile, storage and settings. Compare by effective priority, cache outcome and destination. Stage 7 requires independent review and explicit authorisation.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
 
@@ -33,8 +33,8 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 | Stage 3 | Accepted. Construct the private padded scene once per ordinary source attempt. |
 | Stage 4 | Accepted shared geometry, collision, initial minimap and icons. Late floors and world-map geography remain independent. |
 | Stage 5, persistence | Keep compatible completed records and distinguish dynamic exclusions, selector misses and candidate-only reads. |
-| Stage 5, chunks and modes | Reuse post-light fragments after eviction, keep compact edits worker-local and validate partial batches. Preserve dedicated instance and deck paths. Windows confirmation pending. |
-| Stage 6 | Partial. Near priority, active-grid commit, upload budget and a background slot already exist. TSPS policy switches and detail transitions need separate work. |
+| Stage 5, chunks and modes | Reuse post-light fragments after eviction, keep compact edits worker-local and validate partial batches. Preserve dedicated instance and deck paths. Accepted on the measured Windows route. |
+| Stage 6 | Implemented. Verify foreground ordering, publication and movement in Edge. The ordinary profile keeps full detail. |
 | Stage 7 | Open. Preserve all old visual, gameplay, cache and cancellation checks. Add cache-backed fixtures, repeatable controls and disposal accounting. |
 | Next session | Superseded by section 10. Server preparation and experiment removal are complete. Browser measurement is next. |
 
@@ -517,6 +517,30 @@ The real-cache 50,50 fixture displaced Lumbridge with four other squares on its 
 
 In Chromium 149 with SwiftShader, nine cold builds each used nine terrain and nine loc traversals, one allocation and release, shared collision and initial minimap. Nine completed returns each used one map job and zero construction. Both paths prepared 53,623,224 geometry bytes as before. All compared stored products matched. After restoration a door change fetched nine models. A tree edit recovered evicted chunks and reused 64/65, as did the mixed restoration. Tree model lookup still took 174.40 ms in that run. The cold request median rose from 1576.10 to 1654.66 ms and the restored median from 332.02 to 387.20 ms in these small software-rendered samples. Storage estimates did not shrink. Preserve the Windows performance gate.
 
+#### Accepted Stage 5A–5D Windows control
+
+Independent review accepted the measured scenarios in `browser-scene-20261226-125528-cd3af483-compact.json` at `7aa3eaee849306a6564f3b8bc7970d33edec3d9d`. Windows 11, free-threaded CPython 3.15.2 with GIL disabled, revision 243, cache 2796, Edge 159, RTX 3060 Ti, High, 240 FPS, 25 tiles, 1311 × 1266, DPR 1. Four automatic static, two Python asset and three browser workers. In 146.22 s, 306 requests ended with 273 ready, ten updates, nine obsolete and 14 aborted. Zero collector errors, dropped events, lost traces or transitions and no open jobs, requests or holds.
+
+All 261 restores took one integrated map job and zero construction traversals. All twelve modified or ineligible completions used nine shared terrain and nine shared scenery traversals, one private padded scene, shared collision and initial minimap, then released it. Required completed jump requests comprised 47 restores and one modified or ineligible build. There were **no successful ordinary eligible cold builds**. Use implementation fixtures for that control.
+
+| Observed ms | Stage 4 | Stage 5 |
+|---|---:|---:|
+| Render interval median / p99 | 6.945 / 13.955 | 6.945 / 7.175 |
+| CPU draw submission median | 1.730 | 1.560 |
+| Scene hold median / maximum | 437.285 / 860.765 | 256.865 / 621.945 |
+| Restored / modified request medians | 316.080 / 768.900 | 219.340 / 298.235 |
+| Required jump request median | 258.058 | 156.970 |
+| Required worker queue / round trip | 7.970 / 46.227 | 0.028 / 70.535 |
+| Execution span / completed read | 40.878 / 36.328 | 57.590 / 52.005 |
+| Upload wait / preparation to installation | 39.463 / 18.270 | 6.357 / 22.512 |
+| NPC pose p95 / p99 | 9.735 / 27.835 | 7.055 / 29.555 |
+
+Workloads differed. Worker spans, reads, preparation through installation and NPC p99 increased. Compare like paths and retain individual tails. Eligible visible draw medians in ms were 348.465 at 3212,3428, 258.490 at 2965,3378 and 109.093 at 2272,4049. Clean Lumbridge returns took 139.875 and 139.730, the modified return 499.220 versus the Stage 4 modified median of 777.805. Seven door and two loc updates had medians of 103.490 and 267.338. One mixed update took 202.710. All used the integrated map path.
+
+Stage 4 recorded 195 chunk matches and 455 misses and rebuilds. Stage 5 recorded 1,420 matches, 130 misses, ten signature rejections, 140 rebuilds and 242 evictions. That is about 91% matched, with 191,778,336 known reused bytes and 18,960,516 rebuilt. The twelve modified completions matched 642 of 780. Request 1573 / job 1574 recovered 65 persistent candidates for 50,50 after eviction, matched 63 and rebuilt two. Seed read was 40.315 ms. Geometry / loc faces / loc buffers were 296.535 / 28.965 / 7.680 ms versus prior modified-return medians of 604.473 / 309.150 / 89.423.
+
+**Open correctness question.** Requests 951 and 1642 after eviction had `eligibility.pending` and rebuilt all 65. Respectively, geometry took 812.610 / 677.280 ms, loc faces 376.940 / 327.660, loc buffers 104.770 / 101.645 and whole requests 1320.925 / 780.705. Keep the pending-change exclusion in `fragmentCacheKey`. Revisit only with evidence for safe invalidation.
+
 ### Stage 6 — Match streaming, foreground and distance policy
 
 Investigate transition 1742 (3212,3428). Last required request 1749, square 49,54, jobs 1750/1772 started at 0.2 ms, source dispatch/result at 156.8/364.7, terrain enqueue/dispatch at 396.6/410.9 and materials ready at 554.9 ms, preparation at 1077.4, install at 1119.1, publication at 1119.8 and draw at 1129.6. Background requests 1751, 1753, 1755, 1757 and 1759 installed during its wait. Measure the effect before changing upload order. Stage 2 leaves this policy alone.
@@ -528,6 +552,32 @@ Investigate transition 1742 (3212,3428). Last required request 1749, square 49,5
 3. Match `syncSceneryDetail` every 250 ms at most. Restrict to target-grid, non-entity maps, prune forgotten IDs, check upgrades first, leave 64 more tiles before downgrade, suppress loading or recently requested IDs for 10 s as applicable, and attempt one eligible change per scan. Test threshold equality, oscillation, turns, jumps, policy switches and forced full promotion.
 
 **Gate.** Measure foreground starvation, promotion delay, upload queue, redundant rebuilds, resident memory and frame tails. No persistent holes, distant picks, late playable upgrades or boundary flicker. Roll back detail policy independently of scheduling. Keep existing full rendering until promotion and disposal pass. Stop for long-route evidence.
+
+#### Stage 6 comparison and implementation
+
+Keep the [pinned client](https://github.com/RSPSApp/tsps/tree/a9988abcad324ebf8cd134a4b7540079e04939ef/client) as authority. Stage 5 timings are offsets in milliseconds. Compare waits as intervals, since concurrent work overlaps.
+
+| Transition and dependency | Materials ready | Player installed | Preparation | Required installed | Published | Eligible draw |
+|---|---:|---:|---:|---:|---:|---:|
+| 304 Varrock · 311 · 50,54 | 171.255 | 196.580 | 299.945 | 383.185 | 384.100 | 408.155 |
+| 1376 Falador · 1383 · 45,53 | 137.485 | — | 230.515 | 245.230 | 246.045 | 258.490 |
+| 1572 modified Lumbridge · surrounding | 137.870 | 439.645 | 467.525 | — | 488.975 | 499.220 |
+
+In 1376, requests 1385 and 1387 installed during the wait. The legacy background label used the outgoing active view. It cannot establish offscreen status. In 1572 the player alone could account for much of the wait. In 304 there was also a gap after player installation. Reproduce the ordering independently before assigning a cause.
+
+**6A · Foreground and publication.** [Pinned grid and readiness](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/MapManager.ts#L603-L710) and [queue snapshots](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/streaming2.ts#L193-L285) informed [MapManager](web/game/MapManager.js). The base grid, near-first admission, atomic active view, revision checks, compatible carries and camera-only stability existed. Stage 5 could still rank ready uploads by raw camera order or send an older optional request first on a busy affinity worker. With base 3176,3176, position 3212,3232, distance 60 and camera X 3260, the player gate held both neighbours. After release 51,50 beat required 49,50. The same fixture now installs 49,50 first.
+
+Use current near, visible and offscreen membership for dispatch and preparation. Keep the authoritative head when near and fall back to the player when it leaves that tier. Keep the existing 25-tile ready cap plus eight-tile margin for anchored grids. Unanchored grids require the visible footprint. [Queued work](web/game/worker/RenderDataWorkerPool.js) rechecks its tier within the assigned worker lane. Running jobs finish or observe cancellation. Pose reservation and worker counts stay unchanged. Recheck records, selectors, versions and current ownership before applying. Retry a stale snapshot by key. Hold the outgoing view until the current gating set can publish. Projected deck movement streams around the projected player instead of clamping to a stale root base. Instances suspend the root grid.
+
+**6B · Uploads and residency.** [Pinned preparation](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/streaming.ts#L302-L390) already has equivalents in [bounded preparation](web/render/render/streaming.js) and [frame processing](web/render/render/frame/render.js). Keep the head gate, ready non-head progress, incremental byte and time limits, one-square policy, cancellation disposal, held-frame processing and subsequent instance or deck turn. The stock renderer has no HD power or zone controller. As in [GameRenderer](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/GameRenderer.ts#L328-L350), the stock policy leaves `waitForVisible` off. If set, all visible squares gate publication while only near squares need full detail. Explicit scenery trimming disables retention and preloading.
+
+At publication prune outside the grid except entity-owned and retained scenery. A timed same-focus range reduction may keep the nearest ready outgoing squares within capacity after reserving grid and entity space. Keep byte and count pressure checks. Expiry, low-end mode, focus changes and suspension release retained products with active-view protection. Replacement uses existing mesh and texture ownership. The bounded minimap URL cache has a separate lifetime. Once ready, allow one offscreen start when enabled, counting previously visible jobs now outside view. Keep compatible IndexedDB records.
+
+**6C–6D · Distance.** [SceneryPolicy](web/render/SceneryPolicy.js) reads an actual plugin hook. No provider is active on the stock client. Existing render distance, performance caps and full builds therefore remain in effect. An applicable provider also supplies the LOD cutoff. On ordinary cache-backed requests beyond the strict threshold, [the loader](web/render/loader/SdMapDataLoader.js) uses static simplified models and skips full command groups, chunk lookup and storage, doors, animated groups, NPC models, interaction, surface heights, picks and minimap products. [FarMapData](web/render/loader/FarMapData.js) remaps terrain and opaque/alpha scenery into packed SD words, preserves byte offsets and aliases the retained command lists. Keep height, ground and collision products. Horizon builds never read, seed or replace completed records. Export, partial, instance and entity paths keep their existing products.
+
+The 250 ms scan checks approach first, with one attempt, 64 additional tiles of downgrade hysteresis and ten-second suppression for unresolved requests. A near requirement forces promotion independently. Discard incompatible downgrades before installation. A compact mesh cannot pass playable readiness or picking. Revert promotion independently to leave the full path in use. Retain the construction fallback and every Stage 5 exclusion.
+
+**Evidence and limits.** [Scheduling tests](tests/map-stream-policy.test.mjs) and [distance tests](tests/map-far.test.mjs) control completion order, policy changes, rapid moves, camera changes, retention, stale jobs and both thresholds. Real 2796 worker comparisons matched the accepted full and partial products, including post-eviction recovery. Cold and restored Chromium products matched Stage 5 across nine squares. Controlled horizon builds at 50,50 and 48,49 verified referenced indices, transfer and isolation. A separate browser fixture on 51,50 went from full to far and back, restoring the initial byte count and interactive products through a completed hit. The compact `scheduling` section uses retained request milestones even after trace rollover. It separates effective roles, first observed upload blockers, queue tails, materials to preparation and installation, overlapping worker jobs, preloads and detail changes. `fragmentJobs` and original priority remain available. A same-worker overlap only records concurrent intervals. Confirm causality from the detailed trace. Windows pacing, movement, graphics and disposal over longer routes remain open. Stage 7 stays closed.
 
 ### Stage 7 — Verify parity and retire superseded paths
 
@@ -576,27 +626,23 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Unresolved questions and deferred work
 
-- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the accepted Stage 4 control.
+- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the accepted Stage 5 control.
 - Confirm the resident projection across travel, edits, late floors, bridge heights and actor continuity. Check transformed neighbour seams, suppressed placements and generation changes in game.
 - Verify how often policy, asset fallback and worker reinitialisation change the effective cache path. Determine timer, memory and storage API support on the owner's browser. Leave unsupported data explicitly unknown.
 - Keep native gameplay, protocol redesign, new server caches, extra parallelism, HD materials, renderer rewrites, broad renaming and unrelated refactors outside this plan.
 
 ### Next action
 
-Use your existing normal Edge profile, usual origin and all existing storage. Keep High, 240 FPS, distance 25, 1312 × 1266 and DPR 1 where possible. Run once from the updated branch root.
+Run from the updated branch root with the normal Edge profile, origin, settings and browser storage unchanged. Keep the same window size where practical.
 
 ```powershell
 py -V:3.15t browser_probe.py
 ```
 
-1. Start at `::tele 3222 3218`. Before editing scenery, repeat the following loop twice. Wait until each view draws before the next jump.
-   - `::tele 3212 3428`
-   - `::tele 2965 3378`
-   - `::tele 2272 4049`
-   - `::tele 3222 3218`
-2. Open a Lumbridge door, walk through and repeat the loop. Close and reopen that door, repeat a tree or gate interaction and run the loop again. Watch both gate halves, walkability, picking, NPCs and animated objects.
-3. Cross X 3264 and back on foot near Y 3229. Go upstairs, return downstairs and repeat. Check roofs, icons and floor images.
-4. Enter `::inst`, move and check interactions, then `::instfree`. Repeat once to check reuse. Let the last scene settle.
-5. With the tab open, press Ctrl+C in the probe terminal. Upload only the indicated `-compact.json`. Keep `-full.json.gz` locally.
+1. Start at `::tele 3222 3218`. Before scenery edits, repeat this loop twice, waiting for each draw. Use `::tele 3212 3428`, `::tele 2965 3378`, `::tele 2272 4049`, then `::tele 3222 3218`.
+2. Walk east across X 3264 near Y 3229, turn the camera and run back. Follow the road north towards Varrock across several square boundaries. Rotate while running. Return with `::tele 3222 3218`.
+3. Jump to Varrock, then Falador and back to Lumbridge as quickly as the commands allow. Let the last view settle. Open a Lumbridge door, walk through and repeat the original four-stop loop with pauses.
+4. Go upstairs and downstairs twice. Check roofs, icons, floor images and interactions. Use `::inst`, move, turn and interact, then `::instfree`. Allow the final view to settle.
+5. With the tab open press Ctrl+C in the terminal. Send the indicated `-compact.json` and observations to independent review. Keep `-full.json.gz` locally.
 
-Compare by actual cache outcome. A warm route may produce no eligible misses. Controlled construction belongs to implementation fixtures. Stop for Stage 5 review. Foreground scheduling, preload, publication, retention and detail promotion remain deferred to Stage 6.
+Record the location and action for any pause, missing scenery, unexpected change in detail, selection failure or animation break. Compare by actual cache outcome. Stop for Windows review and explicit Stage 7 approval.
