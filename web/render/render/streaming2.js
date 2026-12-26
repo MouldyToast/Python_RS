@@ -35,9 +35,11 @@ export async function readSquare(renderer, mx, mz, required, requestSignal) {
     return scene;
 }
 
-export function ordinaryBuild(input) {
+// The worker gets an isolated snapshot. Keep the exact renderer objects
+// for onLocAnimationReady, which rejects replaced timers by identity.
+export function ordinaryBuild(input, overrides) {
     return {neighbors: [], edge: 0, minimapVars: input.sceneryVars,
-        sceneLocUpdates: input.sceneLocUpdates, locAnimationOverrides: new Map(input.locUpdates.locAnimationOverrides
+        sceneLocUpdates: input.sceneLocUpdates, locAnimationOverrides: new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]))};
 }
 
@@ -59,7 +61,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }
     const params = squareBuildInput(key, scene, instance);
     const input = ordinary && snapshotMapInput(params);
-    const build = ordinary ? ordinaryBuild(input) : params;
+    const build = ordinary ? ordinaryBuild(input, params.locUpdates.locAnimationOverrides) : params;
     const {edge, locAnimationOverrides} = build;
     let {variantKey} = build;
     // Face visibility can change in either direction as border squares enter or leave.

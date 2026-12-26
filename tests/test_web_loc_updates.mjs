@@ -312,3 +312,24 @@ test("only diagnostic batches label mixed door and loc causes separately from fu
     assert.deepEqual(host.pendingLocReloadMaps.get("51,50"),{revision:2,group:"full",groups:3});
     assert.deepEqual(host.pendingLocReloadMaps.get("52,50"),{revision:1,group:"full",groups:0});
 });
+
+test("ordinary installs start the original timer and cannot expire a newer fireplace override", async t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const {ordinaryBuild} = await import("../web/render/render/streaming2.js");
+    const {snapshotMapInput} = await import("../web/render/loader/SdMapLoaderInput.js");
+    const key = "3205,3221,0,10,0";
+    const override = {x:3205, y:3221, level:0, shape:10, rotation:0, seqId:-1, duration:2400, geometryGroup:"loc"};
+    const host = {locAnimationOverrides:new Map([[key,override]]),locAnimTimers:new Map()};
+    const live = [override];
+    const input = snapshotMapInput({locUpdates:{locAnimationOverrides:live}});
+    const build = ordinaryBuild(input,live);
+    assert.notEqual(input.locUpdates.locAnimationOverrides[0],override);
+    onLocAnimationReady(host,build.locAnimationOverrides.values());
+    assert.equal(host.locAnimTimers.size,1);
+    t.mock.timers.tick(2400);
+    assert.equal(host.locAnimationOverrides.size,0);
+    assert.equal(host.pendingLocReloadMaps.get("50,50").group,"loc");
+    host.locAnimationOverrides.set(key,{...override});
+    onLocAnimationReady(host,build.locAnimationOverrides.values());
+    assert.equal(host.locAnimTimers.size,0);
+});

@@ -454,7 +454,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const request = {...params, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
             residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))};
         const input = integrated && snapshotMapInput(request);
-        const build = integrated ? ordinaryBuild(input) : params;
+        const build = integrated ? ordinaryBuild(input, params.locUpdates.locAnimationOverrides) : params;
         const data = await (integrated ? worker.queueLoad("map", input, signal) :
             queueTerrainLoad(worker, request, signal).result);
         if (!current()) return;
