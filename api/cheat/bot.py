@@ -34,6 +34,7 @@ import logging
 import random
 
 from api.config import refs
+from engine.map.zone_loc_map import zone_items
 from api.cheat.commands import CommandError, command, _msg
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.inv_plugin.combat_equipment_ops import _update_appearance
@@ -147,12 +148,12 @@ def _charge_everything(server, bot):
 
 
 def _scan_locs(server, x, z, level, radius):
-    """One-off scan of map_loader.loc_angles for gatherable locs in range.
-    Done at spawn, not per tick — loc_angles holds every placed loc on
-    every loaded mapsquare."""
     defs = server.entity_defs.locs
     out = []
-    for (lx, lz, ll, loc_id) in server.map_loader.loc_angles:
+    nearby = (key for zx in range((x - radius) >> 3, ((x + radius) >> 3) + 1)
+              for zz in range((z - radius) >> 3, ((z + radius) >> 3) + 1)
+              for key, _ in zone_items(server.map_loader.loc_angles, zx, zz, level))
+    for lx, lz, ll, loc_id in nearby:
         if ll != level or abs(lx - x) > radius or abs(lz - z) > radius:
             continue
         d = defs.get(loc_id)

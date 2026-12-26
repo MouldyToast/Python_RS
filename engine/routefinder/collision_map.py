@@ -1,6 +1,8 @@
 """
 Zone-based collision flag storage — ported from rsmod CollisionFlagMap.kt.
 """
+from array import array
+
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS, DEFAULT_COLLISION_FLAG
 
 
@@ -12,9 +14,15 @@ class CollisionFlagMap:
     """
     ZONE_TILE_COUNT = 64  # 8x8
 
+    # ROOF is positive bit 31. Keep Python integers on unusual platforms
+    # where unsigned int is not four bytes. Each allocation copies the template.
+    _EMPTY_ZONE = array('I', [0]) * ZONE_TILE_COUNT
+    if _EMPTY_ZONE.itemsize != 4:
+        _EMPTY_ZONE = [0] * ZONE_TILE_COUNT
+
     def __init__(self):
         self._occupants = {}  # (x, z, level) -> [NPC blockers, player blockers]
-        self._zones = {}  # {zone_index: [int] * 64}
+        self._zones = {}
 
     @staticmethod
     def _zone_index(x, z, level):
@@ -58,18 +66,59 @@ class CollisionFlagMap:
         zi = self._zone_index(x, z, level)
         zone = self._zones.get(zi)
         if zone is None:
-            zone = [0] * self.ZONE_TILE_COUNT
+            zone = self._EMPTY_ZONE[:]
             self._zones[zi] = zone
-        zone[self._tile_index(x, z)] = mask
+        ti = self._tile_index(x, z)
+        try:
+            zone[ti] = mask
+        except OverflowError:
+            # Explicit -1 and removal from an absent zone produce signed
+            # masks. Preserve them exactly without taxing every tile read.
+            self._zones[zi] = zone = list(zone)
+            zone[ti] = mask
 
     def add(self, x, z, level, mask):
         zi = self._zone_index(x, z, level)
         ti = self._tile_index(x, z)
         zone = self._zones.get(zi)
         if zone is None:
-            zone = [0] * self.ZONE_TILE_COUNT
+            zone = self._EMPTY_ZONE[:]
             self._zones[zi] = zone
-        zone[ti] = zone[ti] | mask
+        try:
+            zone[ti] |= mask
+        except OverflowError:
+            self.set(x, z, level, zone[ti] | mask)
+
+    def merge_static(self, staged):
+        """Consume private static zones on the coordinator, leaving occupancy alone.
+
+        Compute overlaps in staged buffers so existing live buffers stay intact.
+        New zones transfer directly, even if every tile is walkable. Publish the
+        batch only after combining all masks, then release the staged references.
+        """
+        zones, batch = self._zones, staged._zones
+        for index, incoming in batch.items():
+            existing = zones.get(index)
+            if existing is None:
+                continue
+            if isinstance(existing, array) and isinstance(incoming, array):
+                # Both buffers use 64 native four-byte unsigned masks. OR has
+                # no carries between tiles. Reading and writing the same byte
+                # order and full width preserves the layout on either endian.
+                previous = int.from_bytes(existing, 'little')
+                if not previous:
+                    continue  # Zero adds no bits to the incoming result.
+                merged = previous | int.from_bytes(incoming, 'little')
+                view = memoryview(incoming).cast('B')
+                view[:] = merged.to_bytes(view.nbytes, 'little')
+            else:
+                # Lists preserve signed and wider masks without truncation.
+                if not isinstance(incoming, list):
+                    batch[index] = incoming = list(incoming)
+                for i, mask in enumerate(existing):
+                    incoming[i] |= mask
+        zones.update(batch)
+        batch.clear()
 
     def remove(self, x, z, level, mask):
         current = self.get_static(x, z, level)

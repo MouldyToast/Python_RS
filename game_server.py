@@ -1,7 +1,9 @@
 from engine.world import WorldState, world_scope
 import asyncio
+import os
 import socket
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -42,6 +44,23 @@ from api.config import refs
 logger = logging.getLogger("rsprox.gameserver")
 
 
+def _world_workers() -> tuple[int, str]:
+    """Select startup concurrency once. The loader validates the worker range."""
+    override = os.environ.get("PYTHON_RS_WORLD_WORKERS")
+    if override is not None:
+        return int(override), "explicit"
+
+    workers = 0
+    if hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled():
+        try:
+            cpus = getattr(os, "process_cpu_count", os.cpu_count)()
+        except (OSError, NotImplementedError):
+            cpus = None
+        if cpus is not None and cpus > 1:
+            workers = min(4, cpus)
+    return workers, "automatic"
+
+
 class GameServer(WorldState):
     """
     Core game server with a 600ms tick loop.
@@ -76,10 +95,13 @@ class GameServer(WorldState):
         # lives on it; see the `tick` property below.
         self.game_cycle: Optional[GameCycle] = None
 
-        # Collision map — loads terrain + locs from cache
-        self.map_loader = GameMapLoader(cache)
-        # Preload around default spawn (Lumbridge)
-        self.map_loader.load_area(3222, 3218, radius=80)
+        # Finish the static world before scripts, actors and network listeners.
+        loader = GameMapLoader(cache)
+        self.world_workers, self.world_worker_source = _world_workers()
+        logger.info("Static world preparation workers=%d source=%s",
+                    self.world_workers, self.world_worker_source)
+        loader.prepare_world(workers=self.world_workers)
+        self.map_loader = loader
 
         # Instance region manager (Wave 1) — owns the zone-copy map
         # read by REBUILD_REGION_V2; see api/instances/instance_region.py
@@ -131,9 +153,7 @@ class GameServer(WorldState):
         from net.huffman import load_huffman
         PlayerInfoState.huffman = load_huffman(dumps_path)
 
-        # NPC + entity systems — definitions from osrs-dumps, spawn
-        # positions from cache map file 2 (already buffered by the
-        # load_area call above), world registry shared by all players.
+        # NPC definitions and spawns share the prepared collision map.
         self.entity_defs = EntityDefs(dumps_path).load()
         # Tripwire: INV_SIZES literals vs dump.inv. Warns only.
         from engine.game.inv import verify_inv_sizes
@@ -495,7 +515,11 @@ class OsrsServer:
         self.port = port
         self.revision = revision
         self.cache = CacheStore(cache_dir)
-        self.game = GameServer(self.cache, revision)
+        try:
+            self.game = GameServer(self.cache, revision)
+        except BaseException:
+            self.cache.close()
+            raise
         self._server: Optional[asyncio.AbstractServer] = None
         self._fallback = None
         self._handlers = set()

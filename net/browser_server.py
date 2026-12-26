@@ -402,6 +402,8 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
+    "/render/loader/FarMapData.js": ("render/loader/FarMapData.js", "text/javascript; charset=utf-8"),
+    "/render/SceneryPolicy.js": ("render/SceneryPolicy.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),
     "/render/RenderDistancePolicy.js": ("render/RenderDistancePolicy.js", "text/javascript; charset=utf-8"),
     "/game/roof/RoofVisibility.js": ("game/roof/RoofVisibility.js", "text/javascript; charset=utf-8"),
@@ -1551,7 +1553,7 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
 
 @asynccontextmanager
 async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
-                        cache_dir=None, asset_workers=2, cache_only=False):
+                        cache_dir=None, asset_workers=2, cache_only=False, probe=None):
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
@@ -1559,6 +1561,8 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             workers=asset_workers, map_loader=getattr(game, "map_loader", None), cache_only=cache_only,
         )
     async def handler(ws):
+        if probe and ws.request.path == probe.path:
+            return await probe.collect(ws)
         with world_scope(game):
             await handle_browser(ws, upstream_port, modulus, game,
                                  cache_scenes.scenery_selectors if cache_scenes else None)
@@ -1568,11 +1572,18 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             path = urlsplit(request.path).path
         except ValueError:
             return handle_http(connection, request, scene_dir)
+        if probe and request.path == probe.path:
+            return probe.handshake(connection, request, origins)
+        if probe and request.path == probe.path + "/probe.mjs":
+            return probe.module(connection)
         if cache_scenes and path.startswith("/scene/"):
             cache_asset = path.startswith("/scene/cache/")
             if scene_dir is None or cache_asset:
                 return await cache_scenes.respond(connection, request)
-        return handle_http(connection, request, scene_dir, cache_scenes)
+        response = handle_http(connection, request, scene_dir, cache_scenes)
+        if probe and response is not None:
+            probe.instrument(path, response)
+        return response
 
     origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
     try:

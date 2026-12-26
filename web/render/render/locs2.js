@@ -104,7 +104,12 @@ export function scheduleLocReload(host, x, y, group = "loc") {
     const previous = pending.get(key);
     const revision = (versions.get(key) ?? 0) + 1;
     versions.set(key, revision);
-    pending.set(key, {revision, group: previous && previous.group !== group ? "full" : group});
+    const request = {revision, group: previous && previous.group !== group ? "full" : group};
+    if (globalThis.sceneProbe) {
+        // Keep the cause of a full refresh without changing its worker mode.
+        request.groups = (previous?.groups ?? 0) | (group === "door" ? 1 : group === "loc" ? 2 : 0);
+    }
+    pending.set(key, request);
     if (host.pendingLocReloadFlushTimer !== undefined) return;
     host.pendingLocReloadFlushTimer = setTimeout(() => {
         host.pendingLocReloadFlushTimer = undefined;

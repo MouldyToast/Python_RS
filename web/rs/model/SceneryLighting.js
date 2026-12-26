@@ -47,21 +47,28 @@ export function sceneryModelLights(mesh, points, mirrored, ambient = 0, contrast
         }
     }
 
-    const merged = shared ? projected.slice() : projected;
-    const mergedCounts = shared ? counts.slice() : counts;
-    const vertexLight = vertex => base + (merged[vertex] / (intensity * mergedCounts[vertex]) | 0);
-    return {
-        counts,
-        faceLights,
-        vertexLight,
-        add(index, other, otherIndex) {
-            merged[index] += other.projected[otherIndex];
-            mergedCounts[index] += other.counts[otherIndex];
-        },
-        projected,
-        light(face, vertex) {
-            if (mesh.flatFaces?.[face]) return faceLights[face];
-            return vertexLight(vertex);
-        },
-    };
+    return lighting(shared);
+
+    // The fixed-light projection belongs to the transformed model. Only
+    // the accumulated contributions from neighbours vary by placement.
+    function lighting(shared) {
+        const merged = shared ? projected.slice() : projected;
+        const mergedCounts = shared ? counts.slice() : counts;
+        const vertexLight = vertex => base + (merged[vertex] / (intensity * mergedCounts[vertex]) | 0);
+        return {
+            counts,
+            copy: () => lighting(true),
+            faceLights,
+            vertexLight,
+            add(index, other, otherIndex) {
+                merged[index] += other.projected[otherIndex];
+                mergedCounts[index] += other.counts[otherIndex];
+            },
+            projected,
+            light(face, vertex) {
+                if (mesh.flatFaces?.[face]) return faceLights[face];
+                return vertexLight(vertex);
+            },
+        };
+    }
 }

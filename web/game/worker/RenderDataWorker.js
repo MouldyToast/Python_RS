@@ -33,7 +33,9 @@ import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoade
 import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
-import { isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
+import { isDoorLocType } from "../../render/loc/SceneLocs.js";
+import { completedCacheKey, completedExclusion, fragmentCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
+    isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
     setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
 
 function textureLevels(data, size) {
@@ -137,8 +139,11 @@ async function loadSquareLocModels(square, selections, signal, residentMaterials
             }
         }
     };
+    const endModelLookup = globalThis.sceneProbe?.span("modelLookup");
     await Promise.all(Array.from({length: Math.min(ids.length, 8)}, loadModels));
     delete square.modelIds;
+    endModelLookup?.();
+    globalThis.sceneProbe?.peak("model.retained", squareModels.entries.size);
     if (!selections) return;
     const textures = new Set(square.sourceTextureIds);
     const meshTextures = new Map();
@@ -228,6 +233,7 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
         if (!model) throw new Error("Missing square model " + id);
         return renderMesh(model);
     }, 512);
+    if (globalThis.sceneProbe && squareModels) squareModels.probeLayer = "model";
     const animationLoaders = factory && {
         seqFrameLoader: factory.getSeqFrameLoader(), skeletalSeqLoader: factory.getSkeletalSeqLoader(),
     };
@@ -278,6 +284,128 @@ async function refreshNpcs({scene, level, npcTypes, textureSize, layers}, instan
     return models;
 }
 
+function terrainTransfers(result, transfer, instance, retained) {
+    transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
+        .filter(Boolean).map(array => array.buffer));
+    for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
+        if (!data) continue;
+        transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
+    }
+    transfer.push(
+        ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
+            result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
+            result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
+            result.terrainPickTileOffsets, result.terrainPickTriangles, result.terrainPickVertices, result.terrainPickPlanes]
+            .flat().filter(Boolean).map(array => array.buffer),
+        ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
+    // Instance source arrays can be reused for subsequent partial map refreshes.
+    if (!instance) transfer.push(...(result.collisionDatas ?? []).map(map => map.flags.buffer));
+    transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
+        ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
+    if (result.resident) {
+        const {terrainBorder, terrainBorderBridges, planes} = result.resident;
+        transfer.push(terrainBorder.buffer, terrainBorderBridges.buffer, ...planes.map(p => p.heights.buffer));
+    }
+    // IDB recreates subarray aliases. Keep the packed pair backing worker
+    // fragments attached for subsequent edits, transfer the other buffers.
+    const buffers = new Set(transfer);
+    if (retained?.size) {
+        buffers.delete(result.nativeScenery.vertices.buffer);
+        buffers.delete(result.nativeScenery.indices.buffer);
+    }
+    return [...buffers];
+}
+
+async function loadCompletedSquare(worker, input, signal) {
+    signal.throwIfAborted();
+    const farOnly = input.farOnly && !input.locUpdate && !input.instance && !input.worldEntity &&
+        !input.overrideRenderPos && !input.minimapOnly;
+    if (input.farOnly) input = {...input, farOnly, roofCutawayGeometry: !farOnly && input.roofCutawayGeometry};
+    const key = completedCacheKey(input);
+    const chunks = mapDataLoader.sceneChunkCache;
+    const squareId = getMapSquareId(...input.square);
+    if (farOnly) globalThis.sceneProbe?.count("detail.far");
+    else if (input.locUpdate !== "door") chunks.noteLookup(squareId);
+    else globalThis.sceneProbe?.count("chunk.excludedDoor");
+    if (input.locUpdate) globalThis.sceneProbe?.count("partial." + input.locUpdate);
+    const vars = VarManager.fromSceneryVars(input.sceneryVars);
+    if (key) {
+        const hit = await readSquare(key);
+        signal.throwIfAborted();
+        if (hit) {
+            const end = globalThis.sceneProbe?.span("mesh.validation");
+            const valid = validCompleted(hit, key, input);
+            const matches = valid && varReadsMatch(vars, hit.reads);
+            end?.();
+            if (matches) {
+                globalThis.sceneProbe?.count("mesh.accepted");
+                const {data, resident, reads, sceneryKey} = hit;
+                const transfer = [];
+                data.npcModels = await refreshNpcs({...input, scene: resident, layers: input.textureIdIndexMap},
+                    npcInstances, transfer, signal);
+                signal.throwIfAborted();
+                chunks.restore(squareId, hit.chunks, data.nativeScenery);
+                dropLoadedTextures(data, input.loadedTextureIds);
+                Object.assign(data, {resident, reads, sceneryKey});
+                return {result: data, transfer: terrainTransfers(data, transfer, false, hit.chunks)};
+            }
+            globalThis.sceneProbe?.count(valid ? "mesh.selectorMismatch" : "mesh.invalid");
+            if (valid && !chunks.chunksOf(squareId)) chunks.restore(squareId, hit.chunks, hit.data.nativeScenery);
+        }
+    } else if (globalThis.sceneProbe) {
+        globalThis.sceneProbe.count("mesh.ineligible");
+        globalThis.sceneProbe.count("eligibility." + completedExclusion(input));
+    }
+
+    // Revisit after eviction. The base record can supply candidates but
+    // never a completed hit for a modified square. Compare after lighting.
+    if (!farOnly && !key && !chunks.chunksOf(squareId)) {
+        const seed = fragmentCacheKey(input);
+        if (seed) {
+            const entry = await readSquare(seed, true);
+            signal.throwIfAborted();
+            if (entry && validCompleted(entry, seed, input))
+                chunks.restore(squareId, entry.chunks, entry.data.nativeScenery);
+            else if (entry) globalThis.sceneProbe?.count("seed.invalid");
+        }
+    }
+
+    // Only the integrated job owns this attempt. Wait for every consumer
+    // before dropping the grid, even when a later step rejects or is aborted.
+    const attempt = {input, key};
+    try {
+        globalThis.sceneProbe?.count("source.build");
+        if (input.locUpdate) globalThis.sceneProbe?.count("partial.compactSource");
+        const end = globalThis.sceneProbe?.span("sourcePrepare");
+        const source = await worker.load("square", input, signal, attempt);
+        signal.throwIfAborted();
+        const scene = source.result;
+        const {result, reads} = recordVarReads(vars, tracked => resolveScenery(scene, input.level,
+            input.sceneryVars, input.locUpdates.locAnimationOverrides, true, tracked));
+        const terrain = createTerrainInput({...input, scene, plane: result.plane, neighbors: [],
+            edgeChanged: !input.locUpdate, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
+            assignMaterial: id => input.textureIdIndexMap.get(id)});
+        if (scene.incomplete) attempt.key = undefined;
+        attempt.reads = reads;
+        attempt.sceneryKey = result.variantKey;
+        if (!input.locUpdate) attempt.resident = residentSquare(scene);
+        end?.();
+        const reply = await worker.load("terrain", terrain, signal, attempt);
+        if (input.locUpdate) reply.result.textureScrolls = scene.textureScrolls;
+        if (!scene.incomplete && attempt.scene?.unmatched?.size) {
+            reply.result.unmatchedRemovals = [...attempt.scene.unmatched];
+            globalThis.sceneProbe?.count("edit.unmatched", attempt.scene.unmatched.size);
+        }
+        return reply;
+    } finally {
+        if (attempt.endLifetime) {
+            attempt.endLifetime();
+            globalThis.sceneProbe.count("sharedBuild.released");
+        }
+        attempt.scene = attempt.border = attempt.selections = undefined;
+    }
+}
+
 export const renderDataWorker = {
     setPerformancePolicy(policy) {
         setMapSquareCacheLimit(policy.mapSquareCacheLimit);
@@ -303,7 +431,8 @@ export const renderDataWorker = {
         return {result, transfer: Array.isArray(result) ? result.map(([, geometry]) => geometry.buffer) : []};
     },
 
-    async load(operation, payload, signal) {
+    async load(operation, payload, signal, ordinary) {
+        if (operation === "map") return loadCompletedSquare(this, payload, signal);
         let result;
         let transfer = [];
         if (operation === "default-avatar") {
@@ -341,6 +470,7 @@ export const renderDataWorker = {
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
+            globalThis.sceneProbe?.count(payload.worldEntity ? "chunk.excludedDeck" : "chunk.excludedInstance");
             const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures, state.floorMaterials);
             if (payload.worldEntity) {
                 // Keep the deck's source and geometry in one worker job. Requeuing
@@ -370,13 +500,16 @@ export const renderDataWorker = {
             }
         } else if (operation === "terrain") {
             const {locSourceUpdate} = payload;
-            let locSource, sceneryKey;
+            let locSource, sceneryKey, selectorReads;
             if (locSourceUpdate) {
                 locSource = await runWithSparseRetry(workerState,
                     () => loadSquareLocs(payload.scene, locSourceUpdate, signal), signal);
                 const scene = applySquareLocs(payload.scene, locSource);
-                const {plane, variantKey} = resolveScenery(scene, payload.level, locSourceUpdate.sceneryVars,
-                    locSourceUpdate.locUpdates.locAnimationOverrides, payload.allPlanes);
+                const {result: {plane, variantKey}, reads} = recordVarReads(
+                    VarManager.fromSceneryVars(locSourceUpdate.sceneryVars), tracked =>
+                        resolveScenery(scene, payload.level, locSourceUpdate.sceneryVars,
+                            locSourceUpdate.locUpdates.locAnimationOverrides, payload.allPlanes, tracked));
+                selectorReads = reads;
                 scene.planes[payload.level] = {...plane, locPlacements: scene.planes[payload.level].locations};
                 sceneryKey = variantKey;
                 for (const [key, data] of Object.entries(locSource.textures)) {
@@ -393,17 +526,19 @@ export const renderDataWorker = {
             const { scene, level, textures, textureSize, heightMapSquares, source, locUpdate } = payload;
             const instances = locUpdate ? undefined : npcInstances;
             const squareId = getMapSquareId(...scene.square);
-            let key;
-            if (isCacheable(payload)) {
+            let key = ordinary?.key;
+            if (!ordinary && !payload.farOnly && isCacheable(payload)) {
                 try {
                     key = await terrainCacheKey(payload);
                 } catch {
                     // Exported scenes can lack Web Crypto in insecure contexts.
                 }
+                if (!key) globalThis.sceneProbe?.count("mesh.keyFailed");
                 const hit = key && await readSquare(key);
                 signal.throwIfAborted();
                 if (hit && varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), hit.reads)) {
-                    if (hit.chunks) mapDataLoader.sceneChunkCache.store(squareId, hit.chunks);
+                    globalThis.sceneProbe?.count("mesh.accepted");
+                    mapDataLoader.sceneChunkCache.restore(squareId, hit.chunks, hit.data.nativeScenery);
                     result = hit.data;
                     // Export keys omit surface materials. Recreate a missing height map
                     // only when the renderer needs a new one.
@@ -414,32 +549,45 @@ export const renderDataWorker = {
                     // Restored chunks alias the packed buffers until the next edit.
                     return {result, transfer};
                 }
-            }
+                if (hit) globalThis.sceneProbe?.count("mesh.selectorMismatch");
+            } else if (!ordinary) globalThis.sceneProbe?.count("mesh.ineligible");
             signal.throwIfAborted();
             if (payload.sceneLocUpdates && locUpdate !== "door" &&
                 scene.planes.some(plane => plane.locations.some(([id, , , shape]) => {
                     const type = scene.types[id];
                     return type && scenerySharesNormals(type, shape);
                 }))) {
+                const endBorders = globalThis.sceneProbe?.span("borders");
                 const border = await runWithSparseRetry(workerState, async () => {
                     const builder = workerState.sceneBuilder;
                     await builder.locTypeLoader.init(signal);
-                    const result = await builder.buildLocBorders(scene, payload.sceneLocUpdates, workerState.modelIndex, signal);
+                    const result = ordinary?.border ??
+                        await builder.buildLocBorders(scene, payload.sceneLocUpdates, workerState.modelIndex, signal);
                     await loadSquareLocModels(result, undefined, signal);
                     return result;
                 }, signal);
                 scene.normalBorders = [border];
+                endBorders?.();
             }
+            const endGeometry = globalThis.sceneProbe?.span("geometry");
             result = await runWithSparseRetry(workerState,
-                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures)), signal);
-            result.collisionDatas = scene.collisionDatas;
-            if (scene.terrainBorderRenderFlags) {
+                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures, ordinary?.scene)), signal);
+            endGeometry?.();
+            if (ordinary) {
+                // The worker transfers only the finished masks, after all consumers and cache writes.
+                const endCollision = globalThis.sceneProbe?.span("collision");
+                result.collisionDatas = ordinary.scene.collisionMaps;
+                globalThis.sceneProbe?.count("collision.shared");
+                endCollision?.();
+            } else if (scene.terrainBorderRenderFlags) {
+                const endCollision = globalThis.sceneProbe?.span("collision");
                 result.collisionDatas = await runWithSparseRetry(workerState, async () => {
                     const builder = workerState.sceneBuilder;
                     await builder.locTypeLoader.init(signal);
                     return builder.buildSquareCollision(scene, payload.sceneLocUpdates ?? {}, signal);
                 }, signal);
-            }
+                endCollision?.();
+            } else result.collisionDatas = scene.collisionDatas;
             if (heightMapSquares || (key && scene.terrainBorder)) {
                 result.heightMapTextureData = mapDataLoader.buildHeightMapTexture(payload);
             }
@@ -447,55 +595,54 @@ export const renderDataWorker = {
             if (result.terrainPickTileOffsets) delete result.floor;
             // TSPS persists the finished square, including its animated loc groups.
             if (!payload.instance && result.animatedLocations?.length && !result.sceneryTracks) {
-                result.sceneryTracks = await mapDataLoader.sceneryAnimations(workerState, payload, result.animatedLocations, signal);
+                const endAnimation = globalThis.sceneProbe?.span("animation");
+                result.sceneryTracks = await mapDataLoader.sceneryAnimations(workerState, payload, result.animatedLocations, signal, ordinary?.scene);
+                endAnimation?.();
             }
             const minimapImageMissing = !payload.instance && !locUpdate &&
                 (!result.minimapBlobs?.[level] || result.minimapPalette?.[level] !== getPaletteBrightness());
-            if (locUpdate !== "door" && (!payload.instance || locUpdate) &&
+            if (!payload.farOnly && locUpdate !== "door" && (!payload.instance || locUpdate) &&
                 (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
                 Object.assign(result, await runWithSparseRetry(workerState,
-                    () => loadMinimapData(workerState, payload, minimapImageMissing, signal), signal));
+                    () => loadMinimapData(workerState, payload, minimapImageMissing, signal, ordinary?.scene), signal));
                 signal.throwIfAborted();
             }
             // A cacheable build must include every material, even if this
             // renderer has already uploaded it. Filter only after the IDB clone.
             const required = key ? textures : textures.filter(([id]) => !payload.loadedTextureIds?.has(id));
+            const endMaterials = globalThis.sceneProbe?.span("materials");
             result.textures = await Promise.all(required.map(async ([id, data]) => {
                 const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
                 return [id, textureLevels(rgba, textureSize)];
             }));
+            endMaterials?.();
             signal.throwIfAborted();
-            const npcModels = await refreshNpcs(payload, instances, transfer, signal);
+            const npcModels = payload.farOnly ? new Map() : await refreshNpcs(payload, instances, transfer, signal);
             const complete = ![...npcModels.values()].some(model => !model || model.error);
+            if (ordinary) {
+                result.iconReads = result.reads ?? [];
+                result.reads = [...ordinary.reads, ...result.iconReads];
+                if (ordinary.resident) result.resident = ordinary.resident;
+                result.sceneryKey = ordinary.sceneryKey;
+            }
             if (key && shouldStore(complete, result)) {
                 const chunks = mapDataLoader.sceneChunkCache.geometryView(squareId,
                     result.nativeScenery?.vertices, result.nativeScenery?.indices);
-                const {reads = [], heightMapTextureData, ...data} = result;
-                if (source) data.heightMapTextureData = heightMapTextureData;
-                await writeSquare(key, {data, reads, chunks});
+                const {reads = [], heightMapTextureData, resident, sceneryKey, ...data} = result;
+                if (source || ordinary) data.heightMapTextureData = heightMapTextureData;
+                if (ordinary) {
+                    const entry = completedRecord({key, data, reads, chunks, resident, sceneryKey});
+                    if (validCompleted(entry, key, ordinary.input)) await writeSquare(key, entry, signal);
+                    else globalThis.sceneProbe?.count("mesh.incompleteRecord");
+                } else await writeSquare(key, {data, reads, chunks}, signal);
                 signal.throwIfAborted();
-            }
+            } else if (key) globalThis.sceneProbe?.count(complete ? "mesh.incompleteAnimation" : "mesh.incompleteNpc");
             if (key) dropLoadedTextures(result, payload.loadedTextureIds);
             result.npcModels = npcModels;
             if (!heightMapSquares) result.heightMapTextureData = new Int16Array(0);
-            transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
-                .filter(Boolean).map(array => array.buffer));
-            for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
-                if (!data) continue;
-                transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
-            }
-            transfer.push(
-                ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
-                    result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
-                    result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
-                    result.terrainPickTileOffsets, result.terrainPickTriangles, result.terrainPickVertices, result.terrainPickPlanes]
-                    .flat().filter(Boolean).map(array => array.buffer),
-                ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
-            // Instance source arrays can be reused for subsequent partial map refreshes.
-            if (!payload.instance) transfer.push(...(result.collisionDatas ?? []).map(map => map.flags.buffer));
-            transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
-                ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
-            if (locSource) Object.assign(result, {locSource, sceneryKey});
+            transfer = terrainTransfers(result, transfer, payload.instance);
+            if (locSource) Object.assign(result, {locSource, sceneryKey, iconReads: result.reads,
+                reads: [...selectorReads, ...(result.reads ?? [])]});
         } else if (operation === "scenery-animations") {
             result = await mapDataLoader.sceneryAnimations(workerState, payload, payload.locations, signal);
             transfer = [...new Set(result.flatMap(track => track.geometry
@@ -541,7 +688,8 @@ export const renderDataWorker = {
         } else if (operation === "square") {
             const { url, required } = payload;
             const updates = payload.locUpdates;
-            const key = isCacheable(payload) && workerState.sceneBuilder && cacheKey(payload);
+            const key = !ordinary && isCacheable(payload) && workerState.sceneBuilder && cacheKey(payload);
+            if (!ordinary && !key) globalThis.sceneProbe?.count("source.ineligible");
 
             try {
                 if (key) {
@@ -553,7 +701,8 @@ export const renderDataWorker = {
                     }
                 }
                 if (payload.square) {
-                    result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1]}, signal);
+                    result = await mapDataLoader.load(workerState, {mapX: payload.square[0], mapY: payload.square[1],
+                        ordinary}, signal);
                 } else {
                     const response = await fetch(url, {signal});
                     if (response.ok) {
@@ -572,6 +721,10 @@ export const renderDataWorker = {
                         workerState.sceneBuilder.blendSquareUnderlays(result, materials.components);
                     }
                     let selections;
+                    if (ordinary) {
+                        selections = ordinary.selections;
+                        ordinary.selections = undefined;
+                    }
                     if (result.workerLocs) {
                         const builder = workerState.sceneBuilder;
                         await builder.locTypeLoader.init(signal);
@@ -579,10 +732,23 @@ export const renderDataWorker = {
                         signal.throwIfAborted();
                         selections = builder.decodeLocs(result, data, workerState.modelIndex, updates);
                         if (result.workerShadows) {
+                            const endShadows = globalThis.sceneProbe?.span("shadows");
                             await builder.buildSquareShadows(result, signal);
+                            endShadows?.();
                             delete result.workerShadows;
                         }
                         delete result.workerLocs;
+                    }
+                    // Keep every placement for collision, picking and selector
+                    // reads. Only the door group needs models or new materials.
+                    if (ordinary?.input.locUpdate === "door") {
+                        const ids = new Set();
+                        for (const [key, selection] of selections) {
+                            if (isDoorLocType(result.types[Math.floor(key / 64)])) {
+                                for (const id of selection.models) ids.add(id);
+                            } else selections.delete(key);
+                        }
+                        result.modelIds = [...ids];
                     }
                     if (result.modelIds) await loadSquareLocModels(result, selections, signal);
                     if (result.sourceTextureIds) {
@@ -593,7 +759,7 @@ export const renderDataWorker = {
                 }
                 if (key && result && !signal.aborted) {
                     result.sourceCacheKey = key;
-                    await writeSquare(key, {data: result});
+                    await writeSquare(key, {data: result}, signal);
                 }
                 if (signal.aborted) return;
             } catch (error) {
@@ -609,6 +775,7 @@ export const renderDataWorker = {
 
 if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, payload}}) => {
     if (operation === "cancelLoad") return renderDataWorker.cancelLoad(id);
+    globalThis.sceneProbe?.receive(id, operation);
     try {
         let reply;
         switch (operation) {
@@ -637,9 +804,13 @@ if (typeof self !== "undefined") self.onmessage = async ({data: {id, operation, 
             }
             default: throw new Error("Unknown render worker operation.");
         }
-        self.postMessage({id, result: reply?.result}, reply?.transfer ?? []);
+        const message = {id, result: reply?.result};
+        if (globalThis.sceneProbe) message.probe = globalThis.sceneProbe.reply(id, reply);
+        self.postMessage(message, reply?.transfer ?? []);
     } catch (error) {
-        self.postMessage({id, error: error.message});
+        const message = {id, error: error.message};
+        if (globalThis.sceneProbe) message.probe = globalThis.sceneProbe.reply(id, undefined, true);
+        self.postMessage(message);
     } finally {
         if (operation === "load") mapBuilds.delete(id);
     }

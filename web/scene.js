@@ -1,4 +1,5 @@
-import { Scene } from "./rs/scene/Scene.js";
+import { VarManager } from "./rs/config/vartype/VarManager.js";
+import { recordVarReads, touchesSquare, varReadsMatch } from "./game/worker/MapSquareCache.js";
 import { sampleHeightAtExactPlane } from "./render/render/terrain/pick.js";
 import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./render/render/worldEntity.js";
 import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
@@ -46,7 +47,9 @@ import { computeFrameRoofPlaneLimit } from "./render/render/camera/roof.js";
 import { roofRangeVisible } from "./render/RoofCutaway.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads } from "./render/render/streaming.js";
-import { mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
+import { snapshotMapInput } from "./render/loader/SdMapLoaderInput.js";
+import { retireUnmatchedRemovals } from "./render/render/locs.js";
+import { ordinaryBuild, mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { installOrbit } from "./camera.js";
@@ -180,17 +183,20 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const packedAttribute = gl.getAttribLocation(program, "packedTerrain");
     gl.vertexAttribI4ui(packedAttribute, 0, 0, 0, 0);
     const textureSize = assets.textureSize;
+    globalThis.sceneProbe?.settings(renderer, gl, drawBackend, textureSize, smoothTerrain);
     gl.uniform1i(gl.getUniformLocation(program, "foliageTextures"), 1);
     const foliageLayerUniform = gl.getUniformLocation(program, "foliageLayer");
     const mapManager = new MapManager(center, {
         clientState, client: renderer.osrsClient, signal, readSquare, installSquare, hasTerrain,
+        completedSquares: clientManifest.source === "cache" && !!assets.textureIds && !center,
         releaseMesh: (mesh, replacement) => mesh.delete(replacement),
         onDraw: scheduleDraw,
         getLocRevision: key => renderer.locMapRevisions.get(key) ?? 0,
         canReuseMap: (key, source, mesh) =>
             mesh.locRevision === (source.locRevision ?? 0) &&
-            (mesh.reloadVersion === renderer.locReloadVersions?.get(key) ||
-                renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key)),
+            (renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key) ||
+                mesh.reloadVersion === renderer.locReloadVersions?.get(key) &&
+                (!mesh.selectorReads || varReadsMatch(VarManager.fromSceneryVars(sceneryVars), mesh.selectorReads))),
         needsBorderUpdate,
     });
     const { terrain, recentSquares } = mapManager;
@@ -344,11 +350,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (layers.has(id)) return;
         const layer = textureIdIndexMap.get(id);
         if (layer === undefined) return;
+        const endTexture = globalThis.sceneProbe?.span("textureSubmit");
         for (const [mip, rgba] of levels.entries()) {
             const size = textureSize >> mip;
             gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mip, 0, 0, layer, size, size, 1,
                 gl.RGBA, gl.UNSIGNED_BYTE, rgba);
         }
+        endTexture?.();
+        globalThis.sceneProbe?.count("texture.bytes", levels.reduce((n, rgba) => n + rgba.byteLength, 0));
         layers.set(id, layer);
         const scroll = scrolls?.[id];
         if (scroll) {
@@ -370,16 +379,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function squareBuildInput(key, scene, instance, locSourceUpdate) {
         const level = renderer.getPlayerRawPlane();
         const [mx, mz] = scene.square;
-        const cacheLocBorders = !instance && clientManifest.source === "cache" && !!scene.terrainBorderBridges;
+        const cacheLocBorders = !instance && clientManifest.source === "cache" && (scene.pendingBuild || !!scene.terrainBorderBridges);
         const neighbors = cacheLocBorders ? [] : mapNeighbors(scene.square, instance?.sources ?? recentSquares);
         let sceneLocUpdates;
         if (cacheLocBorders) {
             // Cache eligibility covers the full source border, including its
             // outer tile even when decodeLocs skips placements there.
-            const size = Scene.MAP_SQUARE_SIZE, border = Scene.MAP_SQUARE_BORDER_SIZE;
-            const inScene = ({x, y}) => !Number.isInteger(x) || !Number.isInteger(y) ||
-                (x >= mx * size - border && x < (mx + 1) * size + border &&
-                 y >= mz * size - border && y < (mz + 1) * size + border);
+            const inScene = loc => touchesSquare(scene.square, loc);
             sceneLocUpdates = Object.fromEntries(Object.entries(renderer.getLocUpdates())
                 .map(([key, entries]) => [key, entries.filter(inScene)]));
         }
@@ -387,12 +393,21 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const overrides = instance
             ? (instance.locAnimationOverrides ?? []).filter(loc => (loc.x >> 6) === mx && (loc.y >> 6) === mz)
             : renderer.getLocUpdates(mx, mz).locAnimationOverrides;
-        const { plane, variantKey: sceneryKey } = locSourceUpdate ? {plane: scene.planes[level]}
-            : resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance);
+        if (scene.pendingBuild) {
+            return {square: scene.square, level, maxLevel: 3, persistentCache: true, allPlanes: true,
+                pendingChange: renderer.pendingLocReloadMaps?.has(key) || mapManager.pendingLocReloads.has(key),
+                locUpdates: renderer.getLocUpdates(mx, mz), sceneLocUpdates, sceneryVars,
+                textureIdIndexMap, textureSize, loadedTextureIds: new Set(layers.keys()), smoothTerrain,
+                minimizeDrawCalls: !drawBackend.supportsMultiDraw, roofCutawayGeometry: renderer.roofCutawayGeometry};
+        }
+        const resolve = tracked => resolveScenery(scene, level, sceneryVars, instance ? [] : overrides, !instance, tracked);
+        const {result, reads} = locSourceUpdate ? {result: {plane: scene.planes[level]}}
+            : instance ? {result: resolve()} : recordVarReads(VarManager.fromSceneryVars(sceneryVars), resolve);
+        const {plane, variantKey: sceneryKey} = result;
         const variantKey = JSON.stringify([sceneryKey, scene.locRevision, neighbors.map(s => s?.locRevision), overrides, sceneLocUpdates]);
         const locAnimationOverrides = new Map(overrides
             .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
-        return {key, scene, level, plane, neighbors, edge, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
+        return {key, scene, level, plane, neighbors, edge, reads, variantKey, locAnimationOverrides, sceneLocUpdates, minimapVars: sceneryVars,
             borderScenery, layers, assignMaterial, textureIdIndexMap, textureSize, smoothTerrain,
             minimizeDrawCalls: !drawBackend.supportsMultiDraw, allPlanes: true, roofCutawayGeometry: renderer.roofCutawayGeometry};
     }
@@ -421,7 +436,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     async function reloadLocGeometry(key, scene, current, signal, square, locUpdate, instance, beforeApply = nextMapFrame, locRevision = scene.locRevision) {
         let locSourceUpdate;
-        if (!instance && scene.locRevision !== locRevision) {
+        // Compact residents have no decoded models. Keep the source and all
+        // intermediate products on the square's worker, even on the first edit.
+        const integrated = !instance && scene.compact;
+        if (!integrated && !instance && scene.locRevision !== locRevision) {
             const [mx, mz] = scene.square;
             if (clientManifest.source === "cache" && assets.textureIds) {
                 locSourceUpdate = {locRevision, locUpdates: renderer.getLocUpdates(mx, mz),
@@ -432,33 +450,56 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
         }
         const reloadVersion = renderer.locReloadVersions?.get(key);
-        const build = squareBuildInput(key, scene, instance, locSourceUpdate);
-        const {result} = queueTerrainLoad(worker, {...build, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
-            residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal);
-        const data = await result;
+        const params = squareBuildInput(key, integrated ? {...scene, pendingBuild: true} : scene, instance, locSourceUpdate);
+        const request = {...params, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
+            residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))};
+        const input = integrated && snapshotMapInput(request);
+        const build = integrated ? ordinaryBuild(input, params.locUpdates.locAnimationOverrides) : params;
+        const data = await (integrated ? worker.queueLoad("map", input, signal) :
+            queueTerrainLoad(worker, request, signal).result);
         if (!current()) return;
-        await beforeApply();
-        if (!current()) return;
-        if (data.locSource) {
-            scene = applySquareLocs(scene, data.locSource);
+        const reads = [...(build.reads ?? []), ...(data.reads ?? [])];
+        const valid = () => current() && (instance || varReadsMatch(VarManager.fromSceneryVars(sceneryVars), reads));
+        if (await beforeApply(valid) === false || !valid()) {
+            if (!instance && current()) renderer.reloadMultiLocSquare(...scene.square, "full");
+            return;
+        }
+        if (integrated || data.locSource) {
+            scene = integrated ? {...scene, locRevision, textureScrolls: data.textureScrolls} :
+                applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
                 build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
                 build.sceneLocUpdates]);
         }
         for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
+        const endPartial = globalThis.sceneProbe?.span("partialInstall");
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
             installLocAnimations);
+        if (integrated) {
+            retireUnmatchedRemovals(renderer, data.unmatchedRemovals);
+            if (square.reloadVersion !== reloadVersion || square.locRevision !== locRevision) {
+                renderer.registerMinimapSource(square, {scene: {square: scene.square},
+                    sceneLocUpdates: build.sceneLocUpdates, neighbors: []});
+            }
+        }
         registerMinimapData(renderer, square, data);
         if (data.minimapIcons) renderer.osrsClient?.onMinimapRender?.(true);
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         square.locAnimationOverrides = build.locAnimationOverrides;
         square.locRevision = scene.locRevision ?? 0;
+        if (!instance) {
+            // Door-only work leaves the installed minimap and its selectors intact.
+            if (locUpdate !== "door") square.iconReads = data.iconReads ?? data.reads;
+            square.selectorReads = locUpdate === "door" ? [...reads, ...(square.iconReads ?? [])] : reads;
+        }
         square.sceneryVars = build.minimapVars;
         square.reloadVersion = reloadVersion;
         // Keep the resident terrain edge. A later terrain stream can install newly loaded borders.
         if (square.edge === build.edge) square.variantKey = build.variantKey;
         if (instance) square.bytes += bytes;
         else mapManager.addMeshBytes(key, square, bytes);
+        endPartial?.();
+        globalThis.sceneProbe?.install(data, square, signal, key);
         renderer.onLocAnimationReady(build.locAnimationOverrides.values());
         scheduleDraw();
         return scene;
@@ -780,6 +821,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function getSquareNpcBundles(scene, worldViewId) {
+        if (scene.farOnly) return [];
         let bundles = npcBundles.get(scene);
         if (!bundles) {
             const deckView = worldViewId === undefined ? undefined : worldViews().getWorldView(worldViewId);
@@ -859,6 +901,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (!current()) return;
             entry.buffer = gl.createBuffer();
             uploadActor(entry.buffer, geometry, undefined, opaqueEnd, type);
+            globalThis.sceneProbe?.event("actorReady", {bundled: !!built, animated: !!entry.animationReady, bytes: geometry.byteLength});
             scheduleDraw();
         } catch (error) {
             if (current() && error.name !== "AbortError") {
@@ -997,13 +1040,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         view = updateCameraFollow(renderer, controls.orbit, position, y, baseX, baseZ,
             canvas.width / canvas.height, frameCycle);
         const eye = view.ray(0, 0).eye;
-        const squareReady = instanceHost.instance
+        let squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
             : mapManager.isSquareDrawnAt(position.x + 0.5, position.z + 0.5);
         const frameDistance = updateMapStreaming(renderer, position, eye[0] + baseX + 32, eye[2] + baseZ + 32,
-            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid);
+            !!instanceHost.instance || clientState?.inInstance, refreshMapGrid, isDeckActor(local));
         refreshMapGrid = false;
+        if (!instanceHost.instance && mapManager.isWaitingForFullScene()) squareReady = false;
         if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
+            globalThis.sceneProbe?.draw(mapManager, squareReady, true);
             renderer.interactionView = undefined;
             renderer.osrsClient.sceneGeometry = undefined;
             renderer.osrsClient.runMouseFollowingTimers();
@@ -1259,6 +1304,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             combatOverlay.flush(program, canvas.width, canvas.height);
         });
         if (renderer.worldImageMasked) maskWorldImage(gl);
+        globalThis.sceneProbe?.draw(mapManager, squareReady, false, renderer.worldImageMasked, instanceHost.instance, level, controls, position);
         return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
@@ -1342,9 +1388,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             void beginLocReloadBatch(batch, (key, request, beforeApply) =>
                 mapManager.reloadLocGeometry(key, request, key => renderer.locReloadVersions.get(key),
                     (id, source, current, signal, square, group, locRevision) =>
-                        reloadLocGeometry(id, source, current, signal, square, group, undefined, beforeApply, locRevision), local).catch(error => {
-                    console.warn("Could not refresh loc geometry", error);
-                }), nextMapFrame);
+                        reloadLocGeometry(id, source, current, signal, square, group, undefined, beforeApply, locRevision), local), nextMapFrame).catch(error => {
+                console.warn("Could not refresh loc geometry", error);
+                mapManager.refreshGrid();
+            });
         }
     };
     renderer.canvasResizeListeners.add(scheduleDraw);

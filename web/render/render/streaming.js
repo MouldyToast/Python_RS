@@ -12,6 +12,7 @@ export async function queueStreamMapData(host, data, current, mapId, apply, {ins
     if (!current()) return false;
     const queued = Promise.withResolvers();
     const pending = instance ? host.mapsToLoad : host.pendingStreamMaps;
+    globalThis.sceneProbe?.upload(data, "uploadQueue", {depth: pending.length, instance});
     pending.push({data, mapId, current, apply, resolve: queued.resolve, reject: queued.reject});
     onQueued?.();
     host.scheduleDraw();
@@ -31,10 +32,13 @@ export function applyReadyStreamGenerationBatch(host) {
         next.resolve(false);
     }
     const order = host.mapManager.getGridMapIdsSnapshot();
-    const first = order[0];
+    const first = host.mapManager.foreground?.length === 0 ? undefined : order[0];
     const playerChunkReady = first === undefined || host.mapManager.isStreamMapReady(first) ||
         pending.some(next => next.mapId === first);
-    if (!playerChunkReady) return 0;
+    if (!playerChunkReady) {
+        globalThis.sceneProbe?.blocked?.(host.mapManager, pending, first);
+        return 0;
+    }
     const startedAt = performance.now();
     let applied = 0;
     if (pending.length > 1) {
@@ -43,6 +47,7 @@ export function applyReadyStreamGenerationBatch(host) {
     }
     while (pending.length) {
         if (applied && (getPerformancePolicy().oneMapSquarePerFrame || performance.now() - startedAt >= 4)) break;
+        if (pending.length > 1) globalThis.sceneProbe?.blocked?.(host.mapManager, pending, first, pending[0]);
         const next = takePreparedQueuedMap(host, pending);
         if (!next || !applyQueuedMap(next)) break;
         applied++;
@@ -72,7 +77,9 @@ export function takePreparedQueuedMap(host, pending = host.mapsToLoad) {
 
 export function applyQueuedMap(next) {
     try {
+        const start = globalThis.sceneProbe && performance.now();
         next.apply();
+        globalThis.sceneProbe?.upload(next.data, "applied", {ms: performance.now() - start});
         next.resolve(true);
         return true;
     } catch (error) {

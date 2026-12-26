@@ -105,7 +105,7 @@ class LocTeleports(PluginScript):
             destination = self.catalog.recorded_destination(info, action, position)
         if destination is None and partner is not None:
             destination = find_partner_pos(
-                self.map_loader.loc_angles, partner, info["x"], info["z"], self.map_loader,
+                self.map_loader.loc_angles, partner, info["x"], info["z"],
             )
         if destination is not None:
             telejump(session, *destination)

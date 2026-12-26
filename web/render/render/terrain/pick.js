@@ -130,7 +130,7 @@ export function pickSceneTerrain(host, ray, uncut = false) {
     const selectLimit = uncut ? roofPlaneLimit : Math.min(host.getPlayerRawPlane?.() ?? roofPlaneLimit, roofPlaneLimit);
     const decks = uncut ? [] : host.interactionView?.deckSquares ?? [];
     for (const square of [...visibleMaps.slice(0, visibleMapCount), ...decks]) {
-        if (uncut && (square.farOnly || square.interactionPlane >= 0)) continue;
+        if (square.farOnly || (uncut && square.interactionPlane >= 0)) continue;
         const moving = square.worldViewId !== undefined;
         const effectiveRay = getWorldEntityAdjustedTerrainRay(host, ray, square);
         if (!effectiveRay) continue;

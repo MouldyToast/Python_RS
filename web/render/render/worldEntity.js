@@ -75,6 +75,7 @@ export async function loadWorldEntityScene(host, view, context, now) {
         }
         const locs = host.worldEntityLocs.get(id);
         const locUpdates = locs && getLocUpdates(locs);
+        globalThis.sceneProbe?.view(signal, "entity", id, view.baseX >> 3, view.baseY >> 3);
         const {squares: sources, mapData} = await context.workerPool.queueLoad("instance-terrain", {
             instance: {templateChunks: deckTemplates(view), regionX: view.baseX >> 3, regionY: view.baseY >> 3},
             worldEntity: true, sceneryVars: context.sceneryVars(), locUpdates,
@@ -103,6 +104,7 @@ export async function loadWorldEntityScene(host, view, context, now) {
             console.warn("Could not load world entity scene", id, error);
         }
     } finally {
+        globalThis.sceneProbe?.mark(signal, "viewEnd", {installed: overlay.meshes === meshes, aborted: signal.aborted});
         if (overlay.meshes !== meshes) releaseMeshes(meshes);
         overlay.loading = false;
         if (current()) context.scheduleDraw();

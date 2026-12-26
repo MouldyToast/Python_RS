@@ -163,3 +163,54 @@ test("the worker awaits complete material storage and restores only matching, cu
     await assert.rejects(load(invalid), /texture dimensions/);
     assert.equal(writes, 1);
 });
+
+test("storage write aborts during admission, quota failures remain nonfatal and blocked handles close", async t => {
+    const prior = globalThis.IDBKeyRange;
+    globalThis.IDBKeyRange = {bound: () => ({})};
+    t.after(() => { globalThis.IDBKeyRange = prior; });
+    function request(result) {
+        const r = {result};
+        queueMicrotask(() => r.onsuccess());
+        return r;
+    }
+    let aborts = 0, writes = 0, blocked, closed = 0;
+    const start = Promise.withResolvers();
+    const db = {transaction() {
+        const tx = {
+            objectStore: () => ({
+                put() {
+                    if (++writes === 3) throw new DOMException("quota", "QuotaExceededError");
+                },
+                getAllKeys: () => request([]),
+                count() {
+                    start.resolve();
+                    return request(0);
+                },
+            }),
+            abort() {
+                aborts++;
+                setImmediate(() => tx.onabort?.());
+            },
+        };
+        return tx;
+    }};
+    const cache = createMapSquareCache({open: () => request(db)});
+    const controller = new AbortController();
+    const key = cacheKey({square:[50,50]});
+    const writing = cache.writeSquare(key, {}, controller.signal);
+    await start.promise;
+    controller.abort();
+    await writing;
+    assert.ok(aborts);
+    await cache.writeSquare(key, {}, controller.signal);
+    assert.equal(writes,2);
+    await cache.writeSquare(key, {});
+    assert.equal(writes,3);
+    const unavailable = createMapSquareCache({open: () => (blocked = {})});
+    const read = unavailable.readSquare(key);
+    blocked.onblocked();
+    assert.equal(await read,undefined);
+    blocked.result = {close(){ closed++; }};
+    blocked.onsuccess();
+    assert.equal(closed,1);
+});

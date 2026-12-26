@@ -39,6 +39,7 @@ export class Renderer {
             frame = undefined;
             const limit = this.getEffectiveFpsLimit();
             const delta = time - (lastCallback ?? time);
+            const sample = globalThis.sceneProbe?.callback(this, time, limit);
             lastCallback = time;
             if (limit !== previousLimit) {
                 framePacingDebtMs = 0;
@@ -47,6 +48,7 @@ export class Renderer {
                 const budget = 1000 / limit;
                 framePacingDebtMs = Math.min(budget * 2, framePacingDebtMs + delta);
                 if (framePacingDebtMs < budget) {
+                    globalThis.sceneProbe?.frame(sample, time);
                     schedule();
                     return;
                 }
@@ -54,7 +56,9 @@ export class Renderer {
             }
 
             this.stats.update(time);
+            const start = globalThis.sceneProbe && performance.now();
             const next = render(time);
+            globalThis.sceneProbe?.frame(sample, time, start, next, this.stats.frameTimeFps);
             if (frame !== undefined || stopped || !Number.isFinite(next)) return;
             if (next <= time) schedule();
             else idleTimer = setTimeout(schedule, Math.max(0, next - performance.now()));

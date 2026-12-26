@@ -171,7 +171,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(build_tick.call_args.kwargs["include_tick_end"])
         self.assertEqual([entry.args[0] for entry in player.packet_writer.send_raw.call_args_list],
                          [ServerProt.REBUILD_NORMAL_V3, ServerProt.SERVER_TICK_END])
-        map_loader.load_area.assert_called_once_with(x, z, radius=80)
+        map_loader.load_area.assert_not_called()
         self.assertEqual(player.ticks_sent, 1)
         calls = output.mock_calls
         self.assertLess(calls.index(call.writer.write(b"rebuild")),

@@ -53,6 +53,15 @@ export function getLocUpdates(host, mapX, mapY) {
     };
 }
 
+// Called only after installing the matching square revision. Preserve any
+// replacement or unknown slot until a later complete build proves it absent.
+export function retireUnmatchedRemovals(host, removals) {
+    for (const {x, y, level, shape, rotation, locId} of removals ?? []) {
+        const key = `${locKey(x, y, level, shape)},${rotation},${locId}`;
+        if (host.locOverrides.delete(key)) globalThis.sceneProbe?.count("edit.retired");
+    }
+}
+
 export function clearLocAnimation(host, x, y, level, shape, rotation) {
     const key = `${locKey(x, y, level, shape)},${rotation}`;
     clearTimeout(host.locAnimTimers.get(key));

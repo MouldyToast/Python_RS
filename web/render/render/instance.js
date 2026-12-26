@@ -17,6 +17,7 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
     clearTimeout(instance.locRebuildTimer);
     instance.locRebuildTimer = undefined;
     const build = ++instance.started;
+    const probeId = globalThis.sceneProbe?.view(instance.controller.signal, "instance", build, regionX, regionY);
     instance.pending++;
     const signal = instance.controller.signal;
     const current = () => !signal.aborted && build > instance.applied;
@@ -35,11 +36,13 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
             if (square.hasTemplate) await host.installSquare(key, square, current, signal, {sources, meshes, locAnimationOverrides: locUpdates?.locAnimationOverrides});
         }
         if (!current()) return;
+        globalThis.sceneProbe?.publishInstance(instance, build, probeId);
         replaceSceneWithInstance(host, instance, build, sources, meshes, minimapMap);
         installed = true;
     } catch (error) {
         if (current()) throw error;
     } finally {
+        globalThis.sceneProbe?.event("viewEnd", {id: probeId, installed, aborted: signal.aborted});
         if (!installed) releaseMeshes(meshes);
         if (--instance.pending === 0 && !instance.applied) instance.ready.resolve(false);
     }
@@ -97,6 +100,7 @@ export async function scheduleInstanceLocUpdate(host, batch) {
     try {
         const residentAnimations = group === "loc" ? new Set([...displayed.meshes.values()]
             .flatMap(square => square.locTracks.map(track => track.geometryKey))) : undefined;
+        globalThis.sceneProbe?.view(signal, "instanceEdit", instance.applied, regionX, regionY);
         const updates = await host.workerPool.queueLoad("instance-terrain", {
             instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars,
             locUpdates, locUpdate: group, residentAnimations,
@@ -143,6 +147,7 @@ export async function scheduleInstanceLocUpdate(host, batch) {
     } catch (error) {
         if (current()) throw error;
     } finally {
+        globalThis.sceneProbe?.mark(signal, "viewEnd", {aborted: signal.aborted});
         if (instance.locReload === pending) instance.locReload = undefined;
     }
 }

@@ -132,7 +132,7 @@ export function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
     return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
 }
 
-export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false) {
+export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false, tracked) {
     const overrides = locAnimationOverrides.length
         ? locOverridesBySlot({locAnimationOverrides}, scene.square[0] * 64, scene.square[1] * 64)
         : undefined;
@@ -154,7 +154,8 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
                 continue;
             }
             const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
-            const index = varbit !== null ? (varbits[varbit] ?? 0) : varp !== null ? (varps[varp] ?? 0) : -1;
+            const index = varbit !== null ? (tracked?.getVarbit(varbit) ?? varbits[varbit] ?? 0)
+                : varp !== null ? (tracked?.getVarp(varp) ?? varps[varp] ?? 0) : -1;
             const target = choices[index] ?? fallback;
             variants.push(target);
             const modelIds = models[target];

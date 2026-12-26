@@ -1,6 +1,7 @@
 // Adapted from TSPS. See web/runelite/LICENSE-TSPS.
 import { multiLocVariants, multiLocVarps } from "../render/loc/MultiLocVarps.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
+import { varReadsMatch } from "./worker/MapSquareCache.js";
 import { Renderer } from "./render/Renderer.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 
@@ -11,11 +12,27 @@ export class GameRenderer extends Renderer {
         this.playerRenderState = {fraction: 1};
     }
 
+    syncMapStreamingPolicy(settings) {
+        // Stock renderer. There is no HD zone streaming or power controller.
+        const trim = settings?.trimOffscreenScenery;
+        this.mapManager.setStreamingPolicy(trim === true ? {
+            concurrency: Infinity, waitForVisible: false, preloadOffscreen: false, retainOffscreen: false,
+        } : undefined);
+    }
+
     changedVarps = new Set();
     multiLocBuilds = new WeakMap();
 
     // Browser ticks carry sparse scenery selectors independently of the queued UI packets.
     updateSceneryVars(previous, next) {
+        // Tile ids alone cannot reveal suppressed transforms or icon-only reads.
+        const vars = VarManager.fromSceneryVars(next);
+        if (!this.instanceHost?.instance) {
+            for (const map of this.mapManager?.terrain?.values() ?? []) {
+                if (map.selectorReads && !varReadsMatch(vars, map.selectorReads))
+                    this.reloadMultiLocSquare(map.x >> 6, map.z >> 6, "full");
+            }
+        }
         const loader = this.osrsClient.cs2Vm?.varManager?.varBitTypeLoader;
         for (const kind of ["varps", "varbits"]) {
             const before = previous[kind] ?? {}, after = next[kind] ?? {};
@@ -63,6 +80,7 @@ export class GameRenderer extends Renderer {
 
     registerMinimapSource(square, input) {
         this.minimapSources.set(square, input);
+        if (globalThis.sceneProbe) globalThis.sceneProbe.owners.set(input.scene, square);
         this.minimapRequests.delete(square);
     }
 
@@ -84,14 +102,21 @@ export class GameRenderer extends Renderer {
             !this.minimapView?.instanceMap && manager.terrain.get(key) === square;
         let requests = this.minimapRequests.get(square);
         if (!requests) this.minimapRequests.set(square, requests = new Map());
-        if ((requests.get(level) ?? 0) > Date.now()) return;
+        if ((requests.get(level) ?? 0) > Date.now()) {
+            globalThis.sceneProbe?.count("minimap.suppressed");
+            return;
+        }
         requests.set(level, Infinity);
         const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
             this.minimapRequests.get(square) === requests && attached();
         try {
             const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
-            if (!isCurrent()) return;
+            if (!isCurrent()) {
+                globalThis.sceneProbe?.upload(result, "floorDiscard", {key, level});
+                return;
+            }
             if (result?.blob && result.brightness === this.osrsClient.brightness) {
+                globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
                 this.osrsClient.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
                 this.osrsClient.onMinimapRender?.(true);
                 return;

@@ -5,6 +5,9 @@ const TERRAIN_FORMAT = 53; // Complete texture levels, selector reads and packed
 const CACHE_FORMAT = 11;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
 const terrainPrefix = `terrain:${gameCache.revision}:${gameCache.cache}:v${TERRAIN_FORMAT}:`;
+// Separate namespace. Legacy terrain records require an already decoded source.
+const completedPrefix = `completed:${gameCache.revision}:${gameCache.cache}:v1:`;
+const prefixes = [sourcePrefix, terrainPrefix, completedPrefix];
 export let MAX_SQUARES = 256;
 
 export function setMapSquareCacheLimit(limit) {
@@ -49,6 +52,123 @@ export function shouldStore(complete, data) {
 
 export function dropLoadedTextures(data, loadedTextureIds) {
     if (loadedTextureIds?.size) data.textures = data.textures.filter(([id]) => !loadedTextureIds.has(id));
+}
+
+export function touchesSquare([mx, my], {x, y, level, moveToX, moveToY}) {
+    const inside = (x, y) => !Number.isInteger(x) || !Number.isInteger(y) ||
+        (x >= mx * 64 - 6 && x < mx * 64 + 70 && y >= my * 64 - 6 && y < my * 64 + 70);
+    return !Number.isInteger(level) || level < 0 || level > 3 || inside(x, y) ||
+        ((moveToX !== undefined || moveToY !== undefined) && inside(moveToX, moveToY));
+}
+
+// Diagnostic reason and production admission use the same decision.
+export function completedExclusion(input) {
+    if (!input.persistentCache) return "disabled";
+    if (!cacheKey(input) || !input.allPlanes) return "source";
+    if (input.worldEntity || input.instance || input.overrideRenderPos || input.farOnly) return "special";
+    if (input.minimapOnly || input.locOnly || input.doorOnly || input.locUpdate || input.locSourceUpdate) return "partial";
+    if (input.extraNpcs?.length || input.extraLocs?.length || input.residentAnimations?.size) return "extras";
+    if (input.pendingChange) return "pending";
+    for (const changes of [input.locUpdates, input.sceneLocUpdates]) {
+        for (const [kind, list] of Object.entries(changes ?? {})) {
+            if (list.length) return kind === "locAnimationOverrides" ? "animation" :
+                kind === "locOverrides" ? "removal" : kind === "extraLocs" ? "addition" : "edit";
+        }
+    }
+    for (const edits of [input.locOverrides, input.locSpawns, input.terrainOverrides]) {
+        for (const [key, change] of edits ?? []) {
+            const [x, y, level] = String(key).split(",").map(v => v.trim() ? Number(v) : NaN);
+            if (touchesSquare(input.square, {...change, x, y, level})) return "override";
+        }
+    }
+    for (const id of input.mapRegionReplacements?.keys() ?? []) {
+        if (!Number.isInteger(id) || id < 0 || id > 65535 ||
+            Math.abs((id >> 8) - input.square[0]) <= 1 && Math.abs((id & 255) - input.square[1]) <= 1) return "region";
+    }
+}
+
+// This key permits a fragment lookup only. Dynamic inputs must still run
+// the loader, including all transforms, neighbour lighting and clipping.
+export function fragmentCacheKey(input) {
+    if (input.locUpdate === "door" || (input.pendingChange && !input.locUpdate)) return;
+    if (!input.locUpdate && !input.sceneLocUpdates && !input.locUpdates) return;
+    return completedCacheKey({...input, locUpdate: undefined, pendingChange: false,
+        residentAnimations: undefined, locUpdates: undefined, sceneLocUpdates: undefined});
+}
+
+export function completedCacheKey(input) {
+    if (completedExclusion(input)) return;
+    // NPC templates are refreshed independently on every return. The current
+    // minimap floor and uploaded texture subset do not identify all-plane geometry.
+    return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, input.maxLevel,
+        input.textureSize, [...input.textureIdIndexMap].sort(([a], [b]) => a - b),
+        input.smoothTerrain, input.minimizeDrawCalls, input.roofCutawayGeometry]);
+}
+
+// Grounding, bridge resolution, border heights and NPC grouping use these
+// fields after installation. Only a later edit needs the full decoded source.
+export function residentSquare({schema, revision, size, square, planes, terrainBorder, terrainBorderBridges, textureScrolls}) {
+    return {compact: true, schema, revision, size, square, terrainBorder, terrainBorderBridges, textureScrolls,
+        planes: planes.map(({heights, renderFlags}) => ({heights: Int32Array.from(heights), renderFlags}))};
+}
+
+function recordShape({data, reads, chunks, sceneryKey}) {
+    return JSON.stringify([Object.keys(data), Object.keys(data.doors ?? {}), reads, data.iconReads, sceneryKey, chunks?.size, data.textures.map(([id]) => id),
+        data.minimapIcons.map(icons => icons.length), data.animatedLocations?.length,
+        data.nativeScenery?.vertices.length, data.doors?.nativeScenery?.vertices.length,
+        data.terrainVertices.length, data.indices.length, data.drawRanges.length, data.terrainPickVertices.length]);
+}
+
+export function completedRecord(fields) {
+    return {...fields, shape: recordShape(fields)};
+}
+
+export function validCompleted(entry, key, {square, textureSize}) {
+    try {
+        const {resident: r, data: d, reads, chunks} = entry;
+        const four = (values, check) => Array.isArray(values) && values.length === 4 &&
+            [0, 1, 2, 3].every(i => check(values[i], i));
+        const packed = mesh => !mesh || (mesh.vertices instanceof Uint32Array &&
+            mesh.indices instanceof Uint32Array && mesh.modelTextureData instanceof Uint16Array);
+        return !d.farOnly && !r.farOnly && entry.key === key && entry.shape === recordShape(entry) && typeof entry.sceneryKey === "string" &&
+            r.compact && r.schema === 5 && r.revision === gameCache.revision && r.size === 64 &&
+            Array.isArray(r.square) && r.square.length === 2 && r.square[0] === square[0] && r.square[1] === square[1] &&
+            !!r.textureScrolls && typeof r.textureScrolls === "object" &&
+            four(r.planes, p => p.heights instanceof Int32Array && p.heights.length === 4096 && !!p.renderFlags) &&
+            r.terrainBorder instanceof Int16Array && r.terrainBorder.length === 46208 &&
+            r.terrainBorderBridges instanceof Uint8Array && r.terrainBorderBridges.length === 5776 &&
+            Array.isArray(reads) && reads.every(([k, id, v]) => (k === 0 || k === 1) &&
+                Number.isInteger(id) && id >= 0 && Number.isInteger(v)) &&
+            d.heightMapTextureData instanceof Int16Array && d.heightMapTextureData.length === 46208 &&
+            d.terrainVertices instanceof Uint32Array && d.indices instanceof Uint32Array &&
+            d.terrainPickTileOffsets instanceof Uint32Array && d.terrainPickTileOffsets.length === 4097 &&
+            d.terrainPickVertices instanceof Float32Array && d.terrainPickPlanes instanceof Uint8Array &&
+            d.terrainPickVertices.length === d.terrainPickPlanes.length * 9 &&
+            d.terrainPickTileOffsets[4096] === d.terrainPickPlanes.length &&
+            Array.isArray(d.animatedLocations) && Array.isArray(d.drawRanges) &&
+            d.drawRanges.every(range => Number.isFinite(range.offset) && Number.isFinite(range.elements)) &&
+            packed(d.nativeScenery) && packed(d.doors?.nativeScenery) &&
+            four(d.collisionDatas, c => c.sizeX === 76 && c.sizeY === 76 &&
+                c.flags instanceof Int32Array && c.flags.length === 5776) &&
+            [d.tileRenderFlags, d.bridgeSurfaceFlags, d.tilePresenceByLevel, d.objSurfaceHeights]
+                .every(values => four(values, a => ArrayBuffer.isView(a) && a.length === 4096)) &&
+            four(d.tileLocOffsetsByLevel, (offsets, i) => offsets instanceof Uint32Array && offsets.length === 4097 &&
+                d.tileLocIdsByLevel[i] instanceof Int32Array && d.tileLocTypeRotByLevel[i] instanceof Uint8Array &&
+                offsets[4096] === d.tileLocIdsByLevel[i].length && offsets[4096] === d.tileLocTypeRotByLevel[i].length) &&
+            four(d.minimapIcons, icons => Array.isArray(icons) && icons.every(icon =>
+                Number.isInteger(icon.spriteId) && Number.isInteger(icon.localX) && Number.isInteger(icon.localY))) &&
+            d.minimapBlobs.some((b, i) => b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i])) &&
+            d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
+                levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
+            shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&
+                ArrayBuffer.isView(track.geometry.indices) && track.durations?.length) &&
+            (!chunks || chunks instanceof Map && [...chunks.values()].every(({signature, fragment}) =>
+                (typeof signature === "string" || signature instanceof Float64Array) &&
+                fragment.vertices.buffer === d.nativeScenery.vertices.buffer &&
+                fragment.indices.buffer === d.nativeScenery.indices.buffer));
+    } catch {
+        return false;
+    }
 }
 
 const encoder = new TextEncoder();
@@ -96,7 +216,12 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                     request.result.createObjectStore("meshes");
                     request.result.createObjectStore("sizes", { keyPath: "key" });
                 };
+                let blocked = false;
                 request.onsuccess = () => {
+                    if (blocked) {
+                        request.result.close();
+                        return;
+                    }
                     request.result.onversionchange = () => {
                         request.result.close();
                         opening = undefined;
@@ -104,7 +229,11 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                     resolve(request.result);
                 };
                 request.onerror = () => reject(request.error);
-                request.onblocked = () => resolve(undefined);
+                request.onblocked = () => {
+                    blocked = true;
+                    globalThis.sceneProbe?.count("storage.blocked");
+                    resolve(undefined);
+                };
             });
         }
         return opening;
@@ -112,41 +241,67 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
 
     let purged = false;
 
-    async function readSquare(key) {
+    async function readSquare(key, fragmentsOnly = false) {
+        const layer = globalThis.sceneProbe && (fragmentsOnly ? "seed." : key.startsWith(sourcePrefix) ? "source." : "mesh.");
+        const end = globalThis.sceneProbe?.span(layer + "read");
+        globalThis.sceneProbe?.count(layer + "read.attempt");
         try {
             const db = await open();
-            if (!db) return;
+            if (!db) {
+                globalThis.sceneProbe?.count(layer + "disabled");
+                return;
+            }
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const entry = await requestResult(tx.objectStore("meshes").get(key));
             if (entry) tx.objectStore("sizes").put({key, used: Date.now()});
+            globalThis.sceneProbe?.count(layer + (entry ? "hit" : "miss"));
             return entry;
         } catch {
             // A failed read is a cache miss.
+            globalThis.sceneProbe?.count(layer + "readFailed");
+        } finally {
+            end?.();
         }
     }
 
-    async function writeSquare(key, entry) {
+    async function writeSquare(key, entry, signal) {
+        if (signal?.aborted) return;
+        let cancel;
+        const layer = globalThis.sceneProbe && (key.startsWith(sourcePrefix) ? "source." : "mesh.");
+        const end = globalThis.sceneProbe?.span(layer + "write");
+        globalThis.sceneProbe?.count(layer + "write.attempt");
         try {
             const db = await open();
-            if (!db) return;
+            if (!db) {
+                globalThis.sceneProbe?.count(layer + "disabled");
+                return;
+            }
+            if (signal?.aborted) return;
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
+            cancel = () => {
+                try { tx.abort(); } catch { /* Transaction already settled. */ }
+            };
+            signal?.addEventListener("abort", cancel, {once: true});
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
             // IndexedDB clones the full entry before any filtering or transfer.
             meshes.put(entry, key);
             sizes.put({key, used: Date.now()});
             function drop(old) {
+                globalThis.sceneProbe?.count(layer + (prefixes.some(prefix => old.startsWith(prefix)) ? "evictCapacityAttempt" : "purgeAttempt"));
                 meshes.delete(old);
                 sizes.delete(old);
             }
             if (!purged) {
                 for (const old of await requestResult(sizes.getAllKeys())) {
-                    if (!old.startsWith(sourcePrefix) && !old.startsWith(terrainPrefix)) drop(old);
+                    if (typeof old === "string" && /^(square|terrain|completed):/.test(old) &&
+                        !prefixes.some(prefix => old.startsWith(prefix))) drop(old);
                 }
             }
             // Bound decoded sources separately from finished squares.
-            const prefix = key.startsWith(sourcePrefix) ? sourcePrefix : terrainPrefix;
+            const prefix = prefixes.find(prefix => key.startsWith(prefix)) ?? terrainPrefix;
             const range = IDBKeyRange.bound(prefix, prefix + "\uffff");
-            const excess = await requestResult(sizes.count(range)) - MAX_SQUARES;
+            const count = await requestResult(sizes.count(range));
+            const excess = count - MAX_SQUARES;
             if (excess > 0) {
                 const entries = await requestResult(sizes.getAll(range));
                 const oldest = entries.filter(entry => entry.key !== key).sort((a, b) => a.used - b.used);
@@ -157,8 +312,15 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
                 tx.onabort = () => reject(tx.error);
             });
             purged = true;
+            globalThis.sceneProbe?.count(layer + "committed");
+            if (prefix === completedPrefix) globalThis.sceneProbe?.peak("storage.completedRecords", Math.min(count, MAX_SQUARES));
         } catch {
             // A quota error or disabled storage must not prevent rendering.
+            cancel?.();
+            globalThis.sceneProbe?.count(layer + (signal?.aborted ? "writeCancelled" : "writeFailed"));
+        } finally {
+            if (cancel) signal?.removeEventListener("abort", cancel);
+            end?.();
         }
     }
 

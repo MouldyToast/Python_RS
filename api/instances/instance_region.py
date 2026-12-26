@@ -3,6 +3,7 @@ import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from engine.map.zone_loc_map import LocIndex, square_items, zone_items
 from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
 from engine.routefinder.loc_collision import toggle_loc
 
@@ -51,7 +52,7 @@ def rotate_zone_local(x, z, rot, width=1, length=1):
     Returns the rotated SW-corner local coord; it can go negative for
     multi-tile locs whose footprint crosses the zone edge under
     rotation (rsmod remaps those — we let them land in the neighbour
-    zone of the same area and clean up by rect on free()).
+    zone and track the shifted destination on the owning region).
     """
     if rot == 1:
         return z, 7 - x - (width - 1)
@@ -77,9 +78,10 @@ class InstanceRegion:
     region_ids: list = field(default_factory=list)
     # dest zone keys registered in the manager's zone-copy map
     zone_keys: list = field(default_factory=list)
-    # True for allocate_zoned() regions: free() clears collision for the
-    # whole rect x 4 levels and the loc indexes carry non-zero levels.
     zoned: bool = False
+    # A rotated footprint can move its anchor into the slot padding.
+    shifted_keys: set = field(default_factory=set)
+    distant_zones: set = field(default_factory=set)
 
     def to_instance(self, x, z):
         """Translate a static-map coord inside the source block to its
@@ -190,7 +192,8 @@ class InstanceRegionManager:
         ) as region:
             for rid in region.region_ids:
                 msx, msz = region_msx(rid), region_msz(rid)
-                self._map_loader.load_square(msx, msz)
+                if not self._map_loader.world_ready:  # standalone partial-cache tools
+                    self._map_loader.load_square(msx, msz)
                 dest_x = region.base_x + (msx - min_msx) * MAP_SQUARE_TILES
                 dest_z = region.base_z + (msz - min_msz) * MAP_SQUARE_TILES
                 self._copy_square(msx, msz, src_levels, dest_x, dest_z, region)
@@ -216,23 +219,19 @@ class InstanceRegionManager:
 
     def _copy_zones(self, region, placements):
         loader = self._map_loader
-        needed = set()
-        for _, _, _, szx, szz, slvl, _ in placements:
-            loader.load_square(szx >> 3, szz >> 3)
-            needed.add((szx, szz, slvl))
-        src_locs = {}
-        for (x, z, level, loc_id), (shape, angle) in loader.loc_angles.items():
-            key = (x >> 3, z >> 3, level)
-            if key in needed:
-                src_locs.setdefault(key, []).append(
-                    (x, z, loc_id, shape, angle))
+        # A house or boat can reuse the same template on many floors.
+        sources = dict.fromkeys((zx, zz, level) for _, _, _, zx, zz, level, _ in placements)
+        if not loader.world_ready:  # standalone partial-cache tools
+            for mx, mz in dict.fromkeys((zx >> 3, zz >> 3) for zx, zz, _ in sources):
+                loader.load_square(mx, mz)
+        src_locs = {key: tuple(zone_items(loader.loc_angles, *key)) for key in sources}
 
         for ddx, ddz, dlvl, szx, szz, slvl, rot in placements:
             self._compose_zone(
                 szx, szz, slvl,
                 (region.base_x >> 3) + ddx, (region.base_z >> 3) + ddz, dlvl,
                 rot & 3, region,
-                src_locs.get((szx, szz, slvl), ()),
+                src_locs[szx, szz, slvl],
             )
 
     def free(self, region):
@@ -246,26 +245,37 @@ class InstanceRegionManager:
     def _release(self, region):
         for key in region.zone_keys:
             self._zone_copy.pop(key, None)
-            if not region.zoned and key[2]:
-                self._collision.clear_zone(key[0] << 3, key[1] << 3, key[2])
         region.zone_keys.clear()
 
         x0, z0 = region.base_x, region.base_z
         x1, z1 = x0 + region.width_tiles, z0 + region.length_tiles
-        levels = range(4) if region.zoned else (0,)
-        for x in range(x0, x1, 8):
-            for z in range(z0, z1, 8):
-                for level in levels:
+        # The isolated slot border can contain the other half of a wall
+        # or a rotated footprint. Clear on rollback as well as normal free.
+        for x in range(x0 - 8, x1 + 8, 8):
+            for z in range(z0 - 8, z1 + 8, 8):
+                for level in range(4):
                     self._collision.clear_zone(x, z, level)
+
+        for zx, zz, level in region.distant_zones:
+            self._collision.clear_zone(zx << 3, zz << 3, level)
+        region.distant_zones.clear()
 
         if self.loc_world is not None:
             self.loc_world.clear_rect(x0, z0, x1, z1)
+            for x, z, _, _ in region.shifted_keys:
+                self.loc_world.clear_rect(x, z, x + 1, z + 1)
         if self.ground_objs is not None:
             self.ground_objs.clear_area(x0, z0, x1 - 1, z1 - 1)
         loader = self._map_loader
         for index in (loader.static_locs, loader.loc_angles):
-            for key in [k for k in index if x0 <= k[0] < x1 and z0 <= k[1] < z1]:
-                del index[key]
+            if isinstance(index, LocIndex):
+                index.clear_instance(x0, z0, x1, z1)
+            else:  # standalone dictionary loaders
+                for key in [k for k in index if region.contains(*k[:2])]:
+                    del index[key]
+            for key in region.shifted_keys:
+                index.pop(key, None)
+        region.shifted_keys.clear()
 
         self._free_slots.append(region.slot)
         logger.info("Instance region freed: uid=%s slot=%s", region.uid, region.slot)
@@ -298,26 +308,25 @@ class InstanceRegionManager:
                                 collision.set(dest_x + dx + tx, dest_z + dz + tz, level, flags)
 
         for index in (loader.loc_angles, loader.static_locs):
-            for (x, z, level, loc_id), value in list(index.items()):
-                if (level in src_levels and src_x <= x < src_x + MAP_SQUARE_TILES
-                        and src_z <= z < src_z + MAP_SQUARE_TILES):
+            for (x, z, level, loc_id), value in square_items(index, msx, msz):
+                if level in src_levels:
                     index[dest_x + x - src_x, dest_z + z - src_z, level, loc_id] = value
 
     def _compose_zone(self, src_zx, src_zz, src_level,
                       dest_zx, dest_zz, dest_level, rot, region, src_locs):
         """Copy ONE 8x8 source zone to a destination zone with rotation.
 
-        rsmod RegionRegistry.registerZone(), step for step:
+        Based on rsmod RegionRegistry.registerZone() with Python_RS empty template handling:
           1. register the zone-copy entry (client render)
-          2. allocate the dest collision zone if the source zone is
-             valid — unallocated zones read as fully blocked, so open
+          2. allocate the dest collision zone even for empty templates
+             — unallocated zones read as fully blocked, so open
              ground must be made walkable even with zero flags
           3. translate terrain-only flags (BLOCK_WALK | ROOF) per tile —
              never rotate merged directional wall bits
           4. re-derive loc collision from rotated coords + rotated angle
           5. register loc lookup indexes at the destination
 
-        src_locs: pre-indexed [(x, z, loc_id, shape, angle), ...] for
+        src_locs: local ((x, z, level, loc_id), (shape, angle)) pairs for
         this source zone+level (built once per allocate_zoned call).
         """
         collision = self._collision
@@ -332,10 +341,8 @@ class InstanceRegionManager:
 
         # 2. ALWAYS allocate the destination zone.  An allocated zone
         #    with all-zero flags is fully walkable; an unallocated zone
-        #    returns DEFAULT_COLLISION_FLAG (-1, fully blocked).  rsmod:
-        #    collision.allocateIfAbsent(regionBase) runs unconditionally
-        #    so that flat-grass template zones like LAND (whose terrain
-        #    flags are all 0) still produce walkable ground.
+        #    returns DEFAULT_COLLISION_FLAG (-1, fully blocked). Keep
+        #    flat-grass house templates like LAND walkable.
         if not collision.is_zone_allocated(dx0, dz0, dest_level):
             collision.set(dx0, dz0, dest_level, 0)
 
@@ -345,15 +352,14 @@ class InstanceRegionManager:
         # 3. Terrain flags, rotated tile-for-tile.
         for tx in range(8):
             for tz in range(8):
-                terrain = collision.get(sx0 + tx, sz0 + tz,
-                                        src_level) & (BLOCK_WALK | ROOF)
+                terrain = collision.get_static(sx0 + tx, sz0 + tz, src_level) & (BLOCK_WALK | ROOF)
                 if terrain:
                     rx, rz = rotate_zone_local(tx, tz, rot)
                     collision.add(dx0 + rx, dz0 + rz, dest_level, terrain)
 
         # 4 + 5. Locs: rotate SW coord with angle-adjusted dims, rotate
         # the angle, re-apply collision, register indexes.
-        for x, z, loc_id, shape, angle in src_locs:
+        for (x, z, _, loc_id), (shape, angle) in src_locs:
             loc_type = loader._get_loc_type(loc_id)
             width, length = loc_type["width"], loc_type["length"]
             if angle & 1:
@@ -361,6 +367,18 @@ class InstanceRegionManager:
             rx, rz = rotate_zone_local(x - sx0, z - sz0, rot, width, length)
             nx, nz = dx0 + rx, dz0 + rz
             n_angle = (angle + rot) & 3
+            key = nx, nz, dest_level, loc_id
+            if not region.contains(nx, nz):
+                region.shifted_keys.add(key)
+            # Oversized locs can span more than the usual one-zone border.
+            # Track their footprint only, without expanding the entire slot.
+            if (width > 8 or length > 8) and loc_type["block_walk"]:
+                if rot & 1:
+                    width, length = length, width
+                for zx in range(nx >> 3, ((nx + width - 1) >> 3) + 1):
+                    for zz in range(nz >> 3, ((nz + length - 1) >> 3) + 1):
+                        if not region.contains(zx << 3, zz << 3):
+                            region.distant_zones.add((zx, zz, dest_level))
             toggle_loc(
                 collision, nx, nz, dest_level,
                 width=loc_type["width"], length=loc_type["length"],
@@ -370,9 +388,9 @@ class InstanceRegionManager:
                 break_route_finding=loc_type["break_route_finding"],
                 add=True,
             )
-            loader.loc_angles[(nx, nz, dest_level, loc_id)] = (shape, n_angle)
+            loader.loc_angles[key] = (shape, n_angle)
             if shape in (0, 1, 2, 3, 9):
-                loader.static_locs[(nx, nz, dest_level, loc_id)] = {
+                loader.static_locs[key] = {
                     "id": loc_id, "shape": shape, "angle": n_angle,
                 }
 

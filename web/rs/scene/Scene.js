@@ -8,7 +8,7 @@ export class Scene {
     static UNITS_TILE_HEIGHT_BASIS = 8;
     static UNITS_LEVEL_HEIGHT = 240;
 
-    constructor(levels, sizeX, sizeY) {
+    constructor(levels, sizeX, sizeY, lightBorder = 0) {
         this.locations = [];
         this.staticModels = new Map();
         this.sizeX = sizeX;
@@ -22,7 +22,7 @@ export class Scene {
         this.tileUnderlays = grid(Uint16Array);
         this.tileShapes = grid(Uint8Array);
         this.tileRotations = grid(Uint8Array);
-        this.tileLightOcclusions = grid(Uint8Array);
+        this.tileLightOcclusions = grid(Uint8Array, lightBorder);
     }
 
     // TSPS Scene.applyBridgeLinks collision pass. Render surfaces use the original planes.

@@ -19,3 +19,41 @@ Pass `--cache PATH` to use an existing directory without downloading or changing
 For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(CACHE_DOWNLOAD_URL)"` to see the download link. Copy the extracted `main_file_cache.dat2` and `main_file_cache.idx*` files directly into `cache/`.
 
 [web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](web/README.md#updating-the-cache-snapshot) when changing revisions.
+
+## Static world startup
+
+For normal WebGL startup on Windows with free-threaded CPython 3.15 installed, run the following from the repository root. `start.py` calls the same launcher as `python -m web`.
+
+```powershell
+py -V:3.15t start.py
+```
+
+Both server launchers prepare the revision-243 world before accepting players. One coordinator reads the cache and publishes results in archive order. All terrain finishes before scenery. The cursor decoder produces temporary per-square placements. The loader retains packed scenery and collision, plus water bitsets. Instances copy prepared zones locally. Gameplay rebuilds should never load static maps.
+
+With the GIL disabled and at least two logical CPUs available to the process, Python_RS uses up to four preparation threads. It uses sequential loading if the GIL is enabled or CPU capacity is unknown or limited to one. All preparation threads exit before gameplay.
+
+Leave `PYTHON_RS_WORLD_WORKERS` unset for automatic selection. To override it, set an integer from `0` to `64` before launch. Zero forces sequential preparation. Positive values request that many threads even with the GIL enabled. Invalid values stop startup. The startup log shows the effective count and its source, for example `Static world preparation workers=4 source=automatic`.
+
+For example, set `$env:PYTHON_RS_WORLD_WORKERS = '6'` in PowerShell before launch to try six threads on a higher-capacity machine. Use `Remove-Item Env:PYTHON_RS_WORLD_WORKERS` to return to automatic selection.
+
+The WebGL launcher's `--asset-workers` option controls a separate pool for browser asset delivery (default 2). Changing it leaves server world preparation unchanged. Browser-side workers also build rendering assets on demand.
+
+### Verify startup and gameplay
+
+Run the desired command from the repository root with an existing cache. Each prints the path to its report under `rsprox-py/logs`. Normal startup runs without profiling.
+
+| Purpose | Windows command |
+|---|---|
+| Sequential world preparation, coverage and checksums | `py -V:3.15t gc_probe.py world --cache cache` |
+| World preparation with four threads | `py -V:3.15t gc_probe.py world --cache cache --workers 4` |
+| Consolidated worker comparison | `py -V:3.15t gc_probe.py world --cache cache --compare-workers` |
+| Five repeats of collision and routing workloads after preparation | `py -V:3.15t gc_probe.py world --cache cache --collision-runs 5` |
+| WebGL browser scene baseline | `py -V:3.15t browser_probe.py` |
+| Server timing during WebGL gameplay | `py -V:3.15t gc_probe.py web --cache cache` |
+| Native server gameplay | `py -V:3.15t gc_probe.py main --cache cache` |
+
+Offline world runs use their own worker counts. The [worker comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
+
+For the [Stage 1 browser baseline](Python_RS-WebGL-TSPS-Scene-Loading-Plan.md#8-stage-1-diagnostic-design), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Upload the printed `browser-scene-*-compact.json` for review and keep the matching `*-full.json.gz` locally. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
+
+Both `gc_probe.py` gameplay modes use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.

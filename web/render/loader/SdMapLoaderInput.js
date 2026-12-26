@@ -1,7 +1,12 @@
 import { collectBorderScenery } from "../../rs/scene/SceneNormals.js";
 
+// Isolate the queued job from live selector, placement, NPC and material changes.
+export function snapshotMapInput(input) {
+    return structuredClone(input);
+}
+
 export function createTerrainInput({
-    key, scene, level, plane, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
+    key, scene, level, plane, farOnly, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
     minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
 }) {
     const textures = [];
@@ -41,7 +46,7 @@ export function createTerrainInput({
     const squares = [scene, ...neighbors.filter(Boolean)].map(square => square.sourceCacheKey);
     const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     return {
-        source, minimapVars, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
+        source, farOnly, minimapVars, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
         scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
             terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
             terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,

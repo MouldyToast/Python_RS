@@ -1,6 +1,8 @@
 import logging
 from collections import namedtuple
 
+from engine.map.zone_loc_map import LocIndex
+
 logger = logging.getLogger("rsprox.content.loc_pairs")
 
 NAME_SUFFIX_PAIRS = [
@@ -60,11 +62,6 @@ TRANSITION_ONLY_OPS = {
 _TRANSITION_OPS = UP_OPS | DOWN_OPS | TRANSITION_ONLY_OPS | {
     "Open", "Close",
 }
-
-# Dungeon surface↔underground offset (verified by transition scanner:
-# entrance at Z=2703 maps to exit at Z=9103, delta = 6400 exactly).
-_DUNGEON_Z_OFFSET = 6400
-
 
 # ── Pair discovery ───────────────────────────────────────────────
 
@@ -322,31 +319,14 @@ def build_loc_pairs(loc_defs):
 
 # ── Partner world-position lookup ────────────────────────────────
 
-def find_partner_pos(loc_angles, partner_id, source_x, source_z,
-                     map_loader):
-    """Find the closest world placement of partner_id in loaded data.
-    Falls back to force-loading dungeon-offset map squares."""
-    best = _scan_closest(loc_angles, partner_id, source_x, source_z)
-    if best is not None:
-        return best
-
-    # Partner not in loaded data — likely a dungeon transition.
-    # Force-load the map square(s) at Z ± 6400 from the source.
-    for dz in (_DUNGEON_Z_OFFSET, -_DUNGEON_Z_OFFSET):
-        target_z = source_z + dz
-        if 0 <= target_z <= 12800:
-            map_loader.load_area(source_x, target_z, radius=16)
-
-    return _scan_closest(loc_angles, partner_id, source_x, source_z)
-
-
-def _scan_closest(loc_angles, partner_id, source_x, source_z):
+def find_partner_pos(loc_angles, partner_id, source_x, source_z):
     """Return (x, z, level) of the closest placement of partner_id,
     or None.  Distance = Manhattan on x,z (ignores level — partner
     is on a different floor by definition)."""
     best = None
     best_dist = float("inf")
-    for (x, z, level, lid) in loc_angles:
+    keys = loc_angles.keys_for_id(partner_id) if isinstance(loc_angles, LocIndex) else loc_angles
+    for (x, z, level, lid) in keys:
         if lid != partner_id:
             continue
         dist = abs(x - source_x) + abs(z - source_z)

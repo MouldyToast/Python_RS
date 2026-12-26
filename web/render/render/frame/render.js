@@ -1,3 +1,4 @@
+import { syncSceneryDetail } from "../../SceneryPolicy.js";
 import { applyQueuedMap, applyReadyStreamGenerationBatch, takePreparedQueuedMap } from "../streaming.js";
 import { resolveEffectiveLodThresholdTiles } from "../misc.js";
 import { getRenderCullTile } from "../camera/roof.js";
@@ -94,7 +95,7 @@ export function appendPlayerPrayer(icons, player, project, height) {
     if (point) icons.push({headIconPrayer, point});
 }
 
-export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh) {
+export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh, streamAroundPlayer = false) {
     // TSPS passes the projected player centre into MapManager. Camera position
     // only determines queue order.
     host.playerPosUni[0] = position.x + 0.5;
@@ -102,7 +103,11 @@ export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance,
     const renderDistance = host.getFrameRenderDistanceTiles();
     if (!inInstance) {
         const {x, y} = getRenderCullTile(host);
-        host.mapManager.update({x, z: y}, refresh, cameraX, cameraZ, renderDistance);
+        const settings = host.osrsClient?.clientPlugins?.scenerySettings?.();
+        host.syncMapStreamingPolicy?.(settings);
+        host.mapManager.update({x, z: y, streamAroundPlayer}, refresh, cameraX, cameraZ, renderDistance,
+            settings?.retainReducedSceneryUntil);
+        syncSceneryDetail(host);
     }
     return renderDistance;
 }

@@ -10,7 +10,7 @@ import { beginLocReloadBatch } from "../web/render/render/map.js";
 import { applyWorldEntityLoc } from "../web/render/render/worldEntity.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { animationTrack } from "../web/scene_actor.js";
-import { getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
+import { scheduleLocReload, getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "../web/rs/scene/LocOverride.js";
 
 test("revision 243 zone envelopes and both loc-add formats follow the native producers", () => {
@@ -276,4 +276,60 @@ test("loc batch installs together after every square is ready", async () => {
     nextFrame.resolve();
     await pending;
     assert.deepEqual(installs, [["50,50", "door"], ["51,50", "door"]]);
+});
+
+test("a gate cannot publish one prepared half on failure or a superseded selector", async () => {
+    for (const reason of ["failure", "cancelled", "selector"]) {
+        const installed = [];
+        let current = true;
+        const result = beginLocReloadBatch(new Map([["50,50","door"],["51,50","door"]]),
+            async (key, group, ready) => {
+                if (key === "51,50") {
+                    if (reason === "failure") throw new Error("missing model");
+                    if (reason === "cancelled") return false;
+                }
+                if (await ready(() => key === "50,50" || current)) installed.push(key);
+            }, () => { current = false; });
+        if (reason === "failure") await assert.rejects(result,/missing model/);
+        else await result;
+        assert.deepEqual(installed,[]);
+    }
+});
+
+test("only diagnostic batches label mixed door and loc causes separately from full refreshes", t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const host = {};
+    const old = globalThis.sceneProbe;
+    t.after(() => { globalThis.sceneProbe = old; });
+    globalThis.sceneProbe = undefined;
+    scheduleLocReload(host,3200,3200,"door");
+    scheduleLocReload(host,3200,3200,"loc");
+    assert.deepEqual(host.pendingLocReloadMaps.get("50,50"),{revision:2,group:"full"});
+    globalThis.sceneProbe = {};
+    scheduleLocReload(host,3264,3200,"door");
+    scheduleLocReload(host,3264,3200,"loc");
+    scheduleLocReload(host,3328,3200,"full");
+    assert.deepEqual(host.pendingLocReloadMaps.get("51,50"),{revision:2,group:"full",groups:3});
+    assert.deepEqual(host.pendingLocReloadMaps.get("52,50"),{revision:1,group:"full",groups:0});
+});
+
+test("ordinary installs start the original timer and cannot expire a newer fireplace override", async t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const {ordinaryBuild} = await import("../web/render/render/streaming2.js");
+    const {snapshotMapInput} = await import("../web/render/loader/SdMapLoaderInput.js");
+    const key = "3205,3221,0,10,0";
+    const override = {x:3205, y:3221, level:0, shape:10, rotation:0, seqId:-1, duration:2400, geometryGroup:"loc"};
+    const host = {locAnimationOverrides:new Map([[key,override]]),locAnimTimers:new Map()};
+    const live = [override];
+    const input = snapshotMapInput({locUpdates:{locAnimationOverrides:live}});
+    const build = ordinaryBuild(input,live);
+    assert.notEqual(input.locUpdates.locAnimationOverrides[0],override);
+    onLocAnimationReady(host,build.locAnimationOverrides.values());
+    assert.equal(host.locAnimTimers.size,1);
+    t.mock.timers.tick(2400);
+    assert.equal(host.locAnimationOverrides.size,0);
+    assert.equal(host.pendingLocReloadMaps.get("50,50").group,"loc");
+    host.locAnimationOverrides.set(key,{...override});
+    onLocAnimationReady(host,build.locAnimationOverrides.values());
+    assert.equal(host.locAnimTimers.size,0);
 });

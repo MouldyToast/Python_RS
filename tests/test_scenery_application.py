@@ -1,0 +1,106 @@
+"""Static placement, packed indexes, reversible edits and rotated instance reuse."""
+from itertools import product
+from threading import enumerate as threads
+from unittest.mock import patch
+
+import gc_probe
+from api.instances.instance_region import InstanceRegionManager
+from engine.game.loc_world import LocWorld
+from engine.map import map_loader as maps
+from engine.routefinder import collision_flags as flags
+from engine.routefinder.loc_collision import toggle_loc
+from tests.test_parallel_world import WorldFixture, sample, snapshot, square
+from tests.test_static_world import fixture_loader, terrain
+
+
+class SceneryTests(WorldFixture):
+    def test_every_shape_angle_and_blocking_mode_preserves_order_and_all_masks(self):
+        for shape, angle, walk, projectiles, route, dimensions in product(
+                range(64), range(4), (0, 1, 2), (False, True), (False, True),
+                ((1, 1), (2, 3), (0, 1))):
+            args = 127, 127, 3, *dimensions, shape, angle, walk, projectiles, route
+            expected, actual = maps.CollisionFlagMap(), maps.CollisionFlagMap()
+            toggle_loc(expected, *args)
+            maps.add_static_loc(actual, *args)
+            self.assertEqual(list(actual._zones.items()), list(expected._zones.items()), args)
+
+    def test_id_runs_count_every_missing_placement_even_below_ground(self):
+        definitions = {1: maps._decode_loc_type(b'\0'), 3: maps._decode_loc_type(b'\x11\0')}
+        # The bridge at (0,0) skips the first placement. The level-1 placement
+        # lowers to ground. Two placements of missing ID 2 must both be counted.
+        locs = maps.decode_locs(bytes([2, 1, 40, 0x90, 1, 40, 0,
+                                      1, 1, 40, 1, 40, 0, 1, 2, 40, 0, 0]))
+        self.assertEqual([loc[0] for loc in locs], [1, 1, 2, 2, 3])
+        bridges = bytearray(4096)
+        bridges[0] = flags.TILE_LINK_BELOW
+        calls = []
+
+        def lookup(loc_id):
+            calls.append(loc_id)
+            return definitions.get(loc_id)
+
+        collision = maps.CollisionFlagMap()
+        result = maps.GameMapLoader._apply_locs(
+            (1, 1), bridges, locs, collision, maps.ZoneLocMap(), lookup)
+        self.assertEqual(result, (2, 2))
+        self.assertEqual(calls, [1, 2, 3])
+        self.assertTrue(collision.get_static(64, 64, 0) & flags.LOC)
+        self.assertEqual(collision.get_static(64, 65, 0), 0)
+
+    def test_interleaved_duplicates_keep_all_collision_and_independent_last_geometry(self):
+        locs = [(1, 63, 0, 0, 10, 0), (2, 63, 0, 0, 0, 0),
+                (1, 63, 0, 0, 0, 2), (1, 63, 0, 0, 9, 3), (1, 63, 0, 0, 11, 1)]
+        loader = fixture_loader({})
+        loader._loc_types[2] = dict(loader._loc_types[1], block_range=False)
+        self.assertEqual(loader.apply_square(maps.DecodedMap(1, 1, bytearray(16384), locs)), 5)
+        self.assertEqual(loader.loc_angles[127, 64, 0, 1], (11, 1))
+        self.assertEqual(loader.static_locs[127, 64, 0, 1], dict(id=1, shape=9, angle=3))
+        self.assertEqual(list(loader._loc_squares[1, 1].walls), [1, 0])
+        self.assertEqual(loader.collision.get_static(128, 64, 0),
+                         flags.WALL_WEST | flags.WALL_WEST_PROJ_BLOCKER)
+
+    def test_ordered_world_and_runtime_edits_after_pool_shutdown(self):
+        root = self.fixture(sample())
+        for n in (0, 4):
+            with self.subTest(workers=n):
+                loader = self.open_loader(root)
+                loader._loc_types[1]['break_route_finding'] = True
+                c = loader.collision
+                c.change_occupancy(128, 65, 0, 1, flags.BLOCK_NPCS, 2)
+                loader.prepare_world(workers=n)
+                self.assertTrue(loader.world_ready)
+                self.assertFalse(any(t.name.startswith('world-map') for t in threads()))
+                self.assertEqual(c.get(128, 64, 0), flags.WALL_WEST | flags.WALL_WEST_PROJ_BLOCKER)
+                self.assertEqual(c.get_static(128, 65, 0),
+                                 flags.ROOF | flags.LOC | flags.LOC_PROJ_BLOCKER | flags.LOC_ROUTE_BLOCKER)
+                if n == 0:
+                    expected = snapshot(loader)
+                else:
+                    self.assertEqual(snapshot(loader), expected)
+                self.assertTrue(loader.is_water(129, 66, 0))
+                with patch.object(loader._cache, 'read_group', side_effect=AssertionError):
+                    world = LocWorld(c, loader._loc_types)
+                    world.loc_del(127, 65, 0, 1, 10, 0)
+                    self.assertEqual(c.get(128, 65, 0), flags.ROOF | flags.BLOCK_NPCS)
+                    world.loc_add(127, 65, 0, 1, 10, 0)
+                    self.assertTrue(c.get(128, 65, 0) & flags.LOC_ROUTE_BLOCKER)
+                    manager = InstanceRegionManager(loader)
+                    for rotation in range(4):
+                        room = manager.allocate_zoned([(0, 0, rotation, 15, 8, 0, rotation)], 1, 1)
+                        self.assertEqual(room.slot, 0)
+                        manager.free(room)
+                    self.assertEqual(snapshot(loader), expected)
+
+    def test_malformed_and_missing_definitions_block_readiness(self):
+        groups = {257: square(terrain(), bytes([3, 1, 2, 1, 2, 0, 0])),
+                  258: square(terrain(), b'\x01'), 259: square(terrain())}
+        root = self.fixture(groups)
+        for n in (0, 4):
+            with self.subTest(workers=n):
+                result = gc_probe.world_trial(root, n)
+                self.assertIn('error', result)
+                c = result['coverage']
+                self.assertEqual((c['failed'], c['missing_definitions'], c['malformed']), (2, 2, 1))
+                self.assertEqual((c['ready_squares'], c['world_ready']), (1, 0))
+                self.assertNotIn('scenery_sha256', c)
+                self.assertFalse(any(t.name.startswith('world-map') for t in threads()))

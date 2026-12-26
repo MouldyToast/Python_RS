@@ -30,6 +30,13 @@ export class ClientPluginManager {
         return entries;
     }
 
+    scenerySettings() {
+        for (const plugin of this.#implementing("scenerySettings")) {
+            const settings = plugin.scenerySettings();
+            if (settings) return settings;
+        }
+    }
+
     roofCutawayEnabled() {
         return this.#implementing("roofCutawayEnabled").some(plugin => plugin.roofCutawayEnabled());
     }

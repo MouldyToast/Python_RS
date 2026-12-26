@@ -12,34 +12,61 @@ function markFaces(part, matched) {
     }
 }
 
-function mergeNormals(first, second, hideOccluded) {
-    if (!second.vertexMap) {
-        const vertices = second.vertexMap = new Map();
-        for (let i = 0; i < second.normals.counts.length; i++) {
-            if (!second.normals.counts[i]) continue;
-            const x = second.points[i * 3] * 128;
-            const z = second.points[i * 3 + 2] * 128;
-            const key = `${x},${z}`;
-            if (!vertices.has(key)) vertices.set(key, []);
-            vertices.get(key).push(i);
-        }
+function bounds(part) {
+    if (part.mergeBounds) return part.mergeBounds;
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < part.points.length; i += 3) {
+        const x = part.points[i] * 128, z = part.points[i + 2] * 128;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
     }
-    const matchedFirst = new Set();
-    const matchedSecond = new Set();
+    return part.mergeBounds = {minX, maxX, minZ, maxZ};
+}
+
+// TSPS ModelData.mergeNormals. Hash collisions share a chain and still
+// require exact X, Y and Z matches. Reverse insertion preserves vertex order.
+function bucket(x, z, mask) {
+    const key = Math.imul(x, 0x01000193) ^ z;
+    return (key ^ (key >>> 16)) & mask;
+}
+
+function indexVertices(part) {
+    const counts = part.normals.counts;
+    let size = 1;
+    while (size < counts.length * 2) size *= 2;
+    const heads = new Int32Array(size).fill(-1), next = new Int32Array(counts.length);
+    for (let i = counts.length - 1; i >= 0; i--) {
+        if (!counts[i]) continue;
+        const key = bucket(part.points[i * 3] * 128, part.points[i * 3 + 2] * 128, size - 1);
+        next[i] = heads[key];
+        heads[key] = i;
+    }
+    return {heads, next};
+}
+
+function mergeNormals(first, second, hideOccluded) {
+    const a = bounds(first), b = bounds(second);
+    if (a.maxX < b.minX || a.minX > b.maxX || a.maxZ < b.minZ || a.minZ > b.maxZ) return;
+    let matchedFirst, matchedSecond;
     let count = 0;
     for (let i = 0; i < first.normals.counts.length; i++) {
         if (!first.normals.counts[i]) continue;
         const x = first.points[i * 3] * 128;
         const z = first.points[i * 3 + 2] * 128;
+        if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
         const y = mergeY(first, i);
-        const candidates = second.vertexMap.get(`${x},${z}`);
-        if (!candidates) continue;
-        for (const j of candidates) {
-            if (y !== mergeY(second, j)) continue;
+        const {heads, next} = second.vertexMap ??= indexVertices(second);
+        for (let j = heads[bucket(x, z, heads.length - 1)]; j >= 0; j = next[j]) {
+            if (x !== second.points[j * 3] * 128 || z !== second.points[j * 3 + 2] * 128 ||
+                y !== mergeY(second, j)) continue;
             first.normals.add(i, second.normals, j);
             second.normals.add(j, first.normals, i);
-            matchedFirst.add(i);
-            matchedSecond.add(j);
+            if (hideOccluded) {
+                (matchedFirst ??= new Set()).add(i);
+                (matchedSecond ??= new Set()).add(j);
+            }
             count++;
         }
     }

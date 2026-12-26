@@ -41,7 +41,6 @@ def can_teleport(session, tele_type=TeleportType.STANDARD, *, still_valid=None):
 
 
 def _landing_square(map_loader, x, z, level, radius):
-    map_loader.load_area(x, z, radius=radius)
     collision = map_loader.collision
     offsets = range(-radius, radius + 1)
     squares = [(x + dx, z + dz) for dx in offsets for dz in offsets]

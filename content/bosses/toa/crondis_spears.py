@@ -2,6 +2,7 @@ import asyncio
 
 from content.bosses.toa.toa_mechanics import challenge_targets
 from engine.game import loc_world
+from engine.map.zone_loc_map import instance_items
 
 
 ROW_STATUE = 45415
@@ -54,9 +55,10 @@ class CrondisSpears:
         self.hazards = encounter.state["hazards"]
         self.strips = []
         statues = []
-        for (x, z, level, loc), (shape, angle) in locs.loc_angles.items():
-            if level != 0 or not self.region.contains(x, z):
-                continue
+        region = self.region
+        items = instance_items(locs.loc_angles, region.base_x, region.base_z,
+                               region.base_x + region.width_tiles, region.base_z + region.length_tiles, 0)
+        for (x, z, _, loc), (shape, angle) in items:
             if loc in ACTIVATE:
                 statues.append((x, z, shape, angle, ACTIVATE[loc]))
             elif loc == SPEAR:

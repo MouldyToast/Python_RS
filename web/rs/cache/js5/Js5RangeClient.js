@@ -184,6 +184,7 @@ export class Js5RangeClient {
         try {
             const bytes = await this.fetchRange(batch.start, batch.end - batch.start);
             this.downloadedBytes += bytes.byteLength;
+            globalThis.sceneProbe?.range(batch, startedAt, bytes.byteLength, this);
             this.store.applyRange(batch.start, bytes);
             this.notifyFetched(batch.start, bytes);
             if (profile) console.info(`[js5-profile] range groups=${batch.groups.length} bytes=${bytes.byteLength} elapsed=${Math.round(performance.now() - startedAt)}ms pending=${this.pending.size} active=${this.activeFetches}`);
@@ -191,6 +192,7 @@ export class Js5RangeClient {
                 this.finishGroup(group);
             }
         } catch (e) {
+            globalThis.sceneProbe?.range(batch, startedAt, 0, this);
             for (const group of batch.groups) {
                 this.pending.delete(groupKey(group.span));
                 group.reject(e);
@@ -278,6 +280,7 @@ export class Js5RangeClient {
     async fetchRange(start, length) {
         const end = Math.min(start + length, this.store.dat2.byteLength);
         const stored = await this.readStored?.(start, end - start);
+        globalThis.sceneProbe?.count(stored ? "range.stored" : "range.network");
         if (stored) return stored;
         const resp = await fetch(this.dat2Url, {
             headers: {

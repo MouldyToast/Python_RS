@@ -3,6 +3,7 @@ import test from "node:test";
 import {createPlayerAnimController} from "../web/game/PlayerAnimController.js";
 import {isPlayerMoving, updateClient} from "../web/game/ecs/PlayerEcs.js";
 import {receiveUpdate, updateInteractionRotations} from "../web/game/movement/PlayerMovementSync.js";
+import {BuildSteps} from "../web/common/utils/BuildSteps.js";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {Scene} from "../web/rs/scene/Scene.js";
 import {WebGLMapSquare} from "../web/render/WebGLMapSquare.js";
@@ -189,8 +190,9 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     const locX = start.x & 63, locZ = end.z & 63;
     const position = (locX * 64 + locZ + 1) | 0x8000;
     const archive = Uint8Array.of(2, position >> 8, position & 255, 10 << 2, 0, 0);
-    const builder = new SceneBuilder({getLocData: (x, z) => x === mx && z === mz ? archive : undefined},
-        {load: () => ({sizeX: 1, sizeY: 1, clipType: 2, blocksProjectile: true})});
+    const builder = new SceneBuilder({getTerrainData: () => new Uint8Array(4*64*64*2),
+        getLocData: (x, z) => x === mx && z === mz ? archive : undefined},
+        {async init(){}, load: () => ({sizeX: 1, sizeY: 1, clipType: 2, blocksProjectile: true})});
     const source = {square: [mx, mz], terrainBorderRenderFlags: Array.from({length: 4}, () => new Uint8Array(span * span))};
     const host = {locReloadVersions: new Map()};
     const map = Object.assign(Object.create(WebGLMapSquare.prototype), {x: mx * 64, z: mz * 64});
@@ -198,7 +200,14 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     const flagAt = (level, x, z) => getCollisionFlagAt(meshes, level, x, z);
     const snapshot = end;
     const signal = new AbortController().signal;
-    map.refreshLocSceneMetadata({collisionDatas: await builder.buildSquareCollision(source, {}, signal)});
+    const padded = await new BuildSteps(signal).run(builder.buildSceneSteps({
+        square:[mx,mz], size:64, planes:Array.from({length:4}, () => ({locations:[]})), textureIds:[], sourceTextureIds:[],
+    }, {underlays:[], overlays:[], components:{}}, {}, signal));
+    assert.deepEqual(padded.collisionMaps,await builder.buildSquareCollision(source, {}, signal));
+    const collisionDatas = structuredClone(padded.collisionMaps, {
+        transfer:padded.collisionMaps.map(map => map.flags.buffer),
+    });
+    map.refreshLocSceneMetadata({collisionDatas});
     assert.equal(flagAt(0, start.x, end.z), 0x20100);
 
     const runner = fixture(flagAt);
