@@ -175,7 +175,7 @@ test("four-plane wall rotations, diagonals and overlapping projectile masks matc
     const extraLocs = [];
     for (let level=0; level<4; level++) for (let rotation=0; rotation<4; rotation++) {
         for (const shape of [0,1,2,3,10]) extraLocs.push({
-            level,rotation,shape,locId:1,x:3200+rotation*5,y:3220+shape,replacedRotations:[],
+            level,rotation,shape,locId:1,x:3200+rotation*5,y:3220+shape,replacedIds:[],
         });
     }
     extraLocs.push({...extraLocs.at(-1),rotation:0,locId:2});
@@ -184,7 +184,7 @@ test("four-plane wall rotations, diagonals and overlapping projectile masks matc
 });
 
 test("moves suppress the exact bridge source and append animated and rotated destinations once", async () => {
-    const move = {x:3199,y:3204,level:0,locId:2,shape:10,rotation:1,replacedRotations:[1]};
+    const move = {x:3199,y:3204,level:0,locId:2,shape:10,rotation:1,replacedIds:[]};
     const {scene,border,square} = await comparePlacements({
         locOverrides:[{x:3202,y:3203,level:0,locId:0,shape:0,rotation:0}],
         extraLocs:[move,{...move,x:3202,y:3203,rotation:0}],
@@ -390,4 +390,34 @@ test("ordinary partial inputs share collision without a resident copy, terrain u
         },mode);
         assert.equal(reply.result.resident,undefined);
     }
+});
+
+test("replayed bridge replacement restores fresh placements, clipping and shadows on removal", async t => {
+    const {getLocUpdates, onLocAddChange} = await import("../web/render/render/locs.js");
+    const {onLocDel} = await import("../web/render/render/locs2.js");
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const tile = {x:3202, y:3203};
+    const host = {addedLocs:new Map(), locOverrides:new Map(), locMapRevisions:new Map(), locRevision:0,
+        locAnimationOverrides:new Map(), locAnimTimers:new Map()};
+    const fresh = await comparePlacements();
+    const replace = () => onLocAddChange(host, 2, tile, 0, 0, 0);
+    replace();
+    const first = await comparePlacements(structuredClone(getLocUpdates(host)));
+    assert.deepEqual(first.square.planes[1].locations, [[2,2,3,0,0,[3]]]);
+    // The installed bridge index exposes the server plane and reuses its scratch arrays.
+    const ids = [], packed = [];
+    host.mapManager = {getMapForWorldTile: () => ({
+        getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200,
+        getLocIdsAtLocal(level) { ids[0] = level; return ids; },
+        getLocTypeRotsAtLocal(level) { packed[0] = level === 3 ? 10 : 0; return packed; },
+    })};
+    replace();
+    const replay = structuredClone(getLocUpdates(host));
+    assert.deepEqual(replay.extraLocs[0].replacedIds, [0]);
+    assert.deepEqual((await comparePlacements(replay)).square.planes, first.square.planes);
+    onLocDel(host, tile, 0, 0, 0);
+    const restored = await comparePlacements(getLocUpdates(host));
+    assert.deepEqual(restored.square.planes, fresh.square.planes);
+    assert.deepEqual(restored.scene.collisionMaps, fresh.scene.collisionMaps);
+    assert.deepEqual(restored.scene.tileLightOcclusions, fresh.scene.tileLightOcclusions);
 });

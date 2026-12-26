@@ -1,5 +1,7 @@
 import { isInSceneLocBorder } from "../../rs/scene/SceneNormals.js";
 import { isDoorLoc } from "../loc/SceneLocs.js";
+import { matchingLocSlotIds, shapeSlotOverride } from "../loc/LocSlots.js";
+import { getLocIdsAtTileAllLevels } from "./collision.js";
 import { scheduleLocReload } from "./locs2.js";
 
 // The renderer owns the dynamic placements and the cache slots they suppress.
@@ -7,18 +9,66 @@ export function locKey(x, y, level, shape) {
     return `${x},${y},${level},${shape}`;
 }
 
+function addChangeSlotIds(host, tile, level, shape, rotation) {
+    const locs = getLocIdsAtTileAllLevels(host, tile.x, tile.y).filter(loc => loc.level === level);
+    return matchingLocSlotIds(locs.map(loc => loc.id), locs.map(loc => loc.typeRot), shape, rotation);
+}
+
+// Keep the cache ids displaced by the first add. The installed index may now
+// contain only the server object, or may just have become available.
+function reconcileAdded(host, added, tile, level, shape, rotation) {
+    const recorded = new Set(added.replacedIds);
+    const slot = locKey(tile.x, tile.y, level, shape);
+    let changed = false;
+    const {x, y} = tile;
+    for (const id of recorded) {
+        const key = `${slot},${id}`;
+        if (host.locOverrides.has(key)) continue;
+        host.locOverrides.set(key, {x, y, level, shape, rotation, locId: id});
+        changed = true;
+    }
+    for (const id of addChangeSlotIds(host, tile, level, shape, rotation)) {
+        if (id === added.locId || recorded.has(id)) continue;
+        // An explicit server deletion must survive removal of the replacement.
+        if (shapeSlotOverride(host.locOverrides, x, y, level, shape, rotation, id)) continue;
+        const key = `${slot},${id}`;
+        host.locOverrides.set(key, {x, y, level, shape, rotation, locId: id});
+        recorded.add(id);
+        changed = true;
+    }
+    if (changed) added.replacedIds = [...recorded];
+    return changed;
+}
+
 export function onLocAddChange(host, locId, tile, level, shape, rotation) {
     const {x, y} = tile;
     const key = locKey(x, y, level, shape);
     const existing = host.addedLocs.get(key);
-    if (existing?.locId === locId && existing.rotation === rotation) return;
+    // Instance and deck templates are suppressed by shape in the scene builder.
+    const instance = host.osrsClient?.clientState?.inInstance;
+    if (existing?.locId === locId && existing.rotation === rotation) {
+        if (!instance && reconcileAdded(host, existing, tile, level, shape, rotation)) {
+            placementChanged(host, x, y, locGeometryGroup(host, locId));
+        }
+        return;
+    }
 
     const animation = clearLocAnimation(host, x, y, level, shape, existing?.rotation ?? rotation);
-    const replacedRotations = Array.from(new Set([...(existing?.replacedRotations ?? []), rotation]));
-    host.addedLocs.set(key, {x, y, level, shape, rotation, locId, replacedRotations});
+    // A displacement belongs to the added object. Explicit native deletes
+    // retain their rotation and survive when this object's overrides go away.
+    const derived = instance ? [] : addChangeSlotIds(host, tile, level, shape, rotation)
+        .filter(id => !shapeSlotOverride(host.locOverrides, x, y, level, shape, rotation, id));
+    const replacedIds = [...new Set([...(existing?.replacedIds ?? []), ...derived])];
+    host.addedLocs.set(key, {x, y, level, shape, rotation, locId, replacedIds});
+    for (const id of replacedIds) {
+        const overrideKey = `${key},${id}`;
+        if (!host.locOverrides.has(overrideKey)) {
+            host.locOverrides.set(overrideKey, {x, y, level, shape, rotation, locId: id});
+        }
+    }
     const group = locGeometryGroup(host, locId);
     const removedGroup = existing && locGeometryGroup(host, existing.locId);
-    scheduleLocGeometryUpdate(host, x, y, animation?.geometryGroup === "full" ||
+    placementChanged(host, x, y, animation?.geometryGroup === "full" ||
         (removedGroup && removedGroup !== group) ? "full" : group);
 }
 
@@ -28,9 +78,20 @@ export function locGeometryGroup(host, id) {
     return type ? (isDoorLoc(type, host.osrsClient.varManager, loader) ? "door" : "loc") : "full";
 }
 
-export function scheduleLocGeometryUpdate(host, x, y, group) {
+export function scheduleLocGeometryUpdate(host, mapX, mapY, group) {
+    const previous = host.pendingLocReloadMaps?.get(`${mapX},${mapY}`);
+    const request = {group: previous && previous.group !== group ? "full" : group};
+    if (globalThis.sceneProbe) {
+        // Keep the cause of a full refresh without changing its worker mode.
+        request.groups = (previous?.groups ?? 0) | (group === "door" ? 1 : group === "loc" ? 2 : 0);
+    }
+    scheduleLocReload(host, mapX, mapY, request);
+}
+
+// Only placement changes invalidate the native tile revision and border lighting.
+export function placementChanged(host, x, y, group) {
     host.locMapRevisions.set(`${x >> 6},${y >> 6}`, ++host.locRevision);
-    scheduleLocReload(host, x, y, group);
+    scheduleLocGeometryUpdate(host, x >> 6, y >> 6, group);
     const maps = host.mapManager;
     if (!maps || host.osrsClient?.manifest?.source !== "cache" || host.osrsClient.clientState?.inInstance) return;
     for (let mx = (x >> 6) - 1; mx <= (x >> 6) + 1; mx++) {
@@ -38,7 +99,7 @@ export function scheduleLocGeometryUpdate(host, x, y, group) {
             const key = `${mx},${mz}`;
             if (isInSceneLocBorder(x - mx * 64, y - mz * 64) &&
                 (maps.gridMapIdSet.has(key) || maps.terrain.has(key))) {
-                scheduleLocReload(host, mx * 64, mz * 64, "loc");
+                scheduleLocGeometryUpdate(host, mx, mz, "loc");
             }
         }
     }
@@ -81,8 +142,8 @@ export function clearLocUpdates(host, zone) {
             if (store === host.locAnimationOverrides) {
                 clearTimeout(host.locAnimTimers.get(key));
                 host.locAnimTimers.delete(key);
-                scheduleLocReload(host, loc.x, loc.y, loc.geometryGroup);
-            } else scheduleLocGeometryUpdate(host, loc.x, loc.y, locGeometryGroup(host, loc.locId));
+                scheduleLocGeometryUpdate(host, loc.x >> 6, loc.y >> 6, loc.geometryGroup);
+            } else placementChanged(host, loc.x, loc.y, locGeometryGroup(host, loc.locId));
         }
     }
 }

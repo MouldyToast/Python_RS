@@ -129,7 +129,8 @@ test("cache loc borders include static neighbors before their squares stream and
     assert.deepEqual(staticBorder.locations, [[1, 64, 25, 10, 0, [1], 1, 1]]);
     assert.deepEqual(staticBorder.modelIds, [1]);
     const replaced = await builder.buildLocBorders(square, {
-        extraLocs: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 3, replacedRotations: [0]}],
+        extraLocs: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 3, replacedIds: [1]}],
+        locOverrides: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 1}],
     }, cache, signal);
     assert.deepEqual(replaced.locations, [[3, 64, 25, 10, 0, [3], 3, 1]]);
 });

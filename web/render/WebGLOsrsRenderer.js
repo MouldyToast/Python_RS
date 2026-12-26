@@ -4,9 +4,9 @@ import { getWorldEntityMovement, pickSeaPoint, projectDeckToWorld } from "./rend
 import { applyWorldEntityLoc, clearWorldEntityLocs, loadWorldEntityScene, scheduleWorldEntityLocRebuild } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
-import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
+import { clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "./render/locs.js";
 import { scheduleInstanceLocRebuild } from "./render/instance.js";
-import { scheduleLocReload, onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
+import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { computeTileAt, screenToRay } from "./render/interact/menu2.js";
@@ -95,7 +95,7 @@ export class WebGLOsrsRenderer extends GameRenderer {
 
     reloadMultiLocSquare(mapX, mapY, group) {
         if (this.instanceHost?.instance) scheduleInstanceLocRebuild(this.instanceHost, this.instanceHost.instance);
-        else scheduleLocReload(this, mapX * 64, mapY * 64, group);
+        else scheduleLocGeometryUpdate(this, mapX, mapY, group);
     }
 
     loadWorldEntityScene(entityIndex) {

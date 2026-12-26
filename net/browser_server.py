@@ -66,6 +66,7 @@ ASSETS = {
     "/render/render/interact/playerMenu.js": ("render/render/interact/playerMenu.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/minimenu.js": ("rs/cs2/minimenu.js", "text/javascript; charset=utf-8"),
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
+    "/render/loc/LocSlots.js": ("render/loc/LocSlots.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity.js": ("render/render/worldEntity.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity2.js": ("render/render/worldEntity2.js", "text/javascript; charset=utf-8"),

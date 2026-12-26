@@ -1,30 +1,28 @@
 import { LOC_RELOAD_FLUSH_DELAY_MS } from "./constants.js";
 import { LocAnimated } from "../loc/LocAnimated.js";
 import { preparedLocSequence } from "../../rs/scene/LocPacketAnimation.js";
-import { clearLocAnimation, locGeometryGroup, locKey, scheduleLocGeometryUpdate } from "./locs.js";
+import { shapeSlotOverride, suppressShapeSlotAt } from "../loc/LocSlots.js";
+import { getLocIdsAtTileAllLevels } from "./collision.js";
+import { clearLocAnimation, locGeometryGroup, locKey, placementChanged, scheduleLocGeometryUpdate } from "./locs.js";
 
 export function onLocDel(host, tile, level, shape, rotation) {
     const {x, y} = tile;
     const key = locKey(x, y, level, shape);
     const added = host.addedLocs.get(key);
-    const map = host.mapManager?.getMapForWorldTile(x, y);
-    let removedId;
-    if (added?.rotation === rotation) removedId = added.locId;
-    else if (map) {
-        const localX = x - map.getRenderBaseTileX(), localY = y - map.getRenderBaseTileY();
-        const ids = map.getLocIdsAtLocal(level, localX, localY);
-        const typeRots = map.getLocTypeRotsAtLocal(level, localX, localY);
-        const index = typeRots.indexOf(shape | (rotation << 6));
-        if (index >= 0) removedId = ids[index];
-    }
-    const overrideKey = `${key},${rotation},${removedId ?? -1}`;
+    const wasAdded = added?.rotation === rotation;
+    const removedId = wasAdded ? added.locId : getLocIdsAtTileAllLevels(host, x, y)
+        .find(loc => loc.level === level && loc.typeRot === (shape | rotation << 6))?.id;
     const animated = host.locAnimationOverrides.get(`${key},${rotation}`);
-    if (!added && !animated && host.locOverrides.has(overrideKey)) return;
+    if (!added && !animated && shapeSlotOverride(host.locOverrides, x, y, level, shape, rotation, removedId)) return;
     clearLocAnimation(host, x, y, level, shape, rotation);
     host.addedLocs.delete(key);
-    // Only hide the added loc's own static replay. Its replaced cache slots return.
-    host.locOverrides.set(overrideKey, {x, y, level, shape, rotation, locId: removedId});
-    scheduleLocGeometryUpdate(host, x, y, animated?.geometryGroup === "full"
+    suppressShapeSlotAt(host.locOverrides, x, y, level, shape, rotation, removedId);
+    if (added) {
+        // Remove only the displaced entries. The explicit deletion above
+        // keeps a replay of the cache object itself hidden.
+        for (const id of added.replacedIds) host.locOverrides.delete(`${key},${id}`);
+    }
+    placementChanged(host, x, y, animated?.geometryGroup === "full"
         ? "full" : locGeometryGroup(host, removedId));
 }
 
@@ -49,7 +47,7 @@ export function onLocAnim(host, tile, level, shape, rotation, animId, receivedAt
             map.sceneryStarts.set(track.key, track.started);
             if (previous) {
                 clearLocAnimation(host, x, y, level, shape, rotation);
-                scheduleLocReload(host, x, y, previous.geometryGroup);
+                scheduleLocGeometryUpdate(host, x >> 6, y >> 6, previous.geometryGroup);
             }
             host.scheduleInteractionFrame?.();
             return;
@@ -71,7 +69,7 @@ export function onLocAnim(host, tile, level, shape, rotation, animId, receivedAt
     const override = {x, y, level, shape, rotation, seqId: animId, duration, geometryGroup,
         locId: addedId, receivedAt};
     host.locAnimationOverrides.set(key, override);
-    scheduleLocReload(host, x, y, override.geometryGroup);
+    scheduleLocGeometryUpdate(host, x >> 6, y >> 6, override.geometryGroup);
 }
 
 export function onLocAnimationReady(host, overrides) {
@@ -85,7 +83,7 @@ export function onLocAnimationReady(host, overrides) {
         const timer = setTimeout(() => {
             if (host.locAnimationOverrides.get(key) !== override) return;
             clearLocAnimation(host, x, y, level, shape, rotation);
-            scheduleLocReload(host, x, y, override.geometryGroup);
+            scheduleLocGeometryUpdate(host, x >> 6, y >> 6, override.geometryGroup);
         }, override.duration);
         host.locAnimTimers.set(key, timer);
     }
@@ -97,18 +95,12 @@ export function getLocAnimationDurationMs(sequence) {
     return cycles > 0 ? Math.max(600, Math.min(10000, cycles * 20 + 120)) : 2400;
 }
 
-export function scheduleLocReload(host, x, y, group = "loc") {
-    const key = `${x >> 6},${y >> 6}`;
+export function scheduleLocReload(host, mapX, mapY, request) {
+    const key = `${mapX},${mapY}`;
     const pending = host.pendingLocReloadMaps ??= new Map();
     const versions = host.locReloadVersions ??= new Map();
-    const previous = pending.get(key);
-    const revision = (versions.get(key) ?? 0) + 1;
-    versions.set(key, revision);
-    const request = {revision, group: previous && previous.group !== group ? "full" : group};
-    if (globalThis.sceneProbe) {
-        // Keep the cause of a full refresh without changing its worker mode.
-        request.groups = (previous?.groups ?? 0) | (group === "door" ? 1 : group === "loc" ? 2 : 0);
-    }
+    request.revision = (versions.get(key) ?? 0) + 1;
+    versions.set(key, request.revision);
     pending.set(key, request);
     if (host.pendingLocReloadFlushTimer !== undefined) return;
     host.pendingLocReloadFlushTimer = setTimeout(() => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeServerPacket } from "../web/network/packet/ServerBinaryDecoder.js";
 import { handleInboundWorld } from "../web/network/serverConnection/handlers/inboundWorld.js";
-import { clearLocUpdates, getLocUpdates, onLocAddChange } from "../web/render/render/locs.js";
+import { clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "../web/render/render/locs.js";
 import { LocAnimated } from "../web/render/loc/LocAnimated.js";
 import { WebGLMapSquare } from "../web/render/WebGLMapSquare.js";
 import { LOC_RELOAD_FLUSH_DELAY_MS } from "../web/render/render/constants.js";
@@ -10,7 +10,7 @@ import { beginLocReloadBatch } from "../web/render/render/map.js";
 import { applyWorldEntityLoc } from "../web/render/render/worldEntity.js";
 import { MapManager } from "../web/game/MapManager.js";
 import { animationTrack } from "../web/scene_actor.js";
-import { scheduleLocReload, getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
+import { getLocAnimationDurationMs, onLocAnim, onLocAnimationReady, onLocDel } from "../web/render/render/locs2.js";
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "../web/rs/scene/LocOverride.js";
 
 test("revision 243 zone envelopes and both loc-add formats follow the native producers", () => {
@@ -302,13 +302,13 @@ test("only diagnostic batches label mixed door and loc causes separately from fu
     const old = globalThis.sceneProbe;
     t.after(() => { globalThis.sceneProbe = old; });
     globalThis.sceneProbe = undefined;
-    scheduleLocReload(host,3200,3200,"door");
-    scheduleLocReload(host,3200,3200,"loc");
+    scheduleLocGeometryUpdate(host,50,50,"door");
+    scheduleLocGeometryUpdate(host,50,50,"loc");
     assert.deepEqual(host.pendingLocReloadMaps.get("50,50"),{revision:2,group:"full"});
     globalThis.sceneProbe = {};
-    scheduleLocReload(host,3264,3200,"door");
-    scheduleLocReload(host,3264,3200,"loc");
-    scheduleLocReload(host,3328,3200,"full");
+    scheduleLocGeometryUpdate(host,51,50,"door");
+    scheduleLocGeometryUpdate(host,51,50,"loc");
+    scheduleLocGeometryUpdate(host,52,50,"full");
     assert.deepEqual(host.pendingLocReloadMaps.get("51,50"),{revision:2,group:"full",groups:3});
     assert.deepEqual(host.pendingLocReloadMaps.get("52,50"),{revision:1,group:"full",groups:0});
 });
@@ -332,4 +332,174 @@ test("ordinary installs start the original timer and cannot expire a newer firep
     host.locAnimationOverrides.set(key,{...override});
     onLocAnimationReady(host,build.locAnimationOverrides.values());
     assert.equal(host.locAnimTimers.size,0);
+});
+
+function installedTile(t) {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const tile = {x: 3169, y: 3487};
+    const entries = [];
+    const map = {
+        getRenderBaseTileX: () => 3136, getRenderBaseTileY: () => 3456,
+        getLocIdsAtLocal: (level, x, y) => level || x !== 33 || y !== 31 ? [] : entries.map(e => e[0]),
+        getLocTypeRotsAtLocal: level => level ? [] : entries.map(e => e[1]),
+    };
+    const host = {addedLocs: new Map(), locOverrides: new Map(), locAnimationOverrides: new Map(),
+        locAnimTimers: new Map(), locMapRevisions: new Map(), locRevision: 0,
+        mapManager: {getMapForWorldTile: () => map},
+        osrsClient: {locTypeLoader: {load: id => ({seqId: -1, name: id === 1540 ? "Door" : "Tree"})}}};
+    return {host, tile, entries,
+        add: (id, rotation = 0) => onLocAddChange(host, id, tile, 0, 10, rotation),
+        del: (rotation = 0) => onLocDel(host, tile, 0, 10, rotation),
+        suppressed: (id, rotation = 0, input = getLocUpdates(host)) =>
+            isLocSuppressed(locOverridesBySlot(input, 3136, 3456), id, 33, 31, 0, 10, rotation)};
+}
+
+test("fire replay reconciles a late exact slot, preserves paving and restores inherited IDs", t => {
+    const {host, entries, add, del, suppressed} = installedTile(t);
+    entries.push([16010, 74]);
+    add(26185);
+    assert.equal(suppressed(16010, 1), false);
+    entries.push([123, 10], [0, 10], [55, 22]);
+    add(26185);
+    assert.equal(host.locRevision, 2);
+    assert.deepEqual([...host.addedLocs.values()][0].replacedIds, [123, 0]);
+    const snapshot = structuredClone(getLocUpdates(host));
+    assert.equal(suppressed(55), false);
+    assert.equal(suppressed(0), true);
+    entries.splice(1, 3, [26185, 10]);
+    add(26185);
+    assert.equal(host.locRevision, 2);
+    host.locOverrides.clear();
+    add(26185);
+    assert.equal(host.locRevision, 3);
+    assert.equal(suppressed(123), true);
+    add(5000);
+    assert.deepEqual([...host.addedLocs.values()][0].replacedIds, [123, 0, 26185]);
+    del();
+    assert.equal(suppressed(123), false);
+    assert.equal(suppressed(0), false);
+    assert.equal(suppressed(26185), false);
+    assert.equal(suppressed(5000), true);
+    assert.equal(suppressed(123, 0, snapshot), true);
+    assert.equal(suppressed(16010, 1), false);
+});
+
+test("tree deletion survives the entire stump lifetime before an index refresh", t => {
+    const {host, entries, add, del, suppressed} = installedTile(t);
+    entries.push([1276, 10], [16010, 74]);
+    del();
+    add(1342);
+    add(1342);
+    del();
+    assert.equal(suppressed(1276), true);
+    assert.equal(suppressed(16010, 1), false);
+    assert.equal(host.pendingLocReloadMaps.get("49,54").group, "loc");
+    add(1276);
+    assert.equal(getLocUpdates(host).extraLocs[0].locId, 1276);
+    clearLocUpdates(host, {x:3168, y:3480, level:0});
+    assert.equal(suppressed(1276), false);
+    assert.equal(host.addedLocs.size, 0);
+});
+
+test("a replay of the original door hides only its own cache copy when removed", t => {
+    const {host, entries, add, del, suppressed} = installedTile(t);
+    entries.push([1540, 10], [16010, 74]);
+    add(1540);
+    add(1540);
+    assert.deepEqual([...host.addedLocs.values()][0].replacedIds, [1540]);
+    del();
+    assert.equal(suppressed(1540), true);
+    assert.equal(suppressed(16010, 1), false);
+    assert.equal(host.pendingLocReloadMaps.get("49,54").group, "door");
+});
+
+test("two explicit rotations of one ID survive a replacement and reset independently of other zones", t => {
+    const {host, entries, add, del, suppressed} = installedTile(t);
+    entries.push([123, 10], [123, 74]);
+    del();
+    del(1);
+    add(26185);
+    del();
+    assert.equal(suppressed(123), true);
+    assert.equal(suppressed(123, 1), true);
+    assert.equal(suppressed(123, 2), false);
+    clearLocUpdates(host, {x: 3168, y: 3480, level: 1});
+    assert.equal(suppressed(123, 1), true);
+    clearLocUpdates(host, {x: 3168, y: 3480, level: 0});
+    assert.equal(suppressed(123), false);
+    assert.equal(suppressed(123, 1), false);
+});
+
+test("moving a transformed gate across X=3264 and mixing edits preserves both group decisions", t => {
+    const {host} = installedTile(t);
+    const gate = {transforms: [44050], transform: () => ({name: "Gate", seqId: -1})};
+    host.osrsClient.varManager = {};
+    host.osrsClient.locTypeLoader.load = id => id === 44598 ? gate : {name: "Fire", seqId: 478};
+    const west = {x: 3263, y: 3225}, east = {x: 3264, y: 3225};
+    onLocAddChange(host, 44598, west, 0, 0, 0);
+    onLocDel(host, west, 0, 0, 0);
+    onLocAddChange(host, 44598, east, 0, 0, 1);
+    assert.deepEqual([...host.pendingLocReloadMaps.values()].map(r => r.group), ["door", "door"]);
+    onLocAddChange(host, 26185, west, 0, 10, 0);
+    assert.equal(host.pendingLocReloadMaps.get("50,50").group, "full");
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
+    onLocDel(host, west, 0, 10, 0);
+    onLocAddChange(host, 44598, west, 0, 0, 0);
+    assert.equal(host.pendingLocReloadMaps.get("50,50").group, "full");
+});
+
+test("removing a forced animation clears its timer without losing the underlying delete", t => {
+    const {host, tile, entries, add, del, suppressed} = installedTile(t);
+    entries.push([1276, 10]);
+    del();
+    add(1342);
+    onLocAnim(host, tile, 0, 10, 0, 497);
+    onLocAnimationReady(host, host.locAnimationOverrides.values());
+    assert.equal(host.locAnimTimers.size, 1);
+    del();
+    assert.equal(host.locAnimTimers.size, 0);
+    assert.equal(host.locAnimationOverrides.size, 0);
+    const revision = host.locRevision;
+    t.mock.timers.tick(10000);
+    assert.equal(host.locRevision, revision);
+    assert.equal(suppressed(1276), true);
+});
+
+test("native rotation-one fire displaces matching paving only until removal", t => {
+    const {entries, add, del, suppressed} = installedTile(t);
+    entries.push([16010, 74], [123, 10]);
+    add(26185, 1);
+    entries[0] = [26185, 74];
+    add(26185, 1);
+    assert.equal(suppressed(16010, 1), true);
+    assert.equal(suppressed(123), false);
+    del(1);
+    assert.equal(suppressed(16010, 1), false);
+    assert.equal(suppressed(123), false);
+});
+
+test("two gate leaves and adjacent lighting share group selection with selector changes", async t => {
+    const {WebGLOsrsRenderer} = await import("../web/render/WebGLOsrsRenderer.js");
+    const {host} = installedTile(t);
+    host.osrsClient.manifest = {source: "cache"};
+    host.mapManager.gridMapIdSet = new Set(["50,50", "51,50"]);
+    host.mapManager.terrain = new Map();
+    const west = {x:3263, y:3225}, east = {x:3264, y:3225};
+    const groups = () => [...host.pendingLocReloadMaps.values()].map(r => r.group);
+    onLocAddChange(host, 1540, west, 0, 0, 0);
+    assert.deepEqual(groups(), ["door", "loc"]);
+    onLocAddChange(host, 1540, east, 0, 0, 2);
+    assert.deepEqual(groups(), ["full", "full"]);
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
+    onLocDel(host, west, 0, 0, 0);
+    onLocDel(host, east, 0, 0, 2);
+    onLocAddChange(host, 1540, west, 0, 0, 1);
+    onLocAddChange(host, 1540, east, 0, 0, 3);
+    assert.deepEqual(groups(), ["full", "full"]);
+    assert.deepEqual(getLocUpdates(host).extraLocs.map(loc => loc.rotation), [1,3]);
+    t.mock.timers.tick(LOC_RELOAD_FLUSH_DELAY_MS);
+    WebGLOsrsRenderer.prototype.reloadMultiLocSquare.call(host, 51, 50, "loc");
+    assert.deepEqual([...host.pendingLocReloadMaps.keys()], ["51,50"]);
+    assert.deepEqual(groups(), ["loc"]);
+    assert.equal(host.locRevision, 6);
 });
