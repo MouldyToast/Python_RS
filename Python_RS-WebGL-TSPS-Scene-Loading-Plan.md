@@ -2,7 +2,7 @@
 
 **Architecture review and implementation handover · 26 December 2026 · Revision 243 · Cache 2796**
 
-**Stage 4 accepted for shared consumers and measured Windows scenarios. Stage 5 in progress.** Trace `loadCompletedSquare` through storage and post-lighting chunk packing, then follow `reloadLocGeometry` through batch installation and dedicated instance and deck ownership. Compare against Stage 4 and pinned TSPS. First validate record lifetime and invalidation. Next recover eligible fragments within existing budgets. Then verify partial changes and special modes, preserving dedicated paths.
+**Stage 4 accepted. Stage 5A–5D implemented. Windows performance and visual acceptance pending.** Compare `fragmentJobs` and the player and last required requests on the same route. Keep the normal Edge profile and existing records. Stage 6 awaits independent review and explicit approval.
 
 **Reading guide** · [Current execution](#3-current-execution-and-ownership) · [Source mapping](#4-pinned-tsps-execution-and-source-mapping) · [Build counts](#5-cold-build-accounting-and-shared-scene-contract) · [Diagnostics](#8-stage-1-diagnostic-design) · [Roadmap](#9-seven-stage-implementation-roadmap) · [Regression routes](#10-repeatable-checks-and-next-handover) · [Next action](#next-action)
 
@@ -31,9 +31,9 @@ Keep the integrated JavaScript renderer. Change the order in which an ordinary s
 | Stage 1 | Diagnostics implemented. Windows baseline accepted for the measured cases. |
 | Stage 2 | Accepted for measured scenarios. One pinned ordinary job checks completed records before source preparation. |
 | Stage 3 | Accepted. Construct the private padded scene once per ordinary source attempt. |
-| Stage 4 | Geometry, clipping, initial minimap and icons now consume it. Late floors and separate world-map geography remain independent. |
-| Stage 5, persistence | Partial. Both formats, access tracking, chunk views, animation checks and texture filtering exist. Whole-build variable tracking, admission and lifetime differ. |
-| Stage 5, chunks and modes | Partial. Existing 8 × 8 fragments, doors, locs, late floors and rotated rooms are real. Separate compact far builds remain a gap. |
+| Stage 4 | Accepted shared geometry, collision, initial minimap and icons. Late floors and world-map geography remain independent. |
+| Stage 5, persistence | Keep compatible completed records and distinguish dynamic exclusions, selector misses and candidate-only reads. |
+| Stage 5, chunks and modes | Reuse post-light fragments after eviction, keep compact edits worker-local and validate partial batches. Preserve dedicated instance and deck paths. Windows confirmation pending. |
 | Stage 6 | Partial. Near priority, active-grid commit, upload budget and a background slot already exist. TSPS policy switches and detail transitions need separate work. |
 | Stage 7 | Open. Preserve all old visual, gameplay, cache and cancellation checks. Add cache-backed fixtures, repeatable controls and disposal accounting. |
 | Next session | Superseded by section 10. Server preparation and experiment removal are complete. Browser measurement is next. |
@@ -457,16 +457,65 @@ Nine cache-2796 worker comparisons on six squares including all four Lumbridge f
 
 **Browser verification.** Linux Chromium 149 with SwiftShader built and committed nine squares in nine map jobs. Each matched the Stage 4 row above. A same-origin reload restored nine in nine jobs without source work. The 341 stored fields matched Stage 3 across all nine squares. Live actors and optional chunk fragments were excluded from this digest. Both required views drew with 53,623,224 geometry bytes each, no collector errors, drops, trace loss or open work. The 91,869-byte compact report reproduced exactly from the full gzip. Both selected exports matched Stage 3 and the native and browser login checks passed. The two existing startup-path assertions also failed on unmodified Stage 3. Windows performance and visual acceptance remain pending.
 
+#### Accepted Stage 4 Windows control
+
+The independent review accepted the shared consumers and measured scenarios on `18e818556d56d3e1df3d5f319cb1e4875bd16f93`. The control was `browser-scene-20261226-121906-2f59d061-compact.json`, 156.27 s on Windows 11, CPython 3.15.2 free-threaded with GIL off, Edge 159, RTX 3060 Ti, High, 240 FPS limit, distance 25, 1312 × 1266, DPR 1. Four automatic world, two asset and three browser workers.
+
+Of 377 retained requests, 278 were ready, two updated, five obsolete and 92 aborted. No collector errors, dropped events, lost transitions, open work or unfinished holds. Twelve failed replies arrived late for aborted work. Even after 262 older events rolled out, all 271 restorations used one map job with no construction. Each of seven successful modified/ineligible builds had nine terrain and nine loc traversals, one allocation, shared collision and initial minimap, and one release. All eleven allocations including interruptions were released. Required jumps had 40 restores and four modified requests. There were **zero eligible ordinary misses**. This run cannot establish Windows cold performance.
+
+| Observed ms | Stage 3 | Stage 4 |
+|---|---:|---:|
+| Frame median / p99 | 6.945 / 13.970 | 6.945 / 13.955 |
+| NPC pose p99 | 28.010 | 27.835 |
+| Hold median / maximum | 431.350 / 967.565 | 437.285 / 860.765 |
+| Restored / required jump median | 343.425 / 282.830 | 316.080 / 258.058 |
+| Modified or ineligible median | 767.095 | 768.900 |
+| Eligible draw median at 3212,3428 | 432.805 | 431.615 |
+| 2965,3378 | 314.590 | 263.073 |
+| 2272,4049 | 121.948 | 113.335 |
+| 3222,3218 | 869.023 | 777.805 |
+
+Four modified Lumbridge returns took 796.645, 755.400, 825.760 and 758.965 ms. On this class, median construction changed from 26.498 to 22.958 ms, normals from 116.513 to 64.953, geometry from 665.228 to 604.473, collision derivation from 6.298 to 0.005 and initial minimap preparation from 11.625 to 1.700. Inside geometry, `locFaces` took 309.150, `locBuffers` 89.423 and `chunkSignatures` 28.488 ms. These spans can nest.
+
+At transition 3053 surrounding materials were ready at 85.680 ms, the player square at 741.425 and its installation at 768.705. The other square waited 718.150 ms for upload. At 2493 the request started 555.915 ms before movement changed the grid. Geometry took 770.265 ms and eligible draw followed the grid change by 619.360 ms. Keep both player and final dependency evidence. One Stage 4 door took 521.150 ms versus the Stage 3 median of 204.342 across four. Chunk matches/misses/rebuilds/evictions were 585/797/797/277 then 195/455/455/242. Routes, sample sizes and durations differ. Neither the aggregate ratio nor a single door identifies a regression.
+
 ### Stage 5 — Complete cache lifetime, chunk reuse and partial modes
 
 **Prerequisite.** Stable S4 payload. Follow [TSPS persistence](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/MapSquareCache.ts#L210-L287), [chunk packing](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SdMapDataLoader.ts#L1000-L1094), [partial installation](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/map.ts#L264-L335) and [instance builder](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/rs/scene/SceneBuilder.ts#L1975-L2144). Keep existing JS chunk and batch machinery where it passes.
 
-1. **5A.** Complete `MapSquareCache` lifetime, access policy, compaction evaluation, invalidation and failure tests. Remove redundant ordinary source storage only after export, bootstrap, NPC and edit caller checks. Test old entries and cache revision changes without altering production revision.
-2. **5B.** Verify `SceneChunkCache` offset and alias safety, signatures, limits and model lifetime. Compare post-lighting chunk matches and bytes. Consider numeric signatures only if the measured cost justifies a separate change.
-3. **5C.** Compare `locs.js`, `locs2.js`, `map.js`, `scene.js` and `WebGLMapSquare.js` on door, loc, mixed, floor and timed animation cases. Test a gate crossing a square, changing selector during a read and tree restoration after eviction.
-4. **5D.** Isolate `instance.js` and `worldEntity.js` validation. Check templates, all rotations, resident refresh, deck overlays, exit while pending, release and slot reuse. Keep their working composition unless a specific discrepancy is demonstrated.
+| Scope | Implemented or verified | Remaining review |
+|---|---|---|
+| 5A | Completed cache lifecycle, compatibility, compaction evaluation and failure handling | Observe actual Windows eligibility and storage outcomes |
+| 5B | Post-light comparison, aliasing, offset handling and modified-return recovery | Compare like-for-like requests, retained bytes and model churn |
+| 5C | Ordinary partial worker, group replacement, floor deduplication and batch validation | Observe doors, multi-square gates, tree, floor and animation continuity |
+| 5D | Dedicated instance and deck paths verified in fixtures | Confirm interactive presentation and slot reuse |
 
 **Gate.** No stale hit or poisoned write, no detached cache data, no repeated pending floor for one source, no lost collision and no visibly split gate. Record hit and fragment ratios, storage growth, partial-frame costs, model churn and memory after repeated cycles. Revert by mode and bump only affected format versions when necessary. Preserve dedicated modes. Stop for warm, edit and instance results.
+
+#### Stage 5 implementation and review boundaries
+
+Use the [pinned TSPS client](https://github.com/RSPSApp/tsps/tree/a9988abcad324ebf8cd134a4b7540079e04939ef/client) throughout. Upstream main advanced during review. The reference checkout stayed detached at `a9988abcad324ebf8cd134a4b7540079e04939ef`.
+
+**5A · Lifetime.** Compare [MapSquareCache.ts](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/MapSquareCache.ts) and [RenderDataWorker.ts](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/game/worker/RenderDataWorker.ts) with [admission and storage](web/game/worker/MapSquareCache.js) and [worker ownership](web/game/worker/RenderDataWorker.js). Retain compatible Python_RS completed v1, source v11 and terrain v53 namespaces. TSPS v35 has its own payload. Revision, cache, square, reference hashes, plane coverage, texture size and ordered ID-to-layer mapping, smoothing, draw mode and roof geometry identify a completed product. Refresh live NPC models separately. Keep full textures until the clone and filter only for delivery. Track geometry and icon variable reads at synchronous resolution, including suppressed variants, then recheck against live values before publication. Keep animation completeness and source checks.
+
+Only complete ordinary work can commit. Pending changes, edits within the padded six tiles, either endpoint of a move, replacement regions, temporary animations, partial and special modes exclude a static hit. The renderer keeps exact removals and replaced rotations, including persistent suppression of a replayed static slot. A matching revision can retire a typed transient deletion only when a complete core scan proves the original ID, rotation, shape and bridge-adjusted level absent. Retain unknown, matched and active overrides. A visually closed door can still have a valid replacement or changed placement order. Never infer equivalence from appearance. Cancel pending writes on abort, close late blocked opens and fall back on unavailable, invalid or failed storage. Keep separate access limits up to 256 entries per namespace. Exports and standalone source consumers still need the legacy path. Integrated ordinary jobs never persist a second decoded source.
+
+**5B · Fragments.** [TSPS packing](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SdMapDataLoader.ts#L1000-L1094) follows lighting. [TSPS retention](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/loader/SceneChunkCache.ts) belongs to the worker. Python_RS pins ordinary map and terrain jobs by square. Keep four squares and 128 MiB per worker, plus the existing 512-entry model cache. [SceneChunkCache](web/render/loader/SceneChunkCache.js) checks packed view offsets and aliases before reuse, counts distinct backing buffers and evicts oldest entries. Completed reads clone aliased scenery and transfer independently owned buffers. The packed Lumbridge geometry already had zero spare backing bytes in tested arrays, so the TSPS slack trim would save nothing there.
+
+The modified return previously skipped the completed lookup entirely. If local fragments were gone, every 8 × 8 chunk went through face generation and packing. [The worker](web/game/worker/RenderDataWorker.js) now permits a separate base lookup only for fragment candidates on applicable edited returns. A selector mismatch can supply candidates too. This extends the pinned valid-hit path. A candidate can never supply the installed scene, collision or icons. Missing or incompatible fragments fall back to fresh packing. Construction still resolves current neighbours, placements, variants, lighting and normals. [SdMapDataLoader](web/render/loader/SdMapDataLoader.js) compares numeric Float64 signatures using worker scratch space and exact retained slices, with one shared texture layout. Preserve prior mesh and lit-model fingerprints and compare legacy joined signatures on their first use. Append compatible fragments with current offsets and animation indices. Rebuild differences including material, mesh, placement or post-light changes. Keep door geometry independent.
+
+**5C · Edits.** Follow [TSPS partial installation](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/render/render/map.ts#L264-L346). [Ordinary compact residents](web/scene.js) now send one snapshot to the owning worker. Reacquire current placements there for collision, selectors and picking. No separate square dispatch, decoded round trip, terrain upload or completed write. A door needs only door-group models and no border normal pass, shadow work, tile blending, scenery packing or new raster. Loc changes preserve doors, mixed batches replace both groups. Keep terrain, compatible animation phases and existing floor images. Isolate worker snapshots while retaining live override identity on the renderer so expiry starts on installation and cannot clear a newer animation. Refresh the source for dedicated late-floor requests when the installed revision changes, ignore stale replies and share pending work per floor. [Batch installation](web/render/render/map.js) validates all prepared members in one frame before applying them. Failed or superseded preparation vetoes the batch. Fresh full loads after eviction still need current terrain, masks, picks and minimap.
+
+**5D · Dedicated modes.** Keep [instance](web/render/render/instance.js) and [deck](web/render/render/worldEntity.js) composition. [TSPS templates](https://github.com/RSPSApp/tsps/blob/a9988abcad324ebf8cd134a4b7540079e04939ef/client/rs/scene/SceneBuilder.ts#L1975-L2144) and [SceneBuilder](web/rs/scene/SceneBuilder.js) resolve four planes of 13 × 13 chunks, rotate source footprints and overlays, fill absent destinations and apply destination bridges. Preserve resident refresh, deck-local alignment and actor transforms. Exit cancels pending work and releases old meshes. A late result cannot populate a reused slot. No evidence justified replacing these paths.
+
+**Evidence.** The compact `fragmentJobs` tables link request, job, square, worker and outcome. Separate restores from other attempts. Null means unrecorded. A coalesced door and loc request is labelled `mixed` and runs the `full` scenery worker mode. Check eligibility, `seed` lookup, prior eviction (bounded recent IDs), missing views, first signature mismatch, matches, rebuilt and reused packed bytes, eviction cause and retained backing estimates. `chunkSignatures` covers assembly and comparison together. Model hits, pending lookups, misses and evictions are worker-local. Record-count and byte peaks exclude unmeasured JS overhead. Use the full gzip for event order. Retain player and final dependency timings, including carried starts. No worker, affinity, upload, publication, detail, quality or server policy changes.
+
+
+#### Stage 5 implementation controls
+
+The real-cache 50,50 fixture displaced Lumbridge with four other squares on its worker. On an edited door return, Stage 4 rebuilt all 65 scenery chunks. Candidate recovery matched all 65, reusing 8,783,988 packed bytes and skipping scenery face generation and packing. The isolated geometry observation fell from 681.27 to 210.44 ms with a 27.80 ms candidate read. A tree removal still repacked one affected chunk. Numeric signatures retained the same products, reduced the initial fragment estimate from 10,289,234 to 9,836,938 bytes and read legacy records. These are local observations, not a Windows speed claim.
+
+In Chromium 149 with SwiftShader, nine cold builds each used nine terrain and nine loc traversals, one allocation and release, shared collision and initial minimap. Nine completed returns each used one map job and zero construction. Both paths prepared 53,623,224 geometry bytes as before. All compared stored products matched. After restoration a door change fetched nine models. A tree edit recovered evicted chunks and reused 64/65, as did the mixed restoration. Tree model lookup still took 174.40 ms in that run. The cold request median rose from 1576.10 to 1654.66 ms and the restored median from 332.02 to 387.20 ms in these small software-rendered samples. Storage estimates did not shrink. Preserve the Windows performance gate.
 
 ### Stage 6 — Match streaming, foreground and distance policy
 
@@ -513,7 +562,7 @@ The examples below are historical risk areas. **Verified data does not establish
 
 | Scenario | Functional and visual checks | Compare locally |
 | --- | --- | --- |
-| Startup and warm return | Title, cache-derived fonts and sprites, login, loading screens, first playable Lumbridge view, logout and login. Keep native and browser entry points. | Warm server, observed cold browser, warm restart and storage disabled. Separate raw ranges, source and mesh states. Avoid clearing unrelated site data. |
+| Startup and warm return | Title, cache-derived fonts and sprites, login, loading screens, first playable Lumbridge view, logout and login. Keep native and browser entry points. | Keep the usual profile, origin and data. Classify observed outcomes. Exercise controlled cold and unavailable storage in automated fixtures only. |
 | Lumbridge centre and banks | Rat → tapestries → fireplace → furnace. Walk and run around corners, change stance and equipment, open inventory, menus and interfaces, turn camera and pick tiles and objects. | First correct draw, pose queue, held frames, texture uploads, minimap orientation and icons. |
 | Border and travel | Rock pools → terrain landmark, reverse direction across X=3264. Visit bridge and return. Teleport away and back while loading. Change floors on stairs. | Queue waits, aborted and duplicate jobs, grid readiness, late floors, edge flicker and draw latency. Confirm actual grid changes in the report. |
 | Edits and overlap | Door open/close, a multi-square gate, tree depletion/stump/restore, dynamic loc animation and selector change. Walk a diagonal corner with overlapping NPCs and players. | Collision masks each plane and border, route and projectile checks, fragment reuse, metadata refresh, raster retention and restored state. |
@@ -527,11 +576,27 @@ Start automated coverage with [streaming](https://github.com/MouldyToast/Python_
 
 ### Unresolved questions and deferred work
 
-- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the Stage 3 control.
+- Attribute remaining Windows stalls by destination and cache path. Check Lumbridge geometry, player readiness, surrounding-square installation and movement waits against the accepted Stage 4 control.
 - Confirm the resident projection across travel, edits, late floors, bridge heights and actor continuity. Check transformed neighbour seams, suppressed placements and generation changes in game.
 - Verify how often policy, asset fallback and worker reinitialisation change the effective cache path. Determine timer, memory and storage API support on the owner's browser. Leave unsupported data explicitly unknown.
 - Keep native gameplay, protocol redesign, new server caches, extra parallelism, HD materials, renderer rewrites, broad renaming and unrelated refactors outside this plan.
 
 ### Next action
 
-Complete Stage 5 verification against the accepted branch. Keep the owner's usual Edge profile, origin and existing browser data. Use isolated implementation fixtures for controlled misses.
+Use your existing normal Edge profile, usual origin and all existing storage. Keep High, 240 FPS, distance 25, 1312 × 1266 and DPR 1 where possible. Run once from the updated branch root.
+
+```powershell
+py -V:3.15t browser_probe.py
+```
+
+1. Start at `::tele 3222 3218`. Before editing scenery, repeat the following loop twice. Wait until each view draws before the next jump.
+   - `::tele 3212 3428`
+   - `::tele 2965 3378`
+   - `::tele 2272 4049`
+   - `::tele 3222 3218`
+2. Open a Lumbridge door, walk through and repeat the loop. Close and reopen that door, repeat a tree or gate interaction and run the loop again. Watch both gate halves, walkability, picking, NPCs and animated objects.
+3. Cross X 3264 and back on foot near Y 3229. Go upstairs, return downstairs and repeat. Check roofs, icons and floor images.
+4. Enter `::inst`, move and check interactions, then `::instfree`. Repeat once to check reuse. Let the last scene settle.
+5. With the tab open, press Ctrl+C in the probe terminal. Upload only the indicated `-compact.json`. Keep `-full.json.gz` locally.
+
+Compare by actual cache outcome. A warm route may produce no eligible misses. Controlled construction belongs to implementation fixtures. Stop for Stage 5 review. Foreground scheduling, preload, publication, retention and detail promotion remain deferred to Stage 6.
