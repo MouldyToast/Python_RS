@@ -3,6 +3,8 @@
 from collections import Counter, defaultdict, deque
 from math import ceil, isfinite
 
+from tools.browser_summary import map_evidence
+
 
 class Samples:
     """Exact tails for short sessions. Longer sessions retain counts and a labelled window."""
@@ -136,6 +138,7 @@ class Page:
                 if len(request["jobs"]) >= 64:
                     request["jobs"].pop(0)
                     self.counts["attemptOverflow"] += 1
+                    request["attemptsLost"] = True
                 request["jobs"].append(dict(id=key, op=event["op"], queued=t))
             return
         previous = self.pending.pop(key, None)
@@ -148,6 +151,8 @@ class Page:
                     attempt["worker"] = event.get("worker")
                 if kind == "reply" and "received" in event:
                     attempt["effortMs"] = event["sent"] - event["received"]
+                    if op == "map":
+                        attempt["mapEvidence"] = map_evidence(event)
         if kind == "send":
             self.pending[key] = event
             if previous:

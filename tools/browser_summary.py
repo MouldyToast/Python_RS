@@ -61,11 +61,23 @@ def construction_counts(reply):
                 and k.endswith(".completed")
                 or k.startswith("scene.") and k.endswith(".allocated")
                 or k.startswith(("shared.terrain.", "shared.loc.", "sharedBuild."))
-                or k in ("scene.instance", "terrain.shortOrFailed"))}
+                or k in ("scene.instance", "terrain.shortOrFailed", "collision.shared", "minimap.shared",
+                         "sharedLifetime.completed"))}
+
+
+def map_evidence(reply):
+    """Keep map signatures with their bounded request, independent of trace retention."""
+    evidence = {key: reply[key] for key in ("sent", "epoch", "message", "late", "failed", "overlap", "bytes", "times")
+                if key in reply}
+    evidence["counts"] = construction_counts(reply)
+    for key in ("shared.gridBytes", "shared.placements"):
+        if key in reply.get("counts", {}):
+            evidence["counts"][key] = reply["counts"][key]
+    return evidence
 
 
 def job_summary(job, replies, origin):
-    reply = replies.get(job["id"], {})
+    reply = replies.get(job["id"], job.get("mapEvidence", {}))
     result = {k: job[k] for k in ("id", "op", "worker", "effortMs") if k in job}
     for key in ("queued", "send", "reply"):
         if key in job:
@@ -75,6 +87,8 @@ def job_summary(job, replies, origin):
     if "sent" in reply and "epoch" in reply and reply["epoch"] >= reply["sent"]:
         result["deliveryMs"] = reply["epoch"] - reply["sent"]
     if reply:
+        if job["id"] not in replies:
+            result["fromRetainedMap"] = True
         result.update(message=reply.get("message"), bytes=reply.get("bytes", {}), phases=reply.get("times", {}))
         counts = reply.get("counts", {})
         if "scene.shared.allocated" in counts:
@@ -114,8 +128,8 @@ def group_summary(rows, replies):
             if name.endswith("Ms"):
                 spans[name].append(value)
         passes = Counter()
-        complete = bool(r["jobs"]) and r["reason"] in ("ready", "updated")
-        for job in detail["jobs"]:
+        complete = bool(r["jobs"]) and not r.get("attemptsLost") and r["reason"] in ("ready", "updated")
+        for source, job in zip(r["jobs"], detail["jobs"]):
             op = job["op"]
             if "send" in job:
                 dispatches[op] += 1
@@ -124,12 +138,12 @@ def group_summary(rows, replies):
                     spans[op + ("QueuedAfterStartMs" if name == "queued" else "." + name)].append(job[name])
             for name, amount in job.get("bytes", {}).items():
                 byte_totals[op + "." + name] += amount
-            reply = replies.get(job["id"])
+            reply = replies.get(job["id"], source.get("mapEvidence"))
             if not reply or reply.get("late") or reply.get("failed"):
                 complete = False
                 continue
             for name in ("sourcePrepare", "mesh.read", "mesh.validation", "mesh.write", "materials",
-                         "sharedBuild", "sharedPlacements", "sharedProjection"):
+                         "sharedBuild", "sharedPlacements", "sharedProjection", "sharedLifetime", "geometry"):
                 if name in job["phases"]:
                     spans[op + "." + name].append(job["phases"][name])
             passes.update(construction_counts(reply))
