@@ -33,6 +33,7 @@ import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoade
 import { resolveScenery } from "../../scene_geometry.js";
 import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
+import { isDoorLocType } from "../../render/loc/SceneLocs.js";
 import { completedCacheKey, completedExclusion, fragmentCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
     isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
     setMapSquareCacheLimit, terrainCacheKey } from "./MapSquareCache.js";
@@ -374,14 +375,15 @@ async function loadCompletedSquare(worker, input, signal) {
         const {result, reads} = recordVarReads(vars, tracked => resolveScenery(scene, input.level,
             input.sceneryVars, input.locUpdates.locAnimationOverrides, true, tracked));
         const terrain = createTerrainInput({...input, scene, plane: result.plane, neighbors: [],
-            edgeChanged: true, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
+            edgeChanged: !input.locUpdate, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
             assignMaterial: id => input.textureIdIndexMap.get(id)});
         if (scene.incomplete) attempt.key = undefined;
         attempt.reads = reads;
         attempt.sceneryKey = result.variantKey;
-        attempt.resident = residentSquare(scene);
+        if (!input.locUpdate) attempt.resident = residentSquare(scene);
         end?.();
         const reply = await worker.load("terrain", terrain, signal, attempt);
+        if (input.locUpdate) reply.result.textureScrolls = scene.textureScrolls;
         if (!scene.incomplete && attempt.scene?.unmatched?.size) {
             reply.result.unmatchedRemovals = [...attempt.scene.unmatched];
             globalThis.sceneProbe?.count("edit.unmatched", attempt.scene.unmatched.size);
@@ -611,7 +613,7 @@ export const renderDataWorker = {
             if (ordinary) {
                 result.iconReads = result.reads ?? [];
                 result.reads = [...ordinary.reads, ...result.iconReads];
-                result.resident = ordinary.resident;
+                if (ordinary.resident) result.resident = ordinary.resident;
                 result.sceneryKey = ordinary.sceneryKey;
             }
             if (key && shouldStore(complete, result)) {
@@ -727,6 +729,17 @@ export const renderDataWorker = {
                             delete result.workerShadows;
                         }
                         delete result.workerLocs;
+                    }
+                    // Keep every placement for collision, picking and selector
+                    // reads. Only the door group needs models or new materials.
+                    if (ordinary?.input.locUpdate === "door") {
+                        const ids = new Set();
+                        for (const [key, selection] of selections) {
+                            if (isDoorLocType(result.types[Math.floor(key / 64)])) {
+                                for (const id of selection.models) ids.add(id);
+                            } else selections.delete(key);
+                        }
+                        result.modelIds = [...ids];
                     }
                     if (result.modelIds) await loadSquareLocModels(result, selections, signal);
                     if (result.sourceTextureIds) {

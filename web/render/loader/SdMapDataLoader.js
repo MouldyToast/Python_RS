@@ -1443,8 +1443,10 @@ export class SdMapDataLoader {
             delete square.workerLocs;
             delete square.workerShadows;
             attempt.selections = builder.projectSquareLocs(square, builder.corePlacements(scene), state.modelIndex);
-            attempt.border = await builder.buildLocBorders(square, attempt.input.sceneLocUpdates,
-                state.modelIndex, signal, scene);
+            if (!scene.doorOnly) {
+                attempt.border = await builder.buildLocBorders(square, attempt.input.sceneLocUpdates,
+                    state.modelIndex, signal, scene);
+            }
             signal.throwIfAborted();
             end?.();
             return square;

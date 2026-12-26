@@ -35,6 +35,12 @@ export async function readSquare(renderer, mx, mz, required, requestSignal) {
     return scene;
 }
 
+export function ordinaryBuild(input) {
+    return {neighbors: [], edge: 0, minimapVars: input.sceneryVars,
+        sceneLocUpdates: input.sceneLocUpdates, locAnimationOverrides: new Map(input.locUpdates.locAnimationOverrides
+            .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]))};
+}
+
 export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal, instance, onQueued) {
     const {renderer, mapManager, uploadHost, squareBuildInput, worker, getSquareNpcBundles,
         loadNpcModel, uploadMaterials, registerMinimapData, loadVisibleNpcModels, installLocAnimations} = host;
@@ -53,9 +59,7 @@ export async function queueLoadMap(host, key, scene, windowCurrent, windowSignal
     }
     const params = squareBuildInput(key, scene, instance);
     const input = ordinary && snapshotMapInput(params);
-    const build = ordinary ? {neighbors: [], edge: 0, minimapVars: input.sceneryVars,
-        sceneLocUpdates: input.sceneLocUpdates, locAnimationOverrides: new Map(input.locUpdates.locAnimationOverrides
-            .map(loc => [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]))} : params;
+    const build = ordinary ? ordinaryBuild(input) : params;
     const {edge, locAnimationOverrides} = build;
     let {variantKey} = build;
     // Face visibility can change in either direction as border squares enter or leave.

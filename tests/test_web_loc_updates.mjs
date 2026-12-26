@@ -277,3 +277,21 @@ test("loc batch installs together after every square is ready", async () => {
     await pending;
     assert.deepEqual(installs, [["50,50", "door"], ["51,50", "door"]]);
 });
+
+test("a gate cannot publish one prepared half on failure or a superseded selector", async () => {
+    for (const reason of ["failure", "cancelled", "selector"]) {
+        const installed = [];
+        let current = true;
+        const result = beginLocReloadBatch(new Map([["50,50","door"],["51,50","door"]]),
+            async (key, group, ready) => {
+                if (key === "51,50") {
+                    if (reason === "failure") throw new Error("missing model");
+                    if (reason === "cancelled") return false;
+                }
+                if (await ready(() => key === "50,50" || current)) installed.push(key);
+            }, () => { current = false; });
+        if (reason === "failure") await assert.rejects(result,/missing model/);
+        else await result;
+        assert.deepEqual(installed,[]);
+    }
+});

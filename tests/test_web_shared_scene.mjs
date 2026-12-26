@@ -287,7 +287,7 @@ test("Stage 3 terrain, lighting, indexed models, door, roof, pick, height and ic
 });
 
 // Exercise the real integrated worker boundary with fixture archives.
-async function runAttempt(f, signal, consume) {
+async function runAttempt(f, signal, consume, locUpdate) {
     const loader = new SdMapDataLoader();
     let square;
     const worker = {async load(op, input, signal, ordinary) {
@@ -300,7 +300,7 @@ async function runAttempt(f, signal, consume) {
         assert.equal(ordinary.scene.sizeX,76);
         return consume(ordinary,square,input);
     }};
-    return renderDataWorker.load.call(worker,"map",{square:[50,50],level:0,sceneLocUpdates:{},
+    return renderDataWorker.load.call(worker,"map",{locUpdate,square:[50,50],level:0,sceneLocUpdates:{},
         locUpdates:{locAnimationOverrides:[]},sceneryVars:{},textureIdIndexMap:new Map(),loadedTextureIds:new Set()},signal);
 }
 
@@ -374,4 +374,20 @@ test("only known deletions absent from a complete core are retirement candidates
         [[loc.x,loc.y,loc.level,loc.shape,loc.rotation,loc.locId ?? -1].join(","),loc]))};
     retireUnmatchedRemovals(host,scene.unmatched);
     assert.deepEqual([...host.locOverrides.values()],[wall,entries[2],entries[3]]);
+});
+
+test("ordinary partial inputs share collision without a resident copy, terrain upload or completed write", async () => {
+    for (const mode of ["door", "loc", "full"]) {
+        const reply = await runAttempt(fixture(),signal,(attempt,source,input) => {
+            assert.equal(input.locUpdate,mode);
+            assert.equal(input.heightMapSquares,null);
+            assert.equal(attempt.key,undefined);
+            assert.equal(attempt.resident,undefined);
+            assert.equal(attempt.scene.collisionMaps.length,4);
+            assert.equal(!attempt.border,mode === "door");
+            assert.equal(!attempt.scene.tileModels,mode === "door");
+            return {result:{}};
+        },mode);
+        assert.equal(reply.result.resident,undefined);
+    }
 });

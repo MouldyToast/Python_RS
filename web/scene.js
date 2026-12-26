@@ -47,7 +47,9 @@ import { computeFrameRoofPlaneLimit } from "./render/render/camera/roof.js";
 import { roofRangeVisible } from "./render/RoofCutaway.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads } from "./render/render/streaming.js";
-import { mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
+import { snapshotMapInput } from "./render/loader/SdMapLoaderInput.js";
+import { retireUnmatchedRemovals } from "./render/render/locs.js";
+import { ordinaryBuild, mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, loadLocMap } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { installOrbit } from "./camera.js";
@@ -434,12 +436,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     async function reloadLocGeometry(key, scene, current, signal, square, locUpdate, instance, beforeApply = nextMapFrame, locRevision = scene.locRevision) {
         let locSourceUpdate;
-        if (!instance && scene.compact) {
-            // Only partial edits need decoded placements and model definitions.
-            scene = await readSquare(...scene.square, true, signal);
-            if (!current() || !scene) return;
-        }
-        if (!instance && scene.locRevision !== locRevision) {
+        // Compact residents have no decoded models. Keep the source and all
+        // intermediate products on the square's worker, even on the first edit.
+        const integrated = !instance && scene.compact;
+        if (!integrated && !instance && scene.locRevision !== locRevision) {
             const [mx, mz] = scene.square;
             if (clientManifest.source === "cache" && assets.textureIds) {
                 locSourceUpdate = {locRevision, locUpdates: renderer.getLocUpdates(mx, mz),
@@ -450,20 +450,23 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
         }
         const reloadVersion = renderer.locReloadVersions?.get(key);
-        const build = squareBuildInput(key, scene, instance, locSourceUpdate);
-        const {result} = queueTerrainLoad(worker, {...build, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
-            residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal);
-        const data = await result;
-        if (!current()) return;
-        await beforeApply();
+        const params = squareBuildInput(key, integrated ? {...scene, pendingBuild: true} : scene, instance, locSourceUpdate);
+        const request = {...params, locUpdate, locSourceUpdate, instance: !!instance, npcTypes: [],
+            residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))};
+        const input = integrated && snapshotMapInput(request);
+        const build = integrated ? ordinaryBuild(input) : params;
+        const data = await (integrated ? worker.queueLoad("map", input, signal) :
+            queueTerrainLoad(worker, request, signal).result);
         if (!current()) return;
         const reads = [...(build.reads ?? []), ...(data.reads ?? [])];
-        if (!instance && !varReadsMatch(VarManager.fromSceneryVars(sceneryVars), reads)) {
-            renderer.reloadMultiLocSquare(...scene.square, "full");
+        const valid = () => current() && (instance || varReadsMatch(VarManager.fromSceneryVars(sceneryVars), reads));
+        if (await beforeApply(valid) === false || !valid()) {
+            if (!instance && current()) renderer.reloadMultiLocSquare(...scene.square, "full");
             return;
         }
-        if (data.locSource) {
-            scene = applySquareLocs(scene, data.locSource);
+        if (integrated || data.locSource) {
+            scene = integrated ? {...scene, locRevision, textureScrolls: data.textureScrolls} :
+                applySquareLocs(scene, data.locSource);
             build.variantKey = JSON.stringify([data.sceneryKey, scene.locRevision,
                 build.neighbors.map(source => source?.locRevision), [...build.locAnimationOverrides.values()],
                 build.sceneLocUpdates]);
@@ -472,6 +475,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const endPartial = globalThis.sceneProbe?.span("partialInstall");
         const bytes = loadLocMap(square, data, locUpdate, instance ? scene.locAnimations ?? [] : undefined,
             installLocAnimations);
+        if (integrated) {
+            retireUnmatchedRemovals(renderer, data.unmatchedRemovals);
+            if (square.reloadVersion !== reloadVersion || square.locRevision !== locRevision) {
+                renderer.registerMinimapSource(square, {scene: {square: scene.square},
+                    sceneLocUpdates: build.sceneLocUpdates, neighbors: []});
+            }
+        }
         registerMinimapData(renderer, square, data);
         if (data.minimapIcons) renderer.osrsClient?.onMinimapRender?.(true);
         if (locUpdate !== "door") square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
@@ -1376,9 +1386,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             void beginLocReloadBatch(batch, (key, request, beforeApply) =>
                 mapManager.reloadLocGeometry(key, request, key => renderer.locReloadVersions.get(key),
                     (id, source, current, signal, square, group, locRevision) =>
-                        reloadLocGeometry(id, source, current, signal, square, group, undefined, beforeApply, locRevision), local).catch(error => {
-                    console.warn("Could not refresh loc geometry", error);
-                }), nextMapFrame);
+                        reloadLocGeometry(id, source, current, signal, square, group, undefined, beforeApply, locRevision), local), nextMapFrame).catch(error => {
+                console.warn("Could not refresh loc geometry", error);
+                mapManager.refreshGrid();
+            });
         }
     };
     renderer.canvasResizeListeners.add(scheduleDraw);

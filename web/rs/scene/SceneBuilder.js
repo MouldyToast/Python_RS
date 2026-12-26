@@ -263,6 +263,7 @@ export class SceneBuilder {
         const size = Scene.MAP_SQUARE_SIZE, padding = Scene.MAP_SQUARE_BORDER_SIZE;
         scene.baseX = mx * size - padding;
         scene.baseY = my * size - padding;
+        scene.doorOnly = input.locUpdate === "door";
         const changes = input.sceneLocUpdates ?? input.locUpdates ?? {};
         const overrides = locOverridesBySlot(changes, scene.baseX, scene.baseY);
         // A deletion of a transient spawn can leave a suppression that matches
@@ -380,6 +381,10 @@ export class SceneBuilder {
             }
         });
         square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
+        if (scene.doorOnly) {
+            for (const plane of square.planes) delete plane.underlayRows;
+            return;
+        }
         // Keep the padded blends for the initial minimap and project the same corners for geometry.
         if (shared) this.addTileModels(scene, materials);
         this.blendSquareUnderlays(square, materials.components, padding, scene.tileModels);
@@ -741,6 +746,7 @@ export class SceneBuilder {
                     this.addSceneLoc(scene, overrides, id, sx, sy, level, serverLevel, type, rotation, false);
                 }
             }
+            if (scene?.doorOnly) continue;
             if (type !== 0 && type !== 1 && type !== 3 && type !== 10 && type !== 11) continue;
             const low = scene ? -padding : -1, high = size - low;
             if (x > high || y > high) continue;

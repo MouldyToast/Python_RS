@@ -520,7 +520,7 @@ export class MapManager {
             const source = await install(key, resident, current, signal, square, group, this.getLocRevision(key));
             if (!current() || !source) {
                 globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "obsolete"});
-                return;
+                return false;
             }
             this.retainSquare(key, source);
             if (this.activeSquares.has(key)) this.activeSquares.set(key, source);
@@ -529,6 +529,7 @@ export class MapManager {
         } catch (error) {
             globalThis.sceneProbe?.mark(signal, "terminal", {reason: signal.aborted ? "aborted" : "failure"});
             if (current()) throw error;
+            return false;
         } finally {
             if (this.pendingLocReloads.get(key) === pending) this.pendingLocReloads.delete(key);
         }
