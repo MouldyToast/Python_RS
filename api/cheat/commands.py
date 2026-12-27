@@ -185,7 +185,7 @@ TELE_PLACES = {
     "the_inferno": (2270, 5344), "inferno": (2270, 5344),
     "prifddinas": (3264, 6064), "prif": (3264, 6064),
     "fort_collosseum": (1823, 3105), "collosseum": (1823, 3105),
-    "fight_cave": (2438, 5168), "fight": (2438, 5168),
+    "fight_cave": (2441, 5171), "fight": (2441, 5171),
     "vorkath": (2272, 4049), "vork": (2272, 4049),
     "nex": (2905, 5200),
     "gwd": (2875, 5310), "godwars": (2875, 5310),
