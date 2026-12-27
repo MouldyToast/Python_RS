@@ -116,7 +116,7 @@ class PackedMultilocRegistrationTests(unittest.TestCase):
         dispatcher = InteractionDispatcher(SimpleNamespace(locs={}, objs={}), None)
         dispatcher.loc_world, dispatcher.bus = world, bus
         dispatcher._multiloc_table = self.transforms
-        region = InstanceRegion(1, 0, 6432, 32, 0, 0, 8, 16)
+        region = InstanceRegion(1, 0, 6432, 32, 0, 0, 0, 8, 16)
         session = SimpleNamespace(
             ui=InterfaceState(), writer=Mock(), packet_writer=Mock(),
             username="Fixture", player_info_state=Mock(active_face_entity=None),

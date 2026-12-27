@@ -2,6 +2,7 @@
 from api.instances.damage_contributions import DamageContributions
 
 ACTIVE = "active"
+RECLAIM = "reclaim"
 GRACE = "grace"
 
 
@@ -36,11 +37,35 @@ class InstanceSession:
         self.boss_fight_start_tick = None
 
         self.state = ACTIVE
-        self.state_deadline = None          # grace deadline
+        self.state_deadline = None          # tick, for RECLAIM / GRACE
         self.started_at_tick = 0
+
+    # --- Timing -------------------------------------------------------
+    def mark_started(self, current_tick):
+        # A restart listener must not be able to reopen the same reservation.
+        self.state = ACTIVE
+        self.state_deadline = None
+        self.started_at_tick = current_tick
+        self.time_warnings_sent.clear()
+        self.grace_warnings_sent.clear()
+        self.grace_pending = False
 
     def elapsed_ticks(self, current_tick):
         return current_tick - self.started_at_tick
+
+    # --- Occupancy / transitions --------------------------------------
+    def add_occupant(self, player):
+        username = player.username.lower()
+        self.players[username] = player
+        if self.state == RECLAIM:
+            self.state = ACTIVE
+            self.state_deadline = None
+
+    def remove_occupant(self, username, current_tick):
+        self.players.pop(username.lower(), None)
+        if not self.occupants and self.state != GRACE and not self.spec.destroy_when_empty:
+            self.state = RECLAIM
+            self.state_deadline = current_tick + self.spec.reclaim_ticks
 
     def enter_grace(self, current_tick):
         self.state = GRACE
@@ -59,6 +84,11 @@ class InstanceSession:
             return False
         self.arena_expired = True
         return True
+
+    def is_expired(self, current_tick):
+        return (self.state == RECLAIM and
+                not self.occupants and
+                current_tick >= self.state_deadline)
 
     def is_full(self):
         return len(self.occupants) >= self.spec.max_players

@@ -674,6 +674,136 @@ class InstanceMenus(TestCase):
         self.assertEqual(self.inv[0], (995, 50000))
         self.assertTrue(all(item == (4151, 1) for item in list(self.inv)[1:]))
 
+    def reserve(self, ticks=5):
+        spec = instance_settings.get_settings("fixture")
+        spec.destroy_when_empty = False
+        spec.reclaim_ticks = ticks
+        area = self.create(self.player)
+        self.assertEqual(self.manager.leave(self.player, area, 101), kbd.OUTSIDE)
+        self.assertEqual(area.state_deadline, 101 + ticks)
+        return area
+
+    def test_reclaim_replaces_boss_and_resets_only_after_successful_allocation(self):
+        area = self.reserve()
+        boss, = self.manager.npcs.members(area.id)
+        area.damage_contributions.record_player("owner", 12)
+        area.time_warnings_sent.add(100)
+        self.server.tick = 102
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.server.npc_world.npcs)):
+            with self.assertLogs("rsprox.npcworld", level="WARNING"):
+                self.assertEqual(self.manager.join(self.player, area)[0], "failed")
+        self.assertEqual(self.manager.npcs.members(area.id), (boss,))
+        self.assertTrue(self.manager.npcs.is_live(area, boss))
+        self.assertEqual((area.started_at_tick, area.boss_fight_start_tick, area.state_deadline), (100, 100, 106))
+        self.assertEqual(area.damage_contributions.total_damage(), 12)
+        self.assertFalse(area.players)
+        self.server.tick = 105
+        self.assertEqual(self.manager.join(self.player, area)[0], "joined")
+        replacement, = self.manager.npcs.members(area.id)
+        self.assertIsNot(replacement, boss)
+        self.assertIsNone(self.manager.npcs.instance_id(boss))
+        self.assertEqual((area.started_at_tick, area.boss_fight_start_tick), (105, 105))
+        self.assertFalse(area.time_warnings_sent)
+        self.assertTrue(area.damage_contributions.is_empty)
+        self.assertIsNone(area.state_deadline)
+        self.assertEqual(self.inv[0], (995, 50000))
+        self.assertIs(self.player.private_area, area)
+
+    def test_reclaim_expires_at_the_deadline_even_before_controller_dispatch(self):
+        area = self.reserve()
+        self.manager.process_tick(105)
+        self.assertFalse(area.destroyed)
+        self.assertEqual(self.manager.join(self.player, area, 106)[0], "failed")
+        self.manager.process_tick(106)
+        self.assertTrue(area.destroyed)
+        self.assertFalse(self.manager.owner_index or self.manager.sessions or self.server.npc_world.npcs)
+
+    def test_reconciliation_uses_dispatch_tick_and_logout_uses_the_world_clock(self):
+        area = self.reserve()
+        self.assertEqual(self.manager.join(self.player, area, 102)[0], "joined")
+        # Owner still outside. Keep the simulation clock distinct from the fixture clock.
+        self.manager.process_tick(103)
+        self.assertEqual(area.state_deadline, 108)
+        self.server.tick = 104
+        self.assertEqual(self.manager.join(self.player, area)[0], "joined")
+        self.manager.handle_logout(self.player)
+        self.assertEqual(area.state_deadline, 109)
+        self.assertEqual((self.player.cur_x, self.player.cur_z, self.player.cur_level), kbd.OUTSIDE)
+        self.manager.process_tick(109)
+        self.assertTrue(area.destroyed)
+
+    def test_outside_logout_cancels_only_the_current_owners_empty_reservation(self):
+        area = self.reserve()
+        replacement = self.visitor(self.player.username)
+        self.server._players[self.player.player_index] = replacement
+        self.manager.handle_logout(self.player)
+        self.assertFalse(area.destroyed)
+        self.manager.handle_logout(replacement)
+        self.assertTrue(area.destroyed)
+        self.assertFalse(self.manager.owner_index or self.manager.sessions)
+
+    def test_expired_arena_does_not_restart_and_grace_keeps_its_own_deadline(self):
+        area = self.reserve()
+        area.mark_arena_expired()
+        area.mark_grace_pending()
+        boss, = self.manager.npcs.members(area.id)
+        self.assertEqual(self.manager.join(self.player, area, 102)[0], "joined")
+        self.assertEqual(self.manager.npcs.members(area.id), (boss,))
+        self.assertEqual(area.started_at_tick, 100)
+        self.assertTrue(area.grace_pending)
+        area.spec.grace_ticks = 10
+        area.enter_grace(103)
+        self.manager.leave(self.player, area, 104)
+        self.manager.cancel_pending_entry(self.player)
+        self.assertEqual(area.state_deadline, 113)
+        self.assertEqual(self.manager.join(self.player, area, 105)[0], "failed")
+        self.manager.process_tick(112)
+        self.assertFalse(area.destroyed)
+        self.manager.process_tick(113)
+        self.assertTrue(area.destroyed)
+
+    def test_only_successful_join_elsewhere_releases_reservation(self):
+        area = self.reserve()
+        other = self.friend("private")
+        self.assertEqual(self.manager.join(self.player, other, 102)[0], "failed")
+        self.assertFalse(area.destroyed)
+        other.access = "friends"
+        self.assertEqual(self.manager.join(self.player, other, 103)[0], "joined")
+        self.assertTrue(area.destroyed)
+        self.assertIs(self.player.private_area, other)
+        self.assertEqual(other.occupants, {"friend", "owner"})
+
+    def test_restart_listener_cannot_reopen_room_or_strand_a_cancelled_start(self):
+        area = self.reserve()
+        results = []
+
+        def interrupt(**_):
+            results.append(self.manager.join(self.player, area)[0])
+            self.player.cur_x += 1
+
+        self.bus.subscribe_unbound("instance_started", interrupt)
+        self.assertEqual(self.manager.join(self.player, area, 102)[0], "failed")
+        self.assertEqual(results, ["failed"])
+        self.assertTrue(area.destroyed)
+        self.assertFalse(self.manager.sessions or self.manager.owner_index or self.server.npc_world.npcs)
+
+    def test_deferred_spawn_uses_first_attachment_and_never_charges_on_failure(self):
+        instance_settings.get_settings("fixture").spawn_on_first_join = True
+        observed = []
+        self.bus.subscribe_unbound("instance_player_join", lambda instance_id, **_: observed.append(
+            self.manager.npcs.members(instance_id)))
+        with patch.object(self.manager.npcs, "spawn_group", return_value=None):
+            self.assertEqual(self.manager.create(self.player, "fixture", 100)[0], "failed")
+        self.assertIsNone(self.player.private_area)
+        self.assertFalse(self.manager.sessions or self.manager.owner_index)
+        self.assertEqual(self.inv[0], (995, 100000))
+        area = self.create(self.player, "friends")
+        boss, = self.manager.npcs.members(area.id)
+        self.assertEqual(self.manager.join(self.visitor("Guest"), area)[0], "joined")
+        self.assertEqual(observed, [(), (), (boss,)])
+        self.assertEqual(self.manager.npcs.members(area.id), (boss,))
+        self.assertEqual(self.inv[0], (995, 50000))
+
     def test_rejoin_at_npc_capacity_preserves_the_living_boss_and_timer(self):
         instance = self.hosted()
         boss, = self.manager.npcs.members(instance.id)

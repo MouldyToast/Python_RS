@@ -2,7 +2,73 @@
 
 **Functional checks passed. Windows performance remains inconclusive.** The owner accepted Stage 2D and observed 144 FPS standing still in the ToA lobby. The [implementation plan](Python_RS-Instance-Implementation-Plan.md#2e-final-cleanup-and-verification) keeps the combined performance review open. Stage 3 has not started.
 
-## Scope and controls
+## Stage 2E restoration review
+
+Reviewed all 33 files in [688cd1b](https://github.com/MouldyToast/Python_RS/commit/688cd1bb41d417ac759652cd485d621e0b94e33d) against its parent dddc6cb. The correction builds on [2f42e2a](https://github.com/MouldyToast/Python_RS/commit/2f42e2abeeb8c3e547ac8dfcabf90c38899ca544), preserving the intervening depth changes. The [TSPS changes since the original verification](https://github.com/RSPSApp/tsps/compare/2178e4d72288779f6312d4b579023c3620b17905...b47f4e5374ddd29a8b1a16737d0f554e92ac40b8) did not touch the five encounter scripts, private area core or browser paths. Compared the pinned OpenRune [instance implementation](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/instances/src/main/kotlin/org/rsmod/api/instances) and [damage tracker](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/game/src/main/kotlin/org/rsmod/game/damage/DamageContributions.kt).
+
+| Removed capability | Decision and verification |
+|---|---|
+| Per-source damage | Restored [the entire parent file](../api/instances/damage_contributions.py), Git blob `18c00c93feb4e3b0a39ed481b64818b23815cfd3`. Normal hits and burns still credit the player in the same live area. Kill completion still clears each fight. [Tests](../tests/test_damage_contributions.py) cover player and NPC identity, rankings, caps, totals and player-only phase transfers. No loot rules changed. |
+| Encounter settings | Restored descriptions, loot multiplier metadata and lifecycle options. All five registrations explicitly set `destroy_when_empty=True`. [Concurrent entry and teardown](../tests/test_encounter_scenes.py) checks those policies and immediate final departure twice. |
+| Empty-room reservation and restart | The parent supported a 2,000-tick reservation by default for other settings. Restored the configurable deadline, session transitions, warning and credit reset, configured NPC replacement and cancellation. [Admission tests](../tests/test_instance_menus.py) exercise failed replacement without losing the original boss, successful restart, expiry, transfer, logout and independent loot grace. A guest keeping a room occupied never triggers a restart. |
+| Deferred initial spawns | Creation now includes the owner's first attachment. A deferred group spawns once after that attachment and before payment. Failure rolls back admission and leaves funds untouched. Ordinary KBD creation continues to spawn before attachment. |
+| Tick arguments and removal helpers | The controller still runs due actions, reconciles occupants and advances timers. It supplies the dispatch tick for departures. The manager accepts explicit ticks and reads the world clock when a reservation needs it. Expiry uses the existing timer pass. The old third scan, `tick_reclaim` name, duplicate removal helpers and redundant tick forwarding remain retired. `leave` returns the exit tile. `exit` owns movement and retries. |
+| Copy metadata and helpers | Restored the region ID encoder, zone count, source IDs, first source plane and zoned marker with the original constructor layout. [Allocation tests](../tests/test_instance_region.py) distinguish multi-plane square copies from zoned templates. House and deck callers continue to use the zone map. The five encounters allocate no copies. |
+| Other edits | Kept walk-in validation, delayed menu checks, diagnostic level selection and release on failure or disconnect. Preserved the controller order tests, guest rejoin and final departure checks. Duplicate identity assertions and outdated checkpoint instructions remain retired. |
+
+### Restoration checks
+
+- Ran 504 focused Python tests on cache 2796. The full suite ran 2,546 regular Python tests and 527 Node tests with zero failures, errors or skips. The separate live Chromium test passed first login, returning Play, Escape and mobile bypass.
+- A connected native client and Chromium client reached Vorkath, KBD, Fight Caves, Zulrah and all 12 ToA destinations. Each solo pair was isolated. Both raid members shared one area. The browser reported the local model at each destination, zero template jobs and no page errors. All observed native rebuilds used the ordinary six-byte payload. The manager released every session and owner entry after each route. This used scripted interactions and direct raid travel, without playing each boss fight to completion.
+- Ran the same KBD guest and owner sequence on dddc6cb, 2f42e2a and the correction. All three retained the original boss, 14 credited damage and the tick 100 start. A scheduled action ran on tick 106. The recorded kill took 10 ticks. Each charged 50,000 coins once, kept the guest inside after owner logout and released the last NPC and session on final logout.
+- Six packed-cache route runs matched 2f42e2a for rebuild types and lengths. With one warm-up removed, median CPU time across 15 raid transfers was 5.654 ms before and 5.741 ms after. In 30 alternating pairs the medians were 6.135 and 6.255 ms. Maxima were 8.249 and 41.351 ms. The corrected build had three runs over 20 ms. A separate 100-pair repeat with garbage collection tracing measured medians of 5.955 and 5.789 ms, p95 of 8.586 and 6.605 ms, and maxima of 96.928 and 11.707 ms respectively. The baseline maximum overlapped 90.294 ms of generation 2 collection. The earlier spikes were uninstrumented and remain unexplained. No consistent slowdown was reproduced. These Linux fixtures do not establish Windows frame, tick or memory parity.
+
+<details>
+<summary>Restoration diff against 2f42e2a</summary>
+
+**Production · 11 files · +194 / −32 · net +162**
+
+| Status | File | Added | Removed |
+|---|---|---:|---:|
+| M | `api/instances/damage_contributions.py` | 59 | 6 |
+| M | `api/instances/instance_manager.py` | 65 | 22 |
+| M | `api/instances/instance_npcs.py` | 8 | 0 |
+| M | `api/instances/instance_region.py` | 14 | 3 |
+| M | `api/instances/instance_session.py` | 31 | 1 |
+| M | `api/instances/instance_settings.py` | 7 | 0 |
+| M | `content/bosses/jad/instance.py` | 2 | 0 |
+| M | `content/bosses/kbd/instance.py` | 2 | 0 |
+| M | `content/bosses/toa/instance.py` | 2 | 0 |
+| M | `content/bosses/vorkath/instance.py` | 2 | 0 |
+| M | `content/bosses/zulrah/instance.py` | 2 | 0 |
+
+**Tests · 10 files · +205 / −8 · net +197**
+
+| Status | File | Added | Removed |
+|---|---|---:|---:|
+| A | `tests/test_damage_contributions.py` | 44 | 0 |
+| M | `tests/test_encounter_scenes.py` | 4 | 0 |
+| M | `tests/test_instance_menus.py` | 130 | 0 |
+| M | `tests/test_instance_region.py` | 19 | 0 |
+| M | `tests/test_npc_activity.py` | 1 | 1 |
+| M | `tests/test_placement_edit.py` | 1 | 1 |
+| M | `tests/test_sailing_boarding.py` | 2 | 2 |
+| M | `tests/test_sailing_build_lifecycle.py` | 2 | 2 |
+| M | `tests/test_sailing_cache_definitions.py` | 1 | 1 |
+| M | `tests/test_sailing_multiloc_registration.py` | 1 | 1 |
+
+**Documentation · 2 files · +70 / −4 · net +66**
+
+| Status | File | Added | Removed |
+|---|---|---:|---:|
+| M | `docs/Python_RS-Instance-Implementation-Plan.md` | 1 | 1 |
+| M | `docs/Python_RS-Stage-2E-Evidence.md` | 69 | 3 |
+
+</details>
+
+## Original scope and controls
+
+The following measurements, removal decisions and file totals describe the original 688cd1b commit. The restoration review above records the current behaviour.
 
 | Source | Revision | Role |
 |---|---|---|
@@ -34,7 +100,7 @@ Python retains its access, combat, payment, save, reward and dialogue rules. Ope
 - Compared isolated TSPS ClientProtocol encoders and [decoder cases](https://github.com/RSPSApp/tsps/blob/2178e4d72288779f6312d4b579023c3620b17905/client/network/packet/ServerBinaryDecoder.ts#L419) with [revision 243](../net/rebuild_r243.py), its NPC base and the [WebGL decoder](../web/network/packet/ServerBinaryDecoder.js). Used payloads without transport framing. All 16 generated ordinary centres matched, including a forced Vorkath build and the Scabaras pin. All 16 templates with one chunk at (283, 585), four planes × four rotations, matched on centre, reload, grid and derived regions. Excluded TSPS key arrays and its extra normal reload and map-list fields. The native packet layout differs.
 - [Browser relay](../net/browser_server.py) → decoder → [OsrsClient](../web/game/OsrsClient.js) clears stale scene state and dispatches ordinary squares to MapManager and RenderDataWorkerPool. [Scene drawing](../web/scene.js) consumes these squares. The separate [template path](../web/render/render/instance.js) remains for real copies. These checks used pinned source functions and two connected Python_RS clients. No full TSPS server was run.
 
-## Removal and remaining owners
+## Original removal decisions
 
 | Retired or checked | Current owner and deciding check |
 |---|---|
@@ -146,7 +212,7 @@ The two-player repeat produced a 124.593 ms maximum on 2E versus 19.254 ms on th
 - The final `python -m tools.verify --full` passed 2,534 regular Python tests, one separate live Chromium login test and 521 Node tests with zero failures, errors or skips. The login run includes a returning account.
 - Missing evidence includes a matched Windows/Edge GPU run, full combat and recovery timings, early and settled frame distributions, server tick tails, evictions, cancellations, worker and upload timings, and CPU/GPU retention over the complete matrix. Only the packed fixtures include the original build. Connected checks compared the immediate parent and 2E. No Windows performance decision follows from the Linux samples.
 
-## File changes
+## Original file changes
 
 Compared with dddc6cbf using Git name-status and numstat with rename detection. No data or WebGL files changed.
 

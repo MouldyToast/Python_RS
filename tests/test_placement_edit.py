@@ -23,7 +23,7 @@ class PlacementEditTests(unittest.TestCase):
         dialogs.register_dialog_packets(self.bus, PacketHandlerRegistry())
         self.model = SimpleNamespace(key="skiff", subscene_base=(100, 200), stats={})
         hotspot = SailingHotspotDefinition(0, 123, 103, 201, 1, 1, 0, 1, 199, (200, 201))
-        self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 8, 8)
+        self.region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
         self.key = hotspot_varbit(2, 0)
         self.values = {boat_slot_varbit(2, _SLOT_OWNED): 1, self.key: 1}
         self.session = SimpleNamespace(username="Fixture", invs={}, _shipyard_active=True,

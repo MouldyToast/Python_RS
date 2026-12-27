@@ -13,6 +13,25 @@ def new_loader():
 
 
 class RegionAllocationTests(unittest.TestCase):
+    def test_copy_handles_preserve_the_source_and_allocation_kind(self):
+        from api.instances.instance_region import ZONES_PER_SQUARE, region_id, region_msx, region_msz
+
+        manager = InstanceRegionManager(new_loader())
+        sources = [region_id(35, 73), region_id(36, 73)]
+        self.assertEqual((region_msx(sources[0]), region_msz(sources[0])), (35, 73))
+        square = manager.allocate(sources, src_levels=(2, 0))
+        sources.clear()
+        self.assertEqual(square.region_ids, [9033, 9289])
+        self.assertEqual(square.src_level, 2)
+        self.assertFalse(square.zoned)
+        self.assertEqual(len(square.zone_keys), 4 * ZONES_PER_SQUARE ** 2)
+        manager.free(square)
+        zoned = manager.allocate_zoned([(0, 0, 0, 8, 8, 2, 1)], 1, 1)
+        self.assertTrue(zoned.zoned)
+        self.assertEqual(zoned.region_ids, [])
+        self.assertEqual(manager.zone_copy_at(zoned.base_x >> 3, zoned.base_z >> 3, 0), (8, 8, 2, 1))
+        manager.free(zoned)
+
     def test_square_copy_preserves_requested_floors_and_releases_upper_collision(self):
         loader = new_loader()
         manager = InstanceRegionManager(loader)

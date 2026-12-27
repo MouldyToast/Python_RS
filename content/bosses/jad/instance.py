@@ -94,6 +94,7 @@ def inside_cave(x, z, level):
 register_settings(InstanceSettings(
     key="jad",
     boundary=inside_cave,
+    destroy_when_empty=True,
     leave_on_teleport=True,
     enter_coord=ENTER_COORD,
     exit_coord=EXIT_COORD,
@@ -103,6 +104,7 @@ register_settings(InstanceSettings(
     boss_name="TzTok-Jad",
     recommended_combat=(70, 126),
     team_size=1,
+    description="63 waves of TzHaar. Survive.",
     npc_spawns=[],                  # controller-driven, never static
     enter_objects=(LOC_CAVE_ENTRANCE,),
     exit_objects=(LOC_CAVE_EXIT,),

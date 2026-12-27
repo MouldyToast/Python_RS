@@ -60,6 +60,14 @@ class InstanceNpcs:
             ready(actors)
         return actors
 
+    def spawn_configured(self, session, tick, *, replace=False):
+        previous = self.members(session.id) if replace else ()
+        if self.spawn_group(session, session.spec.npc_spawns, tick=tick) is None:
+            return False
+        for npc in previous:
+            self.remove(session, npc)
+        return True
+
     def spawn_group(self, session, spawns, *, tick=None, movement_locked=False):
         created = []
         previous_timer = session.boss_fight_start_tick

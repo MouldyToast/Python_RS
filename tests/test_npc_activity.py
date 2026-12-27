@@ -170,7 +170,7 @@ class NpcActivityTests(unittest.TestCase):
         p.worldentity_ride = (1, 2000, 2000, 2)
         p._pet = SimpleNamespace(target=NpcTarget(self.npc))
         w.spawn(43, 2001, 2001, 2)
-        deck = InstanceRegion(1, 0, 6432, 32, 0, 0, 64, 64)
+        deck = InstanceRegion(1, 0, 6432, 32, 0, 0, 0, 64, 64)
         boat = SimpleNamespace(state=SimpleNamespace(fine_x=2000 << 7, fine_z=2000 << 7,
                                                      level=2), region=deck)
         w.spawn(44, 6495, 95, 3, stationary=True)

@@ -202,7 +202,9 @@ register_settings(InstanceSettings(
     fee=0,
     max_players=8,
     multiway=True,
+    destroy_when_empty=True,
     boss_name="Tombs of Amascut",
+    description="An ancient tomb beneath the Jaltevas Pyramid.",
     enter_objects=(LOC_LOBBY_ENTRY,),
     exit_objects=(),                 # exit handled by in-room loc wiring
 ))

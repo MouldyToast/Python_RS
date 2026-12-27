@@ -9,7 +9,7 @@ from api.mechanics.service_payment import COINS, pay_service_fee
 
 from api.instances import instance_kill_timer, instance_timing
 from api.instances.instance_npcs import InstanceNpcs
-from api.instances.instance_session import InstanceSession, ACTIVE, GRACE
+from api.instances.instance_session import InstanceSession, ACTIVE, GRACE, RECLAIM
 from api.instances.instance_settings import (
     get_settings,
     INSTANCE_ARENA_EXPIRED_MESSAGE,
@@ -154,13 +154,17 @@ class InstanceManager:
             self._start_session(session, current_tick)
             if self.sessions.get(session.id) is not session:
                 return ("failed", "That instance no longer exists.")
-            spawns = session.spec.npc_spawns
-            if spawns and self.npcs.spawn_group(session, spawns, tick=current_tick) is None:
+            deferred = session.spec.spawn_on_first_join
+            if session.spec.npc_spawns and not deferred and not self.npcs.spawn_configured(session, current_tick):
                 self.destroy(session)
                 return ("failed", "No NPC space available, try again shortly.")
             if not self._attach_visitor(owner, session, origin):
                 self.destroy(session)
                 return ("failed", "Instance entry cancelled.")
+            # Creation includes the owner's first join. Deferred spawns still precede payment.
+            if deferred and not self.npcs.spawn_configured(session, current_tick):
+                self.destroy(session)
+                return ("failed", "No NPC space available, try again shortly.")
         except Exception:
             self.destroy(session)
             raise
@@ -216,45 +220,71 @@ class InstanceManager:
     # ------------------------------------------------------------------
     # Join / enter / leave
     # ------------------------------------------------------------------
-    def entry_failure(self, player, session):
+    def entry_failure(self, player, session, current_tick=None):
         """Recheck the live roster after any menu or movement delay."""
         player_id = self._pid(player)
         if session.state == GRACE:
             return "That instance is ending and no longer accepts players."
         if player_id not in session.occupants and session.is_full():
             return "That instance is full."
-        if self.sessions.get(session.id) is not session or not session.players:
+        if self.sessions.get(session.id) is not session:
             return "That instance no longer exists."
+        if not session.players:
+            # An empty ACTIVE room is still being created or torn down.
+            if session.state != RECLAIM:
+                return "That instance no longer exists."
+            if session.is_expired(current_tick if current_tick is not None else self._tick()):
+                return "That instance no longer exists."
         if self.session_for_owner(session.owner) is not session:
             return "This area cannot be joined through the instance menu."
         return None
 
-    def join(self, player, session, *, code=None, force_access=False):
+    def join(self, player, session, current_tick=None, code=None, force_access=False):
         """Validate access and attach before the ordinary jump."""
         player_id = self._pid(player)
         if not force_access and not self._can_join(player_id, session, code):
             return ("failed", "You do not have access to that instance.")
-        failure = self.entry_failure(player, session)
+        if session.state == RECLAIM and current_tick is None:
+            current_tick = self._tick()
+        failure = self.entry_failure(player, session, current_tick)
         if failure:
             return ("failed", failure)
         origin = player.cur_x, player.cur_z, player.cur_level
+        if session.state == RECLAIM and not session.arena_expired:
+            if not self._can_attach(player):
+                return ("failed", "Instance entry cancelled.")
+            if not self.npcs.spawn_configured(session, current_tick, replace=True):
+                return ("failed", "No NPC space available, try again shortly.")
+            try:
+                self._start_session(session, current_tick)
+            except Exception:
+                self.destroy(session)
+                raise
         if not self._attach_visitor(player, session, origin):
+            if session.state == ACTIVE and not session.players:
+                self.destroy(session)
             return ("failed", "Instance entry cancelled.")
+        self.cancel_pending_entry(player)
         return ("joined", session, self._enter_coord(session))
+
+    @staticmethod
+    def _can_attach(player, area=None):
+        return (player.logged_in and player.hp > 0 and player.combat.dying_ticks < 0
+                and player.private_area is area)
 
     def _attach_visitor(self, player, session, origin):
         # Start and join listeners can move a visitor or retire the session.
-        def present():
-            return (player.logged_in and player.hp > 0 and player.combat.dying_ticks < 0
+        def present(area):
+            return (self._can_attach(player, area)
                     and (player.cur_x, player.cur_z, player.cur_level) == origin
                     and self.sessions.get(session.id) is session)
 
-        if not present() or self.session_for_player(player) is not None:
+        if not present(None):
             return False
         attached = False
         try:
             self.finalize_entry(player, session)
-            attached = present() and player.private_area is session
+            attached = present(session)
             return attached
         finally:
             if not attached and player.private_area is session:
@@ -269,17 +299,24 @@ class InstanceManager:
         if previous is not None and previous is not session:
             self.leave(player, previous)
         self._set_area(player, session)
-        session.players[player_id] = player
+        session.add_occupant(player)
         self._publish("instance_player_join", player=player,
                       key=session.key, instance_id=session.id,
                       owner_id=session.owner)
 
-    def handle_logout(self, player):
+    def cancel_pending_entry(self, player):
+        """Abandon only an empty reservation, never a guest's live room or loot grace."""
+        owned = self.session_for_owner(self._pid(player))
+        if owned is not None and owned.state == RECLAIM and not owned.players:
+            self.destroy(owned)
+
+    def handle_logout(self, player, current_tick=None):
         session = self.session_for_player(player)
         if session is not None:
-            exit_coord = session.spec.exit_coord
-            self.leave(player, session, logout=True)
+            exit_coord = self.leave(player, session, current_tick, logout=True)
             player.cur_x, player.cur_z, player.cur_level = exit_coord
+        elif self._server._players.get(player.player_index) is player:
+            self.cancel_pending_entry(player)
 
     # ------------------------------------------------------------------
     # Boss kill → grace
@@ -333,18 +370,20 @@ class InstanceManager:
                     logger.exception("Instance %s id=%s failed in %s at tick %s",
                                      session.key, inst_id, phase.__name__, current_tick)
 
-    def _reconcile_occupants(self, session, _tick):
+    def _reconcile_occupants(self, session, current_tick):
         for player in self._players_in(session):
             if (not player.logged_in or self._server._players.get(player.player_index) is not player
                     or player.private_area is not session
                     or not session.spec.boundary(player.cur_x, player.cur_z, player.cur_level)):
-                self.leave(player, session, logout=not player.logged_in)
+                self.leave(player, session, current_tick, logout=not player.logged_in)
 
     def _tick_timer(self, session, current_tick):
         if session.state == ACTIVE:
             self._tick_active_timer(session, current_tick)
         elif session.state == GRACE:
             self._tick_grace_timer(session, current_tick)
+        elif session.is_expired(current_tick):
+            self.destroy(session)
 
     def _tick_active_timer(self, session, current_tick):
         limit = session.spec.time_limit_ticks
@@ -461,14 +500,17 @@ class InstanceManager:
             logger.exception(f"instance_player_leave handler failed "
                              f"for {player.username} in {session.key}")
 
-    def leave(self, player, session, *, logout=False):
+    def leave(self, player, session, current_tick=None, *, logout=False):
         player_id = self._pid(player)
         if self.sessions.get(session.id) is not session or session.players.get(player_id) is not player:
-            return
-        del session.players[player_id]
+            return session.spec.exit_coord
+        if not session.spec.destroy_when_empty and current_tick is None:
+            current_tick = self._tick()
+        session.remove_occupant(player_id, current_tick)
         self._notify_leave(player, session, logout=logout)
-        if not session.players and session.state != GRACE:
+        if not session.players and session.state == ACTIVE:
             self.destroy(session)
+        return session.spec.exit_coord
 
     def _can_join(self, player_id, session, code):
         if session.access == "private":
@@ -496,7 +538,8 @@ class InstanceManager:
         return (*session.spec.enter_coord, session.spec.src_level)
 
     def _start_session(self, session, current_tick):
-        session.started_at_tick = current_tick
+        session.damage_contributions.clear()
+        session.mark_started(current_tick)
         self._publish("instance_started", key=session.key,
                       instance_id=session.id, owner_id=session.owner,
                       started_at_tick=session.started_at_tick)
