@@ -33,7 +33,6 @@ class ZulrahFight:
         self.manager = manager
         self.server = server
         self.instance = instance
-        self.region = instance.region
         self.player = player
         self.npc = npc
         self.pick = pick or (lambda: randrange(len(ROTATIONS)))
@@ -81,9 +80,8 @@ class ZulrahFight:
         with ExitStack() as cleanup:
             for life in reversed(self.snakelings):
                 cleanup.callback(self._remove_snakeling, life)
-            if self.instance.region is self.region:
-                for _, placement in reversed(self.clouds.values()):
-                    cleanup.callback(placement.remove)
+            for _, placement in reversed(self.clouds.values()):
+                cleanup.callback(placement.remove)
             self.clouds.clear()
 
     @staticmethod
@@ -103,8 +101,7 @@ class ZulrahFight:
         npc = self.npc
         if not self.server.npc_world.change_type(npc, FORMS[next_phase.form]):
             return
-        tile = self.region.to_instance(*POSITIONS[next_phase.place])
-        self.server.npc_world.telejump(npc, *tile)
+        self.server.npc_world.telejump(npc, *POSITIONS[next_phase.place])
         show_sequence(npc, 5073)
         face_entity(npc, self.player.player_index)
         _synth_sound(self.player, 2496)
@@ -129,15 +126,15 @@ class ZulrahFight:
 
     def can_see(self, x, z):
         npc = self.npc
-        return has_line_of_sight(self.server.npc_world.collision, npc.level,
+        return has_line_of_sight(self.instance.loc_world.collision, npc.level,
                                  npc.cur_x, npc.cur_z, x, z, npc.size, npc.size)
 
     def aim_tail(self):
         player, npc = self.player, self.npc
         self.tail_target = (player.cur_x, player.cur_z)
         npc.face_tile(*self.tail_target)
-        x, z = self.region.to_source(*self.tail_target)
-        boss_x, _ = self.region.to_source(npc.cur_x, npc.cur_z)
+        x, z = self.tail_target
+        boss_x = npc.cur_x
         north = z >= 3074
         anim = None
         if x < boss_x - 1:
@@ -154,10 +151,9 @@ class ZulrahFight:
         player = self.player
         x, z = player.cur_x, player.cur_z
         tx, tz = self.tail_target
-        static_tile = self.region.to_source(x, z)
-        first_swing_safe = not second and self.rotation < 2 and static_tile == (2274, 3077)
+        first_swing_safe = not second and self.rotation < 2 and (x, z) == (2274, 3077)
         _synth_sound(player, 2720)
-        if (max(abs(x - tx), abs(z - tz)) <= 1 and static_tile not in SAFE_TILES
+        if (max(abs(x - tx), abs(z - tz)) <= 1 and (x, z) not in SAFE_TILES
                 and not first_swing_safe and self.can_see(tx, tz)):
             self.damage(randint(20, 30))
             tick = self.manager._tick()
@@ -169,7 +165,7 @@ class ZulrahFight:
     def knock_back(self, x, z):
         target = x
         distance = 2 if self.tail_animation == 5806 else 1
-        collision = self.server.npc_world.collision
+        collision = self.instance.loc_world.collision
         for _ in range(distance):
             if not has_line_of_walk(collision, self.npc.level, target, z, target + 1, z):
                 break
@@ -188,8 +184,7 @@ class ZulrahFight:
         show_sequence(npc, 5069)
         _synth_sound(self.player, 790 if kind == "clouds" else 788)
         for index in range(0, len(coords), 2):
-            sx, sz = coords[index:index + 2]
-            x, z = self.region.to_instance(sx, sz)
+            x, z = coords[index:index + 2]
             cloud = kind == "clouds"
             start = 45 if cloud and index else 40
             end = 90 if cloud and index == 0 else 120
@@ -209,7 +204,7 @@ class ZulrahFight:
         if key in self.clouds:
             _, placement = self.clouds[key]
         else:
-            placement = self.server.loc_world.place_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
+            placement = self.instance.loc_world.place_loc(x - 1, z - 1, self.npc.level, CLOUD, 10, 0)
             self.run.schedule(1, lambda: self.tick_cloud(key))
         self.clouds[key] = expires, placement
         _synth_sound(self.player, 1930)

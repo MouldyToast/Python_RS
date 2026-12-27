@@ -1,4 +1,6 @@
 from engine.world import current_world
+from engine.game.loc_world import LocWorld
+from engine.routefinder.collision_map import CollisionFlagMap
 import asyncio
 from collections import deque
 from pathlib import Path
@@ -1192,13 +1194,14 @@ class TeleportTests(unittest.TestCase):
         self.assertIsNone(player.player_info_state.pending_teleport)
 
     def test_exit_scroll_rechecks_shrine_and_teleport_access(self):
-        for reason in ("blocked", "ended", "left", "death", "success"):
+        for reason in ("blocked", "ended", "replaced", "left", "death", "success"):
             with self.subTest(reason=reason), patch.object(current_world(), "teleport_validators", []):
                 player = self.player()
                 origin = player.cur_x, player.cur_z, player.cur_level
-                instance = SimpleNamespace(id=7)
+                instance = SimpleNamespace(key="zulrah", loc_world=LocWorld(CollisionFlagMap(), {}))
                 self.shrine.manager.session_for_player.return_value = instance
-                self.shrine.exit_scrolls[7] = (player.cur_x + 1, player.cur_z, player.cur_level)
+                scroll = (player.cur_x + 1, player.cur_z, player.cur_level, EXIT_SCROLL, 10, 0)
+                instance.loc_world.loc_add(*scroll)
                 self.click_loc(player, EXIT_SCROLL, 1)
                 self.choose(player, 1)
                 self.assertTrue(is_delayed(player))
@@ -1209,7 +1212,9 @@ class TeleportTests(unittest.TestCase):
                 if reason == "blocked":
                     teleport.register_teleport_validator(lambda *_: "Blocked")
                 elif reason == "ended":
-                    self.shrine.exit_scrolls.clear()
+                    instance.loc_world.loc_del(*scroll)
+                elif reason == "replaced":
+                    instance.loc_world.loc_add(*scroll)
                 elif reason == "left":
                     self.shrine.manager.session_for_player.return_value = None
                 elif reason == "death":

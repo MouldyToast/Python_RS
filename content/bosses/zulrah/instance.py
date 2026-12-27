@@ -1,6 +1,7 @@
 """Private shrine entry and Zulrah fight ownership."""
 
 from api.account.character.persistence_registry import PersistenceSegment
+from api.combat.encounter_targeting import can_target_player
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from content.drops.npc_drop_table_kill_hook import give_drops
 from api.instances.instance_script import InstanceScript
@@ -17,6 +18,7 @@ from net.social_codecs import game_message
 BOARD_ONLY_BOAT = 46241
 BOAT = 46242
 BOAT_MULTILOC = 10068
+PIER = (2213, 3056, 0)
 LANDING = (2268, 3068)
 EXIT_SCROLL = 11701
 EXIT_SCROLL_SHAPE = 10
@@ -28,11 +30,18 @@ KILL_TIMER_OFFSET = 3
 BOSS_KILLCOUNT_FILTERED = 4930
 CHAT_SPAM = 105
 
+
+def inside_shrine(x, z, level):
+    return level == 0 and 2250 <= x <= 2285 and 3055 <= z <= 3085
+
+
 register_settings(InstanceSettings(
     key="zulrah",
-    region_ids=[9007, 9008],
+    region_ids=[],
+    boundary=inside_shrine,
+    leave_on_teleport=True,
     enter_coord=LANDING,
-    exit_coord=(2213, 3056, 0),
+    exit_coord=PIER,
     destroy_when_empty=True,
     boss_npcs=list(FORMS.values()),
     boss_name="Zulrah",
@@ -72,11 +81,12 @@ class ZulrahInstanceScript(InstanceScript):
     def configure(self, bus, server):
         server.persistence_registry.register(ZulrahKillStats())
         self.fights = {}
-        self.exit_scrolls = {}
         for boat in (BOAT, BOAT_MULTILOC):
             bus.subscribe_if_absent("loc_op2", boat, self._enter_handler)
         bus.subscribe_if_absent("loc_op1", EXIT_SCROLL, self._read_exit_scroll)
         bus.subscribe_unbound("instance_ended", self._ended)
+        bus.subscribe_unbound("player_death_finish", self._player_death)
+        bus.subscribe_unbound("instance_player_leave", self._leave)
         bus.subscribe_unbound("npc_death", self._death)
 
     def on_enter_object(self, player):
@@ -89,11 +99,11 @@ class ZulrahInstanceScript(InstanceScript):
         instance = result[1]
 
         def await_movement():
-            if (player.hp <= 0
-                    or self.manager.session_for_player(player) is not instance):
+            if (player.private_area is not instance or not can_target_player(player)
+                    or not inside_shrine(player.cur_x, player.cur_z, player.cur_level)):
                 return
-            if (player.cur_x, player.cur_z) == instance.region.to_instance(*LANDING):
-                self.manager.schedule_in_region(instance, 1, await_movement)
+            if (player.cur_x, player.cur_z) == LANDING:
+                self.manager.schedule(1, await_movement, session=instance)
                 return
             npc = self.manager.npcs.spawn(instance, FORMS["green"], *POSITIONS["middle"])
             if npc is None:
@@ -104,7 +114,18 @@ class ZulrahInstanceScript(InstanceScript):
             self.fights[instance.id] = fight
             fight.start()
 
-        self.manager.schedule_in_region(instance, 1, await_movement)
+        self.manager.schedule(1, await_movement, session=instance)
+
+    def _player_death(self, session, **_):
+        area = session.private_area
+        if area is not None and area.key == self.key:
+            self.manager.leave(session, area, self._tick())
+
+    def _leave(self, player, key, **_):
+        # A closed connection can be reconciled before the logout save.
+        if key == self.key and not player.logged_in and inside_shrine(
+                player.cur_x, player.cur_z, player.cur_level):
+            player.cur_x, player.cur_z, player.cur_level = PIER
 
     def _ended(self, key, instance_id, **_):
         if key != self.key:
@@ -112,7 +133,6 @@ class ZulrahInstanceScript(InstanceScript):
         fight = self.fights.pop(instance_id, None)
         if fight is not None:
             fight.close()
-        self.exit_scrolls.pop(instance_id, None)
 
     def _death(self, npc=None, killer_session=None, **_):
         if npc is None:
@@ -128,7 +148,7 @@ class ZulrahInstanceScript(InstanceScript):
         if (killer_session is not player
                 or self.manager.session_for_player(player) is not fight.instance
                 or player.cur_level != npc.level
-                or not fight.instance.region.contains(player.cur_x, player.cur_z)):
+                or not inside_shrine(player.cur_x, player.cur_z, player.cur_level)):
             return
 
         # Only relocate loot. The normal death path already ran other kill hooks.
@@ -165,7 +185,7 @@ class ZulrahInstanceScript(InstanceScript):
 
     def _place_exit_scroll(self, instance, player):
         x, z, level = player.cur_x, player.cur_z, player.cur_level
-        collision = self.server.loc_world.collision
+        collision = instance.loc_world.collision
         # TSPS scans north to south, east to west, skipping the player's tile.
         tile = next(
             (
@@ -173,23 +193,23 @@ class ZulrahInstanceScript(InstanceScript):
                 for dz in (1, 0, -1)
                 for dx in (1, 0, -1)
                 if (dx or dz)
-                and instance.region.contains(x + dx, z + dz)
+                and inside_shrine(x + dx, z + dz, level)
                 and not (collision.get(x + dx, z + dz, level) & SCROLL_BLOCKED)
             ),
             (x, z, level),
         )
-        self.server.loc_world.place_loc(*tile, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
-        self.exit_scrolls[instance.id] = tile
+        instance.loc_world.place_loc(*tile, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
 
     def _read_exit_scroll(self, session, info, **_):
         instance = self.manager.session_for_player(session)
-        tile = (info["x"], info["z"], session.cur_level)
-        if instance is None or self.exit_scrolls.get(instance.id) != tile:
+        if instance is None or instance.key != self.key:
+            return
+        scroll = instance.loc_world.capture_loc(info["x"], info["z"], session.cur_level, EXIT_SCROLL)
+        if scroll is None:
             return
 
         def scroll_present():
-            return (self.manager.session_for_player(session) is instance
-                    and self.exit_scrolls.get(instance.id) == tile)
+            return self.manager.session_for_player(session) is instance and scroll.active
 
         def confirm(pick):
             if pick == 1:

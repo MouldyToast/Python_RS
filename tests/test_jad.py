@@ -402,7 +402,7 @@ class FightCaves(TestCase):
         from api.cheat.commands import TELE_PLACES
 
         for place in ("fight", "fight_cave"):
-            self.assertEqual(TELE_PLACES[place], cave.EXIT_COORD[:2])
+            self.assertEqual(TELE_PLACES[place], (2441, 5171))
         self.p.combat.last_combat = 100
         self.logout.request_logout(self.p, 101)
         self.assertTrue(self.p.logged_in)

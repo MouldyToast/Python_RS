@@ -35,7 +35,6 @@ class InstanceEncounter:
         self.manager = manager
         self.server = server
         self.instance = instance
-        self.region = instance.region
         self.player = player
         self.encounter = encounter
         self.entry = entry
@@ -53,18 +52,17 @@ class InstanceEncounter:
     def _active(self):
         npc, player = self.encounter.npc, self.player
         return (
-            self.instance.region is self.region
-            and self.manager.session_for_player(player) is self.instance
+            self.manager.session_for_player(player) is self.instance
             and self.manager.npcs.is_live(self.instance, npc)
             and self.registry.current(npc) is self.encounter
             and can_target_player(player) and npc.hp > 0
             and player.cur_level == npc.level
-            and self.region.contains(player.cur_x, player.cur_z)
+            and self.instance.spec.boundary(player.cur_x, player.cur_z, player.cur_level)
         )
 
     def schedule(self, ticks, callback):
         """Queue work scoped to this encounter, across any phase changes."""
-        self.manager.schedule(ticks, partial(self._run_if_active, callback))
+        self.manager.schedule(ticks, partial(self._run_if_active, callback), session=self.instance)
 
     def _run_if_active(self, callback):
         if self._closed:
