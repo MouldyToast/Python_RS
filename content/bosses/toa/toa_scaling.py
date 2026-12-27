@@ -23,7 +23,6 @@ class EncounterStage:
 # ======================================================================
 #
 # Rectangular regions defining the active fight zone per encounter.
-# Coords are source-region static (same space as ROOMS enter coords).
 # insideChallengeArea() checks player coords against these.
 #
 # Source: EncounterType.java enum args (minChallengeLocation,
@@ -55,7 +54,6 @@ def inside_challenge_area(room_key, x, z, level=0):
     respecting exclusion zones (Zebak corridors).
 
     Returns False for rooms without defined bounds (nexus, tomb).
-    Coords must be in source-region static space (pre-instance-offset).
 
     Source: EncounterType.insideChallengeArea() +
             CRONDIS_BOSS override.
@@ -103,12 +101,12 @@ ENTRY_SPAWNS = {
     "nexus":    (3550, 5161, 0, 2, 0),
     "crondis":  (3954, 5279, 0, 0, 2),
     "zebak":    (3958, 5407, 0, 0, 2),
-    "scabaras": (3523, 5279, 0, 0, 2),
+    "scabaras": (3522, 5279, 0, 0, 2),
     "kephri":   (3535, 5408, 0, 0, 2),
     "het":      (3698, 5279, 0, 0, 2),
-    "akkha":    (3698, 5406, 1, 0, 2),
+    "akkha":    (3696, 5407, 1, 0, 0),
     "apmeken":  (3792, 5279, 0, 0, 2),
-    "baba":     (3790, 5407, 0, 0, 2),
+    "baba":     (3792, 5408, 0, 0, 0),
     "wardens1": (3807, 5176, 1, 2, 0),
     "wardens2": (3935, 5168, 1, 2, 0),
     "tomb":     (3680, 5170, 0, 0, 0),
@@ -691,34 +689,9 @@ TOA_UNTRADEABLE_INVISIBLE_TICKS = 300
 TOA_TRADEABLE_VISIBLE_TICKS     = -1
 TOA_TRADEABLE_INVISIBLE_TICKS   = -1
 
-# Chunk coordinates — source region chunks for instance copying.
-# Keep these regions in sync with ROOMS in content/bosses/toa/instance.py.
-# Source: EncounterType.java constructor (chunkX, chunkY).
-ENCOUNTER_CHUNKS = {
-    "nexus":    (440, 640),
-    "crondis":  (488, 656),
-    "zebak":    (488, 672),
-    "scabaras": (440, 656),
-    "kephri":   (440, 672),
-    "het":      (456, 656),
-    "akkha":    (456, 672),
-    "apmeken":  (472, 656),
-    "baba":     (472, 672),
-    "wardens1": (472, 640),
-    "wardens2": (488, 640),
-    "tomb":     (456, 640),
-}
-
 # Block incoming hits grace periods (ticks).
 GRACE_ROOM_COMPLETE = 3
 GRACE_ROOM_LEAVE    = 5
-
-# View distance — set on room entry, reset on leave.
-# Boss arenas are large (Zebak is size 9 + 20-tile arena).
-# Extended view ensures the whole fight is visible.
-# Source: TOARaidArea.enter() + leave().
-VIEW_DISTANCE_ARENA  = 104   # Player.SCENE_DIAMETER — extended view
-VIEW_DISTANCE_NORMAL = 52    # Player.SMALL_VIEWPORT_RADIUS — default
 
 HONEY_LOCUST = 27351
 

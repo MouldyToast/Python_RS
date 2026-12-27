@@ -30,7 +30,6 @@ def inside_lair(x, z, level):
 
 register_settings(InstanceSettings(
     key="kbd",
-    region_ids=[],
     boundary=inside_lair,
     enter_coord=LAIR[:2],
     exit_coord=OUTSIDE,

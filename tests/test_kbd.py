@@ -45,9 +45,8 @@ class KingBlackDragon(TestCase):
             persistence_registry=self.saves, ground_objs=self.ground, tick=0,
             entity_defs=SimpleNamespace(objs={COINS: coins}),
         )
-        self.regions = Mock()
-        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(
-            self.regions, self.server)
+        self.regions = world.instance_regions = Mock()
+        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(self.server)
         self.script = KbdInstanceScript()
         self.script.startup(self.bus, self.server)
         self.p = self.player()
@@ -177,7 +176,7 @@ class KingBlackDragon(TestCase):
         self.assertEqual(self.inv[0], (COINS, FEE))
         self.assertNotIn(INV_BANK, p.invs)
         self.assertEqual((p.cur_x, p.cur_z, p.cur_level), LAIR)
-        self.assertIsNone(p.private_area.region)
+        self.assertFalse(p.private_area.identity_regions)
         self.assertTrue(p.private_area.spec.multiway)
         self.assertIsNone(p.pending_chat)
         self.assertFalse(self.saves.save_all(p))

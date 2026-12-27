@@ -43,7 +43,6 @@ def inside_shrine(x, z, level):
 
 register_settings(InstanceSettings(
     key="zulrah",
-    region_ids=[],
     boundary=inside_shrine,
     leave_on_teleport=True,
     enter_coord=LANDING,
@@ -171,7 +170,7 @@ class ZulrahInstanceScript(InstanceScript):
             if (player.cur_x, player.cur_z) == LANDING:
                 self.manager.schedule(1, await_movement, session=instance)
                 return
-            npc = self.manager.npcs.spawn(instance, FORMS["green"], *POSITIONS["middle"])
+            npc = self.manager.npcs.spawn_at(instance, FORMS["green"], *POSITIONS["middle"])
             if npc is None:
                 self.default_leave_flow(player)
                 return

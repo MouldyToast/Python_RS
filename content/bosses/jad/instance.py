@@ -93,7 +93,6 @@ def inside_cave(x, z, level):
 
 register_settings(InstanceSettings(
     key="jad",
-    region_ids=[],
     boundary=inside_cave,
     destroy_when_empty=True,
     leave_on_teleport=True,

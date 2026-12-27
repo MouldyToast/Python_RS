@@ -74,7 +74,7 @@ class InstanceNpcs:
         complete = False
         try:
             for type_id, x, z in spawns:
-                npc = self.spawn(session, type_id, x, z, tick=tick, movement_locked=movement_locked)
+                npc = self.spawn_at(session, type_id, x, z, tick=tick, movement_locked=movement_locked)
                 if npc is None:
                     return None
                 created.append(npc)
@@ -86,15 +86,11 @@ class InstanceNpcs:
                     self.remove(session, npc)
                 session.boss_fight_start_tick = previous_timer
 
-    def spawn(self, session, type_id, static_x, static_z, *, tick=None, movement_locked=False):
-        x, z = session.region.to_instance(static_x, static_z) if session.region else (static_x, static_z)
-        return self.spawn_at(session, type_id, x, z, tick=tick, movement_locked=movement_locked)
-
     def spawn_at(self, session, type_id, x, z, *, tick=None, movement_locked=False):
         if not self._can_spawn(session):
             return None
         npc = self._world.spawn(type_id, x, z, session.spec.src_level, stationary=True,
-                                private_area=session if session.region is None else None)
+                                private_area=session)
         if npc is None:
             return None
         npc.movement_locked = movement_locked

@@ -13,22 +13,11 @@ INSTANCE_KILL_TIMER_MAX_TICKS = 60 * INSTANCE_TICKS_PER_MINUTE
 INSTANCE_ARENA_EXPIRED_MESSAGE = \
     "This arena has now expired and no further bosses will spawn."
 
-SERVER_OWNER_ID = "@server"         # OpenRune SERVER_OWNER_ID = 0L
-
-
-@dataclass(frozen=True, slots=True)
-class InstanceRoom:
-    region_ids: tuple[int, ...]
-    enter_coord: tuple[int, int, int]
-    boss_npcs: tuple[int, ...] = ()
-
-
 @dataclass
 class InstanceSettings:
     """One row of the instance settings table."""
     key: str                        # "kbd", "scurrius", ...
-    region_ids: list                # mapsquare IDs to copy
-    src_level: int = 0              # source level of the copy
+    src_level: int = 0              # encounter plane
     enter_coord: tuple = (0, 0)     # STATIC (x, z) inside the source block
     exit_coord: tuple = (0, 0, 0)   # real-world (x, z, level) eject point
     fee: int = 0
@@ -53,7 +42,7 @@ class InstanceSettings:
     description: str = ""
     time_limit_ticks: int = None    # None = unlimited
     spawn_on_first_join: bool = False
-    # [(npc_type_id, static_x, static_z), ...] — translated at spawn time
+    # [(npc_type_id, static_x, static_z), ...]
     npc_spawns: list = field(default_factory=list)
     # Entrance/exit loc IDs — consumed by InstanceScript
     enter_objects: tuple = ()
@@ -61,6 +50,7 @@ class InstanceSettings:
     record_kill_time: bool = True
     # Ordinary terrain. A boundary replaces allocation, never implies a palette.
     boundary: Callable[[int, int, int], bool] | None = None
+    pinned_base: Callable[[int, int], tuple[int, int] | None] | None = None
     leave_on_teleport: bool = False
     ground_lifetime: int = -1
     loot_tile: Callable | None = None

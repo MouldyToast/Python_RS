@@ -206,9 +206,8 @@ class PrivateShrine(unittest.TestCase):
             npc_death_hooks=NpcDeathHooks(), drop_table_registry=Mock(), persistence_registry=Mock())
         self.server.npc_death_hooks.add_kill_hook(NpcDropTableKillHook(self.server))
         self.server.drop_table_registry.roll.return_value = [(995, 10)]
-        self.regions = Mock()
-        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(
-            self.regions, self.server)
+        self.regions = world.instance_regions = Mock()
+        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(self.server)
         self.script = ZulrahInstanceScript()
         self.script.startup(self.bus, self.server)
         register(None, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
@@ -245,7 +244,7 @@ class PrivateShrine(unittest.TestCase):
         self.assertIsNone(getattr(player, "pending_chat", None))
         area = player.private_area
         self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (*LANDING, 0))
-        self.assertIsNone(area.region)
+        self.assertFalse(area.identity_regions)
         self.assertFalse(area.identity_regions)
         self.assertFalse(self.manager.npcs.members(area.id))
         self.regions.allocate.assert_not_called()
@@ -407,7 +406,7 @@ class PrivateShrine(unittest.TestCase):
     def test_leaving_plane_before_first_step_cancels_spawn(self):
         area = self.board(self.p)
         telejump(self.p, 2268, 3072, 1)
-        with patch.object(self.manager.npcs, "spawn") as spawn:
+        with patch.object(self.manager.npcs, "spawn_at") as spawn:
             self.tick()
             spawn.assert_not_called()
         self.assertTrue(area.destroyed)
@@ -416,7 +415,7 @@ class PrivateShrine(unittest.TestCase):
     def test_spawn_failure_recovers_at_pier(self):
         area = self.board(self.p)
         self.p.cur_x -= 1
-        with patch.object(self.manager.npcs, "spawn", return_value=None):
+        with patch.object(self.manager.npcs, "spawn_at", return_value=None):
             self.tick()
         self.assertTrue(area.destroyed)
         self.assertEqual((self.p.cur_x, self.p.cur_z, self.p.cur_level), PIER)
@@ -503,7 +502,8 @@ class ZulrahRotationTest(unittest.TestCase):
                 return "created", shrine.instance, (*LANDING, 0)
 
             manager.create.side_effect = create
-            manager.npcs.spawn.return_value = shrine.npc
+            manager.npcs.spawn_at.side_effect = None
+            manager.npcs.spawn_at.return_value = shrine.npc
 
             def telejump(player, x, z, level):
                 player.cur_x, player.cur_z, player.cur_level = x, z, level
@@ -515,11 +515,11 @@ class ZulrahRotationTest(unittest.TestCase):
             script.configure(Mock(), shrine.server)
             script.on_enter_object(shrine.player)
             shrine.step()
-            manager.npcs.spawn.assert_not_called()
+            manager.npcs.spawn_at.assert_not_called()
 
             shrine.player.cur_z += 1
             shrine.step()
-            manager.npcs.spawn.assert_called_once_with(
+            manager.npcs.spawn_at.assert_called_once_with(
                 shrine.instance, 2042, 2266, 3073
             )
             self.assertEqual(shrine.npc.anim_id, 5071)

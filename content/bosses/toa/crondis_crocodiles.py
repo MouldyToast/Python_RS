@@ -63,7 +63,7 @@ class CrondisCrocodiles:
         self.room = instance.toa_raid.room_states["crondis"]
         self.spawns, walls = choice(SIDES)
         for x, z, angle in walls:
-            locs.place_loc(*instance.region.to_instance(x, z), 0, WALL, 10, angle)
+            locs.place_loc(x, z, 0, WALL, 10, angle)
         self.next_wave = randint(46, 50)
         self.actors = {}
 
@@ -83,7 +83,7 @@ class CrondisCrocodiles:
     def _candidates(self, npc):
         wake_at = self.actors.get(npc.life_id)
         if (wake_at is None or self.elapsed < wake_at
-                or self.instance.toa_raid.current_room != "crondis"):
+                or self.instance.toa_raid.room is not self.room):
             return ()
         return challenge_targets(self.manager, self.instance)
 

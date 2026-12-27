@@ -62,7 +62,6 @@ def loot_tile(npc, player):
 
 register_settings(InstanceSettings(
     key="vorkath",
-    region_ids=[],
     boundary=inside_crater,
     ground_lifetime=18000,
     loot_tile=loot_tile,

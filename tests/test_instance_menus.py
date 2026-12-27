@@ -9,7 +9,9 @@ from weakref import ref
 from api.combat.combat_commons.types import CombatState
 from api.instances import instance_manager, instance_settings
 from api.instances.instance_manager import InstanceManager
-from api.instances.instance_region import InstanceRegion
+from engine.game.ground_obj import GroundObjRegistry
+from engine.game.loc_world import LocWorld
+from engine.routefinder.collision_map import CollisionFlagMap
 from api.player_output import dialogs, ui_api
 from api.player_output.interfaces import InterfaceState
 from api.instances.instance_script import InstanceScript
@@ -31,8 +33,11 @@ from net.protocol_defs_r243 import ClientProt
 from tests.fixtures import entity_definitions
 
 
-class CopiedEncounter(InstanceScript):
+class PrivateEncounter(InstanceScript):
     key = "fixture"
+
+    def on_enter_object(self, player):
+        self.default_instance_entry(player)
 
     def configure(self, bus, server):
         bus.subscribe_if_absent("loc_op5", kbd.LOC_KBD_ENTER, self.default_instance_entry)
@@ -42,18 +47,18 @@ class InstanceMenus(TestCase):
     def setUp(self):
         self.bus = EventBus()
         self.server = SimpleNamespace(npc_world=NpcWorld(), bus=self.bus, packet_registry=PacketHandlerRegistry(), tick=100, _players={})
-        self.regions = Mock()
-        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2240, 4672, 0, 64, 64)
+        self.regions = self.server.instance_regions = Mock()
+        self.server.loc_world = LocWorld(CollisionFlagMap(), {})
+        self.server.ground_objs = GroundObjRegistry()
         self.jump = Mock()
-        self.manager = InstanceManager(self.regions, self.server, do_telejump=self.jump)
+        self.manager = InstanceManager(self.server, do_telejump=self.jump)
         self.server.instance_manager = self.manager
         self.enterContext(patch.object(current_world(), "instance_manager", self.manager))
-        # Exercise the original copied-room contract independently of the real-map lair.
-        spec = replace(instance_settings.get_settings("kbd"), key="fixture", region_ids=[9033],
-                       boundary=None, destroy_when_empty=False, leave_on_teleport=False)
+        spec = replace(instance_settings.get_settings("kbd"), key="fixture",
+                       destroy_when_empty=False, leave_on_teleport=False)
         self.addCleanup(instance_settings.SETTINGS.pop, "fixture")
         instance_settings.register_settings(spec)
-        self.script = CopiedEncounter()
+        self.script = PrivateEncounter()
         self.script.startup(self.bus, self.server)
         dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
         dispatcher = InteractionDispatcher(entity_definitions(), None)
@@ -69,6 +74,7 @@ class InstanceMenus(TestCase):
         player.ui = InterfaceState(self.bus)
         player.combat = CombatState()
         player.varps = Mock(flush_changed=lambda: ())
+        self.server._players[1] = player
         self.inv = _get_inv(player)
         self.inv[0] = (995, 100000)
 
@@ -79,6 +85,7 @@ class InstanceMenus(TestCase):
         self.inputs.logout_process.queue_logout.assert_not_called()
 
     def open(self):
+        self.player._collision_ref = None
         self.send(client_encoders.oploc(5, 1816, 3066, 10253))
         process_interaction(self.player, Mock(), self.bus, self.server.tick)
         self.assertTrue(self.player.ui.contains_modal(219))
@@ -93,6 +100,7 @@ class InstanceMenus(TestCase):
     def create(self, owner, access="private", code=None):
         result, session, _ = self.manager.create(owner, "fixture", 100, access=access, code=code)
         self.assertEqual(result, "created")
+        self.manager.leave(owner, session, 100)
         return session
 
     def finish_death(self, npc):
@@ -103,83 +111,49 @@ class InstanceMenus(TestCase):
         defs = {npc.type_id: SimpleNamespace(respawn_ticks=2)}
         process_deaths(self.server, defs, (), [npc])
 
-    def test_room_callback_released_only_after_successful_swap(self):
-        session = self.create(self.player)
-        room = instance_settings.InstanceRoom((9033,), (2256, 4690, 0))
-        old = session.region
-        events = []
-
-        def callback():
-            events.append("old")
-
-        retained = ref(callback)
-        self.manager.schedule_in_region(session, 50, callback)
-        del callback
-        self.manager.schedule(2, lambda: events.append("session"), session=session)
-        self.regions.allocate.side_effect = OSError("unavailable")
-        with self.assertLogs("rsprox.instances.manager", level="WARNING"):
-            self.assertFalse(self.manager.swap_region(session, room))
-        self.assertIsNotNone(retained())
-        self.regions.allocate.side_effect = None
-        self.regions.allocate.return_value = replace(old, uid=2, slot=1, base_x=6600)
-        self.assertTrue(self.manager.swap_region(session, room))
-        self.assertIsNone(retained())
-        self.manager.schedule(1, lambda: events.append("stale"), session=session, region=old)
-        self.manager.schedule_in_region(session, 2, lambda: events.append("new"))
-        self.manager.tick_reclaim(102)
-        self.assertEqual(events, ["session", "new"])
-        self.assertFalse(self.manager._scheduled)
-
     def test_destroy_during_dispatch_cancels_due_and_future_owned_work(self):
         session = self.create(self.player)
-        self.regions.allocate.return_value = replace(session.region, uid=2, slot=1, base_x=6600)
         other = self.friend("private")
         events = []
 
         def end():
             self.manager.destroy(session)
-            self.manager.schedule_in_region(session, 1, lambda: events.append("late"))
+            self.manager.schedule(1, lambda: events.append("late"), session=session)
             self.manager.schedule(0, lambda: events.append("next"))
 
-        self.manager.schedule_in_region(session, 1, end)
-        self.manager.schedule_in_region(session, 1, lambda: events.append("room"))
+        self.manager.schedule(1, end, session=session)
+        self.manager.schedule(1, lambda: events.append("room"), session=session)
         self.manager.schedule(1, lambda: events.append("session"), session=session)
         self.manager.schedule(50, lambda: events.append("later"), session=session)
-        self.manager.schedule_in_region(session, 50, lambda: events.append("retry"))
+        self.manager.schedule(50, lambda: events.append("retry"), session=session)
         self.manager.schedule(1, lambda: events.append("cleanup"))
-        self.manager.schedule_in_region(other, 2, lambda: events.append("other"))
+        self.manager.schedule(2, lambda: events.append("other"), session=other)
         self.manager.tick_reclaim(101)
         self.assertEqual(events, ["cleanup"])
         self.manager.tick_reclaim(102)
         self.assertEqual(events, ["cleanup", "other", "next"])
         self.assertFalse(self.manager._scheduled)
 
-    def test_swap_during_dispatch_skips_due_old_room_and_isolates_callback_failure(self):
+    def test_callback_failure_does_not_block_other_due_actions(self):
         session = self.create(self.player)
-        self.regions.allocate.return_value = replace(session.region, uid=2, slot=1, base_x=6600)
-        room = instance_settings.InstanceRoom((9033,), (2256, 4690, 0))
-        events = []
-        self.manager.schedule_in_region(session, 1, lambda: self.manager.swap_region(session, room))
-        self.manager.schedule_in_region(session, 1, lambda: events.append("stale"))
-        self.manager.schedule(1, Mock(side_effect=RuntimeError("failed")), session=session)
-        self.manager.schedule(1, lambda: events.append("survived"), session=session)
-        with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
+        action = Mock()
+        self.manager.schedule(1, Mock(side_effect=OSError("bad callback")), session=session)
+        self.manager.schedule(1, action, session=session)
+        with self.assertLogs("rsprox.instances.manager", "ERROR"):
             self.manager.tick_reclaim(101)
-        self.assertEqual(len(logs.records), 1)
-        self.assertEqual(events, ["survived"])
-        self.assertFalse(self.manager._scheduled)
+        action.assert_called_once_with()
 
     def test_failed_reconciliation_skips_timer_until_next_tick(self):
         session = self.create(self.player)
         self.server._players[1] = self.player
-        self.player.cur_x, self.player.cur_z = session.region.base_x, session.region.base_z
+        self.player.cur_x, self.player.cur_z = kbd.LAIR[:2]
         self.manager.finalize_entry(self.player, session)
         session.spec.time_limit_ticks = 500
         ticks = Mock()
         self.bus.subscribe_unbound("instance_time_tick", ticks)
-        other = self.manager.create_server_owned("fixture")
-        other.add_occupant(SimpleNamespace(username="missing"))
-        with patch.object(session.region, "contains", side_effect=ValueError("bounds")):
+        other = self.manager._new_area("unused", session.spec)
+        other.add_occupant(SimpleNamespace(username="missing", logged_in=False, private_area=None))
+        with patch.object(session.spec, "boundary", side_effect=ValueError("bounds")):
             with self.assertLogs("rsprox.instances.manager", level="ERROR"):
                 self.manager.tick_reclaim(101)
         self.assertFalse(other.occupants)
@@ -191,11 +165,11 @@ class InstanceMenus(TestCase):
     def test_timer_failure_does_not_block_grace_reset_or_process_retired_room(self):
         session = self.create(self.player)
         self.server._players[1] = self.player
-        self.player.cur_x, self.player.cur_z = session.region.base_x, session.region.base_z
+        self.player.cur_x, self.player.cur_z = kbd.LAIR[:2]
         self.manager.finalize_entry(self.player, session)
         session.spec.time_limit_ticks = 500
-        retired = self.manager.create_server_owned("fixture")
-        other = self.manager.create_server_owned("fixture")
+        retired = self.manager._new_area("unused", session.spec)
+        other = self.manager._new_area("unused", session.spec)
         for room in (retired, other):
             room.spec.grace_ticks = 1
             room.enter_grace(100)
@@ -209,13 +183,13 @@ class InstanceMenus(TestCase):
             self.manager.tick_reclaim(101)
         self.assertIsNone(self.manager.session_for_id(retired.id))
         self.assertEqual(retired.state, instance_manager.GRACE)
-        self.assertEqual(other.state, instance_manager.ACTIVE)
-        self.assertTrue(self.manager.npcs.members(other.id))
+        self.assertTrue(other.destroyed)
+        self.assertFalse(self.manager.npcs.members(other.id))
 
     def test_grace_exit_retries_only_if_player_is_still_inside(self):
         session = self.create(self.player)
         self.server._players[1] = self.player
-        self.player.cur_x, self.player.cur_z = session.region.base_x, session.region.base_z
+        self.player.cur_x, self.player.cur_z = kbd.LAIR[:2]
         self.manager.finalize_entry(self.player, session)
         session.spec.grace_ticks = 1
         session.enter_grace(100)
@@ -237,24 +211,21 @@ class InstanceMenus(TestCase):
         self.manager.tick_reclaim(103)
         self.assertEqual(self.jump.call_count, 2)
         leave.assert_called_once()
-        self.regions.free.assert_called_once_with(session.region)
+        self.assertTrue(session.destroyed)
         self.assertIsNone(self.manager.session_for_player(self.player))
 
-    def test_failed_region_release_retires_owner_and_continues_reclaim(self):
+    def test_failed_view_release_retires_owner_and_continues_reclaim(self):
         first = self.create(self.player)
-        self.regions.allocate.return_value = replace(first.region, uid=2, slot=1, base_x=6600)
-        second = self.manager._allocate_session("other", first.spec, "private")
+        second = self.friend("private")
         for room in (first, second):
-            room.spec.reclaim_ticks = 1
-            room.add_occupant(SimpleNamespace(username=room.owner))
-            room.remove_occupant(room.owner, 100)
-        self.regions.free.side_effect = [OSError("region release"), None]
-        with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
-            self.manager.tick_reclaim(101)
-        self.assertIn("region release", logs.output[0])
-        self.assertEqual(self.regions.free.call_count, 2)
-        self.assertFalse(self.manager.owner_index)
-        self.assertFalse(self.manager.sessions)
+            room.state_deadline = 101
+        with patch.object(first.loc_world, "close_private_view", side_effect=[OSError("release"), None]) as close:
+            with self.assertLogs("rsprox.instances.manager", "ERROR"):
+                self.manager.tick_reclaim(101)
+            self.assertFalse(self.manager.owner_index or self.manager.sessions)
+            self.assertTrue(second.destroyed)
+            self.manager.tick_reclaim(102)
+            self.assertEqual(close.call_count, 2)
         self.assertFalse(self.manager.npcs.members(first.id))
 
     def test_destroy_survives_failed_encounter_close(self):
@@ -283,14 +254,14 @@ class InstanceMenus(TestCase):
         self.assertFalse(world.npcs or world._zone_index or world._region_index)
         self.assertFalse(world._active_npcs or world._pending_npcs or world._changed_npcs)
         self.assertFalse(world._respawn_queue)
-        self.regions.free.assert_called_once_with(instance.region)
+        self.assertTrue(instance.destroyed)
         self.assertIsNone(self.manager.session_for_player(self.player))
 
     def test_lair_respawns_until_destroy_cancels_pending_return(self):
         instance = self.create(self.player)
         world, npcs = self.server.npc_world, self.manager.npcs
         boss, = npcs.members(instance.id)
-        self.assertEqual((boss.cur_x, boss.cur_z), instance.region.to_instance(2271, 4694))
+        self.assertEqual((boss.cur_x, boss.cur_z), kbd.SPAWN)
         self.assertEqual(boss.wander_radius, 0)
         self.assertEqual(instance.boss_fight_start_tick, 100)
         self.finish_death(boss)
@@ -314,7 +285,7 @@ class InstanceMenus(TestCase):
         self.assertFalse(world._pending_npcs)
         self.assertFalse(world._changed_npcs)
         self.assertIsNone(npcs.spawn_at(instance, 239, 6401, 6401))
-        self.regions.free.assert_called_once_with(instance.region)
+        self.assertTrue(instance.destroyed)
 
     def test_kill_time_and_damage_credit_restart_on_each_lair_respawn(self):
         self.server._players[1] = self.player
@@ -348,10 +319,11 @@ class InstanceMenus(TestCase):
         self.assertIn("too long", mes.call_args.args[1])
         self.assertEqual(self.manager.kill_bests, {("owner", "fixture"): 10})
 
-    def test_public_lair_skips_personal_bests(self):
+    def test_disabled_timer_skips_personal_bests(self):
         self.server._players[1] = self.player
-        self.script.enter_public_room(self.player)
-        session = self.manager.session_for_player(self.player)
+        with patch.object(instance_settings.get_settings("fixture"), "record_kill_time", False):
+            session = self.create(self.player)
+        self.manager.finalize_entry(self.player, session)
         boss, = self.manager.npcs.members(session.id)
         self.manager.record_damage(boss, self.player, 5)
         self.finish_death(boss)
@@ -390,13 +362,13 @@ class InstanceMenus(TestCase):
         world.delete(stale)
         self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(world.npcs)))
         with self.assertLogs("rsprox.npcworld", level="WARNING"):
-            self.assertIsNone(npcs.spawn(instance, 239, 2271, 4694))
+            self.assertIsNone(npcs.spawn_at(instance, 239, 2271, 4694))
         self.assertEqual(npcs.members(instance.id), (boss,))
-        self.assertEqual(world.npcs_in_range(boss.cur_x, boss.cur_z, 0), [boss])
+        self.assertEqual(world.npcs_in_range(boss.cur_x, boss.cur_z, 0, area=instance), [boss])
         npcs.remove(instance, boss)
         npcs.remove(instance, boss)
         self.assertFalse(npcs.members(instance.id))
-        self.assertFalse(world.npcs_in_range(boss.cur_x, boss.cur_z, 0))
+        self.assertFalse(world.npcs_in_range(boss.cur_x, boss.cur_z, 0, area=instance))
 
     def test_vorkath_same_slot_wake_and_immediate_death_reset(self):
         from content.bosses.vorkath.instance import SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH
@@ -593,20 +565,20 @@ class InstanceMenus(TestCase):
         self.assertEqual(self.inv[0], (995, 100000))
         self.assertFalse(self.manager.sessions)
         self.assertFalse(self.manager.owner_index)
-        self.regions.free.assert_called_once()
+        self.regions.free.assert_not_called()
 
     def pending_friend_entry(self):
         session = self.friend("friends")
         session.spec.max_players = 1
-        result = self.manager.join(self.player, session, 100)
-        self.assertEqual(result[0], "joined")
         with patch.object(self.script, "enter_transition") as transition:
-            self.script.complete_instance_entry(self.player, result)
+            self.open()
+            self.pick(2)
+            self.string("friend")
         return session, transition.call_args.args[1]
 
     def test_delayed_entry_rechecks_capacity_before_jump(self):
         session, enter = self.pending_friend_entry()
-        other = SimpleNamespace(username="Other")
+        other = self.visitor("Other")
         self.manager.finalize_entry(other, session)
         enter()
         self.jump.assert_not_called()
@@ -630,7 +602,7 @@ class InstanceMenus(TestCase):
         self.assertEqual(result[0], "failed")
         self.assertEqual(self.inv[0], (995, 100000))
         self.assertFalse(self.manager.sessions)
-        self.regions.free.assert_called_once()
+        self.regions.free.assert_not_called()
 
     def test_pending_respawn_is_owned_but_cannot_hold_grace_open(self):
         session = self.create(self.player)
@@ -660,16 +632,15 @@ class InstanceMenus(TestCase):
         self.assertFalse(world.npcs)
         self.assertFalse(self.manager.sessions)
         self.assertFalse(self.manager.owner_index)
-        self.regions.free.assert_called_once()
+        self.regions.free.assert_not_called()
         self.jump.assert_not_called()
 
     def test_failed_entry_preserves_exact_slots_without_inventory_updates(self):
         self.inv[0] = None
         self.inv[17] = (995, 50000)
-        self.regions.allocate.side_effect = OSError("map unavailable")
-        with patch("api.player_output.output._send_inv") as send:
-            with self.assertLogs("rsprox.instances.manager", level="WARNING"):
-                self.assertEqual(self.manager.create(self.player, "fixture", 100)[0], "failed")
+        with patch("api.player_output.output._send_inv") as send, patch.object(
+                self.manager.npcs, "spawn_configured", return_value=False):
+            self.assertEqual(self.manager.create(self.player, "fixture", 100)[0], "failed")
             self.assertIsNone(self.inv[0])
             self.assertEqual(self.inv[17], (995, 50000))
             send.assert_not_called()
@@ -688,7 +659,7 @@ class InstanceMenus(TestCase):
         self.assertEqual(bank[0], (995, 100000))
         self.assertFalse(self.manager.sessions)
         self.assertFalse(self.server.npc_world.npcs)
-        self.regions.free.assert_called_once()
+        self.regions.free.assert_not_called()
 
     def test_full_inventory_is_debited_once_after_successful_spawn(self):
         for slot in range(1, len(self.inv)):
@@ -773,10 +744,10 @@ class InstanceMenus(TestCase):
         self.assertEqual((owned.access, owned.access_code), ("private", None))
         self.jump.assert_not_called()
 
-    def test_confirm_charges_once_and_jumps_before_finalizing(self):
+    def test_confirm_charges_once_and_attaches_before_jump(self):
         def jump(player, x, z, plane):
-            self.assertIsNone(self.manager.session_for_player(player))
-            self.assertEqual((x, z, plane), (6431, 6408, 0))
+            self.assertIsNotNone(self.manager.session_for_player(player))
+            self.assertEqual((x, z, plane), kbd.LAIR)
 
         self.jump.side_effect = jump
         self.open()
@@ -823,68 +794,33 @@ class InstanceMenus(TestCase):
                 self.regions.allocate.assert_not_called()
                 self.jump.assert_not_called()
 
-    def test_reconcile_uses_copied_bounds(self):
-        instance = self.create(self.player)
-        self.server._players[1] = self.player
-        self.manager.finalize_entry(self.player, instance)
-        region = instance.region
-        region.width_tiles = 128
-        self.player.cur_x = region.base_x + 127
-        self.player.cur_z = region.base_z
-        self.manager.tick_reclaim(101)
-        self.assertIs(self.manager.session_for_player(self.player), instance)
-        self.player.cur_x = region.base_x - 1
-        self.manager.tick_reclaim(102)
+    def test_reconcile_uses_boundary_and_plane(self):
+        for destination in ((2239, 4672, 0), (2271, 4680, 1)):
+            session = self.create(self.player)
+            self.manager.finalize_entry(self.player, session)
+            telejump(self.player, 2303, 4735, 0)
+            self.manager.tick_reclaim(101)
+            self.assertIs(self.manager.session_for_player(self.player), session)
+            telejump(self.player, *destination)
+            self.manager.tick_reclaim(102)
+            self.assertIsNone(self.manager.session_for_player(self.player))
+            self.manager.destroy(session)
+
+    def test_delayed_entry_cannot_enter_a_replacement_area(self):
+        old, enter = self.pending_friend_entry()
+        self.manager.destroy(old)
+        replacement = self.friend("friends")
+        enter()
+        self.jump.assert_not_called()
+        self.assertFalse(old.occupants or replacement.occupants)
         self.assertIsNone(self.manager.session_for_player(self.player))
-        self.assertFalse(instance.occupants)
-
-    def test_failed_map_read_refunds_private_and_refuses_public_creation(self):
-        self.regions.allocate.side_effect = OSError("map unavailable")
-        with self.assertLogs("rsprox.instances.manager", level="WARNING"):
-            self.open()
-            self.pick(1, 1, 1)
-            self.assertEqual(self.inv[0], (995, 100000))
-            self.assertIsNone(self.manager.create_server_owned("fixture"))
-        self.assertFalse(self.manager.sessions)
-        self.assertFalse(self.manager.owner_index)
-        self.jump.assert_not_called()
-
-    def test_public_room_resets_after_missing_last_guest_in_grace(self):
-        self.script.enter_public_room(self.player)
-        session = self.manager.session_for_player(self.player)
-        self.assertTrue(session.is_server_owned)
-        self.assertIsNot(session.spec, instance_settings.get_settings("fixture"))
-        first, = self.manager.npcs.members(session.id)
-        session.enter_grace(101)
-        self.manager.tick_reclaim(102)
-        self.assertIs(self.manager.session_for_id(session.id), session)
-        self.assertFalse(session.occupants)
-        self.assertEqual(session.state, instance_manager.ACTIVE)
-        second, = self.manager.npcs.members(session.id)
-        self.assertIsNot(first, second)
-        self.assertIsNone(self.manager.npcs.instance_id(first))
-
-    def test_delayed_entry_cannot_enter_a_recycled_slot(self):
-        result = self.manager.create(self.player, "fixture", 100)
-        pending = []
-        with patch.object(self.script, "enter_transition", lambda player, done: pending.append(done)):
-            self.script.complete_instance_entry(self.player, result)
-        self.manager.destroy(result[1])
-        self.regions.allocate.return_value = replace(result[1].region, uid=2)
-        replacement = self.create(self.player)
-        pending.pop()()
-        self.jump.assert_not_called()
-        self.assertFalse(result[1].occupants)
-        self.assertFalse(replacement.occupants)
-        self.assertNotIn("owner", self.manager.player_index)
 
     def test_join_elsewhere_preserves_guests_and_stale_leave_preserves_membership(self):
         owned = self.create(self.player)
         self.manager.finalize_entry(self.player, owned)
-        guest = SimpleNamespace(username="Guest")
+        guest = self.visitor("Guest")
         self.manager.finalize_entry(guest, owned)
         self.manager.leave(self.player, owned, 101)
-        self.regions.allocate.return_value = replace(owned.region, uid=2, base_x=6600)
         target = self.friend("friends")
         result = self.manager.join(self.player, target, 102)
         self.assertEqual(result[0], "joined")
@@ -908,9 +844,8 @@ class InstanceMenus(TestCase):
         self.assertEqual(self.inv[0], (995, 49999))
         self.regions.allocate.assert_not_called()
         self.inv[0] = (995, 50000)
-        self.regions.allocate.side_effect = RuntimeError("full")
         self.open()
-        with self.assertLogs("rsprox.instances.manager", level="WARNING"):
+        with patch.object(self.manager.npcs, "spawn_configured", return_value=False):
             self.pick(1, 1, 1)
         self.assertEqual(self.inv[0], (995, 50000))
         self.assertFalse(self.manager.sessions)
@@ -948,8 +883,17 @@ class InstanceMenus(TestCase):
         self.assertIs(self.manager.session_for_player(self.player), replacement)
         self.jump.assert_called_once()
 
+    def visitor(self, name):
+        index = len(self.server._players) + 1
+        player = PlayerSession(name, index, None, None, None, Mock(), fully_ready=True,
+                               packet_writer=Mock(), player_info_state=PlayerInfoState(index))
+        player.combat = CombatState()
+        player.cur_x, player.cur_z, player.cur_level = kbd.OUTSIDE
+        self.server._players[index] = player
+        return player
+
     def friend(self, access):
-        friend = SimpleNamespace(username="Friend", invs={}, packet_writer=Mock(), writer=Mock())
+        friend = self.visitor("Friend")
         _get_inv(friend)[0] = (995, 50000)
         return self.create(friend, access, "ABCD" if access == "code" else None)
 

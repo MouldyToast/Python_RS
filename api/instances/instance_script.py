@@ -52,8 +52,9 @@ class InstanceScript(PluginScript):
         self.on_exit_object(session)
 
     # Overridable defaults ------------------------------------------------
+    @abstractmethod
     def on_enter_object(self, player):
-        self.enter_public_room(player)
+        """Content owns the admission rules and any transition."""
 
     def on_exit_object(self, player):
         self.default_leave_flow(player)
@@ -65,22 +66,6 @@ class InstanceScript(PluginScript):
     # ------------------------------------------------------------------
     # Flows (OpenRune ProtectedAccess extensions)
     # ------------------------------------------------------------------
-    def enter_public_room(self, player):
-        """Join the server-owned public room, creating it on first use."""
-        mgr = self.manager
-        if mgr.session_for_player(player) is not None:
-            mgr._mes(player, "You are already inside an instance.")
-            return
-        session = next((s for s in mgr.sessions_for_key(self.key)
-                        if s.is_server_owned), None)
-        if session is None:
-            session = mgr.create_server_owned(self.key)
-            if session is None:
-                mgr._mes(player, "No instance available.")
-                return
-        result = mgr.join(player, session, self._tick(), force_access=True)
-        self.complete_instance_entry(player, result)
-
     def default_instance_entry(self, session, interaction=None, **_):
         from api.instances.instance_menus import instance_entry
 
@@ -91,8 +76,7 @@ class InstanceScript(PluginScript):
         session = mgr.session_for_player(player)
         if session is None:
             return
-        x, z, level = mgr.leave(player, session, self._tick())
-        mgr._telejump(player, x, z, level)
+        mgr.exit(player, session)
 
     def complete_instance_entry(self, player, result):
         mgr = self.manager
@@ -101,35 +85,14 @@ class InstanceScript(PluginScript):
             return
         _, session, (x, z, level) = result
 
-        region = session.region
-        if region is None:
-            # Private membership must be in place before the ordinary jump.
-            if player.private_area is session and not session.destroyed:
-                mgr._telejump(player, x, z, level)
-            return
-
-        def _enter():
-            if session.region is not region or mgr.entry_failure(player, session):
-                return
-            if mgr.session_for_player(player) is not None:
-                return
+        if player.private_area is session and not session.destroyed:
             mgr._telejump(player, x, z, level)
-            mgr.finalize_entry(player, session)
-
-        if result[0] == "joined" and session.owner == mgr._pid(player):
-            _enter()
-        else:
-            self.enter_transition(player, _enter)
 
     def peek_public_room(self, player):
         mgr = self.manager
         boundary = get_settings(self.key).boundary
-        if boundary is not None:
-            count = sum(p.logged_in and p.private_area is None and boundary(p.cur_x, p.cur_z, p.cur_level)
-                        for p in self.server._players.values())
-        else:
-            session = next((s for s in mgr.sessions_for_key(self.key) if s.is_server_owned), None)
-            count = len(session.occupants) if session else 0
+        count = sum(p.logged_in and p.private_area is None and boundary(p.cur_x, p.cur_z, p.cur_level)
+                    for p in self.server._players.values())
         if count == 0:
             mgr._mes(player, "The lair is currently empty.")
         else:

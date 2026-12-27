@@ -205,17 +205,16 @@ class LocalInstanceTests(unittest.TestCase):
         self.manager.free(region)
         self.assertEqual(len(self.angles), 8)
 
-    def test_crondis_preserves_strip_order_across_destination_square_boundary(self):
+    def test_crondis_preserves_strip_order_in_independent_private_views(self):
         self.apply([(SPEAR, 34, 3, 0, 10, 0), (SPEAR, 30, 3, 0, 10, 0),
-                    (ROW_STATUE, 32, 3, 0, 10, 0)])
-        region = self.manager.allocate([257])
-        other = self.manager.allocate([257])
-        encounter = SimpleNamespace(region=region, instance=None, manager=self.manager, state={"hazards": None})
-        spears = CrondisSpears(encounter, self.world)
-        self.assertEqual([s[0] for s in spears.strips], [region.base_x + 34, region.base_x + 30])
-        self.assertEqual(spears.corridors["se"][0][1], spears.strips[0])
-        self.manager.free(region)
-        self.manager.free(other)
+                    (ROW_STATUE, 32, 3, 0, 10, 0)], 61, 82)
+        for area in (object(), object()):
+            view = self.world.private_view(area)
+            encounter = SimpleNamespace(instance=area, manager=self.manager, state={"hazards": None})
+            spears = CrondisSpears(encounter, view)
+            self.assertEqual([s[0] for s in spears.strips], [3938, 3934])
+            self.assertEqual(spears.corridors["se"][0][1], spears.strips[0])
+            view.close_private_view()
 
 
 if __name__ == "__main__":

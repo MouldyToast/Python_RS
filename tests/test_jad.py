@@ -47,9 +47,8 @@ class FightCaves(TestCase):
         )
         self.server.drop_table_registry = Mock()
         self.server.drop_table_registry.roll.return_value = []
-        self.regions = Mock()
-        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(
-            self.regions, self.server)
+        self.regions = world.instance_regions = Mock()
+        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(self.server)
         self.script = cave.JadInstanceScript()
         self.script.startup(self.bus, self.server)
         self.logout = PlayerLogoutProcess(world._players, Mock(), bus=self.bus)
@@ -80,7 +79,7 @@ class FightCaves(TestCase):
         self.bus.publish("loc_op1", 11833, session=player, info={})
         self.assertEqual((player.cur_x, player.cur_z), cave.ENTER_COORD)
         self.assertEqual(player.npc_info_state.render_distance, 64)
-        self.assertIsNone(player.private_area.region)
+        self.assertFalse(player.private_area.identity_regions)
         self.assertFalse(player.private_area.identity_regions)
         self.regions.allocate.assert_not_called()
         return player.private_area

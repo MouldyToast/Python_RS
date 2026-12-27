@@ -5,7 +5,6 @@ class Encounter:
     def __init__(self, manager, instance, state):
         self.manager = manager
         self.instance = instance
-        self.region = instance.region
         self.raid = instance.toa_raid
         self.room = self.raid.room_states[self.raid.current_room]
         self.state = state
@@ -13,7 +12,6 @@ class Encounter:
     def current(self):
         room = self.room
         return (self.manager.session_for_id(self.instance.id) is self.instance
-                and self.instance.region is self.region
                 and self.instance.toa_raid is self.raid
                 and self.raid.current_room == room.room_key
                 and self.raid.room_states.get(room.room_key) is room
@@ -35,4 +33,4 @@ class Encounter:
 
     def schedule(self, ticks, action, *args, cleanup=False):
         self.manager.schedule(ticks, self.bind(action, *args, cleanup=cleanup),
-                              session=self.instance, region=self.region)
+                              session=self.instance)

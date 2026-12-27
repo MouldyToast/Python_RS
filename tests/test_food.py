@@ -25,7 +25,7 @@ from api.combat.hit.player_hit_processor import apply_incoming_hits, apply_typel
 from api.config.refs import varbits
 from api.mechanics.toxins.player_poison import cure_poison, process_poison, try_poison, try_venom
 from api.instances.instance_manager import InstanceManager
-from api.instances.instance_region import InstanceRegionManager, InstanceSpaceExhausted
+from engine.routefinder.collision_map import CollisionFlagMap
 from api.npc.npc_info import NpcInfoState
 from api.player_output.dialogs import register_dialog_packets
 from api.player_output.interfaces import InterfaceState
@@ -70,6 +70,7 @@ from engine.packet_handler_registry import PacketHandlerRegistry
 from engine.process.player_input_process import PlayerInputProcess
 from engine.process.player_logout_process import PlayerLogoutProcess
 from net.player_session import PlayerSession
+from api.npc.npc_info import NpcInfoState
 from net import client_encoders, effect_codecs, interface_output, player_codecs, player_masks, script_codecs, social_codecs
 from net.browser_server import _UI_PACKET_TYPES, browser_player_position, relay_input, visible_ground_items
 from net.browser_widget_actions import BrowserWidgetActions
@@ -472,6 +473,7 @@ class FoodTests(unittest.TestCase):
             packet_writer=Mock(), player_info_state=PlayerInfoState(index),
         )
         player.varps = PlayerVarps(self.store)
+        player.npc_info_state = NpcInfoState()
         player.combat = CombatState()
         player.ui = InterfaceState()
         get_inv(player, INV_WORN)
@@ -1428,20 +1430,25 @@ class FoodTests(unittest.TestCase):
             loader._loc_types, selectors = packed_scenery(cache.cache_dir)
             loader._scenery_selectors = tuple(map(set, selectors))
             self.server.loc_world = LocWorld(loader.collision, loader._loc_types)
-            regions = InstanceRegionManager(loader)
         else:
-            loader = Mock(static_locs={}, loc_angles={})
+            loader = Mock(static_locs={}, loc_angles={}, collision=CollisionFlagMap())
+            loader.find_path.return_value = []
+            for x, z, level, *_ in toa_scaling.ENTRY_SPAWNS.values():
+                for dx in range(0, 64, 8):
+                    for dz in range(0, 64, 8):
+                        loader.collision.set((x & ~63) + dx, (z & ~63) + dz, level, 0)
             self.server.loc_world = LocWorld(loader.collision, {})
-            regions = InstanceRegionManager(loader)
-            regions._copy_square = Mock()
         self.server.loc_world.loc_angles = loader.loc_angles
         self.server.loc_world.static_locs = loader.static_locs
-        regions.loc_world = self.server.loc_world
+        self.raid_loader = self.server.map_loader = loader
+        if cached:
+            for square in (14160, 14672, 15698, 15444, 15700, 14162, 14164, 15186, 15188, 14674, 14676, 15184, 15696):
+                loader.load_square(square >> 8, square & 255)
         ghost = NpcTypeData(11695, ready_anim=5538, walk_anim=5539)
         self.server.ground_objs = GroundObjRegistry()
         self.server.npc_world = NpcWorld(npc_types={ghost.id: ghost})
         self.server._players = {1: self.player}
-        self.manager = InstanceManager(regions, self.server)
+        self.manager = InstanceManager(self.server)
         self.enterContext(patch.object(current_world(), "instance_manager", self.manager))
         self.enterContext(patch.object(current_world(), "teleport_validators", []))
         self.server.persistence_registry = PersistenceRegistry()
@@ -1460,8 +1467,24 @@ class FoodTests(unittest.TestCase):
             for index, (_, _, _, name) in enumerate(toa_party.INVOCATIONS):
                 if name in invocations:
                     toa_party._inv_toggle(party, index)
-        self.server.bus.publish("loc_op1", 46089, session=self.player, info={})
+        for entrant in (self.player, member):
+            if entrant is not None:
+                self.server.bus.publish("loc_op1", 46089, session=entrant, info={})
+                self.finish_travel(entrant)
         return self.manager.session_for_player(self.player)
+
+    @staticmethod
+    def finish_travel(player):
+        if player.ui.contains_overlay(174):
+            for _ in range(6):
+                process_queues(player)
+
+    def move_party(self, instance, key):
+        for player in tuple(instance.players.values()):
+            if not self.toa._go_to_room(instance, key, player):
+                return False
+            self.finish_travel(player)
+        return True
 
     def assert_refused(self, item, message="You can only consume this within the Tombs of Amascut."):
         self.inv[3] = (item, 1)
@@ -1872,11 +1895,12 @@ class FoodTests(unittest.TestCase):
         other = self.new_player("other", 2)
         self.server._players[2] = other
         self.toa.on_enter_object(other)
-        self.player.cur_x, self.player.cur_z = other.cur_x, other.cur_z
+        self.finish_travel(other)
+        self.player.cur_x, self.player.cur_z = 3359, 9113
         for item, _ in supplies:
             with self.subTest(outside=item):
                 self.assert_refused(item)
-        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3552, 5152)
+        self.player.cur_x, self.player.cur_z = (3552, 5152)
         for item, result in supplies:
             with self.subTest(inside=item):
                 self.inv[3] = (item, 1)
@@ -1889,10 +1913,13 @@ class FoodTests(unittest.TestCase):
         other = self.new_player("other", 2)
         self.server._players[2] = other
         self.toa.on_enter_object(other)
+        self.finish_travel(other)
         instance = self.manager.session_for_player(other)
         result = self.manager.join(self.player, instance, self.server.tick, force_access=True)
         self.toa.complete_instance_entry(self.player, result)
-        self.assertIn("tester", instance.occupants)
+        self.assertEqual(result[0], "failed")
+        self.assertNotIn("tester", instance.occupants)
+        self.toa.default_leave_flow(self.player)
         self.assert_refused(27339)
 
     def test_exit_revokes_supplies_and_invocations(self):
@@ -1923,7 +1950,7 @@ class FoodTests(unittest.TestCase):
 
         instance = self.enter_toa()
         self.assertTrue(_player_in_toa(self.player))
-        self.toa._go_to_room(instance, "tomb")
+        self.move_party(instance, "tomb")
         actor, = self.manager.npcs.members(instance.id)
         self.server._players.clear()
         self.manager.tick_reclaim(self.server.tick + 1)
@@ -1931,16 +1958,17 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(self.manager.session_for_player(self.player))
         self.assertFalse(_player_in_toa(self.player))
         self.assertIsNone(self.server.npc_world.get(actor.index))
-        self.assertFalse(self.manager._regions_backend.is_active(instance.region))
+        self.assertTrue(instance.destroyed)
 
     def start_het(self, *invocations):
         member = self.new_player("Member", 2)
         instance = self.enter_toa(*invocations, member=member)
         self.raid_door(46164, 2)
+        self.raid_door(46164, 2, member)
         raid = instance.toa_raid
         room = raid.get_or_create_room("het")
         toa_mechanics.start_room(room, raid, self.server.tick)
-        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3680, 5280)
+        self.player.cur_x, self.player.cur_z = (3680, 5280)
         return instance, room, member
 
     def raid_dialogs(self):
@@ -1949,9 +1977,11 @@ class FoodTests(unittest.TestCase):
 
     def raid_door(self, loc, op=1, player=None):
         self.server.bus.publish(f"loc_op{op}", loc, session=player or self.player, info={"id": loc})
+        self.finish_travel(player or self.player)
 
     def raid_reply(self, pick):
         self.send_inputs(self.player, client_encoders.resume_pause_button(219 << 16 | 1, pick))
+        self.finish_travel(self.player)
 
     def test_incomplete_puzzle_cannot_advance_without_game_state(self):
         instance, room, _ = self.start_het()
@@ -1977,12 +2007,12 @@ class FoodTests(unittest.TestCase):
         self.raid_door(45131)
         self.raid_door(45131, 2, member)
         self.assertEqual(raid.current_room, "akkha")
-        region = instance.region
+        room_before = instance.toa_raid.room
         self.raid_reply(1)
         self.raid_door(45131, 2)
-        self.assertIs(instance.region, region)
+        self.assertIs(instance.toa_raid.room, room_before)
         for player in (member, self.player):
-            self.assertEqual(region.to_source(player.cur_x, player.cur_z), (3698, 5406))
+            self.assertEqual((player.cur_x, player.cur_z), (3696, 5407))
             self.assertEqual(player.cur_level, 1)
         self.assertFalse(raid.paths_cleared)
 
@@ -2000,7 +2030,7 @@ class FoodTests(unittest.TestCase):
         self.raid_reply(1)
         self.assertEqual(raid.current_room, "het")
         self.raid_door(45131)
-        self.toa._go_to_room(instance, "het")
+        self.move_party(instance, "het")
         self.raid_reply(1)
         self.assertEqual(raid.current_room, "het")
         self.raid_door(45131)
@@ -2015,7 +2045,7 @@ class FoodTests(unittest.TestCase):
         for key, door, boss in (("het", 45131, "akkha"), ("apmeken", 45500, "baba"),
                                 ("scabaras", 45337, "kephri")):
             with self.subTest(key=key):
-                self.toa._go_to_room(instance, key)
+                self.move_party(instance, key)
                 raid.room_states[key].stage = toa_scaling.EncounterStage.COMPLETED
                 self.raid_door(45397, 2)
                 self.raid_door(door)
@@ -2031,10 +2061,10 @@ class FoodTests(unittest.TestCase):
         return instance, instance.toa_raid.game_state["crondis"]
 
     def fill_container(self):
-        world = self.server.loc_world
         instance = self.manager.session_for_player(self.player)
+        world = instance.loc_world
         for sx, sz in ((3926, 5250), (3940, 5250), (3926, 5306), (3940, 5306)):
-            x, z = instance.region.to_instance(sx, sz)
+            x, z = (sx, sz)
             if not world.loc_types:
                 world.loc_angles.setdefault((x, z, 0, 45398), (10, 0 if sz == 5250 else 2))
             if world.live_loc_is(x, z, 0, 45398)[0] is not None:
@@ -2050,21 +2080,21 @@ class FoodTests(unittest.TestCase):
 
         member = self.new_player("Member", 2)
         instance = self.enter_toa(member=member, cached=True)
-        loader = self.server.map_loader = self.manager._regions_backend._map_loader
+        loader = self.server.map_loader = self.raid_loader
         self.raid_door(46161, 2)
-        world = self.server.loc_world
+        world = instance.loc_world
         dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
         dispatcher.bus = self.server.bus
         dispatcher.loc_world = world
         player = self.player
         player._collision_ref = world.collision
         for sx, sz, angle in ((3926, 5250, 0), (3940, 5250, 0), (3926, 5306, 2), (3940, 5306, 2)):
-            pos = instance.region.to_instance(sx, sz)
+            pos = (sx, sz)
             self.assertEqual(world.live_loc_is(*pos, 0, 45398), (10, angle))
         self.pass_crondis_barrier(instance)
         for _ in range(2):
             process_movement(player, loader)
-        x, z = instance.region.to_instance(3926, 5250)
+        x, z = (3926, 5250)
         player.cur_x = player.prev_x = x + 3
         player.cur_z = player.prev_z = z + 5
         world.begin_cycle(100)
@@ -2106,13 +2136,13 @@ class FoodTests(unittest.TestCase):
         use(fill)
         self.assertEqual(container.water(player, 0), 100)
         self.assertEqual(player.run_energy, 50)
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         self.assertIsNone(world.remaining_ticks(x, z, 0, 10))
         world.process_reverts(320, ())
-        self.assertIsNone(world.live_loc_is(x, z, 0, 45398)[0])
+        self.assertEqual(world.live_loc_is(x, z, 0, 45398), (10, 0))
 
     def pass_crondis_barrier(self, instance, op=2):
-        x, z = instance.region.to_instance(3950, 5280)
+        x, z = (3950, 5280)
         self.player.cur_x, self.player.cur_z = x + 1, z
         self.server.bus.publish(f"loc_op{op}", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
 
@@ -2127,7 +2157,7 @@ class FoodTests(unittest.TestCase):
         instance, state = self.enter_crondis()
         self.pass_crondis_barrier(instance)
         for _ in range(2):
-            process_movement(self.player, self.manager._regions_backend._map_loader)
+            process_movement(self.player, self.raid_loader)
         self.advance_death(46)
         croc, = self.manager.npcs.members(instance.id, lives=state["crocs"].actors)
         self.player.cur_x, self.player.cur_z = croc.cur_x + 1, croc.cur_z
@@ -2343,20 +2373,21 @@ class FoodTests(unittest.TestCase):
         self.assertFalse(combat.incoming_hits)
         npc_targeting.disengage_on_logout(self.server.npc_world, player)
         self.assertFalse(croc.targeting.attackers)
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         self.assertIsNone(croc.targeting)
 
     def test_crondis_use_on_palm_rechecks_slot_form_and_current_water_on_arrival(self):
         from content.bosses.toa import crondis_container as container
 
         instance, state = self.enter_crondis()
-        loader = self.manager._regions_backend._map_loader
+        loader = self.raid_loader
         self.pass_crondis_barrier(instance)
         for _ in range(2):
             process_movement(self.player, loader)
         palm = state["palm"]
         npc = palm.npc
         world = self.server.npc_world
+        self.player.npc_info_state.encode_tick(self.player.cur_x, self.player.cur_z, 0, world, area=instance)
         dispatcher = InteractionDispatcher(self.defs, world)
         dispatcher.bus = self.server.bus
         player = self.player
@@ -2389,10 +2420,12 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(container.water(player, 0), 100)
         use(0)
         world.change_type(npc, 11701)
+        player.npc_info_state.encode_tick(player.cur_x, player.cur_z, 0, world, area=instance)
         process()
         self.assertIsNone(player.interaction)
         self.assertEqual(palm.water, 0)
         world.change_type(npc, 11700)
+        player.npc_info_state.encode_tick(player.cur_x, player.cur_z, 0, world, area=instance)
         use(0)
         container.set_water(player, 0, 54)
         player.cur_x, player.cur_z = npc.cur_x - 1, npc.cur_z
@@ -2403,10 +2436,12 @@ class FoodTests(unittest.TestCase):
         fallback.assert_not_called()
         self.inv[1] = (385, 1)
         world.change_type(npc, 11700)
+        player.npc_info_state.encode_tick(player.cur_x, player.cur_z, 0, world, area=instance)
         use(1, 385)
         process()
         default.assert_called_once()
         world.change_type(npc, 11701)
+        player.npc_info_state.encode_tick(player.cur_x, player.cur_z, 0, world, area=instance)
         use(1, 385)
         fallback.assert_called_once()
         self.assertIsNone(player.interaction)
@@ -2424,7 +2459,7 @@ class FoodTests(unittest.TestCase):
         instance, state = self.enter_crondis()
         self.pass_crondis_barrier(instance)
         for _ in range(2):
-            process_movement(self.player, self.manager._regions_backend._map_loader)
+            process_movement(self.player, self.raid_loader)
         palm = state["palm"]
         self.inv[0] = (27295, 1)
         self.fill_container()
@@ -2463,7 +2498,7 @@ class FoodTests(unittest.TestCase):
         self.advance_death(1)
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(8)
-        world = self.server.loc_world
+        world = instance.loc_world
         first, second = state["acid"].trails[-2:]
         world.place_loc(first.x, first.z, 0, 45403, 10, 0, duration=20)
         self.advance_death(1)
@@ -2481,11 +2516,11 @@ class FoodTests(unittest.TestCase):
         self.pass_crondis_barrier(instance)
         player = self.player
         for _ in range(2):
-            process_movement(player, self.manager._regions_backend._map_loader)
-        x, z = instance.region.to_instance(3941, 5303)
+            process_movement(player, self.raid_loader)
+        x, z = (3941, 5303)
         player.cur_x, player.cur_z = x, z - 1
         player.build_center_x, player.build_center_z = x, z
-        world = self.server.loc_world
+        world = instance.loc_world
         self.enterContext(patch("content.bosses.toa.crondis_acid.sample",
                                 side_effect=lambda columns, n: list(columns)[:n]))
         self.enterContext(patch("content.bosses.toa.crondis_acid.randint", return_value=2))
@@ -2639,14 +2674,14 @@ class FoodTests(unittest.TestCase):
         self.raid_reply(1)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
         for x in (3950, 3949):
-            process_movement(self.player, self.manager._regions_backend._map_loader)
-            self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (x, 5280))
+            process_movement(self.player, self.raid_loader)
+            self.assertEqual((self.player.cur_x, self.player.cur_z), (x, 5280))
         self.advance_death(45)
         self.assertFalse(state["crocs"].actors)
         self.advance_death(1)
         self.assertEqual(len(state["crocs"].actors), 1)
         croc = self.manager.npcs.find(instance.id, next(iter(state["crocs"].actors)))
-        self.assertTrue(instance.region.contains(croc.cur_x, croc.cur_z))
+        self.assertIs(croc.private_area, instance)
         first_spawn = croc.cur_x, croc.cur_z
         self.inv[0] = (27295, 1)
         self.fill_container()
@@ -2654,8 +2689,8 @@ class FoodTests(unittest.TestCase):
         self.server.bus.publish("npc_op1", palm.type_id, session=self.player, npc=palm, info={})
         self.assertGreater(state["palm"].water, 0)
         self.fill_container()
-        world = self.server.loc_world
-        tile = instance.region.to_instance(3926, 5250)
+        world = instance.loc_world
+        tile = (3926, 5250)
         self.assertEqual(world.remaining_ticks(*tile, 0, 10), 128)
         croc.dead = True
         croc.hp = 0
@@ -2696,19 +2731,19 @@ class FoodTests(unittest.TestCase):
         from content.bosses.toa import crondis_crocodiles as crocs
 
         instance = self.enter_toa(cached=True)
-        self.server.map_loader = self.manager._regions_backend._map_loader
-        world = self.server.loc_world
+        self.server.map_loader = self.raid_loader
+        world = instance.loc_world
         for spawns, walls in crocs.SIDES:
             with self.subTest(side=spawns[0]), patch.object(crocs, "choice", return_value=(spawns, walls)):
-                self.toa._go_to_room(instance, "crondis")
+                self.move_party(instance, "crondis")
                 waves = instance.toa_raid.game_state["crondis"]["crocs"]
                 self.assertEqual(waves.spawns, spawns)
-                tiles = [(*instance.region.to_instance(x, z), angle) for x, z, angle in walls]
+                tiles = list(walls)
                 for x, z, angle in tiles:
                     self.assertEqual(world.loc_angles[x, z, 0, 45432], (10, angle))
                     self.assertEqual(world.live_loc_is(x, z, 0, 45432), (None, None))
                     self.assertEqual(world.live_loc_is(x, z, 0, 45434), (10, angle))
-                self.toa._go_to_room(instance, "nexus")
+                self.move_party(instance, "nexus")
                 for x, z, _ in tiles:
                     self.assertIsNone(world.live_loc_is(x, z, 0, 45434)[0])
 
@@ -2718,7 +2753,7 @@ class FoodTests(unittest.TestCase):
         from content.bosses.toa import crondis_crocodiles as crocs
 
         instance = self.enter_toa(cached=True)
-        self.server.map_loader = self.manager._regions_backend._map_loader
+        self.server.map_loader = self.raid_loader
         world = self.server.npc_world
         world.collision = self.server.map_loader.collision
         world.entity_defs = entity_definitions()
@@ -2729,15 +2764,15 @@ class FoodTests(unittest.TestCase):
         self.enterContext(patch.object(state["spears"], "tick"))
         self.pass_crondis_barrier(instance)
         for _ in range(2):
-            process_movement(self.player, self.manager._regions_backend._map_loader)
+            process_movement(self.player, self.raid_loader)
         self.advance_death(50)
         palm = state["palm"].npc
         croc, = self.manager.npcs.members(instance.id, lives=state["crocs"].actors)
         self.assertEqual((croc.size, palm.size), (2, 5))
         for sx in (3929, 3943):
             for sz, angle in ((5255, 0), (5304, 2)):
-                tile = instance.region.to_instance(sx, sz)
-                self.assertEqual(self.server.loc_world.live_loc_is(*tile, 0, 45414), (10, angle))
+                tile = (sx, sz)
+                self.assertEqual(instance.loc_world.live_loc_is(*tile, 0, 45414), (10, angle))
 
         def advance():
             self.advance_death(1)
@@ -2755,12 +2790,12 @@ class FoodTests(unittest.TestCase):
         croc.frozen_until = self.server.tick + 2
         self.assertEqual(advance(), start)
         from engine.routefinder.collision_map import CollisionFlagMap
-        loaded = world.collision
-        world.collision = CollisionFlagMap()
+        loaded = instance.loc_world.collision
+        instance.loc_world.collision = CollisionFlagMap()
         try:
             self.assertEqual(advance(), start)
         finally:
-            world.collision = loaded
+            instance.loc_world.collision = loaded
         first = advance()
         self.assertNotEqual(first, start)
         self.assertEqual(advance(), first)
@@ -2813,7 +2848,7 @@ class FoodTests(unittest.TestCase):
         self.assertFalse(waves.actors)
         self.advance_death(1)
         group = npcs.members(instance.id, lives=waves.actors)
-        self.assertEqual([instance.region.to_source(n.cur_x, n.cur_z) for n in group],
+        self.assertEqual([(n.cur_x, n.cur_z) for n in group],
                          [(3925, 5274), (3946, 5285), (3925, 5285)])
         self.assertEqual(state["palm"].goal, 675)
         state["palm"].absorb(state["palm"].npc, 100)
@@ -2860,6 +2895,7 @@ class FoodTests(unittest.TestCase):
         self.server.map_loader = Mock()
         self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
         self.raid_door(46161, 2)
+        self.raid_door(46161, 2, member)
         self.advance_death(2)
         state = instance.toa_raid.game_state["crondis"]
         source, other = state["containers"]
@@ -2880,7 +2916,7 @@ class FoodTests(unittest.TestCase):
         packet, payload = client_encoders.opobj(3, 27295, source.x, source.z)
         self.assertTrue(dispatcher.handle(self.player, packet[0], payload))
         with patch.object(ground, "delete") as deleted:
-            process_interaction(self.player, self.manager._regions_backend._map_loader,
+            process_interaction(self.player, self.raid_loader,
                                 self.server.bus, self.server.tick)
             deleted.assert_not_called()
         self.assertEqual(self.inv[0], (27295, 1))
@@ -2888,7 +2924,7 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(self.inv[1])
         take(member, source)
         self.assertIn((27295, 1), member.invs[INV_INVENTORY])
-        self.assertTrue(ground.is_visible(source, self.player.cur_level, self.player.username))
+        self.assertTrue(ground.is_visible(source, self.player.cur_level, self.player.username, area=instance))
         self.inv[0] = None
         self.assertTrue(ground.delete(source))
         take(self.player, source)
@@ -2896,7 +2932,7 @@ class FoodTests(unittest.TestCase):
         replacement = ground.add(27295, 1, *source.coord_key)
         take(self.player, replacement)
         self.assertIsNone(self.inv[0])
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         take(self.player, other)
         self.assertNotIn((27295, 1), self.inv)
 
@@ -2923,21 +2959,21 @@ class FoodTests(unittest.TestCase):
         self.raid_reply(1)
         self.assertEqual(container.water(self.player, 1), 0)
 
-    def test_crondis_floor_containers_release_on_room_swap_or_teardown(self):
+    def test_crondis_floor_containers_release_on_room_change_or_teardown(self):
         instance, state = self.enter_crondis()
         self.advance_death(2)
         ground = self.server.ground_objs
-        tile = instance.region.to_instance(3938, 5287)
-        self.assertIsNotNone(ground.find(27295, *tile))
-        self.toa._go_to_room(instance, "nexus")
-        self.assertIsNone(ground.find(27295, *tile))
+        tile = (3938, 5287)
+        self.assertIsNotNone(ground.find(27295, *tile, area=instance))
+        self.move_party(instance, "nexus")
+        self.assertIsNone(ground.find(27295, *tile, area=instance))
         self.raid_door(46161, 2)
         self.advance_death(2)
-        tile = instance.region.to_instance(3938, 5287)
-        self.assertIsNotNone(ground.find(27295, *tile))
+        tile = (3938, 5287)
+        self.assertIsNotNone(ground.find(27295, *tile, area=instance))
         self.server._players.clear()
         self.manager.destroy(instance)
-        self.assertIsNone(ground.find(27295, *tile))
+        self.assertIsNone(ground.find(27295, *tile, area=instance))
 
     def test_palm_refresh_and_form_sounds_follow_water_without_changing_health(self):
         instance, state = self.enter_crondis()
@@ -2969,19 +3005,20 @@ class FoodTests(unittest.TestCase):
 
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
     def test_crondis_completion_opens_only_the_exit_once_and_releases_it(self):
+        from engine.game.step_validator import can_travel
         instance = self.enter_toa(cached=True)
-        loader = self.server.map_loader = self.manager._regions_backend._map_loader
-        world = self.server.loc_world
+        loader = self.server.map_loader = self.raid_loader
+        world = instance.loc_world
         self.raid_door(46161, 2)
         raid = instance.toa_raid
         state = raid.game_state["crondis"]
-        tiles = [instance.region.to_instance(3922, z) for z in range(5279, 5282)]
-        entrance = instance.region.to_instance(3950, 5280)
+        tiles = [(3922, z) for z in range(5279, 5282)]
+        entrance = (3950, 5280)
         self.pass_crondis_barrier(instance)
         self.inv[0] = (27295, 1)
         for x, z in tiles:
             self.assertEqual(world.live_loc_is(x, z, 0, 45135), (10, 3))
-            self.assertFalse(loader.can_travel(0, x + 1, z, -1, 0))
+            self.assertFalse(can_travel(world.collision, 0, x + 1, z, -1, 0))
         self.raid_door(45397, 2)
         self.assertEqual(raid.current_room, "crondis")
         for _ in range(2):
@@ -2992,7 +3029,7 @@ class FoodTests(unittest.TestCase):
         for x, z in tiles:
             self.assertEqual(world.live_loc_is(x, z, 0, 29733), (10, 3))
             self.assertEqual(world.live_loc_is(x, z, 0, 27122), (0, 2))
-            self.assertTrue(loader.can_travel(0, x + 1, z, -1, 0))
+            self.assertTrue(can_travel(world.collision, 0, x + 1, z, -1, 0))
         self.assertEqual(world.live_loc_is(*entrance, 0, 45135)[0], 10)
         with patch.object(self.manager, "_message_occupants") as message:
             self.toa._complete_crondis(instance, state)
@@ -3005,7 +3042,7 @@ class FoodTests(unittest.TestCase):
     def test_crondis_palm_completes_only_during_challenge(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
-        self.toa._go_to_room(instance, "crondis")
+        self.move_party(instance, "crondis")
         raid = instance.toa_raid
         room = raid.room_states["crondis"]
         state = raid.game_state["crondis"]
@@ -3032,9 +3069,9 @@ class FoodTests(unittest.TestCase):
         self.assertIsNone(npc.headbar)
         self.assertFalse(state["containers"])
         self.assertFalse(state["acid"].trails)
-        tile = instance.region.to_instance(3926, 5250)
-        self.assertIsNone(self.server.loc_world.remaining_ticks(*tile, 0, 10))
-        self.assertEqual(self.server.loc_world.live_loc_is(*tile, 0, 45398), (10, 0))
+        tile = (3926, 5250)
+        self.assertIsNone(instance.loc_world.remaining_ticks(*tile, 0, 10))
+        self.assertEqual(instance.loc_world.live_loc_is(*tile, 0, 45398), (10, 0))
         self.assertFalse(state["crocs"].actors)
         self.assertNotIn((27295, 1), self.inv)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.COMPLETED)
@@ -3042,87 +3079,59 @@ class FoodTests(unittest.TestCase):
         self.raid_door(45397, 2)
         self.assertEqual(raid.current_room, "zebak")
 
-    def test_failed_puzzle_swap_preserves_instance_and_retries_once(self):
+    def test_failed_puzzle_transfer_keeps_the_completed_room_and_retries_once(self):
         instance, room, member = self.start_het()
         room.stage = toa_scaling.EncounterStage.COMPLETED
-        old = instance.region
-        npc = self.manager.npcs.spawn(instance, 11689, 3680, 5280)
-        region_manager = self.manager._regions_backend
+        seal = instance.toa_raid.game_state["het"]["seal"].npc
         positions = [(p.cur_x, p.cur_z) for p in (self.player, member)]
-        bosses = instance.spec.boss_npcs
-        spawns = instance.spec.npc_spawns
-        with patch.object(region_manager, "_take_slot", side_effect=InstanceSpaceExhausted):
+        with patch.object(self.manager, "_telejump", side_effect=OSError("move")), self.assertLogs(level="ERROR"):
             self.raid_door(45131, 2)
-        self.assertIs(instance.spec.boss_npcs, bosses)
-        self.assertIs(instance.spec.npc_spawns, spawns)
-        self.assertIs(instance.region, old)
-        self.assertIs(self.manager.session_for_id(instance.id).region, old)
-        self.assertTrue(region_manager.is_active(old))
+        self.assertIs(instance.toa_raid.room, room)
         self.assertEqual(positions, [(p.cur_x, p.cur_z) for p in (self.player, member)])
-        self.assertEqual(self.manager.npcs.instance_id(npc), instance.id)
-        self.assertEqual(instance.toa_raid.current_room, "het")
-        self.assertNotIn("akkha", instance.toa_raid.room_states)
+        self.assertTrue(self.manager.npcs.is_live(instance, seal))
         self.raid_door(45131, 2)
+        self.assertIsNone(self.manager.npcs.instance_id(seal))
         self.assertEqual(instance.toa_raid.current_room, "akkha")
-        self.assertEqual(instance.spec.boss_npcs, [11789, 11790, 11791, 11792])
-        self.assertEqual(instance.spec.region_ids, [14676])
-        self.assertIsNone(self.manager.npcs.instance_id(npc))
-        self.assertFalse(region_manager.is_active(old))
-        self.assertIsNot(self.manager.session_for_id(instance.id).region, old)
-        self.assertTrue(region_manager.is_active(instance.region))
-        self.assertEqual(region_manager.region_count, 1)
+        self.assertIs(instance.toa_raid.member_room(member), room)
 
-    def test_second_square_failure_preserves_completed_crondis_and_palm(self):
+    def test_both_zebak_squares_are_available_without_copying_the_palm(self):
         instance = self.enter_toa()
-        self.server.map_loader = Mock()
         self.raid_door(46161, 2)
         raid = instance.toa_raid
-        raid.room_states["crondis"].stage = toa_scaling.EncounterStage.COMPLETED
+        raid.room.stage = toa_scaling.EncounterStage.COMPLETED
         palm = raid.game_state["crondis"]["palm"].npc
-        regions = self.manager._regions_backend
-        with patch.object(regions, "_copy_square", side_effect=[None, OSError("second square")]) as copy:
+        with patch("api.instances.instance_region.InstanceRegionManager.allocate", side_effect=AssertionError):
             self.raid_door(45397, 2)
-        self.assertEqual(copy.call_count, 2)
-        self.assertEqual(regions.region_count, 1)
-        self.assertEqual(raid.current_room, "crondis")
-        self.assertEqual(self.manager.npcs.instance_id(palm), instance.id)
-        self.raid_door(45397, 2)
         self.assertEqual(raid.current_room, "zebak")
         self.assertIsNone(self.manager.npcs.instance_id(palm))
+        for x in (3903, 3904):
+            self.assertTrue(instance.spec.boundary(x, 5408, 0))
 
-    def test_nexus_pending_door_cannot_open_on_reused_slot(self):
+    def test_nexus_pending_door_cannot_open_after_destroy(self):
         instance = self.enter_toa()
-        regions = self.manager._regions_backend
-        world = self.server.loc_world
+        self.move_party(instance, "het")
         instance.toa_raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
-        self.toa._go_to_room(instance, "nexus")
-        tile = instance.region.to_instance(3548, 5134)
+        self.move_party(instance, "nexus")
+        world = instance.loc_world
         self.manager.destroy(instance)
-        replacement = regions.allocate([14160])
-        self.assertEqual(replacement.to_instance(3548, 5134), tile)
-        world.loc_angles[*tile, 0, 46167] = (10, 2)
+        world.loc_angles[3548, 5134, 0, 46167] = (10, 2)
         self.server.tick += 3
         self.manager.tick_reclaim(self.server.tick)
-        self.assertEqual(world.live_loc_is(*tile, 0, 46167), (10, 2))
-        regions.free(replacement)
+        self.assertEqual(world.live_loc_is(3548, 5134, 0, 46167), (10, 2))
 
-    def test_nexus_copy_failure_keeps_timer_stopped_and_releases_slot(self):
+    def test_nexus_failed_transfer_keeps_timer_stopped(self):
         instance = self.enter_toa()
-        regions = self.manager._regions_backend
-        with patch.object(regions, "_copy_square", side_effect=OSError("map unavailable")):
+        with patch.object(self.manager, "_telejump", side_effect=OSError("move")), self.assertLogs(level="ERROR"):
             self.raid_door(46164, 2)
-        self.assertEqual(regions.region_count, 1)
         self.assertEqual(instance.toa_raid.current_room, "nexus")
         self.assertEqual(instance.toa_raid.start_tick, 0)
         self.player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
             "The Tombs of Amascut are unavailable at the moment. Please try again shortly."),
             context="INSTANCE_MES")
         self.raid_door(46164, 2)
-        self.assertEqual(instance.region.slot, 1)
         self.assertEqual(instance.toa_raid.start_tick, self.server.tick)
         self.manager.destroy(instance)
-        self.assertFalse(self.toa._go_to_room(instance, "akkha"))
-        self.assertEqual(regions.region_count, 0)
+        self.assertFalse(self.toa._go_to_room(instance, "akkha", self.player))
 
     def test_nexus_selection_checks_leader_room_and_path_before_moving_party(self):
         self.raid_dialogs()
@@ -3142,9 +3151,9 @@ class FoodTests(unittest.TestCase):
         self.raid_reply(1)
         self.assertEqual(raid.current_room, "het")
         self.assertEqual(raid.start_tick, self.server.tick)
-        region = instance.region
+        room_before = instance.toa_raid.room
         self.raid_door(46158, 2)
-        self.assertIs(instance.region, region)
+        self.assertIs(instance.toa_raid.room, room_before)
         self.assertEqual(raid.current_room, "het")
 
     def test_nexus_promotes_remaining_member_and_requires_all_paths_for_wardens(self):
@@ -3155,8 +3164,9 @@ class FoodTests(unittest.TestCase):
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "nexus")
         raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
-        self.toa._go_to_room(instance, "nexus")
-        tile = instance.region.to_instance(3548, 5134)
+        self.move_party(instance, "het")
+        self.move_party(instance, "nexus")
+        tile = (3548, 5134)
         self.server.loc_world.loc_angles[*tile, 0, 46167] = (10, 2)
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "nexus")
@@ -3180,7 +3190,7 @@ class FoodTests(unittest.TestCase):
         self.raid_dialogs()
         member = self.new_player("Member", 2)
         instance = self.enter_toa(member=member)
-        self.toa._go_to_room(instance, "akkha")
+        self.move_party(instance, "akkha")
         room = instance.toa_raid.room_states["akkha"]
         self.raid_door(45866)
         self.assertIsNotNone(self.player.pending_chat)
@@ -3191,10 +3201,10 @@ class FoodTests(unittest.TestCase):
         self.server.tick += 1
         self.raid_reply(1)
         self.assertEqual(self.player.cur_level, 1)
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3698, 5406))
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3696, 5407))
         self.raid_door(45866)
         self.assertEqual(self.player.cur_level, 1)
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3689, 5408))
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3689, 5408))
         self.assertEqual(room.challenge_start_tick, started)
         self.assertEqual(room.team_size, 2)
         self.assertEqual(room.name, "Akkha")
@@ -3205,7 +3215,7 @@ class FoodTests(unittest.TestCase):
         raid = instance.toa_raid
         for key, loc in (("kephri", 45505), ("baba", 45754)):
             with self.subTest(room=key):
-                self.toa._go_to_room(instance, key)
+                self.move_party(instance, key)
                 room = raid.room_states[key]
                 self.raid_door(loc)
                 self.raid_reply(2)
@@ -3213,9 +3223,9 @@ class FoodTests(unittest.TestCase):
                 self.raid_door(loc)
                 self.raid_reply(1)
                 self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
-                self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z),
+                self.assertEqual((self.player.cur_x, self.player.cur_z),
                                  toa_scaling.CHALLENGE_SPAWNS[key][:2])
-        self.toa._go_to_room(instance, "wardens1")
+        self.move_party(instance, "wardens1")
         self.raid_door(45579)
         self.assertEqual(self.player.cur_level, 1)
         self.assertEqual(raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
@@ -3224,7 +3234,7 @@ class FoodTests(unittest.TestCase):
         from content.bosses.toa import wardens
 
         instance = self.enter_toa()
-        self.toa._go_to_room(instance, "wardens1")
+        self.move_party(instance, "wardens1")
         ghost = self.manager.npcs.members(instance.id)[0]
         world = self.server.npc_world
         wardens.activate(self.manager, instance, world)
@@ -3236,12 +3246,12 @@ class FoodTests(unittest.TestCase):
 
     def test_wardens_begin_requires_live_room_and_resets_after_wipe(self):
         instance = self.enter_toa()
-        self.toa._go_to_room(instance, "wardens1")
+        self.move_party(instance, "wardens1")
         raid = instance.toa_raid
         room = raid.room_states["wardens1"]
         actors = self.manager.npcs.members(instance.id)
         self.assertEqual([actor.type_id for actor in actors], [11690, 11750, 11746, 11747])
-        self.assertEqual([(*instance.region.to_source(n.cur_x, n.cur_z), n.level) for n in actors],
+        self.assertEqual([(n.cur_x, n.cur_z, n.level) for n in actors],
                          [(3808, 5158, 1), (3807, 5153, 1), (3792, 5152, 1), (3820, 5152, 1)])
         ghost = actors[0]
 
@@ -3259,10 +3269,11 @@ class FoodTests(unittest.TestCase):
         dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
         dispatcher.bus = self.server.bus
         self.player.cur_x, self.player.cur_z = ghost.cur_x, ghost.cur_z + 1
+        self.player.npc_info_state.encode_tick(ghost.cur_x, ghost.cur_z, 1, self.server.npc_world, area=instance)
         for op in (1, 3):
             packet, payload = client_encoders.opnpc(op, ghost.index)
             dispatcher.handle(self.player, packet[0], payload)
-            process_interaction(self.player, self.manager._regions_backend._map_loader, self.server.bus, self.server.tick)
+            process_interaction(self.player, self.raid_loader, self.server.bus, self.server.tick)
             if op == 1:
                 self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
                 self.player.packet_writer.send_raw.assert_any_call(*social_codecs.game_message(
@@ -3294,7 +3305,7 @@ class FoodTests(unittest.TestCase):
     def test_wardens_group_retries_partial_allocation_and_rejects_missing_actor(self):
         instance = self.enter_toa()
         with patch("engine.game.npc_world.MAX_NPC_INDEX", 3):
-            self.toa._go_to_room(instance, "wardens1")
+            self.move_party(instance, "wardens1")
             self.assertFalse(self.manager.npcs.members(instance.id))
         self.advance_death(2)
         actors = self.manager.npcs.members(instance.id)
@@ -3305,8 +3316,8 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(instance.toa_raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
         self.assertEqual(actors[1].type_id, 11750)
         with patch("engine.game.npc_world.MAX_NPC_INDEX", 2):
-            self.toa._go_to_room(instance, "wardens1")
-        self.toa._go_to_room(instance, "nexus")
+            self.move_party(instance, "wardens1")
+        self.move_party(instance, "nexus")
         self.advance_death(3)
         self.assertFalse(self.manager.npcs.members(instance.id))
 
@@ -3317,9 +3328,9 @@ class FoodTests(unittest.TestCase):
         for key, bx, bz, step in (("het", 3691, 5280, -1), ("apmeken", 3796, 5280, 1),
                                   ("scabaras", 3532, 5274, 1)):
             with self.subTest(room=key):
-                self.toa._go_to_room(instance, key)
+                self.move_party(instance, key)
                 room = instance.toa_raid.room_states[key]
-                x, z = instance.region.to_instance(bx, bz)
+                x, z = (bx, bz)
                 player.cur_x, player.cur_z = x - step, z
                 info = {"id": 45135, "x": x, "z": z}
                 self.server.bus.publish("loc_op2", 45135, session=player, info=info)
@@ -3327,7 +3338,7 @@ class FoodTests(unittest.TestCase):
                 self.assertEqual(player.cur_x, x - step)
                 self.assertTrue(is_delayed(player))
                 for dest in (x, x + step):
-                    process_movement(player, self.manager._regions_backend._map_loader)
+                    process_movement(player, self.raid_loader)
                     self.assertEqual((player.cur_x, player.cur_z), (dest, z))
                     self.assertEqual(player.player_info_state.pending_browser_traversal, 1)
                 self.assertFalse(is_delayed(player))
@@ -3340,7 +3351,7 @@ class FoodTests(unittest.TestCase):
                 self.server.bus.publish("loc_op1", 45135, session=player, info=info)
                 self.assertTrue(is_delayed(player))
                 for _ in range(2):
-                    process_movement(player, self.manager._regions_backend._map_loader)
+                    process_movement(player, self.raid_loader)
                 self.assertEqual(player.cur_x, x - step)
 
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
@@ -3348,13 +3359,13 @@ class FoodTests(unittest.TestCase):
         instance = self.enter_toa(cached=True)
         self.raid_door(46164, 2)
         player = self.player
-        world = self.server.loc_world
-        loader = self.manager._regions_backend._map_loader
+        world = instance.loc_world
+        loader = self.raid_loader
         dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
         dispatcher.bus = self.server.bus
         dispatcher.loc_world = world
         player._collision_ref = world.collision
-        x, z = instance.region.to_instance(3691, 5280)
+        x, z = (3691, 5280)
         self.assertEqual(world.live_loc_is(x, z, 0, 45135), (10, 1))
         player.cur_x = player.prev_x = x + 1
         player.cur_z = player.prev_z = z
@@ -3374,19 +3385,20 @@ class FoodTests(unittest.TestCase):
     def test_barrier_walk_stops_on_death_or_room_swap(self):
         instance, _ = self.enter_crondis()
         self.pass_crondis_barrier(instance)
-        loader = self.manager._regions_backend._map_loader
+        loader = self.raid_loader
         process_movement(self.player, loader)
         self.player.combat.dying_ticks = 1
         process_movement(self.player, loader)
         self.assertFalse(is_delayed(self.player))
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3950, 5280))
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3950, 5280))
         self.player.combat.dying_ticks = -1
         self.pass_crondis_barrier(instance)
         self.assertTrue(is_delayed(self.player))
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         process_movement(self.player, loader)
         self.assertFalse(is_delayed(self.player))
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3552, 5152))
+        self.assertIn(self.player.cur_x, range(3550, 3553))
+        self.assertEqual(self.player.cur_z, 5161)
 
     def advance_death(self, ticks):
         combat = self.server.combat_system
@@ -3399,8 +3411,7 @@ class FoodTests(unittest.TestCase):
 
     def test_zebak_requires_both_slots_before_starting_or_moving(self):
         instance = self.enter_toa()
-        self.toa._go_to_room(instance, "zebak")
-        self.player.npc_info_state = NpcInfoState()
+        self.move_party(instance, "zebak")
         raid = instance.toa_raid
         room = raid.room_states["zebak"]
         entrance = self.player.cur_x, self.player.cur_z, self.player.cur_level
@@ -3428,7 +3439,7 @@ class FoodTests(unittest.TestCase):
         raid = instance.toa_raid
 
         def cross():
-            x, z = instance.region.to_instance(3691, 5280)
+            x, z = (3691, 5280)
             self.player.cur_x, self.player.cur_z = x + 1, z
             self.server.bus.publish("loc_op2", 45135, session=self.player, info={"id": 45135, "x": x, "z": z})
 
@@ -3443,14 +3454,14 @@ class FoodTests(unittest.TestCase):
         seal, = self.manager.npcs.members(instance.id)
         self.assertEqual((seal.type_id, seal.last_direction), (11706, 6))
         self.assertTrue(seal.movement_locked)
-        self.assertEqual(instance.region.to_source(seal.cur_x, seal.cur_z), (3679, 5279))
+        self.assertEqual((seal.cur_x, seal.cur_z), (3679, 5279))
         with patch("content.bosses.toa.het_seal.mes") as message:
             self.server.bus.publish("npc_op1", 11706, session=self.player, npc=seal, info={})
             message.assert_called_once_with(self.player, "The seal is protected.")
             self.raid_door(45131, 2)
             self.assertEqual(raid.current_room, "het")
             self.assertFalse(raid.challenge_results)
-            self.toa._go_to_room(instance, "nexus")
+            self.move_party(instance, "nexus")
             self.assertIsNone(self.manager.npcs.instance_id(seal))
             self.assertFalse(goal.ensure())
             self.server.bus.publish("npc_op1", 11706, session=self.player, npc=seal, info={})
@@ -3462,7 +3473,7 @@ class FoodTests(unittest.TestCase):
             room = instance.toa_raid.room_states["crondis"]
             self.pass_crondis_barrier(instance)
             self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
-            self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3951, 5280))
+            self.assertEqual((self.player.cur_x, self.player.cur_z), (3951, 5280))
         self.pass_crondis_barrier(instance)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
         palm = state["palm"].npc
@@ -3479,11 +3490,11 @@ class FoodTests(unittest.TestCase):
     def start_zebak(self, *, cached=False):
         member = self.new_player("Member", 2)
         instance = self.enter_toa(member=member, cached=cached)
-        self.toa._go_to_room(instance, "zebak")
+        self.move_party(instance, "zebak")
         raid = instance.toa_raid
         for player in (self.player, member):
-            player.npc_info_state = NpcInfoState()
-            player.cur_x, player.cur_z = instance.region.to_instance(3934, 5408)
+            self.assertEqual(player.npc_info_state.render_distance, 124)
+            player.cur_x, player.cur_z = 3934, 5408
         combat = self.server.combat_system
         combat.server = self.server
         combat.npc_combat.get.return_value = SimpleNamespace(hitpoints=100, attackrate=4)
@@ -3500,7 +3511,7 @@ class FoodTests(unittest.TestCase):
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
     def test_zebak_acid_owns_only_its_layer_and_current_placement(self):
         instance, hazards, _ = self.start_zebak(cached=True)
-        world = self.server.loc_world
+        world = instance.loc_world
         x, z = self.player.cur_x, self.player.cur_z
         collision = world.collision.get(x, z, 0)
         self.land_acid(instance, hazards, (x, z), (x + 1, z))
@@ -3516,7 +3527,7 @@ class FoodTests(unittest.TestCase):
             hit.assert_not_called()
         with patch.object(current_world(), "zone_updates") as queue:
             self.toa._clear_zebak_hazards(instance, hazards)
-            queue.queue_loc_del.assert_called_once_with(x + 1, z, 0, 10, 0, area=None)
+            queue.queue_loc_del.assert_called_once_with(x + 1, z, 0, 10, 0, area=instance)
         self.assertEqual(world.remaining_ticks(x, z, 0, 10), 7)
         self.assertTrue(current.remove())
 
@@ -3524,7 +3535,7 @@ class FoodTests(unittest.TestCase):
         instance, hazards, _ = self.start_zebak()
         x, z = self.player.cur_x, self.player.cur_z
         self.land_acid(instance, hazards, (x, z), (x + 2, z - 2), (x + 3, z))
-        world = self.server.loc_world
+        world = instance.loc_world
         replacement = world.place_loc(x, z, 0, 45570, 10, 0)
         jug = self.manager.npcs.spawn_at(instance, 11735, x, z)
         hazards["jugs"].add(jug.life_id)
@@ -3557,10 +3568,11 @@ class FoodTests(unittest.TestCase):
 
     def click_osmumten(self, npc, op=1, player=None):
         self.server.bus.publish(f"npc_op{op}", 11689, session=player or self.player, npc=npc, info={})
+        self.finish_travel(player or self.player)
 
     def test_osmumten_cannot_grant_path_credit(self):
         instance, _, _ = self.start_het()
-        npc = self.manager.npcs.spawn(instance, 11689, 3680, 5280)
+        npc = self.manager.npcs.spawn_at(instance, 11689, 3680, 5280)
         self.click_osmumten(npc)
         self.assertFalse(instance.toa_raid.paths_cleared)
         self.assertEqual(instance.toa_raid.current_room, "het")
@@ -3583,31 +3595,32 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(raid.current_room, "zebak")
         self.click_osmumten(npc, 3, member)
         self.assertEqual(raid.current_room, "nexus")
-        self.assertEqual(instance.region.to_source(member.cur_x, member.cur_z), (3552, 5152))
+        self.assertEqual((member.cur_x, member.cur_z), (3544, 5154))
         self.assertIsNone(self.manager.npcs.instance_id(npc))
 
     @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
-    def test_nexus_doors_follow_registered_kill_and_release_with_region(self):
+    def test_nexus_doors_follow_registered_kill_and_release_after_last_departure(self):
         instance, hazards, member = self.start_zebak(cached=True)
         boss = self.manager.npcs.find(instance.id, hazards["zebak"])
         self.server.bus.publish_unbound("npc_death", npc=boss)
         self.click_osmumten(self.osmumten(instance))
-        region = instance.region
-        world = self.server.loc_world
-        tile = region.to_instance(3541, 5155)
+        room_before = instance.toa_raid.room
+        world = instance.loc_world
+        tile = (3541, 5155)
         self.assertEqual(world.live_loc_is(*tile, 0, 46163), (10, 3))
         self.assertEqual(world.live_loc_is(*tile, 0, 46161), (None, None))
-        other = self.manager._regions_backend.allocate([14160])
-        self.assertEqual(world.live_loc_is(*other.to_instance(3541, 5155), 0, 46161), (10, 3))
+        self.assertEqual(self.server.loc_world.live_loc_is(3541, 5155, 0, 46161), (10, 3))
+        self.click_osmumten(instance.toa_raid.member_room(member).exit_npc, player=member)
+        self.move_party(instance, "het")
         instance.toa_raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
-        self.assertTrue(self.toa._go_to_room(instance, "nexus"))
-        self.assertEqual(world.live_loc_is(*tile, 0, 46163), (None, None))
-        region = instance.region
+        self.assertTrue(self.move_party(instance, "nexus"))
+        self.assertEqual(world.live_loc_is(*tile, 0, 46163), (10, 3))
+        room_before = instance.toa_raid.room
         for x, z, closed, angle in ((3559, 5155, 46157, 0), (3562, 5146, 46160, 1),
                                     (3541, 5155, 46163, 3), (3539, 5146, 46166, 3)):
             with self.subTest(door=closed):
-                self.assertEqual(world.live_loc_is(*region.to_instance(x, z), 0, closed), (10, angle))
-        x, z = region.to_instance(3548, 5134)
+                self.assertEqual(world.live_loc_is(x, z, 0, closed), (10, angle))
+        x, z = (3548, 5134)
         self.server.tick += 2
         self.manager.tick_reclaim(self.server.tick)
         self.assertEqual(world.live_loc_is(x, z, 0, 46167), (10, 2))
@@ -3622,48 +3635,53 @@ class FoodTests(unittest.TestCase):
         packet, payload = client_encoders.oploc(2, 46168, x, z)
         dispatcher.handle(self.player, packet[0], payload)
         self.player.prev_x, self.player.prev_z = self.player.cur_x, self.player.cur_z
-        process_interaction(self.player, self.manager._regions_backend._map_loader, self.server.bus, self.server.tick)
+        process_interaction(self.player, self.raid_loader, self.server.bus, self.server.tick)
+        self.finish_travel(self.player)
         self.assertEqual(instance.toa_raid.current_room, "wardens1")
-        self.assertEqual(member.cur_x, self.player.cur_x)
+        self.raid_door(46168, 2, member)
         self.assertEqual(world.live_loc_is(x, z, 0, 46168), (None, None))
         for player in (self.player, member):
             self.assertEqual(player.cur_level, 1)
-            self.assertEqual(instance.region.to_source(player.cur_x, player.cur_z), (3807, 5176))
-        cx, cz = instance.region.to_instance(3808, 5172)
+            self.assertIn(player.cur_x, range(3807, 3810))
+            self.assertEqual(player.cur_z, 5176)
+        cx, cz = (3808, 5172)
         self.assertEqual(world.live_loc_is(cx, cz, 1, 45579), (10, 1))
         self.assertEqual(world.live_loc_is(cx, cz, 0, 45579), (None, None))
-        self.assertEqual(world.collision.get(cx, cz, 1), world.collision.get(3808, 5172, 1))
+        self.assertEqual(world.collision.get(cx, cz, 1), self.raid_loader.collision.get(3808, 5172, 1))
         self.player.prev_x = self.player.cur_x = cx
         self.player.prev_z = self.player.cur_z = cz + 2
         packet, payload = client_encoders.oploc(1, 45579, cx, cz)
         dispatcher.handle(self.player, packet[0], payload)
-        process_interaction(self.player, self.manager._regions_backend._map_loader, self.server.bus, self.server.tick)
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3808, 5166))
+        process_interaction(self.player, self.raid_loader, self.server.bus, self.server.tick)
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3808, 5166))
         self.assertEqual(instance.toa_raid.room_states["wardens1"].stage, toa_scaling.EncounterStage.NOT_STARTED)
-        self.assertTrue(self.toa._go_to_room(instance, "wardens2"))
-        self.assertEqual(instance.region.to_source(member.cur_x, member.cur_z), (3935, 5168))
+        self.assertTrue(self.move_party(instance, "wardens2"))
+        self.assertEqual((member.cur_x, member.cur_z), (3937, 5164))
         self.assertEqual(member.cur_level, 1)
-        self.assertEqual(world.live_loc_is(cx, cz, 1, 45579), (None, None))
-        self.assertFalse(world.collision.is_zone_allocated(cx, cz, 1))
-        self.manager._regions_backend.free(other)
+        self.assertEqual(world.live_loc_is(cx, cz, 1, 45579), (10, 1))
+        self.assertEqual(world.collision.get(cx, cz, 1), self.raid_loader.collision.get(cx, cz, 1))
 
     def test_osmumten_requires_live_owner_and_completed_path_boss(self):
         instance, _, _ = self.start_zebak()
         raid = instance.toa_raid
-        npc = self.manager.npcs.spawn(instance, 11689, 3928, 5408)
+        npc = self.manager.npcs.spawn_at(instance, 11689, 3928, 5408)
         self.click_osmumten(npc)
         self.assertEqual(raid.current_room, "zebak")
         raid.room_states["zebak"].stage = toa_scaling.EncounterStage.COMPLETED
         other = self.new_player("other", 3)
         self.server._players[3] = other
         self.toa.on_enter_object(other)
+        self.finish_travel(other)
         foreign = self.manager.session_for_player(other)
-        self.click_osmumten(self.manager.npcs.spawn(foreign, 11689, 3552, 5152))
+        self.click_osmumten(self.manager.npcs.spawn_at(foreign, 11689, 3552, 5152))
         self.assertEqual(raid.current_room, "zebak")
         self.manager.npcs.remove(instance, npc)
         self.click_osmumten(npc)
         self.assertEqual(raid.current_room, "zebak")
-        self.click_osmumten(self.manager.npcs.spawn(instance, 11689, 3928, 5408))
+        self.click_osmumten(self.manager.npcs.spawn_at(instance, 11689, 3928, 5408))
+        self.assertEqual(raid.current_room, "zebak")
+        self.toa.travel.spawn_osmumten(instance)
+        self.click_osmumten(raid.room.exit_npc)
         self.assertEqual(raid.current_room, "nexus")
         self.assertFalse(raid.paths_cleared)
 
@@ -3685,7 +3703,7 @@ class FoodTests(unittest.TestCase):
     def test_duplicate_room_requests_during_retry_keep_one_live_exit(self):
         instance = self.enter_toa()
         with patch.object(self.server.npc_world, "spawn", return_value=None):
-            self.toa._go_to_room(instance, "tomb")
+            self.move_party(instance, "tomb")
         self.toa.travel.spawn_osmumten(instance)
         first, = self.manager.npcs.members(instance.id)
         self.advance_death(2)
@@ -3700,20 +3718,20 @@ class FoodTests(unittest.TestCase):
     def test_tomb_spawn_retry_stops_on_room_replacement_and_logout(self):
         instance = self.enter_toa()
         with patch.object(self.server.npc_world, "spawn", return_value=None):
-            self.toa._go_to_room(instance, "tomb")
-        self.toa._go_to_room(instance, "nexus")
+            self.move_party(instance, "tomb")
+        self.move_party(instance, "nexus")
         self.advance_death(3)
         self.assertFalse(self.manager.npcs.members(instance.id))
         with patch.object(self.server.npc_world, "spawn", return_value=None):
-            self.toa._go_to_room(instance, "tomb")
+            self.move_party(instance, "tomb")
         self.manager.handle_logout(self.player, self.server.tick)
-        with patch.object(self.manager.npcs, "spawn") as spawn:
+        with patch.object(self.manager.npcs, "spawn_at") as spawn:
             self.advance_death(3)
             spawn.assert_not_called()
 
     def test_reward_osmumten_only_exits_the_speaker(self):
         instance, _, member = self.start_het()
-        self.toa._go_to_room(instance, "tomb")
+        self.move_party(instance, "tomb")
         npc = self.osmumten(instance)
         self.click_osmumten(npc)
         self.assertIsNone(self.manager.session_for_player(self.player))
@@ -3729,7 +3747,7 @@ class FoodTests(unittest.TestCase):
         boss = npcs.find(instance.id, hazards["zebak"])
         npcs.remove(instance, boss)
         self.server.npc_world._next_index = boss.index
-        other = npcs.spawn(instance, boss.type_id, 3934, 5408)
+        other = npcs.spawn_at(instance, boss.type_id, 3934, 5408)
         self.toa._on_npc_death(other)
         self.assertFalse(instance.toa_raid.paths_cleared)
         self.assertEqual(instance.toa_raid.room_states["zebak"].stage,
@@ -3737,23 +3755,17 @@ class FoodTests(unittest.TestCase):
 
     def start_spears(self):
         instance = self.enter_toa()
-        regions = self.manager._regions_backend
-        self.server.map_loader = Mock()
         self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
-
-        def layout(mx, mz, levels, x, z, region):
-            regions._map_loader.loc_angles[x + 35, z + 40, 0, 45415] = (10, 0)
-            regions._map_loader.loc_angles[x + 36, z + 40, 0, 45416] = (10, 0)
-
-        with patch.object(regions, "_copy_square", side_effect=layout):
-            self.raid_door(46161, 2)
+        self.raid_loader.loc_angles[3939, 5288, 0, 45415] = (10, 0)
+        self.raid_loader.loc_angles[3940, 5288, 0, 45416] = (10, 0)
+        self.raid_door(46161, 2)
         raid = instance.toa_raid
         room = raid.room_states["crondis"]
         self.advance_death(2)
         self.pass_crondis_barrier(instance)
         for _ in range(2):
-            process_movement(self.player, regions._map_loader)
-        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3940, 5288)
+            process_movement(self.player, self.raid_loader)
+        self.player.cur_x, self.player.cur_z = (3940, 5288)
         loop = self.enterContext(patch("asyncio.get_event_loop")).return_value
         self.advance_death(1)
         return instance, room, loop
@@ -3781,7 +3793,7 @@ class FoodTests(unittest.TestCase):
 
     def test_room_swap_cancels_spear_windup(self):
         instance, _, loop = self.start_spears()
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         with patch("engine.game.loc_world._send_loc_add_to") as add:
             self.advance_death(3)
             add.assert_not_called()
@@ -3824,7 +3836,7 @@ class FoodTests(unittest.TestCase):
         toa_mechanics.start_room(room, raid, self.server.tick)
         self.advance_death(1)
         self.assertEqual(self.player.hp, hp)
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         with patch("engine.game.loc_world._send_loc_del_to") as delete, patch(
                 "engine.game.loc_world._send_loc_anim_to") as anim:
             loop.call_later.call_args.args[1]()
@@ -3844,7 +3856,7 @@ class FoodTests(unittest.TestCase):
     def test_crondis_callbacks_stop_after_room_replacement(self):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
-        self.toa._go_to_room(instance, "crondis")
+        self.move_party(instance, "crondis")
         states = instance.toa_raid.game_state
         previous = states["crondis"]
         self.pass_crondis_barrier(instance)
@@ -3860,11 +3872,11 @@ class FoodTests(unittest.TestCase):
     def test_zebak_wave_never_moves_or_deletes_a_reused_slot(self):
         instance, hazards, member = self.start_zebak()
         npcs = self.manager.npcs
-        wave = npcs.spawn(instance, 11738, 3934, 5408)
+        wave = npcs.spawn_at(instance, 11738, 3934, 5408)
         hazards["waves"].add(wave.life_id)
         npcs.remove(instance, wave)
         self.server.npc_world._next_index = wave.index
-        replacement = npcs.spawn(instance, 11738, 3934, 5408)
+        replacement = npcs.spawn_at(instance, 11738, 3934, 5408)
         self.assertEqual(replacement.index, wave.index)
         self.advance_death(3)
         self.assertEqual((self.player.hp, member.hp), (20, 20))
@@ -3874,7 +3886,7 @@ class FoodTests(unittest.TestCase):
 
     def test_zebak_wave_hits_stacked_players_before_moving(self):
         instance, hazards, member = self.start_zebak()
-        wave = self.manager.npcs.spawn(instance, 11738, 3934, 5408)
+        wave = self.manager.npcs.spawn_at(instance, 11738, 3934, 5408)
         hazards["waves"].add(wave.life_id)
         self.advance_death(3)
         for player in (self.player, member):
@@ -3886,7 +3898,7 @@ class FoodTests(unittest.TestCase):
     def test_zebak_roar_shelters_only_the_strip_east_of_a_boulder(self):
         instance, hazards, member = self.start_zebak()
         member.cur_z += 1
-        boulder = self.manager.npcs.spawn(instance, 11737, 3931, 5408)
+        boulder = self.manager.npcs.spawn_at(instance, 11737, 3931, 5408)
         hazards["boulders"].add(boulder.life_id)
         hazards.update(special_active=True, special_kind=0, special_tick=-11)
         member.hp = 60
@@ -3937,11 +3949,11 @@ class FoodTests(unittest.TestCase):
 
     def test_scabaras_death_uses_room_entry_spread(self):
         instance = self.enter_toa()
-        self.toa._go_to_room(instance, "scabaras")
+        self.move_party(instance, "scabaras")
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
-        x, z = instance.region.to_source(self.player.cur_x, self.player.cur_z)
-        self.assertEqual(x, 3523)
+        x, z = (self.player.cur_x, self.player.cur_z)
+        self.assertEqual(x, 3522)
         self.assertIn(z, range(5279, 5282))
 
     def test_raid_hud_tracks_health_and_compacts_after_leader_logout(self):
@@ -4122,7 +4134,7 @@ class FoodTests(unittest.TestCase):
         self.assertEqual(player.varps.get_varp(83), 0)
         self.assertEqual(player.varps.get_varp(301), 0)
         self.assertIsNone(player.player_info_state.overhead_icon)
-        x, z = instance.region.to_source(player.cur_x, player.cur_z)
+        x, z = (player.cur_x, player.cur_z)
         self.assertEqual(x, 3698)
         self.assertIn(z, range(5279, 5282))
         packets = [c.args for c in player.packet_writer.send_raw.call_args_list]
@@ -4201,11 +4213,12 @@ class FoodTests(unittest.TestCase):
         self.advance_death(12)
         ground = self.server.ground_objs
         tile = self.player.cur_x, self.player.cur_z, self.player.cur_level
-        drop = ground.find_visible(27351, *tile, self.player.username)
+        drop = ground.find_visible(27351, *tile, self.player.username, area=instance)
         self.assertIn(drop.count, range(4, 7))
         self.assertEqual(drop.despawn_tick, self.server.tick + 200)
         from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
         self.player.last_processed_zone = zone_key(*tile)
+        self.player.replayed_area = instance
         self.player.visible_zone_keys = {zone_key(*tile)}
         PlayerZoneUpdateProcessor(self.server.loc_world).process(self.player, self.server.tick)
         packets = [c.args[1] for c in self.player.packet_writer.send_raw.call_args_list
@@ -4220,7 +4233,7 @@ class FoodTests(unittest.TestCase):
         self.assertFalse(list(visible_ground_items(self.server, member)))
         self.assertIsNone(ground.find_visible(27351, *tile, member.username))
         self.manager.destroy(instance)
-        self.assertFalse(ground.find_at(*tile))
+        self.assertFalse(ground.find_at(*tile, area=instance))
 
     def test_retry_with_on_a_diet_revives_without_locusts(self):
         instance, _, member = self.start_het("On a Diet")
@@ -4234,11 +4247,11 @@ class FoodTests(unittest.TestCase):
         instance = self.enter_toa()
         self.server.map_loader = Mock()
         self.enterContext(patch.object(current_world(), "ground_objs", self.server.ground_objs))
-        self.toa._go_to_room(instance, "crondis")
+        self.move_party(instance, "crondis")
         raid = instance.toa_raid
         room = raid.room_states["crondis"]
         toa_mechanics.start_room(room, raid, self.server.tick)
-        self.player.cur_x, self.player.cur_z = instance.region.to_instance(3943, 5280)
+        self.player.cur_x, self.player.cur_z = (3943, 5280)
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(12)
         self.assertEqual(self.inv[0], (27351, 8))
@@ -4267,7 +4280,7 @@ class FoodTests(unittest.TestCase):
 
     def test_room_replacement_cancels_pending_retry(self):
         instance, member = self.pending_retry()
-        self.toa._go_to_room(instance, "nexus")
+        self.toa._build_room(instance, "nexus")
         self.advance_death(3)
         self.assertIsNone(self.inv[0])
         self.assertIsNone(_get_inv(member)[0])
@@ -4698,7 +4711,7 @@ class FoodTests(unittest.TestCase):
         instance = self.enter_toa()
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(9)
-        x, z = instance.region.to_source(self.player.cur_x, self.player.cur_z)
+        x, z = (self.player.cur_x, self.player.cur_z)
         self.assertIn(x, range(3550, 3553))
         self.assertEqual(z, 5161)
         self.assertFalse(instance.toa_raid.get_player("tester").is_ghost)
@@ -4709,7 +4722,7 @@ class FoodTests(unittest.TestCase):
         apply_typeless_hit(self.player, self.player.hp)
         room.stage = toa_scaling.EncounterStage.COMPLETED
         self.advance_death(9)
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3667, 5280))
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3667, 5280))
         self.assertFalse(instance.toa_raid.get_player("tester").is_ghost)
 
     def test_teardown_during_death_keeps_exit_location(self):
@@ -4725,19 +4738,19 @@ class FoodTests(unittest.TestCase):
     def test_room_change_during_death_does_not_teleport_back(self):
         instance, room, member = self.start_het()
         apply_typeless_hit(self.player, self.player.hp)
-        self.toa._go_to_room(instance, "nexus")
+        self.move_party(instance, "nexus")
         destination = self.player.cur_x, self.player.cur_z
         self.advance_death(9)
         self.assertEqual((self.player.cur_x, self.player.cur_z), destination)
         self.assertEqual(self.player.hp, self.player.max_hp)
         self.assertEqual(instance.toa_raid.total_deaths, 0)
 
-    def test_wipe_does_not_follow_room_swap(self):
+    def test_wipe_does_not_follow_room_change(self):
         instance, room, member = self.start_het()
         self.toa.default_leave_flow(member)
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
-        self.toa._go_to_room(instance, "nexus")
+        self.toa._build_room(instance, "nexus")
         self.advance_death(2)
         self.assertEqual(instance.toa_raid.team_deaths, 0)
 
@@ -4782,7 +4795,7 @@ class FoodTests(unittest.TestCase):
                               session.salt_until, session.stats[STAT_ATTACK][0], raid.total_deaths))
 
         self.assertIs(self.manager.session_for_player(self.player), instance)
-        self.assertEqual(instance.region.to_source(self.player.cur_x, self.player.cur_z), (3680, 5280))
+        self.assertEqual((self.player.cur_x, self.player.cur_z), (3680, 5280))
         self.server.bus.subscribe_unbound("session_logout", snapshot)
         logout = PlayerLogoutProcess(self.server._players, Mock(), Mock(save=snapshot), self.server.bus)
         logout.queue_logout(self.player)

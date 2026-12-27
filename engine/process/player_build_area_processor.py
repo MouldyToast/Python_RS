@@ -62,6 +62,8 @@ class PlayerBuildAreaProcessor:
         x, z = session.cur_x, session.cur_z
         base = ((session.build_center_x >> 3) - 6) << 3, ((session.build_center_z >> 3) - 6) << 3
         pin = area.pinned_base if area else None
+        if callable(pin):
+            pin = pin(x, z)
         version = area.scene_version if area else 0
         previous, old_version, was_instance, pinned = getattr(session, "root_scene", (None, 0, False, False))
         outside = not (16 <= x - base[0] < 88 and 16 <= z - base[1] < 88)
@@ -70,7 +72,7 @@ class PlayerBuildAreaProcessor:
         if not changed and pinned == (pin is not None):
             return
 
-        # The remaining copied rooms, houses and diagnostic slots still own their zone map.
+        # Houses and diagnostic slots still own their zone map.
         manager = get_region_manager() if area is None and in_instance_area(x) else None
         kind = scene_rebuild_for(area, was_instance, changed, copied=manager is not None)
         # Revision 243 derives NPC and zone offsets from the last delivered base.

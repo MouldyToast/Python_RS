@@ -8,7 +8,6 @@ from content.bosses.toa.toa_scaling import (
     OUTSIDE_LOCATION,
     TELEPORT_GFX, TELEPORT_SOUND,
     FINAL_ENCOUNTER, PUZZLE_ROOMS, BOSS_ROOMS,
-    VIEW_DISTANCE_ARENA, VIEW_DISTANCE_NORMAL,
     # Path system
     TOAPath, PATH_NAMES, PATH_TO_PUZZLE, PATH_TO_BOSS, ROOM_TO_PATH,
     # Invocation queries
@@ -34,8 +33,9 @@ _BOSS_CHALLENGE_NAMES = {
 
 
 def in_challenge(instance, room, player):
-    x, z = instance.region.to_source(player.cur_x, player.cur_z)
-    return inside_challenge_area(room.room_key, x, z, player.cur_level)
+    state = instance.toa_raid.player_states.get(player.username.lower())
+    return (state is not None and state.room is room
+            and inside_challenge_area(room.room_key, player.cur_x, player.cur_z, player.cur_level))
 
 
 def challenge_targets(manager, session):
@@ -67,10 +67,12 @@ class ChallengeResult:
 class PlayerRaidState:
     __slots__ = ("username", "individual_deaths", "points",
                  "damage_done", "damage_taken", "is_ghost", "ghost_type", "hidden_tabs",
-                 "locust_drops", "protect_item_at_death")
+                 "locust_drops", "protect_item_at_death", "room", "prior_range")
 
     def __init__(self, username):
         self.username = username
+        self.room = None
+        self.prior_range = None
         self.individual_deaths = 0
         self.points = 0
         self.damage_done = 0
@@ -90,10 +92,11 @@ class PlayerRaidState:
 
 class RoomState:
     __slots__ = ("room_key", "stage", "challenge_start_tick",
-                 "team_size", "name")
+                 "team_size", "name", "exit_npc")
 
     def __init__(self, room_key):
         self.room_key = room_key
+        self.exit_npc = None
         self.stage = EncounterStage.NOT_STARTED
         self.challenge_start_tick = 0
         self.team_size = 0
@@ -108,7 +111,7 @@ class RaidState:
         self.mode = get_raid_mode(raid_level)
 
         self.current_room = "nexus"
-        self.room_states = {}
+        self.room_states = {"nexus": RoomState("nexus")}
 
         self.paths_cleared = set()
         self.boss_levels = [0] * TOAPath.COUNT
@@ -135,6 +138,16 @@ class RaidState:
         self.overly_draining = is_overly_draining(invocations)
         self.quiet_prayers = is_quiet_prayers(invocations)
         self.deadly_prayers = is_deadly_prayers(invocations)
+
+    @property
+    def room(self):
+        return self.room_states[self.current_room]
+
+    def member_room(self, player):
+        return self.player_states[player.username.lower()].room
+
+    def present(self, instance):
+        return [p for p in instance.players.values() if self.member_room(p) is self.room]
 
     def get_or_create_room(self, room_key):
         """Get existing RoomState or create a fresh one."""
@@ -312,8 +325,9 @@ def process_death(raid, room, username):
 def is_raid_member(instance, player):
     raid = getattr(instance, "toa_raid", None)
     name = player.username.lower()
-    return (raid is not None and name in instance.occupants and name in raid.original_players
-            and instance.region.contains(player.cur_x, player.cur_z))
+    return (raid is not None and player.private_area is instance
+            and instance.players.get(name) is player and name in raid.original_players
+            and instance.spec.boundary(player.cur_x, player.cur_z, player.cur_level))
 
 
 def travel_refusal(instance, player):

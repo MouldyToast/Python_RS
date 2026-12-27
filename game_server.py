@@ -167,7 +167,7 @@ class GameServer(WorldState):
         load_npc_spawns(self.npc_world)
 
         from api.instances.instance_manager import InstanceManager
-        self.instance_manager = InstanceManager(self.instance_regions, self)
+        self.instance_manager = InstanceManager(self)
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/

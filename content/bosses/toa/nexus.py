@@ -23,17 +23,17 @@ WARDENS_OPEN = 46168
 WARDENS_DOOR_DELAY = 3
 
 
-def build_nexus(instance, manager, world):
+def build_nexus(instance, manager):
     raid = instance.toa_raid
-    region = instance.region
+    hall = raid.room
 
     def swap(tile, original, replacement):
-        x, z = region.to_instance(*tile)
-        world.swap_if_live(x, z, 0, original, replacement)
+        if instance.toa_raid is raid and raid.room is hall:
+            instance.loc_world.swap_if_live(*tile, 0, original, replacement)
 
     for room, door in PATH_DOORS.items():
         if ROOM_TO_PATH[room] in raid.paths_cleared:
             swap((door.x, door.z), door.opened, door.closed)
     if raid.all_paths_cleared():
-        manager.schedule_in_region(instance, WARDENS_DOOR_DELAY,
-                                   lambda: swap(WARDENS_TILE, WARDENS_CLOSED, WARDENS_OPEN))
+        manager.schedule(WARDENS_DOOR_DELAY, lambda: swap(WARDENS_TILE, WARDENS_CLOSED, WARDENS_OPEN),
+                         session=instance)

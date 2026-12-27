@@ -45,9 +45,8 @@ class CrondisAcid:
         self.world = world
         self.hazards = hazards
         self.trails = []
-        for sx in (3929, 3943):
-            for sz, angle in ((5255, 0), (5304, 2)):
-                x, z = instance.region.to_instance(sx, sz)
+        for x in (3929, 3943):
+            for z, angle in ((5255, 0), (5304, 2)):
                 world.place_loc(x, z, 0, STATUE, 10, angle)
 
     def clear(self):
@@ -59,7 +58,7 @@ class CrondisAcid:
         # The scheduled trail starts before this cycle's room tick. That
         # first tick already consumes one of its six remaining ticks.
         self.trails = [trail for trail in self.trails if tick < trail.start + TRAIL_TICKS - 1]
-        viewers = self.manager._players_in(self.instance)
+        viewers = self.instance.toa_raid.present(self.instance)
         for trail in self.trails:
             if trail.start == tick:
                 trail.splash(viewers)
@@ -67,8 +66,7 @@ class CrondisAcid:
             if any(trail.reaches(player, tick) for trail in self.trails):
                 self.hazards.hit(player, self.manager._tick(), base=4, cooldown=2)
         if tick % INTERVAL == 0:
-            for sx, sz, direction in BASES:
-                x, z = self.instance.region.to_instance(sx, sz)
+            for x, z, direction in BASES:
                 self.world.play_loc_sound(x + 2, z, 0, ORB_SOUND, viewers, radius=14)
                 for offset in sample(range(5), randint(2, 3)):
                     orb = self.world.place_loc(x + offset, z, 0, ORB, 10, 0, duration=3)

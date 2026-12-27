@@ -88,11 +88,6 @@ class InstanceRegion:
         instance coord."""
         return self.base_x + (x - self.src_base_x), self.base_z + (z - self.src_base_z)
 
-    def to_source(self, x, z):
-        """Translate an instance coord back to the original static-map
-        coord.  Inverse of to_instance()."""
-        return self.src_base_x + (x - self.base_x), self.src_base_z + (z - self.base_z)
-
     def contains(self, x, z):
         return (self.base_x <= x < self.base_x + self.width_tiles and
                 self.base_z <= z < self.base_z + self.length_tiles)

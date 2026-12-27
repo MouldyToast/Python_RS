@@ -1517,11 +1517,10 @@ class HunterPlugin(PluginScript):
         return (x, z, level, area) if area else (x, z, level)
 
     def _leave_area(self, player, instance, **_):
-        if instance.region is None:
-            for trap in self._by_owner.get(player.username, ()):
-                if trap.private_area is instance:
-                    self._remove_trap(trap)
-            self._prune_owner(player.username)
+        for trap in self._by_owner.get(player.username, ()):
+            if trap.private_area is instance:
+                self._remove_trap(trap)
+        self._prune_owner(player.username)
 
     def _find_trap(self, session, info):
         if info is None:

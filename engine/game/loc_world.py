@@ -508,7 +508,11 @@ class LocWorld:
                         for key in tuple(index.zones.get((zx, zz, level), ())):
                             if x0 <= key[0] < x1 and z0 <= key[1] < z1:
                                 del index[key]
-        self.world.zone_updates.clear_rect(x0, z0, x1, z1)
+        if self.area is not None:
+            for tile in tuple(self.collision.clips):
+                if x0 <= tile[0] < x1 and z0 <= tile[1] < z1:
+                    del self.collision.clips[tile]
+        self.world.zone_updates.clear_rect(x0, z0, x1, z1, area=self.area)
 
     def swap_loc(self, x, z, level, from_id, from_shape, from_angle,
                  to_id, to_x=None, to_z=None, to_shape=None,

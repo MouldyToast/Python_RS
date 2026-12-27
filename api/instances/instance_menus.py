@@ -43,10 +43,7 @@ def _enter(player, script, spec, request):
         if get_settings(script.key) is spec and script.manager.session_for_player(player) is None:
             script.complete_instance_entry(player, request())
 
-    if spec.boundary is None:
-        admit()  # Copied rooms run the transition in complete_instance_entry.
-    else:
-        script.enter_transition(player, admit)
+    script.enter_transition(player, admit)
 
 
 def _menu(dialogue, script, spec, owned):

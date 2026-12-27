@@ -14,7 +14,8 @@ def register(bus, instance_for):
 
 
 def build(instance, npcs):
-    seal = RoomNpc(instance, npcs, PROTECTED, SPAWN)
+    room = instance.toa_raid.room
+    seal = RoomNpc(instance, npcs, PROTECTED, SPAWN, current=lambda: instance.toa_raid.room is room)
     instance.toa_raid.game_state["het"] = {"seal": seal}
     seal.ensure()
 

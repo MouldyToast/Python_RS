@@ -57,9 +57,11 @@ def _pour(instance_for, complete, session, npc, info, **_):
 
 class CrondisPalm(RoomNpc):
     def __init__(self, instance, npcs, world, players_in, mark_collision):
-        super().__init__(instance, npcs, STAGES[0], SPAWN, on_spawn=mark_collision)
+        room = instance.toa_raid.room
+        super().__init__(instance, npcs, STAGES[0], SPAWN, on_spawn=mark_collision,
+                         current=lambda: instance.toa_raid.room is room)
         self.players_in = players_in
-        self.room = instance.toa_raid.room_states["crondis"]
+        self.room = room
         self.world = world
         self.water = 0
 

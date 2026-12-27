@@ -1,7 +1,12 @@
 from functools import partial
+from random import randint
+
+from api.config import refs
+from api.player_output.ui_api import OVERLAY_ATMOSPHERE, if_close_overlay, if_open_overlay, run_client_script
+from engine.game.player_queue import queue_action
 
 from api.player_output.dialogs import Dialogue
-from content.bosses.toa import nexus, toa_mechanics, wardens
+from content.bosses.toa import nexus, toa_mechanics, toa_party, wardens
 from content.bosses.toa.toa_scaling import (
     CHALLENGE_SPAWNS, EncounterStage, PATH_NAMES, PATH_TO_BOSS, PUZZLE_ROOMS, ROOM_TO_PATH,
 )
@@ -41,6 +46,51 @@ ALL_EXIT_LOCS = {
 }
 
 
+RETURN_TILES = {
+    "baba": (3559, 5146, 2), "kephri": (3558, 5154, 0),
+    "akkha": (3541, 5146, 2), "zebak": (3544, 5154, 0),
+}
+FADE = refs.interfaces.fade_overlay
+
+
+def fade_move(player, manager, arrive, ticks=4):
+    """Move under the black overlay, then restore the HUD two ticks later."""
+    token = object()
+
+    def fade(out):
+        if_open_overlay(player, FADE, OVERLAY_ATMOSPHERE, data=token)
+        run_client_script(player, refs.client_scripts.fade_overlay, 0, 255 if out else 0, 0, 0 if out else 255, 50)
+
+    def finish(player, arrived):
+        if player.ui.overlay_data.get(FADE) is not token:
+            return
+        try:
+            instance = arrive() if arrived and manager._server._players.get(player.player_index) is player else None
+        except Exception:
+            if_close_overlay(player, FADE, OVERLAY_ATMOSPHERE)
+            raise
+        if instance is None:
+            if_close_overlay(player, FADE, OVERLAY_ATMOSPHERE)
+            return
+        fade(False)
+        raid = instance.toa_raid
+        room = raid.member_room(player)
+        attempt = raid.team_deaths
+
+        def reveal(player):
+            if player.ui.overlay_data.get(FADE) is not token:
+                return
+            if_close_overlay(player, FADE, OVERLAY_ATMOSPHERE)
+            if (player.logged_in and toa_mechanics.is_raid_member(instance, player)
+                    and instance.toa_raid is raid and raid.team_deaths == attempt and raid.member_room(player) is room):
+                toa_party.sync_raid_hud(instance, manager, roster_changed=True)
+                toa_party.open_raid_hud(player, instance.elapsed_ticks(manager._tick()))
+
+        queue_action(player, 2, reveal)
+
+    run_movement(player, ticks, lambda _: fade(True), finish)
+
+
 class RaidTravel:
     def __init__(self, bus, manager, advance, leave, start_challenge):
         self.manager = manager
@@ -66,30 +116,41 @@ class RaidTravel:
             bus.subscribe_if_absent(f"npc_op{op}", wardens.OSMUMTEN, partial(self.wardens_ghost, begin=op == 3))
 
     def wardens_ghost(self, session, npc, *, begin, **_):
-        instance = self.instance_for(session)
+        instance = self.active_instance(session)
         if instance is not None:
             wardens.interact(self.manager, instance, session, npc, begin, self.start_challenge)
 
-    def instance_for(self, player):
+    def instance_for(self, player, *, wardens_handover=False):
         instance = self.manager.session_for_player(player)
         if not player.logged_in or not toa_mechanics.is_raid_member(instance, player):
             return None
+        raid = instance.toa_raid
+        # A ghost may follow a completed handover to the ledge, never start it.
+        if (wardens_handover and raid.current_room == "wardens2"
+                and raid.member_room(player).room_key == "wardens1"
+                and raid.member_room(player).stage == EncounterStage.COMPLETED):
+            return instance
         denial = toa_mechanics.travel_refusal(instance, player)
         if denial:
             self.manager._mes(player, denial)
             return None
         return instance
 
-    def confirm(self, player, instance, interaction, title, action, options=("Yes.", "No.")):
-        region = instance.region
+    def active_instance(self, player):
+        instance = self.instance_for(player)
+        if instance is not None and instance.toa_raid.member_room(player) is instance.toa_raid.room:
+            return instance
+        return None
+
+    def confirm(self, player, instance, interaction, title, action, options=("Yes.", "No."), *, follow=False):
         raid = instance.toa_raid
-        room = raid.get_or_create_room(raid.current_room)
+        room = raid.member_room(player)
         stage = room.stage
         wipes = raid.team_deaths
 
         def current():
-            return (self.instance_for(player) is instance and instance.region is region
-                    and instance.toa_raid is raid and raid.room_states.get(raid.current_room) is room
+            return (self.instance_for(player) is instance and instance.toa_raid is raid
+                    and raid.member_room(player) is room and (follow or raid.room is room)
                     and room.stage == stage and raid.team_deaths == wipes)
 
         def ask(dialogue):
@@ -108,13 +169,16 @@ class RaidTravel:
             self.leave(session)
 
         self.confirm(session, instance, interaction, "Abandon the raid?", leave,
-                     ("Yes, abandon the raid.", "No, I want to stay."))
+                     ("Yes, abandon the raid.", "No, I want to stay."), follow=True)
 
     def nexus(self, session, *, room, quick, interaction=None, **_):
         instance = self.instance_for(session)
-        if instance is None or instance.toa_raid.current_room != "nexus":
+        if instance is None or instance.toa_raid.member_room(session).room_key != "nexus":
             return
         raid = instance.toa_raid
+        if raid.member_room(session) is not raid.room:
+            self.advance(instance, raid.current_room, session)
+            return
         leader = instance.owner
         if leader not in raid.original_players or leader not in instance.occupants:
             leader = next(name for name in raid.original_players if name in instance.occupants)
@@ -126,10 +190,10 @@ class RaidTravel:
             if not raid.all_paths_cleared():
                 self.manager._mes(session, "You must complete all four paths before entering the Wardens' chamber.")
                 return
-            tile = instance.region.to_instance(*nexus.WARDENS_TILE)
+            tile = nexus.WARDENS_TILE
             if interaction and (interaction.target_x, interaction.target_z) != tile:
                 return
-            if self.manager._server.loc_world.live_loc_is(*tile, 0, nexus.WARDENS_OPEN)[0] is None:
+            if instance.loc_world.live_loc_is(*tile, 0, nexus.WARDENS_OPEN)[0] is None:
                 return
             question = "Do you wish to proceed to the lower level?"
         else:
@@ -140,14 +204,7 @@ class RaidTravel:
             question = f"Do you wish to walk the Path of {PATH_NAMES[path]}?"
 
         def proceed():
-            if not self.advance(instance, room):
-                return
-            if raid.start_tick == 0 and room != "wardens1":
-                raid.start_tick = self.manager._tick()
-                if raid.time_limit_minutes != -1:
-                    self.manager._message_occupants(
-                        instance, f"Overall time to beat: <col=ef1020>{raid.time_limit_minutes}:00</col>. "
-                                  "The timer has started!")
+            self.advance(instance, room, session)
 
         if quick:
             proceed()
@@ -155,23 +212,28 @@ class RaidTravel:
             self.confirm(session, instance, interaction, question, proceed)
 
     def open_crondis_exit(self, instance):
-        world = self.manager._server.loc_world
+        world = instance.loc_world
         for tile in CRONDIS_EXIT:
-            world.swap_if_live(*instance.region.to_instance(*tile), 0, BARRIER, OPEN_BARRIER)
+            world.swap_if_live(*tile, 0, BARRIER, OPEN_BARRIER)
 
     def puzzle_exit(self, session, *, puzzle, quick, interaction=None, **_):
         instance = self.instance_for(session)
-        if instance is None or instance.toa_raid.current_room != puzzle:
+        if instance is None or instance.toa_raid.member_room(session).room_key != puzzle:
             return
-        room = instance.toa_raid.room_states.get(puzzle)
+        room = instance.toa_raid.member_room(session)
         if room is None or room.stage != EncounterStage.COMPLETED:
             self.manager._mes(session, "You can't proceed until the challenge is complete.")
             return
-        proceed = partial(self.advance, instance, PATH_TO_BOSS[ROOM_TO_PATH[puzzle]])
+
+        def proceed():
+            raid = instance.toa_raid
+            target = PATH_TO_BOSS[ROOM_TO_PATH[puzzle]] if raid.room is room else raid.current_room
+            self.advance(instance, target, session)
+
         if quick:
             proceed()
         else:
-            self.confirm(session, instance, interaction, "Are you ready to proceed?", proceed)
+            self.confirm(session, instance, interaction, "Are you ready to proceed?", proceed, follow=True)
 
     def spawn_osmumten(self, instance):
         raid = instance.toa_raid
@@ -185,6 +247,7 @@ class RaidTravel:
 
         def ready(actors):
             npc, = actors
+            room.exit_npc = npc
             if key == "tomb":
                 npc.last_direction = NORTH
             else:
@@ -197,12 +260,17 @@ class RaidTravel:
         if instance is None or not self.manager.npcs.is_live(instance, npc):
             return
         raid = instance.toa_raid
-        if raid.current_room == "tomb":
-            self.leave(session)
+        room = raid.member_room(session)
+        if room.exit_npc is not npc:
             return
-        room = raid.room_states.get(raid.current_room)
-        if room and room.room_key in PATH_TO_BOSS.values() and room.stage == EncounterStage.COMPLETED:
-            self.advance(instance, "nexus")
+        if room.room_key == "tomb":
+            self.leave(session)
+        elif room.room_key in RETURN_TILES and room.stage == EncounterStage.COMPLETED:
+            if room is not raid.room and raid.current_room != "nexus":
+                self.advance(instance, raid.current_room, session)
+                return
+            x, z, spread = RETURN_TILES[room.room_key]
+            self.advance(instance, "nexus", session, destination=(x + randint(0, spread), z, 0))
 
     def enter_challenge(self, player, instance, interaction, quick, enter):
         raid = instance.toa_raid
@@ -221,16 +289,30 @@ class RaidTravel:
             self.confirm(player, instance, interaction, "Begin the challenge?", begin)
 
     def crystal(self, session, *, boss, quick=False, interaction=None, **_):
-        instance = self.instance_for(session)
-        if instance is None or instance.toa_raid.current_room != boss:
+        instance = self.instance_for(session, wardens_handover=boss == "wardens1")
+        if instance is None:
             return
-        x, z, level = CHALLENGE_SPAWNS[boss]
-        enter = partial(self.manager._telejump, session, *instance.region.to_instance(x, z), level)
+        raid = instance.toa_raid
+        room = raid.member_room(session)
+        if boss == "wardens1" and room.room_key in ("wardens1", "wardens2"):
+            if room is not raid.room:
+                self.advance(instance, raid.current_room, session)
+                return
+            if room.stage == EncounterStage.COMPLETED:
+                self.advance(instance, "wardens2" if room.room_key == "wardens1" else "tomb", session)
+                return
+            boss = room.room_key
+        if room is not raid.room or room.room_key != boss:
+            return
+        enter = partial(self.manager._telejump, session, *CHALLENGE_SPAWNS[boss])
         self.enter_challenge(session, instance, interaction, quick, enter)
 
     def barrier(self, session, info, *, quick, interaction=None, **_):
         instance = self.instance_for(session)
-        if instance is None or instance.toa_raid.current_room not in PUZZLE_ROOMS:
+        if instance is None or instance.toa_raid.member_room(session).room_key not in PUZZLE_ROOMS:
+            return
+        if instance.toa_raid.member_room(session) is not instance.toa_raid.room:
+            self.advance(instance, instance.toa_raid.current_room, session)
             return
         raid = instance.toa_raid
         room = raid.room_states[raid.current_room]

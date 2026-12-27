@@ -119,8 +119,8 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         main = AsyncMock()
         cycle = GameCycle(Mock(), Mock(), Mock(), Mock(), Mock(process=main),
                           Mock(process=AsyncMock()), {1: player})
-        manager = InstanceManager(Mock(), cycle)
-        room = Mock(id=1, occupants=set())
+        manager = InstanceManager(cycle)
+        room = Mock(id=1, occupants=set(), players={})
         room.is_expired.side_effect = [ValueError("deadline"), False]
         manager.sessions[1] = room
         with patch.object(cycle.world, "instance_manager", manager):
@@ -143,10 +143,10 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             npc_world, Mock(), Mock(), Mock(), Mock(process=player_main),
             Mock(process=AsyncMock()), {1: player},
         )
-        manager = InstanceManager(Mock(), cycle)
+        manager = InstanceManager(cycle)
         expiring_instance = Mock()
         expiring_instance.is_expired.side_effect = lambda tick: tick == 1
-        expiring_instance.occupants = set()
+        expiring_instance.players = {}
         manager.sessions[1] = expiring_instance
         manager._enter_coord = Mock(return_value=(3200, 3200, 0))
 

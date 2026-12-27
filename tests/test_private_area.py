@@ -61,9 +61,8 @@ class PrivateAreas(TestCase):
                                       _players=world._players, bus=EventBus(), tick=100,
                                       entity_defs=SimpleNamespace(objs={}), persistence_registry=Mock(),
                                       combat_system=Mock())
-        self.regions = Mock()
-        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(
-            self.regions, self.server)
+        self.regions = world.instance_regions = Mock()
+        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(self.server)
         self.zones = PlayerZoneUpdateProcessor(self.locs)
         self.build = PlayerBuildAreaProcessor(None)
         self.registry = PlayerRegistry()
@@ -101,11 +100,10 @@ class PrivateAreas(TestCase):
 
     def test_boundary_membership_does_not_use_copy_admission_or_indexes(self):
         m = self.manager
-        self.assertFalse(m.player_index or m.owner_index)
+        self.assertFalse(m.owner_index)
         self.assertIs(m.session_for_member_name(self.friend.username, "vorkath"), self.one)
         self.assertEqual(m.join(self.a, self.one, 100, force_access=True)[0], "failed")
         self.assertEqual(m.create(self.outside, "vorkath", 100)[0], "failed")
-        self.assertIsNone(m.create_server_owned("vorkath"))
         self.regions.allocate.assert_not_called()
         self.assertIs(m.session_for_player(self.a), self.one)
         self.assertIsNone(m.session_for_player(self.outside))
@@ -121,7 +119,7 @@ class PrivateAreas(TestCase):
         self.assertEqual(self.one.occupants, {self.a.username})
         self.assertEqual(self.two.occupants, {self.b.username, self.friend.username})
         self.assertIs(self.two.players[self.friend.username], self.friend)
-        self.assertFalse(m.player_index)
+        self.assertFalse(hasattr(m, "player_index"))
 
     def test_reused_login_slot_and_name_cannot_inherit_or_evict_another_fight(self):
         m = self.manager

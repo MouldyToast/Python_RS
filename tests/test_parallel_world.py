@@ -218,7 +218,6 @@ class ParallelWorldTests(WorldFixture):
     def test_web_probe_tracks_rebuilds_and_instances_after_preparation(self):
         from api.instances.instance_manager import InstanceManager
         from api.instances.instance_region import InstanceRegionManager
-        from api.instances.instance_settings import InstanceSettings
         from engine.events.event_bus import EventBus
         from engine.game_cycle import GameCycle
         from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
@@ -232,7 +231,7 @@ class ParallelWorldTests(WorldFixture):
         world.world_workers, world.world_worker_source = 4, 'automatic'
         world.npc_world = Mock()
         world.instance_regions = InstanceRegionManager(loader)
-        world.instance_manager = manager = InstanceManager(world.instance_regions, world)
+        world.instance_manager = InstanceManager(world)
         area = PlayerBuildAreaProcessor(loader)
         post = PlayerPostTickProcess(Mock(), Mock(), Mock(), area)
         bus = EventBus()
@@ -244,10 +243,10 @@ class ParallelWorldTests(WorldFixture):
             if tick == 1:
                 area.process(player)
             else:
-                room = manager.create_server_owned('fixture')
-                player.cur_x, player.cur_z = room.region.base_x, room.region.base_z
+                copy = world.instance_regions.allocate([257])
+                player.cur_x, player.cur_z = copy.base_x, copy.base_z
                 area.process(player)
-                manager.destroy(room)
+                world.instance_regions.free(copy)
 
         bus.subscribe_unbound('late_cycle', visit)
 
@@ -259,18 +258,18 @@ class ParallelWorldTests(WorldFixture):
         with (patch.object(sys, 'argv', ['gc_probe.py', 'web', '--cache', 'cache']),
               patch.object(config, 'LOGS_DIR', root), redirect_stdout(StringIO()),
               patch('web.__main__.main', lambda: asyncio.run(play())),
-              patch('api.instances.instance_manager.get_settings', return_value=InstanceSettings('fixture', [257])),
               patch('engine.process.player_build_area_processor.send_packet'),
               patch.object(loader._cache, 'read_group', side_effect=AssertionError) as read):
             self.assertEqual(gc_probe.main(), 0)
             read.assert_not_called()
         self.assertIs(GameCycle.run_cycle, original)
         self.assertEqual(gc.callbacks, callbacks)
-        self.assertFalse(manager.sessions)
+        self.assertFalse(world.instance_manager.sessions)
+        self.assertEqual(world.instance_regions.region_count, 0)
         path, = root.glob('gc-web-*.txt')
         report = path.read_text(encoding='utf-8')
         for field in ('Static world preparation workers=4 source=automatic', 'final seconds=',
-                      'ticks=2', 'interval=', ' work=', 'GC generations_', 'instanceCreate',
+                      'ticks=2', 'interval=', ' work=', 'GC generations_', 'instanceCopy',
                       'other/normal=1', 'other/instance=1', 'buildArea ms per rebuild',
                       'static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0'):
             self.assertIn(field, report)
