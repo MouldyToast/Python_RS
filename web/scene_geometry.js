@@ -1,6 +1,6 @@
 import { Scene } from "./rs/scene/Scene.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
-import { compressPriority } from "./render/buffer/VertexBuffer.js";
+import { VertexBuffer } from "./render/buffer/VertexBuffer.js";
 import { clampModelLight, faceColor } from "./rs/util/ColorUtil.js";
 import { textureCoordinates } from "./rs/model/TextureMapper.js";
 
@@ -80,7 +80,7 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
             const face = i / 4;
             const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
             const renderLayer = rest.faceRenderLayers?.[face] ?? rest.renderLayer;
-            const priority = renderLayer === undefined ? compressPriority(mergedFacePriorities ? cachePriority : 0)
+            const priority = renderLayer === undefined ? VertexBuffer.compressPriority(mergedFacePriorities ? cachePriority : 0)
                 : Math.max(0, Math.min(7, renderLayer));
             const definition = rest.materials?.[face];
             const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;

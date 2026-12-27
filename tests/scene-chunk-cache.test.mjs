@@ -27,17 +27,19 @@ function assertGeometry(input, actual) {
     assert.deepEqual(actual.animatedLocations, expected.animatedLocations);
     assert.deepEqual(actual.bounds, expected.bounds);
     assert.equal(actual.opaqueEnd, expected.opaqueEnd);
-    const {vertices, indices} = actual.nativeScenery;
-    const positions = [];
-    for (const tier of [actual.sceneryDrawRanges, actual.sceneryDrawRangesAlpha]) {
-        for (const {native: {offset, elements}} of [...tier.full, ...tier.ungrouped]) {
-            for (const id of indices.subarray(offset / 4, offset / 4 + elements)) {
-                const a = id * 3;
-                positions.push(vertices[a] >>> 17, vertices[a + 1] & 32767, vertices[a + 2] >>> 17);
+    function words(mesh) {
+        const {vertices, indices} = mesh.nativeScenery;
+        const result = [];
+        for (const tier of [mesh.sceneryDrawRanges, mesh.sceneryDrawRangesAlpha]) {
+            for (const {native: {offset, elements}} of [...tier.full, ...tier.ungrouped]) {
+                for (const id of indices.subarray(offset / 4, offset / 4 + elements)) {
+                    result.push(...vertices.subarray(id * 3, id * 3 + 3));
+                }
             }
         }
+        return result;
     }
-    assert.deepEqual(positions, [...expected.geometry].filter((_, i) => i % 9 < 3).map(v => v * 128 + 16384));
+    assert.deepEqual(words(actual), words(expected));
 }
 
 function transfer(mesh) {
@@ -50,21 +52,24 @@ test("ordinary loc-only builds keep unchanged chunks and rebase alpha and animat
     const pack = t.mock.method(SceneBuffer, "toFragment");
     const initial = buildInput();
     const cold = loader.buildGeometry(initial);
-    assertGeometry(initial, cold);
     assert.equal(pack.mock.callCount(), 3);
+    const copy = structuredClone(cold);
     transfer(cold);
-    assertGeometry(initial, loader.buildGeometry(initial));
+    const warm = loader.buildGeometry(initial);
     assert.equal(pack.mock.callCount(), 3, "an unchanged square packs zero chunks");
+    assert.deepEqual(warm, copy);
 
     const changed = buildInput([[2, 2, 1], [2, 9, 1], [1, 17, 1]]);
     const rebuilt = loader.buildGeometry(changed);
-    assertGeometry(changed, rebuilt);
     assert.equal(pack.mock.callCount(), 4, "felling one tree packs only its 8×8 chunk");
     assert.equal(rebuilt.animatedLocations[1].index, 1, "a reused fragment refers to its current placement index");
 
     const movedTexture = {...changed, layers: new Map([[3, 2]])};
-    assertGeometry(movedTexture, loader.buildGeometry(movedTexture));
+    const moved = loader.buildGeometry(movedTexture);
     assert.equal(pack.mock.callCount(), 7, "a changed texture slot invalidates each chunk");
+    assertGeometry(initial, warm);
+    assertGeometry(changed, rebuilt);
+    assertGeometry(movedTexture, moved);
 });
 
 test("cutout textures keep their own opaque and alpha tier bounds across cached loc builds", () => {
@@ -99,12 +104,15 @@ test("model changes invalidate one chunk and instance builds leave the cache unt
     const input = buildInput([[1, 1, 1], [2, 9, 1], [2, 17, 1]]);
     loader.buildGeometry(input);
     input.scene.models[1] = {...model, faces: [0, 1, 2, 7112]};
-    assertGeometry(input, loader.buildGeometry(input));
+    const changed = loader.buildGeometry(input);
     assert.equal(pack.mock.callCount(), 4);
-    assertGeometry(input, loader.buildGeometry({...input, instance: true}));
+    const instance = loader.buildGeometry({...input, instance: true});
     assert.equal(pack.mock.callCount(), 5, "instance packs separately");
-    assertGeometry(input, loader.buildGeometry(input));
+    const restored = loader.buildGeometry(input);
     assert.equal(pack.mock.callCount(), 5);
+    assertGeometry(input, changed);
+    assertGeometry(input, instance);
+    assert.deepEqual(restored, changed);
 });
 
 test("chunk cache keeps the latest squares within its square and byte limits", () => {
@@ -137,9 +145,9 @@ test("normal merging across a chunk edge invalidates the affected neighbor fragm
     assert.equal(initial.opaqueEnd, 27, "the shared internal faces are hidden");
     input.scene.planes[0].locations.splice(1, 1);
     const updated = loader.buildGeometry(input);
-    assertGeometry(input, updated);
     assert.equal(updated.opaqueEnd, 54);
     assert.equal(pack.mock.callCount(), 4, "the surviving face repacks, the distant chunk is reused");
+    assertGeometry(input, updated);
 });
 
 test("scenery filters by placement bounds and never redraws a resident animation's rest mesh", async () => {
@@ -213,21 +221,10 @@ test("large repeated models keep their own full command unless draws are minimiz
 });
 
 test("the model-info texture preserves rounded instance height offsets", () => {
-    const buffer = new SceneBuffer();
-    const first = [1,1,2,-5401,0,0,0,0,-1];
-    const second = [2,0.875,2,-5401,0,0,0,0,-1];
     const model = {level: 0, planeCullLevel: 0, priority: 1, interactId: 1, sceneZ: 256};
-    const command = buffer.addSceneryDrawCommand([
-        {...model, y: 1, sceneX: 128, range: {start: 0, count: 9}},
-        {...model, y: 0.875, sceneX: 256, range: {start: 9, count: 9}},
-    ], Float32Array.from([...first, ...second]), false, true);
-    assert.equal(command.instanceCount, 2);
-    const {vertices, commands} = SceneBuffer.toFragment(buffer);
-    const modelTextureData = createModelInfoTextureData(commands);
-    const [a, b, c] = vertices;
-    assert.equal(vertices.byteLength, 12);
-    assert.deepEqual([(a >>> 17) - 16384, (b & 32767) - 16384, (c >>> 17) - 16384], [0, 128, 0]);
-    assert.equal((b >>> 15) & 65535, 5400);
+    const modelTextureData = createModelInfoTextureData([{instances: [
+        {...model, heightOffset: 0, sceneX: 128}, {...model, heightOffset: 15, sceneX: 256},
+    ]}]);
     const [x, z, bits] = modelTextureData.subarray(8, 11);
     assert.deepEqual([x, z & 0x3fff, (bits >> 8) * 8], [256, 256, 16]);
 });
@@ -235,7 +232,7 @@ test("the model-info texture preserves rounded instance height offsets", () => {
 test("packed vertices retain material bits and reuse indices when the buffer grows", async () => {
     const {VertexBuffer} = await import("../web/render/buffer/VertexBuffer.js");
     const packed = new VertexBuffer(1);
-    const corner = [96,-64,160,70,193,1.5,-0.5,600,5];
+    const corner = [96,-64,160,70,193,1.5,-0.5,600,true,5,true];
     assert.equal(packed.addVertex(...corner), 0);
     assert.equal(packed.addVertex(0,0,0,5400,255,0,0,-1), 1);
     assert.equal(packed.addVertex(...corner), 0);
@@ -265,7 +262,8 @@ test("pre-packed instance scenery and doors use indexed full and distant command
         {id:1188, vertices, alpha:vertices, door:true, sceneModel},
     ];
     const result = new SdMapDataLoader().buildGeometry(input);
-    assert.deepEqual([...result.nativeScenery.indices], [0,0,0,0,0,0]);
+    assert.deepEqual([...result.nativeScenery.indices], [0,0,0,1,1,1]);
+    assert.deepEqual(result.nativeScenery.vertices.slice(0,3), result.nativeScenery.vertices.slice(3));
     assert.equal(result.sceneryDrawRanges.full[0].native.elements, 3);
     assert.equal(result.sceneryDrawRanges.lod[0].native.offset, 12);
     assert.equal(result.sceneryDrawRanges.full[0].native.segments[0].span.start, 0);
@@ -323,16 +321,15 @@ test("packed alpha and opaque commands rebase without detaching cached storage",
     for (let i = 0; i < 2; i++) {
         const mesh = loader.buildGeometry(input);
         for (const [j, tier] of [mesh.sceneryDrawRanges, mesh.sceneryDrawRangesAlpha].entries()) {
-            assert.deepEqual(tier.full.map(r => r.native.offset), [24*j, 48+24*j]);
-            assert.deepEqual(tier.lod.map(r => r.native.offset), [12+24*j, 60+24*j]);
-            assert.deepEqual(tier.full.map(r => r.native.drawId), [2*j, 4+2*j]);
+            assert.deepEqual(tier.full.map(r => r.native.offset), [12*j, 48+12*j]);
+            assert.deepEqual(tier.lod.map(r => r.native.offset), [24+12*j, 72+12*j]);
+            assert.deepEqual(tier.full.map(r => r.native.drawId), [j, 4+j]);
         }
         transfer(mesh);
     }
 });
 
-test("addSceneModels reuses opaque faces only inside matching chunks and preserves packed positions", async () => {
-    const {addSceneModels, appendFarSceneModels} = await import("../web/render/loader/SdMapDataLoader.js");
+test("lit placements, rotations and animations retain their positions across chunk boundaries", () => {
     const input = buildInput([[1,1,1], [1,2,3], [1,4,2], [1,9,1], [2,10,2], [2,11,2]]);
     input.scene.planes[0].locations[2][4] = 1;
     const faces = [[0,1,2], [0,2,3], [0,3,1], [2,3,4], [3,1,4], [1,2,5], [2,4,5], [4,1,5]];
@@ -340,20 +337,14 @@ test("addSceneModels reuses opaque faces only inside matching chunks and preserv
         vertices: [0,0,0, 96,0,0, 0,96,0, 0,0,96, 36,36,24, 38,38,20],
         faces: faces.flatMap(face => [...face, 5400]), materials: {0: [3,0,1,2]},
     };
-    const build = group => makeGeometry(input.scene, 0, input.layers, (x,z) => (x + z * 2) / 128,
-        null, undefined, {includeTerrain: false, locGroup: "loc", addSceneModels: group ?? function* (models, add, out) { for (const m of models) add(m, m.index, out); }, appendFarSceneModels});
-    const calls = [];
-    const grouped = build(function* (models, add, output) {
-        yield* addSceneModels(models, (m, index, out) => {
-            calls.push(index);
-            add(m, index, out);
-        }, output);
-    });
-    assert.deepEqual(calls, [0,2,3,4,5]);
-    assert.deepEqual(grouped, build(undefined));
-    for (const flags of [{mergeNormals: true}, {contourGround: true}]) {
+    for (const flags of [{}, {mergeNormals: true}, {contourGround: true}]) {
         input.scene.types[1] = {...type, ...flags};
-        assert.deepEqual(build(addSceneModels), build(undefined));
+        const loader = new SdMapDataLoader();
+        const result = loader.buildGeometry(input);
+        assertGeometry(input, result);
+        assert.deepEqual(result.animatedLocations.map(loc => loc.index), [4,5]);
+        assert.deepEqual(result.sceneryDrawRanges.full.map(r => r.chunk), [[0,0], [8,0]]);
+        assert.deepEqual(loader.buildGeometry(input), result);
     }
 });
 
@@ -368,8 +359,9 @@ test("the full square seeds the first loc-only rebuild before its upload is tran
     assert.equal(pack.mock.callCount(), 3);
     transfer(full);
     input.scene.planes[0].locations.shift();
-    assertGeometry(input, loader.buildGeometry(input));
+    const result = loader.buildGeometry(input);
     assert.equal(pack.mock.callCount(), 4, "only the changed chunk was packed again");
+    assertGeometry(input, result);
 });
 
 test("stored chunk views share the full upload and survive a restored square's first update", t => {
@@ -413,13 +405,14 @@ test("rigid model signatures are shared across chunks while placement height rem
     const pack = t.mock.method(SceneBuffer, "toFragment");
     const input = buildInput([[1,1,1], [1,9,1], [1,17,1]]);
     assertGeometry(input, loader.buildGeometry(input));
-    assert.equal(hash.mock.callCount(), 3, "one mesh signature, one lit model signature and one command hash");
+    assert.equal(hash.mock.callCount(), 2, "only mesh and lit signatures use the cross-build hash");
+    pack.mock.resetCalls();
     const heights = input.scene.planes[0].heights;
     heights[1 * 64 + 1] = 128;
     input.heights.set("50,50", {planes: input.scene.planes});
     const updated = loader.buildGeometry(input);
     assert.deepEqual(updated.nativeScenery, new SdMapDataLoader().buildGeometry(input).nativeScenery);
-    assert.equal(pack.mock.callCount(), 3 + 1 + 3);
+    assert.equal(pack.mock.callCount(), 1 + 3);
 });
 
 test("ordinary placements share local lighting before contouring but merged normals stay independent", async () => {
@@ -565,4 +558,27 @@ test("restored fragments survive an evicted edit, rebase and reject displaced vi
     first.indexOffset++;
     cache.restore(squareId,chunks,mesh);
     assert.equal(cache.chunksOf(squareId),undefined);
+});
+
+test("closing a partially packed chunk leaves the previous fragments and the next writer independent", t => {
+    const loader = new SdMapDataLoader();
+    const input = buildInput([[1,1,1],[1,9,1]]);
+    const base = loader.buildGeometry(input);
+    const previous = [...loader.sceneChunkCache.squares.values()][0].chunks;
+    const writes = t.mock.method(SceneBuffer.prototype, "addModelGroup");
+    input.scene.models[1] = {...model, faces: [0,1,2,7112]};
+    const steps = loader.buildGeometrySteps(input);
+    while (!writes.mock.callCount()) assert.equal(steps.next().done, false);
+    steps.return();
+    assert.equal([...loader.sceneChunkCache.squares.values()][0].chunks, previous);
+    transfer(base);
+    const retry = loader.buildGeometry(input);
+    assert.deepEqual(retry, new SdMapDataLoader().buildGeometry(input));
+    assert.notEqual(writes.mock.calls[0].this.faceScratch, writes.mock.calls[1].this.faceScratch);
+    const fragment = [...previous.values()][0].fragment;
+    for (const command of fragment.commands) {
+        for (const instance of command.instances) {
+            assert.ok(!("model" in instance || "faces" in instance || "parts" in instance));
+        }
+    }
 });

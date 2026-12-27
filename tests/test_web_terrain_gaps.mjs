@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildTerrainPickData, makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
+import { buildTerrainPickData, makeGeometry as build } from "../web/render/loader/SdMapDataLoader.js";
 import { findSceneryCutouts } from "../web/render/loader/HdTerrainGaps.js";
 import { OverlayFloorType } from "../web/rs/config/floortype/OverlayFloorType.js";
 import { adjustHslLight } from "../web/rs/util/ColorUtil.js";
@@ -9,6 +9,12 @@ import { adjustHslLight } from "../web/rs/util/ColorUtil.js";
 const x = 21;
 const z = 15;
 const tile = x * 64 + z;
+
+function makeGeometry(...args) {
+    const result = build(...args);
+    const terrainEnd = result.floor.length;
+    return {...result, geometry: result.floor, terrainEnd, opaqueEnd: terrainEnd + result.opaqueEnd};
+}
 
 function plane() {
     return {

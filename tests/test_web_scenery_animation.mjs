@@ -53,7 +53,7 @@ test("scenery worker keeps the placement index when submitting native alpha pose
             scene, level: 0, layers: new Map(), heights: new Map([
                 ["0,0", scene],
             ]),
-            locations: [1, 2].map(index => ({index, opaqueCount: rest.opaqueEnd, translucentCount: rest.geometry.length})),
+            locations: [1, 2].map(index => ({index, opaqueCount: rest.opaqueEnd, translucentCount: rest.animatedLocations[0].translucentCount})),
         },
     } } });
     assert.ifError(message.error);
@@ -96,7 +96,7 @@ test("ground-level scenery includes a forced flame at its original height", () =
     assert.deepEqual(plane.locations, [[...flame, 4192, 1]]);
     scene.planes[0] = plane;
     const result = makeGeometry(scene, 0, new Map(), (_x, _z, mapLevel) => mapLevel * 240 / 128, 0);
-    assert.equal(result.geometry[1], 240 / 128 - 1.5);
+    assert.equal(((result.nativeScenery.vertices[1] & 32767) - 16384) / 128, 240 / 128 - 1.5);
 });
 
 test("a forced sequence matches the placed multiloc slot before resolving the drawn form", () => {
@@ -123,13 +123,11 @@ test("roof scenery emits both windings for the culled scenery pass", () => {
         models: { 1: { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 5400], materials: {} } },
         types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
     };
-    const roof = makeGeometry(scene, 0, new Map(), () => 0, 0).geometry;
-    const scenery = makeGeometry(scene, 0, new Map(), () => 0, 1).geometry;
-    assert.equal(scenery.length, 27);
-    assert.deepEqual(roof.slice(0, 27), scenery);
-    assert.deepEqual(roof.slice(27), new Float32Array([
-        ...scenery.slice(18, 27), ...scenery.slice(9, 18), ...scenery.slice(0, 9),
-    ]));
+    const roof = makeGeometry(scene, 0, new Map(), () => 0, 0).nativeScenery;
+    const scenery = makeGeometry(scene, 0, new Map(), () => 0, 1).nativeScenery;
+    assert.deepEqual(roof.vertices.slice(0, 9), scenery.vertices.slice(0, 9));
+    assert.deepEqual([...scenery.indices.slice(0, 3)], [0, 1, 2]);
+    assert.deepEqual([...roof.indices.slice(0, 6)], [0, 1, 2, 2, 1, 0]);
 });
 
 test("mirrored scenery reverses winding and keeps UVs on their original vertices", () => {
@@ -141,16 +139,17 @@ test("mirrored scenery reverses winding and keeps UVs on their original vertices
     const type = { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, retexture: {} };
     const scene = { planes: [{ locations: [[1, 31, 31, 10, 0, [1]]] }], models: { 1: mesh }, types: { 1: type } };
     const layers = new Map([[3, 0]]);
-    const regular = makeGeometry(scene, 0, layers, () => 0, 0).geometry;
+    const corners = () => {
+        const {vertices, indices} = makeGeometry(scene, 0, layers, () => 0, 0).nativeScenery;
+        return Array.from(indices.slice(0, 3), id => {
+            const [a,b,c] = vertices.subarray(id * 3, id * 3 + 3);
+            return [(a >>> 17) - 16384, (b & 32767) - 16384, (c >>> 17) - 16384,
+                a & 131071, c & 63, b >>> 22];
+        });
+    };
+    const regular = corners();
     type.mirror = true;
-    const mirrored = makeGeometry(scene, 0, layers, () => 0, 0).geometry;
-    for (let vertex = 0; vertex < 3; vertex++) {
-        const start = vertex * 9;
-        const original = (2 - vertex) * 9;
-        assert.deepEqual(Array.from(mirrored.slice(start, start + 3)),
-            [regular[original], regular[original + 1], -1 - regular[original + 2]]);
-        assert.deepEqual(mirrored.slice(start + 6, start + 9), regular.slice(original + 6, original + 9));
-    }
+    assert.deepEqual(corners(), regular.reverse().map(([x,y,z,...uv]) => [x,y,-128-z,...uv]));
 });
 
 test("native mirrored animation submits the lit model's UVs in rendered face order", async () => {
@@ -211,7 +210,7 @@ test("ordinary animation groups share local poses without sharing placement cloc
             getModelAnimated(type, shape, rotation, seqId, frame) {
                 calls.push([type.id, rotation, seqId, frame]);
                 return {verticesX: [0, 128, 0], verticesY: [0, 0, -128], verticesZ: [0, 0, 0],
-                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2], faceTextures: [3],
+                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2], faceTextures: [3], uvs: Float32Array.of(0,0,1,0,0,1),
                     faceColors1: [100], faceColors2: [100], faceColors3: [-1]};
             },
         },

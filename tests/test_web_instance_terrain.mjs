@@ -391,7 +391,7 @@ test("roof overhang frames reverse the winding of each transparent texture face"
     assert.deepEqual(buffer.addModelAnimFrame(model,false,undefined,true),[0,6,1]);
     assert.deepEqual(buffer.addModelAnimFrame(model,true,undefined,true),[24,6,1]);
     assert.deepEqual(buffer.models.map(span => span.faces),[[1],[0]]);
-    assert.deepEqual(buffer.indices,[0,1,2,2,1,0,3,4,5,5,4,3]);
+    assert.deepEqual(buffer.indices.toArray(),[0,1,2,2,1,0,3,4,5,5,4,3]);
 });
 
 test("replacing an instance keeps the installed mesh until all new squares are ready", async () => {

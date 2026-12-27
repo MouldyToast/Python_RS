@@ -300,7 +300,8 @@ test("Stage 3 terrain, lighting, indexed models, door, roof, pick, height and ic
     const {square,border} = await legacy(f);
     const expected = await products(f,square,border);
     assert.deepEqual(expected,[
-        "756b575f13456e7e7975100374dc3e2623630b718bed0116106fa696a44959a5",
+        // Full and distant geometry own separate vertex blocks (TSPS appendFarScenery).
+        "79203d30ac56510cdf5fa6ec6c4c97b3d772d45701b98ce9ff0440578c7150c3",
         "80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8",
         "2b5138fed09a6f90b0e2f87e8d7889e58df2419edbd7d23bfd46c06c30149472",
     ]);

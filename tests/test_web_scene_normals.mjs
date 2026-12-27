@@ -21,7 +21,9 @@ function geometry(first, second, { shared, secondLevel = 0, width = 1, height = 
     const result = makeGeometry({
         planes, types: { 1: { ...type, width }, 2: type }, models: { 1: mesh(first), 2: mesh(second) },
     }, 0, new Map(), height);
-    return result.geometry.slice(result.terrainEnd);
+    const {vertices, indices} = result.nativeScenery ?? {};
+    return result.sceneryDrawRanges.full.flatMap(({native: {offset, elements}}) =>
+        Array.from(indices.subarray(offset / 4, offset / 4 + elements), i => vertices[i * 3 + 1] >>> 15));
 }
 
 test("adjacent shared-normal scenery smooths only exactly matched vertices", () => {
@@ -29,11 +31,10 @@ test("adjacent shared-normal scenery smooths only exactly matched vertices", () 
     const second = [-64, 0, -64, -64, 0, 64, 0, -64, 0];
     const unshared = geometry(first, second, { shared: false });
     const shared = geometry(first, second, { shared: true });
-    const rgb = (vertices, index) => Array.from(vertices.slice(index * 9 + 3, index * 9 + 6));
-    assert.notDeepEqual(rgb(unshared, 0), rgb(unshared, 3));
-    assert.deepEqual(rgb(shared, 0), rgb(shared, 3));
-    assert.deepEqual(rgb(shared, 2), rgb(unshared, 2));
-    assert.deepEqual(rgb(shared, 5), rgb(unshared, 5));
+    assert.notDeepEqual(unshared[0], unshared[3]);
+    assert.deepEqual(shared[0], shared[3]);
+    assert.deepEqual(shared[2], unshared[2]);
+    assert.deepEqual(shared[5], unshared[5]);
     const offset = [-64, 2, -64, -64, 2, 64, 0, -62, 0];
     assert.deepEqual(geometry(first, offset, { shared: true }), geometry(first, offset, { shared: false }));
 });
@@ -41,9 +42,9 @@ test("adjacent shared-normal scenery smooths only exactly matched vertices", () 
 test("matched internal faces are hidden on the same plane and retained across planes", () => {
     const first = [64, 0, -64, 64, 0, 64, 64, -64, 0];
     const second = [-64, 0, -64, -64, 0, 64, -64, -64, 0];
-    assert.equal(geometry(first, second, { shared: false }).length, 54);
+    assert.equal(geometry(first, second, { shared: false }).length, 6);
     assert.equal(geometry(first, second, { shared: true }).length, 0);
-    assert.equal(geometry(first, second, { shared: true, secondLevel: 1 }).length, 27);
+    assert.equal(geometry(first, second, { shared: true, secondLevel: 1 }).length, 3);
 });
 
 test("multi-tile scenery merges using the anchor tile height", () => {
@@ -51,7 +52,7 @@ test("multi-tile scenery merges using the anchor tile height", () => {
     const second = [-64, -64, -64, -64, -64, 64, -64, -128, 0];
     const height = x => Number(x === 1);
     assert.equal(geometry(first, second, { shared: true, width: 2, height }).length, 0);
-    assert.equal(geometry(first, second, { shared: false, width: 2, height }).length, 54);
+    assert.equal(geometry(first, second, { shared: false, width: 2, height }).length, 6);
 });
 
 test("both map squares hide their shared face only when the border placement is loaded", () => {
@@ -73,8 +74,8 @@ test("both map squares hide their shared face only when the border placement is 
         const noNeighbor = makeGeometry(core, 0, new Map(), () => 0);
         const border = collectBorderScenery(neighbor, core.square, 0);
         const joined = makeGeometry({ ...core, normalBorders: [border] }, 0, new Map(), () => 0);
-        assert.equal(noNeighbor.geometry.length - noNeighbor.terrainEnd, 27);
-        assert.equal(joined.geometry.length - joined.terrainEnd, 0);
+        assert.equal(noNeighbor.opaqueEnd, 27);
+        assert.equal(joined.opaqueEnd, 0);
     }
     const outside = square(51, 6, -64);
     assert.equal(collectBorderScenery(outside, west.square, 0), null);
@@ -84,7 +85,7 @@ test("untextured scenery sends packed HSL to the shader", () => {
     const face = [0, 0, 0, 128, 0, 0, 0, 0, 128];
     const vertices = geometry(face, face, { shared: false });
     // Cache HSL 80, native upward light 76, adjusted lightness (80 * 76) >> 7 = 47.
-    assert.deepEqual(Array.from(vertices.slice(3, 6)), [-48, 0, 0]);
+    assert.equal(vertices[0], 47);
 });
 
 test("native scenery shading truncates directional light before adding ambient", () => {
@@ -143,7 +144,7 @@ test("an adjacent upper floor smooths the exported lower floor without hiding or
     const right = [-64, 0, -64, -64, 0, 64, 0, -64, 0];
     const upper = geometry(left, right, {shared:true, secondLevel:1});
     const sameLevel = geometry(left, right, {shared:true});
-    assert.deepEqual(upper, sameLevel.slice(0,27));
+    assert.deepEqual(upper, sameLevel.slice(0,3));
     assert.notDeepEqual(upper, geometry(left, right, {shared:false, secondLevel:1}));
 });
 
