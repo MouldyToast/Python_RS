@@ -165,7 +165,7 @@ class InstanceMenus(TestCase):
         ticks = Mock()
         self.bus.subscribe_unbound("instance_time_tick", ticks)
         other = self.manager.create_server_owned("kbd")
-        other.add_occupant("missing")
+        other.add_occupant(SimpleNamespace(username="missing"))
         with patch.object(session.region, "contains", side_effect=ValueError("bounds")):
             with self.assertLogs("rsprox.instances.manager", level="ERROR"):
                 self.manager.tick_reclaim(101)
@@ -233,7 +233,7 @@ class InstanceMenus(TestCase):
         second = self.manager._allocate_session("other", first.spec, "private")
         for room in (first, second):
             room.spec.reclaim_ticks = 1
-            room.add_occupant(room.owner)
+            room.add_occupant(SimpleNamespace(username=room.owner))
             room.remove_occupant(room.owner, 100)
         self.regions.free.side_effect = [OSError("region release"), None]
         with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
@@ -790,7 +790,6 @@ class InstanceMenus(TestCase):
     def climb_ice(self):
         from content.bosses.vorkath.instance import VorkathInstanceScript
 
-        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2240, 4032, 0, 64, 64)
         self.server.persistence_registry = Mock()
         from engine.game.loc_world import LocWorld
         from engine.game.ground_obj import GroundObjRegistry

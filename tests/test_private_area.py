@@ -99,6 +99,70 @@ class PrivateAreas(TestCase):
         self.server.tick = tick
         self.manager.tick_reclaim(tick)
 
+    def test_boundary_membership_does_not_use_copy_admission_or_indexes(self):
+        m = self.manager
+        self.assertFalse(m.player_index or m.owner_index)
+        self.assertIs(m.session_for_member_name(self.friend.username, "vorkath"), self.one)
+        self.assertEqual(m.join(self.a, self.one, 100, force_access=True)[0], "failed")
+        self.assertEqual(m.create(self.outside, "vorkath", 100)[0], "failed")
+        self.assertIsNone(m.create_server_owned("vorkath"))
+        self.regions.allocate.assert_not_called()
+        self.assertIs(m.session_for_player(self.a), self.one)
+        self.assertIsNone(m.session_for_player(self.outside))
+
+        left, joined = Mock(), Mock()
+        self.server.bus.subscribe_unbound("instance_player_leave", left)
+        self.server.bus.subscribe_unbound("instance_player_join", joined)
+        for _ in range(2):
+            m.finalize_entry(self.friend, self.two)
+            m.sync_area(self.friend)
+        left.assert_called_once()
+        joined.assert_called_once()
+        self.assertEqual(self.one.occupants, {self.a.username})
+        self.assertEqual(self.two.occupants, {self.b.username, self.friend.username})
+        self.assertIs(self.two.players[self.friend.username], self.friend)
+        self.assertFalse(m.player_index)
+
+    def test_reused_login_slot_and_name_cannot_inherit_or_evict_another_fight(self):
+        m = self.manager
+        old = self.b
+        replacement = self.player(5)
+        del self.server._players[5]
+        replacement.username = old.username
+        replacement.player_index = old.player_index
+        self.server._players[old.player_index] = replacement
+        self.assertIsNone(m.session_for_player(replacement))
+        m.sync_area(replacement)
+        current = replacement.private_area
+        self.assertIsNot(current, self.two)
+        m.leave(old, current, 100)
+        self.tick(101)
+        self.assertTrue(self.two.destroyed)
+        self.assertFalse(self.two.occupants or self.two.players)
+        self.assertIsNone(old.private_area)
+        m.handle_logout(old, 102)
+        self.assertIs(m.session_for_player(replacement), current)
+        self.assertIs(current.players[old.username], replacement)
+        self.assertEqual(len(m.npcs.members(current.id)), 1)
+
+    def test_repeated_death_and_logout_retire_one_sleeper_once(self):
+        m = self.manager
+        ended, left = Mock(), Mock()
+        self.server.bus.subscribe_unbound("instance_ended", ended)
+        self.server.bus.subscribe_unbound("instance_player_leave", left)
+        for _ in range(3):
+            m.sync_area(self.b)
+        self.assertEqual(m.npcs.members(self.two.id), (self.second,))
+        for _ in range(2):
+            self.server.bus.publish_unbound("player_death_finish", session=self.b)
+        m.handle_logout(self.b, 101)
+        ended.assert_called_once()
+        left.assert_called_once()
+        self.assertFalse(self.two.occupants or self.two.players)
+        self.assertFalse(m.npcs.members(self.two.id))
+        self.assertIsNone(self.b.private_area)
+        self.assertIs(self.npcs.get(self.public.index), self.public)
+
     def test_same_tick_actor_snapshots_and_stationary_transfer(self):
         for actor in (self.first, self.second, self.public):
             self.assertEqual(actor.last_direction, 6)
@@ -290,7 +354,7 @@ class PrivateAreas(TestCase):
         self.assertFalse(m.npcs.members(retry.id))
         m.sync_area(self.outside)
         self.assertEqual(len(m.npcs.members(retry.id)), 1)
-        m.handle_death(self.outside, 101)
+        self.server.bus.publish_unbound("player_death_finish", session=self.outside)
         self.assertTrue(retry.destroyed)
         callback = Mock()
         m.schedule(1, callback, session=self.one)

@@ -68,7 +68,6 @@ register_settings(InstanceSettings(
     loot_tile=loot_tile,
     can_attack=can_attack,
     attack_distance=10,
-    enter_coord=INSIDE_TILE,
     exit_coord=OUTSIDE_TILE,
     destroy_when_empty=True,
     boss_npcs=[8060, AWAKE_VORKATH],
@@ -233,4 +232,4 @@ class VorkathInstanceScript(InstanceScript):
     def _on_player_death(self, session, **_):
         instance = self.manager.session_for_player(session)
         if instance is not None and instance.key == self.key:
-            self.manager.handle_death(session, self._tick())
+            self.manager.leave(session, instance, self._tick())
