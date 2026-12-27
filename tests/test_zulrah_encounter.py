@@ -19,13 +19,16 @@ from api.combat.death.player_death import player_death, finish_death
 from api.instances.instance_manager import InstanceManager
 from api.instances.instance_npcs import InstanceNpcs
 from api.npc.npc_info import NpcInfoState, encode_npc_info_for
+from api.parsers.multiloc_builder import build_multiloc_table
+from api.player_output import dialogs
 from api.player_output.interfaces import InterfaceState
 from content.bosses.vorkath import mechanics as vorkath_mechanics
 from content.bosses.vorkath import spec as vorkath_spec
 from content.bosses.zulrah import mechanics as zulrah_mechanics
 from content.bosses.zulrah import spec as zulrah_spec
 from content.bosses.zulrah.instance import (
-    BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC, EXIT_SCROLL, LANDING, PIER, ZulrahInstanceScript, inside_shrine,
+    BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC, EXIT_SCROLL, HIGH_PRIESTESS, LANDING, PIER,
+    PRIESTESS, SNAKEBOSS_INFO, ZulrahInstanceScript, inside_shrine,
 )
 from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
 from engine.events.event_bus import EventBus
@@ -33,12 +36,16 @@ from engine.game.ground_obj import GroundObjRegistry
 from engine.game.loc_world import LocWorld
 from engine.game.movement import telejump
 from engine.game.npc_world import NpcWorld
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_state import InteractionState
 from engine.routefinder.collision_map import CollisionFlagMap
 from engine.world import WorldState, current_world, world_scope
 from net.browser_server import visible_browser_npc
 from net.player_info import PlayerInfoState
 from net.player_session import PlayerSession
+from tests.fixtures import loaded_dumps, packed_scenery
+from tools.browser_test_config import TEST_CACHE
 
 
 class Shrine:
@@ -174,6 +181,11 @@ class Shrine:
 
 
 class PrivateShrine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.store = VarbitStore()
+        cls.store.defs.update(loaded_dumps().varbit_defs)
+
     def setUp(self):
         self.enterContext(world_scope(WorldState()))
         world = current_world()
@@ -211,7 +223,7 @@ class PrivateShrine(unittest.TestCase):
         player.cur_x, player.cur_z, player.cur_level = PIER
         player.combat = CombatState()
         player.ui = InterfaceState(self.bus)
-        player.varps = Mock(varps={}, flush_changed=lambda: ())
+        player.varps = PlayerVarps(self.store)
         player.stats = {}
         return player
 
@@ -220,8 +232,17 @@ class PrivateShrine(unittest.TestCase):
             self.server.tick += 1
             self.manager.tick_reclaim(self.server.tick)
 
-    def board(self, player, boat=BOARD_ONLY_BOAT, op=1):
+    def reply(self, player, option=-1):
+        interface, child = player.pending_chat.component
+        dialogs._continue_chat(interface, player, child, option)
+
+    def board(self, player, boat=BOAT, op=1):
         self.bus.publish(f"loc_op{op}", boat, session=player, info=dict(x=2214, z=3056))
+        if op == 1:
+            self.assertIsNone(player.private_area)
+            self.assertEqual(player.pending_chat.component, dialogs.CHATMENU_OPTIONS)
+            self.reply(player, 1)
+        self.assertIsNone(getattr(player, "pending_chat", None))
         area = player.private_area
         self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (*LANDING, 0))
         self.assertIsNone(area.region)
@@ -229,6 +250,84 @@ class PrivateShrine(unittest.TestCase):
         self.assertFalse(self.manager.npcs.members(area.id))
         self.regions.allocate.assert_not_called()
         return area
+
+    @unittest.skipUnless(TEST_CACHE, "Requires cache 2796")
+    def test_login_exposes_both_actions_on_the_packed_boat(self):
+        locs, _ = packed_scenery(TEST_CACHE)
+        dispatcher = InteractionDispatcher(None, self.npcs)
+        dispatcher._multiloc_table = build_multiloc_table(locs)
+        self.assertEqual(dispatcher._resolve_multiloc(self.p, BOAT_MULTILOC), BOARD_ONLY_BOAT)
+        self.bus.publish_unbound("session_engine_login", session=self.p)
+        boat = dispatcher._resolve_multiloc(self.p, BOAT_MULTILOC)
+        self.assertEqual(boat, BOAT)
+        self.assertEqual(locs[boat]["ops"], {1: "Board", 2: "Quick-Board"})
+        for op in locs[boat]["ops"]:
+            self.assertTrue(self.bus.contains(f"loc_op{op}", boat))
+
+    def test_quick_board_on_fresh_and_restored_login_preserves_other_varp_bits(self):
+        for saved in (0, 0x01400011, 0x02400011, 0x03400011):
+            with self.subTest(saved=saved):
+                player = self.player()
+                player.varps.set_varp(1117, saved)
+                self.bus.publish_unbound("session_engine_login", session=player)
+                self.assertEqual(player.varps.get_varbit(SNAKEBOSS_INFO), 3)
+                self.assertEqual(player.varps.get_varp(1117), saved | 0x03000000)
+                self.board(player, BOAT_MULTILOC, 2)
+
+    def test_board_decline_movement_or_missing_boat_cancels_trip(self):
+        player = self.p
+        target = Mock()
+        for reason in ("decline", "movement", "removed", "logout"):
+            with self.subTest(reason=reason):
+                player.logged_in = True
+                target.target_is_present.return_value = True
+                self.bus.publish("loc_op1", BOARD_ONLY_BOAT, session=player, info={}, interaction=target)
+                if reason == "movement":
+                    player.cur_x -= 1
+                elif reason == "removed":
+                    target.target_is_present.return_value = False
+                elif reason == "logout":
+                    player.logged_in = False
+                self.reply(player, 2 if reason == "decline" else 1)
+                self.assertFalse(self.manager.sessions or self.manager._scheduled)
+
+    def test_priestess_trip_checks_live_speaker_at_confirmation(self):
+        p = self.p
+        for interrupted in (True, False):
+            npc = self.npcs.spawn(PRIESTESS, 2212, 3057, 0)
+            self.bus.publish("npc_op1", PRIESTESS, session=p, npc=npc)
+            self.reply(p)
+            self.assertEqual(p.pending_chat.choices, 4)
+            self.reply(p, 1)
+            self.assertEqual(p.pending_chat.choices, 2)
+            if interrupted:
+                self.npcs.delete(npc)
+            self.reply(p, 1)
+            if interrupted:
+                self.assertFalse(self.manager.sessions)
+        self.assertEqual((p.cur_x, p.cur_z), LANDING)
+        self.assertFalse(self.manager.npcs.members(p.private_area.id))
+
+    def test_optional_conversations_and_collect_do_not_start_a_fight(self):
+        p = self.p
+        self.bus.publish_unbound("session_engine_login", session=p)
+        high = self.npcs.spawn(HIGH_PRIESTESS, 2192, 3055, 0)
+        self.bus.publish("npc_op1", HIGH_PRIESTESS, session=p, npc=high)
+        for option in (-1, 1, -1, 2, -1):
+            self.reply(p, option)
+        self.assertIsNone(p.pending_chat)
+        npc = self.npcs.spawn(PRIESTESS, 2212, 3057, 0)
+        for kills in (0, 1):
+            p.zulrah_kills = kills
+            self.bus.publish("npc_op1", PRIESTESS, session=p, npc=npc)
+            for option in (-1, 2, -1, 3, -1, 4):
+                self.reply(p, option)
+            self.assertIsNone(p.pending_chat)
+        self.bus.publish("npc_op3", PRIESTESS, session=p, npc=npc)
+        self.assertEqual(p.pending_chat.component, dialogs.MESSAGEBOX_CONTINUE)
+        self.reply(p)
+        self.assertEqual(p.varps.get_varbit(SNAKEBOSS_INFO), 3)
+        self.assertFalse(self.manager.sessions)
 
     def test_identical_tiles_isolate_boss_hazards_scroll_and_loot(self):
         p, q = self.p, self.player()

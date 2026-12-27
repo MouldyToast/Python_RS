@@ -72,7 +72,7 @@ class TeleportTests(unittest.TestCase):
         self.enterContext(patch("engine.game.ground_obj.get_ground_objs", return_value=self.ground))
         combat = Mock(inv_comp=(149, 0), worn_slot_comps={1: (387, 16), 3: (387, 18)})
         server = SimpleNamespace(bus=self.bus, tick=100, packet_registry=PacketHandlerRegistry(),
-                                 persistence_registry=Mock(), combat_system=combat)
+                                 persistence_registry=Mock(), combat_system=combat, npc_world=Mock())
         server.combat_system.equip_ctx = EquipCtx(EquipmentDefs(self.defs), server, None, None, None)
         dialogs.register_dialog_packets(self.bus, server.packet_registry)
         PluginScan("api.inv_plugin").start(self.bus, server)

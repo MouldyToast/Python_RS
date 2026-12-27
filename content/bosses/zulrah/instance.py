@@ -6,15 +6,21 @@ from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from content.drops.npc_drop_table_kill_hook import give_drops
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import Dialogue, choice_dialog
 from api.player_output.output import _send
 from api.player_output.ui_api import mes
+from api.script.script_dsl import on_npc_dialogue
 from .mechanics import FORMS, POSITIONS, ZulrahFight
 from engine.game.teleport import standard_teleport
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
 from net.social_codecs import game_message
 
 
+SNAKEBOSS_INFO = 4391
+SHRINE_ACCESS = 3
+HIGH_PRIESTESS = 1616
+PRIESTESS = 2124
+PRIESTESS_WITH_COLLECT = 2033
 BOARD_ONLY_BOAT = 46241
 BOAT = 46242
 BOAT_MULTILOC = 10068
@@ -81,13 +87,73 @@ class ZulrahInstanceScript(InstanceScript):
     def configure(self, bus, server):
         server.persistence_registry.register(ZulrahKillStats())
         self.fights = {}
+        bus.subscribe_unbound("session_engine_login", self._login)
+        on_npc_dialogue(bus, 1, HIGH_PRIESTESS, server.npc_world, self._high_priestess)
+        on_npc_dialogue(bus, 1, PRIESTESS, server.npc_world, self._priestess)
+        on_npc_dialogue(bus, 3, PRIESTESS, server.npc_world, self._collect)
         for boat in (BOAT, BOAT_MULTILOC):
-            bus.subscribe_if_absent("loc_op2", boat, self._enter_handler)
+            bus.subscribe_if_absent("loc_op2", boat, self._quick_board)
         bus.subscribe_if_absent("loc_op1", EXIT_SCROLL, self._read_exit_scroll)
         bus.subscribe_unbound("instance_ended", self._ended)
         bus.subscribe_unbound("player_death_finish", self._player_death)
         bus.subscribe_unbound("instance_player_leave", self._leave)
         bus.subscribe_unbound("npc_death", self._death)
+
+    def _login(self, session, **_):
+        # Apply after saved varps. Both the boat and the priestess use this transform.
+        session.varps.set_varbit(SNAKEBOSS_INFO, SHRINE_ACCESS)
+
+    def _enter_handler(self, session, info, interaction=None, **_):
+        Dialogue.for_loc(session, interaction).start(self._confirm_trip)
+
+    def _quick_board(self, session, **_):
+        self.on_enter_object(session)
+
+    def _confirm_trip(self, chat):
+        if (yield chat.choice("Travel to Zulrah's shrine?", ("Yes.", "No."))) == 1:
+            self.on_enter_object(chat.session)
+
+    def _high_priestess(self, chat):
+        yield chat.npc("Welcome to Zul-Andra. What brings you to our village?")
+        while True:
+            answer = yield chat.choice("Select an option", (
+                "Tell me about Zulrah.", "I want to offer myself as a sacrifice.", "Goodbye.",
+            ))
+            if answer == 1:
+                yield chat.npc("Zulrah is the serpent of the swamp. "
+                               "We send offerings to its shrine so it will spare our village.")
+            elif answer == 2:
+                yield chat.npc("Then go east to the pier. Priestess Zul-Gwenwynig will send you across the water.")
+                return
+            else:
+                return
+
+    def _priestess(self, chat):
+        # NPC operations use the base id, but only the visible form has a name and chathead.
+        chat.npc_id, chat.name = PRIESTESS_WITH_COLLECT, "Priestess Zul-Gwenwynig"
+        yield chat.npc("The boat is ready. Have you come to face Zulrah?")
+        while True:
+            killed = getattr(chat.session, "zulrah_kills", 0) > 0
+            answer = yield chat.choice("Select an option", (
+                "Take me to the shrine.", "What happens at the shrine?",
+                "I've killed Zulrah." if killed else "Can I come back if I leave?", "Not today.",
+            ))
+            if answer == 1:
+                yield from self._confirm_trip(chat)
+                return
+            if answer == 2:
+                yield chat.npc("You will face Zulrah alone. "
+                               "It rises from the water when you step away from the landing.")
+            elif answer == 3:
+                if killed:
+                    yield chat.npc("And yet the serpent lives. You may face it again whenever you wish.")
+                else:
+                    yield chat.npc("Yes. Use Quick-Board on the boat to sail straight back to the shrine.")
+            else:
+                return
+
+    def _collect(self, chat):
+        yield chat.message("The priestess has no items to return to you.")
 
     def on_enter_object(self, player):
         if self.manager.session_for_player(player) is not None:
