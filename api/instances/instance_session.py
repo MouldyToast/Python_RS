@@ -3,7 +3,7 @@
 Private areas keep live players by name. Copied rooms store names only and
 resolve connected players on demand. Empty rooms may be reclaimed unless
 their settings require immediate destruction. Grace allows loot collection
-before ejection and teardown or a server-owned room reset.
+before ejection and teardown.
 """
 from api.instances.damage_contributions import DamageContributions
 
@@ -13,17 +13,12 @@ GRACE = "grace"
 
 
 class InstanceSession:
-    def __init__(self, inst_id, owner, key, spec, region, access="private",
-                 access_code=None, is_server_owned=False):
+    def __init__(self, inst_id, owner, key, spec, region):
         self.id = inst_id
-        self.owner = owner                  # lowercase username or "@server"
+        self.owner = owner                  # lowercase username
         self.key = key                      # settings key ("kbd", ...)
         self.spec = spec                    # InstanceSettings
         self.region = region                # None on ordinary terrain
-        self.access = access                # "private" | "friends" | "code"
-        self.access_code = access_code      # str when access == "code"
-        self.is_server_owned = is_server_owned
-
         self.death_override = None
         # Shared name-based queries read the live roster without a second set.
         self.players = {} if region is None else None
@@ -73,8 +68,7 @@ class InstanceSession:
             self.occupants.discard(username.lower())
         else:
             self.players.pop(username.lower(), None)
-        if (not self.is_server_owned and
-                not self.occupants and
+        if (not self.occupants and
                 self.state != GRACE and
                 not self.spec.destroy_when_empty):
             self.state = RECLAIM
@@ -98,21 +92,9 @@ class InstanceSession:
         self.arena_expired = True
         return True
 
-    def reset_state(self):
-        """Server-owned room reset after grace expiry."""
-        self.state = ACTIVE
-        self.state_deadline = None
-        self.arena_expired = False
-        self.grace_pending = False
-        self.boss_fight_start_tick = None
-        self.time_warnings_sent.clear()
-        self.grace_warnings_sent.clear()
-        self.damage_contributions.clear()
-
     # --- Queries ------------------------------------------------------
     def is_expired(self, current_tick):
-        return (not self.is_server_owned and
-                self.state == RECLAIM and
+        return (self.state == RECLAIM and
                 not self.occupants and
                 current_tick >= self.state_deadline)
 

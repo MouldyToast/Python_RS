@@ -63,5 +63,5 @@ def process_deaths(server, npc_combat, sessions, finished_deaths):
         except Exception:
             logger.exception("NPC death event failed for %s", npc.index)
         finally:
-            if instance is not None and not instance.spec.respawn_npcs:
+            if instance is not None:
                 manager.npcs.remove(instance, npc)

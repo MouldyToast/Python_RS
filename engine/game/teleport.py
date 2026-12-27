@@ -60,7 +60,11 @@ def land_teleport(session, x, z, level, tele_type=TeleportType.STANDARD, *,
         return False
     if radius:
         x, z = _landing_square(map_loader, x, z, level, radius, getattr(session, "private_area", None))
+    area = getattr(session, "private_area", None)
     telejump(session, x, z, level)
+    if area is not None and area.spec.leave_on_teleport and session.private_area is area:
+        manager = current_world().instance_manager
+        manager.leave(session, area, manager._tick())
     return True
 
 

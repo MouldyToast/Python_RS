@@ -28,7 +28,7 @@ def visible_to(observer, projectile, target):
     """Ordinary-scene projectile visibility follows both ends of the shot."""
     level, x, z = projectile.start_coord
     return (
-        observer.cur_level == level == target.level
+        observer.cur_level == level == getattr(target, "level", projectile.end_coord[0])
         and tile_distance(observer.cur_x, observer.cur_z, x, z) <= 15
         and tile_distance(observer.cur_x, observer.cur_z, target.cur_x, target.cur_z) <= 15
     )

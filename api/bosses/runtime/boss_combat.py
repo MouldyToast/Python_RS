@@ -233,7 +233,7 @@ def _spec_fights_at_range(spec):
     or hand-written): the NPC fights at range when any phase-selectable
     ability fires a Projectile and its selection is not gated on
     WithinMeleeRange. Chromatic dragons (every entry melee-gated)
-    derive melee; metal dragons, wyverns, casters, and KBD derive
+    derive melee; metal dragons, wyverns and casters derive
     standoff."""
     from api.bosses.spec.condition import WithinMeleeRange
     from api.bosses.spec.selector import (
@@ -266,20 +266,21 @@ def _apply_standoff_overlay(spec, npc_ids, npc_combat, source):
     ranged with the spell standoff distance. combat_nvp is untouched;
     attack_style has no other effect for registered NPCs (the legacy
     swing body never runs for them)."""
-    if npc_combat is None or not _spec_fights_at_range(spec):
+    attack_range = spec.stats.attack_range
+    if npc_combat is None or (attack_range is None and not _spec_fights_at_range(spec)):
         return
     from api.npc.combat_npc_defs import NPC_SPELL_ATTACK_RANGE
     overlaid = []
     for npc_id in npc_ids:
         defs = npc_combat.get(npc_id)
-        if defs.attack_style == "melee":
+        if attack_range is not None or defs.attack_style == "melee":
             defs.attack_style = "ranged"
-            defs.attack_range = NPC_SPELL_ATTACK_RANGE
+            defs.attack_range = attack_range or NPC_SPELL_ATTACK_RANGE
             overlaid.append(npc_id)
     if overlaid:
         logger.debug(f"bosses: {source} fights at range - standoff "
                      f"overlay (attack_style=ranged, range="
-                     f"{NPC_SPELL_ATTACK_RANGE}) on ids {overlaid}")
+                     f"{attack_range or NPC_SPELL_ATTACK_RANGE}) on ids {overlaid}")
 
 
 # ---------------------------------------------------------------------------

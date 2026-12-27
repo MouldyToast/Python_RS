@@ -1,96 +1,93 @@
-# content/bosses/kbd/spec.py — port of OpenRune
-# content/bosses/kbd/KingBlackDragon.kt (verified against 2026-07-14
-# shallow clone; sitting 6). Every value verbatim from the Kotlin.
-#
-# RSCM names verified at rev 239: npc.king_dragon=239 (npc.sym),
-# seq.dragon_attack=80, seq.dragon_firebreath_all_attack=81 (seq.sym),
-# spotanim.dragon_ranged_fire_attack=393, _toxic_=394, _ice_=395,
-# _lightning_=396 (spotanim.sym), stat.attack/strength/defence/
-# ranged/magic = 0/2/1/4/6 (stat.sym), projanim.dragonfire =
-# boss_fx registry id 16.
-#
-# Layer-1 data (stats/attributes/weakness) stays in the generated
-# content/npcs boss stub — this file carries behavior only. All four
-# breaths are HitType DRAGONFIRE per the Kotlin (the chromatic type:
-# protect-from-magic and antifire cap every breath, OpenRune-inherited
-# behavior).
-#
-# KingBlackDragonInstance.kt is Scurrius-class instancing — deferred.
+"""King Black Dragon combat shared by the public spawn and personal lairs."""
 
-"""King Black Dragon — hand-written boss spec (sitting 6)."""
+import random
 
-from api.bosses.dsl.boss_dsl import ability, boss, phase, weighted
-from api.bosses.dsl.stat_drain_builder import StatDrainBuilder
-from api.bosses.spec.condition import WithinMeleeRange
-from api.bosses.spec.damage_expr import Roll
-from api.bosses.spec.effect import Freeze, Hit, Poison, Projectile
-from api.bosses.spec.odds import Odds
+from api.bosses.dsl.boss_dsl import boss, phase, rotation
+from api.bosses.runtime.effect_interpreter import NpcRoll
+from api.bosses.spec.damage_expr import Fixed
+from api.bosses.spec.effect import Anim, Hit, Poison, Projectile, Scripted
+from api.combat.combat_commons.combat_effects import freeze
+from api.combat.combat_commons.dragonfire_protection import ANTIFIRE_SHIELDS, antifire_level, wearing_any
+from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MAGIC
+from api.combat.combat_position import edge_distance
+from api.player_output.ui_api import mes
+from api.stats.stats import STAT_HITPOINTS, current_level, set_current_level
+from content.bosses.kbd.instance import KING, spam
+from engine.world import current_world
 
-npc_ids = [239]                 # npc.king_dragon (loader validation;
-                                # registration resolves spec.npc_types)
+npc_ids = [KING]
+FIRE, POISON, ICE, SHOCK = 393, 394, 395, 396
+
+
+def breath_max(special, shield, prayer, tier):
+    if special:
+        return 10 if shield else 15 if prayer else 50
+    if tier >= 2:
+        return 0
+    if shield:
+        return 0 if tier else 15
+    if prayer:
+        return 5 if tier else 20
+    return 50 if tier else 65
+
+
+def breath_messages(player, shield, prayer, tier):
+    if tier >= 2:
+        spam(player, "Your super antifire potion completely protects you from the dragon fire!")
+        return
+    if shield:
+        spam(player, "Your shield absorbs most of the dragon fire!")
+    elif prayer:
+        spam(player, "Your prayers resist some of the dragon fire!")
+    else:
+        mes(player, "You're horribly burnt by the dragon fire!")
+    if tier:
+        spam(player, "Your antifire potion helps to protect you from the dragon's breath!")
+
+
+def breath(effect, kind):
+    player = effect.session
+    shield = wearing_any(player, ANTIFIRE_SHIELDS)
+    prayer = player.varps.get_varbit(VARBIT_PROTECT_MAGIC)
+    tier = antifire_level(player)
+    damage = random.randint(0, breath_max(kind != FIRE, shield, prayer, tier))
+    effect.run(Anim(84))
+    effect.run(Projectile(
+        spotanim=kind, travel=(172, 124, 40, 16, 0, 64, 10), from_centre=True,
+        hit=Hit(Fixed(damage), "typeless"), hit_delay=lambda cycles: (cycles + 29) // 30,
+    ))
+    breath_messages(player, shield, prayer, tier)
+    current_world().bus.publish_unbound("dragonfire_breath", session=player, attacker=effect.npc)
+    if kind == FIRE or not damage or random.randrange(8 if shield or prayer else 2):
+        return
+    if kind == ICE:
+        freeze(player, 10, effect.tick, message="You're chilled to the bone by the dragon's icy breath!")
+    elif kind == POISON:
+        effect.run(Poison(damage=8))
+    elif kind == SHOCK:
+        for stat in player.stats:
+            if stat != STAT_HITPOINTS and current_level(player, stat) > 1:
+                set_current_level(player, stat, max(1, current_level(player, stat) - 2))
+
+
+def attack(effect):
+    kind = getattr(effect.encounter, "next_breath", FIRE)
+    if kind is None:
+        effect.run(Anim(91))
+        effect.run(Hit(NpcRoll(), "melee", delay=1))
+    else:
+        breath(effect, kind)
+    if edge_distance(effect.session, effect.npc) <= 1 and random.randrange(3):
+        effect.encounter.next_breath = None
+    elif random.randrange(2):
+        effect.encounter.next_breath = random.choice((ICE, POISON, SHOCK))
+    else:
+        effect.encounter.next_breath = FIRE
+
 
 spec = boss(
     "npc.king_dragon",
-    stats=dict(attack_rate=4, aggression_radius=8),
-    abilities={
-        "melee": ability(
-            anim="seq.dragon_attack",
-            hit=Hit(Roll(0, 25), "melee"),
-        ),
-        "dragonfire": ability(
-            anim="seq.dragon_firebreath_all_attack",
-            projectile=Projectile(
-                spotanim="spotanim.dragon_ranged_fire_attack",
-                travel="projanim.dragonfire",
-                hit=Hit(Roll(0, 65), "dragonfire"),
-            ),
-        ),
-        "poison_breath": ability(
-            anim="seq.dragon_firebreath_all_attack",
-            projectile=Projectile(
-                spotanim="spotanim.dragon_ranged_toxic_attack",
-                travel="projanim.dragonfire",
-                hit=Hit(Roll(0, 50), "dragonfire"),
-            ),
-            poison=Poison(damage=8, chance=1, out_of=3),
-        ),
-        "freeze_breath": ability(
-            anim="seq.dragon_firebreath_all_attack",
-            projectile=Projectile(
-                spotanim="spotanim.dragon_ranged_ice_attack",
-                travel="projanim.dragonfire",
-                hit=Hit(Roll(0, 50), "dragonfire"),
-            ),
-            freeze=Freeze(ticks=10, chance=1, out_of=3),
-        ),
-        "shock_breath": ability(
-            anim="seq.dragon_firebreath_all_attack",
-            projectile=Projectile(
-                spotanim="spotanim.dragon_ranged_lightning_attack",
-                travel="projanim.dragonfire",
-                hit=Hit(Roll(0, 50), "dragonfire"),
-            ),
-            # Kotlin: attack overrides amount(1); the block defaults
-            # amount(2)/odds(1, 3) are declared AFTER the stat lines
-            # and still apply — StatDrainBuilder resolves at build().
-            stat_drain=StatDrainBuilder()
-            .stat("stat.attack", amount=1, odds=Odds(1, 3))
-            .stat("stat.strength")
-            .stat("stat.defence")
-            .stat("stat.ranged")
-            .stat("stat.magic")
-            .amount(2)
-            .odds(1, 3)
-            .build(),
-        ),
-    },
-    phases={
-        "combat": phase(selector=weighted(
-            ("melee", 3, WithinMeleeRange),
-            ("dragonfire", 3),
-            ("poison_breath", 1),
-            ("freeze_breath", 1),
-            ("shock_breath", 1),
-        )),
-    },
+    stats=dict(attack_rate=4, aggression_radius=8, attack_range=8),
+    abilities={"attack": Scripted(attack)},
+    phases={"combat": phase(selector=rotation("attack"))},
 )

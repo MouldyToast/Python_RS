@@ -40,7 +40,7 @@ class InstanceScript(PluginScript):
                     f"enter={spec.enter_objects} exit={spec.exit_objects}")
 
     def configure(self, bus, server):
-        """Extra subscriptions (op2 peek, custom locs) — override."""
+        """Register additional content handlers."""
 
     # ------------------------------------------------------------------
     # Bus adapters
@@ -53,7 +53,7 @@ class InstanceScript(PluginScript):
 
     # Overridable defaults ------------------------------------------------
     def on_enter_object(self, player):
-        self.enter_public_room(player)
+        raise NotImplementedError
 
     def on_exit_object(self, player):
         self.default_leave_flow(player)
@@ -63,29 +63,6 @@ class InstanceScript(PluginScript):
         done()
 
     # ------------------------------------------------------------------
-    # Flows (OpenRune ProtectedAccess extensions)
-    # ------------------------------------------------------------------
-    def enter_public_room(self, player):
-        """Join the server-owned public room, creating it on first use."""
-        mgr = self.manager
-        if mgr.session_for_player(player) is not None:
-            mgr._mes(player, "You are already inside an instance.")
-            return
-        session = next((s for s in mgr.sessions_for_key(self.key)
-                        if s.is_server_owned), None)
-        if session is None:
-            session = mgr.create_server_owned(self.key)
-            if session is None:
-                mgr._mes(player, "No instance available.")
-                return
-        result = mgr.join(player, session, self._tick(), force_access=True)
-        self.complete_instance_entry(player, result)
-
-    def default_instance_entry(self, session, interaction=None, **_):
-        from api.instances.instance_menus import instance_entry
-
-        instance_entry(self, session, interaction)
-
     def default_leave_flow(self, player):
         mgr = self.manager
         session = mgr.session_for_player(player)
@@ -116,18 +93,5 @@ class InstanceScript(PluginScript):
         else:
             self.enter_transition(player, _enter)
 
-    def peek_public_room(self, player):
-        mgr = self.manager
-        session = next((s for s in mgr.sessions_for_key(self.key)
-                        if s.is_server_owned), None)
-        count = len(session.occupants) if session else 0
-        if count == 0:
-            mgr._mes(player, "The lair is currently empty.")
-        else:
-            plural = "" if count == 1 else "s"
-            verb = "is" if count == 1 else "are"
-            mgr._mes(player, f"There {verb} {count} player{plural} in the lair.")
-
-    # ------------------------------------------------------------------
     def _tick(self):
         return getattr(self.server, "tick", 0)

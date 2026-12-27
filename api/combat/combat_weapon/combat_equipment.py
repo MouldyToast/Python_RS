@@ -77,6 +77,7 @@ from api.combat.combat_weapon.weapon_attack_animations import (
     RangedFightStyle, attack_animation, melee_attack_sound, ranged_fight_style,
     weapon_category, weapon_fight_style, weapon_interface, weapon_interface_speed,
 )
+from api.combat.combat_commons.dragonfire_protection import shield_charges
 from api.combat.ranged.blowpipe import BlowpipeState, DARTS, PIPES
 from api.combat.ranged.crystal_bow import INACTIVE_BOW_OF_FAERDHINEN, stage_bonuses
 from api.combat.ranged.ranged_data import (
@@ -482,6 +483,9 @@ def worn_bonuses(equipment, session):
         if skip_quiver and wearpos == WEARPOS_QUIVER:
             continue
         bonuses = equipment.bonuses(item[0])
+        if wearpos == WEARPOS_LEFTHAND and (charges := shield_charges(item)):
+            for defence in (PARAM_DEFENCE_STAB, PARAM_DEFENCE_SLASH, PARAM_DEFENCE_CRUSH, PARAM_DEFENCE_RANGED):
+                totals[defence] += charges
         pipe = PIPES.get(item[0]) if wearpos == WEARPOS_RIGHTHAND else None
         if pipe is not None:
             state = BlowpipeState.read(item)

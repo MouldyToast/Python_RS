@@ -86,7 +86,6 @@ class Npc:
     death_ticks: int = 0
     killer_ref: object = None
     spawn_generation: int = 0
-    respawn_tick: int | None = field(default=None, init=False)
     _identity: object = field(default_factory=object, init=False, repr=False, compare=False)
     _world: "NpcWorld | None" = field(default=None, init=False, repr=False, compare=False)
     _regen_turn: int = field(default=0, init=False, repr=False, compare=False)
@@ -502,7 +501,6 @@ class NpcWorld:
         for npc in due:
             del self._respawn_queue[npc.index]
             npc.respawn()
-            npc.respawn_tick = self.tick
             self._register(npc)
 
     def exact_move(self, npc, x, z, *, start_cycles=0, end_cycles=30, angle=None):

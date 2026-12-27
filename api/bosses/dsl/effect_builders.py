@@ -190,9 +190,7 @@ def stat_drain(
     chance: int = 1,
     out_of: int = 1,
 ) -> Effect:
-    """Uniform drain across the given "stat.*" names. Kotlin vararg overloads
-    collapse to this one signature; for per-stat overrides use
-    StatDrainBuilder (api.bosses.dsl.stat_drain_builder)."""
+    """Uniform drain across the given stat names."""
     if odds is not None:
         chance, out_of = odds.chance, odds.out_of
     return StatDrain([StatDrainEntry(s, amount, chance, out_of) for s in stats])

@@ -252,7 +252,7 @@ class NpcActivityTests(unittest.TestCase):
         self.assertEqual(select([p]), [])
         self.assertIs(w.get(1), n)
         self.assertFalse(hit.targets(n))
-        self.assertEqual(n.respawn_tick, 2)
+        self.assertEqual((w.tick, n.spawn_generation), (2, 1))
 
     def test_unobserved_death_and_respawn_without_intermediate_sync(self):
         from api.combat.death.npc_death import start_death
@@ -273,7 +273,7 @@ class NpcActivityTests(unittest.TestCase):
         self.assertIs(w.get(1), n)
         self.assertFalse(n.has_extended_info())
         self.assertIsNone(n.render_sequence)
-        self.assertEqual(n.respawn_tick, 3)
+        self.assertEqual((w.tick, n.spawn_generation), (3, 1))
 
     def test_extended_views_and_live_queries_are_independent(self):
         n, w = self.npc, self.world

@@ -241,6 +241,7 @@ class CombatState:
     poison_next_tick: int = 0
     poison_immune_until: int = 0
     venom_immune_until: int = 0
+    teleporting: bool = False
     dying_ticks: int = -1
     death_override: tuple[int, Callable] | None = None
     cast_spell: int = None

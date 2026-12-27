@@ -325,14 +325,15 @@ def _existing_slot(server, bank, obj_id, separate=False):
     return None
 
 
-def bank_place(session, server, bank, banked_id, capacity, *, separate=False):
+def bank_place(session, server, bank, banked_id, capacity, *, separate=False, tab=None):
     existing = _existing_slot(server, bank, banked_id, separate)
     if existing is not None:
         return existing
     if bank.occupied_space() >= capacity:
         return None
 
-    tab = current_tab(session)
+    if tab is None:
+        tab = current_tab(session)
     start, end = tab_range(session, bank, tab)
     for i in range(start, end):
         if bank[i] is None:
@@ -346,10 +347,11 @@ def bank_place(session, server, bank, banked_id, capacity, *, separate=False):
     return end
 
 
-def add_banked_item(session, server, bank, obj_id, amount):
+def add_banked_item(session, server, bank, obj_id, amount, *, tab=None, ignore_capacity=False):
     if not 0 < amount <= MAX_STACK_SIZE:
         return False
-    slot = bank_place(session, server, bank, obj_id, bank_capacity(session))
+    capacity = bank.size if ignore_capacity else bank_capacity(session)
+    slot = bank_place(session, server, bank, obj_id, capacity, tab=tab)
     return _add_stack(bank, slot, obj_id, amount)
 
 

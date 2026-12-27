@@ -1,6 +1,6 @@
 # content/npcs — generated 2026-07-18 by npc_content_generator v5.1
 
-"""King Black Dragon — BOSS. TODO: port from OpenRune (content/bosses/... sitting 6)."""
+"""King Black Dragon — combat in content/bosses/kbd/spec.py."""
 template = "boss"
 spec = None  # hand-written spec in content/bosses/
 npc_ids = [239]
@@ -13,12 +13,11 @@ elemental_weakness = ("water", 50)   # wiki
 stats = {"attack": 240, "strength": 240, "defence": 240, "hitpoints": 240, "magic": 240, "ranged": 1}   # wiki
 bonuses = {"attbns": 0, "strbns": 0, "amagic": 0, "mbns": 0, "arange": 0, "rngbns": 0, "dstab": 40, "dslash": 90, "dcrush": 90, "dmagic": 80, "dlight": 70, "dstandard": 70, "dheavy": 40}   # wiki (cache params win at runtime until file-first refactor)
 slayer = {"xp": 258.0, "category": 'Black Dragons, Bosses', "masters": ['konar', 'nieve', 'duradel']}   # wiki
-poisonous = {"damage": 8}   # wiki — poisons the player on hit
 xp_bonus = 7.5   # wiki
 examine = 'One of the biggest, meanest dragons around.'   # wiki
 
 # anims — scraper db (cache seq match + rsmod toml overrides); source: db
-attack_anim = 80      # dragon_attack
+attack_anim = 91      # dragon_head_attack
 block_anim = 89       # dragon_block
 death_anim = 92       # dragon_death
 death_anim_ticks = 5
@@ -68,12 +67,3 @@ drops = {
     ],
     "brimstone_key_roll": True,   # wiki (deferred hook)
 }
-
-# Uncomment when hand-writing the spec (api/bosses lands at sitting 3):
-# from api.bosses.dsl.boss_dsl import boss, ability, phase, weighted
-# from api.bosses.spec.effect import Anim, Hit, Projectile
-# from api.bosses.spec.condition import WithinMeleeRange
-# from api.bosses.spec.damage_expr import Roll
-#
-# spec = boss(...)
-spec = None  # boss stub — routes legacy until hand-written (startup INFO)

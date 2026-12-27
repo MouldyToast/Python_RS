@@ -208,6 +208,12 @@ def mes(session, text):
     _message(session, text)
 
 
+def spam(session, text):
+    """Send a filterable game message."""
+    from net.social_codecs import game_message
+    _send_now(session, *game_message(text, msg_type=105), "MESSAGE_GAME")
+
+
 def run_client_script(session, script_id, *args):
     _runclientscript(session, script_id, *args)
 

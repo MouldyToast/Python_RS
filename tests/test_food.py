@@ -1890,7 +1890,7 @@ class FoodTests(unittest.TestCase):
         self.server._players[2] = other
         self.toa.on_enter_object(other)
         instance = self.manager.session_for_player(other)
-        result = self.manager.join(self.player, instance, self.server.tick, force_access=True)
+        result = self.manager.join(self.player, instance, self.server.tick)
         self.toa.complete_instance_entry(self.player, result)
         self.assertIn("tester", instance.occupants)
         self.assert_refused(27339)
@@ -3050,11 +3050,9 @@ class FoodTests(unittest.TestCase):
         region_manager = self.manager._regions_backend
         positions = [(p.cur_x, p.cur_z) for p in (self.player, member)]
         bosses = instance.spec.boss_npcs
-        spawns = instance.spec.npc_spawns
         with patch.object(region_manager, "_take_slot", side_effect=InstanceSpaceExhausted):
             self.raid_door(45131, 2)
         self.assertIs(instance.spec.boss_npcs, bosses)
-        self.assertIs(instance.spec.npc_spawns, spawns)
         self.assertIs(instance.region, old)
         self.assertIs(self.manager.session_for_id(instance.id).region, old)
         self.assertTrue(region_manager.is_active(old))

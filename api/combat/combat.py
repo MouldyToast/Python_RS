@@ -97,7 +97,7 @@ class CombatSystem:
     def engage_npc(self, npc, player):
         world = self.server.npc_world
         state = getattr(player, "combat", None)
-        if state is None or state.dying_ticks >= 0 or not getattr(player, "logged_in", True):
+        if state is None or state.teleporting or state.dying_ticks >= 0 or not getattr(player, "logged_in", True):
             return False
         if npc is None or npc.dead or not same_area(player, npc) or world.get(npc.index) is not npc:
             return False
@@ -220,8 +220,9 @@ class CombatSystem:
             if st is None or not getattr(session, "logged_in", True):
                 continue
             try:
-                process_aggression(self.server, self.npc_combat, session, st, tick)
-                process_retaliates(self.server, self.npc_combat, session, st, tick)
+                if not st.teleporting:
+                    process_aggression(self.server, self.npc_combat, session, st, tick)
+                    process_retaliates(self.server, self.npc_combat, session, st, tick)
                 apply_pending_hits(self.server, self.npc_combat,
                                    self.seq_durations, session, st, tick, toxins=self.npc_toxins)
             except Exception:
@@ -235,7 +236,7 @@ class CombatSystem:
             logger.exception("NPC toxin phase failed")
 
         for session, st in ready:
-            if st.dying_ticks >= 0 or not getattr(session, "logged_in", True):
+            if st.teleporting or st.dying_ticks >= 0 or not getattr(session, "logged_in", True):
                 continue
             try:
                 npc_combat_tick(self.server, self.equipment, self.npc_combat,
@@ -246,7 +247,7 @@ class CombatSystem:
     def process_player_combat_queue(self, session, tick):
         """Run player retaliation and land incoming hits before interaction."""
         st = getattr(session, "combat", None)
-        if st is None:
+        if st is None or st.teleporting:
             return
         process_player_retaliate(self.server, self.equipment,
                                 self.npc_combat, session, st, tick)

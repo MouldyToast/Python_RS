@@ -208,15 +208,10 @@ register_settings(InstanceSettings(
     region_ids=[14160],             # initial room = Nexus
     enter_coord=NEXUS_ENTER,
     exit_coord=LOBBY_EXIT,
-    fee=0,
     max_players=8,
     multiway=True,
     destroy_when_empty=True,
     boss_npcs=[],                   # patched per room by controller
-    npc_spawns=[],                  # patched per room by controller
-    spawn_on_first_join=False,
-    boss_name="Tombs of Amascut",
-    description="An ancient tomb beneath the Jaltevas Pyramid.",
     enter_objects=(LOC_LOBBY_ENTRY,),
     exit_objects=(),                 # exit handled by in-room loc wiring
 ))
@@ -491,8 +486,7 @@ class ToaInstanceScript(InstanceScript):
         if party is None:
             owned = mgr.session_owned_by(self.key, mgr._pid(player))
             if owned is not None:
-                result = mgr.join(player, owned, self._tick(),
-                                  force_access=True)
+                result = mgr.join(player, owned, self._tick())
             else:
                 result = mgr.create(player, self.key, self._tick())
             self.complete_instance_entry(player, result)
@@ -529,15 +523,14 @@ class ToaInstanceScript(InstanceScript):
                 if member is None:
                     continue
                 join_result = mgr.join(member, inst_session,
-                                       self._tick(), force_access=True)
+                                       self._tick())
                 self.complete_instance_entry(member, join_result)
         else:
             leader_session = mgr.session_owned_by(self.key, party.leader)
             if leader_session is None:
                 mgr._mes(player, "Your party leader has not entered yet.")
                 return
-            result = mgr.join(player, leader_session, self._tick(),
-                              force_access=True)
+            result = mgr.join(player, leader_session, self._tick())
             self.complete_instance_entry(player, result)
 
     def _on_player_join(self, player, key, instance_id, **_):

@@ -191,6 +191,7 @@ class Projectile(Effect):
     #   specs port unchanged.
     # Optional resolver called with (source NPC, target session).
     source_tile: Callable[[Npc, PlayerSession], tuple[int, int]] | None = None
+    from_centre: bool = False  # Actor lock-on with flight time measured from its centre.
     hit_delay: int | Callable[[int], int] | None = None  # Server ticks, independent of client travel cycles.
     on_hit_queued: Callable[[EffectInterpreter, IncomingHit], None] | None = None
 

@@ -30,7 +30,7 @@ class RoomReplacement(TestCase):
         self.script = ToaInstanceScript()
         self.script.manager = self.manager
         spec = InstanceSettings("toa", [257], enter_coord=(65, 65), exit_coord=(3200, 3200, 0))
-        s = self.session = self.manager._allocate_session("owner", spec, "friends")
+        s = self.session = self.manager._allocate_session("owner", spec)
         self.old = s.region
         s.toa_raid = RaidState([0, 0, 0], 0, ["owner", "guest"])
         s.toa_raid.current_room = "nexus"

@@ -15,7 +15,7 @@ def format_duration(ticks):
 
 
 def tracks_kill_time(session):
-    return (not session.is_server_owned and session.spec.record_kill_time
+    return (session.spec.record_kill_time
             and session.spec.max_players <= INSTANCE_KILL_TIMER_MAX_PLAYERS)
 
 
@@ -24,14 +24,11 @@ def start(session, npc, tick):
         session.boss_fight_start_tick = tick
 
 
-def complete(session, npc, tick, players, bests, mes):
+def complete(session, tick, players, bests, mes):
     if not tracks_kill_time(session):
         return
-    # Natural returns reuse the NPC without going through InstanceNpcs.spawn.
     start_tick = session.boss_fight_start_tick
     session.boss_fight_start_tick = None
-    if start_tick is None and session.spec.respawn_npcs:
-        start_tick = npc.respawn_tick
     if start_tick is None:
         return
     damage = session.damage_contributions

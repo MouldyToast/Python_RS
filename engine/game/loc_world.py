@@ -255,7 +255,9 @@ class _ZoneChanges(UserDict):
             del self.zones[zone]
 
     def in_zone(self, zone):
-        return {key: self.data[key] for key in self.zones.get(zone, ())}
+        # A zone reset already restores the original map placements.
+        return {key: entry for key in self.zones.get(zone, ())
+                if (entry := self.data[key]) and not entry.get("restored_base")}
 
 
 def locs_for(actor, base):
@@ -468,8 +470,15 @@ class LocWorld:
         if shape is None:
             return None
 
+        key = (x, z, level, self._shape_to_layer(shape))
+        previous = self._changes.get(key)
+        base = previous is None or previous.get("restored_base")
+
         def restore(_):
             self.place_loc(x, z, level, original, shape, angle)
+            # Keep the fresh placement identity and the add for live viewers.
+            if base:
+                self._changes[key]["restored_base"] = True
 
         self.remove_loc(x, z, level, original, shape, angle)
         self.place_loc(x, z, level, replacement, shape, angle, duration=duration, on_despawn=restore)
