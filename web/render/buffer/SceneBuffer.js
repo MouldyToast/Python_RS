@@ -187,11 +187,14 @@ export function createModelInfoTextureData(commands) {
 
 // Ground items and instance sources use nine floats and source texture IDs
 // until their texture slots are known. Both rest and animated corners use this layout.
-function appendSourceCorner(target, model, face, corner, textureIds, x, y, z, ys) {
+function sourceLayer(model, face, bands) {
+    return model.faceRenderLayers?.[face] ?? bands?.[model.faceRenderPriorities[face] & 255] ?? 0;
+}
+
+function appendSourceCorner(target, model, face, corner, textureIds, x, y, z, ys, priority) {
     const vertex = (corner === 0 ? model.indices1 : corner === 1 ? model.indices2 : model.indices3)[face];
     const color = model.faceColors3[face] === -1 || !corner ? model.faceColors1[face] :
         corner === 1 ? model.faceColors2[face] : model.faceColors3[face];
-    const priority = model.faceRenderLayers?.[face] ?? model.faceRenderPriorities?.[face] ?? model.priority ?? 0;
     const transparency = model.faceAlphas?.[face] ?? 0;
     const alpha = transparency === -1 ? 253 : transparency & 255;
     const texture = model.faceTextures?.[face] ?? -1;
@@ -206,12 +209,14 @@ function appendSourceCorner(target, model, face, corner, textureIds, x, y, z, ys
 export class SceneBuffer {
     addModelVertices(model, offsetX, height, offsetZ, vertices, alphaVertices, textureIds, doubleSided = false) {
         const ys = model.contourVerticesY ?? model.verticesY;
+        const bands = model.faceRenderPriorities && VertexBuffer.packedPriorities(model.faceRenderPriorities);
         for (const [transparent, target] of [[false, vertices], [true, alphaVertices]]) {
             const faces = getModelFacesFiltered(model, this.transparentTextures, transparent, this.faceScratch);
             for (const {index} of faces) {
+                const priority = sourceLayer(model, index, bands);
                 for (let i = 0; i < (doubleSided ? 6 : 3); i++) {
                     appendSourceCorner(target, model, index, i < 3 ? i : 5 - i, textureIds,
-                        offsetX - 4096, height + 192, offsetZ - 4096, ys);
+                        offsetX - 4096, height + 192, offsetZ - 4096, ys, priority);
                 }
             }
         }
@@ -341,7 +346,26 @@ export class SceneBuffer {
         this.vertexBuf.words.set(fragment.vertices, vertexOffset * 3);
         this.vertexBuf.count += fragment.vertexCount;
         this.indices.appendRebased(fragment.indices, vertexOffset - fragment.indexBase);
-        this.appendCommands(this.placementCommands(fragment.commands, indexOffset * 4), models);
+        const lists = this.placementCommands(fragment.commands, indexOffset * 4);
+        // Pre-depth-ordering fragments have zeroed rest headers. Reuse their
+        // geometry and recover just those commands from the matched placements.
+        for (const pass of ["opaque", "alpha"]) {
+            const ranges = lists[pass].ungrouped;
+            if (!ranges.length) continue;
+            let i = 0;
+            for (const loc of lists.animatedLocations) {
+                if (!(pass === "opaque" ? loc.opaqueCount : loc.translucentCount)) continue;
+                const {drawId} = ranges[i++].native;
+                const header = lists.sceneryCommands[drawId].instances[0];
+                if (header.priority) continue;
+                const {level, priority, planeCullLevel} = models[loc.index];
+                if (lists.sceneryCommands === fragment.commands.sceneryCommands) {
+                    lists.sceneryCommands = lists.sceneryCommands.slice();
+                }
+                lists.sceneryCommands[drawId] = {instances: [{...header, level, priority, planeCullLevel}]};
+            }
+        }
+        this.appendCommands(lists, models);
         return {vertexOffset, vertexCount: fragment.vertexCount, indexOffset, indexCount: fragment.indices.length,
             commands: fragment.commands};
     }
@@ -368,10 +392,8 @@ export class SceneBuffer {
         if (!elements) return;
         const drawId = this.sceneryCommands.length;
         const contoured = !!instances;
-        // Rest-pose fallbacks already have a placement selector on their range.
-        const header = span ? {level: 0, priority: 0, planeCullLevel: 0} : first;
-        instances ??= [{sceneX: 0, sceneZ: 0, heightOffset: 0, level: header.level, priority: header.priority,
-            planeCullLevel: header.planeCullLevel, interactId: 0xffff}];
+        instances ??= [{sceneX: 0, sceneZ: 0, heightOffset: 0, level: first.level, priority: first.priority,
+            planeCullLevel: first.planeCullLevel, interactId: 0xffff}];
         this.sceneryCommands.push({instances});
         const native = {drawId, offset, elements, instanceCount: instances.length, contoured, segments};
         const {min, max, scroll} = bounds;
@@ -698,10 +720,12 @@ export class SceneBuffer {
             const start = range[0] / 4;
             const span = spans.get(indices[start]);
             const {model, faces, vertexOffset} = span;
+            const bands = model.faceRenderPriorities && VertexBuffer.packedPriorities(model.faceRenderPriorities);
             for (let i = start; i < start + range[1]; i++) {
                 const local = indices[i] - vertexOffset;
                 const face = faces[Math.floor(local / 3)], corner = local % 3;
-                appendSourceCorner(vertices, model, face, corner, textureIds, 0, 0, 0, model.verticesY);
+                appendSourceCorner(vertices, model, face, corner, textureIds, 0, 0, 0, model.verticesY,
+                    sourceLayer(model, face, bands));
             }
             return [first, range[1]];
         }

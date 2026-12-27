@@ -1,7 +1,8 @@
 const NEAR = 0.25;
 const FAR = 160;
 const FOCAL = 1 / Math.tan(Math.PI / 8);
-export const PROJECTION_DEPTH_OFFSET = -2 * FAR * NEAR / (FAR - NEAR);
+export const PROJECTION_DEPTH_SCALE = (FAR + NEAR) / (FAR - NEAR);
+const PROJECTION_DEPTH_OFFSET = -2 * FAR * NEAR / (FAR - NEAR);
 
 function dot(a, b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -17,7 +18,7 @@ export function cameraView(orbit, target, aspect) {
     const up = [-sx * sp, cp, -cz * sp];
     const eye = target.map((value, i) => value - forward[i] * distance);
     const fx = FOCAL / aspect;
-    const depthScale = (FAR + NEAR) / (FAR - NEAR);
+    const depthScale = PROJECTION_DEPTH_SCALE;
     const matrix = new Float32Array([
         right[0] * fx, up[0] * FOCAL, forward[0] * depthScale, forward[0],
         right[1] * fx, up[1] * FOCAL, forward[1] * depthScale, forward[1],

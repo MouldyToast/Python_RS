@@ -93,6 +93,7 @@ def renderer_probe(route):
                 const start = offset / 4, end = start + count;
                 const before = Math.min(end, omit.first);
                 const after = Math.max(start, omit.first + omit.count);
+                if (start <= omit.first && end >= omit.first + omit.count) omit.suppressed = true;
                 if (before > start) gl.drawElements(mode, before - start, type, offset);
                 if (after < end) gl.drawElements(mode, end - after, type, after * 4);
             }
@@ -148,7 +149,7 @@ def renderer_probe(route):
     marker = "const grounding = slot ?? actorGrounding(actor, offset,"
     assert source.count(marker) == 1
     source = source.replace(marker, "if (npcMesh && actor.id === 7 && window.hideNpc) return;\n" + marker)
-    marker = "function animate(now) {"
+    marker = "function draw(now, level) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
         const probeCamera = {...controls.orbit};
@@ -178,7 +179,7 @@ def renderer_probe(route):
         window.capturePlayer = key => {
             const base = playerRenderer.resolveRenderableAppearance(local);
             if (base?.appearance !== key) return;
-            draw(1000);
+            draw(1000, renderer.getPlayerRawPlane());
             return canvas.toDataURL();
         };
         window.npcOwnerCapture = () => {
@@ -188,7 +189,7 @@ def renderer_probe(route):
             const now = performance.now();
             for (const hide of [false,true,false]) {
                 window.hideNpc = hide;
-                draw(now);
+                draw(now, renderer.getPlayerRawPlane());
                 result.push(canvas.toDataURL());
             }
             return result;
@@ -199,7 +200,7 @@ def renderer_probe(route):
             const t = epoch ?? track.started;
             const capture = (time, hide) => {
                 window.hideFire = hide;
-                draw(time);
+                draw(time, renderer.getPlayerRawPlane());
                 return canvas.toDataURL();
             };
             const times = [t+1, t+141];
@@ -280,7 +281,7 @@ def renderer_probe(route):
                 controls.orbit.pitch = 1.25;
                 const frames = [false, true, false].map(hidden => {
                     renderer.osrsClient.setRoofsHidden(hidden);
-                    draw(5000);
+                    draw(5000, renderer.getPlayerRawPlane());
                     return {plane: renderer.roofPlaneLimit, url: canvas.toDataURL()};
                 });
                 return {frames, placements, floorPlanes, fireplacePlanes};
@@ -298,7 +299,7 @@ def renderer_probe(route):
             if (query) gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
             for (let i=0; i<8; i++) {
                 const start = performance.now();
-                draw(5000);
+                draw(5000, renderer.getPlayerRawPlane());
                 samples.push(performance.now()-start);
             }
             if (query) gl.endQuery(ext.TIME_ELAPSED_EXT);
@@ -315,12 +316,32 @@ def renderer_probe(route):
             }
             return {submitMs:samples.sort((a,b)=>a-b)[4], finishMs, gpuMs};
         };
-        window.captureTile = omit => {
+        window.captureTile = (omit, pixelsOnly = false) => {
             window.omit = omit;
-            draw(5000);
+            draw(5000, renderer.getPlayerRawPlane());
             const pixels = new Uint8Array(canvas.width * canvas.height * 4);
             gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-            return {pixels, url: canvas.toDataURL()};
+            return pixelsOnly ? pixels : {pixels, url: canvas.toDataURL()};
+        };
+        // 20655 fully covers the two terrain triangles beneath it. Suppressing
+        // only those triangles must be invisible at every sampled camera angle.
+        window.checkStrongholdFloor = () => {
+            const range = tileRange([1860, 5242]);
+            let views = 0;
+            for (const pitch of [0.5, 1, 1.4]) for (let i = 0; i < 8; i++) {
+                Object.assign(controls.orbit, {yaw: i * Math.PI / 4, pitch, distance: 6});
+                const normal = captureTile(null, true);
+                range.suppressed = false;
+                const hidden = captureTile(range, true);
+                const restored = captureTile(null, true);
+                if (!range.suppressed) throw Error("Stronghold floor control missed the terrain draw");
+                for (let j = 0; j < normal.length; j++) {
+                    if (normal[j] !== restored[j]) throw Error("Stronghold floor did not restore");
+                    if (normal[j] !== hidden[j]) throw Error("Terrain visible under 20655 at pitch " + pitch + ", yaw " + i);
+                }
+                views++;
+            }
+            return views;
         };
         """ + marker)
     route.fulfill(response=response, body=source)
@@ -520,6 +541,8 @@ def capture(cache, output, chromium, smooth_terrain=False):
                     client.applyServerPacket(packet, performance.now(), 0);
                     await window.pendingInstall;
                 }""", {"type":kind, "bytes":base64.b64encode(data).decode()})
+                if rotation is None:
+                    page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
             capture_tile(page, output, name, tile)
             if rotation is not None:
                 # The rotated castle wall is between the default camera and the flower.
@@ -645,9 +668,15 @@ def capture(cache, output, chromium, smooth_terrain=False):
             if (client.renderer.instanceActive || client.npcEcs.actors.get(7).ownerMapId != null)
                 throw Error("Cancelled replacement reclaimed the scene");
         }""", [packet, normal_packet])
+        page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
         capture_tile(page, output, "cancelled-replacement-exit", [3212, 3202])
         page.close()
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
+        page = open_terrain_page(browser, port, smooth_terrain, [1860, 5241])
+        views = page.evaluate("() => checkStrongholdFloor()")
+        assert views == 24
+        print(json.dumps(dict(strongholdFloorViews=views)), flush=True)
+        page.close()
         for tile, water_faces in [([3247, 3165], 2), ([3228, 3272], 1)]:
             page = open_terrain_page(browser, port, smooth_terrain, tile)
             capture_tile(page, output, f"shoreline-{tile[0]}-{tile[1]}", tile, water_faces=water_faces)

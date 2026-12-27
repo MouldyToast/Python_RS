@@ -241,3 +241,24 @@ test("closing or failing mid-chunk restores parent lists, typed cursors and vert
     writer.addModelAnimFrame(model(1), false);
     assert.deepEqual(writer.indices.toArray(), [0,1,2,0,1,2]);
 });
+
+test("ground items and static and animated instance sources keep TSPS face bands on both passes", () => {
+    const mesh = model(4);
+    mesh.faceRenderPriorities = Int8Array.of(4, 5, 8, 9);
+    mesh.faceAlphas.set([0, 0, 128, 128]);
+    const buf = new SceneBuffer();
+    const opaque = [], alpha = [];
+    const bands = vertices => Array.from({length: vertices.length / 27}, (_, i) =>
+        Math.floor(vertices[i * 27 + 8] * 8) & 7);
+    buf.addModelVertices(mesh, 0, 0, 0, opaque, alpha, new Set());
+    assert.deepEqual(bands(opaque), [4, 5]);
+    assert.deepEqual(bands(alpha), [6, 7]);
+    const frames = [buf.addModelAnimFrame(mesh, false)], framesAlpha = [buf.addModelAnimFrame(mesh, true)];
+    const anim = buf.packLocFrames({indices: buf.indices.view(), models: buf.models}, {frames, framesAlpha});
+    assert.deepEqual(bands(anim.vertices), [4, 5, 6, 7]);
+    delete mesh.faceRenderPriorities;
+    mesh.priority = 6;
+    opaque.length = 0;
+    buf.addModelVertices(mesh, 0, 0, 0, opaque, [], new Set());
+    assert.deepEqual(bands(opaque), [0, 0], "a single model priority is not a face band");
+});

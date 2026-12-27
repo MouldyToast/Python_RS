@@ -15,7 +15,7 @@ import { BuildSteps, finishBuild } from "../../common/utils/BuildSteps.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { NULL_DRAW_RANGE } from "../DrawRange.js";
-import { isRoofLocModelType, isDoorLocType, isLowDetail, getLocPlaneCullLevel, getSceneLocs, isLowDetailInstanceLoc, markRoofGeometry } from "../loc/SceneLocs.js";
+import { locPriority, isRoofLocModelType, isDoorLocType, isLowDetail, getLocPlaneCullLevel, getSceneLocs, isLowDetailInstanceLoc, markRoofGeometry } from "../loc/SceneLocs.js";
 import { recordVarReads } from "../../game/worker/MapSquareCache.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
@@ -593,7 +593,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                     model, sceneX, sceneZ, sceneHeight, heightOffset: 0, level: mapLevel, planeCullLevel, roofTile,
                     animated, placementIndex: index, partCount: record.parts.length, lowDetail,
                     chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
-                    interactId: id, interactType: 1, priority: shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1,
+                    interactId: id, interactType: 1, priority: locPriority(shape),
                     doubleSided: isRoofLocModelType(shape), groundConforming: type.groundConforming,
                     forceMerge: !!type.contourLimit || (type.groundConforming && !type.contourGround),
                     contourGround: type.contourGround ? ContourGroundType.VERTEX : ContourGroundType.CENTER_TILE,
@@ -1181,7 +1181,7 @@ export class SdMapDataLoader {
                     level: Math.max(0, plane - Number(!!bridge)),
                     frame: 0, skeletal: group.skeletal, seqId: entity.seqId};
                 parts.push({...range, ...group, key, geometryKey, locsAnimated: [loc], offset,
-                    groundPlane, preparedOrigin, randomStart: entity.seqRandomStart,
+                    groundPlane, depthLayer: plane + (locPriority(shape) & 7), preparedOrigin, randomStart: entity.seqRandomStart,
                     usesScrollingTexture: group.geometry.usesScrollingTexture,
                     bounds: placedBounds(group.geometry.bounds, offset, groundPlane)});
             }
@@ -1459,7 +1459,8 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         const square = squares.get([x >> 6, z >> 6].join(","));
         const roofTile = [x & 63, z & 63];
         const {planeCullLevel, width, length} = render;
-        const roof = {roofTile, planeCullLevel, width, length, shape: placement.type};
+        const roof = {roofTile, planeCullLevel, width, length, shape: placement.type,
+            depthLayer: placement.heightLevel + (render.priority & 7)};
         const group = square.locAnimations ??= [];
         const [offsetX, offsetZ] = modelOrigin(placement, render, part, ...roofTile);
         const offset = [offsetX / 128 - 32, -placement.centerHeight / 128 - 1.5, offsetZ / 128 - 32];

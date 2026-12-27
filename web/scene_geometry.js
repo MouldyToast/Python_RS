@@ -58,6 +58,15 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
     // model needs per-face ordering.
     const mergedFacePriorities = restMeshes.some(mesh => mesh.facePriorities != null ||
         (mesh.priority ?? 0) !== (restMeshes[0].priority ?? 0));
+    // Match the bands of the merged model. Live NPCs and effects already
+    // have one merged mesh, so they reuse the cached table across poses.
+    let bands;
+    if (mergedFacePriorities && !restMeshes.every(mesh => mesh.faceRenderLayers || mesh.renderLayer !== undefined)) {
+        const priorities = restMeshes.length === 1 ? restMeshes[0].facePriorities :
+            restMeshes.flatMap(mesh => Array.from({length: mesh.faces.length / 4},
+                (_, i) => mesh.facePriorities?.[i] ?? mesh.priority ?? 0));
+        bands = VertexBuffer.packedPriorities(priorities);
+    }
     const hasScale = scale[0] !== 128 || scale[1] !== 128;
     for (const [index, mesh] of meshes.entries()) {
         const points = mesh.vertices.map((value, index) => {
@@ -81,11 +90,12 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
             const face = i / 4;
             const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
             const renderLayer = rest.faceRenderLayers?.[face] ?? rest.renderLayer;
-            const priority = renderLayer === undefined ? VertexBuffer.compressPriority(mergedFacePriorities ? cachePriority : 0)
+            const priority = renderLayer === undefined ? (bands?.[cachePriority & 255] ?? 0)
                 : Math.max(0, Math.min(7, renderLayer));
             const definition = rest.materials?.[face];
             const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;
-            const material = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+            const transparency = opacity === 255 ? rest.faceDecalRanks?.[face] ?? 0 : 255 - opacity;
+            const material = layer + (priority & 7) / 8 + transparency / 2048;
             const uvs = layer < 0 ? undefined : textureCoordinates(rest.vertices,
                 [mesh.faces[i] * 3, mesh.faces[i + 1] * 3, mesh.faces[i + 2] * 3], definition.slice(1), false);
             for (let corner = 0; corner < 3; corner++) {

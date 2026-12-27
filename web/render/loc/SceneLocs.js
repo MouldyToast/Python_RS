@@ -4,6 +4,10 @@ import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
 const doorNames = ["door", "gate", "trapdoor", "portcullis", "grill"];
 const doorActions = new Set(["open", "close", "unlock", "lock"]);
 
+export function locPriority(shape) {
+    return shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1;
+}
+
 export function isDoorLocType(locType) {
     if ((locType.seqId ?? -1) !== -1) return false;
     const name = locType.name?.toLowerCase() ?? "";
@@ -112,7 +116,7 @@ export function getSceneLocs(scene) {
             const nudge = decoration ? wallDecorationNudge(type, rotation) : [0, 0];
             const [dx, dz] = decoration ? wallDecorationOffset(type, rotation, tile.wall ? displacement(tile.wall) : 16) : [0, 0];
             result.set(loc, {logicalLevel, planeCullLevel, width, length,
-                priority: type === 22 ? 3 : decoration ? 10 : 1,
+                priority: locPriority(type),
                 sceneX: (x << 7) + (width << 6) + shift[0] + nudge[0],
                 sceneZ: (y << 7) + (length << 6) + shift[1] + nudge[1], dx, dz});
         }

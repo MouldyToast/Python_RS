@@ -762,3 +762,33 @@ test("VIS_BELOW keeps cached roof models and animated scenery visible across roo
     assert.deepEqual(loader.buildGeometry(input).sceneryDrawRanges, mesh.sceneryDrawRanges);
     assert.equal(pack.mock.callCount(), 1);
 });
+
+test("a recovered legacy rest pose keeps both draw headers without repacking the fragment", t => {
+    const input = buildInput([[2, 2, 1]]);
+    input.scene.planes[0].locations[0].push(2, 3);
+    Object.assign(input, {allPlanes: true, scrollingLayers: new Set()});
+    input.scene.models[2] = {...model, faces: [...model.faces, ...model.faces], faceOpacities: {1: 128}};
+    input.scene.planes[3].renderFlags = {[2 * 64 + 1]: 8};
+    const loader = new SdMapDataLoader();
+    const pack = t.mock.method(SceneBuffer.prototype, "buildChunk");
+    const mesh = loader.buildGeometry(input);
+    const chunks = getSceneChunkCache(loader).chunksOf(lumbridge);
+    function headers(data) {
+        const words = data.nativeScenery.modelTextureData;
+        return [data.sceneryDrawRanges, data.sceneryDrawRangesAlpha].map(tier => {
+            const offset = words[tier.ungrouped[0].native.drawId * 4] * 4;
+            return [words[offset] >>> 14, words[offset + 2] & 7, words[offset + 2] >> 6 & 3];
+        });
+    }
+    assert.deepEqual(headers(mesh), [[3, 1, 0], [3, 1, 0]]);
+    for (const {fragment} of chunks.values()) {
+        for (const cmd of fragment.commands.sceneryCommands) {
+            Object.assign(cmd.instances[0], {level: 0, priority: 0, planeCullLevel: 0});
+        }
+    }
+    const recovered = loader.buildGeometry(input);
+    assert.deepEqual(headers(recovered), headers(mesh));
+    assert.deepEqual(recovered.nativeScenery.vertices, mesh.nativeScenery.vertices);
+    assert.deepEqual(recovered.nativeScenery.indices, mesh.nativeScenery.indices);
+    assert.equal(pack.mock.callCount(), 1);
+});

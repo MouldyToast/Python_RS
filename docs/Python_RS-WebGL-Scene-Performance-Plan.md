@@ -12,6 +12,69 @@
 
 **Start after the three-stage instance plan passes.** Its accepted build becomes the first control. Reproduce the findings below on that build before editing. If it already resolves one, retain the proof and regression case and omit the redundant change. The first trace is a scenery update arriving immediately before [setMapManager](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/WebGLOsrsRenderer.js#L197).
 
+## Scene depth ordering
+
+Renderer checkpoint independent of the performance stages. Control
+`dddc6cbfc3d415828d5b0256dee886eb6f428ad0`, TSPS
+[`ed7412a75651ac54c7fec90a9773fac13285fbd8`](https://github.com/RSPSApp/tsps/blob/ed7412a75651ac54c7fec90a9773fac13285fbd8/client/render/shaders/main.vert.glsl#L157-L179).
+
+The comparison used revision 243 and cache 2796. Stage 2E landed as
+`688cd1bb41d417ac759652cd485d621e0b94e33d` during verification, with no
+renderer changes. The full suite includes that commit.
+
+| Draw | Depth rule |
+|---|---|
+| Terrain | Use the draw level, including linked and VIS_BELOW surfaces. Keep source planes for heights, LOD and picks. Only coalesce compatible ranges. |
+| Scenery and ground items | Move view Z towards the camera by `0.001 × (plane + (model priority & 7) + face band)`. Floor decorations use 3, wall decorations and item stacks use 10, other locs use 1. Items use the bridge-aware sample plane. |
+| Effects | Use the [projectile bias](https://github.com/RSPSApp/tsps/blob/ed7412a75651ac54c7fec90a9773fac13285fbd8/client/render/shaders/includes/priority-depth.glsl) of 0.015 per band plus 0.01 for band 7. The fishing cape water surface uses layer 1. |
+| Actors | NPCs keep their plane and floor treatment. Players retain screen position, with ordered torso trim and up to three additional opaque decal ranks on worn equipment. Preserve the [sailing helm occlusion exception](TSPS-NPC-upgrade-plan.md) for hands, sleeves and feet. |
+
+Python_RS combines its view and projection matrices. Subtracting the projected
+view-depth shift from clip Z and W handles decks and the main world alike.
+Both passes read packed placement headers directly. Separate draws select
+the layer per batch, animation or stack, including after alpha sorting.
+Instance and ground-item vertices use the same per-model face bands as
+packed scenery. Older completed animations retain the shape and plane in
+their key. Recovered 8×8 fragments with empty rest-pose headers take the
+layer from the matched placement without changing their vertex or index
+buffers. No cache version change, new worker job or geometry invalidation
+is needed for depth ordering.
+
+### Depth verification
+
+- Chromium 149 with SwiftShader, 24-bit depth, 512×512 isolated geometry,
+  eight yaws and three pitches. At (1860, 5242, 0) terrain won 15,208
+  covered samples in 20 of 24 control views and zero in the candidate.
+  Both builds had zero at the sampled house grass decoration (1804, 5699, 0).
+- In the full scene, standing at (1860, 5241, 0), suppressing only the two
+  terrain triangles under decoration 20655 changed 16,836 pixels across
+  21 of 24 control views. The candidate changed zero pixels in all 24.
+  Every restored frame matched. The cache-2796 profiler also passed with smooth terrain enabled.
+  Index counts, buffer sizes and per-view scenery submissions matched.
+  Five eight-draw GPU timer samples after warmup ranged from 14.64 to
+  18.08 ms (median 17.60) on the control and 13.02 to 23.15 ms (median
+  15.67) on the candidate. The candidate had the slower worst sample.
+- Direct cache comparisons of all face layers and decal ranks matched TSPS
+  for 12 player appearances, including helm and cape together, Lederhosen
+  trim, a shield and a banner. The WebGL regression reads clip coordinates
+  and opacity from the linked production shader using transform feedback.
+- `python -m tools.verify --full` passed 527 Node tests, 2,535 regular
+  Python tests and the live login sequence, with zero skips.
+- `python -m tools.profile_terrain_draw` used the same updated draw hook,
+  raw player plane and return-to-world readiness checks on both builds.
+  All 11 captures kept identical index ranges, upload sizes and indexed
+  scenery submission counts. Checks covered ordinary and rotated scenes,
+  fireplace animation, roof toggles, NPC ownership, interrupted replacement,
+  cold instance entry and exit, shorelines and equipment reversal.
+- Each timing below is one eight-draw GPU query on a software renderer.
+  Ordinary, rotated and cold instance timings in ms went from 54.46 to 50.19,
+  2.97 to 3.08 and 6.44 to 5.43 respectively. These samples do not establish
+  a performance improvement or Windows acceptance.
+- Windows follow-up covers camera rotation at the Stronghold floor and the
+  reported house floor, the south Pyramid Plunder door at (3288, 2789, 0),
+  deck equipment, bridges and LOD boundaries. The door keeps its cache
+  orientation. The sampled grass did not reproduce the reported house issue.
+
 ## Reference and boundaries
 
 The original [WebGL investigation](Python_RS-WebGL-Investigation-and-Replacement-Plan.md) supplies the scenery and login evidence in §§5–6, shared responsibilities and unresolved causes in §§7–8, remaining work in §9 and acceptance rules in §10. [Instance implementation](Python_RS-Instance-Implementation-Plan.md) owns encounter routing, full template construction and the deck path. Retest those paths here whenever shared work changes.

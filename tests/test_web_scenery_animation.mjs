@@ -267,6 +267,7 @@ test("double decorations use both rotations and pick at the wall anchor before t
     const [wall, front, back] = await new SdMapDataLoader().sceneryAnimations({sceneBuilder}, input,
         [{index: 0}, {index: 1}]);
     assert.deepEqual(calls, [[4, 0], [4, 4], [4, 6]]);
+    assert.deepEqual([wall, front, back].map(track => track.depthLayer), [2, 2, 2]);
     assert.equal(wall.offset[0] * 128, wall.locsAnimated[0].x + 1);
     assert.deepEqual([front.locsAnimated[0].x, front.locsAnimated[0].y], [8.5 * 128 + 16, 9.5 * 128 - 16]);
     assert.deepEqual([back.locsAnimated[0].x, back.locsAnimated[0].y], [8.5 * 128, 9.5 * 128]);

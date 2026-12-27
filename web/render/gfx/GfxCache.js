@@ -2,6 +2,8 @@ import { renderMesh } from "../../rs/model/ModelData.js";
 import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
 import { animateFrame } from "../../rs/model/seq/FrameInterpolation.js";
 
+const FISHING_CAPE_SPOT_ANIMATION = 819;
+
 export class GfxCache {
     constructor(factory) {
         this.types = factory.getSpotAnimTypeLoader();
@@ -19,6 +21,16 @@ export class GfxCache {
         for (const [from, to] of type.recolor ?? []) model.recolor(from, to);
         for (const [from, to] of type.retexture ?? []) model.retexture(from, to);
         const rest = renderMesh(model, true);
+        if (id === FISHING_CAPE_SPOT_ANIMATION) {
+            // The water lies on the terrain. Classify it once in the unposed mesh.
+            const layers = new Uint8Array(model.faceCount);
+            if (model.faceRenderPriorities) layers.set(model.faceRenderPriorities);
+            for (let i = 0; i < model.faceCount; i++) {
+                if (!model.verticesY[model.indices1[i]] && !model.verticesY[model.indices2[i]] &&
+                    !model.verticesY[model.indices3[i]]) layers[i] = 1;
+            }
+            rest.faceRenderLayers = layers;
+        }
         const base = animationModel(rest);
         const sequence = await this.sequences.get(type.sequenceId);
         const skeletal = sequence?.skeletalId >= 0 && await this.skeletal.load(sequence.skeletalId);

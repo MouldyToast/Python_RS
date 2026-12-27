@@ -19,6 +19,7 @@ import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
+import { locPriority } from "./render/loc/SceneLocs.js";
 import { sceneryBatchVisibility, sceneryRangeInArea, sceneryRangeVisible } from "./render/SceneryVisibility.js";
 import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
@@ -99,7 +100,7 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
     }
 }
 
-export function actorBounds(geometry) {
+export function actorBounds(geometry, player = false) {
     let radiusSquared = 0, bottom = Infinity, top = -Infinity;
     let hasAlpha = false;
     for (let i = 0; i < geometry.length; i += 9) {
@@ -108,7 +109,9 @@ export function actorBounds(geometry) {
         bottom = Math.min(bottom, y);
         top = Math.max(top, y);
         const material = geometry[i + 8];
-        hasAlpha ||= ((material - Math.floor(material)) * 2048) % 256 !== 0;
+        const transparency = ((material - Math.floor(material)) * 2048) % 256;
+        // TSPS reserves the first three player transparency values for opaque decals.
+        hasAlpha ||= transparency > (player ? 3 : 0);
     }
     return { radius: Math.sqrt(radiusSquared), bottom, top, hasAlpha };
 }
@@ -270,7 +273,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     let painterBuffer, uploadedPainterIndices;
     function uploadActor(buffer, geometry, labels, opaqueEnd, npcType) {
         const painter = usesNpcPriorityPass(npcType) && opaqueEnd > 0 ? getNpcPriorityGeometry(geometry, opaqueEnd) : undefined;
-        actorBufferBounds.set(buffer, { ...actorBounds(geometry), opaqueEnd, painter });
+        actorBufferBounds.set(buffer, { ...actorBounds(geometry, npcType === undefined && opaqueEnd === undefined), opaqueEnd, painter });
         if (npcType !== undefined) npcGeometry.set(buffer, geometry);
         upload(buffer, geometry);
         if (labels) {
@@ -417,6 +420,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const animations = tracks.map(track => {
             const prior = previous.get(track.geometryKey);
             if (track.resident) return {...prior, ...track};
+            // Older completed squares retain shape and source plane in the animation key.
+            if (track.depthLayer === undefined) {
+                const [, , , shape, , plane] = track.key.split(",");
+                track.depthLayer = Number(plane) + (locPriority(Number(shape)) & 7);
+            }
             const previousStart = square.sceneryStarts.get(track.key);
             const timeline = animationTrack(track.durations, track.loopStart, null, []);
             let phase = 0;
@@ -491,6 +499,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const defaultModelInfoTexture = createModelInfoTexture(gl, new Uint16Array(64));
     const drawSceneryCommand = createSceneryDraw(gl, program, defaultModelInfoTexture, drawBackend);
     const locGroundLayer = gl.getUniformLocation(program, "locGroundLayer");
+    const depthLayerUniform = gl.getUniformLocation(program, "sceneDepthLayer");
+    let currentDepthLayer = 0;
+    function setDepthLayer(layer) {
+        if (layer === currentDepthLayer) return;
+        gl.uniform1f(depthLayerUniform, layer);
+        currentDepthLayer = layer;
+    }
     const offsetUniform = gl.getUniformLocation(program, "offset");
     const facingUniform = gl.getUniformLocation(program, "facing");
     const projectilePitchUniform = gl.getUniformLocation(program, "projectilePitch");
@@ -932,8 +947,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform3f(offsetUniform, ...offset);
             gl.uniform2f(facingUniform, Math.cos(pose.yaw), -Math.sin(pose.yaw));
             gl.uniform2f(projectilePitchUniform, Math.cos(pose.pitch), Math.sin(pose.pitch));
+            gl.uniform1i(actorKindUniform, 3);
             gl.uniform1i(actorAlphaPassUniform, alphaPass);
             drawBuffer(model.buffer, end - start, start);
+            gl.uniform1i(actorKindUniform, 0);
             gl.uniform1i(actorAlphaPassUniform, 0);
             gl.uniform2f(projectilePitchUniform, 1, 0);
         }
@@ -1093,6 +1110,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 const [dx, dy, dz] = track.offset;
                 gl.uniform3f(offsetUniform, offsetX + dx, dy, offsetZ + dz);
                 if (count) {
+                    setDepthLayer(track.depthLayer);
                     if (track.groundPlane !== undefined) {
                         bindActorSquare(square);
                         gl.uniform1i(locGroundLayer, track.groundPlane + 1);
@@ -1104,7 +1122,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 if (alphaCount) {
                     const center = track.bounds.min.map((v, axis) => (v + track.bounds.max[axis]) / 2);
                     translucentDraws.push({buffer: track.buffer, offsetX: offsetX + dx, offsetY: dy, offsetZ: offsetZ + dz,
-                        start: alphaFirst, count: alphaCount, indexed: true, square, groundPlane: track.groundPlane,
+                        start: alphaFirst, count: alphaCount, indexed: true, square, groundPlane: track.groundPlane, depthLayer: track.depthLayer,
                         depth: matrix[3] * (offsetX + center[0]) + matrix[7] * center[1] +
                             matrix[11] * (offsetZ + center[2])});
                 }
@@ -1113,7 +1131,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, moving ? {x: square.x, y: square.z} : cullTile,
                 moving ? Infinity : renderDistance, moving ? () => true : inFrustum,
-                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea);
+                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea, setDepthLayer, level);
             const drawNativeScenery = geometry => commands => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
                 if (commands.some(command => command.contoured)) bindActorSquare(square);
@@ -1134,9 +1152,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 const [x,y,z] = track.offset;
                 const [[first,count],[alphaFirst,alphaCount]] = frame;
                 gl.uniform3f(offsetUniform, offsetX+x, y, offsetZ+z);
-                if (count) drawBuffer(track.buffer, count*9, first*9);
+                if (count) {
+                    setDepthLayer(track.depthLayer);
+                    drawBuffer(track.buffer, count*9, first*9);
+                }
                 if (alphaCount) translucentDraws.push({buffer:track.buffer, offsetX:offsetX+x, offsetY:y,
-                    offsetZ:offsetZ+z, start:alphaFirst*9, count:alphaCount*9,
+                    offsetZ:offsetZ+z, start:alphaFirst*9, count:alphaCount*9, depthLayer:track.depthLayer,
                     depth:matrix[3]*(offsetX+x)+matrix[7]*y+matrix[11]*(offsetZ+z)});
             }
             groundItems.rebuildGroundItemsForMap(square, level, (mesh, stack) => {
@@ -1149,10 +1170,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 const ground = groundY(x, y, 0, basePlane, deck) + surface / 128;
                 const offsetX = x - baseX - 31.5, offsetZ = y - baseZ - 31.5;
                 gl.uniform3f(offsetUniform, offsetX, ground, offsetZ);
-                if (mesh.opaqueEnd) drawBuffer(mesh.buffer, mesh.opaqueEnd);
+                // GroundItemMeshBuilder uses the height sample plane and model priority 10.
+                const depthLayer = plane + (10 & 7);
+                if (mesh.opaqueEnd) {
+                    setDepthLayer(depthLayer);
+                    drawBuffer(mesh.buffer, mesh.opaqueEnd);
+                }
                 if (mesh.opaqueEnd < mesh.count) {
                     translucentDraws.push({buffer: mesh.buffer, offsetX, offsetY: ground, offsetZ,
-                        start: mesh.opaqueEnd, count: mesh.count - mesh.opaqueEnd,
+                        start: mesh.opaqueEnd, count: mesh.count - mesh.opaqueEnd, depthLayer,
                         depth: matrix[3] * offsetX + matrix[7] * ground + matrix[11] * offsetZ});
                 }
             }, mixedArea);
@@ -1227,7 +1253,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
             for (let i = 0; i < translucentDraws.length; i++) {
                 const { buffer, offsetX, offsetY = 0, offsetZ, start, count, draw, writeDepth, indexed, square, groundPlane,
-                    drawNative, nativeCommand, worldViewId } = translucentDraws[i];
+                    drawNative, nativeCommand, worldViewId, depthLayer } = translucentDraws[i];
                 bindWorldEntity(worldViewId);
                 if (drawNative) {
                     const commands = [nativeCommand];
@@ -1240,6 +1266,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     draw();
                     gl.depthMask(true);
                 } else {
+                    setDepthLayer(depthLayer);
                     gl.uniform2f(facingUniform, 1, 0);
                     gl.uniform3f(offsetUniform, offsetX, offsetY, offsetZ);
                     if (indexed) {

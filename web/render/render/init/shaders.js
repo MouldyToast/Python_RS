@@ -1,4 +1,4 @@
-import { PROJECTION_DEPTH_OFFSET } from "../../../camera.js";
+import { PROJECTION_DEPTH_SCALE } from "../../../camera.js";
 import { MULTI_DRAW_GLSL } from "../../shaders/includes/multi-draw.js";
 import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
 
@@ -28,6 +28,7 @@ uniform highp float u_brightness;
 uniform mat4 viewProjection;
 uniform vec3 offset;
 uniform int locGroundLayer;
+uniform float sceneDepthLayer;
 uniform highp usampler2D u_modelInfoTexture;
 uniform int u_drawIdOffset;
 ${MULTI_DRAW_GLSL}
@@ -53,6 +54,11 @@ flat out float layer;
 flat out float opacity;
 flat out float alphaCutOff;
 ${HSL_TO_RGB}
+
+// TSPS priority-depth.glsl, shared by projected effects and grounded actors.
+float priorityBias(float priority) {
+    return priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
+}
 
 void main() {
     bool sceneryPacked = u_drawIdOffset > 0;
@@ -91,14 +97,16 @@ void main() {
     float priority = isPacked ? float((c >> 6u) & 7u) : floor(faceBits / 256.0);
     opacity = (isPacked ? float((c >> 9u) & 255u) : 255.0 - mod(faceBits, 256.0)) / 255.0;
 
-    if (actorKind == 0) {
-        if (u_drawIdOffset > 0) {
+    if (actorKind == 0 || actorKind == 3) {
+        float modelLayer = sceneDepthLayer;
+        if (sceneryPacked) {
             int drawId = getDrawId() + u_drawIdOffset - 1;
             uint instanceOffset = texelFetch(u_modelInfoTexture, ivec2(drawId % 16, drawId / 16), 0).r;
             int index = int(instanceOffset) + gl_InstanceID;
             uvec4 modelInfo = texelFetch(u_modelInfoTexture, ivec2(index % 16, index / 16), 0);
             vec2 tilePos = vec2(modelInfo.r & 0x3fffu, modelInfo.g & 0x3fffu);
             uint plane = modelInfo.r >> 14u;
+            modelLayer = float(plane + (modelInfo.b & 7u));
             uint contourGround = modelInfo.g >> 14u;
             uint heightOffset = (modelInfo.b >> 8u) * 8u;
             oriented.xz += tilePos / 128.0;
@@ -120,10 +128,11 @@ void main() {
             oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;
         }
         gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
-        float bias = priority * 0.001;
-        if (bias > 0.0 && gl_Position.w > bias) {
-            gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
-        }
+        // TSPS main.vert and projectile.vert shift view Z before projection.
+        // Here W is positive forward distance. Apply the projection's Z column
+        // after the combined matrix, including any moving deck transform.
+        float bias = actorKind == 3 ? priorityBias(priority) : (modelLayer + priority) * 0.001;
+        gl_Position.zw -= vec2(${PROJECTION_DEPTH_SCALE}, 1.0) * bias;
     } else {
         vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
         float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};
@@ -134,7 +143,12 @@ void main() {
         vec3 eye = (cameraEye - mapOrigin) * 128.0;
         // Clip W is forward view distance in this perspective camera.
         vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
-        float bias = priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
+        float bias = priorityBias(priority);
+        float rank = mod(faceBits, 256.0);
+        if (actorKind == 1 && rank >= 1.0 && rank <= 3.0) {
+            opacity = 1.0;
+            bias += rank * 0.015;
+        }
         bool geometricDepth = actorKind == 1 && ((int(vertexLabel) >> 9) & playerHelmDepthMask) != 0;
         if (geometricDepth) bias = 0.0;
         vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));

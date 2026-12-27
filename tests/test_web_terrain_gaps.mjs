@@ -514,3 +514,15 @@ test("VIS_BELOW overrides roof shape promotion on original and added bridge scen
     }
     assert.equal(getLocPlaneCullLevelForFlags(1, 12, () => 0), 2);
 });
+
+test("terrain batches split on the draw plane even when linked surfaces share their source plane", async () => {
+    const {drawTerrain} = await import("../web/render/render/draw2.js");
+    const drawRanges = [0, 0, 1, 1, 2].map((planeCullLevel, i) =>
+        ({batchKey: 2, planeCullLevel, offset: i * 12, elements: 3}));
+    const square = {x: 0, z: 0, drawRanges};
+    const calls = [];
+    let layer;
+    const gl = {drawElements(mode, count, type, offset) { calls.push([layer, count, offset]); }};
+    drawTerrain(gl, square, {x: 0, y: 0}, 25, () => true, 25, 1, undefined, undefined, value => layer = value);
+    assert.deepEqual(calls, [[0, 6, 0], [1, 6, 24]]);
+});
