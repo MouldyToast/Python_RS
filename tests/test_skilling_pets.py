@@ -71,7 +71,7 @@ class SkillingPetTests(TestCase):
         player.player_info_state = Mock()
         self.enterContext(patch.object(agility, "mes"))
         self.enterContext(patch.object(agility, "stat_advance"))
-        movement = self.enterContext(patch.object(agility, "run_movement"))
+        movement = self.enterContext(patch.object(agility.obstacle_runner, "run"))
         roll = self.enterContext(patch.object(pet, "try_skilling_pet"))
 
         def complete(ob, arrived=True):

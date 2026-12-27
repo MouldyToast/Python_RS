@@ -15,7 +15,8 @@ from api.player_output.output import _synth_sound
 from api.player_output.ui_api import mes
 from engine.routefinder.collision_flags import BLOCK_TILE
 from api.instances.instance_settings import InstanceSettings, register_settings
-from engine.game.movement import exact_move, run_movement
+from content.skills.agility import obstacle_runner
+from engine.game.movement import exact_move
 
 
 RISING_VORKATH = 8058
@@ -123,7 +124,7 @@ class VorkathInstanceScript(InstanceScript):
             if arrived and session.hp > 0:
                 self.manager._mes(session, "You climb over the ice.")
 
-        run_movement(player, CLIMB_TICKS, climb, finish)
+        obstacle_runner.run(player, CLIMB_TICKS, climb, finish)
 
     def _process_crater(self, player):
         manager = self.manager

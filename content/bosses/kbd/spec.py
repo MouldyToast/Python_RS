@@ -10,9 +10,9 @@ from api.combat.combat_commons.combat_effects import freeze
 from api.combat.combat_commons.dragonfire_protection import ANTIFIRE_SHIELDS, antifire_level, wearing_any
 from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MAGIC
 from api.combat.combat_position import edge_distance
-from api.player_output.ui_api import mes
+from api.player_output.ui_api import mes, spam
 from api.stats.stats import STAT_HITPOINTS, current_level, set_current_level
-from content.bosses.kbd.instance import KING, spam
+from content.bosses.kbd.instance import KING
 from engine.world import current_world
 
 npc_ids = [KING]

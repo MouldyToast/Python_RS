@@ -2158,6 +2158,10 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 with patch.object(current_world(), "teleport_validators", [lambda *_: denial]):
                     self.tick(player)
                 landed = outcome in ("success", "alternate")
+                if outcome == "blocked":
+                    self.assertEqual(player.player_info_state.pending_seq, (-1, 0))
+                elif landed:
+                    self.assertEqual(player.player_info_state.pending_seq, (715, 0))
                 self.server.map_loader.load_area.assert_not_called()
                 destination = (3165, 3479) if outcome == "alternate" else (3213, 3424)
                 self.assertEqual((player.cur_x, player.cur_z), destination if landed else start)

@@ -77,13 +77,17 @@ def standard_teleport(session, x, z, level=0, *, tele_type=TeleportType.STANDARD
 
     player_queue.clear_weak_actions(session)
     _play_player_anim(session, session.combat, start_anim, prio=0, delay=anim_delay)
+    cast = session.player_info_state.last_sequence
     _send_player_spotanim(session, gfx, height=gfx_height)
     player_queue.delay(session, delay)
 
     def arrive(player):
         landed = land_teleport(player, x, z, level, tele_type, still_valid=still_valid)
         if player.logged_in and player.combat.dying_ticks < 0:
-            player.player_info_state.set_sequence(end_anim if landed else -1)
+            if landed and end_anim != -1:
+                player.player_info_state.set_sequence(end_anim)
+            else:
+                player.player_info_state.release_sequence(cast)
             if landed and on_land is not None:
                 on_land(player)
             if not landed:

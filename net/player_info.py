@@ -79,6 +79,7 @@ class PlayerInfoState:
         self.pending_temp_move_speed = -1  # -1 = no override, 1 = walk, 2 = run
         self.pending_chat = None       # (text, colour, effect, pattern|None)
         self.render_sequence = None
+        self.last_sequence = None
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
@@ -238,7 +239,13 @@ class PlayerInfoState:
     def set_sequence(self, seq_id, delay=0):
         """Queue a SEQUENCE extended-info block — plays a player
         animation (emotes, skilling anims, ...). seq_id -1 clears."""
-        self.pending_seq = (seq_id, delay)
+        # Retain the identity of the write across mask flushes. Two identical
+        # casts still belong to different actions.
+        self.last_sequence = self.pending_seq = (seq_id, delay)
+
+    def release_sequence(self, sequence):
+        if sequence is not None and self.last_sequence is sequence:
+            self.set_sequence(-1)
 
     def set_face_entity(self, npc_index):
         """Queue a FACE (FacePathingEntity) extended-info block — the

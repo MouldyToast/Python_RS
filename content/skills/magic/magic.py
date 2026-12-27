@@ -516,14 +516,16 @@ class MagicPlugin(PluginScript):
         self._interrupt_for_cast(session)
         session.action_delay = self.server.tick + TELEPORT_ACTION_DELAY
         _play_player_anim(session, session.combat, fx.anim, prio=0)
+        cast = session.player_info_state.last_sequence
         _send_player_spotanim(session, fx.spotanim, height=fx.spotanim_height)
         _synth_sound(session, TELEPORT_SOUND)
 
         def arrive(player):
             if not self._land_teleport(player, destination, radius=radius):
+                player.player_info_state.release_sequence(cast)
                 return
             if fx.end_anim is None:
-                player.player_info_state.set_sequence(-1)
+                player.player_info_state.release_sequence(cast)
             else:
                 _play_player_anim(player, player.combat, fx.end_anim, prio=0)
             if cast_xp > 0:

@@ -90,6 +90,26 @@ class AgilityRoutes(MapTestCase):
         self.assertTrue(is_delayed(player))
         return player
 
+    def test_landing_preserves_new_pose_even_when_it_reuses_the_same_sequence(self):
+        from content.skills.agility import obstacle_runner
+        from engine.game.player_queue import process_queues
+
+        def jump(player):
+            player.player_info_state.set_sequence(839)
+            yield 2
+            player.player_info_state.set_sequence(839)
+
+        self.player_at(3200, 3200)
+        player = self.player
+        obstacle_runner.run(player, 2, jump)
+        state = player.player_info_state
+        state.prepare_tick()
+        state.clear_pending()
+        process_queues(player)
+        process_queues(player)
+        self.assertEqual(state.pending_seq, (839, 0))
+        self.assertFalse(is_delayed(player))
+
     def test_zipline_rewards_once_after_walk_off(self):
         player = self.start_zipline()
         awards = self.reward_tiles(player, 4800)

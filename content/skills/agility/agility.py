@@ -9,7 +9,8 @@ from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_AGILITY
-from engine.game.movement import exact_move, force_walk, run_movement, telejump
+from content.skills.agility import obstacle_runner
+from engine.game.movement import exact_move, force_walk, telejump
 from engine.world import current_world
 
 from content.skills.agility.agility_defs import (
@@ -149,39 +150,23 @@ class AgilityPlugin(SkillPlugin):
 
         duration = over.get("duration", ob.duration)
 
-        previous_bas = session.player_info_state.bas_override
-        msg = ob.start_msg
-        if msg:
-            mes(session, msg)
+        if ob.start_msg:
+            mes(session, ob.start_msg)
         bas = over.get("bas_full", ob.bas_full)
-        if bas:
-            session.player_info_state.set_bas_override(dict(enumerate(bas)))
-        elif ob.bas_walk:
-            session.player_info_state.set_bas_override(
-                {2: ob.bas_walk, 3: ob.bas_walk,
-                 4: ob.bas_walk, 5: ob.bas_walk})
-
-        script_key = ob.script if success else (ob.fail_script
-                                                or ob.script)
-        active_bas = session.player_info_state.bas_override
-
-        def start(player):
-            nonlocal active_bas
-            try:
-                return self._scripts[script_key](player, ob, info)
-            finally:
-                active_bas = player.player_info_state.bas_override
-
+        render = dict(enumerate(bas)) if bas else None
+        if not bas and ob.bas_walk:
+            render = dict.fromkeys(range(2, 6), ob.bas_walk)
+        script_key = ob.script if success else (ob.fail_script or ob.script)
         present = interaction.loc_is_present if interaction else None
 
+        def start(player):
+            return self._scripts[script_key](player, ob, info)
+
         def finish(player, arrived):
-            state = player.player_info_state
-            if active_bas is not previous_bas and state.bas_override is active_bas:
-                state.set_bas_override(previous_bas)
             if arrived and (present is None or present()):
                 self._finish(player, ob, captured, success, over)
 
-        run_movement(session, duration, start, finish)
+        obstacle_runner.run(session, duration, start, finish, render=render)
 
     def _finish(self, session, ob, captured, success, over):
         if ob.end_script:

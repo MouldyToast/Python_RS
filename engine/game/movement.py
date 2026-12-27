@@ -63,6 +63,8 @@ class _MovementScript:
     on_end: Callable | None
     protected: bool
     position_of: Callable
+    release_animation: bool = False
+    animation: tuple | None = None
     steps: Generator | None = None
     position: tuple | None = None
     running: bool = False
@@ -82,6 +84,8 @@ class _MovementScript:
 
     def run(self, player, start=None):
         self.running = True
+        info = player.player_info_state if self.release_animation else None
+        previous = info.last_sequence if info else None
         try:
             result = start(player) if start is not None else None
             if isinstance(result, Generator):
@@ -95,25 +99,34 @@ class _MovementScript:
                 else:
                     if not isinstance(ticks, int) or ticks < 1:
                         raise ValueError("Movement must yield a positive tick count")
-                    self.wait(player, ticks)
+                    self.wait(player, ticks, info, previous)
                     return
             if player._movement_script is not self:
                 return
             if isinstance(result, ForcedWalk):
                 player._movement_script = None
                 # A walk started from the queue steps in this same tick.
-                result.protect(self.duration + (1 if start is None else 0), self.on_end, self.protected)
+                self.suspend(info, previous)
+                result.protect(self.duration + (1 if start is None else 0), self.finish, self.protected)
             elif self.duration > 0:
-                self.wait(player, self.duration)
+                self.wait(player, self.duration, info, previous)
             else:
                 self.end(player, True)
         except Exception:
+            self.suspend(info, previous)
             self.end(player, False)
             raise
         finally:
             self.running = False
 
-    def wait(self, player, ticks):
+    def suspend(self, info, previous):
+        # Only animations followed by a wait are released. A sequence started
+        # on the final step is the landing animation and must keep playing.
+        if info and info.last_sequence is not previous:
+            self.animation = info.last_sequence
+
+    def wait(self, player, ticks, info, previous):
+        self.suspend(info, previous)
         self.position = self.position_of(player)
         self.duration -= ticks
         queue_action(player, ticks, self.resume)
@@ -125,8 +138,13 @@ class _MovementScript:
                 if self.steps is not None:
                     self.steps.close()
             finally:
-                if self.on_end is not None:
-                    self.on_end(player, arrived)
+                self.finish(player, arrived)
+
+    def finish(self, player, arrived):
+        if self.animation is not None:
+            player.player_info_state.release_sequence(self.animation)
+        if self.on_end is not None:
+            self.on_end(player, arrived)
 
 
 def action_position(session):
@@ -145,7 +163,8 @@ def _interrupt_movement(player):
         script.end(player, False)
 
 
-def run_movement(player, duration, start, on_end=None, *, protected=True, position_of=action_position):
+def run_movement(player, duration, start, on_end=None, *, protected=True,
+                 position_of=action_position, release_animation=False):
     """Hold movement for at least duration ticks. A script can yield tick counts
     and return its final forced walk. Interruption closes the suspended script.
     """
@@ -154,9 +173,11 @@ def run_movement(player, duration, start, on_end=None, *, protected=True, positi
         # Cancellation may itself start a newer movement or hand off to a walk.
         if player._movement_script is not None or getattr(player, "_forced_walk", None) is not None:
             return
-    script = player._movement_script = _MovementScript(duration, on_end, protected, position_of)
+    script = player._movement_script = _MovementScript(
+        duration, on_end, protected, position_of, release_animation)
     try:
         script.run(player, start)
+        return script
     except Exception:
         logger.exception("Movement script failed for %s", getattr(player, "username", None))
 

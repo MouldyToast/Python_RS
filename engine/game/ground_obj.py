@@ -38,6 +38,7 @@ class GroundObj:
 
     area: object = None
     fired: bool = False
+    reveal_tick: int = -1
 
     def visible_to(self, username, area=None):
         return (self.area is area and self.receiver in ("", username)
@@ -66,7 +67,7 @@ class GroundObjRegistry:
 
     def add(self, obj_id, count, x, z, level=0,
             receiver="", despawn_ticks=-1, tick=0, *, meta=None, op_flags=0xFF, recipients=None,
-            area=None, fired=False):
+            area=None, fired=False, reveal_after=None):
         """Create a ground item, store it, return the GroundObj.
 
         despawn_ticks is RELATIVE (ticks from now); stored absolute.
@@ -94,6 +95,7 @@ class GroundObjRegistry:
             obj_id=obj_id, count=count, x=x, z=z, level=level,
             receiver=receiver, spawn_tick=tick,
             despawn_tick=(tick + despawn_ticks) if despawn_ticks >= 0 else -1,
+            reveal_tick=tick + reveal_after if reveal_after is not None else -1,
             uid=self._next_uid, area=area, fired=fired, meta=meta, op_flags=op_flags, recipients=recipients,
         )
         self._next_uid += 1
@@ -197,8 +199,16 @@ class GroundObjRegistry:
         for drop in due:
             self.add(drop.obj_id, drop.count, *drop.coord_key, receiver=drop.receiver,
                      tick=current_tick, meta=drop.meta, area=drop.area, fired=True)
-        expired = [g for g in self._by_uid.values()
-                   if g.despawn_tick >= 0 and current_tick >= g.despawn_tick]
+        expired = []
+        for item in self._by_uid.values():
+            if 0 <= item.despawn_tick <= current_tick:
+                expired.append(item)
+            elif 0 <= item.reveal_tick <= current_tick:
+                # Replace the owner's private view without restarting the pile's lifetime.
+                self.world.zone_updates.queue_obj("obj_del", replace(item))
+                item.recipients = None
+                item.reveal_tick = -1
+                self.world.zone_updates.queue_obj("obj_add", item)
         for gobj in expired:
             self.delete(gobj)
         return expired

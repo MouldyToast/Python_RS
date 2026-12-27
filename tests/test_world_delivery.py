@@ -105,6 +105,30 @@ class WorldDeliveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([o["itemId"] for o in visible_ground_items(self.server, self.owner)], [526])
         self.assertFalse(list(visible_ground_items(self.server, self.other)))
 
+    async def test_public_loot_reveals_once_and_expires_without_restarting(self):
+        self.server.npc_death_hooks = SimpleNamespace(drop_hooks=[])
+        context = SimpleNamespace(hero=self.owner, npc=SimpleNamespace(name="King Black Dragon", level=0),
+                                  drop_coords=(3200, 3200))
+        self.server.tick = 7
+        give(self.server, context, [(536, 1)])
+        item, = self.ground.find_at(3200, 3200)
+        await self.flush(7)
+        self.ground.tick(106)
+        self.assertTrue(item.visible_to(self.owner.username))
+        self.assertFalse(item.visible_to(self.other.username))
+        self.ground.tick(107)
+        await self.flush(107)
+        self.assertTrue(item.visible_to(self.other.username))
+        self.assertEqual(packets(self.owner).count(ServerProt.OBJ_DEL_SPECIFIC), 1)
+        self.assertEqual(packets(self.owner).count(ServerProt.OBJ_ADD_SPECIFIC), 2)
+        self.assertEqual(packets(self.other).count(ServerProt.OBJ_ADD_SPECIFIC), 1)
+        self.assertEqual([o["itemId"] for o in visible_ground_items(self.server, self.other)], [536])
+        self.assertFalse(self.ground.tick(206))
+        self.assertEqual(self.ground.tick(207), [item])
+        await self.flush(207)
+        self.assertEqual(packets(self.other).count(ServerProt.OBJ_DEL_SPECIFIC), 1)
+        self.assertFalse(self.ground.find_at(3200, 3200))
+
     async def test_sound_failure_isolated_at_flush_and_not_replayed(self):
         self.owner.writer.write.side_effect = BrokenPipeError()
         self.world.play_loc_sound(3200, 3200, 0, 1, self.players.values())

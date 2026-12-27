@@ -95,6 +95,57 @@ class KingBlackDragon(TestCase):
         boss.hp, boss.dead = 0, True
         process_deaths(self.server, {KING: SimpleNamespace(respawn_ticks=16)}, (), [boss])
 
+    def test_pull_release_reaches_both_clients_and_public_observer(self):
+        from net.browser_server import browser_player_position
+        from net.player_masks import encode_sequence
+
+        observer = self.player()
+        observer.cur_x, observer.cur_z, observer.cur_level = LAIR
+        for paid in (False, True):
+            player = self.player()
+            _get_inv(player)[0] = (COINS, FEE)
+            info = player.player_info_state
+            for leaving in (False, True):
+                if paid and not leaving:
+                    self.pay(player)
+                else:
+                    self.lever(player, exit=leaving)
+                for tick, expected in enumerate((2140, None, 714, None, None, -1), 1):
+                    self.ticks(1)
+                    self.assertEqual(info.pending_seq, None if expected is None else (expected, 0),
+                                     (paid, leaving, tick))
+                    info.prepare_tick()
+                    if tick == 6:
+                        self.assertEqual(encode_sequence(info.pending_seq), b"\xff\xff\x00")
+                        self.assertTrue(info.render_teleport)
+                    info.clear_pending()
+                    if tick >= 3:
+                        for viewer in (None, observer):
+                            if viewer and (leaving or paid):
+                                continue
+                            snapshot = browser_player_position(player, 0, observer=viewer)
+                            self.assertEqual(snapshot["action"]["seqId"], -1 if tick == 6 else 714)
+                self.assertFalse(is_delayed(player) or player.combat.teleporting)
+                self.ticks(2)
+                if_close_modals(player)
+
+    def test_cast_cancellation_releases_only_its_own_animation(self):
+        for replaced in (False, True):
+            player = self.player()
+            _get_inv(player)[0] = (COINS, FEE)
+            self.pay(player)
+            self.ticks(3)
+            state = player.player_info_state
+            state.prepare_tick()
+            state.clear_pending()
+            if replaced:
+                state.set_sequence(836)
+            clear_route(player)
+            self.ticks(4)
+            self.assertEqual(state.pending_seq, (836 if replaced else -1, 0))
+            self.assertEqual(inv_count(_get_inv(player), COINS), FEE)
+            self.assertFalse(player.combat.teleporting or is_delayed(player) or self.manager.sessions)
+
     def test_landing_order_double_click_and_warning(self):
         p = self.p
         event = Mock()
@@ -207,25 +258,13 @@ class KingBlackDragon(TestCase):
         self.assertFalse(is_delayed(self.p))
         self.assertEqual(self.inv[0], (COINS, FEE))
 
-    def test_pin_resume_prompts_again_then_split_refund_on_spawn_failure(self):
+    def test_split_payment_refund_on_spawn_failure(self):
         p = self.p
         self.inv[0] = (COINS, 123)
         bank = get_inv(p, INV_BANK)
         bank[0] = (COINS, FEE - 123)
         set_tab_size(p, 1, 1)
-        requests = []
-
-        def guard(session, request):
-            request.locked = not requests
-            requests.append(request)
-
-        self.bus.subscribe_unbound("bank_pin_guard", guard)
         self.pay(p)
-        self.assertFalse(is_delayed(p))
-        self.assertEqual(inv_count(bank, COINS), FEE - 123)
-        requests[0].resume()
-        self.assertTrue(p.ui.contains_modal(219))
-        dialogs._continue_chat(219, p, 1, 1)
         self.assertFalse(inv_count(bank, COINS) or inv_count(self.inv, COINS))
         with patch.object(self.manager.npcs, "spawn_at", return_value=None):
             self.ticks(6)
@@ -253,23 +292,47 @@ class KingBlackDragon(TestCase):
         self.assertEqual(inv_count(_get_inv(q), COINS), FEE)
         self.assertFalse(self.saves.save_all(q))
 
-    def test_stale_teleport_permission_and_refusal(self):
-        requests = []
+    def test_confirmation_rechecks_busy_health_and_funds(self):
+        from api.config.refs import varbits
 
-        def hold(session, request):
-            request.handled = True
-            requests.append(request)
+        for state in ("busy", "health", "coins"):
+            p = self.player()
+            inv = _get_inv(p)
+            inv[0] = (COINS, FEE)
+            self.lever(p, 5)
+            if state == "busy":
+                p.varps.set_varbit(varbits.busy, 1)
+            elif state == "health":
+                p.hp = 0
+            else:
+                inv[0] = (COINS, FEE - 1)
+            dialogs._continue_chat(219, p, 1, 1)
+            self.assertFalse(is_delayed(p))
+            self.assertEqual(inv[0], (COINS, FEE - (state == "coins")))
 
-        self.bus.subscribe_unbound("teleport_confirm", hold)
+    def test_destroy_during_start_does_not_spawn_or_charge(self):
+        def end(instance_id, **kwargs):
+            self.manager.destroy(self.manager.sessions[instance_id])
+
+        self.bus.subscribe_unbound("instance_started", end)
         self.pay(self.p)
-        requests[-1].refused()
-        requests[-1].proceed()
-        self.pay(self.p)
-        self.p.cur_z += 1
-        self.assertFalse(requests[-1].recheck())
-        requests[-1].proceed()
-        self.assertFalse(is_delayed(self.p))
+        self.ticks(6)
         self.assertEqual(self.inv[0], (COINS, 2 * FEE))
+        self.assertFalse(self.manager.sessions)
+        self.assertEqual(list(self.npcs.npcs.values()), [self.public])
+
+    def test_transfer_during_join_cannot_overwrite_destination_or_keep_debit(self):
+        def move(player, **kwargs):
+            telejump(player, 3222, 3218, 0)
+
+        self.bus.subscribe_unbound("instance_player_join", move)
+        self.pay(self.p)
+        self.ticks(6)
+        self.assertEqual((self.p.cur_x, self.p.cur_z), (3222, 3218))
+        self.assertEqual(self.inv[0], (COINS, 2 * FEE))
+        self.assertIsNone(self.p.private_area)
+        self.assertFalse(self.manager.sessions)
+        self.assertEqual(list(self.npcs.npcs.values()), [self.public])
 
     def test_death_during_pull_and_after_landing_cancels_pending_work(self):
         p = self.p
@@ -285,13 +348,14 @@ class KingBlackDragon(TestCase):
         self.assertFalse(self.manager.sessions or self.manager._scheduled)
         self.assertEqual(self.inv[0], (COINS, FEE))
 
-    def test_respawn_hook_and_teleport_cleanup(self):
+    def test_teleport_cleanup_after_respawn(self):
         self.pay(self.p)
         self.ticks(6)
         room = self.p.private_area
-        self.bus.subscribe_unbound("npc_respawn_ticks", lambda npc, timing: setattr(timing, "ticks", 2.5))
         self.kill(*self.manager.npcs.members(room.id))
-        self.ticks(2)
+        self.ticks(15)
+        self.assertFalse(self.manager.npcs.members(room.id))
+        self.ticks(1)
         boss, = self.manager.npcs.members(room.id)
         telejump(self.p, *OUTSIDE)
         self.manager.sync_area(self.p)
@@ -312,10 +376,12 @@ class KingBlackDragon(TestCase):
         from engine.process.player_logout_process import PlayerLogoutProcess
         self.pay(self.p)
         self.ticks(3)
+        self.p.player_info_state.clear_pending()
         logout = PlayerLogoutProcess(self.server._players, Mock())
         logout.queue_logout(self.p)
         self.ticks(5)
         self.assertFalse(self.p.combat.teleporting or self.manager.sessions)
+        self.assertEqual(self.p.player_info_state.pending_seq, (-1, 0))
         self.assertFalse(self.saves.save_all(self.p))
         self.assertEqual(self.inv[0], (COINS, 2 * FEE))
         self.assertEqual((self.p.cur_x, self.p.cur_z, self.p.cur_level), OUTSIDE)
@@ -396,8 +462,12 @@ class KingBlackDragon(TestCase):
         bank[0], bank[1], bank[2] = (COINS, 100), (COINS, FEE - 100), (20, 1)
         set_tab_size(p, 1, 1)
         set_tab_size(p, 2, 1)
-        with patch("content.bosses.kbd.instance.run_movement"):
+        before = bank.slots.copy(), bank.modified.copy()
+        with patch("content.generic.locs.levers.obstacle_runner.run", return_value=None), self.assertLogs(
+                "content.bosses.kbd.instance", "ERROR"):
             self.pay(p)
+        self.assertEqual((bank.slots, bank.modified), before)
+        self.assertEqual((tab_size(p, 1), tab_size(p, 2)), (1, 1))
         self.assertEqual(inv_count(bank, COINS), FEE)
         self.assertEqual(inv_count(bank, 20), 1)
         self.assertFalse(self.saves.save_all(p) or self.manager.sessions)
@@ -423,6 +493,7 @@ class KingBlackDragon(TestCase):
             self.assertFalse(original.active)
             self.assertTrue(self.locs.capture_loc(*ENTRANCE, 1816).active)
             self.assertFalse(dict(self.locs.visual_changes(zone)))
+            self.assertFalse(dict(self.locs.visual_changes()))
 
         # A server placement has no equivalent in the map loaded on reset.
         self.locs.place_loc(*ENTRANCE, 1817, 4, 3)
@@ -453,6 +524,20 @@ class KingBlackDragon(TestCase):
         self.assertEqual(self.inv[0], (COINS, 2 * FEE))
         self.assertEqual((self.p.cur_x, self.p.cur_z), (3222, 3218))
         self.assertFalse(self.manager.sessions or self.saves.save_all(self.p))
+
+    def test_public_player_drop_reveals_after_one_minute_and_expires_after_three(self):
+        from api.inv_plugin.combat_equipment_ops import drop_from_inv
+
+        self.lever(self.p)
+        self.ticks(6)
+        drop_from_inv(SimpleNamespace(server=self.server, equipment=Mock()), self.p, 0)
+        stack, = self.ground.find_at(*LAIR)
+        self.assertTrue(stack.visible_to(self.p.username))
+        self.assertFalse(stack.visible_to("another"))
+        self.ground.tick(106)
+        self.assertTrue(stack.visible_to("another"))
+        self.assertFalse(self.ground.tick(305))
+        self.assertEqual(self.ground.tick(306), [stack])
 
     def test_real_death_hook_and_inventory_drop_use_separate_expiry_and_ownership(self):
         from weakref import ref

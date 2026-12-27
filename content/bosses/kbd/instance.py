@@ -1,24 +1,20 @@
 """Public and paid King Black Dragon lever journeys on the original terrain."""
 
 import logging
-from math import isfinite
-from types import SimpleNamespace
 
 from api.account.character.persistence_registry import PersistenceSegment
-from api.bank.bank_storage import add_banked_item, tab_of_slot
-from api.combat.npc_targeting import disengage_on_logout
+from api.bank.bank_storage import VARBIT_CURRENT_TAB, VARBIT_TAB_SIZE, add_banked_item, tab_of_slot
 from api.config.refs import varbits
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
 from api.mechanics.service_payment import COINS, pay_split_fee
 from api.player_output.dialogs import Dialogue, mesbox
-from api.player_output.output import _send_player_spotanim, _synth_sound
-from api.player_output.ui_api import has_modal, mes, spam
+from api.player_output.ui_api import mes, spam
+from content.generic.locs import levers
 from engine.game.inv import INV_BANK, _get_inv, get_inv, inv_add_all, inv_count, inv_refresh
 from engine.game.loc_world import locs_for
-from engine.game.movement import action_position, run_movement, telejump
+from engine.game.movement import action_position, telejump
 from engine.game.player_queue import is_delayed
-from engine.game.teleport import TELE_GFX, TELE_GFX_HEIGHT, TELE_START_ANIM, can_teleport
 
 logger = logging.getLogger(__name__)
 ENTRANCE = (3067, 10253, 0)
@@ -141,160 +137,96 @@ class KbdInstanceScript(InstanceScript):
 
     def _enter_handler(self, session, info, **_):
         lever = self._lever(session, info, True)
-        if lever:
-            def enter():
-                if lever.active:
-                    self._confirm(session, lever, LAIR)
-
-            request = SimpleNamespace(boss="king-black-dragon", handled=False, enter=enter)
-            self.server.bus.publish_unbound("echo_boss_entry", session=session, request=request)
-            if not request.handled:
-                enter()
+        if lever and levers.can_pull(session, lever):
+            levers.pull(self.server, session, lever, ENTRANCE, LAIR,
+                        message="You pull the lever...", landed="... and teleport into the Dragon's lair.",
+                        on_arrival=self._credit)
 
     def _exit_handler(self, session, info, **_):
         lever = self._lever(session, info, False)
-        if lever:
-            self._confirm(session, lever, OUTSIDE)
+        if not lever or not levers.can_pull(session, lever):
+            return
+        room = session.private_area
+
+        def leave(player):
+            if room is not None and room.key == self.key:
+                self.manager.leave(player, room, self._tick())
+
+        levers.pull(self.server, session, lever, LAIR, OUTSIDE,
+                    message="You pull the lever...", landed="... and teleport out of the Dragon's lair.",
+                    on_arrival=leave)
+
+    def _credit(self, player):
+        self.server.bus.publish_unbound("diary_task", session=player, diary="wilderness", task=LairDiary.task)
 
     def _private(self, session, info, interaction=None, **_):
         lever = self._lever(session, info, True)
-        if lever and session.hp > 0 and session.combat.dying_ticks < 0:
-            dialogue = Dialogue.for_loc(session, interaction, valid=lambda: lever.active)
-            dialogue.start(self._prompt, lever)
+        if (not lever or session.hp <= 0 or session.combat.dying_ticks >= 0
+                or session.combat.teleporting or getattr(session, "kbd_payment", None)):
+            return
+        origin = action_position(session)
+
+        def valid():
+            return (lever.active and action_position(session) == origin and session.private_area is None
+                    and self.manager.session_for_player(session) is None
+                    and not getattr(session, "kbd_payment", None))
+
+        dialogue = Dialogue.for_loc(session, interaction, valid=valid)
+        dialogue.start(self._prompt, lever)
 
     def _prompt(self, dialogue, lever):
         answer = yield dialogue.choice("Enter a private King Black Dragon lair?",
                                        ("Pay 50,000 coins.", "Cancel."))
-        if answer == 1:
-            self._confirm(dialogue.session, lever, LAIR, paid=True)
+        player = dialogue.session
+        if answer == 1 and levers.can_pull(player, lever):
+            self._pay_private(player, lever)
 
-    def _confirm(self, player, lever, destination, *, paid=False):
-        origin = action_position(player)
-        area = player.private_area
-
-        def valid():
-            return (lever.active and action_position(player) == origin and player.private_area is area
-                    and not is_delayed(player) and not player.combat.teleporting
-                    and (destination != LAIR or self.manager.session_for_player(player) is None)
-                    and not getattr(player, "kbd_payment", None)
-                    and can_teleport(player))
-
-        resumed = False
-
-        def resume():
-            nonlocal resumed
-            if not resumed and valid() and not has_modal(player):
-                resumed = True
-                Dialogue(player, valid=valid).start(self._prompt, lever)
-
-        consumed = False
-
-        def consume():
-            nonlocal consumed
-            consumed = True
-
-        def proceed():
-            if consumed or not valid():
+    def _pay_private(self, player, lever):
+        inv = _get_inv(player)
+        bank = None
+        tab = 0
+        if inv_count(inv, COINS) < FEE:
+            bank = get_inv(player, INV_BANK)
+            slot = next((i for i, item in enumerate(bank) if item and item[0] == COINS), None)
+            if slot is None:
                 return
-            consume()
-            if paid:
-                tab = 0
-                if inv_count(_get_inv(player), COINS) < FEE:
-                    guard = SimpleNamespace(locked=False, resume=resume, feature="kbd-instance")
-                    self.server.bus.publish_unbound("bank_pin_guard", session=player, request=guard)
-                    if guard.locked or not valid():
-                        return
-                    bank = get_inv(player, INV_BANK)
-                    slot = next((i for i, item in enumerate(bank) if item and item[0] == COINS), None)
-                    if slot is None:
-                        return
-                    tab = tab_of_slot(player, bank, slot)
-                carried = pay_split_fee(player, FEE)
-                if carried is None:
-                    return
-                player.kbd_payment = (carried, tab)
-            self._pull(player, destination, paid, origin, area)
-
-        if valid():
-            request = SimpleNamespace(handled=False, proceed=proceed, refused=consume, recheck=valid)
-            self.server.bus.publish_unbound("teleport_confirm", session=player, request=request)
-            if not request.handled:
-                proceed()
-
-    def _pull(self, player, destination, paid, origin, area):
-        entering = destination == LAIR
-        world = locs_for(player, self.server.loc_world)
-
-        def steps(p):
-            yield 1
-            disengage_on_logout(self.server.npc_world, p)
-            combat = p.combat
-            combat.teleporting = True
-            combat.target_index = None
-            combat.incoming_hits.clear()
-            combat.player_retaliate_queue.clear()
-            p.player_info_state.set_sequence(2140)
-            if not paid:
-                spam(p, "You pull the lever...")
-            p.varps.set_varbit(varbits.busy, 1)
-            yield 1
-            world.swap_if_live(*(ENTRANCE if entering else LAIR), 1816 if entering else 1817, 88,
-                               duration=4)
-            _synth_sound(p, 2400)
-            yield 1
-            p.player_info_state.set_sequence(TELE_START_ANIM)
-            _send_player_spotanim(p, TELE_GFX, height=TELE_GFX_HEIGHT)
-            _synth_sound(p, 200)
-            yield 3
-
-        def finish(p, arrived):
-            completed = (arrived and p.logged_in and p.hp > 0 and p.combat.dying_ticks < 0
-                         and p.private_area is area and action_position(p) == origin)
-            try:
-                if completed and not paid:
-                    telejump(p, *destination)
-                    direction = "into" if entering else "out of"
-                    spam(p, f"... and teleport {direction} the Dragon's lair.")
-            finally:
-                p.varps.set_varbit(varbits.busy, 0)
-                p.combat.teleporting = False
-            if not completed:
-                if not p.logged_in and action_position(p) == origin:
-                    p.cur_x, p.cur_z, p.cur_level = OUTSIDE if paid else destination
-                if paid:
-                    self._refund(p)
-                return
-            if not entering:
-                if area is not None:
-                    self.manager.leave(p, area, self._tick())
-                return
-            if paid and not self._admit(p):
-                return
-            self.server.bus.publish_unbound("diary_task", session=p, diary="wilderness",
-                                            task=LairDiary.task)
-
+            tab = tab_of_slot(player, bank, slot)
+        # Roll back exact slots only if the pull cannot start. Once it starts
+        # other actions can change the containers, so refund into live stacks.
+        before = [(bag, bag.slots.copy(), bag.modified.copy()) for bag in (inv, bank) if bag is not None]
+        tabs = {}
+        if bank is not None:
+            tabs = {key: player.varps.get_varbit(key)
+                    for key in (*VARBIT_TAB_SIZE.values(), VARBIT_CURRENT_TAB)}
         try:
-            run_movement(player, 6, steps, finish)
-        except Exception:
-            if paid:
-                self._refund(player)
-            raise
-        if paid and player.kbd_payment is not None:
-            if getattr(player, "_movement_script", None) is None:
-                self._refund(player)
-                mes(player, "The private lair could not be opened.")
+            carried = pay_split_fee(player, FEE)
+            if carried is None:
                 return
-            carried, _ = player.kbd_payment
-            for amount, name in ((carried, "inventory"), (FEE - carried, "bank")):
-                if amount:
-                    inv_refresh(player, _get_inv(player) if name == "inventory" else get_inv(player, INV_BANK))
-                    spam(player, f"Payment has been taken from your {name}: {amount:,} x Coins")
+            player.kbd_payment = (carried, tab)
+            if not levers.pull(self.server, player, lever, ENTRANCE, None, on_arrival=self._admit,
+                               on_cancel=self._refund, logout_tile=OUTSIDE):
+                raise RuntimeError("Private lever pull did not start")
+        except Exception:
+            player.kbd_payment = None
+            for bag, slots, modified in before:
+                bag.slots[:] = slots
+                bag.modified = modified
+            for key, value in tabs.items():
+                player.varps.set_varbit(key, value)
+            logger.exception("KBD payment rolled back")
+            mes(player, "The private lair could not be opened.")
+            return
+        for amount, name, bag in ((carried, "inventory", inv), (FEE - carried, "bank", bank)):
+            if amount:
+                inv_refresh(player, bag)
+                spam(player, f"Payment has been taken from your {name}: {amount:,} x Coins")
 
     def _spawn(self, room):
         return self.manager.npcs.spawn_at(room, KING, *SPAWN)
 
     def _admit(self, player):
         room = None
+        origin = action_position(player)
         if self.manager.session_for_player(player) is None:
             try:
                 room = self.manager.open_area(player, self.key, prepare=self._spawn, destination=LAIR)
@@ -302,8 +234,10 @@ class KbdInstanceScript(InstanceScript):
                 logger.exception("KBD admission failed")
         if room is None:
             self._refund(player, drop=OUTSIDE)
-            telejump(player, *OUTSIDE)
-            mes(player, "The private lair could not be opened.")
+            if (player.logged_in and player.hp > 0 and player.combat.dying_ticks < 0
+                    and action_position(player) == origin and self.manager.session_for_player(player) is None):
+                telejump(player, *OUTSIDE)
+                mes(player, "The private lair could not be opened.")
             return False
         player.kbd_payment = None
         warning = f"<col=7f0000>{WARNING}</col>"
@@ -316,23 +250,19 @@ class KbdInstanceScript(InstanceScript):
                 mesbox(player, warning, None)
 
         self.manager.schedule(2, enable, session=room)
-        return True
+        self._credit(player)
 
     def _death(self, npc, **_):
         room = getattr(npc, "private_area", None)
         if (room is None or room.key != self.key or npc.type_id != KING or room.destroyed
                 or self.manager.npcs.instance_id(npc) != room.id):
             return
-        timing = SimpleNamespace(ticks=16)
-        self.server.bus.publish_unbound("npc_respawn_ticks", npc=npc, timing=timing)
-        ticks = timing.ticks
-        delay = max(1, int(ticks)) if isinstance(ticks, (int, float)) and isfinite(ticks) and ticks > 0 else 16
 
         def respawn():
             if room.occupants and not self.manager.npcs.members(room.id):
                 self._spawn(room)
 
-        self.manager.schedule(delay, respawn, session=room)
+        self.manager.schedule(16, respawn, session=room)
 
     def _player_death(self, session, **_):
         room = session.private_area

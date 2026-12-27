@@ -88,22 +88,31 @@ class InstanceManager:
     def open_area(self, player, key, *, prepare=None, destination=None):
         """Create a private area on the real map without reserving a copy slot."""
         spec = get_settings(key)
-        tile = destination or (player.cur_x, player.cur_z, player.cur_level)
+        origin = player.cur_x, player.cur_z, player.cur_level
+        tile = destination or origin
         if spec.boundary is None or not spec.boundary(*tile):
             return None
+        previous = self.session_for_player(player)
+
+        def still_here():
+            return (player.logged_in and player.hp > 0 and player.combat.dying_ticks < 0
+                    and (player.cur_x, player.cur_z, player.cur_level) == origin)
+
         area = InstanceSession(self._next_id, self._pid(player), key, replace(spec), None)
         self._next_id += 1
         area.loc_world = self._server.loc_world.private_view(area)
         self.sessions[area.id] = area
         try:
             self._start_session(area, self._tick())
-            if prepare is not None and not prepare(area):
+            # Start and join subscribers can retire the room or move the visitor.
+            if area.destroyed:
+                return None
+            if (not still_here() or self.session_for_player(player) is not previous
+                    or (prepare is not None and not prepare(area))):
                 self.destroy(area)
                 return None
-            if self.sessions.get(area.id) is not area:
-                return None
             self.finalize_entry(player, area)
-            if player.private_area is not area or area.destroyed:
+            if area.destroyed or player.private_area is not area or not still_here():
                 self.destroy(area)
                 return None
             if destination is not None:

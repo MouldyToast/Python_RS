@@ -392,7 +392,8 @@ class LocWorld:
             changes = self._changes.in_zone(zone)
             changes.update(self._visual_changes.in_zone(zone))
             return changes.items()
-        changes = self._changes.data
+        changes = {key: entry for key, entry in self._changes.data.items()
+                   if not entry.get("restored_base")}
         if self._visual_changes:
             changes = changes | self._visual_changes.data
         return changes.items()

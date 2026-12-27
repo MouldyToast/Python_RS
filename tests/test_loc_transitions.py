@@ -52,6 +52,15 @@ class LocTransitionTests(unittest.TestCase):
             ))
         return session, move
 
+    def test_boss_levers_have_no_recorded_or_inferred_shortcut(self):
+        from tests.fixtures import entity_definitions
+
+        definitions = entity_definitions()
+        for loc_id in (1816, 1817):
+            self.assertNotIn(loc_id, definitions.loc_pairs.transition_pairs)
+            self.assertNotIn(loc_id, self.catalog.placed_options)
+            self.assertNotIn((loc_id, "pull"), self.catalog.recorded)
+
     def test_approach_only_applies_without_an_exact_handler(self):
         target = {"id": 36518, "x": 2182, "z": 3328, "op": 1}
         player = SimpleNamespace(cur_level=0)
