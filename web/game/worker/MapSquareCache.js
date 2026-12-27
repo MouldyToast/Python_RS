@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 55; // Exclude terrain caps already covered by forced ground.
+const TERRAIN_FORMAT = 56; // Standard WebGL omits HD terrain gap geometry.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 11;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
@@ -103,7 +103,7 @@ export function completedCacheKey(input) {
     // minimap floor and uploaded texture subset do not identify all-plane geometry.
     return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, TERRAIN_FORMAT, input.maxLevel,
         input.textureSize, [...input.textureIdIndexMap].sort(([a], [b]) => a - b),
-        input.smoothTerrain, input.minimizeDrawCalls, input.roofCutawayGeometry]);
+        input.smoothTerrain, input.minimizeDrawCalls, !!input.hdMaterials, input.roofCutawayGeometry]);
 }
 
 // Grounding, bridge resolution, border heights and NPC grouping use these
@@ -175,7 +175,7 @@ export function validCompleted(entry, key, {square, textureSize}) {
 const encoder = new TextEncoder();
 
 export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, textureSize, textures,
-    minimizeDrawCalls, allPlanes, roofCutawayGeometry, minimapVars }) {
+    minimizeDrawCalls, allPlanes, hdMaterials, roofCutawayGeometry, minimapVars }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const planeMode = allPlanes ? ["allPlanes"] : [];
     const roofMode = roofCutawayGeometry ? ["roofCutawayGeometry", 2] : [];
@@ -183,10 +183,10 @@ export async function terrainCacheKey({ scene, level, layers, heights, scrolling
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
         return terrainPrefix + JSON.stringify([textureSize, source.squares, allPlanes ? 0 : level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, !!hdMaterials, ...planeMode, ...roofMode]);
     }
     const input = JSON.stringify([textureSize, textures, scene, level, minimapVars, textureLayers,
-        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
+        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, !!hdMaterials, ...planeMode, ...roofMode]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return terrainPrefix + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }

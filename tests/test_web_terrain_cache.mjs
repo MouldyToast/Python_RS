@@ -17,6 +17,7 @@ test("terrain cache keys track mesh inputs and canonicalize map ordering", async
     }));
     for (const change of [
         { level: 1 },
+        { hdMaterials: true },
         { scene: { ...input.scene, planes: [{ locations: [[16, 2, 3]] }] } },
         { heights: new Map([["50,51", { planes: [{ heights: [0, 5] }] }]]) },
         { layers: new Map([[3, 0], [2, 1]]) },
@@ -59,6 +60,7 @@ test("ordinary geometry keys identify the source squares and resolved rendering 
         {source: {...input.source, variantKey: "[101,100]"}},
         {scene: {...input.scene, smoothTerrain: true}},
         {level: 1},
+        {hdMaterials: true},
         {textureSize: 128},
         {layers: new Map([[3, 0], [2, 1]])},
         {scrollingLayers: new Set([3])},

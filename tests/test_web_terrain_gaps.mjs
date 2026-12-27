@@ -23,8 +23,8 @@ function plane() {
     };
 }
 
-function tileTriangles(planes, layers = new Map(), level = 0, smoothTerrain = false, height = () => 0) {
-    const { geometry, terrainEnd } = makeGeometry({ planes, smoothTerrain }, level, layers, height);
+function tileTriangles(planes, layers = new Map(), level = 0, smoothTerrain = false, height = () => 0, options) {
+    const { geometry, terrainEnd } = makeGeometry({ planes, smoothTerrain }, level, layers, height, null, undefined, options);
     const triangles = [];
     for (let start = 0; start < terrainEnd; start += 27) {
         const cx = (geometry[start] + geometry[start + 9] + geometry[start + 18]) / 3 + 32;
@@ -39,6 +39,34 @@ function isBlack(triangle) {
     return [3, 4, 5, 12, 13, 14, 21, 22, 23].every(index => triangle[index] === 0);
 }
 
+const hd = {hdMaterials: true};
+
+function hdTileTriangles(planes, layers, level, smoothTerrain, height) {
+    return tileTriangles(planes, layers, level, smoothTerrain, height, hd);
+}
+
+test("standard WebGL leaves the shaped overlay at 2327,3115 transparent and pickable", () => {
+    const ground = plane(), ledge = plane();
+    ground.colors[tile] = 0x665533;
+    ledge.colors[tile] = 0x806630;
+    // Cache 2796 overlay 161 has a magenta primary colour and a minimap colour.
+    ledge.overlays[tile] = [null, null, 4, 1, 0x654d0b];
+    ledge.renderFlags[tile] = 3;
+    const planes = [ground, ledge, plane(), plane()];
+    planes[3].overlays[tile] = [null, null, 0, 0];
+    planes[3].renderFlags[tile] = 9;
+    const height = (_x, _z, level) => [352, 592, 936, 1176][level] / 128;
+    for (const farOnly of [false, true]) {
+        const faces = tileTriangles(planes, new Map(), 0, false, height, {allPlanes: true, farOnly});
+        assert.equal(faces.length, 3);
+        assert.ok(faces.every(face => !isBlack(face)));
+    }
+    const {terrainPickTileOffsets: offsets, terrainPickPlanes} = buildTerrainPickData({planes}, height);
+    const index = z * 64 + x;
+    assert.deepEqual([...terrainPickPlanes.slice(offsets[index], offsets[index + 1])], [1, 1, 1, 0, 0, 11, 11]);
+    assert.equal(hdTileTriangles(planes, new Map(), 0, false, height).filter(isBlack).length, 2);
+});
+
 test("bridge surface covers a magenta gap on linked ground", () => {
     const ground = plane();
     const bridge = plane();
@@ -47,7 +75,7 @@ test("bridge surface covers a magenta gap on linked ground", () => {
     bridge.overlays[tile] = [0x505050, null, 0, 0];
     bridge.renderFlags[tile] = 2;
 
-    const triangles = tileTriangles([ground, bridge]);
+    const triangles = hdTileTriangles([ground, bridge]);
     assert.equal(triangles.length, 3);
     assert.ok(triangles.every(triangle => !isBlack(triangle)));
 });
@@ -59,7 +87,7 @@ test("shaped water takes dry bank colours while retaining its water triangles", 
     ground.overlays[tile - 64] = [0x6d5b2b, null, 0, 0];
     ground.colors[tile - 1] = 0x654d0b;
     ground.colors[tile + 1] = 0x654d0b;
-    const triangles = tileTriangles([ground, upper], new Map([[1, 0]]));
+    const triangles = hdTileTriangles([ground, upper], new Map([[1, 0]]));
     assert.equal(triangles.length, 6);
     assert.equal(triangles.filter(triangle => triangle[8] === 0).length, 3);
     assert.ok(triangles.every(triangle => !isBlack(triangle)));
@@ -80,6 +108,7 @@ for (const [worldX, worldZ, waterShape, bankShape, waterFaces, bankFaces] of [
         bank.renderFlags[tile] = 8;
         const layers = new Map([[1, 0]]);
         const triangles = tileTriangles([ground, bank], layers);
+        assert.deepEqual(hdTileTriangles([ground, bank], layers), triangles);
         assert.equal(triangles.length, waterFaces + bankFaces);
         const dry = triangles.filter(triangle => triangle[8] === -1);
         assert.equal(dry.length, bankFaces);
@@ -104,6 +133,7 @@ for (const [worldX, worldZ, swamp, bank, heights, count] of [
         const [sw, se, ne, nw] = heights;
         const height = (tx, tz) => (tz <= z ? (tx <= x ? sw : se) : (tx <= x ? nw : ne)) / 128;
         const triangles = tileTriangles([ground, upper], new Map(), 0, false, height);
+        assert.deepEqual(hdTileTriangles([ground, upper], new Map(), 0, false, height), triangles);
         assert.equal(triangles.length, count);
         assert.ok(triangles.every(triangle => !isBlack(triangle)));
     });
@@ -114,15 +144,16 @@ test("forced ground only replaces the missing faces it covers at the same height
     upper.renderFlags[tile] = 8;
     upper.overlays[tile] = [0x504020, null, 1, 0];
     const planes = [ground, upper];
-    assert.equal(tileTriangles(planes).filter(isBlack).length, 1);
+    assert.equal(hdTileTriangles(planes).filter(isBlack).length, 1);
     const raised = (_x, _z, level) => level / 8;
-    assert.equal(tileTriangles(planes, new Map(), 0, false, raised).filter(isBlack).length, 2);
+    assert.equal(hdTileTriangles(planes, new Map(), 0, false, raised).filter(isBlack).length, 2);
     upper.overlays[tile] = [null, null, 0, 0];
-    assert.equal(tileTriangles(planes).filter(isBlack).length, 2);
+    assert.equal(hdTileTriangles(planes).filter(isBlack).length, 2);
 });
 
-test("an empty ground tile still receives a black cap", () => {
-    const triangles = tileTriangles([plane()]);
+test("only HD fills an empty ground tile with a black cap", () => {
+    assert.equal(tileTriangles([plane()]).length, 0);
+    const triangles = hdTileTriangles([plane()]);
     assert.equal(triangles.length, 2);
     assert.ok(triangles.every(isBlack));
 });
@@ -167,13 +198,13 @@ test("a shaped bridge leaves linked water visible through its hidden face", () =
     bridge.renderFlags[tile] = 2;
     const layers = new Map([[1, 0]]);
 
-    const overWater = tileTriangles([ground, bridge], layers);
+    const overWater = hdTileTriangles([ground, bridge], layers);
     assert.equal(overWater.length, 3);
     assert.equal(overWater.filter(triangle => triangle[8] === 0).length, 2);
     assert.ok(overWater.every(triangle => !isBlack(triangle)));
 
     ground.overlays[tile] = [0x687daa, null, 0, 0];
-    assert.equal(tileTriangles([ground, bridge], layers).filter(isBlack).length, 1);
+    assert.equal(hdTileTriangles([ground, bridge], layers).filter(isBlack).length, 1);
 });
 
 test("an empty tile leaves its below-floor shaft uncovered", () => {
@@ -184,12 +215,12 @@ test("an empty tile leaves its below-floor shaft uncovered", () => {
         planes: [ground], models: { 1: mesh },
         types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
     };
-    const open = makeGeometry(scene, 0, new Map(), () => 0);
+    const open = makeGeometry(scene, 0, new Map(), () => 0, null, undefined, hd);
     assert.equal(open.terrainEnd, (4096 - 1) * 54);
     assert.equal(open.opaqueEnd - open.terrainEnd, 27);
 
     mesh.vertices[4] = -128;
-    assert.equal(makeGeometry(scene, 0, new Map(), () => 0).terrainEnd, 4096 * 54);
+    assert.equal(makeGeometry(scene, 0, new Map(), () => 0, null, undefined, hd).terrainEnd, 4096 * 54);
 });
 
 test("terrain uses native integer light and weighted occlusion across a square edge", () => {
@@ -251,9 +282,9 @@ test("paired transparent Falador bridge overlays leave room for deck geometry", 
     bridge.overlays[tile] = [null, null, 0, 0];
     bridge.renderFlags[tile] = 2;
 
-    assert.equal(tileTriangles([ground, bridge]).length, 0);
+    assert.equal(hdTileTriangles([ground, bridge]).length, 0);
     bridge.renderFlags[tile] = 0;
-    assert.equal(tileTriangles([ground, bridge]).filter(isBlack).length, 2);
+    assert.equal(hdTileTriangles([ground, bridge]).filter(isBlack).length, 2);
 });
 
 test("shaped tile openings expose below-floor scenery on either side of the overlay", () => {
@@ -267,7 +298,7 @@ test("shaped tile openings expose below-floor scenery on either side of the over
         types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
     };
     function countTileFaces() {
-        const { geometry, terrainEnd } = makeGeometry(scene, 0, new Map(), () => 0);
+        const { geometry, terrainEnd } = makeGeometry(scene, 0, new Map(), () => 0, null, undefined, hd);
         let visible = 0, black = 0;
         for (let start = 0; start < terrainEnd; start += 27) {
             const triangle = geometry.subarray(start, start + 27);

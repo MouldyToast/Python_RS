@@ -479,11 +479,7 @@ export class SceneBuffer {
         if (!vertexOffset) this.bounds = far.bounds;
     }
 
-    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = true, sharedScene) {
-        const groundLocations = level === 0 && allPlanes
-            ? scene.planes[activeLevel].locations.filter(([, x, z, , , , , sourceLevel = activeLevel]) =>
-                sceneryVisibleOnLevel(scene, 0, sourceLevel, x * 64 + z))
-            : scene.planes[level].locations;
+    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = false, sharedScene) {
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
         const gapRanges = [];
@@ -495,9 +491,16 @@ export class SceneBuffer {
             if (end === start) return;
             target.push({offset: start / 9 * 4, elements: (end - start) / 9, chunk, batchKey: plane, ...(allPlanes ? {planeCullLevel: level} : {})});
         }
-        const endCutouts = globalThis.sceneProbe?.span("gapCutouts");
-        const sceneryCutouts = fillTerrainGaps && level === 0 ? findSceneryCutouts(scene, groundLocations, sharedScene?.renderModels) : null;
-        endCutouts?.();
+        let sceneryCutouts;
+        if (fillTerrainGaps && level === 0) {
+            const endCutouts = globalThis.sceneProbe?.span("gapCutouts");
+            const groundLocations = allPlanes
+                ? scene.planes[activeLevel].locations.filter(([, x, z, , , , , sourceLevel = activeLevel]) =>
+                    sceneryVisibleOnLevel(scene, 0, sourceLevel, x * 64 + z))
+                : scene.planes[level].locations;
+            sceneryCutouts = findSceneryCutouts(scene, groundLocations, sharedScene?.renderModels);
+            endCutouts?.();
+        }
         const floorLevels = [level];
         if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
             floorLevels.push(level + 1);
@@ -580,7 +583,7 @@ export class SceneBuffer {
                     const baseHsl = underlayCorners?.[corner];
                     const underlayHsl = baseHsl == null ? undefined : corners.map(i =>
                         adjustHslLight(scene.smoothTerrain ? underlayCorners[i] ?? baseHsl : baseHsl, lights[i]));
-                    const hiddenFaces = [];
+                    const hiddenFaces = sceneryCutouts ? [] : undefined;
                     let hasFloor = false;
                     for (const face of TILE_FACES[shape + 1][rotation]) {
                         const layer = layers.get(face.overlay ? overlayTexture : floorTextures[tile]) ?? -1;
@@ -588,7 +591,7 @@ export class SceneBuffer {
                         const hasMaterial = color != null || (face.overlay ? overlayTexture : floorTextures[tile]) != null;
                         hasFloor ||= hasMaterial;
                         if (layer < 0 && color == null) {
-                            if (!hasMaterial && sceneryCutouts) hiddenFaces.push(face);
+                            if (!hasMaterial) hiddenFaces?.push(face);
                             continue;
                         }
                         const packed = layer < 0 && (face.overlay

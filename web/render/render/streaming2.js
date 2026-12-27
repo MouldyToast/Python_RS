@@ -131,6 +131,7 @@ async function buildMap(host, key, scene, windowCurrent, windowSignal, instance,
     const locSourceUpdate = job && !ordinary && scene.locRevision !== revision
         ? host.locSourceUpdate(mx, mz, revision) : undefined;
     const params = squareBuildInput(key, scene, instance, locSourceUpdate);
+    params.hdMaterials = renderer.osrsClient?.clientPlugins?.hdEnabled?.() ?? false;
     if (job) {
         Object.assign(params, {doorOnly, locOnly, locSourceUpdate, pendingChange: true});
         if (!ordinary) params.locUpdate = partial;

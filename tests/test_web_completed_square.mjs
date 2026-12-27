@@ -21,7 +21,7 @@ test("queued snapshots isolate edits, layer identity and selectors", () => {
     assert.match(key, /^completed:243:2796:v1:/);
     assert.equal(completedCacheKey(copy), key);
     assert.equal(completedCacheKey({...input, level: 2, npcTypes: [2854]}), key);
-    for (const change of [{textureIdIndexMap: original.textureIdIndexMap}, {smoothTerrain: true},
+    for (const change of [{textureIdIndexMap: original.textureIdIndexMap}, {smoothTerrain: true}, {hdMaterials: true},
         {textureSize: 128}, {minimizeDrawCalls: true}, {roofCutawayGeometry: true}, {square: [49,50]}])
         assert.notEqual(completedCacheKey({...input, ...change}), key);
 });

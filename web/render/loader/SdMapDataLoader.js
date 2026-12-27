@@ -514,7 +514,7 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, transparentTextures,
-    {includeTerrain = true, farOnly = false, sharedScene, locGroup = "all", allPlanes = false, chunkCache, signal, scrollingLayers, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false} = {}) {
+    {includeTerrain = true, farOnly = false, sharedScene, locGroup = "all", allPlanes = false, chunkCache, signal, scrollingLayers, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false, hdMaterials = false, overrideRenderPos} = {}) {
     const { locations } = scene.planes[level];
     const buffer = new SceneBuffer(transparentTextures, layers, scrollingLayers, allPlanes);
     buffer.roofCutawayGeometry = roofCutawayGeometry;
@@ -524,10 +524,12 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     const drawRanges = [];
     if (onlyPlacement === null && includeTerrain) {
         const endPack = globalThis.sceneProbe?.span("terrainPack");
+        // TSPS only adds gap geometry for HD. Hidden faces still participate in terrain picking.
+        const fillTerrainGaps = hdMaterials && !worldEntity && !overrideRenderPos;
         const terrainLevels = allPlanes ? scene.planes.map((_, index) => index) : [level];
         for (const terrainLevel of terrainLevels) {
             drawRanges.push(...yield* buffer.addTerrainSteps(scene, terrainLevel, layers, height, vertices,
-                cornerSamplers, roofCutawayGeometry, allPlanes, level, instance, !worldEntity, sharedScene));
+                cornerSamplers, roofCutawayGeometry, allPlanes, level, instance, fillTerrainGaps, sharedScene));
         }
         endPack?.();
     }
@@ -1044,7 +1046,7 @@ export class SdMapDataLoader {
 
     *buildGeometrySteps(input, signal, transparentTextures, sharedScene, state = this) {
         const {scene, level, layers, heights, scrollingLayers, locUpdate, instance, worldEntity, farOnly,
-            minimizeDrawCalls, allPlanes, roofCutawayGeometry} = input;
+            minimizeDrawCalls, allPlanes, roofCutawayGeometry, hdMaterials, overrideRenderPos} = input;
         const height = heightSampler(scene, level, heights, sharedScene);
 
         const result = buildTileLocData(scene);
@@ -1061,7 +1063,7 @@ export class SdMapDataLoader {
         const chunkCache = usesSceneChunks(input) ? getSceneChunkCache(state) : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, transparentTextures,
-                {includeTerrain: !locUpdate, farOnly, sharedScene, locGroup: "loc", allPlanes, chunkCache, signal, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity}));
+                {includeTerrain: !locUpdate, farOnly, sharedScene, locGroup: "loc", allPlanes, chunkCache, signal, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity, hdMaterials, overrideRenderPos}));
             if (!locUpdate) {
                 const endIndex = globalThis.sceneProbe?.span("terrainIndex");
                 result.terrainBounds = geometryBounds(result.floor);
