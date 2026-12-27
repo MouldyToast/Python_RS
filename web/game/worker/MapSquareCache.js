@@ -36,7 +36,8 @@ export function varReadsMatch(vars, reads) {
 // Only base builds are persistent. Instance templates (including decks)
 // and partial loc updates describe live scenes.
 export function isCacheable(input) {
-    return !input.instance && !input.worldEntity && !input.locUpdate && !input.locSourceUpdate &&
+    return !input.instance && !input.worldEntity && !input.overrideRenderPos && !input.minimapOnly &&
+        !input.farOnly && !input.pendingChange && !input.locUpdate && !input.locSourceUpdate &&
         !input.residentAnimations?.size && !input.extraNpcs?.length &&
         !Object.values(input.sceneLocUpdates ?? input.locUpdates ?? {}).some(changes => changes.length);
 }

@@ -3,10 +3,10 @@ import test from "node:test";
 import { finishBuild } from "../web/common/utils/BuildSteps.js";
 import { Int32IndexMap } from "../web/common/utils/Int32IndexMap.js";
 import { IndexBuffer } from "../web/render/buffer/IndexBuffer.js";
-import { getModelHash, ModelHashBuffer } from "../web/render/buffer/ModelHashBuffer.js";
+import { getModelHash, getModelSignature, ModelHashBuffer } from "../web/render/buffer/ModelHashBuffer.js";
 import { SceneBuffer, ModelFaceScratch, countModelFaces, getModelFacesFiltered } from "../web/render/buffer/SceneBuffer.js";
 import { VertexBuffer } from "../web/render/buffer/VertexBuffer.js";
-import { addSceneModels } from "../web/render/loader/SdMapDataLoader.js";
+import { addSceneModels, buildLocGeometryData } from "../web/render/loader/SdMapDataLoader.js";
 
 test("index views support overlapping LOD reads, exact capacity, growth, truncation and transfer", () => {
     const indices = new IndexBuffer(0);
@@ -115,7 +115,7 @@ test("hidden, flat and translucent faces use scratch only until the next filter 
     const packed = new SceneBuffer(textures, new Map([[8, 600]]));
     assert.deepEqual(packed.addModelAnimFrame(m, true, undefined, true), [0,18,1]);
     assert.deepEqual(packed.addModelAnimFrame(m, false), [72,3,1]);
-    const {vertices, indices} = SceneBuffer.toFragment(packed);
+    const {vertices, indices} = packed.buildLocAnimationData({frames: [[72,3,1]], framesAlpha: [[0,18,1]]});
     assert.deepEqual([...indices.slice(0,6)], [0,1,2,2,1,0]);
     const word = (i, k) => vertices[indices[i] * 3 + k];
     assert.deepEqual([0,6,12,18].map(i => word(i,2) >>> 9 & 255), [3,128,255,255]);
@@ -137,8 +137,9 @@ test("each pass applies 3000 independently, shares upper roof meshes and merges 
         const models = placements.map(([level, forceMerge], i) => ({model: m, sceneX: 64 + i * 128, sceneZ: 64,
             sceneHeight: 0, priority: 1, level, planeCullLevel: level, interactId: 23, contourGround: 0,
             chunk: [0,0], forceMerge, roofTile: level ? [i,0] : undefined}));
-        finishBuild(addSceneModels(new ModelHashBuffer(), buffer, models, minimize, () => [0,1], true));
-        return SceneBuffer.toFragment(buffer);
+        buffer.roofCutawayGeometry = true;
+        finishBuild(addSceneModels(new ModelHashBuffer(), buffer, models, minimize, () => [0,1]));
+        return buffer;
     };
     const copies = [[1],[1],[0],[0,true]];
     const result = build(1000, copies);
@@ -149,8 +150,94 @@ test("each pass applies 3000 independently, shares upper roof meshes and merges 
     assert.equal(ground.native.elements, 6000);
     assert.equal(ground.native.contoured, false);
     assert.ok(result.alpha.full.every(r => !r.native.contoured));
-    assert.ok(result.commands.every(c => c.instances.every(i => !("model" in i))));
+    assert.ok(result.sceneryCommands.every(c => c.instances.every(i => !("model" in i))));
     for (const other of [build(999,copies), build(1000,copies,true), build(3000,[[0],[1]])]) {
         assert.ok(other.opaque.full.every(r => !r.native.contoured));
     }
+});
+
+test("retained signatures prefix each lit array and preserve the exact Float32 UV tail", () => {
+    const m = model(1), scratch = new ModelHashBuffer(0);
+    m.uvs = new Float32Array(8).subarray(1, 7);
+    const sign = () => getModelSignature(scratch, m);
+    const original = sign();
+    m.faceColors[0]++;
+    assert.equal(sign(), original, "base colours participate in grouping, not the SD fragment signature");
+    for (const name of ["faceColors1", "faceColors2", "faceColors3", "verticesX", "verticesY", "verticesZ",
+        "contourVerticesY", "indices1", "indices2", "indices3", "faceAlphas", "faceRenderPriorities",
+        "faceRenderLayers", "faceDecalRanks", "faceTextures"]) {
+        const data = m[name];
+        m[name] = data ? [data[0] + 1, ...data.slice(1)] : [];
+        assert.notEqual(sign(), original, name);
+        m[name] = data;
+    }
+    m.verticesX = [1, 2];
+    m.verticesY = [3];
+    const split = sign();
+    m.verticesX = [1];
+    m.verticesY = [2, 3];
+    assert.notEqual(sign(), split);
+    const zero = sign();
+    for (const value of [-0, 0.000001, 0.125]) {
+        m.uvs[5] = value;
+        assert.notEqual(sign(), zero);
+    }
+});
+
+test("chunks after animation rebase indices, shared commands and segment offsets exactly once", () => {
+    const writer = new SceneBuffer(new Set(), new Map());
+    writer.addModelAnimFrame(model(1), false);
+    function* triangle() {
+        const offset = writer.indexByteOffset();
+        writer.addModelAnimFrame(model(1), false);
+        writer.addCommand({chunk:[0,0], level:0, priority:1}, false, offset, 3,
+            {min:[0,0,0], max:[1,1,1]}, undefined, undefined, [{offset, elements:3}]);
+        writer.opaque.lod.push(writer.opaque.full[0]);
+    }
+    const chunks = [0,1].map(() => finishBuild(writer.buildChunk(triangle(), [])));
+    const [a,b] = writer.chunkFragments(chunks);
+    assert.deepEqual([a.indexBase,b.indexBase], [3,6]);
+    assert.equal(a.vertices.buffer, b.vertices.buffer);
+    assert.equal(a.indices.buffer, b.indices.buffer);
+    assert.equal(a.vertices.buffer.byteLength, 6 * 12);
+    assert.equal(a.indices.buffer.byteLength, 6 * 4);
+    const upload = buildLocGeometryData(writer);
+    structuredClone(upload, {transfer:[upload.nativeScenery.vertices.buffer, upload.nativeScenery.indices.buffer]});
+    const destination = new SceneBuffer(new Set(), new Map());
+    destination.addModelAnimFrame(model(1), false);
+    for (const f of [b,a,b]) destination.appendFragment(f, []);
+    assert.deepEqual(destination.indices.toArray(), Array.from({length:12}, (_,i) => i));
+    for (const [i, {native}] of destination.opaque.full.entries()) {
+        assert.equal(native, destination.opaque.lod[i].native);
+        assert.equal(native.drawId, i);
+        assert.equal(native.offset, 12 * (i + 1));
+        assert.equal(native.segments[0].offset, native.offset);
+    }
+    assert.equal(b.commands.opaque.full[0].native.offset, 0);
+    assert.equal(b.commands.opaque.full[0].native.drawId, 0);
+});
+
+test("closing or failing mid-chunk restores parent lists, typed cursors and vertex lookup", () => {
+    const writer = new SceneBuffer(new Set(), new Map());
+    writer.addModelAnimFrame(model(1), false);
+    const outer = writer.commandLists(), lookup = writer.vertexBuf.vertexIndices;
+    function* interrupted() {
+        assert.notEqual(writer.vertexBuf.vertexIndices, lookup);
+        writer.addModelAnimFrame(model(1), false);
+        writer.opaque.full.push({});
+        yield;
+        throw new Error("interrupted");
+    }
+    for (const close of [true,false]) {
+        const gen = writer.buildChunk(interrupted(), []);
+        gen.next();
+        if (close) gen.return();
+        else assert.throws(() => gen.next(), /interrupted/);
+        for (const [key,value] of Object.entries(outer)) assert.equal(writer[key], value);
+        assert.equal(writer.vertexBuf.vertexIndices, lookup);
+        assert.equal(writer.indices.length, 3);
+        assert.equal(writer.vertexBuf.count, 3);
+    }
+    writer.addModelAnimFrame(model(1), false);
+    assert.deepEqual(writer.indices.toArray(), [0,1,2,0,1,2]);
 });

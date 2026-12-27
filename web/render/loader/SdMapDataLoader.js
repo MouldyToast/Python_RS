@@ -7,9 +7,10 @@ import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
 import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
-import { ModelHashBuffer, getModelHash, getMeshSignature, getModelSignature } from "../buffer/ModelHashBuffer.js";
-import { SceneChunkCache } from "./SceneChunkCache.js";
-import { ContourGroundType, SceneBuffer, geometryBounds, indexTerrain, countModelFaces, getModelFaces, isModelFaceTransparent } from "../buffer/SceneBuffer.js";
+import { ModelHashBuffer, getModelHash, getModelSignature } from "../buffer/ModelHashBuffer.js";
+import { CHUNK_SIGNATURE_HEADER, CHUNK_SIGNATURE_WORDS, SceneChunkCache } from "./SceneChunkCache.js";
+import { VertexBuffer } from "../buffer/VertexBuffer.js";
+import { ContourGroundType, SceneBuffer, createModelInfoTextureData, geometryBounds, indexTerrain, countModelFaces, getModelFaces, isModelFaceTransparent } from "../buffer/SceneBuffer.js";
 import { BuildSteps, finishBuild } from "../../common/utils/BuildSteps.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
@@ -513,9 +514,10 @@ export function makeGeometry(...args) {
 }
 
 export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement = null, transparentTextures,
-    {includeTerrain = true, farOnly = false, sharedScene, locGroup = "all", allPlanes = false, packByChunk, scrollingLayers, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false} = {}) {
+    {includeTerrain = true, farOnly = false, sharedScene, locGroup = "all", allPlanes = false, chunkCache, signal, scrollingLayers, minimizeDrawCalls = false, modelHashBuf = new ModelHashBuffer(), roofCutawayGeometry = false, instance = false, worldEntity = false} = {}) {
     const { locations } = scene.planes[level];
-    const buffer = new SceneBuffer(transparentTextures);
+    const buffer = new SceneBuffer(transparentTextures, layers, scrollingLayers, allPlanes);
+    buffer.roofCutawayGeometry = roofCutawayGeometry;
     const vertices = [];
     const roofLocPlanes = roofCutawayGeometry ? new Uint8Array(MAP_SQUARE_SIZE ** 2) : undefined;
     const cornerSamplers = new Map();
@@ -540,16 +542,18 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 markRoofGeometry(roofLocPlanes, anchor, shape, width, length);
             }
         }
-        let first = 0;
+        // Prepacked instance spans occupy the start of the native selector space.
         for (const {vertices, alpha, door, textureIds = door, sceneModel, ...placement} of staticLocs) {
             if (locGroup !== "all" && !!door !== (locGroup === "door")) continue;
-            staticLocRanges.push({...placement, first, count: vertices.length / 9});
-            first += vertices.length / 9;
+            staticLocRanges.push({...placement, first: buffer.opaqueLength / 9, count: vertices.length / 9});
             const sm = {...sceneModel, vertices, alpha, textureIds, prepacked: true,
+                opaqueStart: buffer.opaqueLength, alphaStart: buffer.alphaLength,
                 roofTile: roofCutawayGeometry && sceneModel.planeCullLevel > 0 ? sceneModel.roofTile : undefined};
             if (roofLocPlanes && (vertices.length || alpha?.length)) {
                 markRoofGeometry(roofLocPlanes, sm, placement.shape, placement.sizeX, placement.sizeY);
             }
+            buffer.opaqueLength += vertices.length;
+            buffer.alphaLength += alpha?.length ?? 0;
             staticModels.push(sm);
         }
     }
@@ -573,34 +577,26 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             const length = render?.length ?? (shape === 10 || shape === 11 ? (angle & 1 ? base.width : base.length) : 1);
             const cx = render ? render.sceneX - SCENE_BORDER_SIZE * 128 : x * 128 + width * 64;
             const cz = render ? render.sceneZ - SCENE_BORDER_SIZE * 128 : z * 128 + length * 64;
-            const origin = packByChunk && [(cx + dx) / 128 - 32, -record.parts[0].sceneHeight / 128 - 1.5, (cz + dz) / 128 - 32];
-            const parts = record.parts.map(({model: mesh, sceneHeight}, i) => {
-                const sceneX = i ? cx : cx + dx, sceneZ = i ? cz : cz + dz;
-                // Only the existing cross-build signature consumes projected positions.
-                if (!packByChunk) return {mesh, sceneX, sceneZ, sceneHeight};
-                const points = [];
-                const contouredY = mesh.contourVerticesY && new Float64Array(mesh.verticesCount);
-                const y = -sceneHeight / 128 - 1.5;
-                for (let v = 0; v < mesh.verticesCount; v++) {
-                    points.push((sceneX + mesh.verticesX[v]) / 128 - 32, y - mesh.verticesY[v] / 128,
-                        (sceneZ + mesh.verticesZ[v]) / 128 - 32);
-                    if (contouredY) contouredY[v] = y - mesh.contourVerticesY[v] / 128;
-                }
-                return {mesh, points, contouredY, sceneX, sceneZ, sceneHeight};
-            });
             const animated = !isDoorLocType(type) && (sharedScene ? record.sequence?.seqId :
                 scenerySequence(parent, shape, type, base, override).seqId) >= 0;
-            const model = {parts, type, animated, x, z, level: mapLevel, sceneX: cx + dx, sceneZ: cz + dz,
-                origin, planeCullLevel: render?.planeCullLevel ?? getLocPlaneCullLevel(scene, mapLevel, x, z, shape),
-                lowDetail: isLowDetail(scene.planes[mapLevel], x, z, type, shape),
-                width: shape === 10 || shape === 11 ? width : 1, length: shape === 10 || shape === 11 ? length : 1};
-            const sceneModel = {...model, index, placement, doubleSided: placement[3] >= 12 && placement[3] <= 21};
-            if (farOnly && (model.animated || model.lowDetail)) continue;
-            if (roofLocPlanes && model.planeCullLevel > 0) {
-                sceneModel.roofTile = [x, z];
-                markRoofGeometry(roofLocPlanes, sceneModel, placement[3], model.width, model.length);
+            const lowDetail = isLowDetail(scene.planes[mapLevel], x, z, type, shape);
+            if (farOnly && (animated || lowDetail)) continue;
+            const planeCullLevel = render?.planeCullLevel ?? getLocPlaneCullLevel(scene, mapLevel, x, z, shape);
+            const roofTile = roofLocPlanes && planeCullLevel > 0 ? [x, z] : undefined;
+            if (roofTile) markRoofGeometry(roofLocPlanes, {roofTile, planeCullLevel}, shape,
+                shape === 10 || shape === 11 ? width : 1, shape === 10 || shape === 11 ? length : 1);
+            for (const [i, {model, sceneHeight}] of record.parts.entries()) {
+                const sceneX = i ? cx : cx + dx, sceneZ = i ? cz : cz + dz;
+                yield {
+                    model, sceneX, sceneZ, sceneHeight, heightOffset: 0, level: mapLevel, planeCullLevel, roofTile,
+                    animated, placementIndex: index, partCount: record.parts.length, lowDetail,
+                    chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
+                    interactId: id, interactType: 1, priority: shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1,
+                    doubleSided: isRoofLocModelType(shape), groundConforming: type.groundConforming,
+                    forceMerge: !!type.contourLimit || (type.groundConforming && !type.contourGround),
+                    contourGround: type.contourGround ? ContourGroundType.VERTEX : ContourGroundType.CENTER_TILE,
+                };
             }
-            yield sceneModel;
         }
     }
 
@@ -620,77 +616,59 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
         return heightBounds.get(plane);
     }
 
-    function* buildChunk(placements, chunkLocal = false, prepacked = []) {
-        const chunk = new SceneBuffer(transparentTextures, layers, scrollingLayers, allPlanes);
-        const models = [], ordered = [], animatedLocations = [];
-        const endPrepare = globalThis.sceneProbe?.span("locFaces");
-        for (const placement of placements) {
-            const {level, planeCullLevel, roofTile, lowDetail, doubleSided, type} = placement;
-            const shape = placement.placement[3];
-            const parts = placement.parts.map(({mesh, sceneX, sceneZ, sceneHeight}) => ({
-                model: mesh, sceneX, sceneZ, sceneHeight, level, planeCullLevel, roofTile, lowDetail, doubleSided,
-                chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
-                interactId: placement.placement[0], priority: shape === 22 ? 3 : shape >= 4 && shape <= 8 ? 10 : 1,
-                groundConforming: type.groundConforming,
-                forceMerge: !!type.contourLimit || (type.groundConforming && !type.contourGround),
-                contourGround: type.contourGround ? ContourGroundType.VERTEX : ContourGroundType.CENTER_TILE,
-            }));
-            if (!placement.animated) models.push(...parts);
-            ordered.push({placement, parts});
-        }
-        endPrepare?.();
-        let opaqueLength = 0, alphaLength = 0;
-        for (const sm of prepacked) {
-            sm.opaqueStart = opaqueLength;
-            sm.alphaStart = alphaLength;
-            opaqueLength += sm.vertices.length;
-            alphaLength += sm.alpha?.length ?? 0;
-            models.push(sm);
-        }
-        if (!farOnly) {
-            yield* addSceneModels(modelHashBuf, chunk, models, minimizeDrawCalls, getHeightBounds, roofCutawayGeometry);
-            const endRest = globalThis.sceneProbe?.span("locBuffers");
-            for (const [local, {placement, parts}] of ordered.entries()) {
-                if (!placement.animated) {
-                    for (const sm of parts) {
-                        opaqueLength += sm.opaqueCount;
-                        alphaLength += sm.translucentCount;
-                    }
-                    continue;
-                }
-                // A missing sequence still needs a separately hideable rest pose.
-                const opaque = {start: opaqueLength}, alpha = {start: alphaLength};
-                chunk.addModelGroup({models: parts, transparent: false}, opaque);
-                chunk.addModelGroup({models: parts, transparent: true}, alpha);
-                if (opaque.count || alpha.count) {
-                    animatedLocations.push({index: chunkLocal ? local : placement.index,
-                        opaqueStart: opaqueLength, opaqueCount: opaque.count, translucentStart: alphaLength,
-                        translucentCount: alpha.count, ...roofRangeModel(placement, allPlanes)});
-                }
-                opaqueLength += opaque.count;
-                alphaLength += alpha.count;
-            }
-            endRest?.();
-        }
-        yield* appendFarSceneModels(modelHashBuf, chunk, models, roofCutawayGeometry);
-        const end = globalThis.sceneProbe?.span("locBuffers");
-        const fragment = SceneBuffer.toFragment(chunk, {animatedLocations, opaqueLength, alphaLength});
-        end?.();
-        return fragment;
-    }
-
-    if (packByChunk) {
-        yield* packByChunk(buffer, sceneModels(), buildChunk);
-    } else {
-        const placements = [...sceneModels()];
-        if (placements.length || staticModels.length) {
-            buffer.appendFragment(yield* buildChunk(placements, false, staticModels));
-        }
+    const endGroups = globalThis.sceneProbe?.span("modelGroups");
+    const models = [...sceneModels(), ...staticModels];
+    endGroups?.();
+    if (chunkCache) {
+        yield* addSceneModelsByChunk(modelHashBuf, buffer, models, minimizeDrawCalls, chunkCache,
+            getMapSquareId(...scene.square), getHeightBounds, signal);
+    } else if (models.length) {
+        yield* addSceneModels(modelHashBuf, buffer, models, minimizeDrawCalls, getHeightBounds, false, farOnly);
     }
     const endBuffers = globalThis.sceneProbe?.span("locFinalize");
-    const packed = buffer.buildLocGeometryData();
+    const packed = buildLocGeometryData(buffer);
     endBuffers?.();
     return {...packed, floor, drawRanges, staticLocRanges, roofLocPlanes};
+}
+
+export function buildLocGeometryData(sceneBuf) {
+    const {vertexBuf, indices, sceneryCommands, opaque, alpha, animatedLocations, opaqueLength, bounds, scrollBounds} = sceneBuf;
+    const nativeScenery = sceneryCommands.length ? {
+        vertices: vertexBuf.words.slice(0, vertexBuf.count * 3),
+        indices: new Uint32Array(indices.slice().buffer),
+        modelTextureData: createModelInfoTextureData(sceneryCommands),
+    } : undefined;
+    return {nativeScenery, sceneryDrawRanges: opaque, sceneryDrawRangesAlpha: alpha, animatedLocations,
+        opaqueEnd: opaqueLength, terrainEnd: 0, bounds, scrollBounds};
+}
+
+// A missing native sequence keeps a separately hideable rest pose. The
+// selector uses placement order in nine-float units, independent of draw order.
+function addRestPoses(buffer, models) {
+    for (let i = 0; i < models.length;) {
+        const sm = models[i];
+        if (!sm.animated) {
+            if (!sm.prepacked) {
+                buffer.opaqueLength += sm.opaqueCount;
+                buffer.alphaLength += sm.translucentCount;
+            }
+            i++;
+        } else {
+            const parts = models.slice(i, i + sm.partCount);
+            const opaque = {start: buffer.opaqueLength}, alpha = {start: buffer.alphaLength};
+            buffer.addModelGroup({models: parts, transparent: false}, opaque);
+            buffer.addModelGroup({models: parts, transparent: true}, alpha);
+            if (buffer.chunkLocal || opaque.count || alpha.count) {
+                const loc = {index: buffer.chunkLocal ? i : sm.placementIndex, opaqueStart: opaque.start, opaqueCount: opaque.count,
+                    translucentStart: alpha.start, translucentCount: alpha.count, ...roofRangeModel(sm, buffer.allPlanes)};
+                if (buffer.chunkLocal) loc.partCount = sm.partCount;
+                buffer.animatedLocations.push(loc);
+            }
+            buffer.opaqueLength += opaque.count;
+            buffer.alphaLength += alpha.count;
+            i += sm.partCount;
+        }
+    }
 }
 
 const MERGE_INSTANCED_FACES = 3000;
@@ -738,11 +716,17 @@ function createModelGroups(groups, models, transparent) {
     }
 }
 
-export function* addSceneModels(hashBuffer, sceneBuf, sceneModels, minimizeDrawCalls, getHeightBounds, roofCutawayGeometry) {
+export function* addSceneModels(hashBuffer, sceneBuf, sceneModels, minimizeDrawCalls, getHeightBounds, far = false, farOnly = false) {
+    const {roofCutawayGeometry} = sceneBuf;
+    if (farOnly) {
+        yield* appendFarSceneModels(hashBuffer, sceneBuf, sceneModels, roofCutawayGeometry);
+        return;
+    }
     const groupedModels = new Map(), modelGroupMap = new Map();
     const textures = sceneBuf.transparentTextures;
     const endHash = globalThis.sceneProbe?.span("locFaces");
     for (const sm of sceneModels) {
+        if (sm.animated) continue;
         if (sm.prepacked) {
             if (sm.vertices.length) createModelGroups(modelGroupMap, [sm], false);
             if (sm.alpha?.length) createModelGroups(modelGroupMap, [sm], true);
@@ -807,6 +791,12 @@ export function* addSceneModels(hashBuffer, sceneBuf, sceneModels, minimizeDrawC
         sceneBuf.addModelGroup(group);
         end?.();
     }
+    if (!far) {
+        const endRest = globalThis.sceneProbe?.span("locBuffers");
+        addRestPoses(sceneBuf, sceneModels);
+        endRest?.();
+        yield* appendFarSceneModels(hashBuffer, sceneBuf, sceneModels, roofCutawayGeometry);
+    }
 }
 
 function* appendFarSceneModels(hashBuffer, buffer, models, roofCutawayGeometry) {
@@ -814,7 +804,7 @@ function* appendFarSceneModels(hashBuffer, buffer, models, roofCutawayGeometry) 
     const simplified = new Map();
     const farModels = [];
     for (const sm of models) {
-        if (sm.lowDetail) continue;
+        if (sm.animated || sm.lowDetail) continue;
         if (sm.prepacked || sm.groundConforming || sm.priority === 3 || sm.contourGround === ContourGroundType.VERTEX) {
             farModels.push({...sm, forceMerge: true});
             continue;
@@ -828,151 +818,169 @@ function* appendFarSceneModels(hashBuffer, buffer, models, roofCutawayGeometry) 
     }
     endFaces?.();
     const far = new SceneBuffer(buffer.transparentTextures, buffer.textureIdIndexMap, buffer.scrollingLayers, buffer.allPlanes);
-    yield* addSceneModels(hashBuffer, far, farModels, true, undefined, roofCutawayGeometry);
+    far.roofCutawayGeometry = roofCutawayGeometry;
+    yield* addSceneModels(hashBuffer, far, farModels, true, undefined, true);
     const end = globalThis.sceneProbe?.span("locBuffers");
     buffer.appendFarScenery(far);
     end?.();
 }
 
-function rigidModelKey(model) {
-    const part = model.parts[0];
-    if (model.animated || model.parts.length !== 1 || model.type.mergeNormals || part.contouredY) return;
-    const [id, , , shape, angle, ids] = model.placement;
-    return `${id}:${ids[0]}:${shape}:${angle}`;
+let chunkSignatureScratch = new Float64Array(1024);
+
+function sameSignature(stored, scratch, words) {
+    if (!(stored instanceof Float64Array) || stored.length !== words) return false;
+    for (let i = 0; i < words; i++) if (stored[i] !== scratch[i]) return false;
+    return true;
 }
 
-// As in TSPS, one scratch buffer per worker. A yield runs only between
-// chunks. Every retained signature owns its exact slice.
-let signatureScratch = new Float64Array(1024);
+// The cache lives with the worker's current readers, independently of the
+// decoded model caches cleared after a full build.
+const sceneChunkCaches = new WeakMap();
 
-function chunkSignature(models, layout, stored, hashBuffer, meshSignatures, modelSignatures) {
-    const previous = stored?.signature;
-    // Compatible v1 records keep the original joined signature. Compare it
-    // once, then carry the numeric representation in the worker cache.
-    const legacy = typeof previous === "string" ? [layout.slots] : undefined;
-    let reason = stored && !legacy && stored.layout?.slots !== layout.slots ? "layout" : undefined;
+export function getSceneChunkCache(state) {
+    let cache = sceneChunkCaches.get(state);
+    if (!cache) sceneChunkCaches.set(state, cache = new SceneChunkCache());
+    return cache;
+}
+
+export function usesSceneChunks(input) {
+    return !input.instance && !input.worldEntity && !input.farOnly && !input.minimapOnly &&
+        !input.overrideRenderPos && input.locUpdate !== "door" && !input.doorOnly;
+}
+
+// The native adapter supplies these independently of texture slots. Only
+// retain the small material sets once per square, never the worker's inputs.
+function sameLayout(a, b) {
+    const equal = (x, y) => x instanceof Set && x.size === y.size && [...x].every(id => y.has(id));
+    return a?.allPlanes === b.allPlanes && equal(a.transparentTextures, b.transparentTextures) &&
+        equal(a.scrollingLayers, b.scrollingLayers);
+}
+
+function sameRestPoses(models, locations) {
     let at = 0;
-    const put = value => {
-        if (at === signatureScratch.length) {
-            const next = new Float64Array(at * 2);
-            next.set(signatureScratch);
-            signatureScratch = next;
+    for (let i = 0; i < models.length;) {
+        const sm = models[i];
+        if (!sm.animated) {
+            i++;
+            continue;
         }
-        signatureScratch[at++] = value == null ? -Infinity : Number(value);
-    };
-    // Attribute the first difference without keeping per-model traces.
-    function compare(start, category) {
-        if (!stored || legacy || reason) return;
-        for (let i = start; i < at; i++) {
-            if (previous[i] !== signatureScratch[i]) {
-                reason = category;
-                return;
-            }
-        }
+        const loc = locations[at++];
+        if (loc?.index !== i || loc.partCount !== sm.partCount) return false;
+        i += sm.partCount;
     }
-    function mapping(values) {
-        const keys = Object.keys(values ?? {});
-        put(keys.length);
-        for (const key of keys) {
-            put(key);
-            put(values[key]);
-        }
-    }
-    for (const model of models) {
-        const {type, placement, sceneX, sceneZ, animated, doubleSided} = model;
-        const rigid = rigidModelKey(model);
-        if (legacy) {
-            legacy.push(JSON.stringify([placement, sceneX, sceneZ, animated, doubleSided, model.lowDetail,
-                model.planeCullLevel, type.groundConforming, type.contourGround, type.recolor, type.retexture]));
-            if (rigid !== undefined) legacy.push(model.origin.join(","));
-        }
-        const start = at;
-        put(placement.length);
-        for (let i = 0; i < placement.length; i++) {
-            if (i === 5) {
-                put(placement[i].length);
-                for (const id of placement[i]) put(id);
-            } else put(placement[i]);
-        }
-        put(sceneX); put(sceneZ); put(animated); put(doubleSided);
-        put(model.lowDetail); put(model.planeCullLevel);
-        put(type.groundConforming); put(type.contourGround); put(type.contourLimit);
-        put(rigid !== undefined);
-        if (rigid !== undefined) for (const value of model.origin) put(value);
-        put(model.parts.length);
-        compare(start, "placement");
-        const material = at;
-        mapping(type.recolor);
-        mapping(type.retexture);
-        compare(material, "material");
-        for (const part of model.parts) {
-            let mesh = meshSignatures.get(part.mesh);
-            if (mesh === undefined) {
-                mesh = getMeshSignature(hashBuffer, part.mesh);
-                meshSignatures.set(part.mesh, mesh);
-            }
-            let lit = modelSignatures.get(rigid);
-            if (lit === undefined) {
-                lit = getModelSignature(hashBuffer, part, rigid === undefined ? undefined : model.origin);
-                if (rigid !== undefined) modelSignatures.set(rigid, lit);
-            }
-            if (legacy) legacy.push(`${mesh},${lit}`);
-            put(mesh);
-            compare(at - 1, "mesh");
-            put(lit);
-            compare(at - 1, "litTransform");
-        }
-    }
-    if (legacy) {
-        if (previous !== legacy.join(";")) reason = previous.startsWith(layout.slots + ";") ? "legacy" : "layout";
-    } else if (stored && previous.length !== at) reason ??= "placement";
-    const match = !!stored && !reason;
-    if (reason) globalThis.sceneProbe?.count("chunk.reject." + reason);
-    const signature = match && !legacy ? previous : signatureScratch.slice(0, at);
-    return {signature, match};
+    return at === locations.length;
 }
 
-/**
- * Like TSPS, pack in 8x8 chunks after scene models have their final lighting.
- * One square keeps only the fragments from its latest loc-only build.
- */
-export function* addSceneModelsByChunk(hashBuffer, sceneBuffer, sceneModels, layers, cache, squareId, signal, minimizeDrawCalls, roofCutawayGeometry, allPlanes, transparentTextures, buildChunk, scrollingLayers) {
-    const textureSlots = JSON.stringify([!!minimizeDrawCalls, !!roofCutawayGeometry, !!allPlanes, [...scrollingLayers ?? []],
-        Array.from(layers, ([id, slot]) => [id, slot, transparentTextures?.has(id)])]);
-    // This iteration also prepares models that do not merge normals.
-    const endGroups = globalThis.sceneProbe?.span("modelGroups");
-    const byChunk = new Map();
-    for (const model of sceneModels) {
-        const key = (Math.floor(model.sceneX / 1024) + 16) * 64 + Math.floor(model.sceneZ / 1024) + 16;
-        if (!byChunk.has(key)) byChunk.set(key, []);
-        byChunk.get(key).push(model);
+function rejectionReason(previous, sig, words) {
+    if (!(previous instanceof Float64Array)) return "legacy";
+    if (previous.length !== words) return "placement";
+    for (let i = 0; i < words; i++) {
+        if (previous[i] === sig[i]) continue;
+        if (i < CHUNK_SIGNATURE_HEADER) return "layout";
+        return (i - CHUNK_SIGNATURE_HEADER) % CHUNK_SIGNATURE_WORDS < 3 ? "mesh" : "placement";
     }
+    return "placement";
+}
 
+export function* addSceneModelsByChunk(modelHashBuf, sceneBuf, sceneModels, minimizeDrawCalls, cache, squareId,
+    getHeightBounds, signal, weatherGround = false) {
+    const endGroups = globalThis.sceneProbe?.span("modelGroups");
+    let textureSlots = sceneBuf.textureIdIndexMap.size;
+    for (const [id, index] of sceneBuf.textureIdIndexMap) textureSlots = (Math.imul(textureSlots, 31) + id * 4099 + index) | 0;
+    const layout = {allPlanes: sceneBuf.allPlanes, transparentTextures: new Set(sceneBuf.transparentTextures),
+        scrollingLayers: new Set(sceneBuf.scrollingLayers)};
+    const byChunk = new Map();
+    for (const sm of sceneModels) {
+        const key = (Math.floor(sm.sceneX / 1024) + 16) * 64 + Math.floor(sm.sceneZ / 1024) + 16;
+        const group = byChunk.get(key);
+        if (group) group.push(sm);
+        else byChunk.set(key, [sm]);
+    }
     endGroups?.();
-    const meshSignatures = new Map();
+
     const modelSignatures = new Map();
-    const layout = {slots: textureSlots};
     const previous = cache.chunksOf(squareId);
-    const next = new Map();
+    const placed = [];
+    let signatureBytes = 0;
+    const priorLayout = previous?.values().next().value?.layout;
+    const layoutMatches = previous && sameLayout(priorLayout, layout);
     for (const [key, models] of byChunk) {
         yield;
         signal?.throwIfAborted();
         const endSignature = globalThis.sceneProbe?.span("chunkSignatures");
+        const words = CHUNK_SIGNATURE_HEADER + models.length * CHUNK_SIGNATURE_WORDS;
+        if (chunkSignatureScratch.length < words) chunkSignatureScratch = new Float64Array(Math.max(words, chunkSignatureScratch.length * 2));
+        const sig = chunkSignatureScratch;
+        sig[0] = minimizeDrawCalls ? 1 : 0;
+        sig[1] = textureSlots;
+        sig[2] = VertexBuffer.STRIDE;
+        sig[3] = Number(sceneBuf.roofCutawayGeometry);
+        sig[4] = Number(weatherGround);
+        let at = CHUNK_SIGNATURE_HEADER;
+        for (const sm of models) {
+            const model = sm.model;
+            let hash = modelSignatures.get(model);
+            if (hash === undefined) {
+                hash = getModelSignature(modelHashBuf, model);
+                modelSignatures.set(model, hash);
+            }
+            sig[at++] = hash; sig[at++] = model.faceCount; sig[at++] = model.verticesCount;
+            sig[at++] = sm.interactId; sig[at++] = sm.interactType; sig[at++] = sm.level;
+            sig[at++] = sm.planeCullLevel ?? sm.level; sig[at++] = sm.priority;
+            sig[at++] = sm.sceneX; sig[at++] = sm.sceneZ; sig[at++] = sm.sceneHeight;
+            sig[at++] = sm.roofTile ? 1 : 0; sig[at++] = sm.roofTile?.[0] ?? 0; sig[at++] = sm.roofTile?.[1] ?? 0;
+            sig[at++] = sm.heightOffset; sig[at++] = sm.doubleSided ? 1 : 0; sig[at++] = sm.lowDetail ? 1 : 0;
+            sig[at++] = sm.forceMerge ? 1 : 0; sig[at++] = sm.groundConforming ? 1 : 0; sig[at++] = sm.contourGround;
+            // The SD renderer has no authored HD profile, ground overrides or weather canopy.
+            sig.fill(0, at, at + 6);
+            at += 6;
+        }
         const stored = previous?.get(key);
-        const {signature, match} = chunkSignature(models, layout, stored, hashBuffer, meshSignatures, modelSignatures);
+        const compatible = layoutMatches && stored?.layout === priorLayout;
+        const match = compatible && sameSignature(stored.signature, sig, words) &&
+            sameRestPoses(models, stored.fragment.commands.animatedLocations);
+        const signature = match ? stored.signature : sig.slice(0, words);
+        signatureBytes += signature.byteLength;
+        if (globalThis.sceneProbe) {
+            globalThis.sceneProbe.count(!stored ? "chunk.miss" : match ? "chunk.match" : "chunk.reject");
+            if (previous && !stored) globalThis.sceneProbe.count("chunk.absent");
+            if (stored && !match) {
+                const reason = compatible ? rejectionReason(stored.signature, sig, words) : "layout";
+                globalThis.sceneProbe.count("chunk.reject." + reason);
+            }
+        }
         endSignature?.();
-        globalThis.sceneProbe?.count(!stored ? "chunk.miss" : match ? "chunk.match" : "chunk.reject");
-        if (previous && !stored) globalThis.sceneProbe?.count("chunk.absent");
-        let fragment = match ? stored.fragment : undefined;
-        if (!fragment) {
-            fragment = yield* buildChunk(models, true);
+        let chunk;
+        if (match) {
+            const end = globalThis.sceneProbe?.span("locFinalize");
+            chunk = sceneBuf.appendFragment(stored.fragment, models);
+            end?.();
+        } else {
+            chunk = yield* sceneBuf.buildChunk(addSceneModels(modelHashBuf, sceneBuf, models, minimizeDrawCalls, getHeightBounds), models);
             globalThis.sceneProbe?.count("chunk.rebuilt");
         }
-        const offsets = sceneBuffer.appendFragment(fragment, models.map(model => model.index));
-        globalThis.sceneProbe?.count(match ? "chunk.reusedBytes" : "chunk.rebuiltBytes", fragment.byteLength);
-        next.set(key, {signature, layout, fragment, ...offsets});
+        globalThis.sceneProbe?.count(match ? "chunk.reusedBytes" : "chunk.rebuiltBytes",
+            chunk.vertexCount * VertexBuffer.STRIDE + chunk.indexCount * 4);
+        placed.push({key, signature, chunk});
     }
+    signal?.throwIfAborted();
+    const last = placed.at(-1)?.chunk;
+    const geometryBytes = !last ? 0 : (last.vertexOffset + last.vertexCount - placed[0].chunk.vertexOffset) * VertexBuffer.STRIDE +
+        (last.indexOffset + last.indexCount - placed[0].chunk.indexOffset) * 4;
+    if (!cache.fits(geometryBytes + signatureBytes)) {
+        globalThis.sceneProbe?.count("chunk.oversize");
+        cache.forget(squareId);
+        return;
+    }
+    const end = globalThis.sceneProbe?.span("locBuffers");
+    const fragments = sceneBuf.chunkFragments(placed.map(entry => entry.chunk));
+    const next = new Map();
+    placed.forEach(({key, signature, chunk}, i) => next.set(key, {
+        signature, layout, fragment: fragments[i], vertexByteOffset: chunk.vertexOffset * VertexBuffer.STRIDE,
+        vertexOffset: chunk.vertexOffset, indexOffset: chunk.indexOffset,
+    }));
     cache.store(squareId, next);
+    end?.();
 }
 
 // TSPS builds the picker from SceneTileModel.faces and hiddenFaces for
@@ -1028,14 +1036,15 @@ export function buildTerrainPickData(scene, height, maxLevel = scene.planes.leng
 }
 
 export class SdMapDataLoader {
-    sceneChunkCache = new SceneChunkCache();
     modelHashBuf = new ModelHashBuffer();
 
     buildGeometry(input, signal, transparentTextures, sharedScene) {
         return finishBuild(this.buildGeometrySteps(input, signal, transparentTextures, sharedScene));
     }
 
-    *buildGeometrySteps({scene, level, layers, heights, scrollingLayers, locUpdate, instance, worldEntity, farOnly, minimizeDrawCalls, allPlanes, roofCutawayGeometry}, signal, transparentTextures, sharedScene) {
+    *buildGeometrySteps(input, signal, transparentTextures, sharedScene, state = this) {
+        const {scene, level, layers, heights, scrollingLayers, locUpdate, instance, worldEntity, farOnly,
+            minimizeDrawCalls, allPlanes, roofCutawayGeometry} = input;
         const height = heightSampler(scene, level, heights, sharedScene);
 
         const result = buildTileLocData(scene);
@@ -1049,13 +1058,10 @@ export class SdMapDataLoader {
             }
         }
         if (!farOnly && locUpdate !== "door") result.objSurfaceHeights = collectObjSurfaceHeights(scene);
-        const packByChunk = !farOnly && !instance && locUpdate !== "door"
-            ? (buffer, models, buildChunk) => addSceneModelsByChunk(this.modelHashBuf, buffer, models, layers,
-                this.sceneChunkCache, getMapSquareId(...scene.square), signal, minimizeDrawCalls, roofCutawayGeometry, allPlanes, transparentTextures, buildChunk, scrollingLayers)
-            : undefined;
+        const chunkCache = usesSceneChunks(input) ? getSceneChunkCache(state) : undefined;
         if (locUpdate !== "door") {
             Object.assign(result, yield* makeGeometrySteps(scene, level, layers, height, null, transparentTextures,
-                {includeTerrain: !locUpdate, farOnly, sharedScene, locGroup: "loc", allPlanes, packByChunk, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity}));
+                {includeTerrain: !locUpdate, farOnly, sharedScene, locGroup: "loc", allPlanes, chunkCache, signal, scrollingLayers, minimizeDrawCalls, modelHashBuf: this.modelHashBuf, roofCutawayGeometry, instance, worldEntity}));
             if (!locUpdate) {
                 const endIndex = globalThis.sceneProbe?.span("terrainIndex");
                 result.terrainBounds = geometryBounds(result.floor);

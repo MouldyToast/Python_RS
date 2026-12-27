@@ -28,10 +28,10 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { loadInstanceMinimapData, loadMinimap, loadMinimapData, SdMapDataLoader, applySquareLocs, instanceTerrainSquares, squareNpcInstances } from "../../render/loader/SdMapDataLoader.js";
+import { loadInstanceMinimapData, loadMinimap, loadMinimapData, SdMapDataLoader, getSceneChunkCache, usesSceneChunks, applySquareLocs, instanceTerrainSquares, squareNpcInstances } from "../../render/loader/SdMapDataLoader.js";
 import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoaderInput.js";
 import { resolveScenery } from "../../scene_geometry.js";
-import { SceneChunkCache, setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
+import { setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { completedCacheKey, completedExclusion, fragmentCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
     isCacheable, shouldStore, dropLoadedTextures, varReadsMatch, cacheKey, createMapSquareCache,
@@ -180,8 +180,10 @@ const {readSquare, writeSquare} = createMapSquareCache();
 
 let npcInstances;
 const mapDataLoader = new SdMapDataLoader();
-const workerState = {actors, readNpcModel, scenePasses: 0,
-    get npcAnimLoader() { return npcAnimLoader; }};
+function createWorkerState() {
+    return {actors, readNpcModel, scenePasses: 0, get npcAnimLoader() { return npcAnimLoader; }};
+}
+let workerState = createWorkerState();
 let npcPoses = new NpcPoseJob(workerState);
 let worldMapTiles;
 let worldMapEpoch = 0;
@@ -215,12 +217,12 @@ function initCache(cache, instances, textureIds, configGroups, cacheFiles) {
 
 function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     transparentTextures = new Set(textureIds);
+    workerState = createWorkerState();
     workerState.transparentTextures = transparentTextures;
     for (const build of mapBuilds.values()) build.abort();
     actors.clear();
     npcPoses.dispose();
     npcPoses = new NpcPoseJob(workerState);
-    mapDataLoader.sceneChunkCache = new SceneChunkCache();
     npcInstances = instances;
     workerState.modelIndex = cache?.[7];
     const factory = cache && new Dat2CacheLoaderFactory(cache, configGroups, fetchGroup);
@@ -349,10 +351,11 @@ async function loadCompletedSquare(worker, input, signal) {
         !input.overrideRenderPos && !input.minimapOnly;
     if (input.farOnly) input = {...input, farOnly, roofCutawayGeometry: !farOnly && input.roofCutawayGeometry};
     const key = completedCacheKey(input);
-    const chunks = mapDataLoader.sceneChunkCache;
+    const state = workerState;
+    const chunks = usesSceneChunks(input) ? getSceneChunkCache(state) : undefined;
     const squareId = getMapSquareId(...input.square);
     if (farOnly) globalThis.sceneProbe?.count("detail.far");
-    else if (input.locUpdate !== "door") chunks.noteLookup(squareId);
+    else if (input.locUpdate !== "door") chunks?.noteLookup(squareId);
     else globalThis.sceneProbe?.count("chunk.excludedDoor");
     if (input.locUpdate) globalThis.sceneProbe?.count("partial." + input.locUpdate);
     const vars = VarManager.fromSceneryVars(input.sceneryVars);
@@ -386,7 +389,7 @@ async function loadCompletedSquare(worker, input, signal) {
 
     // Revisit after eviction. The base record can supply candidates but
     // never a completed hit for a modified square. Compare after lighting.
-    if (!farOnly && !key && !chunks.chunksOf(squareId)) {
+    if (chunks && !key && !chunks.chunksOf(squareId)) {
         const seed = fragmentCacheKey(input);
         if (seed) {
             const entry = await readSquare(seed, true);
@@ -399,11 +402,11 @@ async function loadCompletedSquare(worker, input, signal) {
 
     // Only the integrated job owns this attempt. Wait for every consumer
     // before dropping the grid, even when a later step rejects or is aborted.
-    return runSceneLoad(input, () => buildCompletedSquare(worker, input, key, signal), signal);
+    return runSceneLoad(input, () => buildCompletedSquare(worker, input, key, signal, state), signal);
 }
 
-async function buildCompletedSquare(worker, input, key, signal) {
-    const attempt = {input, key};
+async function buildCompletedSquare(worker, input, key, signal, state) {
+    const attempt = {input, key, state};
     try {
         globalThis.sceneProbe?.count("source.build");
         if (input.locUpdate) globalThis.sceneProbe?.count("partial.compactSource");
@@ -541,6 +544,7 @@ export const renderDataWorker = {
                 };
             }
         } else if (operation === "terrain") {
+            const state = ordinary?.state ?? workerState;
             const {locSourceUpdate} = payload;
             let locSource, sceneryKey, selectorReads;
             if (locSourceUpdate) {
@@ -580,7 +584,7 @@ export const renderDataWorker = {
                 signal.throwIfAborted();
                 if (hit && varReadsMatch(VarManager.fromSceneryVars(payload.minimapVars ?? {}), hit.reads)) {
                     globalThis.sceneProbe?.count("mesh.accepted");
-                    mapDataLoader.sceneChunkCache.restore(squareId, hit.chunks, hit.data.nativeScenery);
+                    getSceneChunkCache(state).restore(squareId, hit.chunks, hit.data.nativeScenery);
                     result = hit.data;
                     // Export keys omit surface materials. Recreate a missing height map
                     // only when the renderer needs a new one.
@@ -618,7 +622,7 @@ export const renderDataWorker = {
             }
             const endGeometry = globalThis.sceneProbe?.span("geometry");
             result = await runWithSparseRetry(workerState,
-                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures, ordinary?.scene)), signal);
+                () => new BuildSteps(signal).run(mapDataLoader.buildGeometrySteps(payload, signal, transparentTextures, ordinary?.scene, state)), signal);
             endGeometry?.();
             if (ordinary) {
                 // The worker transfers only the finished masks, after all consumers and cache writes.
@@ -673,7 +677,7 @@ export const renderDataWorker = {
                 result.sceneryKey = ordinary.sceneryKey;
             }
             if (key && shouldStore(complete, result)) {
-                const chunks = mapDataLoader.sceneChunkCache.geometryView(squareId,
+                const chunks = getSceneChunkCache(state).geometryView(squareId,
                     result.nativeScenery?.vertices, result.nativeScenery?.indices);
                 const {reads = [], heightMapTextureData, resident, sceneryKey, ...data} = result;
                 if (source || ordinary) data.heightMapTextureData = heightMapTextureData;

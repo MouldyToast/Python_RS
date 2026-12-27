@@ -36,39 +36,46 @@ export class ModelHashBuffer {
         this.ints = new Int32Array(Math.max(128, count, this.ints.length * 2));
         return true;
     }
+}
 
-    // Existing cross-build signature encoding.
-    numbers = new Float64Array(1024);
-    words = new Uint32Array(this.numbers.buffer);
+// Cross-build identity includes topology and exact UV bits. Within-build
+// grouping below uses the separate TSPS colour and authored-material key.
+export function getModelSignature(modelHashBuf, model) {
+    const ints = [
+        model.faceColors1,
+        model.faceColors2,
+        model.faceColors3,
+        model.verticesX,
+        model.verticesY,
+        model.verticesZ,
+        model.contourVerticesY,
+        model.indices1,
+        model.indices2,
+        model.indices3,
+        model.faceAlphas,
+        model.faceRenderPriorities,
+        model.faceRenderLayers,
+        model.faceDecalRanks,
+        model.faceTextures,
+    ];
+    let length = model.uvs?.length ?? 0;
+    for (const data of ints) length += data?.length ?? 0;
+    modelHashBuf.ensureSize(length + ints.length);
 
-    hash(arrays) {
-        const length = arrays.reduce((size, array) => size + 1 + (array?.length ?? 0), 0);
-        if (length > this.numbers.length) {
-            this.numbers = new Float64Array(Math.max(length, this.numbers.length * 2));
-            this.words = new Uint32Array(this.numbers.buffer);
+    let offset = 0;
+    for (const data of ints) {
+        // Each array's length leads it, so equal bytes split differently don't collide.
+        modelHashBuf.ints[offset++] = data ? data.length : -1;
+        if (data) {
+            modelHashBuf.ints.set(data, offset);
+            offset += data.length;
         }
-        let offset = 0;
-        for (const array of arrays) {
-            this.numbers[offset++] = array?.length ?? -1;
-            if (!array) continue;
-            this.numbers.set(array, offset);
-            offset += array.length;
-        }
-        return hash32(this.words, offset * 2);
     }
-}
-
-// Keep the existing mesh and placement signature split. Transformations
-// and lighting are already reflected in the extracted model arrays.
-export function getMeshSignature(buffer, mesh) {
-    return buffer.hash([mesh.indices1, mesh.indices2, mesh.indices3, mesh.faceColors,
-        mesh.faceRenderPriorities, mesh.faceAlphas, mesh.faceTextures, mesh.uvs, [Number(!!mesh.faceSkins)]]);
-}
-
-export function getModelSignature(buffer, part, origin) {
-    const {points, contouredY, hidden, mesh} = part;
-    const local = origin ? points.map((v, i) => v - origin[i % 3]) : points;
-    return buffer.hash([local, contouredY, mesh.faceColors1, mesh.faceColors2, mesh.faceColors3, hidden && [...hidden]]);
+    if (model.uvs) {
+        new Float32Array(modelHashBuf.ints.buffer, offset * 4, model.uvs.length).set(model.uvs);
+        offset += model.uvs.length;
+    }
+    return hash32(modelHashBuf.ints, offset);
 }
 
 export function getModelHash(modelHashBuf, model, authoredUvs = false) {

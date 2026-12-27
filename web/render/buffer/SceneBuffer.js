@@ -1,3 +1,4 @@
+import { Int32IndexMap } from "../../common/utils/Int32IndexMap.js";
 import { Scene } from "../../rs/scene/Scene.js";
 import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
 import { addFarTerrainChunk } from "../loader/FarScene.js";
@@ -219,12 +220,9 @@ export class SceneBuffer {
         if (textureIdIndexMap) {
             this.textureIdIndexMap = textureIdIndexMap;
             this.vertexBuf = new VertexBuffer(1024);
-            this.sceneryCommands = [];
-            this.opaque = {full: [], lod: [], ungrouped: []};
-            this.alpha = {full: [], lod: [], ungrouped: []};
+            this.resetCommands();
             this.scrollingLayers = scrollingLayers;
             this.allPlanes = allPlanes;
-            this.bounds = this.scrollBounds = null;
             this.triangle = new Int32Array(3);
             this.modelOffset = new Float64Array(3);
         }
@@ -235,69 +233,132 @@ export class SceneBuffer {
         this.vertexCount = 0;
     }
 
-    // A cached chunk owns packed SD words and local commands. Neither the
-    // transient face attributes nor decoded models cross the worker boundary.
-    static toFragment(buffer, ranges) {
-        const vertices = buffer.vertexBuf;
-        const words = vertices.words.slice(0, vertices.count * 3);
-        const indices = new Uint32Array(buffer.indices.slice().buffer);
-        return {...ranges, opaque: buffer.opaque, alpha: buffer.alpha, bounds: buffer.bounds, scrollBounds: buffer.scrollBounds,
-            vertices: words, indices, commands: buffer.sceneryCommands,
-            indexBase: 0, byteLength: words.byteLength + indices.byteLength};
+    // Build into the parent's typed buffers. Only command lists, native
+    // selectors and the vertex lookup are local to a chunk.
+    *buildChunk(build, models) {
+        const vertexOffset = this.vertexBuf.count, indexOffset = this.indices.length;
+        const outer = this.commandLists(), outerLocal = this.chunkLocal;
+        const outerVertexIndices = this.vertexBuf.vertexIndices;
+        const vertexIndices = this.chunkVertexIndices ??= new Int32IndexMap();
+        vertexIndices.clear();
+        this.vertexBuf.vertexIndices = vertexIndices;
+        this.chunkLocal = true;
+        this.resetCommands();
+        let lists;
+        try {
+            yield* build;
+            lists = this.commandLists();
+        } finally {
+            Object.assign(this, outer);
+            this.vertexBuf.vertexIndices = outerVertexIndices;
+            this.chunkLocal = outerLocal;
+            // No incomplete chunk may become the prefix of another attempt.
+            if (!lists) {
+                this.vertexBuf.count = vertexOffset;
+                this.indices.length = indexOffset;
+            }
+        }
+        const end = globalThis.sceneProbe?.span("locBuffers");
+        const commands = this.placementCommands(lists, -indexOffset * 4);
+        this.appendCommands(lists, models);
+        end?.();
+        return {vertexOffset, vertexCount: this.vertexBuf.count - vertexOffset,
+            indexOffset, indexCount: this.indices.length - indexOffset, commands};
     }
 
-    appendFragment(fragment, placementIndices) {
-        const vertexOffset = this.vertexCount;
-        const indexOffset = this.indexCount ?? 0;
-        this.vertexCount += fragment.vertices.length / 3;
-        this.indexCount = indexOffset + fragment.indices.length;
-        (this.sceneryFragments ??= []).push({fragment, placementIndices, vertexOffset, indexOffset});
-        return {vertexOffset, indexOffset};
+    resetCommands() {
+        this.sceneryCommands = [];
+        this.opaque = {full: [], lod: [], ungrouped: []};
+        this.alpha = {full: [], lod: [], ungrouped: []};
+        this.animatedLocations = [];
+        this.opaqueLength = this.alphaLength = 0;
+        this.bounds = this.scrollBounds = null;
     }
 
-    buildLocGeometryData() {
-        const vertices = new Uint32Array(this.vertexCount * 3);
-        const indices = new IndexBuffer(this.indexCount ?? 0);
-        const commands = [], animatedLocations = [];
-        const tiers = () => ({full: [], lod: [], ungrouped: []});
-        const sceneryDrawRanges = tiers(), sceneryDrawRangesAlpha = tiers();
-        let bounds = null, scrollBounds = null;
-        let opaqueEnd = 0, alphaEnd = 0;
-        for (const {fragment, placementIndices, vertexOffset, indexOffset} of this.sceneryFragments ?? []) {
-            vertices.set(fragment.vertices, vertexOffset * 3);
-            const delta = vertexOffset - fragment.indexBase;
-            indices.appendRebased(fragment.indices, delta);
-            const drawBase = commands.length;
-            for (const command of fragment.commands) commands.push(command);
-            function append(target, source, base) {
-                for (const tier of ["full", "lod", "ungrouped"]) {
-                    for (const range of source[tier]) {
-                        const cmd = range.native;
-                        const native = {...cmd, drawId: cmd.drawId + drawBase, offset: cmd.offset + indexOffset * 4};
+    commandLists() {
+        const {sceneryCommands, opaque, alpha, animatedLocations, opaqueLength, alphaLength, bounds, scrollBounds} = this;
+        return {sceneryCommands, opaque, alpha, animatedLocations, opaqueLength, alphaLength, bounds, scrollBounds};
+    }
+
+    // addCommand has already stripped the model from each instance. Capture
+    // byte offsets relative to the chunk and preserve aliases across lists.
+    placementCommands(lists, byteDelta) {
+        const copies = new Map();
+        const result = {...lists};
+        for (const pass of ["opaque", "alpha"]) {
+            result[pass] = {};
+            for (const tier of ["full", "lod", "ungrouped"]) {
+                result[pass][tier] = lists[pass][tier].map(range => {
+                    const cmd = range.native;
+                    let native = copies.get(cmd);
+                    if (!native) {
+                        native = {...cmd, offset: cmd.offset + byteDelta};
                         if (cmd.segments) native.segments = cmd.segments.map(segment => ({
-                            ...segment, offset: segment.offset + indexOffset * 4,
+                            ...segment, offset: segment.offset + byteDelta,
                         }));
-                        const copy = {...range, native};
-                        if (tier === "ungrouped") copy.start += base;
-                        target[tier].push(copy);
+                        copies.set(cmd, native);
                     }
+                    return {...range, native};
+                });
+            }
+        }
+        return result;
+    }
+
+    appendCommands(lists, models) {
+        const drawBase = this.sceneryCommands.length;
+        for (const command of lists.sceneryCommands) this.sceneryCommands.push(command);
+        const seen = new Set();
+        for (const pass of ["opaque", "alpha"]) {
+            const base = pass === "opaque" ? this.opaqueLength : this.alphaLength;
+            for (const tier of ["full", "lod", "ungrouped"]) {
+                for (const range of lists[pass][tier]) {
+                    if (!seen.has(range.native)) {
+                        range.native.drawId += drawBase;
+                        seen.add(range.native);
+                    }
+                    if (tier === "ungrouped") range.start += base;
+                    this[pass][tier].push(range);
                 }
             }
-            append(sceneryDrawRanges, fragment.opaque, opaqueEnd);
-            append(sceneryDrawRangesAlpha, fragment.alpha, alphaEnd);
-            for (const range of fragment.animatedLocations) {
-                animatedLocations.push({...range, index: placementIndices?.[range.index] ?? range.index,
-                    opaqueStart: range.opaqueStart + opaqueEnd, translucentStart: range.translucentStart + alphaEnd});
-            }
-            opaqueEnd += fragment.opaqueLength;
-            alphaEnd += fragment.alphaLength;
-            bounds = mergeBounds(bounds, fragment.bounds);
-            scrollBounds = mergeBounds(scrollBounds, fragment.scrollBounds);
         }
-        const nativeScenery = commands.length ? {vertices, indices: new Uint32Array(indices.view().buffer, 0, indices.length),
-            modelTextureData: createModelInfoTextureData(commands)} : undefined;
-        return {nativeScenery, sceneryDrawRanges, sceneryDrawRangesAlpha, animatedLocations, opaqueEnd,
-            terrainEnd: 0, bounds, scrollBounds};
+        for (const loc of lists.animatedLocations) {
+            if (!loc.opaqueCount && !loc.translucentCount) continue;
+            const {partCount, ...range} = loc;
+            this.animatedLocations.push({...range, index: models[loc.index].placementIndex,
+                opaqueStart: loc.opaqueStart + this.opaqueLength, translucentStart: loc.translucentStart + this.alphaLength});
+        }
+        this.opaqueLength += lists.opaqueLength;
+        this.alphaLength += lists.alphaLength;
+        this.bounds = mergeBounds(this.bounds, lists.bounds);
+        this.scrollBounds = mergeBounds(this.scrollBounds, lists.scrollBounds);
+    }
+
+    appendFragment(fragment, models) {
+        const vertexOffset = this.vertexBuf.count, indexOffset = this.indices.length;
+        this.vertexBuf.ensureSize(fragment.vertexCount);
+        this.vertexBuf.words.set(fragment.vertices, vertexOffset * 3);
+        this.vertexBuf.count += fragment.vertexCount;
+        this.indices.appendRebased(fragment.indices, vertexOffset - fragment.indexBase);
+        this.appendCommands(this.placementCommands(fragment.commands, indexOffset * 4), models);
+        return {vertexOffset, vertexCount: fragment.vertexCount, indexOffset, indexCount: fragment.indices.length,
+            commands: fragment.commands};
+    }
+
+    // One compact pair for the retained span. Animated geometry preceding the
+    // first chunk stays out of the copy. Indices keep their original base.
+    chunkFragments(chunks) {
+        if (!chunks.length) return [];
+        const first = chunks[0], last = chunks[chunks.length - 1];
+        const vertices = this.vertexBuf.words.slice(first.vertexOffset * 3, (last.vertexOffset + last.vertexCount) * 3);
+        const indices = this.indices.slice(first.indexOffset, last.indexOffset + last.indexCount);
+        return chunks.map(({vertexOffset, vertexCount, indexOffset, indexCount, commands}) => {
+            const start = (vertexOffset - first.vertexOffset) * 3;
+            const at = indexOffset - first.indexOffset;
+            return {vertices: vertices.subarray(start, start + vertexCount * 3), vertexCount,
+                indices: indices.subarray(at, at + indexCount), indexBase: vertexOffset, commands,
+                byteLength: vertexCount * VertexBuffer.STRIDE + indexCount * 4};
+        });
     }
 
     // A command retains only native scalar data and bounds. The source model,
