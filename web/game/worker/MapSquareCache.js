@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 56; // Standard WebGL omits HD terrain gap geometry.
+const TERRAIN_FORMAT = 57; // Source-plane VIS_BELOW grouping for terrain, picks and scenery.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 11;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;

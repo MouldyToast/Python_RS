@@ -1,3 +1,4 @@
+import { TILE_FLAG_BRIDGE, TILE_FLAG_VIS_BELOW, tileDrawPlane } from "../../game/scene/TileRenderFlags.js";
 import { Int32IndexMap } from "../../common/utils/Int32IndexMap.js";
 import { Scene } from "../../rs/scene/Scene.js";
 import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
@@ -479,7 +480,7 @@ export class SceneBuffer {
         if (!vertexOffset) this.bounds = far.bounds;
     }
 
-    *addTerrainSteps(scene, level, layers, height, vertices, cornerSamplers, roofCutawayGeometry, allPlanes, activeLevel = level, instance = false, fillTerrainGaps = false, sharedScene) {
+    *addTerrainSteps(scene, level, layers, height, vertices, terrainLighting, roofCutawayGeometry, allPlanes, activeLevel = level, fillTerrainGaps = false, sharedScene) {
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
         const gapRanges = [];
@@ -501,22 +502,34 @@ export class SceneBuffer {
             sceneryCutouts = findSceneryCutouts(scene, groundLocations, sharedScene?.renderModels);
             endCutouts?.();
         }
+        // Sparse flags identify the only extra 8x8 chunks that can contribute
+        // to this level. Ordinary and instanced squares use the same source planes.
         const floorLevels = [level];
-        if (floorLevels.length && level < 3 && Object.values(bridgeFlags ?? {}).some(flags => flags & (level === 0 ? 10 : 2))) {
-            floorLevels.push(level + 1);
-        }
-        // Draw the bridge surface before its linked ground when their heights coincide.
-        if (level === 0) {
-            floorLevels.reverse();
-            if (instance && Object.values(bridgeFlags ?? {}).some(flags => (flags & 10) === 10)) floorLevels.unshift(2);
+        const extraChunks = new Uint8Array(64);
+        const endLevel = level === 0 ? scene.planes.length : Math.min(level + 2, scene.planes.length);
+        for (let source = level + 1; source < endLevel; source++) {
+            const flags = level === 0 ? scene.planes[source].renderFlags : bridgeFlags;
+            const mask = level > 0 ? TILE_FLAG_BRIDGE :
+                source === 1 ? TILE_FLAG_BRIDGE | TILE_FLAG_VIS_BELOW : TILE_FLAG_VIS_BELOW;
+            let found = false;
+            for (const tile in flags) {
+                if (!(flags[tile] & mask)) continue;
+                const chunk = (tile >> 9) * 8 + ((tile >> 3) & 7);
+                extraChunks[chunk] |= 1 << source;
+                if (level === 0 && (flags[tile] & TILE_FLAG_VIS_BELOW)) forcedBounds[chunk] ??= emptyBounds();
+                found = true;
+            }
+            // Keep the bridge and bank before coincident linked ground.
+            if (found && level === 0 && source === 1) floorLevels.unshift(source);
+            else if (found) floorLevels.push(source);
         }
         for (const mapLevel of floorLevels) {
             const { heights, colors, underlayCorners, floorTextures, overlays,
-                shadowCorners, wallShadowCorners } = scene.planes[mapLevel];
+                shadowCorners, wallShadowCorners, renderFlags, present } = scene.planes[mapLevel];
             if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
             // Include one corner beyond each edge for the centered lighting differences.
             const stride = 67;
-            let {cornerHeights, lights} = sharedScene?.terrainLighting?.[mapLevel] ?? {};
+            let {cornerHeights, lights} = terrainLighting[mapLevel] ?? {};
             if (!lights) {
                 cornerHeights = new Float64Array(stride * stride);
                 const shadows = sharedScene ? undefined : new Uint8Array(stride * stride);
@@ -552,26 +565,20 @@ export class SceneBuffer {
                     }
                 }
                 // Linked surfaces can revisit the same raw plane on the next level.
-                if (sharedScene) (sharedScene.terrainLighting ??= [])[mapLevel] = {cornerHeights, lights};
+                terrainLighting[mapLevel] = {cornerHeights, lights};
             }
             for (let cx = 0; cx < 64; cx += 8) for (let cz = 0; cz < 64; cz += 8) {
+                const chunkIndex = (cx >> 3) * 8 + (cz >> 3);
+                if (mapLevel !== level && !(extraChunks[chunkIndex] & (1 << mapLevel))) continue;
                 yield;
                 const start = vertices.length, gapStart = gapVertices.length;
                 const chunk = [cx, cz];
-                const chunkIndex = (cx >> 3) * 8 + (cz >> 3);
                 const tileStarts = new Uint32Array(65);
                 for (let x = cx; x < cx + 8; x++) for (let z = cz; z < cz + 8; z++) {
                     tileStarts[(x - cx) * 8 + z - cz] = vertices.length / 9;
                     const tile = x * 64 + z;
-                    if (scene.planes[mapLevel].present?.[tile] === 0) continue;
-                    const onBridge = Boolean(bridgeFlags?.[tile] & 2);
-                    const forcedGround = Boolean(bridgeFlags?.[tile] & 8);
-                    if (instance) {
-                        const logicalLevel = Math.max(0, mapLevel - Number(onBridge));
-                        if ((logicalLevel === 1 && forcedGround ? 0 : logicalLevel) !== level) continue;
-                    } else if (mapLevel !== level ? !onBridge && !(level === 0 && forcedGround)
-                        : level > 0 && (onBridge || (level === 1 && forcedGround))) continue;
-                    if (level === 0 && forcedGround) forcedBounds[chunkIndex] ??= emptyBounds();
+                    if (present?.[tile] === 0 ||
+                        tileDrawPlane(mapLevel, bridgeFlags?.[tile], renderFlags?.[tile]) !== level) continue;
                     const overlay = overlays[tile];
                     const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
                     const overlayHsl = overlayColor == null ? 0 : OverlayFloorType.packedHsl(overlayColor);
@@ -623,6 +630,7 @@ export class SceneBuffer {
                         }
                     }
                     if (!sceneryCutouts || mapLevel >= 2 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
+                    const onBridge = !!(bridgeFlags?.[tile] & TILE_FLAG_BRIDGE);
                     if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor) ||
                         linkedWaterFillsGap(scene.planes[0], tile))) continue;
                     if (mapLevel === 0 && onBridge) {
@@ -639,11 +647,14 @@ export class SceneBuffer {
                     const tileHeights = [h00, h10, h11, h01];
                     const shoreline = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture);
                     let gaps = terrainGapFaces(shape, rotation, hiddenFaces, hasFloor);
-                    if (mapLevel === 0 && forcedGround && gaps.length) {
-                        const upperHeight = cornerSamplers.get(1);
-                        const upperHeights = [upperHeight(x, z), upperHeight(x + 1, z),
-                            upperHeight(x + 1, z + 1), upperHeight(x, z + 1)];
-                        gaps = uncoveredGroundFaces(gaps, scene.planes[1], tile, tileHeights, upperHeights, layers);
+                    if (mapLevel === 0 && forcedBounds[chunkIndex]) {
+                        for (let upper = 1; upper < scene.planes.length && gaps.length; upper++) {
+                            const plane = scene.planes[upper];
+                            if (!(plane.renderFlags?.[tile] & TILE_FLAG_VIS_BELOW) || plane.present?.[tile] === 0) continue;
+                            const upperHeights = [height(x, z, upper), height(x + 1, z, upper),
+                                height(x + 1, z + 1, upper), height(x, z + 1, upper)];
+                            gaps = uncoveredGroundFaces(gaps, plane, tile, tileHeights, upperHeights, layers);
+                        }
                     }
                     const shadeAt = shoreline
                         ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, terrainCornerColor)
@@ -667,8 +678,6 @@ export class SceneBuffer {
                 }
                 emit(gapRanges, gapStart, gapVertices.length, chunk, mapLevel);
             }
-            cornerSamplers.set(mapLevel, (x, z) => x >= -1 && x <= 65 && z >= -1 && z <= 65
-                ? cornerHeights[(x + 1) * stride + z + 1] : height(x, z, mapLevel));
         }
         const endGaps = globalThis.sceneProbe?.span("gapPacking");
         const gapOffset = vertices.length / 9 * 4;

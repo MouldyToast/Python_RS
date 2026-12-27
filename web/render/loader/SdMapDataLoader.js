@@ -28,7 +28,7 @@ import {
     HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_NONE, getTileSurfaceKind,
 } from "../../game/scene/TileSurface.js";
 
-import { TILE_FLAG_BRIDGE } from "../../game/scene/TileRenderFlags.js";
+import { TILE_FLAG_BRIDGE, tileDrawPlane } from "../../game/scene/TileRenderFlags.js";
 
 const MAP_SQUARE_SIZE = 64;
 const UNITS_TILE_HEIGHT_BASIS = 8;
@@ -520,16 +520,16 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     buffer.roofCutawayGeometry = roofCutawayGeometry;
     const vertices = [];
     const roofLocPlanes = roofCutawayGeometry ? new Uint8Array(MAP_SQUARE_SIZE ** 2) : undefined;
-    const cornerSamplers = new Map();
     const drawRanges = [];
     if (onlyPlacement === null && includeTerrain) {
         const endPack = globalThis.sceneProbe?.span("terrainPack");
         // TSPS only adds gap geometry for HD. Hidden faces still participate in terrain picking.
         const fillTerrainGaps = hdMaterials && !worldEntity && !overrideRenderPos;
+        const terrainLighting = sharedScene ? (sharedScene.terrainLighting ??= []) : [];
         const terrainLevels = allPlanes ? scene.planes.map((_, index) => index) : [level];
         for (const terrainLevel of terrainLevels) {
             drawRanges.push(...yield* buffer.addTerrainSteps(scene, terrainLevel, layers, height, vertices,
-                cornerSamplers, roofCutawayGeometry, allPlanes, level, instance, fillTerrainGaps, sharedScene));
+                terrainLighting, roofCutawayGeometry, allPlanes, level, fillTerrainGaps, sharedScene));
         }
         endPack?.();
     }
@@ -1016,18 +1016,14 @@ export function buildTerrainPickData(scene, height, maxLevel = scene.planes.leng
             tileOffsets[z * size + x] = planes.length;
             const tile = x * size + z;
             const bridge = Number(!!(flags?.[tile] & TILE_FLAG_BRIDGE));
-            const forcedGround = !!(flags?.[tile] & 8);
             const baseFlags = scene.planes[0].renderFlags?.[tile];
-            if (forcedGround && scene.planes[1 + bridge]) {
-                // The forced-ground copy includes only the faces TSPS draws.
-                addTile(x, z, tile, 0, 1 + bridge, false);
-            }
             for (let level = 0; level + bridge < scene.planes.length; level++) {
-                const levelFlags = scene.planes[level].renderFlags?.[tile];
-                const minLevel = levelFlags & 8 ? 0 : Math.max(0, level - bridge);
-                if (!(baseFlags & 2) && (((levelFlags & 0x10) && level > maxLevel) || maxLevel < minLevel)) continue;
-                if (level === 1 && forcedGround) continue;
-                addTile(x, z, tile, level, level + bridge);
+                const source = level + bridge;
+                const drawPlane = tileDrawPlane(source, flags?.[tile], scene.planes[source].renderFlags?.[tile]);
+                if (!(baseFlags & TILE_FLAG_BRIDGE) && drawPlane > maxLevel) continue;
+                // Keep hidden deck faces pickable. Upper surfaces moved to ground
+                // only contribute their visible faces, so gaps still click through.
+                addTile(x, z, tile, drawPlane, source, drawPlane === level);
                 if (level === 0 && bridge) addTile(x, z, tile, 0, 0);
             }
         }

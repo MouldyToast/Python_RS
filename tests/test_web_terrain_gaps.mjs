@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildTerrainPickData, makeGeometry as build } from "../web/render/loader/SdMapDataLoader.js";
+import { getLocPlaneCullLevelForFlags, getSceneLocs } from "../web/render/loc/SceneLocs.js";
+import { sceneryVisibleOnLevel } from "../web/scene_geometry.js";
+import { pickSceneTerrain } from "../web/render/render/terrain/pick.js";
 import { findSceneryCutouts } from "../web/render/loader/HdTerrainGaps.js";
 import { OverlayFloorType } from "../web/rs/config/floortype/OverlayFloorType.js";
 import { adjustHslLight } from "../web/rs/util/ColorUtil.js";
@@ -63,7 +66,9 @@ test("standard WebGL leaves the shaped overlay at 2327,3115 transparent and pick
     }
     const {terrainPickTileOffsets: offsets, terrainPickPlanes} = buildTerrainPickData({planes}, height);
     const index = z * 64 + x;
-    assert.deepEqual([...terrainPickPlanes.slice(offsets[index], offsets[index + 1])], [1, 1, 1, 0, 0, 11, 11]);
+    // Keep the invisible bridge deck, but the transparent VIS_BELOW tile on
+    // source plane 3 must not intercept clicks as an upper floor or as ground.
+    assert.deepEqual([...terrainPickPlanes.slice(offsets[index], offsets[index + 1])], [1, 1, 1, 0, 0]);
     assert.equal(hdTileTriangles(planes, new Map(), 0, false, height).filter(isBlack).length, 2);
 });
 
@@ -142,13 +147,14 @@ for (const [worldX, worldZ, swamp, bank, heights, count] of [
 test("forced ground only replaces the missing faces it covers at the same height", () => {
     const ground = plane(), upper = plane();
     upper.renderFlags[tile] = 8;
-    upper.overlays[tile] = [0x504020, null, 1, 0];
-    const planes = [ground, upper];
-    assert.equal(hdTileTriangles(planes).filter(isBlack).length, 1);
-    const raised = (_x, _z, level) => level / 8;
-    assert.equal(hdTileTriangles(planes, new Map(), 0, false, raised).filter(isBlack).length, 2);
-    upper.overlays[tile] = [null, null, 0, 0];
-    assert.equal(hdTileTriangles(planes).filter(isBlack).length, 2);
+    for (const planes of [[ground, upper], [ground, plane(), upper], [ground, plane(), plane(), upper]]) {
+        upper.overlays[tile] = [0x504020, null, 1, 0];
+        assert.equal(hdTileTriangles(planes).filter(isBlack).length, 1);
+        const raised = (_x, _z, level) => level / 8;
+        assert.equal(hdTileTriangles(planes, new Map(), 0, false, raised).filter(isBlack).length, 2);
+        upper.overlays[tile] = [null, null, 0, 0];
+        assert.equal(hdTileTriangles(planes).filter(isBlack).length, 2);
+    }
 });
 
 test("only HD fills an empty ground tile with a black cap", () => {
@@ -411,4 +417,100 @@ test("far terrain preserves the original triangles under scenery and across floo
     const original = [0, 1, 8, 9, 2, 3, 10, 11].flatMap(tile =>
         Array.from(mesh.indices.subarray(tile * 6, tile * 6 + 6)));
     assert.deepEqual(Array.from(mesh.indices.subarray(start, start + original.length)), original);
+});
+
+test("VIS_BELOW groups each source exactly once across all flag combinations and bridge states", () => {
+    const planes = Array.from({length: 4}, plane);
+    const height = (_x, _z, source) => source;
+    // One column per combination. Bit 4 selects a bridge, bits 0..3 select flagged floors.
+    for (let column = 0; column < 32; column++) {
+        for (const [source, floor] of planes.entries()) {
+            const i = column * 64 + z;
+            floor.colors[i] = 0x665533;
+            floor.renderFlags[i] = (column & (1 << source) ? 8 : 0) | (source === 1 && column >= 16 ? 2 : 0);
+        }
+    }
+    const scene = {planes};
+    const picks = buildTerrainPickData(scene, height);
+    const numeric = (a, b) => a - b;
+    for (const instance of [false, true]) {
+        const mesh = build(scene, 1, new Map(), height, null, undefined,
+            {allPlanes: true, instance, roofCutawayGeometry: true});
+        const groups = Array.from({length: 32}, () => []);
+        for (const range of mesh.drawRanges) {
+            const start = range.offset / 4;
+            for (let v = start; v < start + range.elements; v += 6) {
+                const column = Math.min(mesh.floor[v * 9], mesh.floor[(v + 1) * 9], mesh.floor[(v + 2) * 9]) + 32;
+                assert.equal(mesh.floor[v * 9 + 1], range.batchKey - 1.5);
+                groups[column].push(range.planeCullLevel << 2 | range.batchKey);
+            }
+        }
+        for (const [column, actual] of groups.entries()) {
+            const expected = [];
+            const flags = source => planes[source].renderFlags[column * 64 + z];
+            for (let source = 0; source < 4; source++) {
+                const linked = column >= 16 ? Math.max(0, source - 1) : source;
+                const draw = column & (1 << source) ? 0 : linked;
+                expected.push(draw << 2 | source);
+                assert.equal(getLocPlaneCullLevelForFlags(source, 10, flags), draw);
+                for (let level = 0; level < 4; level++) {
+                    assert.equal(sceneryVisibleOnLevel(scene, level, source, column * 64 + z), draw === level);
+                }
+            }
+            assert.deepEqual(actual.sort(numeric), expected.sort(numeric));
+            const i = z * 64 + column;
+            const hits = picks.terrainPickPlanes.slice(picks.terrainPickTileOffsets[i], picks.terrainPickTileOffsets[i + 1]);
+            assert.deepEqual([...hits].sort(numeric), expected.flatMap(value => [value, value]));
+        }
+    }
+});
+
+test("cache 2796 mountain stays visible and pickable with Hide Roofs and cutaway", async () => {
+    const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
+    const {drawTerrain} = await import("../web/render/render/draw2.js");
+    const planes = Array.from({length: 4}, plane);
+    const height = (_x, _z, source) => source;
+    const columns = [2320, 2321, 2322, 2329];
+    for (const worldX of columns) {
+        const i = (worldX - 2304) * 64 + 49;
+        const flags = worldX === 2329 ? [1, 3, 9, 9] : [1, 9, 9, 9];
+        planes.forEach((floor, level) => { floor.renderFlags[i] = flags[level]; });
+        planes[2].colors[i] = 0x665533;
+    }
+    // An ordinary upper floor in the same chunk must still be culled.
+    planes[2].colors[19 * 64 + 49] = 0x665533;
+    const scene = {planes};
+    const mesh = build(scene, 1, new Map(), height, null, undefined, {allPlanes: true, roofCutawayGeometry: true});
+    indexTerrain(mesh, scene);
+    const square = {...mesh, ...buildTerrainPickData(scene, height, 1), x: 2304, z: 3072,
+        getLocalTileSpan: () => 64, getRenderBaseTileX: () => 2304, getRenderBaseTileY: () => 3072};
+    const mask = {span: 64, planes: new Uint8Array(4096).fill(1)};
+    for (const lod of [0, 90]) {
+        let count = 0;
+        const gl = {drawElements(_mode, n) { count += n; }};
+        drawTerrain(gl, square, {x: 2329, y: 3121}, 90, () => true, lod, 1, mask);
+        assert.equal(count, columns.length * 6);
+    }
+    const host = {mapManager: {visibleMaps: [square], visibleMapCount: 1}, roofPlaneLimit: 1,
+        roofCutaway: {getMask: () => mask}};
+    for (const worldX of columns) {
+        assert.equal(mesh.roofTerrainPlanes[49 * 64 + worldX - 2304], 0);
+        const ray = {eye: [worldX + 0.3, 4, 3121.5], direction: [0, -1, 0], near: 0, far: 10};
+        assert.equal(pickSceneTerrain(host, ray).plane, 2);
+    }
+});
+
+test("VIS_BELOW overrides roof shape promotion on original and added bridge scenery", () => {
+    const scene = {sizeX: 1, sizeY: 1, tileRenderFlags: [0, 2, 8, 0].map(flag => [[flag]])};
+    for (const type of [0, 4, 10, 12, 21]) {
+        for (const added of [false, true]) {
+            const loc = {x: 0, y: 0, type, rotation: 0, sizeX: 1, sizeY: 1, level: 1, heightLevel: 2, added};
+            scene.locations = [loc];
+            const render = getSceneLocs(scene).get(loc);
+            assert.equal(render.logicalLevel, 1);
+            assert.equal(render.planeCullLevel, 0);
+            assert.equal(getLocPlaneCullLevelForFlags(2, type, level => scene.tileRenderFlags[level][0][0]), 0);
+        }
+    }
+    assert.equal(getLocPlaneCullLevelForFlags(1, 12, () => 0), 2);
 });

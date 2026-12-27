@@ -736,3 +736,29 @@ test("diagnostics separate legacy, draw layout, material, placement and lit mesh
     check("reject.mesh");
     check("match");
 });
+
+test("VIS_BELOW keeps cached roof models and animated scenery visible across roof toggles", async t => {
+    const {resolveScenery} = await import("../web/scene_geometry.js");
+    const {filterSceneryRanges} = await import("../web/render/render/draw2.js");
+    const input = buildInput([]);
+    Object.assign(input, {allPlanes: true, roofCutawayGeometry: true, scrollingLayers: new Set()});
+    const {scene} = input;
+    const upper = scene.planes[3];
+    upper.locations = [[1, 2, 3, 12, 0, [1]], [1, 3, 3, 12, 0, [1]], [2, 4, 3, 10, 0, [2]]];
+    upper.renderFlags = {[2 * 64 + 3]: 8, [4 * 64 + 3]: 8};
+    scene.planes[0] = resolveScenery(scene, 0, {}, [], true).plane;
+    const loader = new SdMapDataLoader();
+    const pack = t.mock.method(SceneBuffer.prototype, "buildChunk");
+    const mesh = loader.buildGeometry(input);
+    assert.equal(mesh.roofLocPlanes[3 * 64 + 2], 0);
+    assert.equal(mesh.roofLocPlanes[3 * 64 + 3], 1 << 3);
+    assert.equal(mesh.animatedLocations[0].planeCullLevel, 0);
+    const map = {...mesh, x: 3200, z: 3200};
+    const point = {x: 3202, y: 3203};
+    for (const roofPlaneLimit of [0, 3, 1]) {
+        const visible = filterSceneryRanges(map, () => true, undefined, {map, point, lodDistance: 23, roofPlaneLimit});
+        assert.equal(visible.length, roofPlaneLimit === 3 ? 2 : 1);
+    }
+    assert.deepEqual(loader.buildGeometry(input).sceneryDrawRanges, mesh.sceneryDrawRanges);
+    assert.equal(pack.mock.callCount(), 1);
+});

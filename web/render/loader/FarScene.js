@@ -1,3 +1,5 @@
+import { TILE_FLAG_BRIDGE, TILE_FLAG_VIS_BELOW } from "../../game/scene/TileRenderFlags.js";
+
 // Tile offsets address the full-detail index stream in x-major chunk order.
 export function addFarTerrainChunk(range, plane, flags, occupied, floor, indices) {
     const [cx, cz] = range.chunk;
@@ -18,7 +20,9 @@ export function addFarTerrainChunk(range, plane, flags, occupied, floor, indices
         for (const i of [0, 1, 8, 9]) {
             const cell = x * 8 + z + i;
             const tile = tileAt(x + (i >> 3), z + (i & 1));
-            if (starts[cell + 1] - starts[cell] !== 6 || occupied[tile] || (flags?.[tile] & 10) ||
+            if (starts[cell + 1] - starts[cell] !== 6 || occupied[tile] ||
+                (flags?.[tile] & (TILE_FLAG_BRIDGE | TILE_FLAG_VIS_BELOW)) ||
+                (plane.renderFlags?.[tile] & TILE_FLAG_VIS_BELOW) ||
                 plane.floorIds[tile] !== material || plane.overlays[tile]?.[2] > 0) return false;
             for (let v = starts[cell]; v < starts[cell + 1]; v++) {
                 const hsl = -1 - floor[v * 9 + 3];

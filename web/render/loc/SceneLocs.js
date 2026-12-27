@@ -1,3 +1,4 @@
+import { TILE_FLAG_BRIDGE, TILE_FLAG_VIS_BELOW, tileDrawPlane } from "../../game/scene/TileRenderFlags.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { TILE_FACES } from "../../rs/scene/SceneTileModel.js";
 const doorNames = ["door", "gate", "trapdoor", "portcullis", "grill"];
@@ -25,13 +26,12 @@ export function getLocPlaneCullLevel(scene, originalLevel, x, z, modelType) {
 }
 
 export function getLocPlaneCullLevelForFlags(originalLevel, modelType, flagsAt) {
-    const bridge = !!(flagsAt(1) & 2);
-    const level = bridge ? Math.max(0, originalLevel - 1) : originalLevel;
-    const flags = flagsAt(level) ?? 0;
-    const basePlaneCullLevel = flags & 8 ? 0 : bridge && level > 0 ? level - 1 : level;
-    if (!isRoofLocModelType(modelType)) return basePlaneCullLevel;
-    const baseTarget = level <= 1 ? level + 1 : level;
-    return Math.max(basePlaneCullLevel, baseTarget, originalLevel);
+    const flags = flagsAt(originalLevel);
+    // A flagged tile and all its attached objects bypass roof promotion.
+    if (isRoofLocModelType(modelType) && !(flags & TILE_FLAG_VIS_BELOW)) {
+        return originalLevel <= 1 ? originalLevel + 1 : originalLevel;
+    }
+    return tileDrawPlane(originalLevel, flagsAt(1), flags);
 }
 
 export function isLowDetail(plane, x, z, type, shape) {
@@ -79,9 +79,7 @@ export function markRoofGeometry(roofLocPlanes, sceneModel, shape, width = 1, le
 }
 
 
-// The instance adapter stores map planes before Scene.setLinkBelow. At maxLevel
-// 3 the higher bridge replicas own the original locs; later additions stay on
-// the shifted tiles. Keep the original plane for heights and model data.
+// Ordinary and instanced scenes retain the source height plane after linking.
 export function getSceneLocs(scene) {
     const tiles = new Map();
     for (const loc of scene.locations) {
@@ -103,14 +101,9 @@ export function getSceneLocs(scene) {
             if (type === 22 && heightLevel > 0 && !scene.tileUnderlays[heightLevel][x][y] &&
                 !scene.tileOverlays[heightLevel][x][y]) continue;
             const flags = level => scene.tileRenderFlags[level][x][y];
-            const bridge = !!(flags(1) & 2);
+            const bridge = !!(flags(1) & TILE_FLAG_BRIDGE);
             const logicalLevel = Math.max(0, heightLevel - Number(bridge));
-            const replica = bridge && heightLevel >= 2 && !loc.added;
-            const tileLevel = replica ? heightLevel : logicalLevel;
-            const basePlane = (flags(replica ? 0 : tileLevel) | flags(tileLevel)) & 8
-                ? 0 : Math.max(0, tileLevel - Number(bridge));
-            const planeCullLevel = isRoofLocModelType(type)
-                ? Math.max(basePlane, heightLevel <= 1 ? heightLevel + 1 : heightLevel) : basePlane;
+            const planeCullLevel = getLocPlaneCullLevelForFlags(heightLevel, type, flags);
             const multiTile = type === 10 || type === 11;
             const width = multiTile ? loc.sizeX : 1, length = multiTile ? loc.sizeY : 1;
             const decoration = type >= 4 && type <= 8;

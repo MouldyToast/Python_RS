@@ -1,3 +1,4 @@
+import { tileDrawPlane } from "./game/scene/TileRenderFlags.js";
 import { Scene } from "./rs/scene/Scene.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
 import { VertexBuffer } from "./render/buffer/VertexBuffer.js";
@@ -125,10 +126,8 @@ export function squareHeight(squares, level, x, z, fallback) {
 }
 
 export function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
-    // Match Scene.getTileMinLevel for forced scenery while retaining its source height plane.
-    if (level === 0 && (scene.planes[mapLevel].renderFlags?.[tile] & 8)) return true;
-    const bridge = Boolean(scene.planes[1]?.renderFlags?.[tile] & 2);
-    return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
+    return tileDrawPlane(mapLevel, scene.planes[1]?.renderFlags?.[tile],
+        scene.planes[mapLevel].renderFlags?.[tile]) === level;
 }
 
 export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false, tracked, selected) {
