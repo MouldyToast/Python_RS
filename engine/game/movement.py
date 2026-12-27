@@ -177,7 +177,6 @@ def run_movement(player, duration, start, on_end=None, *, protected=True,
         duration, on_end, protected, position_of, release_animation)
     try:
         script.run(player, start)
-        return script
     except Exception:
         logger.exception("Movement script failed for %s", getattr(player, "username", None))
 

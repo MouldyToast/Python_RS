@@ -91,7 +91,7 @@ class AgilityRoutes(MapTestCase):
         return player
 
     def test_landing_preserves_new_pose_even_when_it_reuses_the_same_sequence(self):
-        from content.skills.agility import obstacle_runner
+        from engine.game.movement import run_movement
         from engine.game.player_queue import process_queues
 
         def jump(player):
@@ -101,7 +101,7 @@ class AgilityRoutes(MapTestCase):
 
         self.player_at(3200, 3200)
         player = self.player
-        obstacle_runner.run(player, 2, jump)
+        run_movement(player, 2, jump, release_animation=True)
         state = player.player_info_state
         state.prepare_tick()
         state.clear_pending()

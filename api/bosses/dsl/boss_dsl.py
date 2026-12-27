@@ -77,7 +77,7 @@ from api.bosses.spec.selector import (
 # ---------------------------------------------------------------------------
 
 _ABILITY_ORDER_DOC = """Canonical assembly order (Kotlin uses call order; the
-keyword form fixes one, chosen to match every DragonDsl usage pattern):
+keyword form fixes one, chosen to match every DragonDsl/KBD usage pattern):
 anim, say, sound, delay, broadcast, spotanim, *effects (raw positional,
 in the order given), projectile, hit, poison, freeze, stat_drain, run,
 transition_to."""

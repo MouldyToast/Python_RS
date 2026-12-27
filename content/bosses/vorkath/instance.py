@@ -15,8 +15,7 @@ from api.player_output.output import _synth_sound
 from api.player_output.ui_api import mes
 from engine.routefinder.collision_flags import BLOCK_TILE
 from api.instances.instance_settings import InstanceSettings, register_settings
-from content.skills.agility import obstacle_runner
-from engine.game.movement import exact_move
+from engine.game.movement import exact_move, run_movement
 
 
 RISING_VORKATH = 8058
@@ -72,6 +71,8 @@ register_settings(InstanceSettings(
     exit_coord=OUTSIDE_TILE,
     destroy_when_empty=True,
     boss_npcs=[8060, AWAKE_VORKATH],
+    boss_name="Vorkath",
+    description="A solo encounter with Vorkath.",
     enter_objects=(ICE_CHUNKS,),
 ))
 
@@ -124,7 +125,7 @@ class VorkathInstanceScript(InstanceScript):
             if arrived and session.hp > 0:
                 self.manager._mes(session, "You climb over the ice.")
 
-        obstacle_runner.run(player, CLIMB_TICKS, climb, finish)
+        run_movement(player, CLIMB_TICKS, climb, finish, release_animation=True)
 
     def _process_crater(self, player):
         manager = self.manager

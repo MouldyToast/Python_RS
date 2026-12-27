@@ -20,6 +20,7 @@ __all__ = [
 from engine.world import current_world, same_area
 import logging
 from engine.game.npc_display import show_sequence
+from api.combat.combat_commons import ANIM_PRIO_DEFEND
 from net.session_output import send as _send
 
 from net import player_codecs as player_packets
@@ -211,12 +212,16 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
 def _play_player_anim(session, st, seq_id, prio, delay=0):
     """Set the player's animation for this tick.
 
-    rsmod: last write wins - npcMain runs before playerMain, so
-    the player's attack anim naturally overwrites any defend anim
-    the NPC set earlier in the same tick.  The `prio` parameter is
-    kept for the caller signature but no longer gates the call.
+    A block pose must not replace a protected movement's active sequence.
+    Damage still lands. Other writes keep the normal last-write ordering.
     """
-    session.player_info_state.set_sequence(seq_id, delay)
+    state = session.player_info_state
+    if prio == ANIM_PRIO_DEFEND:
+        movement = getattr(session, "_movement_script", None)
+        if (movement is not None and movement.protected and movement.animation is not None
+                and state.last_sequence is movement.animation):
+            return
+    state.set_sequence(seq_id, delay)
 
 
 def _play_npc_anim(st, npc, seq_id, prio, delay=0):

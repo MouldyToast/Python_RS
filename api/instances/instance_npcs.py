@@ -28,7 +28,7 @@ class InstanceNpcs:
                      if npc.life_id == life_id), None)
 
     def is_live(self, session, npc):
-        """Membership survives despawn until death listeners finish."""
+        """Membership alone survives despawn for death events and natural respawn."""
         return (npc is not None and not npc.dead
                 and self._sessions.get(session.id) is session
                 and self.instance_id(npc) == session.id
@@ -59,6 +59,14 @@ class InstanceNpcs:
         if ready is not None:
             ready(actors)
         return actors
+
+    def spawn_configured(self, session, tick, *, replace=False):
+        previous = self.members(session.id) if replace else ()
+        if self.spawn_group(session, session.spec.npc_spawns, tick=tick) is None:
+            return False
+        for npc in previous:
+            self.remove(session, npc)
+        return True
 
     def spawn_group(self, session, spawns, *, tick=None, movement_locked=False):
         created = []

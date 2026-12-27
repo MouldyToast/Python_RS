@@ -1,6 +1,5 @@
 from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MAGIC
 from api.config.refs import varbits
-from engine.game.item import item_meta
 
 CHROMATIC = "chromatic"
 METAL = "metal"
@@ -23,21 +22,6 @@ DRAGONFIRE_EQUIPMENT = frozenset({
 })
 ANTIFIRE_SHIELDS = DRAGONFIRE_EQUIPMENT | {OBJ_ANTIDRAGONBREATHSHIELD}
 WYVERN_ICE_SHIELDS = DRAGONFIRE_EQUIPMENT | {OBJ_ELEMENTAL_SHIELD, OBJ_ELEMENTAL_MIND_SHIELD}
-
-
-ABSORBING_SHIELDS = {
-    OBJ_DRAGONFIRE_SHIELD_UNCHARGED: OBJ_DRAGONFIRE_SHIELD,
-    OBJ_DRAGONFIRE_WARD_UNCHARGED: OBJ_DRAGONFIRE_WARD,
-}
-CHARGES_KEY = "dragonfire-shield"
-MAX_CHARGES = 50
-
-
-def shield_charges(item):
-    if item[0] not in (OBJ_DRAGONFIRE_SHIELD, OBJ_DRAGONFIRE_WARD, OBJ_WYVERN_SHIELD):
-        return 0
-    value = (item_meta(item) or {}).get(CHARGES_KEY)
-    return max(0, min(value, MAX_CHARGES)) if type(value) is int else MAX_CHARGES
 
 
 def wearing_any(session, obj_ids):

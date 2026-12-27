@@ -261,7 +261,7 @@ class Phases:
         self.hook(npc, 'process_tick', 'npc')
         self.hook(combat, 'process_npc_main', 'npcCombat')
         self.hook(game_cycle, 'process_controllers', 'controllers')
-        for method in ('create', 'open_area'):
+        for method in ('create', 'create_server_owned'):
             self.hook(instances, method, 'instanceCreate')
         for method in ('join', 'finalize_entry', 'swap_region', 'leave', 'destroy'):
             self.hook(instances, method, 'instance')

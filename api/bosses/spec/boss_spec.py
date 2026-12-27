@@ -28,7 +28,6 @@ class BossStats:
     aggression_radius: int = 8  # Kotlin: aggressionRadius
     retaliate_on_hit: bool = True  # Kotlin: retaliateOnHit
     hit_floor: Optional[int] = None  # Kotlin: hitFloor
-    attack_range: Optional[int] = None  # Explicit standoff for scripted attacks.
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 """Shared instance settings. Content registers static source tiles and world exits."""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # --- Timing constants (OpenRune InstanceTypes.kt) ----------------------
 INSTANCE_TICKS_PER_MINUTE = 100
@@ -12,6 +12,8 @@ INSTANCE_KILL_TIMER_MAX_PLAYERS = 5
 INSTANCE_KILL_TIMER_MAX_TICKS = 60 * INSTANCE_TICKS_PER_MINUTE
 INSTANCE_ARENA_EXPIRED_MESSAGE = \
     "This arena has now expired and no further bosses will spawn."
+
+SERVER_OWNER_ID = "@server"         # OpenRune SERVER_OWNER_ID = 0L
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,8 +31,8 @@ class InstanceSettings:
     src_level: int = 0              # source level of the copy
     enter_coord: tuple = (0, 0)     # STATIC (x, z) inside the source block
     exit_coord: tuple = (0, 0, 0)   # real-world (x, z, level) eject point
+    fee: int = 0
     max_players: int = 1
-    time_limit_ticks: int | None = None
     reclaim_ticks: int = DEFAULT_EMPTY_INSTANCE_RECLAIM_TICKS
     grace_ticks: int = DEFAULT_INSTANCE_GRACE_TICKS
     destroy_when_empty: bool = False
@@ -40,6 +42,19 @@ class InstanceSettings:
                                     # gates inside the instance. Both
                                     # KBD lair and Fight Caves are
                                     # multiway on live.
+    respawn_npcs: bool = False      # False: instance NPC deaths purge the
+                                    # respawn queue (wave content — Jad).
+                                    # True: natural npc_death respawn
+                                    # (persistent lairs — KBD).
+    boss_name: str = "Boss"
+    recommended_combat: tuple = None
+    team_size: int = 1
+    loot_multiplier: str = "x1.0"
+    description: str = ""
+    time_limit_ticks: int = None    # None = unlimited
+    spawn_on_first_join: bool = False
+    # [(npc_type_id, static_x, static_z), ...] — translated at spawn time
+    npc_spawns: list = field(default_factory=list)
     # Entrance/exit loc IDs — consumed by InstanceScript
     enter_objects: tuple = ()
     exit_objects: tuple = ()

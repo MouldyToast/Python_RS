@@ -72,6 +72,10 @@ def process_player_retaliate(server, equipment, npc_combat,
         return
     if session.interaction is not None or session.target_x >= 0:
         return
+    # Auto-retaliation calls set_route, which would cancel a protected crossing.
+    movement = getattr(session, "_movement_script", None)
+    if movement is not None and movement.protected:
+        return
     target = due[-1]
     if not same_area(session, target.npc) or not target.is_present(server.npc_world, session.cur_level):
         return

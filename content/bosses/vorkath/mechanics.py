@@ -22,10 +22,11 @@ from api.combat.combat_scripts.combat_nvp import npc_style_rolls
 from engine.routefinder.line_validator import has_line_of_walk
 from api.player_output.map_effects import spotanim_map
 from api.player_output.output import (
-    _send_player_spotanim, _send_proj_anim, _synth_sound,
+    _send, _send_player_spotanim, _send_proj_anim, _synth_sound,
 )
-from api.player_output.ui_api import mes, spam
+from api.player_output.ui_api import mes
 from engine.game.proj_types import proj_end_time
+from net.social_codecs import game_message
 
 VORKATH_SHIELDS = ANTIFIRE_SHIELDS | {8282, 11710}
 ACID_POOL = 32000
@@ -379,7 +380,7 @@ def dragon_breath(effect, spotanim, impact, hit_sound, on_land=None):
 def breath_messages(player, name, shield, prayer, potion):
     # Protection lines use the filtered game channel. The burn warning is unfiltered.
     def protection(line):
-        spam(player, line)
+        _send(player, *game_message(line, msg_type=105), "MESSAGE_GAME")
 
     if prayer:
         protection(f"Your prayers resist some of the dragon's {name} breath!")

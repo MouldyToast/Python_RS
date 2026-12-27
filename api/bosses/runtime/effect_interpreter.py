@@ -186,7 +186,7 @@ class EffectInterpreter:
                                height=SPOT_CAST_HEIGHT, delay=self._cdelay)
         source_tile = proj.source_tile(npc, session) if proj.source_tile else None
         end_time = send_npc_projectile(
-            session, npc, self._rid(proj.spotanim), cfg, source_tile=source_tile, from_centre=proj.from_centre,
+            session, npc, self._rid(proj.spotanim), cfg, source_tile=source_tile,
         )
         if proj.hit is None:
             return

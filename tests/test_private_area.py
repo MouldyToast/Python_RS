@@ -102,8 +102,10 @@ class PrivateAreas(TestCase):
     def test_boundary_membership_does_not_use_copy_admission_or_indexes(self):
         m = self.manager
         self.assertFalse(m.player_index or m.owner_index)
-        self.assertEqual(m.join(self.a, self.one, 100)[0], "failed")
+        self.assertIs(m.session_for_member_name(self.friend.username, "vorkath"), self.one)
+        self.assertEqual(m.join(self.a, self.one, 100, force_access=True)[0], "failed")
         self.assertEqual(m.create(self.outside, "vorkath", 100)[0], "failed")
+        self.assertIsNone(m.create_server_owned("vorkath"))
         self.regions.allocate.assert_not_called()
         self.assertIs(m.session_for_player(self.a), self.one)
         self.assertIsNone(m.session_for_player(self.outside))

@@ -244,7 +244,7 @@ class ParallelWorldTests(WorldFixture):
             if tick == 1:
                 area.process(player)
             else:
-                _, room, _ = manager.create(player, 'fixture', tick)
+                room = manager.create_server_owned('fixture')
                 player.cur_x, player.cur_z = room.region.base_x, room.region.base_z
                 area.process(player)
                 manager.destroy(room)

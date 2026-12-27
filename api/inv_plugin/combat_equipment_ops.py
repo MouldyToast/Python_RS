@@ -272,17 +272,12 @@ def drop_from_inv(ctx, session, inv_slot):
     obj = inv[inv_slot]
     obj_id, count = obj
     inv[inv_slot] = None
-    from api.areas.wilderness import in_wilderness
-    from api.instances.instance_region import in_instance_area
     from engine.game.ground_obj import get_ground_objs
-    area = getattr(session, "private_area", None)
-    # Copied rooms and Wilderness have separate floor policies.
-    ordinary = area is None and not in_instance_area(session.cur_x) and not in_wilderness(session)
     get_ground_objs().add(
         obj_id, count, session.cur_x, session.cur_z,
         level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj),
-        area=area, despawn_ticks=300 if area is not None or ordinary else -1,
-        reveal_after=100 if ordinary else None,
+        area=getattr(session, "private_area", None),
+        despawn_ticks=300 if getattr(session, "private_area", None) else -1,
         recipients=frozenset({session.username}))
     from api.player_output.output import _send_inv, _synth_sound
     _send_inv(session, INV_INVENTORY, inv)

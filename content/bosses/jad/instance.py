@@ -134,8 +134,14 @@ register_settings(InstanceSettings(
     region_ids=[FIGHTCAVES_REGION],
     enter_coord=ENTER_COORD,
     exit_coord=EXIT_COORD,
+    fee=0,                          # Fight Caves is free
     max_players=1,                  # solo minigame
     boss_npcs=[TZTOK_JAD],          # grace fires on Jad's death only
+    boss_name="TzTok-Jad",
+    recommended_combat=(70, 126),
+    team_size=1,
+    description="63 waves of TzHaar. Survive.",
+    npc_spawns=[],                  # controller-driven, never static
     enter_objects=(LOC_CAVE_ENTRANCE,),
     exit_objects=(LOC_CAVE_EXIT,),
 ))
@@ -159,7 +165,7 @@ class JadInstanceScript(InstanceScript):
             return
         owned = mgr.session_owned_by(self.key, mgr._pid(player))
         if owned is not None:
-            result = mgr.join(player, owned, self._tick())
+            result = mgr.join(player, owned, self._tick(), force_access=True)
         else:
             result = mgr.create(player, self.key, self._tick())
         self.complete_instance_entry(player, result)

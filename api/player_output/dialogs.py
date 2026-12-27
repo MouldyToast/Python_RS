@@ -139,7 +139,6 @@ class _ChatPrompt:
     choices: int = 0
     on_close: Callable | None = None
     on_cancel: Callable | None = None
-    continued: bool = True
 
     def close(self, session):
         if self.on_cancel is not None:
@@ -175,7 +174,7 @@ def _resume_chat(session, component, sub, prompt=None):
 
 def _continue_chat(interface, session, child, sub):
     prompt = getattr(session, "pending_chat", None)
-    if prompt is None or not prompt.continued or prompt.component != (interface, child):
+    if prompt is None or prompt.component != (interface, child):
         return
     if prompt.component == CHATMENU_OPTIONS and not 1 <= sub <= prompt.choices:
         return
@@ -324,7 +323,7 @@ MESSAGEBOX_CONTINUE = (229, 4)
 CS2_IF_SETTEXTALIGN = 600
 
 
-def mesbox(session, text, callback, *, continued=True):
+def mesbox(session, text, callback):
     from api.player_output.ui_api import (_open_sub, SUB_MODAL,
                                           if_set_text, if_set_events,
                                           run_client_script)
@@ -335,10 +334,6 @@ def mesbox(session, text, callback, *, continued=True):
     if_set_text(session, MESSAGEBOX_TEXT, text)
     run_client_script(session, CS2_IF_SETTEXTALIGN,
                       1, 1, 31, (229 << 16) | 3)
-    if not continued:
-        if_set_text(session, MESSAGEBOX_CONTINUE, "")
-        session.pending_chat = _ChatPrompt(MESSAGEBOX_CONTINUE, None, continued=False)
-        return session.pending_chat
     if_set_events(session, MESSAGEBOX_CONTINUE,
                   start=-1, end=-1, mask=EV_PAUSEBUTTON)
     if_set_text(session, MESSAGEBOX_CONTINUE, "Click here to continue")

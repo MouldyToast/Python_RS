@@ -26,7 +26,7 @@ def is_freeze_immune(st, tick):
     return getattr(st, "freeze_immune_until", 0) > tick
 
 
-def freeze(session, ticks, tick, *, message="You have been frozen!"):
+def freeze(session, ticks, tick):
     """Freeze the target for `ticks`: no-op if already frozen or
     immune; clears any active route; sends the freeze message."""
     st = session.combat
@@ -38,7 +38,7 @@ def freeze(session, ticks, tick, *, message="You have been frozen!"):
     from engine.game.movement import clear_route
     clear_route(session)
     from api.player_output.ui_api import mes
-    mes(session, message)
+    mes(session, "You have been frozen!")
 
 
 def unfreeze(session, tick):
