@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
+import { mapAreaAt } from "../web/render/MapAreas.js";
 import { cameraView } from "../web/camera.js";
 import { checkInteractions } from "../web/render/render/interact/check.js";
 import { computeTileAt, screenToRay } from "../web/render/render/interact/menu2.js";
@@ -180,6 +181,7 @@ test("deck picking inverts the rendered quarter turn and bob while keeping nativ
     const view = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
     const modelView = new Float32Array([0,0,-1,0, 0,1,0,0, 1,0,0,0, 10,0.25,20,1]);
     picker.mapManager.visibleMapCount = 0;
+    picker.mapAreaProvider = () => mapAreaAt(3204, 9620); // The deck uses unrelated coordinates.
     picker.worldEntityMapsProvider = () => [square];
     picker.worldEntityTransformProvider = () => ({view, modelView, originX: 3232, originZ: 3232});
     const ray = {eye: [3242, -0.75, 3251.5], direction: [1, 0, 0], near: 0.25, far: 16};
@@ -202,6 +204,7 @@ test("a transformed deck terrain hit uses the deck interaction plane", () => {
         drawRanges: [{offset: 0, elements: 3, roofTile: [32, 36], planeCullLevel: 2}],
         getRenderBaseTileX: () => 3200, getRenderBaseTileY: () => 3200};
     const host = {
+        sceneRaycaster: {mapAreaProvider: () => mapAreaAt(3204, 9620)},
         interactionView: {deckSquares: [square]},
         mapManager: {visibleMaps: [], visibleMapCount: 0},
         getWorldEntityTransformForMap: () => ({view, modelView, originX: 3232, originZ: 3232}),
@@ -318,6 +321,7 @@ test("NPC picking uses pose bounds, stable fishing footprints and same-plane sta
     const invisible = {...man, npc: {...man.npc, id: 85, modelType: 1}};
     const fish = {...man, npc: {...man.npc, id: 88, baseType: 1515, modelType: 1515},
         worldZ: 3240.5, triangles: () => assert.fail("fishing spot must keep its spawn footprint")};
+    picker.mapAreaProvider = () => mapAreaAt(3204, 9620); // Scenery hidden, actors remain.
     picker.npcCandidatesProvider = () => new Map([[square, [man, stacked, upstairs, invisible, fish]]]);
 
     const ray = {eye: [3232.8, 0.9, 3232], direction: [0, 0, 1], near: 0.25, far: 40};
@@ -362,4 +366,66 @@ test("an angled tile pick accepts the bridge but skips closer upper terrain with
     assert.deepEqual(computeTileAt(host, ray), {x: 3202, y: 3203, plane: 0});
     host.getPlayerRawPlane = () => 1;
     assert.deepEqual(computeTileAt(host, ray), {x: 3201, y: 3203, plane: 1});
+});
+
+test("split-square loc anchors, roof hover and ground items follow the player without replacing meshes", async () => {
+    const {picker, square, client} = pickerFor(sourceScene([[42, 16, 7, 10, 0], [43, 16, 8, 10, 0]]),
+        {42: {id: 42, isInteractive: 1}, 43: {id: 43, isInteractive: 1}}, async () => model(),
+        {x: 39 * 64, z: 75 * 64, interactionPlane: -1});
+    const {x, z} = square;
+    client.groundItems = {getStacksAt: (tx, tz) => tz === z + 7 || tz === z + 8 ? [{id: 995}] : []};
+    picker.sampleHeightAt = () => 0;
+    const ray = {eye: [x + 16.5, 0.1, z + 6], direction: [0, 0, 1], near: 0.25, far: 5, focalPx: 512};
+    const area = mapAreaAt(x + 16, z + 8);
+    assert.ok(area);
+    for (const [selected, tiles] of [[undefined, [7, 8]], [area, [8]], [0, [7]], [mapAreaAt(3204, 9620), []]]) {
+        picker.mapAreaProvider = () => selected;
+        const hits = await picker.raycast(ray, options);
+        for (const type of [1, 2]) {
+            assert.deepEqual(hits.filter(hit => hit.interactType === type).map(hit => hit.tileY - z), tiles);
+        }
+        assert.equal(picker.pickRoofHover(ray)?.tileY, tiles.length ? z + tiles[0] : undefined);
+    }
+});
+
+test("a pending click cannot open a stale menu after crossing an area boundary in the same scene", async () => {
+    const pending = Promise.withResolvers();
+    let area = mapAreaAt(3199, 9620);
+    const click = {picked: true, socket: {readyState: WebSocket.OPEN}, client: {clientState: {}}};
+    const host = {
+        sceneRaycaster: {raycast: () => pending.promise, mapAreaProvider: () => area},
+        mapManager: {renderMeshes: new Map()},
+        screenToRay: () => ({focalPx: 512}), getPlayerRawPlane: () => 0,
+        inputManager: {interaction: click, consumeInteraction: () => click},
+        openWorldMenu() { assert.fail("stale menu"); },
+    };
+    const checked = checkInteractions(host);
+    assert.equal(host.pendingInteractionClick, click);
+    area = mapAreaAt(3200, 9620);
+    pending.resolve([]);
+    await checked;
+    assert.equal(host.pendingInteractionClick, undefined);
+});
+
+test("an in-flight hover is discarded when the filter changes under a stationary pointer", async () => {
+    const pending = Promise.withResolvers();
+    const pointer = {clientX: 40, clientY: 30};
+    const updates = [];
+    let area = 0;
+    const host = {
+        osrsClient: {clientState: {}, setWorldMenuEntries: rows => updates.push(rows)},
+        inputManager: {consumeInteraction() {}, getWorldPointer: () => pointer},
+        sceneRaycaster: {raycast: () => pending.promise, mapAreaProvider: () => area},
+        screenToRay: () => ({eye: [0, 1, 0], direction: [0, -1, 0], focalPx: 512, near: 0, far: 10}),
+        getPlayerRawPlane: () => 0,
+    };
+    const first = checkInteractions(host);
+    assert.ok(host.pendingHover);
+    area = undefined;
+    pending.resolve([]);
+    await first;
+    assert.equal(host.pendingHover, undefined);
+    assert.deepEqual(updates, []);
+    await checkInteractions(host);
+    assert.equal(updates.length, 1);
 });

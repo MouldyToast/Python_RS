@@ -16,6 +16,7 @@ import { getRequestedMsaaSamples } from "./render/settings.js";
 import { getPerformancePolicy } from "../game/performance/PerformancePolicy.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
+import { visibleMapArea } from "./MapAreas.js";
 import { RoofCutaway } from "./RoofCutaway.js";
 import { resolveEffectiveRenderDistanceTiles } from "./render/draw2.js";
 import { getPlayerRawPlane } from "./render/camera/roof.js";
@@ -199,6 +200,7 @@ export class WebGLOsrsRenderer extends GameRenderer {
         this.mapManager = mapManager;
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
         if (this.sceneRaycaster) {
+            this.sceneRaycaster.mapAreaProvider = () => visibleMapArea(this);
             this.sceneRaycaster.worldEntityMapsProvider = () => this.interactionView?.deckSquares ?? [];
             this.sceneRaycaster.worldEntityTransformProvider = square => this.getWorldEntityTransformForMap(square);
             this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;

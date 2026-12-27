@@ -19,7 +19,8 @@ import {
 import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
-import { sceneryBatchVisibility, sceneryRangeVisible } from "./render/SceneryVisibility.js";
+import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
+import { sceneryBatchVisibility, sceneryRangeInArea, sceneryRangeVisible } from "./render/SceneryVisibility.js";
 import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -1063,9 +1064,17 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindTexture(gl.TEXTURE_2D_ARRAY, firstSquare.heightMapTexture);
             gl.activeTexture(gl.TEXTURE0);
         }
+        const area = visibleMapArea(renderer);
         for (const square of [...mapManager.visibleMaps, ...deckSquares]) {
             const moving = square.worldViewId !== undefined;
             if (!moving && !isGeometryMapVisible(mapManager, square, cullTile, renderDistance)) continue;
+            const visibility = squareVisibility(square, area);
+            if (visibility < 0) {
+                // Maintain item model residency independently of the draw filter.
+                groundItems.rebuildGroundItemsForMap(square, level);
+                continue;
+            }
+            const mixedArea = visibility === 0 ? area : undefined;
             bindWorldEntity(square.worldViewId);
             const matrix = animator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
             const alphaStart = translucentDraws.length;
@@ -1076,8 +1085,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const visible = range => moving || sceneryRangeVisible(range, square, cullTile, renderDistance, inFrustum);
             const roofMask = moving ? undefined : renderer.roofCutaway.getMask(square);
             const planeLimit = moving ? 3 : roofPlaneLimit;
-            const culling = {map: square, point: cullTile, lodDistance, moving, roofPlaneLimit: planeLimit, roofMask};
+            const culling = {map: square, point: cullTile, lodDistance, moving, roofPlaneLimit: planeLimit, roofMask, area: mixedArea};
             for (const track of square.sceneryAnimations) {
+                if (mixedArea !== undefined && !sceneryRangeInArea(track, square, mixedArea)) continue;
                 if (!roofRangeVisible(track, track.planeCullLevel ?? 0, planeLimit, roofMask) || !visible(track)) continue;
                 const index = track.frame;
                 const frame = track.frames[index < 0 ? track.baseFrame : index];
@@ -1106,7 +1116,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, moving ? {x: square.x, y: square.z} : cullTile,
                 moving ? Infinity : renderDistance, moving ? () => true : inFrustum,
-                moving ? Infinity : lodDistance, planeLimit, roofMask);
+                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea);
             const drawNativeScenery = geometry => commands => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
                 if (commands.some(command => command.contoured)) bindActorSquare(square);
@@ -1120,6 +1130,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, translucentDraws, visible, batch, culling, drawNative);
             }
             for (const track of square.locTracks) {
+                if (mixedArea !== undefined && !sceneryRangeInArea(track, square, mixedArea)) continue;
                 if (!roofRangeVisible(track, track.planeCullLevel, planeLimit, roofMask) || !visible(track)) continue;
                 const frame = track.frames[track.frame < 0 ? track.baseFrame : track.frame];
                 if (!frame) continue;
@@ -1147,7 +1158,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                         start: mesh.opaqueEnd, count: mesh.count - mesh.opaqueEnd,
                         depth: matrix[3] * offsetX + matrix[7] * ground + matrix[11] * offsetZ});
                 }
-            });
+            }, mixedArea);
             if (moving) {
                 for (let i = alphaStart; i < translucentDraws.length; i++) {
                     translucentDraws[i].worldViewId = square.worldViewId;

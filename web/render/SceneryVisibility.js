@@ -1,3 +1,14 @@
+import { mapAreaAt } from "./MapAreas.js";
+
+// TSPS uses the chunk first. Bounds of ungrouped ranges are square-centred here.
+export function sceneryRangeInArea({chunk, bounds}, square, area) {
+    if (chunk) return mapAreaAt(square.x + chunk[0], square.z + chunk[1]) === area;
+    if (!bounds) return true;
+    const {min, max} = bounds;
+    return mapAreaAt(square.x + 32 + (min[0] + max[0]) / 2,
+        square.z + 32 + (min[2] + max[2]) / 2) === area;
+}
+
 // Python_RS vertices are centred on the square, 32 tiles from its SW corner.
 export function sceneryBoundsVisible(bounds, baseX, baseZ, playerX, playerZ, distance, inFrustum) {
     const {min, max} = bounds;

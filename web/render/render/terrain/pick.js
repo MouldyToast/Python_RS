@@ -1,5 +1,6 @@
 import { Scene } from "../../../rs/scene/Scene.js";
 import { rayIntersectsBox } from "../../../game/math/Raycast.js";
+import { mapAreaAt, squareVisibility } from "../../MapAreas.js";
 import { roofRangeVisible } from "../../RoofCutaway.js";
 import { getWorldEntityAdjustedTerrainRay } from "../worldEntity2.js";
 
@@ -41,7 +42,7 @@ function intersectTerrainPickTriangle(ray, geometry, i, closest, stride = 9) {
     return depth >= ray.near && depth < closest ? depth : undefined;
 }
 
-function pickTerrainColumns(square, ray, closest, roofPlaneLimit, roofMask) {
+function pickTerrainColumns(square, ray, closest, roofPlaneLimit, roofMask, area) {
     const span = square.getLocalTileSpan();
     const center = span / 2;
     const box = rayIntersectsBox({...ray, far: closest}, [-center, -1000, -center], [center, 1000, center]);
@@ -64,7 +65,9 @@ function pickTerrainColumns(square, ray, closest, roofPlaneLimit, roofMask) {
     while (x >= 0 && x < span && z >= 0 && z < span) {
         const tileIndex = z * span + x;
         const tile = [x, z];
-        for (let i = offsets[tileIndex]; i < offsets[tileIndex + 1]; i++) {
+        const end = area === undefined || mapAreaAt(square.getRenderBaseTileX() + x, square.getRenderBaseTileY() + z) === area
+            ? offsets[tileIndex + 1] : offsets[tileIndex];
+        for (let i = offsets[tileIndex]; i < end; i++) {
             const packed = vertices ? planes[i] : triangles[i] & 15;
             if (!roofRangeVisible({roofTile: tile}, packed >> 2, roofPlaneLimit, roofMask)) continue;
             const depth = vertices ? intersectTerrainPickTriangle(ray, vertices, i * 9, closest, 3) :
@@ -87,7 +90,7 @@ function pickTerrainColumns(square, ray, closest, roofPlaneLimit, roofMask) {
     return hit;
 }
 
-function pickTile(square, ray, closest, roofPlaneLimit, roofMask) {
+function pickTile(square, ray, closest, roofPlaneLimit, roofMask, area) {
     const geometry = square.floor;
     // Terrain vertices occupy [-32, 32] on both horizontal axes.
     let enter = ray.near, exit = closest;
@@ -114,9 +117,11 @@ function pickTile(square, ray, closest, roofPlaneLimit, roofMask) {
             const ax = geometry[i], az = geometry[i + 2];
             const ux = geometry[i + 9] - ax, uz = geometry[i + 11] - az;
             const vx = geometry[i + 18] - ax, vz = geometry[i + 20] - az;
+            const tile = range.roofTile ?? [Math.floor(32 + ax + (ux + vx) / 3), Math.floor(32 + az + (uz + vz) / 3)];
+            if (area !== undefined &&
+                mapAreaAt(square.getRenderBaseTileX() + tile[0], square.getRenderBaseTileY() + tile[1]) !== area) continue;
             closest = depth;
-            hit = {tile: range.roofTile ?? [Math.floor(32 + ax + (ux + vx) / 3),
-                Math.floor(32 + az + (uz + vz) / 3)], plane: range.batchKey ?? range.planeCullLevel ?? 0};
+            hit = {tile, plane: range.batchKey ?? range.planeCullLevel ?? 0};
         }
     }
     return hit && {...hit, depth: closest};
@@ -128,9 +133,12 @@ export function pickSceneTerrain(host, ray, uncut = false) {
     const {visibleMaps, visibleMapCount} = host.mapManager;
     const roofPlaneLimit = uncut ? 3 : host.roofPlaneLimit ?? 3;
     const selectLimit = uncut ? roofPlaneLimit : Math.min(host.getPlayerRawPlane?.() ?? roofPlaneLimit, roofPlaneLimit);
+    const area = host.sceneRaycaster?.mapAreaProvider?.();
     const decks = uncut ? [] : host.interactionView?.deckSquares ?? [];
     for (const square of [...visibleMaps.slice(0, visibleMapCount), ...decks]) {
         if (square.farOnly || (uncut && square.interactionPlane >= 0)) continue;
+        const visibility = squareVisibility(square, area);
+        if (visibility < 0) continue;
         const moving = square.worldViewId !== undefined;
         const effectiveRay = getWorldEntityAdjustedTerrainRay(host, ray, square);
         if (!effectiveRay) continue;
@@ -139,7 +147,7 @@ export function pickSceneTerrain(host, ray, uncut = false) {
         const localRay = {...effectiveRay, eye: [x - baseX - 32, y, z - baseZ - 32]};
         const pick = square.terrainPickTileOffsets ? pickTerrainColumns : pickTile;
         const hit = pick(square, localRay, closest, moving ? 3 : selectLimit,
-            uncut || moving ? undefined : host.roofCutaway?.getMask(square));
+            uncut || moving ? undefined : host.roofCutaway?.getMask(square), visibility === 0 ? area : undefined);
         if (!hit) continue;
         closest = hit.depth;
         tile = {tileX: baseX + hit.tile[0], tileY: baseZ + hit.tile[1],

@@ -1,6 +1,7 @@
 // World picking follows TSPS SceneRaycaster.ts.
 import { getPerformancePolicy } from "../performance/PerformancePolicy.js";
 import { inverseViewModelRay, rayIntersectsBox } from "../math/Raycast.js";
+import { mapAreaAt, squareVisibility } from "../../render/MapAreas.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
@@ -99,6 +100,7 @@ export class SceneRaycaster {
         const npcsByMap = this.npcCandidatesProvider?.();
         const {visibleMaps, visibleMapCount} = this.mapManager;
         const maps = [...visibleMaps.slice(0, visibleMapCount), ...(this.worldEntityMapsProvider?.() ?? [])];
+        const area = this.mapAreaProvider?.();
         const mapRays = new Map();
         for (const square of maps) {
             const effectiveRay = square.worldViewId === undefined ? ray : this.getWorldEntityAdjustedRay(ray, square);
@@ -110,7 +112,7 @@ export class SceneRaycaster {
             const frame = mouseFrame(effectiveRay, focalPx);
             const plane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
             mapRays.set(square, {ray: effectiveRay, frame, plane});
-            this.traverseMapTiles(square, effectiveRay, box, plane, resolvedLocTypes, candidates, hits);
+            this.traverseMapTiles(square, effectiveRay, box, plane, resolvedLocTypes, candidates, hits, area);
             this.collectNpcHitsForMap(square, effectiveRay, frame, npcsByMap?.get(square), hits, plane, actorStacks);
         }
         this.collectPlayerHits(ray, basePlane, hits, actorStacks, mapRays);
@@ -146,6 +148,7 @@ export class SceneRaycaster {
         const frame = mouseFrame(ray, focalPx);
         const candidates = [];
         const resolvedLocTypes = new Map();
+        const area = this.mapAreaProvider?.();
         const {visibleMaps, visibleMapCount, worldEntityMapIds} = this.mapManager;
         for (let i = 0; i < visibleMapCount; i++) {
             const square = visibleMaps[i];
@@ -153,7 +156,7 @@ export class SceneRaycaster {
             const x = square.getRenderBaseTileX(), z = square.getRenderBaseTileY();
             const span = square.getLocalTileSpan();
             const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
-            if (box) this.traverseMapTiles(square, ray, box, undefined, resolvedLocTypes, candidates, undefined, true);
+            if (box) this.traverseMapTiles(square, ray, box, undefined, resolvedLocTypes, candidates, undefined, area, true);
         }
         let best;
         for (const {parts, hit} of candidates) {
@@ -180,9 +183,10 @@ export class SceneRaycaster {
         }
     }
 
-    collectObjHits(square, ray, x, z, plane, hits) {
+    collectObjHits(square, ray, x, z, plane, hits, area) {
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const worldX = baseX + x, worldZ = baseZ + z;
+        if (area !== undefined && mapAreaAt(worldX, worldZ) !== area) return;
         const stacks = this.osrsClient.groundItems?.getStacksAt(worldX, worldZ, plane, square.worldViewId);
         if (!stacks?.length) return;
         const heightPlane = resolveHeightSamplePlaneForLocal(square, plane, x, z);
@@ -279,7 +283,10 @@ export class SceneRaycaster {
         return Number.isFinite(best) ? best : undefined;
     }
 
-    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits, roofHover = false) {
+    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits, area, roofHover = false) {
+        const visibility = squareVisibility(square, area);
+        if (visibility < 0) return;
+        const mixedArea = visibility === 0 ? area : undefined;
         const span = square.getLocalTileSpan();
         const clampTile = value => Math.min(span - 1, Math.max(0, Math.floor(value)));
         const x0 = ray.eye[0] - square.getRenderBaseTileX() + tMin * ray.direction[0];
@@ -294,8 +301,9 @@ export class SceneRaycaster {
         let nextZ = dz ? (stepZ > 0 ? z + 1 - z0 : z0 - z) * deltaZ : Infinity;
         const visited = new Uint8Array(MAX_LEVELS * span * span);
         for (let step = 0; step <= span * 2 + 2; step++) {
-            if (!roofHover) this.collectObjHits(square, ray, x, z, basePlane, hits);
-            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover);
+            if (!roofHover) this.collectObjHits(square, ray, x, z, basePlane, hits, mixedArea);
+            // A loc can extend into the ray from a neighbouring chunk. Test its anchor.
+            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover, mixedArea);
             if (x === endX && z === endZ) break;
             if (nextX < nextZ) {
                 x += stepX;
@@ -308,7 +316,7 @@ export class SceneRaycaster {
         }
     }
 
-    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover) {
+    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover, area) {
         const span = square.getLocalTileSpan();
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const effectivePlane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
@@ -326,8 +334,9 @@ export class SceneRaycaster {
 
                     const ids = square.getLocIdsAtLocal(level, anchorX, anchorZ);
                     if (!ids.length) continue;
-                    const typeRots = square.getLocTypeRotsAtLocal(level, anchorX, anchorZ);
                     const worldX = baseX + anchorX, worldZ = baseZ + anchorZ;
+                    if (area !== undefined && mapAreaAt(worldX, worldZ) !== area) continue;
+                    const typeRots = square.getLocTypeRotsAtLocal(level, anchorX, anchorZ);
                     for (let i = 0; i < ids.length; i++) {
                         const id = ids[i];
                         const locType = this.getResolvedLocType(id, resolvedLocTypes);

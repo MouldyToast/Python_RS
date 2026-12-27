@@ -1,6 +1,6 @@
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { roofRangeVisible } from "../RoofCutaway.js";
-import { sceneryRangeVisible, useLodRange } from "../SceneryVisibility.js";
+import { sceneryRangeInArea, sceneryRangeVisible, useLodRange } from "../SceneryVisibility.js";
 
 export function resolveEffectiveRenderDistanceTiles(host) {
     const policy = getPerformancePolicy();
@@ -25,10 +25,11 @@ export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles
 }
 
 // Coalesce adjacent visible terrain ranges with the same plane and uniforms.
-export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask) {
+export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask, area) {
     let offset = 0, elements = 0, batchKey;
     for (let i = 0; i < square.drawRanges.length; i++) {
         const full = square.drawRanges[i];
+        if (area !== undefined && !sceneryRangeInArea(full, square, area)) continue;
         const range = square.drawRangesLod && useLodRange(full, square, point, lodDistance)
             ? square.drawRangesLod[i] : full;
         if (!roofRangeVisible(range, range.planeCullLevel ?? 0, roofPlaneLimit, roofMask) ||
@@ -48,11 +49,12 @@ export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance 
 
 // Keep each accepted command intact, including instances spanning the cutoff.
 function drawWithRoofPlaneFilter(commands, alpha, visible, batch,
-    {map, point, lodDistance, moving, roofPlaneLimit = 3, roofMask}, animated, append) {
+    {map, point, lodDistance, moving, roofPlaneLimit = 3, roofMask, area}, animated, append) {
     function drawTier(ranges, lod) {
         const visibility = batch?.(ranges) ?? 0;
         if (visibility < 0) return;
         for (const range of ranges) {
+            if (area !== undefined && !sceneryRangeInArea(range, map, area)) continue;
             if (lod === undefined) {
                 if (animated?.has(range.start)) continue;
             } else if (!moving && useLodRange(range, map, point, lodDistance) !== lod) continue;
