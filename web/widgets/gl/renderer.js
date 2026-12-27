@@ -1,4 +1,8 @@
 // Widget quad pass adapted from TSPS. See web/LICENSE-cache-model-reader.
+import { createProgram } from "./gl-utils.js";
+import { ModelTriangleRenderer } from "./ModelTriangleRenderer.js";
+import { ModelTriangles } from "../../ui/model/ModelTriangles.js";
+
 const VERTEX = `#version 300 es
 layout(location = 0) in vec2 aPosition;
 layout(location = 1) in vec2 aUv;
@@ -50,20 +54,44 @@ export class GLRenderer {
     constructor(canvas) {
         const gl = this.gl = canvas.getContext("webgl2", {alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true});
         if (!gl) throw new Error("Could not initialize the widget overlay");
-        const program = this.program = gl.createProgram();
-        for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
-            const shader = gl.createShader(type);
-            gl.shaderSource(shader, source);
-            gl.compileShader(shader);
-            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
-            gl.attachShader(program, shader);
-            gl.deleteShader(shader);
-        }
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+        const program = this.program = createProgram(gl, VERTEX, FRAGMENT);
         this.locations = Object.fromEntries(["batched", "rect", "viewport", "angle", "tint", "textured", "flip", "contentUv", "masked", "maskImage", "maskBounds"]
             .map(key => [key, gl.getUniformLocation(program, key)]));
         this.white = this.texture(new ImageData(new Uint8ClampedArray([255, 255, 255, 255]), 1, 1));
+    }
+
+    get modelTriangles() {
+        if (!this.modelGpuDisabled) return this.triangles ??= new ModelTriangles();
+    }
+
+    renderModelTexture(previous, triangles) {
+        const gl = this.gl;
+        const target = previous ?? {tex: gl.createTexture(), w: 0, h: 0};
+        try {
+            this.modelTriangleRenderer ??= new ModelTriangleRenderer(gl);
+            if (this.modelTriangleRenderer.render(target, triangles)) return target;
+        } catch (error) {
+            console.warn("Using software widget model rendering", error);
+        } finally {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.bindVertexArray(null);
+            gl.useProgram(this.program);
+            gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+            gl.enable(gl.SCISSOR_TEST);
+            gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
+        this.modelGpuDisabled = true;
+        this.triangles = undefined;
+        if (!previous) gl.deleteTexture(target.tex);
+    }
+
+    drawModelTexture(image, x, y) {
+        // The model framebuffer contains premultiplied colours. Uploaded
+        // canvas images use the ordinary widget pass's straight alpha.
+        const {gl} = this;
+        if (image.premultiplied) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        this.drawQuad(image.texture, x + image.x, y + image.y, image.width, image.height);
+        if (image.premultiplied) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
 
     begin(width, height, damage) {

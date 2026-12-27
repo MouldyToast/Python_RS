@@ -214,6 +214,23 @@ function createChild(ctx, parent, type, childIndex, throwIfOccupied) {
     return widget;
 }
 
+export function clearChathead(widget) {
+    widget.isNpcChathead = widget.isPlayerChathead = false;
+    widget.npcTypeId = widget.playerAppearance = undefined;
+}
+
+export function setNpcHead(widget, npcId) {
+    clearChathead(widget);
+    Object.assign(widget, {modelType: 2, modelId: npcId, isNpcChathead: npcId >= 0,
+        npcTypeId: npcId >= 0 ? npcId : undefined, isPlayerModel: false, itemId: -1});
+}
+
+export function setPlayerHeadSelf(widget, appearance) {
+    clearChathead(widget);
+    Object.assign(widget, {modelType: 3, modelId: -1, isPlayerChathead: true,
+        playerAppearance: appearance, isPlayerModel: false, itemId: -1});
+}
+
 export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_CALLONRESIZE, (ctx, intOp) => ctx.queueResize(getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_CALLONRESIZE, ctx => ctx.queueResize(getWidgetFromStack(ctx)));
@@ -475,13 +492,32 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_SETLINEWID, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "lineWidth", ctx.popInt()));
 
     handlers.set(Opcodes.CC_SET2DANGLE, (ctx, intOp) => setProperty(ctx, getTargetWidget(ctx, intOp), "spriteAngle", ctx.popInt()));
-    handlers.set(Opcodes.CC_SETMODEL, (ctx, intOp) => {
-        const modelId = ctx.popInt();
-        const widget = getTargetWidget(ctx, intOp);
-        if (!widget) return;
-        Object.assign(widget, {modelId, modelType: 1, npcHeadId: undefined});
-        ctx.widgetManager.invalidateWidgetRender(widget);
-    });
+    for (const [model, npc, player, target] of [
+        [Opcodes.CC_SETMODEL, Opcodes.CC_SETNPCHEAD, Opcodes.CC_SETPLAYERHEAD_SELF, getTargetWidget],
+        [Opcodes.IF_SETMODEL, Opcodes.IF_SETNPCHEAD, Opcodes.IF_SETPLAYERHEAD_SELF, getWidgetFromStack],
+    ]) {
+        handlers.set(model, (ctx, intOp) => {
+            const widget = target(ctx, intOp);
+            const modelId = ctx.popInt();
+            if (!widget) return;
+            clearChathead(widget);
+            Object.assign(widget, {modelId, modelType: 1, itemId: -1});
+            ctx.widgetManager.invalidateWidgetRender(widget);
+        });
+        handlers.set(npc, (ctx, intOp) => {
+            const widget = target(ctx, intOp);
+            const id = ctx.popInt();
+            if (!widget) return;
+            setNpcHead(widget, id);
+            ctx.widgetManager.invalidateWidgetRender(widget);
+        });
+        handlers.set(player, (ctx, intOp) => {
+            const widget = target(ctx, intOp);
+            if (!widget) return;
+            setPlayerHeadSelf(widget);
+            ctx.widgetManager.invalidateWidgetRender(widget);
+        });
+    }
     handlers.set(Opcodes.IF_SETPARAM, ctx => {
         ctx.intStackSize -= 3;
         const uid = ctx.intStack[ctx.intStackSize];
@@ -527,6 +563,7 @@ export function registerWidgetOps(handlers) {
         const itemId = ctx.intStack[ctx.intStackSize];
         const amount = ctx.intStack[ctx.intStackSize + 1];
         if (widget) {
+            if (widget.isNpcChathead || widget.isPlayerChathead) clearChathead(widget);
             Object.assign(widget, {itemId, itemQuantity: amount, itemAmount: amount, itemQuantityMode});
             const obj = ctx.objTypeLoader?.load(itemId);
             if (obj) initializeWidgetItemModel(widget, obj);

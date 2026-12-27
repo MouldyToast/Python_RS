@@ -337,14 +337,13 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 }
                 break;
             case 6: {
-                // A chathead ID is not a raw cache model ID.
-                if (widget.isNpcChathead || widget.isPlayerChathead) break;
                 const itemModel = widget.itemId >= 0 ? options.objTypeLoader?.load(widget.itemId)?.model : undefined;
-                const image = models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
+                const image = widget.isNpcChathead || widget.isPlayerChathead
+                    ? models.renderModelCanvas(widget)
+                    : models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
                 if (image) {
                     renderer.clip(options.damage ? intersect(parentClip, options.damage) : parentClip);
-                    renderer.drawQuad(image.texture, x + (width >> 1) + image.x, y + (height >> 1) + image.y,
-                        image.width, image.height);
+                    renderer.drawModelTexture(image, x + (width >> 1), y + (height >> 1));
                 }
                 break;
             }

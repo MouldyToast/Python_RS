@@ -4,6 +4,7 @@ import palettes from "./PlayerDesignColors.json" with {type: "json"};
 // PlayerComposition recolours the merged kit and equipment model before lighting.
 export function applyBodyColors(mesh, colors) {
     function recolor(from, to) {
+        if (mesh.recolor) return mesh.recolor(from & 0xffff, to & 0xffff);
         const source = from & 0xffff;
         const target = to & 0xffff;
         if (source === target) return;

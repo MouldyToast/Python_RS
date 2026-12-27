@@ -76,6 +76,8 @@ import {
     createTransmitCycles, markChatTransmit, markInvTransmit, markStatTransmit, markVarTransmit, markWidgetsLoaded,
 } from "./TransmitCycles.js";
 import { Cs2Vm, createScriptEvent } from "../rs/cs2/Cs2Vm.js";
+import { clearChathead, setNpcHead, setPlayerHeadSelf } from "../rs/cs2/handlers/WidgetOps.js";
+import { getAppearance } from "../rs/config/player/PlayerAppearance.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
 import { escapeLeavesSidePanel, prepareWidgetKeyListeners, processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
@@ -1100,15 +1102,16 @@ export class OsrsClient {
             manager.setHidden(widget, payload.hidden);
         } else if (payload.action === "set_animation" && widget) {
             if (widget.sequenceId === payload.animationId && widget.animationId === payload.animationId) return;
+            if (widget.sequenceId !== payload.animationId) widget.modelFrame = widget.modelFrameCycle = 0;
             widget.animationId = widget.sequenceId = payload.animationId;
             manager.invalidateWidgetRender(widget);
         } else if (widget && (payload.action === "set_npc_head" || payload.action === "set_player_head")) {
-            const npc = payload.action === "set_npc_head";
-            Object.assign(widget, {type: 6, modelType: npc ? 2 : 3, modelId: npc ? payload.npcId : -1,
-                isNpcChathead: npc && payload.npcId >= 0, npcTypeId: npc ? payload.npcId : undefined,
-                isPlayerChathead: !npc, isPlayerModel: false});
+            widget.type = 6;
+            if (payload.action === "set_npc_head") setNpcHead(widget, payload.npcId);
+            else setPlayerHeadSelf(widget, getAppearance(this.renderer?.localPlayer));
             manager.invalidateWidgetRender(widget);
         } else if (payload.action === "set_item" && widget) {
+            if (widget.isNpcChathead || widget.isPlayerChathead) clearChathead(widget);
             markWidgetInteractionDirty(widget);
             widget.itemId = payload.itemId;
             widget.itemQuantity = payload.itemId < 0 ? 0 : Math.max(1, payload.quantity);
@@ -1268,6 +1271,7 @@ export class OsrsClient {
                     }
                     this.varcPersistence?.tryWriteVarcs();
                     await this.flushWidgetEvents(loop);
+                    if (this.widgetTickLoop === loop) manager.tickModelAnimations(1, this.seqTypeLoader);
                 });
             } catch {
                 // enqueueWidgetWork reports script errors and leaves the queue usable.
