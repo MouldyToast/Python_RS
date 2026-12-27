@@ -46,6 +46,12 @@ class AccountLoader:
             logger.info(f"'{username}': no save on disk — new character, "
                         f"login defaults stand")
         else:
+            # The first build is sent before entity and varp restoration.
+            if self.persistence_registry is not None:
+                position = self.persistence_registry.login_position(d)
+                if position is not None:
+                    x, z, level = position
+                    d = dict(d, cur_x=x, cur_z=z, cur_level=level)
             logger.info(f"'{username}': save loaded "
                         f"(pos {d.get('cur_x')},{d.get('cur_z')},"
                         f"{d.get('cur_level')}, hp {d.get('hp')})")

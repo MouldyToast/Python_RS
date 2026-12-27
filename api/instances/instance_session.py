@@ -25,6 +25,7 @@ class InstanceSession:
         self.is_server_owned = is_server_owned
 
         self.death_override = None
+        self.allow_logout = None
         # Shared name-based queries read the live roster without a second set.
         self.players = {} if region is None else None
         self.occupants = self.players.keys() if region is None else set()

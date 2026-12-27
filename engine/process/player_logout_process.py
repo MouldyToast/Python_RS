@@ -27,7 +27,11 @@ class PlayerLogoutProcess:
         if not session.logged_in:
             return
         last_combat = session.combat.last_combat
-        if last_combat > 0 and tick - last_combat < LOGOUT_COMBAT_TICKS:
+        area = getattr(session, "private_area", None)
+        if area is not None and area.allow_logout is not None:
+            if not area.allow_logout(session):
+                return
+        elif last_combat > 0 and tick - last_combat < LOGOUT_COMBAT_TICKS:
             mes(session, "You can't log out until 10 seconds after the end of combat.")
             return
         try:

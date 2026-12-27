@@ -153,6 +153,24 @@ class GroundObjRegistry:
                 and gobj.level == level
                 and gobj.visible_to(username, area))
 
+    def rescue_private(self, area, player, destination, tick):
+        """Move a solo visitor's remaining stacks out before tearing down the view."""
+        for obj in tuple(self._by_uid.values()):
+            if not obj.visible_to(player.username, area):
+                continue
+            remaining = obj.despawn_tick - tick if obj.despawn_tick >= 0 else -1
+            if obj.despawn_tick >= 0 and remaining <= 0:
+                continue
+            if self.delete(obj, notify=False):
+                self.add(obj.obj_id, obj.count, *destination, receiver=player.username,
+                         tick=tick, despawn_ticks=remaining, meta=obj.meta,
+                         op_flags=obj.op_flags, fired=obj.fired, recipients=obj.recipients)
+        for drop in self._scheduled_drops:
+            if drop.visible_to(player.username, area):
+                drop.x, drop.z, drop.level = destination
+                drop.area = None
+                drop.receiver = player.username
+
     def clear_private(self, area):
         self._scheduled_drops[:] = [drop for drop in self._scheduled_drops if drop.area is not area]
         for obj in tuple(self._by_uid.values()):

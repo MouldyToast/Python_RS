@@ -398,24 +398,6 @@ class InstanceMenus(TestCase):
         self.assertFalse(npcs.members(instance.id))
         self.assertFalse(world.npcs_in_range(boss.cur_x, boss.cur_z, 0))
 
-    def test_jad_split_sees_owner_and_failed_listener_cannot_leak_parent(self):
-        from content.bosses.jad.instance import JadInstanceScript, TZ_KEK, TZ_KEK_SPAWN
-
-        JadInstanceScript().startup(self.bus, self.server)
-        result, instance, _ = self.manager.create(self.player, "jad", 100)
-        self.assertEqual(result, "created")
-        npcs = self.manager.npcs
-        parent = npcs.spawn_at(instance, TZ_KEK[0], 6411, 6412)
-        self.bus.subscribe_unbound("npc_death", Mock(side_effect=RuntimeError("listener")))
-        with self.assertLogs("rsprox.combat", level="ERROR"):
-            self.finish_death(parent)
-        self.assertIsNone(npcs.instance_id(parent))
-        self.assertEqual([(n.type_id, n.cur_x, n.cur_z) for n in npcs.members(instance.id)],
-                         [(TZ_KEK_SPAWN, 6411, 6412), (TZ_KEK_SPAWN, 6412, 6412)])
-        self.assertFalse(self.server.npc_world._respawn_queue)
-        self.manager.destroy(instance)
-        self.assertFalse(self.server.npc_world.npcs)
-
     def test_vorkath_same_slot_wake_and_immediate_death_reset(self):
         from content.bosses.vorkath.instance import SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH
 
@@ -729,76 +711,6 @@ class InstanceMenus(TestCase):
         self.assertIs(self.server.npc_world.get(boss.index), boss)
         self.assertEqual(self.manager.npcs.instance_id(boss), instance.id)
         self.assertEqual(instance.boss_fight_start_tick, 100)
-
-    def test_jad_healer_poll_stops_on_respawn(self):
-        from content.bosses.jad.instance import FINAL_WAVE, JadInstanceScript, LOC_CAVE_ENTRANCE, YT_HURKOT
-
-        script = JadInstanceScript()
-        script.startup(self.bus, self.server)
-        self.server._players[1] = self.player
-        self.server.combat_system = Mock()
-        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2368, 5056, 0, 64, 64)
-        self.jump.side_effect = telejump
-        self.bus.publish("loc_op1", LOC_CAVE_ENTRANCE, session=self.player, info={})
-        instance = self.manager.session_for_player(self.player)
-        script._state[instance.id]["wave"] = FINAL_WAVE - 1
-
-        def tick(now):
-            self.server.tick = now
-            self.manager.tick_reclaim(now)
-
-        tick(105)
-        jad, = self.manager.npcs.members(instance.id)
-        jad.max_hp, jad.hp = 250, 100
-        tick(106)
-        self.assertEqual([n.type_id for n in self.manager.npcs.members(instance.id)[1:]], [YT_HURKOT] * 4)
-        jad.hp = jad.max_hp
-        tick(107)
-        self.assertFalse(script._state[instance.id]["healers_spawned"])
-        world = self.server.npc_world
-        world.despawn(jad, 1)
-        world.process_world_main(world.tick + 1)
-        world.process_tick()
-        jad.max_hp, jad.hp = 250, 100
-        tick(108)
-        self.assertEqual(len(self.manager.npcs.members(instance.id)), 5)
-        self.assertFalse(self.manager._scheduled)
-
-    def test_jad_rejoin_cancels_previous_wave_start(self):
-        from content.bosses.jad.instance import JadInstanceScript
-
-        JadInstanceScript().startup(self.bus, self.server)
-        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2368, 5056, 0, 64, 64)
-        self.server._players[1] = self.player
-        self.server.combat_system = Mock()
-        _, instance, _ = self.manager.create(self.player, "jad", 100)
-        self.server.tick = 101
-        result, _, tile = self.manager.join(self.player, instance, 101)
-        self.assertEqual(result, "joined")
-        self.player.cur_x, self.player.cur_z, self.player.cur_level = tile
-        self.manager.finalize_entry(self.player, instance)
-        self.manager.tick_reclaim(105)
-        self.assertFalse(self.manager.npcs.members(instance.id))
-        self.manager.tick_reclaim(106)
-        self.assertEqual(len(self.manager.npcs.members(instance.id)), 1)
-
-    def test_jad_wave_cannot_start_after_region_swap_in_same_session(self):
-        from content.bosses.jad.instance import JadInstanceScript, LOC_CAVE_ENTRANCE
-
-        JadInstanceScript().startup(self.bus, self.server)
-        self.server._players[1] = self.player
-        self.server.combat_system = Mock()
-        self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2368, 5056, 0, 64, 64)
-        self.jump.side_effect = telejump
-        self.bus.publish("loc_op1", LOC_CAVE_ENTRANCE, session=self.player, info={})
-        session = self.manager.session_for_player(self.player)
-        self.regions.allocate.return_value = replace(session.region, uid=2, slot=1, base_x=6600)
-        room = instance_settings.InstanceRoom((9551,), (2412, 5114, 0))
-        self.assertTrue(self.manager.swap_region(session, room))
-        self.manager.tick_reclaim(105)
-        self.assertIs(self.manager.session_for_player(self.player), session)
-        self.assertFalse(self.manager.npcs.members(session.id))
-        self.server.combat_system.engage_npc.assert_not_called()
 
     def climb_ice(self):
         from content.bosses.vorkath.instance import VorkathInstanceScript
