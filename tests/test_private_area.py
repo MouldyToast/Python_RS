@@ -96,13 +96,13 @@ class PrivateAreas(TestCase):
 
     def tick(self, tick):
         self.server.tick = tick
-        self.manager.tick_reclaim(tick)
+        self.manager.process_tick(tick)
 
     def test_boundary_membership_does_not_use_copy_admission_or_indexes(self):
         m = self.manager
         self.assertFalse(m.owner_index)
         self.assertIs(m.session_for_member_name(self.friend.username, "vorkath"), self.one)
-        self.assertEqual(m.join(self.a, self.one, 100, force_access=True)[0], "failed")
+        self.assertEqual(m.join(self.a, self.one, force_access=True)[0], "failed")
         self.assertEqual(m.create(self.outside, "vorkath", 100)[0], "failed")
         self.regions.allocate.assert_not_called()
         self.assertIs(m.session_for_player(self.a), self.one)
@@ -133,12 +133,12 @@ class PrivateAreas(TestCase):
         m.sync_area(replacement)
         current = replacement.private_area
         self.assertIsNot(current, self.two)
-        m.leave(old, current, 100)
+        m.leave(old, current)
         self.tick(101)
         self.assertTrue(self.two.destroyed)
         self.assertFalse(self.two.occupants or self.two.players)
         self.assertIsNone(old.private_area)
-        m.handle_logout(old, 102)
+        m.handle_logout(old)
         self.assertIs(m.session_for_player(replacement), current)
         self.assertIs(current.players[old.username], replacement)
         self.assertEqual(len(m.npcs.members(current.id)), 1)
@@ -153,7 +153,7 @@ class PrivateAreas(TestCase):
         self.assertEqual(m.npcs.members(self.two.id), (self.second,))
         for _ in range(2):
             self.server.bus.publish_unbound("player_death_finish", session=self.b)
-        m.handle_logout(self.b, 101)
+        m.handle_logout(self.b)
         ended.assert_called_once()
         left.assert_called_once()
         self.assertFalse(self.two.occupants or self.two.players)
@@ -270,7 +270,7 @@ class PrivateAreas(TestCase):
         self.one.loc_world.process_reverts(3, self.players)
         self.assertIsNotNone(self.ground.find(592, X, Z, area=self.one))
         self.assertIsNone(self.ground.find(592, X, Z, area=self.two))
-        self.manager.leave(self.a, self.one, 101)
+        self.manager.leave(self.a, self.one)
         self.assertFalse(own.get(X, Z, 0) & BLOCK_NPCS)
         self.assertTrue(self.base.get(X, Z, 0) & BLOCK_NPCS)
 
@@ -293,7 +293,7 @@ class PrivateAreas(TestCase):
         self.assertEqual(p.last_processed_zone, previous)
         self.assertIn("702@", str(contexts(p)))
         self.assertNotIn("701@", str(contexts(p)))
-        self.manager.leave(p, self.two, 101)
+        self.manager.leave(p, self.two)
         p.packet_writer.reset_mock()
         self.zones.process(p)
         self.assertIn("700@", str(contexts(p)))
@@ -360,11 +360,11 @@ class PrivateAreas(TestCase):
         self.ground.add(995, 1, X, Z, area=self.one)
         self.one.loc_world.place_loc(X, Z, 0, 701, 10, 0, duration=1)
         self.npcs.despawn(self.first, 2)
-        m.handle_logout(self.a, 100)
+        m.handle_logout(self.a)
         self.assertFalse(self.one.destroyed)
         self.assertEqual((self.a.cur_x, self.a.cur_z), (X, Z - 2))
         self.friend.logged_in = False
-        m.tick_reclaim(100)
+        m.process_tick(100)
         m.destroy(self.one)
         self.tick(102)
         self.npcs.process_world_main(102)
@@ -393,7 +393,7 @@ class PrivateAreas(TestCase):
             message.assert_called_once_with(self.b, "The dragon is currently immune to your attacks.")
         self.tick(102)
         self.assertGreater(self.b.combat.frozen_until, 102)
-        self.manager.handle_logout(self.b, 102)
+        self.manager.handle_logout(self.b)
         self.assertFalse(effect.encounter.invulnerable)
         self.assertIsNone(self.two.on_attack)
         self.assertFalse(self.b.combat.frozen_until)
@@ -563,7 +563,7 @@ class PrivateAreas(TestCase):
         self.build.process(player)
         self.zones.process(player)
         self.script._poke(player, npc=self.manager.npcs.members(player.private_area.id)[0])
-        self.manager.handle_logout(player, 100)
+        self.manager.handle_logout(player)
         self.build.process(player)
         self.zones.process(player)
         self.assertFalse(self.manager._scheduled)

@@ -307,6 +307,8 @@ def cmd_inst(session, server, args):
     rid = _int(args[0], "region_id") if args else 9033
     src_level = _int(args[1], "src_level") if len(args) >= 2 else 0
 
+    if src_level not in range(4):
+        raise CommandError("Source level must be between 0 and 3")
     region = mgr.allocate([rid], src_level=src_level)
 
     # Landing tile: known-good lever landing for the KBD lair,
@@ -319,7 +321,11 @@ def cmd_inst(session, server, args):
 
     session._debug_instance = region
     session._inst_return = (session.cur_x, session.cur_z, session.cur_level)
-    telejump(session, ix, iz, 0)
+    try:
+        telejump(session, ix, iz, src_level)
+    except Exception:
+        mgr.release_debug_copy(session)
+        raise
     _msg(session, f"Instance uid={region.uid} slot={region.slot} - "
                   f"jumped to ({ix}, {iz}).")
     logger.info(f"[{session.username}] ::inst region={rid} "
@@ -336,14 +342,12 @@ def cmd_instfree(session, server, args):
     x, z, level = getattr(session, "_inst_return", None) or \
         (session.spawn_x, session.spawn_z, session.spawn_level)
     telejump(session, x, z, level)
-    mgr.free(region)
-    session._debug_instance = None
-    session._inst_return = None
+    mgr.release_debug_copy(session)
     _msg(session, f"Instance uid={region.uid} freed.")
     logger.info(f"[{session.username}] ::instfree uid={region.uid}")
 
 
-@command("instleave", help="Leave and destroy your current instance")
+@command("instleave", help="Leave your current encounter")
 def cmd_instleave(session, server, args):
     mgr = getattr(server, "instance_manager", None)
     if mgr is None:
@@ -352,9 +356,7 @@ def cmd_instleave(session, server, args):
     if inst_session is None:
         raise CommandError("Not inside an instance")
     key = inst_session.key
-    x, z, level = mgr.leave(session, inst_session, server.tick)
-    from engine.game.movement import telejump
-    telejump(session, x, z, level)
+    mgr.exit(session, inst_session)
     _msg(session, f"Left instance ({key}).")
     logger.info(f"[{session.username}] ::instleave key={key}")
 

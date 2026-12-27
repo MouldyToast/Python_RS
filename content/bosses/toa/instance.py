@@ -202,9 +202,7 @@ register_settings(InstanceSettings(
     fee=0,
     max_players=8,
     multiway=True,
-    destroy_when_empty=True,
     boss_name="Tombs of Amascut",
-    description="An ancient tomb beneath the Jaltevas Pyramid.",
     enter_objects=(LOC_LOBBY_ENTRY,),
     exit_objects=(),                 # exit handled by in-room loc wiring
 ))
@@ -493,7 +491,7 @@ class ToaInstanceScript(InstanceScript):
                 if (mgr.session_owned_by(self.key, leader) is not owned
                         or name not in owned.toa_raid.original_players):
                     return None
-                result = mgr.join(player, owned, self._tick(), force_access=True)
+                result = mgr.join(player, owned, force_access=True)
             if result[0] == "failed":
                 mgr._mes(player, result[1])
                 return None
@@ -505,7 +503,7 @@ class ToaInstanceScript(InstanceScript):
                 if inside_tombs(player.cur_x, player.cur_z, player.cur_level):
                     mgr.exit(player, instance)
                 else:
-                    mgr.leave(player, instance, self._tick())
+                    mgr.leave(player, instance)
                 raise
             if party is None:
                 player.varps.set_varp(toa_party.VARP_MYCONTROLLER, -1)

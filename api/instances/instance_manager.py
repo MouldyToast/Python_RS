@@ -74,7 +74,7 @@ class InstanceManager:
     def sync_area(self, player):
         area = getattr(player, "private_area", None)
         if area is not None and not area.spec.boundary(player.cur_x, player.cur_z, player.cur_level):
-            self.leave(player, area, self._tick())
+            self.leave(player, area)
         for spec, process in self.boundaries.values():
             if spec.boundary(player.cur_x, player.cur_z, player.cur_level):
                 process(player)
@@ -145,8 +145,8 @@ class InstanceManager:
             return shortfall
 
         # Walk-in areas have no menu destination.
-        if not spec.boundary(*spec.enter_coord, spec.src_level):
-            return ("failed", "No instance space available, try again shortly.")
+        if spec.enter_coord is None or not spec.boundary(*spec.enter_coord, spec.src_level):
+            return ("failed", "This area must be entered on foot.")
         origin = owner.cur_x, owner.cur_z, owner.cur_level
         session = self._new_area(owner_id, spec, access, code)
         self.owner_index[owner_id] = session.id
@@ -154,7 +154,8 @@ class InstanceManager:
             self._start_session(session, current_tick)
             if self.sessions.get(session.id) is not session:
                 return ("failed", "That instance no longer exists.")
-            if not spec.spawn_on_first_join and not self.npcs.spawn_configured(session, current_tick):
+            spawns = session.spec.npc_spawns
+            if spawns and self.npcs.spawn_group(session, spawns, tick=current_tick) is None:
                 self.destroy(session)
                 return ("failed", "No NPC space available, try again shortly.")
             if not self._attach_visitor(owner, session, origin):
@@ -216,19 +217,19 @@ class InstanceManager:
     # Join / enter / leave
     # ------------------------------------------------------------------
     def entry_failure(self, player, session):
-        """Check mutable room conditions both before joining and after a transition."""
+        """Recheck the live roster after any menu or movement delay."""
         player_id = self._pid(player)
         if session.state == GRACE:
             return "That instance is ending and no longer accepts players."
         if player_id not in session.occupants and session.is_full():
             return "That instance is full."
-        if self.sessions.get(session.id) is not session:
+        if self.sessions.get(session.id) is not session or not session.players:
             return "That instance no longer exists."
         if self.session_for_owner(session.owner) is not session:
             return "This area cannot be joined through the instance menu."
         return None
 
-    def join(self, player, session, current_tick, code=None, force_access=False):
+    def join(self, player, session, *, code=None, force_access=False):
         """Validate access and attach before the ordinary jump."""
         player_id = self._pid(player)
         if not force_access and not self._can_join(player_id, session, code):
@@ -236,14 +237,9 @@ class InstanceManager:
         failure = self.entry_failure(player, session)
         if failure:
             return ("failed", failure)
-        if not session.occupants and not session.arena_expired:
-            if not self.npcs.spawn_configured(session, current_tick, replace=True):
-                return ("failed", "No NPC space available, try again shortly.")
-            self._start_session(session, current_tick)
         origin = player.cur_x, player.cur_z, player.cur_level
         if not self._attach_visitor(player, session, origin):
             return ("failed", "Instance entry cancelled.")
-        self._abandon_owned_session_if_empty(player, session, current_tick)
         return ("joined", session, self._enter_coord(session))
 
     def _attach_visitor(self, player, session, origin):
@@ -262,7 +258,7 @@ class InstanceManager:
             return attached
         finally:
             if not attached and player.private_area is session:
-                self.leave(player, session, self._tick())
+                self.leave(player, session)
 
     def finalize_entry(self, player, session):
         """Commit live membership before a jump or at a walk-in boundary."""
@@ -271,31 +267,19 @@ class InstanceManager:
             return
         previous = self.session_for_player(player)
         if previous is not None and previous is not session:
-            self.leave(player, previous, self._tick())
+            self.leave(player, previous)
         self._set_area(player, session)
-        session.add_occupant(player)
+        session.players[player_id] = player
         self._publish("instance_player_join", player=player,
                       key=session.key, instance_id=session.id,
                       owner_id=session.owner)
 
-    def cancel_pending_entry(self, player):
-        session = self.session_for_owner(self._pid(player))
-        if session is not None and not session.occupants:
-            self.destroy(session)
-
-    def leave(self, player, session, current_tick):
-        """Remove the player; returns the (x, z, level) exit coord."""
-        self._remove_occupant(session, self._pid(player), current_tick, player)
-        return session.spec.exit_coord
-
-    def handle_logout(self, player, current_tick):
+    def handle_logout(self, player):
         session = self.session_for_player(player)
         if session is not None:
             exit_coord = session.spec.exit_coord
-            self._remove_occupant(session, self._pid(player), current_tick, player, logout=True)
+            self.leave(player, session, logout=True)
             player.cur_x, player.cur_z, player.cur_level = exit_coord
-            return
-        self.cancel_pending_entry(player)
 
     # ------------------------------------------------------------------
     # Boss kill → grace
@@ -315,8 +299,8 @@ class InstanceManager:
     # ------------------------------------------------------------------
     # Controller phase
     # ------------------------------------------------------------------
-    def tick_reclaim(self, current_tick):
-        """Run due callbacks before occupancy, timers, and instance expiry."""
+    def process_tick(self, current_tick):
+        """Run due callbacks before reconciling membership and advancing timers."""
         if self._scheduled:
             # Freeze this turn before dispatch. A callback can retire another
             # due action's room or enqueue new work for the next turn.
@@ -338,7 +322,7 @@ class InstanceManager:
         # Keep the phase barriers. A failed reconciliation leaves occupancy
         # uncertain, so skip that instance's remaining work until next tick.
         failed = set()
-        for phase in (self._reconcile_occupants, self._tick_timer, self._reclaim_expired):
+        for phase in (self._reconcile_occupants, self._tick_timer):
             for inst_id, session in tuple(self.sessions.items()):
                 if inst_id in failed or self.sessions.get(inst_id) is not session:
                     continue
@@ -349,22 +333,18 @@ class InstanceManager:
                     logger.exception("Instance %s id=%s failed in %s at tick %s",
                                      session.key, inst_id, phase.__name__, current_tick)
 
-    def _reconcile_occupants(self, session, current_tick):
-        for username, player in tuple(session.players.items()):
+    def _reconcile_occupants(self, session, _tick):
+        for player in self._players_in(session):
             if (not player.logged_in or self._server._players.get(player.player_index) is not player
                     or player.private_area is not session
                     or not session.spec.boundary(player.cur_x, player.cur_z, player.cur_level)):
-                self._remove_occupant(session, username, current_tick, player, logout=not player.logged_in)
+                self.leave(player, session, logout=not player.logged_in)
 
     def _tick_timer(self, session, current_tick):
         if session.state == ACTIVE:
             self._tick_active_timer(session, current_tick)
         elif session.state == GRACE:
             self._tick_grace_timer(session, current_tick)
-
-    def _reclaim_expired(self, session, current_tick):
-        if session.is_expired(current_tick):
-            self.destroy(session)
 
     def _tick_active_timer(self, session, current_tick):
         limit = session.spec.time_limit_ticks
@@ -397,7 +377,7 @@ class InstanceManager:
                                                   session.grace_warnings_sent):
                 self._message_occupants(session, f"You will be removed from the instance in {label}.")
         if remaining <= 0:
-            self._expire_grace(session, current_tick)
+            self._expire_grace(session)
 
     # ------------------------------------------------------------------
     # Grace / destroy
@@ -412,11 +392,11 @@ class InstanceManager:
             session, f"The instance timer has ended. You have {label} "
                      f"to collect loot before being removed.")
 
-    def _expire_grace(self, session, current_tick):
+    def _expire_grace(self, session):
         ex, ez, elevel = session.spec.exit_coord
-        for username, player in tuple(session.players.items()):
+        for player in self._players_in(session):
             self._telejump(player, ex, ez, elevel)
-            self._remove_occupant(session, username, current_tick, player)
+            self.leave(player, session)
         self.destroy(session)
 
     def destroy(self, session):
@@ -442,7 +422,7 @@ class InstanceManager:
         self._finish_destroy(session)
 
     def exit(self, player, session):
-        self.leave(player, session, self._tick())
+        self.leave(player, session)
         self._jump_exit(player, session)
 
     def _retry_exit(self, player, session):
@@ -481,25 +461,14 @@ class InstanceManager:
             logger.exception(f"instance_player_leave handler failed "
                              f"for {player.username} in {session.key}")
 
-    def _remove_occupant(self, session, player_id, current_tick, player, *, logout=False):
-        if self.sessions.get(session.id) is not session or player_id not in session.occupants:
-            return
-        if session.players.get(player_id) is not player:
-            return
-        session.remove_occupant(player_id, current_tick)
-        self._notify_leave(player, session, logout=logout)
-        if session.spec.destroy_when_empty and not session.occupants and session.state != GRACE:
-            self.destroy(session)
-
-    def _abandon_owned_session_if_empty(self, player, target, current_tick):
+    def leave(self, player, session, *, logout=False):
         player_id = self._pid(player)
-        owned = self.session_for_owner(player_id)
-        if owned is None or owned is target:
+        if self.sessions.get(session.id) is not session or session.players.get(player_id) is not player:
             return
-        if player_id in owned.occupants:
-            self._remove_occupant(owned, player_id, current_tick, player)
-        elif not owned.occupants:
-            self.destroy(owned)
+        del session.players[player_id]
+        self._notify_leave(player, session, logout=logout)
+        if not session.players and session.state != GRACE:
+            self.destroy(session)
 
     def _can_join(self, player_id, session, code):
         if session.access == "private":
@@ -527,8 +496,7 @@ class InstanceManager:
         return (*session.spec.enter_coord, session.spec.src_level)
 
     def _start_session(self, session, current_tick):
-        session.damage_contributions.clear()
-        session.mark_started(current_tick)
+        session.started_at_tick = current_tick
         self._publish("instance_started", key=session.key,
                       instance_id=session.id, owner_id=session.owner,
                       started_at_tick=session.started_at_tick)
@@ -553,10 +521,7 @@ class InstanceManager:
         return player.username.lower()
 
     def record_damage(self, npc, player, damage):
-        """OpenRune InstanceNpcDamageContributor: log player→NPC damage
-        against the NPC's instance session for kill-time (and future
-        loot) attribution.  No-op for non-instance NPCs - a single dict
-        miss per hit."""
+        """Credit damage for kill timing only within the same live area."""
         inst_id = self.npcs.instance_id(npc)
         if inst_id is None:
             return

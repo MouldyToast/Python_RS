@@ -37,8 +37,8 @@ def instance_entry(script, player, interaction):
 
 
 def _enter(player, script, spec, request):
-    # A real-map lever may be interrupted. Defer even the fee and the
-    # allocation until arrival, then recheck access against the live room.
+    # A real-map lever may be interrupted. Defer even the fee and
+    # admission until arrival, then recheck access against the live room.
     def admit():
         if get_settings(script.key) is spec and script.manager.session_for_player(player) is None:
             script.complete_instance_entry(player, request())
@@ -61,7 +61,7 @@ def _menu(dialogue, script, spec, owned):
             "Rejoin Private Instance.", "Edit Instance Settings.", *JOIN_OPTIONS,
         ))
         if pick == 1:
-            _enter(player, script, spec, lambda: mgr.join(player, owned, script._tick(), force_access=True))
+            _enter(player, script, spec, lambda: mgr.join(player, owned, force_access=True))
             return
         if pick == 2:
             yield from _edit_access(dialogue, mgr, owned)
@@ -89,7 +89,7 @@ def _menu(dialogue, script, spec, owned):
             return
     else:
         return
-    _enter(player, script, spec, lambda: mgr.join(player, session, script._tick(), code=code))
+    _enter(player, script, spec, lambda: mgr.join(player, session, code=code))
 
 
 def _create(dialogue, script, spec):

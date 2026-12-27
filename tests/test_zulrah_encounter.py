@@ -170,7 +170,7 @@ class Shrine:
         self.tick += 1
         self.server.tick = self.tick
         self.npc.anim_id = None
-        InstanceManager.tick_reclaim(self.manager, self.tick)
+        InstanceManager.process_tick(self.manager, self.tick)
         for hit in self.player.combat.incoming_hits:
             self.record("hit", hit.hit_type, hit.damage, hit.land_tick)
         self.player.combat.incoming_hits.clear()
@@ -229,7 +229,7 @@ class PrivateShrine(unittest.TestCase):
     def tick(self, count=1):
         for _ in range(count):
             self.server.tick += 1
-            self.manager.tick_reclaim(self.server.tick)
+            self.manager.process_tick(self.server.tick)
 
     def reply(self, player, option=-1):
         interface, child = player.pending_chat.component
@@ -244,7 +244,6 @@ class PrivateShrine(unittest.TestCase):
         self.assertIsNone(getattr(player, "pending_chat", None))
         area = player.private_area
         self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (*LANDING, 0))
-        self.assertFalse(area.identity_regions)
         self.assertFalse(area.identity_regions)
         self.assertFalse(self.manager.npcs.members(area.id))
         self.regions.allocate.assert_not_called()
@@ -368,7 +367,7 @@ class PrivateShrine(unittest.TestCase):
             view = area.loc_world if area else self.server.loc_world
             self.assertIsNone(view.capture_loc(*scroll))
             self.assertFalse(self.ground.find_at(q.cur_x, q.cur_z, area=area))
-        self.manager.handle_logout(p, self.server.tick)
+        self.manager.handle_logout(p)
         self.assertFalse(placed.active)
         self.assertFalse(self.ground.find_at(drop.x, drop.z, area=a))
         self.assertTrue(self.manager.npcs.is_live(b, other.npc))
@@ -399,7 +398,7 @@ class PrivateShrine(unittest.TestCase):
         replacement = self.board(p, BOAT)
         self.tick(70)
         self.assertFalse(self.npcs.npcs or replacement.loc_world._changes or p.combat.incoming_hits)
-        self.manager.handle_logout(p, self.server.tick)
+        self.manager.handle_logout(p)
         self.assertEqual((p.cur_x, p.cur_z, p.cur_level), PIER)
         self.assertFalse(self.manager.sessions or self.manager._scheduled)
 

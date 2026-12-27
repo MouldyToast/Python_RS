@@ -1915,7 +1915,7 @@ class FoodTests(unittest.TestCase):
         self.toa.on_enter_object(other)
         self.finish_travel(other)
         instance = self.manager.session_for_player(other)
-        result = self.manager.join(self.player, instance, self.server.tick, force_access=True)
+        result = self.manager.join(self.player, instance, force_access=True)
         self.toa.complete_instance_entry(self.player, result)
         self.assertEqual(result[0], "failed")
         self.assertNotIn("tester", instance.occupants)
@@ -1953,7 +1953,7 @@ class FoodTests(unittest.TestCase):
         self.move_party(instance, "tomb")
         actor, = self.manager.npcs.members(instance.id)
         self.server._players.clear()
-        self.manager.tick_reclaim(self.server.tick + 1)
+        self.manager.process_tick(self.server.tick + 1)
         self.assertIsNone(self.manager.session_for_id(instance.id))
         self.assertIsNone(self.manager.session_for_player(self.player))
         self.assertFalse(_player_in_toa(self.player))
@@ -2034,7 +2034,7 @@ class FoodTests(unittest.TestCase):
         self.raid_reply(1)
         self.assertEqual(raid.current_room, "het")
         self.raid_door(45131)
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.raid_reply(1)
         self.assertEqual(raid.current_room, "het")
 
@@ -3116,7 +3116,7 @@ class FoodTests(unittest.TestCase):
         self.manager.destroy(instance)
         world.loc_angles[3548, 5134, 0, 46167] = (10, 2)
         self.server.tick += 3
-        self.manager.tick_reclaim(self.server.tick)
+        self.manager.process_tick(self.server.tick)
         self.assertEqual(world.live_loc_is(3548, 5134, 0, 46167), (10, 2))
 
     def test_nexus_failed_transfer_keeps_timer_stopped(self):
@@ -3160,7 +3160,7 @@ class FoodTests(unittest.TestCase):
         member = self.new_player("Member", 2)
         instance = self.enter_toa(member=member)
         raid = instance.toa_raid
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "nexus")
         raid.paths_cleared.update(toa_scaling.PATH_TO_BOSS)
@@ -3171,7 +3171,7 @@ class FoodTests(unittest.TestCase):
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "nexus")
         self.server.tick += 3
-        self.manager.tick_reclaim(self.server.tick)
+        self.manager.process_tick(self.server.tick)
         self.raid_door(46168, 2, member)
         self.assertEqual(raid.current_room, "wardens1")
 
@@ -3298,7 +3298,7 @@ class FoodTests(unittest.TestCase):
         begin(retry[0])
         self.assertEqual(room.stage, toa_scaling.EncounterStage.STARTED)
         self.assertFalse(raid.challenge_results)
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.advance_death(2)
         self.assertFalse(self.manager.npcs.members(instance.id))
 
@@ -3405,7 +3405,7 @@ class FoodTests(unittest.TestCase):
         combat.server = self.server
         for _ in range(ticks):
             self.server.tick += 1
-            self.manager.tick_reclaim(self.server.tick)
+            self.manager.process_tick(self.server.tick)
             self.server.bus.publish_unbound("player_tick", session=self.player, tick=self.server.tick)
             CombatSystem.process_tick(combat, self.player, self.server.tick)
 
@@ -3590,7 +3590,7 @@ class FoodTests(unittest.TestCase):
         raid.get_player("tester").is_ghost = True
         self.click_osmumten(npc, 3)
         self.assertEqual(raid.current_room, "zebak")
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.click_osmumten(npc)
         self.assertEqual(raid.current_room, "zebak")
         self.click_osmumten(npc, 3, member)
@@ -3622,10 +3622,10 @@ class FoodTests(unittest.TestCase):
                 self.assertEqual(world.live_loc_is(x, z, 0, closed), (10, angle))
         x, z = (3548, 5134)
         self.server.tick += 2
-        self.manager.tick_reclaim(self.server.tick)
+        self.manager.process_tick(self.server.tick)
         self.assertEqual(world.live_loc_is(x, z, 0, 46167), (10, 2))
         self.server.tick += 1
-        self.manager.tick_reclaim(self.server.tick)
+        self.manager.process_tick(self.server.tick)
         self.assertEqual(world.live_loc_is(x, z, 0, 46168), (10, 2))
         dispatcher = InteractionDispatcher(entity_definitions(), self.server.npc_world)
         dispatcher.bus = self.server.bus
@@ -3724,7 +3724,7 @@ class FoodTests(unittest.TestCase):
         self.assertFalse(self.manager.npcs.members(instance.id))
         with patch.object(self.server.npc_world, "spawn", return_value=None):
             self.move_party(instance, "tomb")
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         with patch.object(self.manager.npcs, "spawn_at") as spawn:
             self.advance_death(3)
             spawn.assert_not_called()
@@ -3965,7 +3965,7 @@ class FoodTests(unittest.TestCase):
                 self.advance_death(2)
                 self.assertEqual(member.varps.get_varbit(14346), expected)
         member.packet_writer.reset_mock()
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.server.bus.publish_unbound("session_logout", session=self.player)
         self.assertEqual(instance.toa_raid.original_players, ["member"])
         self.assertEqual(member.varps.get_varbit(14354), 1)
@@ -4266,7 +4266,7 @@ class FoodTests(unittest.TestCase):
 
     def test_logout_during_retry_only_cancels_the_departing_players_reward(self):
         _, member = self.pending_retry()
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.advance_death(3)
         self.assertIsNone(self.inv[0])
         self.assertEqual(_get_inv(member)[0][0], 27351)
@@ -4495,7 +4495,7 @@ class FoodTests(unittest.TestCase):
         self.start_het("Softcore Run")
         self.player.varps.set_varbit(1777, 2)
         self.inv[:4] = [(13190, 1), (385, 1), (995, 60_000), (995, 50_000)]
-        self.manager.handle_logout(self.player, 101)
+        self.manager.handle_logout(self.player)
         self.assertEqual(self.inv.occupied_space(), 1)
         self.assertEqual(self.inv[0], (13190, 1))
         self.assertEqual(self.player.invs[525][:2], [(385, 1), (995, 110_000)])
@@ -4690,7 +4690,7 @@ class FoodTests(unittest.TestCase):
         chest = get_inv(self.player, 525)
         chest[0] = (379, 1)
         with self.assertLogs("rsprox.content.bosses.toa", "WARNING"):
-            self.manager.handle_logout(self.player, 101)
+            self.manager.handle_logout(self.player)
         self.assertEqual(self.inv[:5], [(385, 1)] * 5)
         self.assertEqual(chest[0], (379, 1))
 
@@ -4760,7 +4760,7 @@ class FoodTests(unittest.TestCase):
         raid.get_player("member").is_ghost = True
         apply_typeless_hit(self.player, self.player.hp)
         self.advance_death(7)
-        self.manager.handle_logout(self.player, self.server.tick)
+        self.manager.handle_logout(self.player)
         self.advance_death(3)
         self.assertIsNone(self.player.player_info_state.npc_transformation)
         self.assertEqual((raid.total_deaths, raid.team_deaths), (1, 1))
@@ -4774,7 +4774,7 @@ class FoodTests(unittest.TestCase):
         logout = PlayerLogoutProcess(self.server._players, Mock(), bus=self.server.bus)
         logout.queue_logout(self.player)
         logout.process()
-        self.manager.tick_reclaim(110)
+        self.manager.process_tick(110)
         self.assertEqual(instance.toa_raid.total_deaths, 1)
         self.assertNotIn("tester", instance.toa_raid.player_states)
         self.assertEqual((self.player.cur_x, self.player.cur_z, self.player.cur_level), instance.spec.exit_coord)
@@ -4812,7 +4812,7 @@ class FoodTests(unittest.TestCase):
         instance, room, member = self.start_het()
         raid = instance.toa_raid
         raid.get_player("member").is_ghost = True
-        self.manager.handle_logout(self.player, 101)
+        self.manager.handle_logout(self.player)
         self.assertEqual(raid.team_deaths, 1)
         self.assertEqual(room.stage, toa_scaling.EncounterStage.NOT_STARTED)
         self.advance_death(3)
@@ -4823,7 +4823,7 @@ class FoodTests(unittest.TestCase):
         instance, room, member = self.start_het("Hardcore Run")
         raid = instance.toa_raid
         raid.get_player("member").is_ghost = True
-        self.manager.handle_logout(self.player, 101)
+        self.manager.handle_logout(self.player)
         self.assertTrue(raid.tombs_failure)
         self.advance_death(3)
         self.assertIsNone(self.manager.session_for_player(member))
@@ -4832,7 +4832,7 @@ class FoodTests(unittest.TestCase):
 
     def test_logout_outside_challenge_does_not_count_as_death(self):
         instance, room, member = self.start_het()
-        self.manager.handle_logout(member, 101)
+        self.manager.handle_logout(member)
         self.assertEqual(instance.toa_raid.total_deaths, 0)
         self.assertEqual(instance.toa_raid.team_deaths, 0)
 

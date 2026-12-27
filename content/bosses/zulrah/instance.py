@@ -47,11 +47,9 @@ register_settings(InstanceSettings(
     leave_on_teleport=True,
     enter_coord=LANDING,
     exit_coord=PIER,
-    destroy_when_empty=True,
     boss_npcs=list(FORMS.values()),
     boss_name="Zulrah",
     record_kill_time=False,  # The shrine reports its own duration.
-    description="A solo encounter with Zulrah.",
     enter_objects=(BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC),
 ))
 
@@ -184,7 +182,7 @@ class ZulrahInstanceScript(InstanceScript):
     def _player_death(self, session, **_):
         area = session.private_area
         if area is not None and area.key == self.key:
-            self.manager.leave(session, area, self._tick())
+            self.manager.leave(session, area)
 
     def _leave(self, player, key, **_):
         # A closed connection can be reconciled before the logout save.

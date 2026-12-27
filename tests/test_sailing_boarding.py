@@ -252,7 +252,7 @@ class SailingBoardingTests(unittest.TestCase):
         from api.instances.instance_region import InstanceRegion
         from api.sailing.facility_definitions import SailingFacilityDefinitions, SailingHotspotDefinition
 
-        region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        region = InstanceRegion(0, 0, 6400, 64, 0, 0, 8, 8)
         x, z = SKIFF_TYPE.subscene_base
         hotspot = SailingHotspotDefinition(0, 123, x + 3, z + 3, 1, 1, 0, 1, 199, ())
         values = {boat_slot_varbit(2, _SLOT_OWNED): 1}
@@ -284,7 +284,7 @@ class SailingBoardingTests(unittest.TestCase):
             values[boat_slot_varbit(2, _SLOT_OWNED)] = 1
             shipyard._handle_placeholder_click(session, info, server)
             self.assertEqual(session.main_modal_data.edit.index, 0)
-            session._shipyard_region = InstanceRegion(1, 0, 6400, 64, 0, 0, 0, 8, 8)
+            session._shipyard_region = InstanceRegion(1, 0, 6400, 64, 0, 0, 8, 8)
             process_queues(session)
             self.assertFalse(values.get(shipyard.VB_BUSY))
 

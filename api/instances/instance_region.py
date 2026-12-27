@@ -21,7 +21,6 @@ SLOTS_PER_ROW = 38                  # 6432 + 38*256 = 16160 < 16384 (14-bit coor
 MAX_ROWS = 63                       # 32 + 63*256 = 16160 < 16384
 
 MAP_SQUARE_TILES = 64
-ZONES_PER_SQUARE = 8                # 8 zones of 8 tiles per mapsquare axis
 
 
 def region_msx(region_id):
@@ -32,10 +31,6 @@ def region_msx(region_id):
 def region_msz(region_id):
     """Region ID → mapsquare Z.  (rsmod InstanceCoords.regionMapSquareZ)"""
     return region_id & 0xFF
-
-
-def region_id(msx, msz):
-    return (msx << 8) | msz
 
 
 def in_instance_area(x):
@@ -72,13 +67,10 @@ class InstanceRegion:
     base_z: int
     src_base_x: int                 # SW tile of the copied source block
     src_base_z: int
-    src_level: int
-    width_tiles: int                # copied extent (multiple of 64)
+    width_tiles: int                # copied extent in tiles
     length_tiles: int
-    region_ids: list = field(default_factory=list)
     # dest zone keys registered in the manager's zone-copy map
     zone_keys: list = field(default_factory=list)
-    zoned: bool = False
     # A rotated footprint can move its anchor into the slot padding.
     shifted_keys: set = field(default_factory=set)
     distant_zones: set = field(default_factory=set)
@@ -132,16 +124,14 @@ class InstanceRegionManager:
         return self._regions.get(region.uid) is region
 
     @contextmanager
-    def _reserve_region(self, width_tiles, length_tiles, *, src_base_x=0, src_base_z=0,
-                        src_level=0, region_ids=None):
+    def _reserve_region(self, width_tiles, length_tiles, *, src_base_x=0, src_base_z=0):
         slot = self._take_slot()
         region = InstanceRegion(
             uid=self._next_uid, slot=slot,
             base_x=START_COORD_X + (slot % SLOTS_PER_ROW) * SLOT_PITCH,
             base_z=START_COORD_Z + (slot // SLOTS_PER_ROW) * SLOT_PITCH,
-            src_base_x=src_base_x, src_base_z=src_base_z, src_level=src_level,
+            src_base_x=src_base_x, src_base_z=src_base_z,
             width_tiles=width_tiles, length_tiles=length_tiles,
-            region_ids=region_ids or [], zoned=region_ids is None,
         )
         self._next_uid += 1
         try:
@@ -164,6 +154,8 @@ class InstanceRegionManager:
         """
         if src_levels is None:
             src_levels = [src_level]
+        if not src_levels:
+            raise ValueError("src_levels must not be empty")
         if not region_ids:
             raise ValueError("region_ids must not be empty")
 
@@ -183,9 +175,8 @@ class InstanceRegionManager:
             width_tiles, length_tiles,
             src_base_x=min_msx * MAP_SQUARE_TILES,
             src_base_z=min_msz * MAP_SQUARE_TILES,
-            src_level=src_levels[0], region_ids=list(region_ids),
         ) as region:
-            for rid in region.region_ids:
+            for rid in region_ids:
                 msx, msz = region_msx(rid), region_msz(rid)
                 if not self._map_loader.world_ready:  # standalone partial-cache tools
                     self._map_loader.load_square(msx, msz)
@@ -228,6 +219,16 @@ class InstanceRegionManager:
                 rot & 3, region,
                 src_locs[szx, szz, slvl],
             )
+
+    def release_debug_copy(self, player):
+        """Release only the explicit ::inst handle, even if the player moved away."""
+        region = player._debug_instance
+        if self.is_active(region):
+            if region.contains(player.cur_x, player.cur_z):
+                player.cur_x, player.cur_z, player.cur_level = player._inst_return
+            self.free(region)
+        player._debug_instance = None
+        player._inst_return = None
 
     def free(self, region):
         if not self.is_active(region):

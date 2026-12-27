@@ -77,7 +77,7 @@ class KingBlackDragon(TestCase):
             self.npcs.process_tick()
             for p in self.server._players.values():
                 process_queues(p)
-            self.manager.tick_reclaim(tick)
+            self.manager.process_tick(tick)
 
     def lever(self, p, op=1, *, exit=False):
         x, z, _ = LAIR if exit else ENTRANCE
@@ -232,7 +232,7 @@ class KingBlackDragon(TestCase):
         self.assertTrue(one.destroyed)
         self.assertNotIn(drop.uid, self.ground._by_uid)
         self.assertIn(other.uid, self.ground._by_uid)
-        self.manager.handle_logout(q, self.server.tick)
+        self.manager.handle_logout(q)
         self.assertTrue(two.destroyed)
         self.lever(a, exit=True)
         self.ticks(17)
@@ -420,9 +420,9 @@ class KingBlackDragon(TestCase):
         self.assertTrue(same_area(visitor, self.p))
         self.assertFalse(same_area(visitor, self.public))
         self.assertEqual(inv_count(_get_inv(visitor), COINS), 0)
-        self.manager.handle_logout(self.p, self.server.tick)
+        self.manager.handle_logout(self.p)
         self.assertFalse(room.destroyed)
-        self.manager.handle_logout(visitor, self.server.tick)
+        self.manager.handle_logout(visitor)
         self.assertTrue(room.destroyed)
         self.assertFalse(self.manager.owner_index or self.manager.sessions)
 
@@ -500,7 +500,7 @@ class KingBlackDragon(TestCase):
         self.pay(self.p)
         self.ticks(2)
         telejump(self.p, 3222, 3218, 0)
-        self.manager.handle_logout(self.p, self.server.tick)
+        self.manager.handle_logout(self.p)
         self.ticks(6)
         self.assertEqual(self.inv[0], (COINS, 2 * FEE))
         self.assertEqual((self.p.cur_x, self.p.cur_z), (3222, 3218))
@@ -533,6 +533,6 @@ class KingBlackDragon(TestCase):
         dropped, = self.ground.find_at(*LAIR, area=room)
         self.assertFalse(self.ground.tick(305))
         self.assertEqual(self.ground.tick(306), [dropped])
-        self.manager.handle_logout(p, self.server.tick)
+        self.manager.handle_logout(p)
         self.assertNotIn(loot.uid, self.ground._by_uid)
         self.assertIsNone(self.ground.add(COINS, 1, *LAIR, area=room))

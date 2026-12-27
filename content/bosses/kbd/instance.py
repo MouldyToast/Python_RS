@@ -35,13 +35,11 @@ register_settings(InstanceSettings(
     exit_coord=OUTSIDE,
     fee=FEE,
     max_players=5,
-    destroy_when_empty=True,
     leave_on_teleport=True,
     boss_npcs=[KING],
     respawn_npcs=True,
     boss_name="King Black Dragon",
     recommended_combat=(80, 90),
-    description="King of the dragons.",
     npc_spawns=[(KING, *SPAWN)],
     enter_objects=(LOC_KBD_ENTER,),
     exit_objects=(1817,),
@@ -86,7 +84,7 @@ class KbdInstanceScript(InstanceScript):
     def _player_death(self, session, **_):
         area = session.private_area
         if area is not None and area.key == self.key:
-            self.manager.leave(session, area, self._tick())
+            self.manager.leave(session, area)
 
     def on_enter_object(self, player):
         self.enter_transition(player, lambda: self.manager._telejump(player, *LAIR))

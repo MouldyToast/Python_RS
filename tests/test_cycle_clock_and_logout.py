@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.instances.instance_manager import InstanceManager
+from api.instances.instance_session import InstanceSession
+from api.instances.instance_settings import InstanceSettings
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import NpcWorld
 from engine.game.player_queue import cancel_action, delay, queue_action, set_timer
@@ -120,15 +122,17 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         cycle = GameCycle(Mock(), Mock(), Mock(), Mock(), Mock(process=main),
                           Mock(process=AsyncMock()), {1: player})
         manager = InstanceManager(cycle)
-        room = Mock(id=1, occupants=set(), players={})
-        room.is_expired.side_effect = [ValueError("deadline"), False]
+        room = InstanceSession(1, "owner", "fixture", InstanceSettings("fixture", grace_ticks=0))
+        room.enter_grace(0)
+        manager.destroy = Mock(side_effect=[ValueError("deadline"), None])
         manager.sessions[1] = room
         with patch.object(cycle.world, "instance_manager", manager):
             with self.assertLogs("rsprox.instances.manager", level="ERROR"):
                 await cycle.run_cycle()
             main.assert_awaited_once_with(player, 0)
             await cycle.run_cycle()
-        self.assertEqual(room.is_expired.call_count, 2)
+        self.assertEqual(manager.destroy.call_count, 2)
+        manager.destroy.assert_called_with(room)
         main.assert_awaited_with(player, 1)
 
     async def test_due_instance_controller_runs_after_npc_main_before_player_main(self):
@@ -144,11 +148,9 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             Mock(process=AsyncMock()), {1: player},
         )
         manager = InstanceManager(cycle)
-        expiring_instance = Mock()
-        expiring_instance.is_expired.side_effect = lambda tick: tick == 1
-        expiring_instance.players = {}
+        expiring_instance = InstanceSession(1, "owner", "fixture", InstanceSettings("fixture", grace_ticks=1))
+        expiring_instance.enter_grace(0)
         manager.sessions[1] = expiring_instance
-        manager._enter_coord = Mock(return_value=(3200, 3200, 0))
 
         def destroy(instance):
             self.assertIs(instance, expiring_instance)

@@ -4,8 +4,6 @@ from dataclasses import dataclass, field
 
 # --- Timing constants (OpenRune InstanceTypes.kt) ----------------------
 INSTANCE_TICKS_PER_MINUTE = 100
-EMPTY_INSTANCE_RECLAIM_MINUTES = 20
-DEFAULT_EMPTY_INSTANCE_RECLAIM_TICKS = EMPTY_INSTANCE_RECLAIM_MINUTES * INSTANCE_TICKS_PER_MINUTE
 INSTANCE_GRACE_MINUTES = 10
 DEFAULT_INSTANCE_GRACE_TICKS = INSTANCE_GRACE_MINUTES * INSTANCE_TICKS_PER_MINUTE
 INSTANCE_KILL_TIMER_MAX_PLAYERS = 5
@@ -18,13 +16,11 @@ class InstanceSettings:
     """One row of the instance settings table."""
     key: str                        # "kbd", "scurrius", ...
     src_level: int = 0              # encounter plane
-    enter_coord: tuple = (0, 0)     # STATIC (x, z) inside the source block
+    enter_coord: tuple | None = None  # Walk-in boundaries have no menu destination.
     exit_coord: tuple = (0, 0, 0)   # real-world (x, z, level) eject point
     fee: int = 0
     max_players: int = 1
-    reclaim_ticks: int = DEFAULT_EMPTY_INSTANCE_RECLAIM_TICKS
     grace_ticks: int = DEFAULT_INSTANCE_GRACE_TICKS
-    destroy_when_empty: bool = False
     boss_npcs: list = None          # npc type_ids that count as "the boss"
     multiway: bool = True           # multiway combat area (rsmod
                                     # inMultiCombat): no single-combat
@@ -38,10 +34,7 @@ class InstanceSettings:
     boss_name: str = "Boss"
     recommended_combat: tuple = None
     team_size: int = 1
-    loot_multiplier: str = "x1.0"
-    description: str = ""
     time_limit_ticks: int = None    # None = unlimited
-    spawn_on_first_join: bool = False
     # [(npc_type_id, static_x, static_z), ...]
     npc_spawns: list = field(default_factory=list)
     # Entrance/exit loc IDs — consumed by InstanceScript

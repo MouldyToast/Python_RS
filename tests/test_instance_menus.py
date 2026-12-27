@@ -55,7 +55,7 @@ class InstanceMenus(TestCase):
         self.server.instance_manager = self.manager
         self.enterContext(patch.object(current_world(), "instance_manager", self.manager))
         spec = replace(instance_settings.get_settings("kbd"), key="fixture",
-                       destroy_when_empty=False, leave_on_teleport=False)
+                       leave_on_teleport=False)
         self.addCleanup(instance_settings.SETTINGS.pop, "fixture")
         instance_settings.register_settings(spec)
         self.script = PrivateEncounter()
@@ -100,7 +100,15 @@ class InstanceMenus(TestCase):
     def create(self, owner, access="private", code=None):
         result, session, _ = self.manager.create(owner, "fixture", 100, access=access, code=code)
         self.assertEqual(result, "created")
-        self.manager.leave(owner, session, 100)
+        return session
+
+    def hosted(self):
+        """The owner can rejoin only while another player keeps the lair open."""
+        session = self.create(self.player)
+        guest = self.visitor("Guest")
+        guest.cur_x, guest.cur_z, guest.cur_level = kbd.LAIR
+        self.manager.finalize_entry(guest, session)
+        self.manager.leave(self.player, session)
         return session
 
     def finish_death(self, npc):
@@ -121,6 +129,7 @@ class InstanceMenus(TestCase):
             self.manager.schedule(1, lambda: events.append("late"), session=session)
             self.manager.schedule(0, lambda: events.append("next"))
 
+        other.players["friend"].cur_x, other.players["friend"].cur_z = kbd.LAIR[:2]
         self.manager.schedule(1, end, session=session)
         self.manager.schedule(1, lambda: events.append("room"), session=session)
         self.manager.schedule(1, lambda: events.append("session"), session=session)
@@ -128,9 +137,9 @@ class InstanceMenus(TestCase):
         self.manager.schedule(50, lambda: events.append("retry"), session=session)
         self.manager.schedule(1, lambda: events.append("cleanup"))
         self.manager.schedule(2, lambda: events.append("other"), session=other)
-        self.manager.tick_reclaim(101)
+        self.manager.process_tick(101)
         self.assertEqual(events, ["cleanup"])
-        self.manager.tick_reclaim(102)
+        self.manager.process_tick(102)
         self.assertEqual(events, ["cleanup", "other", "next"])
         self.assertFalse(self.manager._scheduled)
 
@@ -140,33 +149,31 @@ class InstanceMenus(TestCase):
         self.manager.schedule(1, Mock(side_effect=OSError("bad callback")), session=session)
         self.manager.schedule(1, action, session=session)
         with self.assertLogs("rsprox.instances.manager", "ERROR"):
-            self.manager.tick_reclaim(101)
+            self.manager.process_tick(101)
         action.assert_called_once_with()
 
     def test_failed_reconciliation_skips_timer_until_next_tick(self):
         session = self.create(self.player)
         self.server._players[1] = self.player
         self.player.cur_x, self.player.cur_z = kbd.LAIR[:2]
-        self.manager.finalize_entry(self.player, session)
         session.spec.time_limit_ticks = 500
         ticks = Mock()
         self.bus.subscribe_unbound("instance_time_tick", ticks)
         other = self.manager._new_area("unused", session.spec)
-        other.add_occupant(SimpleNamespace(username="missing", logged_in=False, private_area=None))
+        other.players["missing"] = SimpleNamespace(username="missing", logged_in=False, private_area=None)
         with patch.object(session.spec, "boundary", side_effect=ValueError("bounds")):
             with self.assertLogs("rsprox.instances.manager", level="ERROR"):
-                self.manager.tick_reclaim(101)
+                self.manager.process_tick(101)
         self.assertFalse(other.occupants)
         ticks.assert_not_called()
         self.assertIs(self.manager.session_for_player(self.player), session)
-        self.manager.tick_reclaim(102)
+        self.manager.process_tick(102)
         self.assertEqual(ticks.call_args.kwargs["elapsed_ticks"], 2)
 
     def test_timer_failure_does_not_block_grace_reset_or_process_retired_room(self):
         session = self.create(self.player)
         self.server._players[1] = self.player
         self.player.cur_x, self.player.cur_z = kbd.LAIR[:2]
-        self.manager.finalize_entry(self.player, session)
         session.spec.time_limit_ticks = 500
         retired = self.manager._new_area("unused", session.spec)
         other = self.manager._new_area("unused", session.spec)
@@ -180,7 +187,7 @@ class InstanceMenus(TestCase):
 
         self.bus.subscribe_unbound("instance_time_tick", fail)
         with self.assertLogs("rsprox.instances.manager", level="ERROR"):
-            self.manager.tick_reclaim(101)
+            self.manager.process_tick(101)
         self.assertIsNone(self.manager.session_for_id(retired.id))
         self.assertEqual(retired.state, instance_manager.GRACE)
         self.assertTrue(other.destroyed)
@@ -190,7 +197,6 @@ class InstanceMenus(TestCase):
         session = self.create(self.player)
         self.server._players[1] = self.player
         self.player.cur_x, self.player.cur_z = kbd.LAIR[:2]
-        self.manager.finalize_entry(self.player, session)
         session.spec.grace_ticks = 1
         session.enter_grace(100)
         leave = Mock()
@@ -203,28 +209,27 @@ class InstanceMenus(TestCase):
         for tick, failure in ((101, RuntimeError("before movement")), (102, move_then_fail)):
             self.jump.side_effect = failure
             with self.assertLogs("rsprox.instances.manager", level="ERROR") as logs:
-                self.manager.tick_reclaim(tick)
+                self.manager.process_tick(tick)
             self.assertIn("movement", logs.output[0])
             self.assertIs(self.manager.session_for_player(self.player), session)
             leave.assert_not_called()
             self.regions.free.assert_not_called()
-        self.manager.tick_reclaim(103)
+        self.manager.process_tick(103)
         self.assertEqual(self.jump.call_count, 2)
         leave.assert_called_once()
         self.assertTrue(session.destroyed)
         self.assertIsNone(self.manager.session_for_player(self.player))
 
-    def test_failed_view_release_retires_owner_and_continues_reclaim(self):
+    def test_failed_view_release_retires_owner_and_continues_reconciliation(self):
         first = self.create(self.player)
         second = self.friend("private")
-        for room in (first, second):
-            room.state_deadline = 101
+        # Both visitors have moved outside before the same reconciliation pass.
         with patch.object(first.loc_world, "close_private_view", side_effect=[OSError("release"), None]) as close:
             with self.assertLogs("rsprox.instances.manager", "ERROR"):
-                self.manager.tick_reclaim(101)
+                self.manager.process_tick(101)
             self.assertFalse(self.manager.owner_index or self.manager.sessions)
             self.assertTrue(second.destroyed)
-            self.manager.tick_reclaim(102)
+            self.manager.process_tick(102)
             self.assertEqual(close.call_count, 2)
         self.assertFalse(self.manager.npcs.members(first.id))
 
@@ -323,7 +328,6 @@ class InstanceMenus(TestCase):
         self.server._players[1] = self.player
         with patch.object(instance_settings.get_settings("fixture"), "record_kill_time", False):
             session = self.create(self.player)
-        self.manager.finalize_entry(self.player, session)
         boss, = self.manager.npcs.members(session.id)
         self.manager.record_damage(boss, self.player, 5)
         self.finish_death(boss)
@@ -333,7 +337,6 @@ class InstanceMenus(TestCase):
     def test_arena_and_grace_warn_independently_once_per_threshold(self):
         self.server._players[1] = self.player
         session = self.create(self.player)
-        self.manager.finalize_entry(self.player, session)
         session.spec.time_limit_ticks = session.spec.grace_ticks = 200
         self.manager._mes = mes = Mock()
         for tick in (199, 200, 201, 250, 251):
@@ -384,19 +387,19 @@ class InstanceMenus(TestCase):
         self.assertEqual(sleeping.type_id, RISING_VORKATH)
         self.assertIsNone(sleeping.anim_id)
         self.server.tick = 101
-        self.manager.tick_reclaim(101)
+        self.manager.process_tick(101)
         self.assertEqual(sleeping.anim_id, 7950)
-        self.manager.tick_reclaim(107)
+        self.manager.process_tick(107)
         rising, = npcs.members(instance.id)
         self.assertEqual(rising.type_id, RISING_VORKATH)
         self.server.tick = 108
-        self.manager.tick_reclaim(108)
+        self.manager.process_tick(108)
         awake, = npcs.members(instance.id)
         self.assertEqual(awake.type_id, AWAKE_VORKATH)
         self.assertIs(awake, sleeping)
         self.server.combat_system.engage_npc.assert_not_called()
         self.server.tick = 114
-        self.manager.tick_reclaim(114)
+        self.manager.process_tick(114)
         self.server.combat_system.engage_npc.assert_called_once_with(awake, self.player)
         self.assertEqual(instance.boss_fight_start_tick, 108)
         self.manager.record_damage(awake, self.player, 10)
@@ -422,7 +425,7 @@ class InstanceMenus(TestCase):
         world.despawn(rising, 1)
         world.process_world_main(101)
         world.process_tick()
-        self.manager.tick_reclaim(106)
+        self.manager.process_tick(106)
         self.assertIs(world.get(rising.index), rising)
         self.server.combat_system.engage_npc.assert_not_called()
 
@@ -446,11 +449,11 @@ class InstanceMenus(TestCase):
                 mechanics, "_ground_projectile"):
             special.acid_barrage()
             self.server.tick = 103
-            self.manager.tick_reclaim(103)
+            self.manager.process_tick(103)
         self.assertEqual(world.live_loc_is(x, z, 0, 32000)[0], 10)
         current = world.place_loc(x, z, 0, 32000, 10, 0, duration=8)
         self.manager.npcs.remove(instance, boss)
-        self.manager.tick_reclaim(104)
+        self.manager.process_tick(104)
         self.assertEqual(effect.encounter.damage_scale, 1.0)
         self.assertEqual(world.remaining_ticks(x, z, 0, 10), 8)
         self.assertTrue(current.remove())
@@ -473,7 +476,7 @@ class InstanceMenus(TestCase):
             world.process_world_main(101)
             world.process_tick()
             self.assertTrue(self.manager.npcs.is_live(instance, boss))
-            self.manager.tick_reclaim(102)
+            self.manager.process_tick(102)
             impact.assert_not_called()
         self.assertFalse(self.player.combat.incoming_hits)
 
@@ -508,7 +511,7 @@ class InstanceMenus(TestCase):
             special.ice_and_spawn()
             for tick in range(101, 106):
                 self.server.tick = tick
-                self.manager.tick_reclaim(tick)
+                self.manager.process_tick(tick)
         add, = [n for n in self.manager.npcs.members(instance.id) if n is not boss]
         add.defn = SimpleNamespace(vislevel=70, size=1)
         self.assertEqual(add.face_index, player.player_index)
@@ -523,16 +526,16 @@ class InstanceMenus(TestCase):
             world.process_world_main(105)
             world.process_tick()
             world.telejump(add, player.cur_x + 1, player.cur_z)
-            self.manager.tick_reclaim(106)
+            self.manager.process_tick(106)
             self.assertTrue(self.manager.npcs.is_live(instance, add))
             self.assertFalse(player.combat.incoming_hits)
             self.assertFalse(effect.encounter.invulnerable)
             return
         add.cur_x = player.cur_x + 1
-        self.manager.tick_reclaim(106)
+        self.manager.process_tick(106)
         self.assertFalse(player.combat.incoming_hits)
         self.server.tick = 107
-        self.manager.tick_reclaim(107)
+        self.manager.process_tick(107)
         self.assertEqual(player.combat.incoming_hits[-1].damage, 60)
         self.assertIsNone(self.manager.npcs.instance_id(add))
         self.assertFalse(effect.encounter.invulnerable)
@@ -569,7 +572,7 @@ class InstanceMenus(TestCase):
 
     def pending_friend_entry(self):
         session = self.friend("friends")
-        session.spec.max_players = 1
+        session.spec.max_players = 2
         with patch.object(self.script, "enter_transition") as transition:
             self.open()
             self.pick(2)
@@ -583,7 +586,7 @@ class InstanceMenus(TestCase):
         enter()
         self.jump.assert_not_called()
         self.assertIsNone(self.manager.session_for_player(self.player))
-        self.assertEqual(session.occupants, {"other"})
+        self.assertEqual(session.occupants, {"friend", "other"})
 
     def test_delayed_entry_rechecks_grace_before_jump(self):
         session, enter = self.pending_friend_entry()
@@ -591,7 +594,7 @@ class InstanceMenus(TestCase):
         enter()
         self.jump.assert_not_called()
         self.assertIsNone(self.manager.session_for_player(self.player))
-        self.assertFalse(session.occupants)
+        self.assertEqual(session.occupants, {"friend"})
 
     def test_listener_that_ends_creation_cannot_charge_owner(self):
         def end(instance_id, **_):
@@ -606,7 +609,6 @@ class InstanceMenus(TestCase):
 
     def test_pending_respawn_is_owned_but_cannot_hold_grace_open(self):
         session = self.create(self.player)
-        self.manager.finalize_entry(self.player, session)
         boss, = self.manager.npcs.members(session.id)
         boss.hp = 100
         self.server.npc_world.despawn(boss, 5)
@@ -620,7 +622,7 @@ class InstanceMenus(TestCase):
         self.server.npc_world.process_tick()
         self.assertIsNone(self.server.npc_world.get(boss.index))
 
-    def test_partial_lair_spawn_refunds_and_releases_region(self):
+    def test_partial_lair_spawn_releases_the_unpaid_area(self):
         world = self.server.npc_world
         self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", 1))
         spec = instance_settings.get_settings("fixture")
@@ -639,7 +641,7 @@ class InstanceMenus(TestCase):
         self.inv[0] = None
         self.inv[17] = (995, 50000)
         with patch("api.player_output.output._send_inv") as send, patch.object(
-                self.manager.npcs, "spawn_configured", return_value=False):
+                self.manager.npcs, "spawn_group", return_value=None):
             self.assertEqual(self.manager.create(self.player, "fixture", 100)[0], "failed")
             self.assertIsNone(self.inv[0])
             self.assertEqual(self.inv[17], (995, 50000))
@@ -665,23 +667,32 @@ class InstanceMenus(TestCase):
         for slot in range(1, len(self.inv)):
             self.inv[slot] = (4151, 1)
         with patch("api.player_output.output._send_inv") as send:
-            instance = self.create(self.player)
+            instance = self.hosted()
             self.assertEqual(self.inv[0], (995, 50000))
-            self.assertEqual(self.manager.join(self.player, instance, 101)[0], "joined")
+            self.assertEqual(self.manager.join(self.player, instance)[0], "joined")
             send.assert_called_once()
         self.assertEqual(self.inv[0], (995, 50000))
         self.assertTrue(all(item == (4151, 1) for item in list(self.inv)[1:]))
 
-    def test_failed_rejoin_preserves_previous_roster(self):
-        instance = self.create(self.player)
+    def test_rejoin_at_npc_capacity_preserves_the_living_boss_and_timer(self):
+        instance = self.hosted()
         boss, = self.manager.npcs.members(instance.id)
-        self.enterContext(patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.server.npc_world.npcs)))
-        with self.assertLogs("rsprox.npcworld", level="WARNING"):
-            result = self.manager.join(self.player, instance, 101)
-        self.assertEqual(result[0], "failed")
+        with patch("engine.game.npc_world.MAX_NPC_INDEX", len(self.server.npc_world.npcs)):
+            self.assertEqual(self.manager.join(self.player, instance)[0], "joined")
         self.assertIs(self.server.npc_world.get(boss.index), boss)
         self.assertEqual(self.manager.npcs.instance_id(boss), instance.id)
         self.assertEqual(instance.boss_fight_start_tick, 100)
+        self.assertEqual(instance.occupants, {"owner", "guest"})
+
+    def test_join_cannot_restart_an_area_during_final_departure(self):
+        instance = self.create(self.player)
+        results = []
+        self.bus.subscribe_unbound("instance_player_leave", lambda **_: results.append(
+            self.manager.join(self.player, instance)[0]))
+        self.manager.leave(self.player, instance)
+        self.assertEqual(results, ["failed"])
+        self.assertTrue(instance.destroyed)
+        self.assertFalse(self.manager.sessions or self.manager.owner_index or self.server.npc_world.npcs)
 
     def climb_ice(self):
         from content.bosses.vorkath.instance import VorkathInstanceScript
@@ -736,10 +747,13 @@ class InstanceMenus(TestCase):
         self.assertEqual((player.cur_x, player.cur_z), (2272, 4052))
 
     def test_edit_cannot_change_a_destroyed_session(self):
-        owned = self.create(self.player)
+        owned = self.hosted()
         self.open()
         self.pick(2)
+        guest = owned.players["guest"]
         self.manager.destroy(owned)
+        self.jump.assert_called_once_with(guest, *kbd.OUTSIDE)
+        self.jump.reset_mock()
         self.pick(3)
         self.assertEqual((owned.access, owned.access_code), ("private", None))
         self.jump.assert_not_called()
@@ -797,12 +811,11 @@ class InstanceMenus(TestCase):
     def test_reconcile_uses_boundary_and_plane(self):
         for destination in ((2239, 4672, 0), (2271, 4680, 1)):
             session = self.create(self.player)
-            self.manager.finalize_entry(self.player, session)
             telejump(self.player, 2303, 4735, 0)
-            self.manager.tick_reclaim(101)
+            self.manager.process_tick(101)
             self.assertIs(self.manager.session_for_player(self.player), session)
             telejump(self.player, *destination)
-            self.manager.tick_reclaim(102)
+            self.manager.process_tick(102)
             self.assertIsNone(self.manager.session_for_player(self.player))
             self.manager.destroy(session)
 
@@ -812,21 +825,21 @@ class InstanceMenus(TestCase):
         replacement = self.friend("friends")
         enter()
         self.jump.assert_not_called()
-        self.assertFalse(old.occupants or replacement.occupants)
+        self.assertFalse(old.occupants)
+        self.assertEqual(replacement.occupants, {"friend"})
         self.assertIsNone(self.manager.session_for_player(self.player))
 
     def test_join_elsewhere_preserves_guests_and_stale_leave_preserves_membership(self):
         owned = self.create(self.player)
-        self.manager.finalize_entry(self.player, owned)
         guest = self.visitor("Guest")
         self.manager.finalize_entry(guest, owned)
-        self.manager.leave(self.player, owned, 101)
+        self.manager.leave(self.player, owned)
         target = self.friend("friends")
-        result = self.manager.join(self.player, target, 102)
+        result = self.manager.join(self.player, target)
         self.assertEqual(result[0], "joined")
         self.script.complete_instance_entry(self.player, result)
         self.assertIs(self.manager.session_for_player(guest), owned)
-        self.manager.leave(self.player, owned, 103)
+        self.manager.leave(self.player, owned)
         self.assertIs(self.manager.session_for_player(self.player), target)
 
     def test_changed_fee_shortfall_and_allocation_refund(self):
@@ -845,7 +858,7 @@ class InstanceMenus(TestCase):
         self.regions.allocate.assert_not_called()
         self.inv[0] = (995, 50000)
         self.open()
-        with patch.object(self.manager.npcs, "spawn_configured", return_value=False):
+        with patch.object(self.manager.npcs, "spawn_group", return_value=None):
             self.pick(1, 1, 1)
         self.assertEqual(self.inv[0], (995, 50000))
         self.assertFalse(self.manager.sessions)
@@ -866,7 +879,7 @@ class InstanceMenus(TestCase):
         self.jump.assert_not_called()
 
     def test_edit_then_rejoin_only_the_original_session(self):
-        owned = self.create(self.player)
+        owned = self.hosted()
         self.open()
         self.pick(2, 3)
         self.assertEqual(len(owned.access_code), 4)
@@ -874,8 +887,11 @@ class InstanceMenus(TestCase):
         self.pick(2, 2)
         self.assertEqual((owned.access, owned.access_code), ("friends", None))
         self.open()
+        guest = owned.players["guest"]
         self.manager.destroy(owned)
-        replacement = self.create(self.player)
+        self.jump.assert_called_once_with(guest, *kbd.OUTSIDE)
+        self.jump.reset_mock()
+        replacement = self.hosted()
         self.pick(1)
         self.jump.assert_not_called()
         self.open()
@@ -903,7 +919,7 @@ class InstanceMenus(TestCase):
         self.pick(2)
         self.string(" Friend ")
         self.jump.assert_not_called()
-        self.create(self.player)
+        self.hosted()
         friend.access = "friends"
         self.open()
         self.pick(3)
@@ -928,7 +944,7 @@ class InstanceMenus(TestCase):
         ui_api.close_modals(self.player)
         self.open()
         self.pick(3)
-        owned = self.create(self.player)
+        owned = self.hosted()
         self.string("abcd")
         self.assertIs(self.manager.session_for_owner("owner"), owned)
         self.jump.assert_not_called()

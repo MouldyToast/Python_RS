@@ -192,7 +192,7 @@ class RoomTravel(TestCase):
         self.assertFalse(ground.find_at(*tile, area=other))
         self.assertFalse(ground.find_at(*tile))
         self.assertIn(drop, ground.find_at(*tile, area=self.area))
-        self.manager.handle_logout(self.owner, f.server.tick)
+        self.manager.handle_logout(self.owner)
         self.assertFalse(ground.find_at(*tile, area=self.area))
         self.assertIs(self.guest.private_area, other)
         self.assertFalse(other.destroyed)
@@ -207,7 +207,7 @@ class RoomTravel(TestCase):
         self.manager.schedule(1, hud, session=self.area)
         self.raid.record_wipe()
         encounter.schedule(1, fresh, cleanup=True)
-        self.manager.tick_reclaim(self.f.server.tick + 1)
+        self.manager.process_tick(self.f.server.tick + 1)
         old.assert_not_called()
         fresh.assert_called_once()
         hud.assert_called_once()
@@ -248,7 +248,7 @@ class RoomTravel(TestCase):
         for _ in range(3):
             process_queues(p)
         self.assertEqual(self.raid.current_room, "nexus")
-        self.manager.handle_logout(p, self.f.server.tick)
+        self.manager.handle_logout(p)
         new = self.f.new_player(p.username, p.player_index)
         self.f.server._players[p.player_index] = new
         for _ in range(4):
@@ -257,7 +257,7 @@ class RoomTravel(TestCase):
         self.assertIsNone(self.manager.session_for_player(new))
         self.assertEqual((p.cur_x, p.cur_z, p.cur_level), self.area.spec.exit_coord)
         self.ended.assert_not_called()
-        self.manager.handle_logout(self.guest, self.f.server.tick)
+        self.manager.handle_logout(self.guest)
         self.ended.assert_called_once()
 
     def test_fade_cancellation_and_arrival_before_hud(self):
@@ -311,7 +311,7 @@ class RoomTravel(TestCase):
         self.assertFalse(world.npcs)
 
     def retired(self):
-        self.manager.tick_reclaim(self.f.server.tick + 1)
+        self.manager.process_tick(self.f.server.tick + 1)
         self.manager.destroy(self.area)
         self.ended.assert_called_once()
         self.assertFalse(self.area.occupants or self.manager.sessions or self.manager.owner_index)
@@ -325,7 +325,7 @@ class RoomTravel(TestCase):
         self.manager.schedule(1, lambda: self.manager.destroy(self.area), session=self.area)
         self.manager.schedule(1, stale, session=self.area)
         with patch.object(self.area.loc_world, "close_private_view", side_effect=OSError), self.assertLogs(level="ERROR"):
-            self.manager.tick_reclaim(self.f.server.tick + 1)
+            self.manager.process_tick(self.f.server.tick + 1)
         stale.assert_not_called()
         self.retired()
 

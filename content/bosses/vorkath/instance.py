@@ -68,10 +68,8 @@ register_settings(InstanceSettings(
     can_attack=can_attack,
     attack_distance=10,
     exit_coord=OUTSIDE_TILE,
-    destroy_when_empty=True,
     boss_npcs=[8060, AWAKE_VORKATH],
     boss_name="Vorkath",
-    description="A solo encounter with Vorkath.",
     enter_objects=(ICE_CHUNKS,),
 ))
 
@@ -132,7 +130,7 @@ class VorkathInstanceScript(InstanceScript):
             return
         if player.varps.get_varp(1685) & 255 != 215 and not quest_fight(player):
             if player.private_area is not None:
-                manager.leave(player, player.private_area, self._tick())
+                manager.leave(player, player.private_area)
             manager._mes(player, "You need to complete Dragon Slayer II to fight Vorkath.")
             manager._telejump(player, 2272, 4053, 0)
             return
@@ -231,4 +229,4 @@ class VorkathInstanceScript(InstanceScript):
     def _on_player_death(self, session, **_):
         instance = self.manager.session_for_player(session)
         if instance is not None and instance.key == self.key:
-            self.manager.leave(session, instance, self._tick())
+            self.manager.leave(session, instance)

@@ -80,7 +80,10 @@ class PlayerLogoutProcess:
             return
         instances = get_instance_manager()
         if instances is not None:
-            instances.handle_logout(session, getattr(instances._server, "tick", 0))
+            instances.handle_logout(session)
+        if getattr(session, "_debug_instance", None) is not None:
+            from api.instances.instance_region import get_region_manager
+            get_region_manager().release_debug_copy(session)
         if self.saving_service is not None and session.fully_ready:
             session._logout_saved = self.saving_service.save(session)
 

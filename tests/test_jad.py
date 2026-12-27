@@ -73,13 +73,12 @@ class FightCaves(TestCase):
     def tick(self, n=1):
         for _ in range(n):
             self.server.tick += 1
-            self.manager.tick_reclaim(self.server.tick)
+            self.manager.process_tick(self.server.tick)
 
     def enter(self, player):
         self.bus.publish("loc_op1", 11833, session=player, info={})
         self.assertEqual((player.cur_x, player.cur_z), cave.ENTER_COORD)
         self.assertEqual(player.npc_info_state.render_distance, 64)
-        self.assertFalse(player.private_area.identity_regions)
         self.assertFalse(player.private_area.identity_regions)
         self.regions.allocate.assert_not_called()
         return player.private_area
