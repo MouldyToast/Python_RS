@@ -49,7 +49,7 @@ class StartupSourceTests(unittest.TestCase):
             env = {"OSRS_DUMPS_PATH": str(override / "osrs-dumps"),
                    "NPC_SPAWNS_PATH": str(override / "npc_spawns.json")}
             with (patch.dict("os.environ", env), patch.object(config, "DATA_DIR", local),
-                  patch.object(config, "__file__", str(legacy / "config.py"))):
+                  patch.object(config, "PROJECT_ROOT", legacy)):
                 for index, path in enumerate(paths):
                     with self.subTest(source=path):
                         dumps = path / "osrs-dumps"

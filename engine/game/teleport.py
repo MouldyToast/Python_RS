@@ -40,8 +40,9 @@ def can_teleport(session, tele_type=TeleportType.STANDARD, *, still_valid=None):
     return still_valid is None or still_valid()
 
 
-def _landing_square(map_loader, x, z, level, radius):
-    collision = map_loader.collision
+def _landing_square(map_loader, x, z, level, radius, area=None):
+    collision = (area.loc_world.collision if area is not None and area.spec.boundary(x, z, level)
+                 else map_loader.collision)
     offsets = range(-radius, radius + 1)
     squares = [(x + dx, z + dz) for dx in offsets for dz in offsets]
     random.shuffle(squares)
@@ -58,7 +59,7 @@ def land_teleport(session, x, z, level, tele_type=TeleportType.STANDARD, *,
     if not can_teleport(session, tele_type, still_valid=still_valid):
         return False
     if radius:
-        x, z = _landing_square(map_loader, x, z, level, radius)
+        x, z = _landing_square(map_loader, x, z, level, radius, getattr(session, "private_area", None))
     telejump(session, x, z, level)
     return True
 

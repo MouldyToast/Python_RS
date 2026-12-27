@@ -258,6 +258,11 @@ class _ZoneChanges(UserDict):
         return {key: self.data[key] for key in self.zones.get(zone, ())}
 
 
+def locs_for(actor, base):
+    area = getattr(actor, "private_area", None)
+    return area.loc_world if area is not None else base
+
+
 class LocWorld:
     """Registry of dynamic loc changes (opened doors, etc.)."""
 
@@ -265,6 +270,7 @@ class LocWorld:
 
     def __init__(self, collision, loc_types):
         self.world = current_world()
+        self.area = None
         self.collision = collision
         self.loc_types = loc_types
         # (x, z, level, layer) → {id, shape, angle}  or  None (deleted)
@@ -320,6 +326,27 @@ class LocWorld:
             "id": loc_id, "shape": shape, "angle": angle,
         }
 
+    def private_view(self, area):
+        from engine.routefinder.collision_map import PrivateCollision
+
+        view = LocWorld(PrivateCollision(self.collision), self.loc_types)
+        view.world = self.world
+        view.area = area
+        view.static_locs = self.static_locs
+        view.loc_angles = self.loc_angles
+        view.begin_cycle(self._current_tick)
+        return view
+
+    def close_private_view(self):
+        for key, change in tuple(self._revert_queue.items()):
+            self.cancel_revert(key)
+            if change.discard is not None:
+                change.discard()
+        self._changes.clear()
+        self._visual_changes.clear()
+        self.collision.clips.clear()
+        self.world.zone_updates.discard_area(self.area)
+
     def begin_cycle(self, tick):
         self._current_tick = tick
 
@@ -373,11 +400,11 @@ class LocWorld:
         for loc_id, x, z, level, shape, angle in removed:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle, deleted=True)
-            self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
+            self.world.zone_updates.queue_loc_del(x, z, level, shape, angle, area=self.area)
         for loc_id, x, z, level, shape, angle in displayed:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes[key] = dict(id=loc_id, shape=shape, angle=angle)
-            self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
+            self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle, area=self.area)
 
     def end_loc_overlay(self, restored, displayed):
         restored_slots = {(x, z, level, self._shape_to_layer(shape))
@@ -386,16 +413,16 @@ class LocWorld:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes.pop(key, None)
             if key not in restored_slots:
-                self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
+                self.world.zone_updates.queue_loc_del(x, z, level, shape, angle, area=self.area)
         for loc_id, x, z, level, shape, angle in restored:
             key = (x, z, level, self._shape_to_layer(shape))
             self._visual_changes.pop(key, None)
-            self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
+            self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle, area=self.area)
 
     def play_loc_sound(self, x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
                        limit_range=True):
         self.world.zone_updates.queue_sound(x, z, level, sound_id, viewers, radius,
-                                            delay=delay, drop_off=drop_off, limit_range=limit_range)
+                                            delay=delay, drop_off=drop_off, limit_range=limit_range, area=self.area)
 
     def remove_loc(self, x, z, level, loc_id, shape, angle):
         """Remove a loc world-visibly: collision toggle + _changes
@@ -403,7 +430,7 @@ class LocWorld:
         to every observer end-of-tick by
         player_zone_update_processor."""
         self.loc_del(x, z, level, loc_id, shape, angle)
-        self.world.zone_updates.queue_loc_del(x, z, level, shape, angle)
+        self.world.zone_updates.queue_loc_del(x, z, level, shape, angle, area=self.area)
 
     def _placement_identity(self, key):
         if isinstance(self.loc_angles, LocIndex):
@@ -423,7 +450,7 @@ class LocWorld:
 
     def place_loc(self, x, z, level, loc_id, shape, angle, *, duration=None, on_despawn=None):
         self.loc_add(x, z, level, loc_id, shape, angle)
-        self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle)
+        self.world.zone_updates.queue_loc_add(loc_id, x, z, level, shape, angle, area=self.area)
         key = (x, z, level, self._shape_to_layer(shape))
         placement = LocPlacement(self, key, self._changes[key], loc_id, shape, angle)
         if duration is None:

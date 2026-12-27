@@ -10,6 +10,7 @@ class Player:
     spawn_x: int = 3222
     spawn_z: int = 3218
     spawn_level: int = 0
+    private_area: object = None
     cur_level: int = 0
     cur_x: int = 3222
     cur_z: int = 3218

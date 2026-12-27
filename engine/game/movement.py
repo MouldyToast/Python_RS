@@ -11,6 +11,7 @@ This module owns the movement state machine. The tick loop calls
 process_movement() once per tick per player; it updates the player's
 position and sets the appropriate walk/run encoding on PlayerInfoState.
 """
+from engine.routefinder.collision_map import collision_for
 import logging
 from collections import deque
 from collections.abc import Callable, Generator
@@ -251,7 +252,7 @@ def process_movement(session, map_loader):
     steps = 2 if move_speed == MoveSpeed.RUN else 1
 
     # --- move() — ported from rsmod PlayerMovementProcessor.move() ---
-    collision = map_loader.collision
+    collision = collision_for(session, map_loader.collision)
     level = session.cur_level
     start_x = session.cur_x
     start_z = session.cur_z
@@ -385,6 +386,7 @@ def _arrive(session, walk):
 
 def resolve_route(session, map_loader):
     """Build waypoints for the current route destination."""
+    area = getattr(session, "private_area", None)
     path = map_loader.find_path(
         session.cur_level, session.cur_x, session.cur_z,
         session.target_x, session.target_z,
@@ -393,6 +395,7 @@ def resolve_route(session, map_loader):
         loc_shape=getattr(session, 'route_loc_shape', -1),
         loc_angle=getattr(session, 'route_loc_angle', 0),
         block_access_flags=getattr(session, 'route_block_access', 0),
+        **({'collision': area.loc_world.collision} if area else {}),
     )
     session._route = deque(path)
 

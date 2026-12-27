@@ -178,7 +178,7 @@ class PoweredStaff(MagicWeapon):
                 if graphic is not None:
                     _send_npc_spotanim(caster, npc.index, graphic, height=height)
                 if sound is not None:
-                    viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level)
+                    viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level, source=npc)
                     current_world().zone_updates.queue_sound(npc.cur_x, npc.cur_z, npc.level, sound, viewers,
                                             10, limit_range=False)
             if self.land_sound is not None and caster.hp > 0:
@@ -195,7 +195,7 @@ class PoweredStaff(MagicWeapon):
 
     @staticmethod
     def send_sound(session, x, z, level, sound, delay=0):
-        viewers = (v for v in _observers_of(x, z, level) if v is not session)
+        viewers = (v for v in _observers_of(x, z, level, source=session) if v is not session)
         current_world().zone_updates.queue_sound(x, z, level, sound, viewers, 10, delay=delay)
         # The browser plays synth packets for the local listener.
         _synth_sound(session, sound, delay=delay)

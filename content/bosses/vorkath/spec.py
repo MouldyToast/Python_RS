@@ -1,4 +1,4 @@
-"""Combat abilities for the awake, post-quest Vorkath."""
+"""Combat abilities for the awake forms of Vorkath."""
 
 from functools import partial
 
@@ -6,70 +6,72 @@ from api.bosses.dsl.boss_dsl import (
     ability, boss, force_every_attacks, phase, weighted,
 )
 from api.bosses.spec.condition import WithinMeleeRange
-from api.bosses.spec.damage_expr import Roll
+from api.bosses.spec.damage_expr import Custom, Fixed, Min
+from api.bosses.runtime.effect_interpreter import NpcRoll
 from api.bosses.spec.effect import Hit, Projectile, Scripted, Sound
 from .mechanics import (
-    BREATH_TRAVEL, VENOM_TRAVEL, corrupt_prayer, dragon_breath, dragonfire_bomb,
+    BREATH_TRAVEL, flight_ticks, corrupt_prayer, dragon_breath, dragonfire_bomb,
     envenom, run_special,
     vorkath_mouth_tile,
 )
 
-npc_ids = [8061]
+npc_ids = [8060, 8061]
 
-REGULAR_BREATH_CAPS = {0: 70, 2: 40, 3: 20, 4: 15, 5: 10, 6: 5}
-SPECIAL_BREATH_CAPS = {0: 72, 2: 35, 3: 15, 4: 10}
+def ranged_cap(npc, player, tick):
+    return 28 if npc.type_id == 8060 else 32
+
 
 combat_phase = phase(
     selector=weighted(
-        ("melee", 1, WithinMeleeRange),
-        ("magic", 1),
-        ("ranged", 1),
-        ("dragonfire", 2),
-        ("prayer_breath", 1),
-        ("toxic_breath", 1),
-        ("dragonfire_bomb", 1),
+        ("melee", 19, WithinMeleeRange),
+        ("ranged", 30),
+        ("magic", 24),
+        ("dragonfire", 15),
+        ("toxic_breath", 11),
+        ("dragonfire_bomb", 11),
+        ("prayer_breath", 8),
     ),
     force_abilities=(force_every_attacks(6, 6, "special"),),
 )
 
 spec = boss(
-    "npc.8061",
+    "npc.8060", "npc.8061",
     stats={"attack_rate": 5},
     abilities={
         "melee": ability(
-            anim=7951, sound=Sound(1521), hit=Hit(Roll(0, 32), "melee"),
+            anim=7951, sound=Sound(1521), hit=Hit(Min(NpcRoll(), Fixed(32)), "melee", immediate=True),
         ),
         "magic": ability(
             anim=7952, sound=Sound(408),
             projectile=Projectile(
                 spotanim=1479, travel=BREATH_TRAVEL,
-                impact=1480, hit_sound=223, hit=Hit(Roll(0, 30), "magic"),
-                source_tile=vorkath_mouth_tile,
+                impact=1480, hit_sound=223, hit=Hit(Min(NpcRoll(), Fixed(30)), "magic"),
+                source_tile=vorkath_mouth_tile, hit_delay=flight_ticks,
             ),
         ),
         "ranged": ability(
             anim=7952, sound=Sound(408),
             projectile=Projectile(
                 spotanim=1477, travel=BREATH_TRAVEL,
-                impact=1478, hit_sound=3403, hit=Hit(Roll(0, 32), "ranged"),
-                source_tile=vorkath_mouth_tile,
+                impact=1478, hit_sound=3403, hit=Hit(Min(NpcRoll(), Custom(ranged_cap)), "ranged"),
+                source_tile=vorkath_mouth_tile, hit_delay=flight_ticks,
             ),
         ),
         "dragonfire": ability(
-            Scripted(partial(dragon_breath, spotanim=393, impact=157,
-                             hit_sound=156, caps=REGULAR_BREATH_CAPS)),
+            Scripted(partial(dragon_breath, spotanim=393, impact=1466,
+                             hit_sound=156)),
             anim=7952, sound=Sound(585),
         ),
         "prayer_breath": ability(
             Scripted(partial(dragon_breath, spotanim=1471, impact=1473,
-                             hit_sound=135, caps=SPECIAL_BREATH_CAPS,
+                             hit_sound=135,
                              on_land=corrupt_prayer)),
             anim=7952, sound=Sound(284),
         ),
         "toxic_breath": ability(
             Scripted(partial(dragon_breath, spotanim=1470, impact=1472,
-                             hit_sound=129, caps=SPECIAL_BREATH_CAPS,
-                             on_land=envenom, travel=VENOM_TRAVEL)),
+                             hit_sound=129,
+                             on_land=envenom)),
             anim=7952, sound=Sound(587),
         ),
         "dragonfire_bomb": ability(
@@ -84,6 +86,3 @@ spec = boss(
         "ice_next": combat_phase,
     },
 )
-
-
-

@@ -9,6 +9,8 @@ def in_multiway(session):
     rsmod Player.mapMultiway — consulted by the player-side
     single-combat gates and the AoE spread rule."""
     from api.instances.instance_region import in_instance_area
+    if area := getattr(session, "private_area", None):
+        return area.spec.multiway
     if in_instance_area(session.cur_x):
         from api.instances.instance_manager import \
             in_multiway as _inst_multiway
@@ -27,6 +29,8 @@ def npc_in_multiway(npc, session):
     both actors share the instance, and the region manager has no
     npc -> session reverse lookup worth adding for this."""
     from api.instances.instance_region import in_instance_area
+    if area := getattr(npc, "private_area", None):
+        return area.spec.multiway
     if in_instance_area(npc.cur_x):
         from api.instances.instance_manager import \
             in_multiway as _inst_multiway

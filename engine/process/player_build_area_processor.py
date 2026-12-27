@@ -21,6 +21,17 @@ def reset_visible_zones(session):
     session.last_processed_zone = None
 
 
+def scene_rebuild_for(area, was_instance, changed, *, copied=False):
+    """TSPS sceneRebuildFor. Plain private membership does not request a palette."""
+    if not changed:
+        return None
+    if copied or (area is not None and area.identity_regions):
+        return "region"
+    if area is None or was_instance:
+        return "normal"
+    return None
+
+
 class PlayerBuildAreaProcessor:
     def __init__(self, map_loader):
         self.map_loader = map_loader
@@ -47,32 +58,44 @@ class PlayerBuildAreaProcessor:
         # is what produced the second boat in the void.
         if getattr(session, "worldentity_ride", None) is not None:
             return
-        # --- Region transition ---
-        bx = ((session.build_center_x >> 3) - 6) << 3
-        bz = ((session.build_center_z >> 3) - 6) << 3
-        if (session.cur_x < bx + 16 or session.cur_x >= bx + 104 - 16 or
-                session.cur_z < bz + 16 or session.cur_z >= bz + 104 - 16):
-            mgr = get_region_manager()
-            instanced = in_instance_area(session.cur_x) and mgr is not None
-            if instanced:
-                # Dynamic map — client copies static zones per the
-                # manager's zone-copy map (REBUILD_REGION_V2).
-                rebuild = rebuild_region(session.cur_x, session.cur_z, mgr.zone_copy_at)
+        area = getattr(session, "private_area", None)
+        x, z = session.cur_x, session.cur_z
+        base = ((session.build_center_x >> 3) - 6) << 3, ((session.build_center_z >> 3) - 6) << 3
+        pin = area.pinned_base if area else None
+        version = area.scene_version if area else 0
+        previous, old_version, was_instance, pinned = getattr(session, "root_scene", (None, 0, False, False))
+        outside = not (16 <= x - base[0] < 88 and 16 <= z - base[1] < 88)
+        moved = base != pin if pin else outside
+        changed = moved or previous is not area or old_version != version
+        if not changed and pinned == (pin is not None):
+            return
+
+        # The remaining copied rooms, houses and diagnostic slots still own their zone map.
+        manager = get_region_manager() if area is None and in_instance_area(x) else None
+        kind = scene_rebuild_for(area, was_instance, changed, copied=manager is not None)
+        # Revision 243 derives NPC and zone offsets from the last delivered base.
+        # A distant teleport into plain terrain still needs a new ordinary base.
+        if kind is None and (moved or pinned != (pin is not None)):
+            kind = "normal"
+        if kind:
+            if pin:
+                x, z = pin[0] + 48, pin[1] + 48
+            if kind == "region":
+                if manager is not None:
+                    lookup = manager.zone_copy_at
+                else:
+                    def lookup(zx, zz, level):
+                        if ((zx >> 3) << 8 | (zz >> 3)) in area.identity_regions:
+                            return zx, zz, level, 0
+                        return None
+                rebuild = rebuild_region(x, z, lookup)
                 context = "REBUILD_REGION_DYNAMIC"
             else:
-                rebuild = rebuild_normal(session.cur_x, session.cur_z)
+                rebuild = rebuild_normal(x, z)
                 context = "REBUILD_REGION"
             send_packet(session, *rebuild, context)
-            session.build_center_x = session.cur_x
-            session.build_center_z = session.cur_z
+            session.build_center_x, session.build_center_z = x, z
             reset_visible_zones(session)
-            # The client rebuild wipes its NPC slot array — the next
-            # NPC_INFO must start from zero tracked NPCs or the count
-            # field mismatches and the client overruns its array.
-            npc_state = getattr(session, 'npc_info_state', None)
-            if npc_state is not None:
-                npc_state.reset()
-            logger.info(
-                f"[{session.username}] Region transition → "
-                f"build_center=({session.cur_x},{session.cur_z})"
-            )
+            if (state := getattr(session, "npc_info_state", None)) is not None:
+                state.reset()
+        session.root_scene = area, version, kind == "region", pin is not None

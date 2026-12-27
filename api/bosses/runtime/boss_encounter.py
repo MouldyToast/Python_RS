@@ -49,6 +49,9 @@ class BossEncounter:
 
     # -- ability selection --------------------------------------------------
 
+    def credit_basic_attack(self):
+        self._basic_attack_count += 1
+
     def select_ability(self, selector, tick, session=None):
         phase = self.current_phase
         if phase is None:

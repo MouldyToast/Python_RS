@@ -403,7 +403,7 @@ class InstanceMenus(TestCase):
         self.manager.destroy(instance)
         self.assertFalse(self.server.npc_world.npcs)
 
-    def test_vorkath_poke_wakes_after_six_ticks_and_death_resets_next_tick(self):
+    def test_vorkath_same_slot_wake_and_immediate_death_reset(self):
         from content.bosses.vorkath.instance import SLEEPING_VORKATH, RISING_VORKATH, AWAKE_VORKATH
 
         self.server._players[1] = self.player
@@ -414,20 +414,29 @@ class InstanceMenus(TestCase):
         npcs = self.manager.npcs
         sleeping, = npcs.members(instance.id)
         self.bus.publish("npc_op1", SLEEPING_VORKATH, session=self.player, npc=sleeping)
-        self.manager.tick_reclaim(105)
+        self.assertEqual(sleeping.type_id, RISING_VORKATH)
+        self.assertIsNone(sleeping.anim_id)
+        self.server.tick = 101
+        self.manager.tick_reclaim(101)
+        self.assertEqual(sleeping.anim_id, 7950)
+        self.manager.tick_reclaim(107)
         rising, = npcs.members(instance.id)
         self.assertEqual(rising.type_id, RISING_VORKATH)
-        self.server.tick = 106
-        self.manager.tick_reclaim(106)
+        self.server.tick = 108
+        self.manager.tick_reclaim(108)
         awake, = npcs.members(instance.id)
         self.assertEqual(awake.type_id, AWAKE_VORKATH)
+        self.assertIs(awake, sleeping)
+        self.server.combat_system.engage_npc.assert_not_called()
+        self.server.tick = 114
+        self.manager.tick_reclaim(114)
         self.server.combat_system.engage_npc.assert_called_once_with(awake, self.player)
-        self.assertEqual(instance.boss_fight_start_tick, 106)
+        self.assertEqual(instance.boss_fight_start_tick, 108)
         self.manager.record_damage(awake, self.player, 10)
         self.finish_death(awake)
         self.assertTrue(instance.damage_contributions.is_empty)
         self.assertFalse(npcs.members(instance.id))
-        self.manager.tick_reclaim(107)
+        self.manager.sync_area(self.player)
         reset, = npcs.members(instance.id)
         self.assertEqual(reset.type_id, SLEEPING_VORKATH)
 
@@ -464,14 +473,14 @@ class InstanceMenus(TestCase):
         self.player.hp = 50
         effect = SimpleNamespace(session=self.player, npc=boss, tick=100, encounter=Mock())
         special = mechanics.VorkathSpecial(effect, self.manager, instance)
-        world = self.server.loc_world = LocWorld(CollisionFlagMap(), {})
+        world = instance.loc_world
         x, z = self.player.cur_x + 2, self.player.cur_z
-        with patch.object(special, "candidate_tiles", return_value=[(x, z)]), patch.object(
+        with patch.object(special, "acid_tiles", return_value=[(x, z)]), patch.object(
                 mechanics, "_ground_projectile"):
             special.acid_barrage()
             self.server.tick = 103
             self.manager.tick_reclaim(103)
-        self.assertEqual(world.live_loc_is(x, z, 0, 32000), (10, 0))
+        self.assertEqual(world.live_loc_is(x, z, 0, 32000)[0], 10)
         current = world.place_loc(x, z, 0, 32000, 10, 0, duration=8)
         self.manager.npcs.remove(instance, boss)
         self.manager.tick_reclaim(104)
@@ -524,13 +533,13 @@ class InstanceMenus(TestCase):
         special = mechanics.VorkathSpecial(effect, self.manager, instance)
         defs = self.server.combat_system.npc_combat
         defs.get.return_value.hitpoints = 30
-        defs.file_cards = {8062: {"aggressive": True}}
+        defs.file_cards = {8063: {"aggressive": True}}
         tile = (player.cur_x + 7, player.cur_z)
-        with patch.object(special, "candidate_tiles", return_value=[tile]), patch.object(
+        with patch.object(special, "spawn_tile", return_value=tile), patch.object(
                 mechanics, "send_npc_projectile", return_value=30), patch.object(
                 mechanics, "_ground_projectile", return_value=1):
             special.ice_and_spawn()
-            for tick in range(101, 104):
+            for tick in range(101, 106):
                 self.server.tick = tick
                 self.manager.tick_reclaim(tick)
         add, = [n for n in self.manager.npcs.members(instance.id) if n is not boss]
@@ -554,7 +563,10 @@ class InstanceMenus(TestCase):
             return
         add.cur_x = player.cur_x + 1
         self.manager.tick_reclaim(106)
-        self.assertEqual(player.combat.incoming_hits[-1].damage, 47)
+        self.assertFalse(player.combat.incoming_hits)
+        self.server.tick = 107
+        self.manager.tick_reclaim(107)
+        self.assertEqual(player.combat.incoming_hits[-1].damage, 60)
         self.assertIsNone(self.manager.npcs.instance_id(add))
         self.assertFalse(effect.encounter.invulnerable)
 
@@ -780,39 +792,49 @@ class InstanceMenus(TestCase):
 
         self.regions.allocate.return_value = InstanceRegion(1, 0, 6400, 6400, 2240, 4032, 0, 64, 64)
         self.server.persistence_registry = Mock()
-        self.server.loc_world = Mock()
-        self.server.ground_objs = Mock()
+        from engine.game.loc_world import LocWorld
+        from engine.game.ground_obj import GroundObjRegistry
+        from engine.routefinder.collision_map import CollisionFlagMap
+        self.server.loc_world = LocWorld(CollisionFlagMap(), {})
+        self.server.ground_objs = GroundObjRegistry()
+        self.player.varps.get_varp.return_value = 215
+        self.server._players[1] = self.player
         VorkathInstanceScript().startup(self.bus, self.server)
         self.player.cur_x, self.player.cur_z = 2272, 4052
         self.jump.side_effect = telejump
         self.bus.publish("loc_op1", 31990, session=self.player, info={})
         self.assertTrue(is_delayed(self.player))
         self.assertEqual(self.player.cur_z, 4054)
+        self.manager.sync_area(self.player)
+        self.regions.allocate.assert_not_called()
         process_queues(self.player)
         self.jump.assert_not_called()
 
-    def test_vorkath_interruption_releases_only_pending_entry(self):
+    def test_vorkath_interruption_leaves_no_pending_entry(self):
         self.climb_ice()
-        telejump(self.player, 2272, 4054)
+        telejump(self.player, 2272, 4052)
+        self.manager.sync_area(self.player)
         process_queues(self.player)
         self.assertFalse(self.manager.owner_index)
         self.assertFalse(self.manager.sessions)
         self.jump.assert_not_called()
 
-    def test_vorkath_exit_requires_uninterrupted_climb(self):
+    def test_vorkath_exit_follows_actual_tile_after_interruption(self):
         self.climb_ice()
         process_queues(self.player)
         player = self.player
         instance = self.manager.session_for_player(player)
         self.assertIsNotNone(instance)
-        self.assertEqual((player.cur_x, player.cur_z), (6432, 6422))
+        self.assertEqual((player.cur_x, player.cur_z), (2272, 4054))
         self.bus.publish("loc_op1", 31990, session=player, info={})
-        telejump(player, 6432, 6423)
+        telejump(player, 2272, 4055)
+        self.manager.sync_area(player)
         process_queues(player)
         process_queues(player)
         self.assertIs(self.manager.session_for_player(player), instance)
-        self.assertEqual(player.cur_z, 6423)
+        self.assertEqual(player.cur_z, 4055)
         self.bus.publish("loc_op1", 31990, session=player, info={})
+        self.manager.sync_area(player)
         process_queues(player)
         process_queues(player)
         self.assertIsNone(self.manager.session_for_player(player))

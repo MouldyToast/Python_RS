@@ -47,6 +47,14 @@ class InstanceSession:
         self.is_server_owned = is_server_owned
 
         self.death_override = None
+        self.players = {}
+        self.on_attack = None
+        self.end_special = None
+        self.loc_world = None
+        self.destroyed = False
+        self.identity_regions = ()
+        self.scene_version = 0
+        self.pinned_base = None
         self.damage_contributions = DamageContributions()
         self.occupants = set()              # lowercase usernames
 

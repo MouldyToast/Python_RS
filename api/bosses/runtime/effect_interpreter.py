@@ -163,7 +163,7 @@ class EffectInterpreter:
     def _apply_hit(self, hit):
         damage, log = self._evaluate_damage(hit.damage, hit.type)
         damage, log = self._dragonfire_cap(damage, log, hit)
-        delay = max(1, hit.delay + self._cdelay // 30)
+        delay = max(0 if hit.immediate else 1, hit.delay + self._cdelay // 30)
         self._queue_hit(damage, delay, hit, defend_delay=self._cdelay)
         self._log_swing(hit.type, damage, log, f"hits (delay {delay}t)")
 
@@ -196,6 +196,8 @@ class EffectInterpreter:
         hit_delay = proj.hit_delay
         if hit_delay is None:
             hit_delay = proj_hit_delay(end_time)
+        elif callable(hit_delay):
+            hit_delay = hit_delay(end_time)
         queued_hit = self._queue_hit(damage, hit_delay, hit, defend_delay=end_time)
         if proj.on_hit_queued is not None:
             proj.on_hit_queued(self, queued_hit)

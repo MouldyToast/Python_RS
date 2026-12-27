@@ -250,7 +250,7 @@ class ChartingStartupReplayTests(unittest.TestCase):
         place_crates(world, tables)
         self.assertEqual(len(world._changes), 3)
         processor = PlayerZoneUpdateProcessor(world)
-        player = Mock()
+        player = Mock(private_area=None)
         with patch("engine.game.loc_world._send_loc_add_to") as send:
             for uid in (2, 3, 4, 5, 231):
                 interaction = tables.by_id[uid].interaction

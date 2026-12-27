@@ -1,16 +1,16 @@
 # Python_RS instance implementation plan
 
-**27 December 2026 · Revision 243 · Cache 2796 · Planning only**
+**27 December 2026 · Revision 243 · Cache 2796 · Stage 1 in verification**
 
 **Goal** — Match TSPS from the entry action to the first interactive frame, through combat, room changes and exit. A player can share the original terrain while seeing only their own encounter. Only a player-owned house needs a full gameplay template. A sailing deck has its own local scene.
 
 | Status | Stage | What must be demonstrated before proceeding |
 |---|---|---|
-| Open | 1 · Shared private areas and Vorkath | Two independent fights at the same coordinates, correct public view, faster entry and stable play on the ordinary map. |
+| Acceptance open | 1 · Shared private areas and Vorkath | Two independent fights at the same coordinates, correct public view, faster entry and stable play on the ordinary map. |
 | Open | 2 · KBD, Fight Caves, Zulrah and Tombs of Amascut | Every encounter uses the TSPS area lifecycle. All 12 raid rooms work without copied maps. Stage 1 remains accepted. |
 | Open | 3 · Houses, templates and final verification | One scene per required full house build, correct live updates, local decks and working diagnostic copies. All prior routes remain accepted. |
 
-**First action** — Capture the unchanged controls below. Start the code trace at [Vorkath entry](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/content/bosses/vorkath/instance.py#L61) and [TSPS crater processing](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/plugins/bosses/vorkath/Area.Vorkath.js#L178). No implementation or acceptance is recorded here.
+**Stage 1 checkpoint** — Python_RS [25cc0026](https://github.com/MouldyToast/Python_RS/commit/25cc00268969640a5603413d8c2fd30e8f3d22e8) differs from the audit in documentation only. Refreshed TSPS main to [c7017d2fd96894e076235759485b26bcf7d843fb](https://github.com/RSPSApp/tsps/commit/c7017d2fd96894e076235759485b26bcf7d843fb). The [upstream comparison](https://github.com/RSPSApp/tsps/compare/7188f32436c94ee2ea534e70b695fd0f3bc1c78a...c7017d2fd96894e076235759485b26bcf7d843fb) changes cross-ship attack feedback in NPCOptionPacketListener. The cited crater, private area, selection and sync rules are unchanged. The original evidence links below retain the audit pin.
 
 ## Reference and scope
 
@@ -83,10 +83,20 @@ Follow [sceneRebuildFor](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea
 
 Synchronise area before selection. Compare base, area and template version, then handle pin fallback. Check both axes and the 16–87 local window. Verify [243 encoding](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/net/rebuild_r243.py#L48), browser decoding, distant travel, NPC tracking resets on actual rebuilds and overlapping zone invalidation. Replay current objects after actors and commit replay state only when delivery succeeds. Recheck login fallback, logout, world-map position and stationary transfers. Suppressing a packet alone cannot move a player back from a copy.
 
+### Stage 1 verification checkpoint
+
+- The existing session and NPC registries now support a private area without a region. The crater uses real coordinates, the public 8058 and an immediately registered private 8059. Poke transforms the same actor through 8058 to 8061 or the quest form 8060. The session owns scheduled work, private locs, clipping, drops and teardown.
+- [Private area tests](../tests/test_private_area.py) exercise two owners, a public observer and a same-area member, including a stationary transfer and delivery retry. [Instance tests](../tests/test_instance_menus.py) cover climb interruption, wake, hazard ownership and replacement lives. Keep the [scene selector](../engine/process/player_build_area_processor.py) separate from [zone replay](../engine/process/player_zone_update_processor.py).
+- Revision 243 uses the delivered root for NPC deltas and zone headers. A distant entry must load an ordinary root when outside the local window. The nearby climb from (2272, 4052) to (2272, 4054) sent no root rebuild and used zero slots. The old climb sent a 300-byte region payload. Both returns sent a six-byte normal payload. A private transfer on an unchanged tile resets and restores the current plane's visible zones after actor output. House, copied room and deck senders remain in place.
+- Native socket checks observed two separate awake bosses on the same tiles, a public 8058, independent combat targets, disconnect and return. Chromium with software WebGL exercised the climb, poke, attack and exit through the browser relay. These are functional checks. They do not establish presentation timing or GPU resource lifetime.
+- Python_RS uses the existing quest varp and trip state for access. Full Dragon Slayer II progression, TSPS-specific HUD, achievement and Torfinn recovery services have no equivalent on this route. Existing player death keeps the inventory. Treat reference behaviour beyond the exercised routes as unverified.
+
+**Next responsibility remains Stage 1.** Repeat the matched Windows captures above and the [Windows browser route](Python_RS-WebGL-Investigation-and-Replacement-Plan.md#windows-browser-route) on the baseline and candidate. Confirm actual draw and interaction, every adjacent workload, sustained frame spacing, server tails, memory release and visible combat and recovery. Investigate any discrepancy here before accepting Stage 1. Keep Stages 2 and 3 on hold.
+
 **Stage 1 gate**
 
 - [ ] Test two private players on identical tiles, a public observer and a same-area positive control. No shared targets, damage, projectiles, fire, drops, private clips or leaked respawns. After exit, ordinary objects and movement are correct.
-- [ ] Exercise `test_instance_region`, `test_instance_scenery`, `test_protocol_rebuild` and `test_world_isolation`. Add missing cases against TSPS [area destruction](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/tests/private-area-destroy-npcs.test.cjs), [scene selection](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/tests/templated-instance.test.cjs#L231) and [Vorkath](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/tests/vorkath-live-parity.test.cjs).
+- [x] Exercise `test_instance_region`, `test_instance_scenery`, `test_protocol_rebuild` and `test_world_isolation`. Add missing cases against TSPS [area destruction](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/tests/private-area-destroy-npcs.test.cjs), [scene selection](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/tests/templated-instance.test.cjs#L231) and [Vorkath](https://github.com/RSPSApp/tsps/blob/7188f32436c94ee2ea534e70b695fd0f3bc1c78a/server/tests/vorkath-live-parity.test.cjs).
 - [ ] Demonstrate zero Vorkath copy allocations, palette packets and template jobs, repeatably faster complete entry, and stable early and settled frames against the old route and matched ordinary view. Run every adjacent control, including all still-copied encounters, house and deck. Apply the common pass rule before Stage 2.
 
 ## Stage 2 — KBD, Fight Caves, Zulrah and Tombs of Amascut

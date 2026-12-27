@@ -1,3 +1,4 @@
+from engine.world import same_area
 from engine.game.npc_display import face_entity
 from api.combat.combat_commons import (
     COMBAT_ACTIVECOMBAT_DELAY, FACE_RESET, NPC_AGGRESSION_RANGE, NPC_MAX_RANGE,
@@ -30,7 +31,8 @@ def process_aggression(server, npc_combat, session, st, tick):
 
     player_level = session.player_info_state.combat_level or combat_level(session.stats)
     world = server.npc_world
-    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, NPC_AGGRESSION_RANGE):
+    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, NPC_AGGRESSION_RANGE,
+                                   area=getattr(session, "private_area", None)):
         if npc.dead or npc.targeting is not None or npc.target_index is not None or npc.escaping:
             continue
         card = npc_combat.file_cards.get(npc.type_id)
@@ -78,6 +80,8 @@ def process_retaliates(server, npc_combat, session, st, tick):
 
 
 def engage(npc_combat, session, st, npc, defs, tick, *, escape=False, explicit=False):
+    if not same_area(session, npc):
+        return
     first_swing = tick if explicit and npc.targeting is not None else tick + defs.attackrate // 2
     if not escape:
         _ensure_npc_hp(npc_combat, npc)

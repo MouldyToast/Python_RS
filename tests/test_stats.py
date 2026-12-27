@@ -190,7 +190,7 @@ class PlayerStatsTests(unittest.TestCase):
     def test_blocked_hit_still_shows_zero_splat_without_repeating_hp(self):
         self.player.varps = Mock(get_varbit=lambda _: 1)
         server = Mock()
-        npc = server.npc_world.get.return_value = Mock(index=1, dead=False, hp=10)
+        npc = server.npc_world.get.return_value = Mock(index=1, dead=False, hp=10, private_area=None)
         state = CombatState(incoming_hits=[IncomingHit(npc, 4, 10)])
         apply_incoming_hits(server, self.player, state, 10)
         self.assertEqual(self.player.hp, 10)

@@ -8,6 +8,7 @@ __all__ = [
     "npc_style_rolls",
 ]
 
+from engine.routefinder.collision_map import collision_for
 import logging
 import random
 
@@ -16,7 +17,7 @@ from engine.game.npc_world import is_npc_frozen, npc_effective_level
 from api.areas.multiway import npc_in_multiway
 from api.bosses.runtime.boss_fx import send_npc_projectile
 from api.combat.combat_position import edge_distance
-from engine.world import current_world
+from engine.world import current_world, same_area
 
 from api.combat.combat_commons import defend_anim_data
 from api.combat.combat_commons import (
@@ -72,7 +73,7 @@ def process_player_retaliate(server, equipment, npc_combat,
     if session.interaction is not None or session.target_x >= 0:
         return
     target = due[-1]
-    if not target.is_present(server.npc_world, session.cur_level):
+    if not same_area(session, target.npc) or not target.is_present(server.npc_world, session.cur_level):
         return
     npc = target.npc
     weapon = session.worn[WEARPOS_RIGHTHAND]
@@ -120,7 +121,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         if npc.targeting is not None and not npc.targeting.allows(npc, session):
             disengage(st, npc)
             continue
-        if npc.level != session.cur_level:
+        if npc.level != session.cur_level or not same_area(session, npc):
             disengage(st, npc)
             continue
         defs = npc_combat.get(npc.type_id)
@@ -136,7 +137,7 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
         # check above (rsmod BoundValidator.touches with the roles
         # swapped).
         size = npc.size
-        collision = server.npc_world.collision
+        collision = collision_for(npc, server.npc_world.collision)
         if bounds_collide(npc.cur_x, npc.cur_z, px, pz, size, size, 1, 1):
             if not npc.movement_locked:
                 if not npc.under_player:
@@ -146,7 +147,9 @@ def npc_combat_tick(server, equipment, npc_combat, session, st, tick):
                 continue
         npc.under_player = False
         if npc.movement_locked:
-            pass  # stationary — skip range/reach, fall through to swing
+            area = getattr(npc, "private_area", None)
+            if area and area.spec.attack_distance and edge_distance(session, npc) > area.spec.attack_distance:
+                continue
         elif defs.attack_style in ("ranged", "magic"):
             if edge_distance(session, npc) > defs.attack_range:
                 _npc_chase_step(server, session, npc, tick)

@@ -8,7 +8,7 @@ __all__ = [
 
 from engine.world import current_world
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from engine.game.zone_updates import zone_key
 
@@ -36,8 +36,11 @@ class GroundObj:
     # A targeted delivery does not change which stack is registered as public.
     recipients: frozenset[str] | None = None
 
-    def visible_to(self, username):
-        return (self.receiver in ("", username)
+    area: object = None
+    fired: bool = False
+
+    def visible_to(self, username, area=None):
+        return (self.area is area and self.receiver in ("", username)
                 and (self.recipients is None or username in self.recipients))
 
     @property
@@ -50,7 +53,8 @@ class GroundObj:
 # ───────────────────────────────────────────────────────────────
 
 class GroundObjRegistry:
-    def __init__(self):
+    def __init__(self, obj_types=None):
+        self.obj_types = obj_types or {}
         self.world = current_world()
         self._objs = {}       # (x, z, level) → [GroundObj, ...]
         self._by_uid = {}     # uid → GroundObj (fast removal)
@@ -61,17 +65,36 @@ class GroundObjRegistry:
     # ---- storage ----------------------------------------------------
 
     def add(self, obj_id, count, x, z, level=0,
-            receiver="", despawn_ticks=-1, tick=0, *, meta=None, op_flags=0xFF, recipients=None):
+            receiver="", despawn_ticks=-1, tick=0, *, meta=None, op_flags=0xFF, recipients=None,
+            area=None, fired=False):
         """Create a ground item, store it, return the GroundObj.
 
         despawn_ticks is RELATIVE (ticks from now); stored absolute.
         -1 = never expires server-side (client gets 0xFFFF).
         """
+        if area is not None:
+            if area.destroyed:
+                return None
+            if despawn_ticks < 0:
+                despawn_ticks = area.spec.ground_lifetime
+            definition = self.obj_types.get(obj_id)
+            if definition and (definition.stackable or definition.certtemplate > 0):
+                for item in self._objs.get((x, z, level), ()):
+                    if (item.area is area and item.receiver == receiver and item.recipients == recipients
+                            and item.obj_id == obj_id and item.meta == meta and item.fired == fired
+                            and item.op_flags == op_flags and item.despawn_tick - item.spawn_tick == despawn_ticks
+                            and item.count + count <= 2_147_483_647):
+                        self.world.zone_updates.queue_obj("obj_del", replace(item))
+                        item.count += count
+                        item.spawn_tick = tick
+                        item.despawn_tick = tick + despawn_ticks
+                        self.world.zone_updates.queue_obj("obj_add", item)
+                        return item
         gobj = GroundObj(
             obj_id=obj_id, count=count, x=x, z=z, level=level,
             receiver=receiver, spawn_tick=tick,
             despawn_tick=(tick + despawn_ticks) if despawn_ticks >= 0 else -1,
-            uid=self._next_uid, meta=meta, op_flags=op_flags, recipients=recipients,
+            uid=self._next_uid, area=area, fired=fired, meta=meta, op_flags=op_flags, recipients=recipients,
         )
         self._next_uid += 1
         self._objs.setdefault(gobj.coord_key, []).append(gobj)
@@ -103,32 +126,38 @@ class GroundObjRegistry:
             self.world.zone_updates.discard_obj(gobj)
         return True
 
-    def find_at(self, x, z, level=0):
+    def find_at(self, x, z, level=0, *, area=None):
         """All ground items on a tile (copy — safe to mutate registry
         while iterating the result)."""
-        return list(self._objs.get((x, z, level), ()))
+        return [obj for obj in self._objs.get((x, z, level), ()) if obj.area is area]
 
-    def find(self, obj_id, x, z, level=0, receiver=""):
+    def find(self, obj_id, x, z, level=0, receiver="", *, area=None):
         """Find a specific item type at a tile.  receiver="" matches
         public items only; pass a username to match private ones."""
         for gobj in self._objs.get((x, z, level), ()):
-            if gobj.obj_id == obj_id and gobj.receiver == receiver:
+            if gobj.area is area and gobj.obj_id == obj_id and gobj.receiver == receiver:
                 return gobj
         return None
 
-    def find_visible(self, obj_id, x, z, level, username):
+    def find_visible(self, obj_id, x, z, level, username, *, area=None):
         """Resolve the player's private stack first, then a public stack."""
         objects = self._objs.get((x, z, level), ())
         for receiver in (username, ""):
             for obj in objects:
-                if obj.obj_id == obj_id and obj.receiver == receiver and obj.visible_to(username):
+                if obj.obj_id == obj_id and obj.receiver == receiver and obj.visible_to(username, area):
                     return obj
         return None
 
-    def is_visible(self, gobj, level, username):
+    def is_visible(self, gobj, level, username, *, area=None):
         return (self._by_uid.get(gobj.uid) is gobj
                 and gobj.level == level
-                and gobj.visible_to(username))
+                and gobj.visible_to(username, area))
+
+    def clear_private(self, area):
+        self._scheduled_drops[:] = [drop for drop in self._scheduled_drops if drop.area is not area]
+        for obj in tuple(self._by_uid.values()):
+            if obj.area is area:
+                self.delete(obj, notify=False)
 
     def clear_area(self, x_min, z_min, x_max, z_max, level=None):
         """Drop all registry state inside a rectangle (inclusive).
@@ -152,9 +181,9 @@ class GroundObjRegistry:
                         f"({x_min},{z_min})..({x_max},{z_max})")
         return removed
 
-    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta, *, count=1):
+    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta, *, count=1, area=None):
         self._scheduled_drops.append(GroundObj(
-            obj_id, count, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta))
+            obj_id, count, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta, area=area))
 
     def tick(self, current_tick):
         """Retire due work before publishing any landings or expiring stacks."""
@@ -167,7 +196,7 @@ class GroundObjRegistry:
         self._scheduled_drops = waiting
         for drop in due:
             self.add(drop.obj_id, drop.count, *drop.coord_key, receiver=drop.receiver,
-                     tick=current_tick, meta=drop.meta)
+                     tick=current_tick, meta=drop.meta, area=drop.area, fired=True)
         expired = [g for g in self._by_uid.values()
                    if g.despawn_tick >= 0 and current_tick >= g.despawn_tick]
         for gobj in expired:

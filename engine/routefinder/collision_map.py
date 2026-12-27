@@ -135,3 +135,29 @@ class CollisionFlagMap:
     @property
     def zone_count(self):
         return len(self._zones)
+
+
+class PrivateCollision(CollisionFlagMap):
+    """Sparse private clipping. Only the first write inherits the real tile's flags."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base = base
+        self.clips = {}
+
+    def get_static(self, x, z, level):
+        mask = self.clips.get((x, z, level))
+        if mask is not None:
+            return mask
+        return self.base.get_static(x, z, level) if self.base is not None else 0
+
+    def set(self, x, z, level, mask):
+        self.clips[x, z, level] = mask
+
+    def add(self, x, z, level, mask):
+        self.set(x, z, level, self.get_static(x, z, level) | mask)
+
+
+def collision_for(actor, base):
+    area = getattr(actor, "private_area", None)
+    return area.loc_world.collision if area is not None else base

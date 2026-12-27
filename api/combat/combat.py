@@ -1,3 +1,4 @@
+from engine.world import same_area
 import logging
 import os
 from pathlib import Path
@@ -98,7 +99,7 @@ class CombatSystem:
         state = getattr(player, "combat", None)
         if state is None or state.dying_ticks >= 0 or not getattr(player, "logged_in", True):
             return False
-        if npc is None or npc.dead or world.get(npc.index) is not npc:
+        if npc is None or npc.dead or not same_area(player, npc) or world.get(npc.index) is not npc:
             return False
         if npc.targeting is not None and not npc.targeting.allows(npc, player):
             return False

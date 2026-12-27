@@ -68,6 +68,10 @@ class GameCycle:
         """Advance one production cycle without waiting for the scheduler."""
         with world_scope(self.world):
             self.loc_world.begin_cycle(self.tick + 1)
+            if self.world.instance_manager is not None:
+                for area in self.world.instance_manager.sessions.values():
+                    if area.loc_world is not None:
+                        area.loc_world.begin_cycle(self.tick + 1)
             if self.bus is not None:
                 self.bus.publish_unbound("start_cycle", tick=self.tick)
             active = await self._pre_tick()

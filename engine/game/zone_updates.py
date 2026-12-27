@@ -10,9 +10,16 @@ class ZoneUpdateQueue:
     def __init__(self):
         self.pending = []
 
+    def discard_area(self, area):
+        self.pending[:] = [event for event in self.pending if event[2].get("area") is not area]
+
     def queue_obj(self, kind, obj):
+        if obj.area is not None and kind == "obj_add":
+            # An item can merge again before this tick is delivered.
+            from dataclasses import replace
+            obj = replace(obj)
         self.pending.append((zone_key(*obj.coord_key), kind, {
-            "x": obj.x, "z": obj.z, "obj": obj,
+            "x": obj.x, "z": obj.z, "obj": obj, "area": obj.area,
         }))
 
     def discard_obj(self, obj):
@@ -20,34 +27,34 @@ class ZoneUpdateQueue:
         self.pending = [event for event in self.pending if event[2].get("obj") is not obj]
 
     def queue_sound(self, x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
-                    limit_range=True):
+                    limit_range=True, area=None):
         broadcast_radius = max(15, radius + 1)
         listeners = {id(v) for v in viewers if v.cur_level == level and (
             not limit_range or max(abs(v.cur_x - x), abs(v.cur_z - z)) <= broadcast_radius)}
         if listeners:
             self.pending.append((zone_key(x, z, level), "sound", {
                 "x": x, "z": z, "level": level, "sound_id": sound_id,
-                "listeners": listeners, "radius": radius, "delay": delay, "drop_off": drop_off,
+                "listeners": listeners, "area": area, "radius": radius, "delay": delay, "drop_off": drop_off,
             }))
 
-    def queue_loc_del(self, x, z, level, shape, angle):
+    def queue_loc_del(self, x, z, level, shape, angle, *, area=None):
         self.pending.append((zone_key(x, z, level), 'loc_del', {
-            'x': x, 'z': z, 'level': level,
+            'x': x, 'z': z, 'level': level, 'area': area,
             'shape': shape, 'angle': angle,
         }))
 
-    def queue_loc_add(self, loc_id, x, z, level, shape, angle):
+    def queue_loc_add(self, loc_id, x, z, level, shape, angle, *, area=None):
         self.pending.append((zone_key(x, z, level), 'loc_add', {
-            'loc_id': loc_id, 'x': x, 'z': z, 'level': level,
+            'loc_id': loc_id, 'x': x, 'z': z, 'level': level, 'area': area,
             'shape': shape, 'angle': angle,
         }))
 
-    def queue_loc_anim(self, x, z, level, shape, angle, seq_id):
+    def queue_loc_anim(self, x, z, level, shape, angle, seq_id, *, area=None):
         """Transient LOC_ANIM (rope swings etc.) — correctly never
         joins LocWorld._changes: an anim that played thirty seconds
         ago must not re-fire for a late joiner."""
         self.pending.append((zone_key(x, z, level), 'loc_anim', {
-            'x': x, 'z': z, 'level': level,
+            'x': x, 'z': z, 'level': level, 'area': area,
             'shape': shape, 'angle': angle, 'seq_id': seq_id,
         }))
 

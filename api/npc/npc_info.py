@@ -24,14 +24,14 @@ class NpcInfoState:
     def tracks(self, npc):
         return self.identities.get(npc.index) == (npc.life_id, npc.type_id)
 
-    def encode_tick(self, player_x, player_z, player_level, npc_world, *, pending=None, browser_tick=None):
+    def encode_tick(self, player_x, player_z, player_level, npc_world, *, pending=None, browser_tick=None, area=None):
         """Build this player's NPC info payload for the current tick.
 
         Returns the payload and the small or large packet for this revision.
         """
         rd = self.render_distance
         in_range = npc_world.npcs_in_range(player_x, player_z,
-                                           player_level, rd)
+                                           player_level, rd, area=area)
         visible = {npc.index: npc for npc in in_range}
 
         # Keep wire slot order. A missing entry denotes removal, including
@@ -111,4 +111,4 @@ def encode_npc_info_for(session, npc_world,
         at_x if at_x is not None else session.cur_x,
         at_z if at_z is not None else session.cur_z,
         at_level if at_level is not None else session.cur_level,
-        npc_world, pending=pending, browser_tick=browser_tick)
+        npc_world, pending=pending, browser_tick=browser_tick, area=getattr(session, "private_area", None))

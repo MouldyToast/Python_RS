@@ -88,7 +88,7 @@ def _secondaries(world, session, primary):
     tiles = {(x + dx * step, z + dz * step)
              for x, z in _footprint(primary) for step in range(3)}
     candidates = [
-        npc for npc in world.npcs_in_range(tx, tz, primary.level, distance=size + 8)
+        npc for npc in world.npcs_in_range(tx, tz, primary.level, distance=size + 8, area=getattr(primary, "private_area", None))
         if npc.index != primary.index and not npc.dead
         and (npc.max_hp <= 0 or npc.hp > 0) and npc.defn is not None
         and any(op.lower() == "attack" for op in npc.defn.ops.values() if op)

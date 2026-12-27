@@ -240,7 +240,7 @@ def _busy(b):
 
 def _try_fight(b, server, bus):
     npcs = server.npc_world.npcs_in_range(
-        b.cur_x, b.cur_z, b.cur_level, NPC_SEARCH_RANGE)
+        b.cur_x, b.cur_z, b.cur_level, NPC_SEARCH_RANGE, area=getattr(b, "private_area", None))
     random.shuffle(npcs)
     for npc in npcs:
         # start_npc_attack returns False when the npc has no Attack op or

@@ -17,6 +17,7 @@ def prepare_player_info(player, registry):
     """Publish the same movement and appearance state for players and bots."""
     info = player.player_info_state
     info._cur_x, info._cur_z, info._cur_level = player.cur_x, player.cur_z, player.cur_level
+    info.private_area = getattr(player, "private_area", None)
     info._running = player.running
     info._root_x, info._root_z, _ = root_position(player)
     registry.update_position(player.player_index, player.cur_level, player.cur_x, player.cur_z)

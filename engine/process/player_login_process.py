@@ -331,6 +331,12 @@ class PlayerLoginProcess:
                 loaded_save["cur_z"] = login_z
                 loaded_save["cur_level"] = login_level
 
+        from engine.world import current_world
+        manager = current_world().instance_manager
+        if manager is not None:
+            login_x, login_z, login_level = manager.login_position(login_x, login_z, login_level)
+            if loaded_save:
+                loaded_save.update(cur_x=login_x, cur_z=login_z, cur_level=login_level)
         await self.build_area.initialize(session, login_x, login_z, login_level,
                                          self.player_registry)
 

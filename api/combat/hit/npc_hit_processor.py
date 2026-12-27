@@ -8,7 +8,7 @@ import logging
 from engine.game.npc_activity import mark_pending
 from engine.game.npc_display import show_headbar, show_hitmark
 
-from engine.world import current_world
+from engine.world import current_world, same_area
 from api.combat.combat_commons import (
     ANIM_PRIO_DEFEND, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS, HITMARK_REGULAR_DAMAGE,
     HITMARK_ZERO_DAMAGE,
@@ -30,13 +30,17 @@ def apply_pending_hits(server, npc_combat, seq_durations,
             remaining.append(hit)
             continue
         npc = world.get(hit.target_index)
-        if npc is None or npc.dead or not hit.targets(npc):
+        if npc is None or npc.dead or not hit.targets(npc) or not same_area(session, npc):
             continue
         if hit.defend_on_impact and npc.hp > hit.damage:
             block_anim = npc_combat.get(npc.type_id).block_anim
             if block_anim >= 0:
                 _play_npc_anim(st, npc, block_anim, ANIM_PRIO_DEFEND)
-        if hit.splash:
+        if hit.blocked_on_launch is not None:
+            rolls = (0,) if hit.splash else (hit.damage, *hit.extra_splats)
+            splats = _land_splats(npc_combat, seq_durations, session, st, npc, rolls,
+                                  blocked=hit.blocked_on_launch)
+        elif hit.splash:
             splats = (0,)
         elif hit.extra_splats:
             splats = _land_splats(npc_combat, seq_durations, session, st, npc,
@@ -70,8 +74,10 @@ def land_hit(npc_combat, seq_durations, session, st, npc, damage, *, toxin_hitma
                         toxin_hitmark=toxin_hitmark)[0]
 
 
-def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hitmark=None):
+def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hitmark=None, blocked=None):
     """Apply every splat of one PendingHit before running its after-hit effects."""
+    if session is not None and not same_area(session, npc):
+        return [0] * len(rolls)
     mark_pending(npc)
     _ensure_npc_hp(npc_combat, npc)
     encounter = current_world().encounters.current(npc)
@@ -80,7 +86,8 @@ def _land_splats(npc_combat, seq_durations, session, st, npc, rolls, *, toxin_hi
         if toxin_hitmark is None and getattr(session, "god_mode", False):
             damage = npc.hp
         elif encounter is not None:
-            damage = 0 if encounter.invulnerable else int(damage * encounter.damage_scale)
+            immune = encounter.invulnerable if blocked is None else blocked
+            damage = 0 if immune else int(damage * encounter.damage_scale)
         damage = min(damage, npc.hp)
         npc.hp -= damage
         applied.append(damage)

@@ -15,7 +15,7 @@ def spotanim_map(session, spot_id, x, z, height=0, delay=0):
             (*map_anim(x, z, spot_id, height, delay), f"MAP_ANIM(spot {spot_id})"),
         ])
         return
-    viewers = _observers_of(x, z, session.cur_level) or (session,)
+    viewers = _observers_of(x, z, session.cur_level, source=session) or (session,)
     spotanim_map_for(viewers, spot_id, x, z, session.cur_level, height=height, delay=delay)
 
 

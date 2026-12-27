@@ -533,6 +533,8 @@ class PlayerInfoState:
         sides and _root == _cur, so two players in one instance see
         each other by plain distance and mainland players never see
         instance coords — the pre-SL6b behaviour, preserved."""
+        if getattr(self, "private_area", None) is not getattr(other, "private_area", None):
+            return False
         if other.local_index == self.local_index or getattr(other, "_update_failed", False):
             return False
         ox = getattr(other, '_cur_x', -1)
@@ -559,6 +561,8 @@ class PlayerInfoState:
         # presence.
         rx = getattr(self, '_root_x', mx)
         rz = getattr(self, '_root_z', mz)
+        if source_boat is None and getattr(self, "_cur_level", 0) != getattr(other, "_cur_level", 0):
+            return False
         return max(abs(rx - ox), abs(rz - oz)) <= self._VIEW_DISTANCE
 
     def _build_appearance(self):

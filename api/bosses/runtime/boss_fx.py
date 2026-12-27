@@ -17,6 +17,8 @@ from engine.game.proj_types import (
 
 
 def send_npc_projectile(session, npc, travel_spot, cfg, *, source_tile=None):
+    if getattr(session, "private_area", None) is not getattr(npc, "private_area", None):
+        return 0
     if source_tile is None:
         src_index, src_x, src_z = npc.index + 1, npc.cur_x, npc.cur_z
         dist = edge_distance(session, npc)

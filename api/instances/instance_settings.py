@@ -1,4 +1,5 @@
 """Shared instance settings. Content registers static source tiles and world exits."""
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 # --- Timing constants (OpenRune InstanceTypes.kt) ----------------------
@@ -58,6 +59,12 @@ class InstanceSettings:
     enter_objects: tuple = ()
     exit_objects: tuple = ()
     record_kill_time: bool = True
+    # Ordinary terrain. A boundary replaces allocation, never implies a palette.
+    boundary: Callable[[int, int, int], bool] | None = None
+    ground_lifetime: int = -1
+    loot_tile: Callable | None = None
+    can_attack: Callable | None = None
+    attack_distance: int | None = None
 
     def counts_as_boss(self, npc):
         return bool(self.boss_npcs) and npc.type_id in self.boss_npcs

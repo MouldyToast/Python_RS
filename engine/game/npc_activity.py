@@ -49,13 +49,18 @@ def active_indices(world, players):
     from engine.process.player_build_area_processor import root_position
 
     regions = set()
+    private = {}
     indices = set()
     for player in players:
         # A queued disconnect retains its slot until the logout phase.
         if not player.logged_in and getattr(player, "_logout_reason", None) is None:
             continue
         distance = getattr(getattr(player, "npc_info_state", None), "render_distance", 0)
-        _mark_regions(regions, *root_position(player), max(64, distance))
+        area = getattr(player, "private_area", None)
+        if area is None:
+            _mark_regions(regions, *root_position(player), max(64, distance))
+        else:
+            _mark_regions(private.setdefault(area, set()), *root_position(player), max(64, distance))
         if getattr(player, "worldentity_ride", None) is not None:
             _mark_regions(regions, player.cur_x, player.cur_z, player.cur_level)
         target = getattr(getattr(player, "_pet", None), "target", None)
@@ -64,6 +69,9 @@ def active_indices(world, players):
 
     for key in regions:
         indices.update(world._region_index.get(key, ()))
+    for area, keys in private.items():
+        for key in keys:
+            indices.update(world._region_index.get((*key, area), ()))
     for boat in live_boats():
         state = boat.state
         if (state.fine_x >> 13, state.fine_z >> 13, state.level) in regions:

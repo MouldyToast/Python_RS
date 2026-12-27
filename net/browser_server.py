@@ -1,6 +1,6 @@
 """Serve the standalone Python_RS browser and its local game WebSocket."""
 
-from engine.world import world_scope
+from engine.world import same_area, world_scope
 import argparse
 import base64
 import asyncio
@@ -538,6 +538,11 @@ def obj_name(game, obj_id):
     return definition.name if definition else f"Item {obj_id}"
 
 
+def ground_target(registry, item, session):
+    return registry.find_visible(item.obj_id, *item.coord_key, session.username,
+                                 area=getattr(session, "private_area", None))
+
+
 def visible_ground_items(game, session):
     registry = game.ground_objs
     ride = getattr(session, "worldentity_ride", None)
@@ -548,7 +553,7 @@ def visible_ground_items(game, session):
             continue
         definition = game.entity_defs.objs.get(item.obj_id)
         primary_take = not definition or (definition.ops.get(3) or "Take").casefold() == "take"
-        target = registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username)
+        target = ground_target(registry, item, session)
         yield {"uid": item.uid, "itemId": item.obj_id, "name": obj_name(game, item.obj_id),
                "count": item.count, "x": item.x, "z": item.z, "level": item.level,
                "opFlags": item.op_flags, "take": primary_take and target is item and current_world == world,
@@ -558,15 +563,16 @@ def visible_ground_items(game, session):
 def ground_item_view(registry, item, session):
     ride = getattr(session, "worldentity_ride", None)
     deck = boat_at(item.x, item.z)
+    area = getattr(session, "private_area", None)
     if deck is None:
         plane = ride[3] if ride else session.cur_level
-        return (registry.is_visible(item, plane, session.username)
+        return (registry.is_visible(item, plane, session.username, area=area)
                 and zone_key(item.x, item.z, item.level) in session.visible_zone_keys), None
     tracker = getattr(session, "we_tracker", None)
     tracked = tracker is not None and tracker.allocations.get(deck.we_index) is deck.allocation
     aboard = ride is not None and ride[0] == deck.we_index
     return ((tracked or aboard) and can_see_boat(session, deck)
-            and registry.is_visible(item, item.level, session.username)), deck.we_index
+            and registry.is_visible(item, item.level, session.username, area=area)), deck.we_index
 
 
 def scenery_vars(varps, selectors):
@@ -671,7 +677,7 @@ def browser_player_position(session, now, game=None, observer=None):
 def browser_npc_slots(session, game, views):
     for index in session.npc_info_state.high_res:
         npc = game.npc_world.get(index)
-        if npc is not None:
+        if npc is not None and same_area(session, npc):
             yield 0, index, npc.type_id, npc
     if views:
         from content.skills.sailing.sailing_defs import BOAT_TYPES
@@ -894,7 +900,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
                     other = game._players.get(index)
-                    if other is None or not other.logged_in or not other.fully_ready:
+                    if other is None or not other.logged_in or not other.fully_ready or not same_area(session, other):
                         continue
                     players.append({"id": index, "name": other.username,
                                     **browser_player_position(other, now, game, session)})
@@ -966,7 +972,7 @@ def visible_browser_npc(session, game, index):
     if type(index) is not int or not 0 < index < 65535 or index not in session.npc_info_state.high_res:
         return None
     npc = game.npc_world.get(index)
-    return npc if npc is not None and session.npc_info_state.tracks(npc) else None
+    return npc if npc is not None and same_area(session, npc) and session.npc_info_state.tracks(npc) else None
 
 
 def visible_browser_obj(session, game, uid, *, for_action=False):
@@ -978,7 +984,9 @@ def visible_browser_obj(session, game, uid, *, for_action=False):
         return None
     visible, world = ground_item_view(registry, item, session)
     ride = getattr(session, "worldentity_ride", None)
-    if not visible or (for_action and (ride[0] if ride else None) != world):
+    if not visible:
+        return None
+    if for_action and ((ride[0] if ride else None) != world or ground_target(registry, item, session) is not item):
         return None
     return item
 
@@ -987,7 +995,7 @@ def visible_browser_player(session, game, index):
     if type(index) is not int or index == session.player_index or index not in session.player_info_state._high_res_set:
         return None
     target = game._players.get(index)
-    return target if target is not None and target.logged_in and target.fully_ready else None
+    return target if target is not None and target.logged_in and target.fully_ready and same_area(session, target) else None
 
 
 async def relay_input(ws, native, session, game, widget_actions=None):
@@ -1233,8 +1241,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             item = visible_browser_obj(session, game, message.get("uid"), for_action=True)
             op = message.get("op")
             if (item is not None and type(op) is int and 1 <= op <= 5
-                    and item.op_flags & (1 << (op - 1))
-                    and game.ground_objs.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is item):
+                    and item.op_flags & (1 << (op - 1))):
                 await native.opobj(op, item.obj_id, item.x, item.z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "obj_examine":
             item = visible_browser_obj(session, game, message.get("uid"))
@@ -1257,10 +1264,8 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
                 await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
-            registry = game.ground_objs
             item = visible_browser_obj(session, game, message["uid"], for_action=True)
-            if (item is None
-                    or registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is not item):
+            if item is None:
                 await send(ws, "item_notice", message="That item is no longer available.")
                 continue
             definition = game.entity_defs.objs.get(item.obj_id)

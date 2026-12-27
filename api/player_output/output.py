@@ -17,7 +17,7 @@ __all__ = [
     "_synth_sound",
 ]
 
-from engine.world import current_world
+from engine.world import current_world, same_area
 import logging
 from engine.game.npc_display import show_sequence
 from net.session_output import send as _send
@@ -75,7 +75,7 @@ def _flush_varps(session):
         _send(session, prot, payload, desc)
 
 
-def _observers_of(x, z, level, *, sessions=None):
+def _observers_of(x, z, level, *, sessions=None, source=None):
     if sessions is None:
         sessions = current_world()._players
     if not sessions:
@@ -83,7 +83,7 @@ def _observers_of(x, z, level, *, sessions=None):
     zone_x, zone_z = x >> 3, z >> 3
     observers = []
     for observer in sessions.values():
-        if not getattr(observer, "fully_ready", False):
+        if not same_area(source, observer) or not getattr(observer, "fully_ready", False):
             continue
         if observer.packet_writer is None or observer.cur_level != level:
             continue
@@ -101,10 +101,11 @@ def _area_sound_at(session, synth_id, radius, delay=0, *, target=None, exclude_a
         x, z, level = session.cur_x, session.cur_z, session.cur_level
     else:
         x, z, level = target.cur_x, target.cur_z, target.level
-    viewers = _observers_of(x, z, level) or (session,)
+    viewers = _observers_of(x, z, level, source=session) or (session,)
     if exclude_actor:
         viewers = (viewer for viewer in viewers if viewer is not session)
-    current_world().zone_updates.queue_sound(x, z, level, synth_id, viewers, radius, delay=delay)
+    current_world().zone_updates.queue_sound(x, z, level, synth_id, viewers, radius, delay=delay,
+                                            area=getattr(session, "private_area", None))
 
 
 def _send_proj_anim(session, travel_spot, cfg, end_time,
@@ -146,6 +147,8 @@ def _send_deck_effect(session, deck, level, packets):
 def _broadcast_proj_anim(session, projectile, *, target=None):
     """Broadcast PROJANIM_SPECIFIC_V5 to observers of the launch tile."""
 
+    if target is not None and not same_area(session, target):
+        return
     packet, payload = effects.projectile(projectile)
     level, src_x, src_z = projectile.start_coord
     from api.sailing.boat_manager import boat_at
@@ -156,7 +159,7 @@ def _broadcast_proj_anim(session, projectile, *, target=None):
     if deck is not None:
         _send_deck_effect(session, deck, level, [(packet, payload, f"PROJANIM(spot {projectile.spotanim})")])
         return
-    observers = _observers_of(src_x, src_z, session.cur_level)
+    observers = _observers_of(src_x, src_z, level, source=session)
     recipients = observers or (session,)
     if target is not None:
         from engine.game.projectile import visible_to
@@ -181,7 +184,7 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
         _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"NPC_SPOTANIM({spot_id} npc {npc_index})")])
         return
     for s in (_observers_of(session.cur_x, session.cur_z,
-                            session.cur_level)
+                            session.cur_level, source=session)
               or (session,)):
         _send(s, packet, payload,
               f"NPC_SPOTANIM({spot_id} npc {npc_index})")
@@ -199,7 +202,7 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
         _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"PLAYER_SPOTANIM({spot_id})")])
         return
     for s in (_observers_of(session.cur_x, session.cur_z,
-                            session.cur_level)
+                            session.cur_level, source=session)
               or (session,)):
         _send(s, packet, payload,
               f"PLAYER_SPOTANIM({spot_id})")

@@ -1,3 +1,4 @@
+from engine.world import same_area
 from api.parsers import sym_resolve
 from engine.events.event_bus import EventBus
 from engine.game.inv import BLANK_OBJECT, InventorySelection
@@ -45,7 +46,7 @@ def on_npc_dialogue(bus, op, npc_id, npc_world, script, *args, max_distance=None
         origin = action_position(session)
 
         def valid():
-            if not target.is_present(npc_world, session.cur_level):
+            if not same_area(session, npc) or not target.is_present(npc_world, session.cur_level):
                 return False
             if max_distance is None:
                 return action_position(session) == origin

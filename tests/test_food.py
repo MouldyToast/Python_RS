@@ -38,7 +38,6 @@ from content.skills.construction.rooms.superior_garden import _pool_drink
 from content.bosses.toa import toa_mechanics, toa_party, toa_scaling
 from content.bosses.toa.instance import ToaInstanceScript
 from content.bosses.vorkath.mechanics import dragon_breath
-from content.bosses.vorkath.spec import REGULAR_BREATH_CAPS, SPECIAL_BREATH_CAPS
 from content.combat.spec_attacks import try_spec_attack
 from content.grand_exchange.item_sets import ItemSetsPlugin
 from content.items.skillcapes import SkillcapePlugin
@@ -924,33 +923,35 @@ class FoodTests(unittest.TestCase):
 
     def test_antifire_caps_with_shields_prayer_and_vorkath_breath(self):
         player = self.player
-        effect = SimpleNamespace(session=player, run=Mock())
+        effect = SimpleNamespace(session=player, run=Mock(), equipment=None, npc=None, defs=None)
 
-        def check_caps(chromatic, metal, ice, regular, special):
+        def check_caps(chromatic, metal, ice, accurate, resisted):
             for kind, cap in ((CHROMATIC, chromatic), (METAL, metal), (WYVERN_ICE, ice)):
                 self.assertEqual(resolve_max_hit(player, kind, 65), cap, kind)
-            with patch("random.randint", side_effect=lambda low, high: high):
-                for caps, cap in ((REGULAR_BREATH_CAPS, regular), (SPECIAL_BREATH_CAPS, special)):
-                    dragon_breath(effect, 393, 157, 156, caps)
+            with patch("random.randint", side_effect=lambda low, high: high), patch(
+                    "content.bosses.vorkath.mechanics.npc_style_rolls", return_value=(1, 1, 1)):
+                for roll, cap in ((0, accurate), (0.99, resisted)):
+                    with patch("random.random", return_value=roll):
+                        dragon_breath(effect, 393, 1466, 156)
                     self.assertEqual(effect.run.call_args.args[0].hit.damage.value, cap)
 
-        check_caps(65, 65, 65, 70, 72)
+        check_caps(65, 65, 65, 75, 45)
         player.varps.set_varbit(4116, 1)
-        check_caps(10, 65, 20, 70, 72)
+        check_caps(10, 65, 20, 25, 25)
         self.inv[3:5] = [(2452, 1), (21978, 1)]
         self.click((3, 2452))
-        check_caps(0, 50, 20, 40, 35)
+        check_caps(0, 50, 20, 15, 15)
         player.varps.set_varbit(4116, 0)
         player.worn[5] = (1540, 1)
-        check_caps(0, 0, 65, 10, 0)
+        check_caps(0, 0, 65, 5, 5)
         self.server.tick = 103
         self.click((4, 21978))
         check_caps(0, 0, 65, 0, 0)
         player.worn[5] = (2890, 1)
-        check_caps(0, 0, 10, 15, 10)
+        check_caps(0, 0, 10, 55, 25)
         self.server.bus.publish_unbound("player_tick", session=player, tick=700)
         player.worn[5] = (8282, 1)
-        check_caps(65, 65, 65, 20, 15)
+        check_caps(65, 65, 65, 15, 15)
 
     def test_salt_expiry_follows_passive_decay_and_preempts_reapplication(self):
         player = self.player
@@ -3515,7 +3516,7 @@ class FoodTests(unittest.TestCase):
             hit.assert_not_called()
         with patch.object(current_world(), "zone_updates") as queue:
             self.toa._clear_zebak_hazards(instance, hazards)
-            queue.queue_loc_del.assert_called_once_with(x + 1, z, 0, 10, 0)
+            queue.queue_loc_del.assert_called_once_with(x + 1, z, 0, 10, 0, area=None)
         self.assertEqual(world.remaining_ticks(x, z, 0, 10), 7)
         self.assertTrue(current.remove())
 

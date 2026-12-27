@@ -174,7 +174,7 @@ class GameServer(WorldState):
         # OBJ_DEL wire. Before script startup so api/obj_plugin/obj_take.py
         # can read server.ground_objs at startup.
         from engine.game.ground_obj import GroundObjRegistry
-        self.ground_objs = GroundObjRegistry()
+        self.ground_objs = GroundObjRegistry(self.obj_types)
         self.instance_regions.ground_objs = self.ground_objs
 
         # World multiway (multi-combat) areas — polygon index from

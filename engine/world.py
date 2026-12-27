@@ -8,6 +8,11 @@ from api.skills.skill_xp import InvisibleLevels, XpModifiers
 from engine.game.zone_updates import ZoneUpdateQueue
 
 
+def same_area(first, second):
+    """Deck actors share root visibility. Only ordinary private areas separate actors."""
+    return getattr(first, "private_area", None) is getattr(second, "private_area", None)
+
+
 class WorldState:
     def __init__(self):
         self._players = {}

@@ -1,5 +1,6 @@
 __all__ = ["CampfirePlugin"]
 
+from engine.game.loc_world import locs_for
 import logging
 
 from api.parsers.sym_resolve import load_sym_names, resolve_sym
@@ -171,14 +172,14 @@ class CampfirePlugin(PluginScript):
                 best = clog
         return best
 
-    def _campfire_remaining(self, x, z, level):
+    def _campfire_remaining(self, x, z, level, session=None):
         from content.skills.firemaking.campfire_defs import CAMPFIRE_LOC_SHAPE, CAMPFIRE_MAX_TICKS
-        remaining = self.server.loc_world.remaining_ticks(x, z, level, CAMPFIRE_LOC_SHAPE)
+        remaining = locs_for(session, self.server.loc_world).remaining_ticks(x, z, level, CAMPFIRE_LOC_SHAPE)
         return CAMPFIRE_MAX_TICKS if remaining is None else remaining
 
-    def _campfire_nearby(self, x, z, level, min_dist):
+    def _campfire_nearby(self, x, z, level, min_dist, session=None):
         """True if any campfire loc exists within min_dist tiles."""
-        lworld = self.server.loc_world
+        lworld = locs_for(session, self.server.loc_world)
         for dx in range(-min_dist, min_dist + 1):
             for dz in range(-min_dist, min_dist + 1):
                 locs = lworld.dynamic_locs_at(x + dx, z + dz, level)
@@ -225,7 +226,7 @@ class CampfirePlugin(PluginScript):
         fire_level = session.cur_level
 
         if self._campfire_nearby(fire_x, fire_z, fire_level,
-                                 CAMPFIRE_MIN_DISTANCE):
+                                 CAMPFIRE_MIN_DISTANCE, session=session):
             mes(session, MSG_NEARBY)
             return
 
@@ -234,7 +235,7 @@ class CampfirePlugin(PluginScript):
             return
 
         inv = _get_inv(session)
-        fire = self.server.loc_world.capture_loc(fire_x, fire_z, fire_level, info["id"])
+        fire = locs_for(session, self.server.loc_world).capture_loc(fire_x, fire_z, fire_level, info["id"])
         if fire is None or not inv_has(inv, clog.obj_id) or not fire.remove():
             return
         inv_remove(inv, clog.obj_id, 1)
@@ -243,15 +244,15 @@ class CampfirePlugin(PluginScript):
         # Place the campfire
         self._spawn_campfire(fire_x, fire_z, fire_level,
                              campfire_loc_id, CAMPFIRE_LOC_SHAPE, CAMPFIRE_LOC_ROTATION,
-                             max(clog.initial_ticks, 1))
+                             max(clog.initial_ticks, 1), session=session)
 
     def _spawn_campfire(self, x, z, level, loc_id, shape, angle,
-                        duration):
+                        duration, session=None):
         from content.skills.firemaking.campfire_defs import (
             CAMPFIRE_MAX_TICKS,
         )
         duration = max(1, min(duration, CAMPFIRE_MAX_TICKS))
-        place_fire(self.server, x, z, level, loc_id, shape, angle, duration, self._ashes_id)
+        place_fire(self.server, x, z, level, loc_id, shape, angle, duration, self._ashes_id, area=getattr(session, "private_area", None))
 
     def _on_tend_menu(self, session=None, info=None, **_):
         """Op1 (Tend-to): pick best log, start tending."""
@@ -293,7 +294,7 @@ class CampfirePlugin(PluginScript):
         loc_id = info["id"]
         if loc_id not in self._campfire_loc_ids:
             return
-        fire = self.server.loc_world.capture_loc(info["x"], info["z"], session.cur_level, loc_id)
+        fire = locs_for(session, self.server.loc_world).capture_loc(info["x"], info["z"], session.cur_level, loc_id)
         if fire is None:
             return
         production_task.start(session, "_campfire_tend_task",
@@ -335,7 +336,7 @@ class CampfirePlugin(PluginScript):
             STATUS_MESSAGES,
         )
         remaining = self._campfire_remaining(
-            info["x"], info["z"], session.cur_level)
+            info["x"], info["z"], session.cur_level, session=session)
         for threshold, message in STATUS_MESSAGES:
             if remaining <= threshold:
                 mes(session, message)

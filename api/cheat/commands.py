@@ -540,7 +540,7 @@ def cmd_obj(session, server, args):
     count = _int(args[1], "count") if len(args) > 1 else 1
     server.ground_objs.add(
         obj_id, count, session.cur_x, session.cur_z,
-        tick=server.tick, recipients=frozenset({session.username}))
+        tick=server.tick, recipients=frozenset({session.username}), area=session.private_area)
     _, by_id = _sym(server, "obj.sym")
     _msg(session, f"Dropped {count}x {by_id.get(obj_id, obj_id)} "
                   f"at ({session.cur_x}, {session.cur_z}).")
@@ -549,8 +549,7 @@ def cmd_obj(session, server, args):
 @command("delobj", help="Delete all ground items on your tile")
 def cmd_delobj(session, server, args):
     reg = server.ground_objs
-    objs = reg.find_at(session.cur_x, session.cur_z,
-                       getattr(session, "cur_level", 0))
+    objs = reg.find_at(session.cur_x, session.cur_z, session.cur_level, area=session.private_area)
     if not objs:
         raise CommandError("No ground items on this tile")
     for gobj in objs:
@@ -586,7 +585,11 @@ def cmd_npc(session, server, args):
         raise CommandError("NPC world not loaded")
     spawned = 0
     for _ in range(count):
-        spawned += world.spawn(npc_id, session.cur_x, session.cur_z, 0) is not None
+        if area := getattr(session, "private_area", None):
+            npc = server.instance_manager.npcs.spawn_at(area, npc_id, session.cur_x, session.cur_z)
+        else:
+            npc = world.spawn(npc_id, session.cur_x, session.cur_z, 0)
+        spawned += npc is not None
     _, by_id = _sym(server, "npc.sym")
     _msg(session, f"Spawned {spawned}x {by_id.get(npc_id, npc_id)} "
                   f"(picked up by NPC_INFO next tick).")

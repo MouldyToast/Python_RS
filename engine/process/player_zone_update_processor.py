@@ -17,9 +17,11 @@ class PlayerZoneUpdateProcessor:
     def process(self, session, tick=0):
         # Deck events are sent separately in entity context.
         cur = zone_key(*root_position(session))
-        if cur != session.last_processed_zone:
+        area = getattr(session, "private_area", None)
+        changed = getattr(session, "replayed_area", None) is not area
+        if changed or cur != session.last_processed_zone:
             curr_zones = self._visible_zones(session, cur)
-            new_zones = curr_zones - session.visible_zone_keys
+            new_zones = curr_zones if changed else curr_zones - session.visible_zone_keys
             for zk in sorted(new_zones):
                 self._send_zone_reset(session, zk)
                 self._send_zone_persistent(session, zk, tick)
@@ -28,6 +30,7 @@ class PlayerZoneUpdateProcessor:
             session.visible_zone_keys = curr_zones
         else:
             self._send_transient(session, session.visible_zone_keys, tick)
+        session.replayed_area = area
         session.last_processed_zone = cur
 
     def clear_pending_zone_updates(self):
@@ -63,7 +66,7 @@ class PlayerZoneUpdateProcessor:
     def _send_zone_persistent(self, session, zk, tick=0):
         """Replay LocWorld._changes filtered to one zone. Follows the
         zone reset, restoring the zone's current dynamic state."""
-        for (x, z, level, layer), entry in self.loc_world.visual_changes(zk):
+        for (x, z, level, layer), entry in _lw.locs_for(session, self.loc_world).visual_changes(zk):
             if entry is None or zone_key(x, z, level) != zk:
                 continue
             if entry.get("deleted"):
@@ -80,7 +83,7 @@ class PlayerZoneUpdateProcessor:
 
     @staticmethod
     def _send_obj(session, obj, kind, tick):
-        if not obj.visible_to(session.username):
+        if not obj.visible_to(session.username, getattr(session, "private_area", None)):
             return
         if kind == "obj_del":
             packet = zone_codecs.obj_del(obj.obj_id, obj.count, *obj.coord_key)
@@ -98,7 +101,7 @@ class PlayerZoneUpdateProcessor:
         build-area + level check: the visible set is built at the
         session's level and clipped to their build area."""
         for zkey, kind, p in self.world.zone_updates.pending:
-            if zkey not in zones:
+            if zkey not in zones or p.get("area") is not getattr(session, "private_area", None):
                 continue
             if kind == 'loc_del':
                 _lw._send_loc_del_to(session, p['x'], p['z'], p['level'],

@@ -1,5 +1,6 @@
 __all__ = ["FiremakingPlugin"]
 
+from engine.game.loc_world import locs_for
 import logging
 import random
 
@@ -138,11 +139,11 @@ class FiremakingPlugin(PluginScript):
                 return tool_id, tool
         return None, None
 
-    def _tile_has_loc_type(self, x, z, level, shape):
+    def _tile_has_loc_type(self, session, x, z, level, shape):
         """Check if any loc with the given shape exists on a tile.
         Mirrors OpenRune World.getObjectWithType(location, type).
         Checks dynamic changes first, then static placements."""
-        lworld = self.server.loc_world
+        lworld = locs_for(session, self.server.loc_world)
         layer = lworld._shape_to_layer(shape)
         # Dynamic change on this layer?
         entry = lworld._changes.get((x, z, level, layer))
@@ -164,12 +165,12 @@ class FiremakingPlugin(PluginScript):
     def _can_light_here(self, session, x, z, level):
         """True if a fire can be placed at (x, z, level)."""
         # No loc of type 10 or 11 already on the tile
-        if self._tile_has_loc_type(x, z, level, 10):
+        if self._tile_has_loc_type(session, x, z, level, 10):
             return False
-        if self._tile_has_loc_type(x, z, level, 11):
+        if self._tile_has_loc_type(session, x, z, level, 11):
             return False
         # Tile must not be fully blocked for walk
-        collision = self.server.loc_world.collision
+        collision = locs_for(session, self.server.loc_world).collision
         flag = collision.get(x, z, level)
         # Full block = 0x200000 (BLOCK_WALK in collision_flags).
         # But fires have blockwalk=no, so we just need the tile itself
@@ -235,7 +236,7 @@ class FiremakingPlugin(PluginScript):
         gobj = get_ground_objs().add(
             log.obj_id, 1, x, z, level=level,
             receiver=getattr(session, "username", ""),
-            despawn_ticks=200,
+            despawn_ticks=200, area=getattr(session, "private_area", None),
             tick=self.server.tick,
         )
 
@@ -278,14 +279,14 @@ class FiremakingPlugin(PluginScript):
 
         x, z, level = gobj.coord_key
         registry = get_ground_objs()
-        if not registry.delete(gobj):
+        if gobj.area is not getattr(session, "private_area", None) or not registry.delete(gobj):
             return
 
         place_fire(self.server, x, z, level, log.fire_loc_id, FIRE_LOC_TYPE,
-                   FIRE_LOC_ROTATION, FIRE_DURATION_TICKS, self._ashes_id)
+                   FIRE_LOC_ROTATION, FIRE_DURATION_TICKS, self._ashes_id, area=gobj.area)
 
         if not is_frozen(session.combat, tick):
-            step_away(session, self.server.loc_world.collision, directions=((-1, 0), (1, 0), (0, 1), (0, -1)))
+            step_away(session, locs_for(session, self.server.loc_world).collision, directions=((-1, 0), (1, 0), (0, 1), (0, -1)))
         session.player_info_state.set_face_square(x, z)
 
         # Award XP

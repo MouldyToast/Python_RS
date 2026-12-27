@@ -1,3 +1,4 @@
+from engine.world import same_area
 from api.player.actions import replace_action
 from engine.game.inv import INV_INVENTORY
 from engine.game.movement import clear_route, set_route
@@ -9,7 +10,7 @@ INVENTORY_COMPONENT = 149 << 16
 
 def visible_player(session, players, index):
     target = players.get(index) if players is not None else None
-    if (target is not None and target is not session and target.logged_in and target.fully_ready
+    if (target is not None and target is not session and same_area(session, target) and target.logged_in and target.fully_ready
             and target.cur_level == session.cur_level and index in session.player_info_state._high_res_set):
         return target
     return None
@@ -81,6 +82,8 @@ def resolve_op(bus, kind, op, type_id, op_text):
 
 
 def start_npc_op(session, npc, world, bus, op, op_text, info, *, client_request=False):
+    if not same_area(session, npc):
+        return False
     event, key = resolve_op(bus, "npc", op, npc.type_id, op_text)
     if event is None:
         return False
@@ -98,6 +101,8 @@ def inventory_source_matches(session, info):
 
 
 def start_npc_use(session, npc, world, bus, info):
+    if not same_area(session, npc):
+        return False
     event, key = "npc_u_specific", bus.compose_key(npc.type_id, info["obj"])
     if not bus.contains(event, key):
         event, key = "npc_u", npc.type_id
@@ -116,7 +121,7 @@ def _queue_npc_op(session, npc, world, op, event, key, info, *, attack, client_r
     target = NpcTarget(npc)
 
     def present():
-        return (target.is_present(world, session.cur_level)
+        return (same_area(session, npc) and target.is_present(world, session.cur_level)
                 and (op != "t" or inventory_source_matches(session, info)))
 
     session.follow_target = None
