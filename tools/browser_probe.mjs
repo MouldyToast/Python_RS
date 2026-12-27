@@ -332,14 +332,14 @@ export class PageProbe extends Metrics {
         frame.limit = limit;
         return frame;
     }
-    frame(frame, time, start, next, fps) {
+    frame(frame, time, start, fps) {
         const state = start === undefined ? "paced" : this.frameState ?? "other";
         this.frameState = undefined;
         const rendered = frame.active && state === "draw";
         const spacing = rendered && frame.previous !== undefined ? time - frame.previous : undefined;
         if (rendered) frame.previous = time;
         this.event("frame", {state, gap: frame.gap, active: frame.active, spacing, limit: frame.limit,
-            cpu: start === undefined ? undefined : now() - start, idle: next > time, fps});
+            cpu: start === undefined ? undefined : now() - start, fps});
     }
     settings(renderer, gl, backend, textureSize, smoothTerrain) {
         const ext = gl.getExtension("WEBGL_debug_renderer_info");

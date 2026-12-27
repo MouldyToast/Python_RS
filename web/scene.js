@@ -5,7 +5,6 @@ import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./ren
 import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
 import { getCollisionFlagAt } from "./render/render/collision.js";
 import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
-import {isForcedMovementActive, isPlayerMoving} from "./game/ecs/PlayerEcs.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
 import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
@@ -158,7 +157,7 @@ export function sceneUploadQueue(requestFrame = requestAnimationFrame, cancelFra
 
 function drawScene(renderer, center, assets, position, readSquare, signal, worker, sceneryVars, npcEcs, clientState, disposeScene, hasTerrain) {
     const { canvas } = renderer;
-    const frameScheduler = renderer.createFrameScheduler(animate);
+    const frameScheduler = renderer.createFrameScheduler(now => renderer.render(frameHost, now));
     const scheduleDraw = frameScheduler.schedule;
     let refreshMapGrid = false;
     function refreshMapWindow() {
@@ -684,7 +683,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             } else if (!action && buffer && placeActor(offset, heading, planes, buffer)) {
                 drawPose(layouts.get(buffer), buffer);
             }
-            return true;
+            return;
         }
         const movement = npcMesh && resolveUnbatchedNpcGeometry(actor, npcMesh);
         if (!movement) {
@@ -718,7 +717,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         count = fallback?.count ?? npcPoses.getResident(pose)?.count ?? count;
         npcPoses.touch(pose);
         drawPose(layouts.get(pose), pose);
-        return animation.durations.length > 1;
     }
 
     function drawNearbyPlayers(visiblePlayers, models, now, planes, translucentDraws, projectActorOverlay, icons) {
@@ -1009,7 +1007,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             renderer.osrsClient.sceneGeometry = undefined;
             renderer.osrsClient.runMouseFollowingTimers();
             if (renderer.worldImageMasked) maskWorldImage(gl);
-            return { nextSceneryFrame: Infinity };
+            return;
         }
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
@@ -1052,9 +1050,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 canvas.clientWidth, canvas.clientHeight),
             heightSampler,
         );
-        const nextSceneryFrame = updateAnimatedLocs(renderer, now, deckSquares);
+        updateAnimatedLocs(renderer, now, deckSquares);
         checkFrameInteractions(renderer);
-        let animatedTextureVisible = false;
         const translucentDraws = [];
         // Keep back-face culling enabled for terrain and actor draws.
         gl.enable(gl.CULL_FACE);
@@ -1165,8 +1162,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     translucentDraws[i].depth += matrix[15] - view.matrix[15];
                 }
             }
-            animatedTextureVisible ||= square.scrollBounds !== null &&
-                frustum.intersectsBox(square.scrollBounds, offsetX, offsetZ);
         }
         const nearbyPlayers = [...players.values()].filter(player =>
             isDeckActor(player) ? actorDeck(player)?.meshes?.size : player.level === level);
@@ -1200,7 +1195,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws,
             projectActorOverlay, overheadPrayers);
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
-        let interpolatingNpc = false;
         for (const entry of visibleMaps) {
             const {source, deck} = entry;
             if (!deck && !isMapWithinRenderDistance(source.square, playerX, playerZ, renderDistance)) continue;
@@ -1213,9 +1207,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     const x = at.x + center + (deck?.view.baseX ?? 0);
                     const z = at.z + center + (deck?.view.baseY ?? 0);
                     const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc)), npc.level, deck), z - baseZ - 31.5];
-                    if (drawActor(npc, now, mesh.buffer, mesh.count, offset, deck ? undefined : planes, mesh, translucentDraws)) {
-                        interpolatingNpc = true;
-                    }
+                    drawActor(npc, now, mesh.buffer, mesh.count, offset, deck ? undefined : planes, mesh, translucentDraws);
                     const state = npcEcs.actors.get(npc.id);
                     if (state && state.spawn === npc.spawn) {
                         const pose = displayedNpcPoses.get(npc.spawn) ?? mesh.buffer;
@@ -1271,7 +1263,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         });
         if (renderer.worldImageMasked) maskWorldImage(gl);
         globalThis.sceneProbe?.draw(mapManager, squareReady, false, renderer.worldImageMasked, instanceHost.instance, level, controls, position);
-        return { animatedTextureVisible, interpolatingNpc, nextSceneryFrame };
     }
 
     function clearMaps() {
@@ -1281,17 +1272,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     const frameHost = {renderer, draw, clearMaps, uploadHost, spotAnimCache, groundItems, playerRenderer};
-    function animate(now) {
-        const { animatedTextureVisible, interpolatingNpc, nextSceneryFrame } = renderer.render(frameHost, now);
-        if (interpolatingNpc || animatedTextureVisible || projectileManager.projectiles.size || gfxManager.npcs.size || gfxManager.players.size || gfxManager.world.size ||
-            [local, ...players.values()].some(player => isPlayerMoving(player) || isForcedMovementActive(player, now) ||
-                player.path.rotation !== player.path.targetRot) ||
-            [...npcs.values()].some(actor => now <= actor.ends || now < actor.turnEnds)) {
-            return now;
-        }
-        return Math.min(nextSceneryFrame, now + 20);
-    }
-
     function npcCandidates() {
         const level = renderer.getPlayerRawPlane();
         const byMap = new Map();

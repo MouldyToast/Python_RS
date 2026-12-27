@@ -131,10 +131,8 @@ export class WebGLMapSquare {
         this.sceneryDrawRangesAlpha = data.sceneryDrawRangesAlpha;
         this.refreshLocSceneMetadata(data);
         this.terrainBounds = data.terrainBounds;
-        this.terrainScrollBounds = data.terrainScrollBounds;
         this.locBounds = data.bounds;
         this.locBytes = this.roofLocPlanes?.byteLength ?? 0;
-        this.locScrollBounds = data.scrollBounds;
         this.sceneryAnimations = [];
         this.locsAnimated = [];
         this.locBuffers = new Map();
@@ -225,8 +223,6 @@ export class WebGLMapSquare {
     updateLocBounds() {
         this.bounds = mergeBounds(this.terrainBounds, this.locBounds, this.doors?.bounds,
             ...this.sceneryAnimations.map(track => track.bounds), ...(this.locTracks ?? []).map(track => track.bounds));
-        this.scrollBounds = mergeBounds(this.terrainScrollBounds, this.locScrollBounds, this.doors?.scrollBounds,
-            ...this.sceneryAnimations.filter(track => track.usesScrollingTexture).map(track => track.bounds));
     }
 
     refreshSceneGeometry(data, installLocAnimations) {
@@ -296,7 +292,6 @@ export class WebGLMapSquare {
         this.sceneryDrawRanges = data.sceneryDrawRanges;
         this.sceneryDrawRangesAlpha = data.sceneryDrawRangesAlpha;
         this.locBounds = data.bounds;
-        this.locScrollBounds = data.scrollBounds;
         this.refreshLocSceneMetadata(data);
         this.updateLocBounds();
         return delta + this.tileBytes - tileBytes;
@@ -490,13 +485,11 @@ export class WebGLMapSquare {
     }
 
     updateAnimatedLocs(now) {
-        let nextFrame = Infinity;
         for (const tracks of [this.sceneryAnimations, this.locTracks]) {
             for (const track of tracks) {
-                nextFrame = Math.min(nextFrame, LocAnimated.update(track, now));
+                LocAnimated.update(track, now);
             }
         }
-        return nextFrame;
     }
 
     delete(replacement) {

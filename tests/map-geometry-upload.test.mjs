@@ -266,7 +266,6 @@ test("held frames skip stale data and respect the single-square policy", async (
     render({renderer: {forceResize() {}, getPlayerRawPlane: () => 2},
         draw(_, plane) {
             assert.equal(plane, 2);
-            return {nextSceneryFrame: Infinity};
         },
         uploadHost: host, spotAnimCache: cache, groundItems: cache, playerRenderer: cache}, 0);
     assert.deepEqual(installed, [2]);

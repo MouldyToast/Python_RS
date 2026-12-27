@@ -7,11 +7,9 @@ export function tickWorldEntities(host, clientCycle, clientTickPhase) {
 }
 
 export function updateAnimatedLocs(host, now, worldEntityMaps = []) {
-    let nextFrame = Infinity;
     for (const map of [...host.mapManager.visibleMaps, ...worldEntityMaps]) {
-        nextFrame = Math.min(nextFrame, map.updateAnimatedLocs(now));
+        map.updateAnimatedLocs(now);
     }
-    return nextFrame;
 }
 
 export function getActorTileSelectionKey(tileX, tileY, plane) {
