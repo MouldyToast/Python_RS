@@ -21,15 +21,15 @@ function interpolateCorners([sw, se, ne, nw], s, t) {
     return (sw * (1 - s) + se * s) * (1 - t) + (nw * (1 - s) + ne * s) * t;
 }
 
-export function uncoveredShorelineFaces(faces, plane, tile, heights, upperHeights, layers) {
+export function uncoveredGroundFaces(faces, plane, tile, heights, upperHeights, layers) {
     if (plane.present?.[tile] === 0) return faces;
     const [color, texture, shape, rotation] = plane.overlays[tile] ?? [null, null, -1, 0];
     const authoredFaces = TILE_FACES[shape + 1][rotation].filter(face => face.overlay
         ? color != null || layers.has(texture)
         : plane.colors[tile] != null || layers.has(plane.floorTextures[tile]));
 
-    // FarScene submits forced-ground faces at level zero. Keep a coplanar
-    // authored face as the sole surface when it already fills the water cutout.
+    // FarScene submits forced ground at level zero. A later cap at equal
+    // depth would overwrite it, even on an untextured or empty lower tile.
     return faces.filter(face => !authoredFaces.some(authored =>
         face.corners.every(corner => authored.corners.includes(corner)) &&
         face.samples.every(([s, t]) =>

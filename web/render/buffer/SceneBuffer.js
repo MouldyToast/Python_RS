@@ -5,7 +5,7 @@ import { addFarTerrainChunk } from "../loader/FarScene.js";
 import { IndexBuffer } from "./IndexBuffer.js";
 import { VertexBuffer } from "./VertexBuffer.js";
 import { OverlayFloorType } from "../../rs/config/floortype/OverlayFloorType.js";
-import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap, uncoveredShorelineFaces } from "../loader/HdTerrainGaps.js";
+import { addHdTerrainGapTile, terrainGapFaces, nearestBankColor, isShoreline, findSceneryCutouts, linkedWaterFillsGap, uncoveredGroundFaces } from "../loader/HdTerrainGaps.js";
 import { TILE_FACES, underlayVertexHsl } from "../../rs/scene/SceneTileModel.js";
 import { adjustHslLight, clampModelLight, faceColor } from "../../rs/util/ColorUtil.js";
 import { NULL_DRAW_RANGE, newDrawRange } from "../DrawRange.js";
@@ -143,8 +143,8 @@ export function mergeBounds(a, b) {
         max: a.max.map((value, axis) => Math.max(value, b.max[axis]))};
 }
 
-export function geometryBounds(range, start = 0, count = range.length) {
-    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+export function geometryBounds(range, start = 0, count = range.length, bounds = emptyBounds()) {
+    const {min, max} = bounds;
     for (let vertex = start; vertex < start + count; vertex += 9) {
         for (let axis = 0; axis < 3; axis++) {
             const value = range[vertex + axis];
@@ -152,7 +152,7 @@ export function geometryBounds(range, start = 0, count = range.length) {
             max[axis] = Math.max(max[axis], value);
         }
     }
-    return min[0] === Infinity ? null : {min, max};
+    return min[0] === Infinity ? null : bounds;
 }
 
 export const ContourGroundType = Object.freeze({
@@ -487,6 +487,9 @@ export class SceneBuffer {
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
         const gapRanges = [];
+        // TSPS addTerrainCell draws forced ground and the lower surface as
+        // one chunk. Keep their separate ranges together at the distance limit.
+        const forcedBounds = [];
         const ranges = [];
         function emit(target, start, end, chunk, plane) {
             if (end === start) return;
@@ -552,6 +555,7 @@ export class SceneBuffer {
                 yield;
                 const start = vertices.length, gapStart = gapVertices.length;
                 const chunk = [cx, cz];
+                const chunkIndex = (cx >> 3) * 8 + (cz >> 3);
                 const tileStarts = new Uint32Array(65);
                 for (let x = cx; x < cx + 8; x++) for (let z = cz; z < cz + 8; z++) {
                     tileStarts[(x - cx) * 8 + z - cz] = vertices.length / 9;
@@ -564,6 +568,7 @@ export class SceneBuffer {
                         if ((logicalLevel === 1 && forcedGround ? 0 : logicalLevel) !== level) continue;
                     } else if (mapLevel !== level ? !onBridge && !(level === 0 && forcedGround)
                         : level > 0 && (onBridge || (level === 1 && forcedGround))) continue;
+                    if (level === 0 && forcedGround) forcedBounds[chunkIndex] ??= emptyBounds();
                     const overlay = overlays[tile];
                     const [overlayColor, overlayTexture, shape, rotation] = overlay ?? [null, null, -1, 0];
                     const overlayHsl = overlayColor == null ? 0 : OverlayFloorType.packedHsl(overlayColor);
@@ -631,11 +636,11 @@ export class SceneBuffer {
                     const tileHeights = [h00, h10, h11, h01];
                     const shoreline = isShoreline(shape, colors[tile], floorTextures[tile], overlayTexture);
                     let gaps = terrainGapFaces(shape, rotation, hiddenFaces, hasFloor);
-                    if (mapLevel === 0 && forcedGround && shoreline && gaps.length) {
+                    if (mapLevel === 0 && forcedGround && gaps.length) {
                         const upperHeight = cornerSamplers.get(1);
                         const upperHeights = [upperHeight(x, z), upperHeight(x + 1, z),
                             upperHeight(x + 1, z + 1), upperHeight(x, z + 1)];
-                        gaps = uncoveredShorelineFaces(gaps, scene.planes[1], tile, tileHeights, upperHeights, layers);
+                        gaps = uncoveredGroundFaces(gaps, scene.planes[1], tile, tileHeights, upperHeights, layers);
                     }
                     const shadeAt = shoreline
                         ? (px, pz, y) => nearestBankColor(px, pz, y, scene.planes[mapLevel], lights, height, mapLevel, terrainCornerColor)
@@ -654,6 +659,7 @@ export class SceneBuffer {
                     } else {
                         emit(ranges, start, vertices.length, chunk, mapLevel);
                         ranges.at(-1).tileStarts = tileStarts;
+                        if (forcedBounds[chunkIndex]) ranges.at(-1).bounds = forcedBounds[chunkIndex];
                     }
                 }
                 emit(gapRanges, gapStart, gapVertices.length, chunk, mapLevel);
@@ -811,8 +817,7 @@ export function indexTerrain(mesh, scene) {
     }
     mesh.terrainVertices = vertices.words.slice(0, vertices.count * 3);
     for (const range of mesh.drawRanges ?? []) {
-        const start = range.offset / 4 * 9;
-        range.bounds = geometryBounds(floor.subarray(start, start + range.elements * 9));
+        range.bounds = geometryBounds(floor, range.offset / 4 * 9, range.elements * 9, range.bounds);
     }
     const occupied = new Uint8Array(4096);
     for (const plane of scene?.planes ?? []) {

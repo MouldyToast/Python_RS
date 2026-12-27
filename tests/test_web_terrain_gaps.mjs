@@ -23,8 +23,8 @@ function plane() {
     };
 }
 
-function tileTriangles(planes, layers = new Map(), level = 0, smoothTerrain = false) {
-    const { geometry, terrainEnd } = makeGeometry({ planes, smoothTerrain }, level, layers, () => 0);
+function tileTriangles(planes, layers = new Map(), level = 0, smoothTerrain = false, height = () => 0) {
+    const { geometry, terrainEnd } = makeGeometry({ planes, smoothTerrain }, level, layers, height);
     const triangles = [];
     for (let start = 0; start < terrainEnd; start += 27) {
         const cx = (geometry[start] + geometry[start + 9] + geometry[start + 18]) / 3 + 32;
@@ -88,6 +88,38 @@ for (const [worldX, worldZ, waterShape, bankShape, waterFaces, bankFaces] of [
         assert.equal(tileTriangles([ground, bank], layers, 1).length, 0);
     });
 }
+
+for (const [worldX, worldZ, swamp, bank, heights, count] of [
+    [2203, 3072, null, [0, 0], [80, 224, 224, 80], 2],
+    [2207, 3072, [1, 3], [1, 1], [80, 80, 80, 224], 2],
+    [2208, 3095, [8, 2], [7, 2], [80, 80, 80, 80], 4],
+    [2214, 3107, [9, 3], [10, 3], [80, 80, 328, 80], 6],
+]) {
+    test(`cache 2796 Zul-Andra bank at ${worldX},${worldZ} draws without a coplanar cap`, () => {
+        const ground = plane(), upper = plane();
+        // Untextured swamp overlay 85 and forced-ground bank overlay 81.
+        if (swamp) ground.overlays[tile] = [0x303525, null, ...swamp];
+        upper.overlays[tile] = [0x504020, null, ...bank];
+        upper.renderFlags[tile] = 9;
+        const [sw, se, ne, nw] = heights;
+        const height = (tx, tz) => (tz <= z ? (tx <= x ? sw : se) : (tx <= x ? nw : ne)) / 128;
+        const triangles = tileTriangles([ground, upper], new Map(), 0, false, height);
+        assert.equal(triangles.length, count);
+        assert.ok(triangles.every(triangle => !isBlack(triangle)));
+    });
+}
+
+test("forced ground only replaces the missing faces it covers at the same height", () => {
+    const ground = plane(), upper = plane();
+    upper.renderFlags[tile] = 8;
+    upper.overlays[tile] = [0x504020, null, 1, 0];
+    const planes = [ground, upper];
+    assert.equal(tileTriangles(planes).filter(isBlack).length, 1);
+    const raised = (_x, _z, level) => level / 8;
+    assert.equal(tileTriangles(planes, new Map(), 0, false, raised).filter(isBlack).length, 2);
+    upper.overlays[tile] = [null, null, 0, 0];
+    assert.equal(tileTriangles(planes).filter(isBlack).length, 2);
+});
 
 test("an empty ground tile still receives a black cap", () => {
     const triangles = tileTriangles([plane()]);
@@ -282,6 +314,32 @@ test("indexed terrain ranges survive worker transfer and cull at the nearest chu
     calls.length = 0;
     drawTerrain(gl, square, {x: 3183, y: 3232}, 25, bounds => bounds.min[2] >= 0);
     assert.deepEqual(calls, [[4 * chunkSize * 4, 4 * chunkSize], [12 * chunkSize * 4, 4 * chunkSize]]);
+});
+
+test("the bank and swamp share one visibility decision at the edge of an 8x8 chunk", async () => {
+    const {indexTerrain} = await import("../web/render/buffer/SceneBuffer.js");
+    const {drawTerrain} = await import("../web/render/render/draw2.js");
+    const ground = plane(), bank = plane();
+    ground.colors.fill(0x303525);
+    // Square (34, 48). The chunk starts at z=3088, but its first bank is at 3091.
+    const edge = 24 * 64 + 19;
+    ground.colors[edge] = null;
+    bank.renderFlags[edge] = 9;
+    bank.overlays[edge] = [0x504020, null, 0, 0];
+    const scene = {planes: [ground, bank]};
+    const mesh = makeGeometry(scene, 0, new Map(), () => 0, null, undefined, {allPlanes: true});
+    indexTerrain(mesh, scene);
+    const square = {x: 2176, z: 3072, ...mesh};
+    const calls = [];
+    const gl = {drawElements(mode, count, type, offset) { calls.push([offset, count]); }};
+    for (const lod of [20, 10]) {
+        calls.length = 0;
+        drawTerrain(gl, square, {x: 2205.5, y: 3070.5}, 20, () => true, lod);
+        assert.deepEqual(calls[0], [0, 6]);
+        calls.length = 0;
+        drawTerrain(gl, square, {x: 2205.5, y: 3067.5}, 20, () => true, lod);
+        assert.ok(calls.every(([offset]) => offset >= 24));
+    }
 });
 
 test("far terrain retains chunk seams and switches exactly beyond 23 tiles", async () => {
