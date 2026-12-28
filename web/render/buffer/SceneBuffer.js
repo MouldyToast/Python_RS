@@ -2,6 +2,7 @@ import { TILE_FLAG_BRIDGE, TILE_FLAG_VIS_BELOW, tileDrawPlane } from "../../game
 import { Int32IndexMap } from "../../common/utils/Int32IndexMap.js";
 import { Scene } from "../../rs/scene/Scene.js";
 import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
+import { addUncoveredTerrain, floorCoverage } from "../loader/FloorCover.js";
 import { addFarTerrainChunk } from "../loader/FarScene.js";
 import { IndexBuffer } from "./IndexBuffer.js";
 import { VertexBuffer } from "./VertexBuffer.js";
@@ -176,8 +177,9 @@ export function createModelInfoTextureData(commands) {
             const offset = next++ * 4;
             textureData[offset] = model.sceneX | (model.level << 14);
             textureData[offset + 1] = model.sceneZ | ((model.contourGround ?? ContourGroundType.NONE) << 14);
+            // Bit 5 keeps a complete ground covering aligned with the tile edges.
             textureData[offset + 2] = (model.priority & 7) | ((model.interactId >> 16) << 3) |
-                ((model.interactId === 0xffff ? 0 : 1) << 4) | (model.planeCullLevel << 6) |
+                ((model.interactId === 0xffff ? 0 : 1) << 4) | (model.floorCover ? 32 : 0) | (model.planeCullLevel << 6) |
                 (Math.round(model.heightOffset / 8) << 8);
             textureData[offset + 3] = model.interactId;
         }
@@ -393,7 +395,7 @@ export class SceneBuffer {
         const drawId = this.sceneryCommands.length;
         const contoured = !!instances;
         instances ??= [{sceneX: 0, sceneZ: 0, heightOffset: 0, level: first.level, priority: first.priority,
-            planeCullLevel: first.planeCullLevel, interactId: 0xffff}];
+            planeCullLevel: first.planeCullLevel, floorCover: first.floorCover, interactId: 0xffff}];
         this.sceneryCommands.push({instances});
         const native = {drawId, offset, elements, instanceCount: instances.length, contoured, segments};
         const {min, max, scroll} = bounds;
@@ -408,6 +410,7 @@ export class SceneBuffer {
         }
         const tier = transparent ? this.alpha : this.opaque;
         (span ? tier.ungrouped : tier.full).push(range);
+        return native;
     }
 
     addModelGroup({models, transparent}, span) {
@@ -432,7 +435,13 @@ export class SceneBuffer {
             span.count = elements * 9;
             if (elements && bounds.sum) span.center = bounds.sum.map(sum => sum * (models[0].doubleSided ? 2 : 1) / elements);
         }
-        this.addCommand(models[0], transparent, offset, elements, bounds, undefined, span, segments);
+        const command = this.addCommand(models[0], transparent, offset, elements, bounds, undefined, span, segments);
+        if (command && models[0].floorCover && !transparent && !span) {
+            const [x, z] = models[0].chunk;
+            const tiles = models.map(sm => ((sm.sceneX >> 7) & 7) * 8 + ((sm.sceneZ >> 7) & 7));
+            tiles.sort((a, b) => a - b);
+            command.floorCover = {chunk: x * 8 + (z >> 3), tiles, key: tiles.join(",")};
+        }
     }
 
     // Instance terrain supplies nine-float corners with source texture IDs.
@@ -882,10 +891,18 @@ export function indexTerrain(mesh, scene) {
         if (range.tileStarts && plane?.floorIds) {
             addFarTerrainChunk(range, plane, scene.planes[1]?.renderFlags, occupied, floor, indices);
         }
-        delete range.tileStarts;
-        mesh.drawRangesLod.push(start === indices.length ? range : {
+        const lod = start === indices.length ? range : {
             ...range, offset: start * 4, elements: indices.length - start,
-        });
+        };
+        if (lod !== range) delete lod.tileStarts;
+        mesh.drawRangesLod.push(lod);
+    }
+    // Keep both full and distant ranges intact. Append the alternate ranges
+    // together so adjacent chunks can still be submitted in a single draw.
+    const covers = floorCoverage(mesh.sceneryDrawRanges?.full ?? []);
+    for (const range of mesh.drawRanges ?? []) {
+        addUncoveredTerrain(range, covers, indices);
+        delete range.tileStarts;
     }
     if (roofTerrainPlanes) mesh.roofTerrainPlanes = roofTerrainPlanes;
     mesh.indices = new Uint32Array(indices.slice().buffer);

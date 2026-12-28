@@ -1,3 +1,4 @@
+import { coversGround, plainGround } from "./FloorCover.js";
 import { compactFarMap } from "./FarMapData.js";
 import { getPaletteBrightness } from "../../rs/util/ColorUtil.js";
 import { CollisionFlag } from "../../common/CollisionFlag.js";
@@ -597,13 +598,17 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
                 shape === 10 || shape === 11 ? width : 1, shape === 10 || shape === 11 ? length : 1);
             for (const [i, {model, sceneHeight}] of record.parts.entries()) {
                 const sceneX = i ? cx : cx + dx, sceneZ = i ? cz : cz + dz;
+                const floorCover = shape === 22 && mapLevel === 0 && planeCullLevel === 0 && lowDetail &&
+                    !animated && !instance && !worldEntity && !overrideRenderPos && !farOnly &&
+                    id === parent && record.parts.length === 1 && sceneX === x * 128 + 64 && sceneZ === z * 128 + 64 &&
+                    plainGround(scene, x, z, type) && coversGround(model, sceneHeight, x, z, height);
                 yield {
-                    model, sceneX, sceneZ, sceneHeight, heightOffset: 0, level: mapLevel, planeCullLevel, roofTile,
+                    floorCover, model, sceneX, sceneZ, sceneHeight, heightOffset: 0, level: mapLevel, planeCullLevel, roofTile,
                     animated, placementIndex: index, partCount: record.parts.length, lowDetail,
                     chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
                     interactId: id, interactType: 1, priority: locPriority(shape),
                     doubleSided: isRoofLocModelType(shape), groundConforming: type.groundConforming,
-                    forceMerge: !!type.contourLimit || (type.groundConforming && !type.contourGround),
+                    forceMerge: floorCover || !!type.contourLimit || (type.groundConforming && !type.contourGround),
                     contourGround: type.contourGround ? ContourGroundType.VERTEX : ContourGroundType.CENTER_TILE,
                 };
             }
@@ -716,7 +721,7 @@ function splitModelFaces(model, textures) {
 function createModelGroups(groups, models, transparent) {
     for (const sm of models) {
         const plane = sm.planeCullLevel ?? sm.level;
-        const bits = Number(transparent) | (Number(sm.lowDetail) << 1) | (sm.level << 2) |
+        const bits = (sm.floorCover ? 1 << 10 : 0) | Number(transparent) | (Number(sm.lowDetail) << 1) | (sm.level << 2) |
             (sm.priority << 4) | (plane << 7);
         const tile = sm.roofTile ? ":" + sm.roofTile.join(":") : "";
         const key = `${bits}:${sm.chunk[0]}:${sm.chunk[1]}${tile}`;
@@ -941,9 +946,10 @@ export function* addSceneModelsByChunk(modelHashBuf, sceneBuf, sceneModels, mini
             sig[at++] = sm.roofTile ? 1 : 0; sig[at++] = sm.roofTile?.[0] ?? 0; sig[at++] = sm.roofTile?.[1] ?? 0;
             sig[at++] = sm.heightOffset; sig[at++] = sm.doubleSided ? 1 : 0; sig[at++] = sm.lowDetail ? 1 : 0;
             sig[at++] = sm.forceMerge ? 1 : 0; sig[at++] = sm.groundConforming ? 1 : 0; sig[at++] = sm.contourGround;
-            // The SD renderer has no authored HD profile, ground overrides or weather canopy.
-            sig.fill(0, at, at + 6);
-            at += 6;
+            sig[at++] = Number(!!sm.floorCover);
+            // Reserve the remaining slots for the HD profile and weather canopy.
+            sig.fill(0, at, at + 5);
+            at += 5;
         }
         const stored = previous?.get(key);
         const compatible = layoutMatches && stored?.layout === priorLayout;

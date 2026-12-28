@@ -1,4 +1,4 @@
-import { PROJECTION_DEPTH_SCALE } from "../../../camera.js";
+import { PROJECTION_DEPTH_OFFSET, PROJECTION_DEPTH_SCALE } from "../../../camera.js";
 import { MULTI_DRAW_GLSL } from "../../shaders/includes/multi-draw.js";
 import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
 
@@ -99,6 +99,7 @@ void main() {
 
     if (actorKind == 0 || actorKind == 3) {
         float modelLayer = sceneDepthLayer;
+        bool floorCover = false;
         if (sceneryPacked) {
             int drawId = getDrawId() + u_drawIdOffset - 1;
             uint instanceOffset = texelFetch(u_modelInfoTexture, ivec2(drawId % 16, drawId / 16), 0).r;
@@ -107,6 +108,7 @@ void main() {
             vec2 tilePos = vec2(modelInfo.r & 0x3fffu, modelInfo.g & 0x3fffu);
             uint plane = modelInfo.r >> 14u;
             modelLayer = float(plane + (modelInfo.b & 7u));
+            floorCover = (modelInfo.b & 32u) != 0u;
             uint contourGround = modelInfo.g >> 14u;
             uint heightOffset = (modelInfo.b >> 8u) * 8u;
             oriented.xz += tilePos / 128.0;
@@ -132,7 +134,12 @@ void main() {
         // Here W is positive forward distance. Apply the projection's Z column
         // after the combined matrix, including any moving deck transform.
         float bias = actorKind == 3 ? priorityBias(priority) : (modelLayer + priority) * 0.001;
-        gl_Position.zw -= vec2(${PROJECTION_DEPTH_SCALE}, 1.0) * bias;
+        // A replacement floor must keep the terrain's projected edges.
+        if (floorCover) {
+            if (gl_Position.w > bias) gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
+        } else {
+            gl_Position.zw -= vec2(${PROJECTION_DEPTH_SCALE}, 1.0) * bias;
+        }
     } else {
         vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
         float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};

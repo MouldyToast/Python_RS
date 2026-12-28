@@ -12,6 +12,32 @@
 
 **Start after the three-stage instance plan passes.** Its accepted build becomes the first control. Reproduce the findings below on that build before editing. If it already resolves one, retain the proof and regression case and omit the redundant change. The first trace is a scenery update arriving immediately before [setMapManager](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/WebGLOsrsRenderer.js#L197).
 
+## Full-tile floor coverings
+
+Renderer correction independent of the performance stages. TSPS
+[`b9517810372b169fcb917151fa8b0aec111146eb`](https://github.com/RSPSApp/tsps/blob/b9517810372b169fcb917151fa8b0aec111146eb/client/render/loader/FarScene.ts)
+draws terrain cells and orders model layers in the vertex shader. On uneven
+ground, a contoured decoration can intersect the two terrain triangles.
+Increasing the global bias also moves projected edges.
+
+For ordinary ground-level scenes, [FloorCover](../web/render/loader/FloorCover.js)
+requires a static, opaque, untextured sheet over a plain tile. Its projected
+faces must cover the tile once and its four outer edges must meet the actual
+terrain corners. Only the matching visible full-detail command may select the
+shorter terrain index range. Preserve clip W for this draw. Keep the full
+range for culling, detail changes and mismatched scenery refreshes. Picking,
+ground heights, collision, the minimap and instance templates retain their
+existing data. Terrain format 58 rebuilds cached geometry automatically.
+
+On revision 243, cache 2796, the static scan and renderer agreed on 1,646
+tiles, all on the War floor. Of these, 208 had a physical intersection.
+[Regression tests](../tests/floor-cover.test.mjs) cover eligibility and
+fallbacks. The [terrain profiler](../tools/profile_terrain_draw.py) checks
+both a touching tile and a sloped tile. For Windows acceptance, rotate near
+(1860, 5242, 0) and (1859, 5243, 0), zoom from 5 to 48 and walk across the
+detail transition in both directions. Check that terrain stays visible
+when scenery drops out and the pattern returns without cracks.
+
 ## Weighted animated scenery
 
 **28 December 2026 · Renderer correction on `rev243_pure_python`.** The

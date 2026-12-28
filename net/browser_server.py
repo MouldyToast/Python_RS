@@ -412,6 +412,7 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
+    "/render/loader/FloorCover.js": ("render/loader/FloorCover.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarMapData.js": ("render/loader/FarMapData.js", "text/javascript; charset=utf-8"),
     "/render/SceneryPolicy.js": ("render/SceneryPolicy.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),

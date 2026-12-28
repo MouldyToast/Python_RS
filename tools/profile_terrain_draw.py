@@ -87,6 +87,16 @@ def renderer_probe(route):
     assert source.count(marker) == 1
     source = source.replace(marker, """
         const omit = window.omit;
+        if (omit?.floorTest && key === omit.key) {
+            const active = opaque?.some(command => command.floorCover?.chunk === omit.chunk &&
+                command.floorCover.tiles.includes(omit.tile));
+            if (!active) throw Error("Expected the covering floor in the opaque pass");
+            setDepthLayer(0);
+            if (omit.backing) gl.depthRange(0.99999, 1);
+            gl.drawElements(gl.TRIANGLES, omit.count, gl.UNSIGNED_INT, omit.indexOffsetBytes);
+            gl.depthRange(0, 1);
+            omit.drawn = true;
+        }
         const terrainGL = omit && !omit.loc && key === omit.key ? {
             TRIANGLES: gl.TRIANGLES, UNSIGNED_INT: gl.UNSIGNED_INT,
             drawElements(mode, count, type, offset) {
@@ -323,24 +333,35 @@ def renderer_probe(route):
             gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
             return pixelsOnly ? pixels : {pixels, url: canvas.toDataURL()};
         };
-        // 20655 fully covers the two terrain triangles beneath it. Suppressing
-        // only those triangles must be invisible at every sampled camera angle.
+        // Restore the original terrain at the back of the depth range. Any
+        // visible difference exposes a seam. Drawing it at normal depth must
+        // still reproduce the intersection on the steep control tile.
         window.checkStrongholdFloor = () => {
-            const range = tileRange([1860, 5242]);
-            let views = 0;
-            for (const pitch of [0.5, 1, 1.4]) for (let i = 0; i < 8; i++) {
-                Object.assign(controls.orbit, {yaw: i * Math.PI / 4, pitch, distance: 6});
-                const normal = captureTile(null, true);
-                range.suppressed = false;
-                const hidden = captureTile(range, true);
-                const restored = captureTile(null, true);
-                if (!range.suppressed) throw Error("Stronghold floor control missed the terrain draw");
-                for (let j = 0; j < normal.length; j++) {
-                    if (normal[j] !== restored[j]) throw Error("Stronghold floor did not restore");
-                    if (normal[j] !== hidden[j]) throw Error("Terrain visible under 20655 at pitch " + pitch + ", yaw " + i);
+            let views = 0, reproduced = false;
+            for (const [x, z] of [[1860, 5242], [1859, 5243]]) {
+                const range = {...tileRange([x, z]), floorTest: true,
+                    chunk: ((x & 63) >> 3) * 8 + ((z & 63) >> 3), tile: (x & 7) * 8 + (z & 7)};
+                for (const [distance, pitch] of [[6, 0.5], [6, 1], [6, 1.4], [24, 0.33], [48, 0.5]]) {
+                    for (let i = 0; i < 8; i++) {
+                        Object.assign(controls.orbit, {yaw: i * Math.PI / 4, pitch, distance});
+                        const normal = captureTile(null, true);
+                        const control = {...range, backing: true};
+                        const backed = captureTile(control, true);
+                        const restored = captureTile(null, true);
+                        if (!control.drawn || control.suppressed) throw Error("Unexpected ground draw under floor");
+                        for (let j = 0; j < normal.length; j++) {
+                            if (normal[j] !== restored[j]) throw Error("Stronghold floor did not restore");
+                            if (normal[j] !== backed[j]) throw Error("Floor gap at " + [x,z,distance,pitch,i]);
+                        }
+                        if (distance === 6 && pitch === 1.4 && !i) {
+                            const exposed = captureTile(range, true);
+                            reproduced ||= normal.some((value, j) => value !== exposed[j]);
+                        }
+                        views++;
+                    }
                 }
-                views++;
             }
+            if (!reproduced) throw Error("Missing terrain intersection control");
             return views;
         };
         """ + marker)
@@ -674,7 +695,7 @@ def capture(cache, output, chromium, smooth_terrain=False):
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
         page = open_terrain_page(browser, port, smooth_terrain, [1860, 5241])
         views = page.evaluate("() => checkStrongholdFloor()")
-        assert views == 24
+        assert views == 80
         print(json.dumps(dict(strongholdFloorViews=views)), flush=True)
         page.close()
         for tile, water_faces in [([3247, 3165], 2), ([3228, 3272], 1)]:

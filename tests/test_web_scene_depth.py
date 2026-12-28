@@ -52,7 +52,7 @@ class SceneDepthTests(unittest.TestCase):
                     gl.activeTexture(gl.TEXTURE3);
                     const words = new Uint16Array(64);
                     words[0] = 1;
-                    // Stronghold floor, then a plane-3 instance forced visible below.
+                    // Ordinary decoration, then a plane-3 instance forced visible below.
                     words.set([0, 2 << 14, 3, 65535, 3 << 14, 2 << 14, 2, 65535], 4);
                     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
                     gl.enable(gl.RASTERIZER_DISCARD);
@@ -83,16 +83,20 @@ class SceneDepthTests(unittest.TestCase):
                     draw(2, 1, 5);
                     draw(1, 1, 7, 3);
                     draw(0, 0, 0);
+                    // A complete covering keeps W and the same projected depth bias.
+                    words[6] |= 32;
+                    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
+                    draw(0, 3, 0, 0, true);
                     return results;
                 }""")
             finally:
                 browser.close()
 
-        # Player equipment changes depth alone. All other paths shift view Z.
-        self.assertEqual(len(samples), 8)
+        # Player equipment and complete floor covers change depth alone.
+        self.assertEqual(len(samples), 10)
         for i, (bias, (z, w, opacity)) in enumerate(zip(
-                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0], samples, strict=True)):
+                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.003, 0.005], samples, strict=True)):
             with self.subTest(sample=i):
-                self.assertAlmostEqual(w, 6 if i == 6 else 6 - bias, places=5)
+                self.assertAlmostEqual(w, 6 if i in (6, 8) else 6 - bias, places=5)
                 self.assertAlmostEqual(z / w, (160.25 - 80 / (6 - bias)) / 159.75, places=5)
                 self.assertEqual(opacity, 1)

@@ -21,6 +21,7 @@ import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpc
 import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
 import { locPriority } from "./render/loc/SceneLocs.js";
 import { sceneryBatchVisibility, sceneryRangeInArea, sceneryRangeVisible } from "./render/SceneryVisibility.js";
+import { floorCoverage } from "./render/loader/FloorCover.js";
 import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -1128,10 +1129,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 }
             }
             gl.uniform3f(offsetUniform, offsetX, 0, offsetZ);
+            const opaque = square.nativeScenery && filterSceneryRanges(square, visible, batch, culling);
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, moving ? {x: square.x, y: square.z} : cullTile,
                 moving ? Infinity : renderDistance, moving ? () => true : inFrustum,
-                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea, setDepthLayer, level);
+                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea, setDepthLayer, level,
+                square.hasFloorCovers && opaque ? floorCoverage(opaque) : undefined);
             const drawNativeScenery = geometry => commands => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
                 if (commands.some(command => command.contoured)) bindActorSquare(square);
@@ -1140,7 +1143,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             for (const geometry of [square, square.doors]) {
                 if (!geometry?.nativeScenery) continue;
                 const drawNative = drawNativeScenery(geometry);
-                const commands = filterSceneryRanges(geometry, visible, batch, culling);
+                const commands = geometry === square ? opaque : filterSceneryRanges(geometry, visible, batch, culling);
                 if (commands.length) drawNative(commands);
                 addLocAlphaDraws(geometry, matrix, offsetX, offsetZ, translucentDraws, visible, batch, culling, drawNative);
             }

@@ -26,29 +26,34 @@ export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles
 
 // Coalesce adjacent visible terrain ranges with the same plane and uniforms.
 export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask, area,
-    setDepthLayer, activeLevel = 0) {
+    setDepthLayer, activeLevel = 0, covers) {
     let offset = 0, elements = 0, batchKey, drawLevel;
     for (let i = 0; i < square.drawRanges.length; i++) {
         const full = square.drawRanges[i];
         if (area !== undefined && !sceneryRangeInArea(full, square, area)) continue;
-        const range = square.drawRangesLod && useLodRange(full, square, point, lodDistance)
-            ? square.drawRangesLod[i] : full;
+        const lod = square.drawRangesLod && useLodRange(full, square, point, lodDistance);
+        const range = lod ? square.drawRangesLod[i] : full;
         if (!roofRangeVisible(range, range.planeCullLevel ?? 0, roofPlaneLimit, roofMask) ||
             !sceneryRangeVisible(range, square, point, distance, inFrustum)) continue;
         // A bridge or VIS_BELOW surface can revisit a source plane at a
         // different draw level. TSPS addTerrainCell orders by the latter.
         const level = range.planeCullLevel ?? activeLevel;
-        if (elements && (level !== drawLevel || range.batchKey !== batchKey || range.offset !== offset + elements * 4)) {
+        // A loc-only edit can replace a chunk without rebuilding the terrain.
+        // If its exact covered tile set changed, keep the original ground.
+        const alt = !lod && range.uncovered;
+        const draw = alt && covers?.get(alt.chunk)?.key === alt.key ? alt : range;
+        if (!draw.elements) continue;
+        if (elements && (level !== drawLevel || range.batchKey !== batchKey || draw.offset !== offset + elements * 4)) {
             gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
             elements = 0;
         }
         if (!elements) {
-            offset = range.offset;
+            offset = draw.offset;
             batchKey = range.batchKey;
             drawLevel = level;
             setDepthLayer?.(level);
         }
-        elements += range.elements;
+        elements += draw.elements;
     }
     if (elements) gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
 }
