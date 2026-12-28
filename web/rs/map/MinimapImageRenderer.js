@@ -52,6 +52,9 @@ const tileRotation2D = [
     [3, 7, 11, 15, 2, 6, 10, 14, 1, 5, 9, 13, 0, 4, 8, 12],
 ];
 
+// Pixel centres in the original 4×4 floor mask for each possible tile span.
+const maskSamples = [null, null, [1, 3], [0, 2, 3], [0, 1, 2, 3]];
+
 export class MinimapImageRenderer {
     constructor(locTypeLoader, mapScenes, textureLoader) {
         this.locTypeLoader = locTypeLoader;
@@ -66,8 +69,13 @@ export class MinimapImageRenderer {
         });
     }
 
-    async renderMinimap(square, level, neighbors = []) {
-        const size = square.size ?? 64, width = size * 4;
+    async renderMinimap(square, level, neighbors = [], zoom = 4, border = 0) {
+        const size = square.size ?? 64, width = size * zoom;
+        // Snap shared edges, not tile widths. Anchor the fractional grid at the
+        // cropped square so padded and unpadded builds have the same pixels.
+        const phase = Math.ceil(border * zoom) - border * zoom;
+        const edges = Int32Array.from({length: size + 1}, (_, i) => Math.floor(i * zoom + phase));
+        const grid = {width, size, edges, zoom, phase};
         const pixels = new Int32Array(width * width).fill(1);
         const mapScenes = await this.getMapScenes();
         const overlayColors = new Map();
@@ -89,12 +97,12 @@ export class MinimapImageRenderer {
             if (plane && !(plane.renderFlags?.[tile] & 0x18)) draw(plane);
             if (above?.renderFlags?.[tile] & 8) draw(above);
         };
-        const offsetAt = (x, y) => ((size - y - 1) * width + x) * 4;
         for (let y = 0; y < size; y++) {
+            const top = edges[size - y - 1], h = edges[size - y] - top;
             for (let x = 0; x < size; x++) {
                 const tile = x * size + y;
-                drawPlanes(tile, source => this.drawTile(pixels, offsetAt(x, y), width, source,
-                    tile, x * (size + 1) + y, overlayColors));
+                drawPlanes(tile, source => this.drawTile(pixels, top * width + edges[x], width, source,
+                    tile, x * (size + 1) + y, overlayColors, edges[x + 1] - edges[x], h));
             }
         }
 
@@ -110,7 +118,7 @@ export class MinimapImageRenderer {
                     const flags = source.renderFlags?.[x * size + y] ?? 0;
                     if (planeLevel === level ? flags & 0x18 : !(flags & 8)) continue;
                     if (this.locTypeLoader.load(id)?.mapSceneId >= 0) {
-                        this.drawLoc(pixels, 0, width, [id, x + dx, y + dy, shape, rotation], mapScenes);
+                        this.drawLoc(pixels, grid, [id, x + dx, y + dy, shape, rotation], mapScenes);
                     }
                 }
             }
@@ -136,7 +144,7 @@ export class MinimapImageRenderer {
                 const tile = x * size + y;
                 drawPlanes(tile, source => {
                     for (const loc of locations.get(source).get(tile) ?? []) {
-                        if (loc) this.drawLoc(pixels, offsetAt(x, y), width, loc, mapScenes);
+                        if (loc) this.drawLoc(pixels, grid, loc, mapScenes);
                     }
                 });
             }
@@ -144,57 +152,72 @@ export class MinimapImageRenderer {
         return pixels;
     }
 
-    drawTile(pixels, offset, width, plane, tile, corner, overlayColors) {
+    drawTile(pixels, offset, width, plane, tile, corner, overlayColors, w, h) {
         const underlay = plane.colors[tile] == null ? 0 : minimapRgb(plane.underlayCorners?.[corner]);
         const [primary, texture, shape = -1, rotation = 0, secondary] = plane.overlays?.[tile] ?? [];
         const overlay = overlayColors.get(`${primary},${texture},${secondary}`) ?? 0;
         const mask = tileShape2D[shape + 1];
         const order = tileRotation2D[rotation];
-        for (let row = 0; row < 4; row++) {
-            for (let col = 0; col < 4; col++) {
+        const rows = maskSamples[h], cols = maskSamples[w];
+        for (let row = 0; row < h; row++) {
+            for (let col = 0; col < w; col++) {
                 const target = offset + row * width + col;
-                if (mask[order[row * 4 + col]]) pixels[target] = overlay;
+                if (mask[order[rows[row] * 4 + cols[col]]]) pixels[target] = overlay;
                 else if (underlay) pixels[target] = underlay;
             }
         }
     }
 
-    drawLoc(pixels, offset, width, [id, x, y, shape, rotation], mapScenes) {
+    drawLoc(pixels, {width, size, edges, zoom, phase}, [id, x, y, shape, rotation], mapScenes) {
         const loc = this.locTypeLoader.load(id);
         if (!loc) return;
         if (loc.mapSceneId >= 0) {
             const sprite = mapScenes?.[loc.mapSceneId];
             if (!sprite) return;
+            // Sample in the original sprite space, including frame padding. A
+            // neighbouring square must pick the same samples at a shared edge.
             const left = x * 4 + Math.trunc((loc.sizeX * 4 - sprite.frameWidth) / 2) + sprite.x;
-            const top = (width / 4 - y - loc.sizeY) * 4 +
+            const top = (size - y - loc.sizeY) * 4 +
                 Math.trunc((loc.sizeY * 4 - sprite.frameHeight) / 2) + sprite.y;
-            for (let row = 0; row < sprite.frameHeight; row++) {
-                if (top + row < 0 || top + row >= width) continue;
-                for (let col = 0; col < sprite.frameWidth; col++) {
-                    if (left + col < 0 || left + col >= width) continue;
+            const edge = p => Math.ceil(p * zoom / 4 + phase - 0.5);
+            const right = Math.min(width, edge(left + sprite.frameWidth));
+            const bottom = Math.min(width, edge(top + sprite.frameHeight));
+            const start = Math.max(0, edge(left));
+            for (let py = Math.max(0, edge(top)); py < bottom; py++) {
+                const row = Math.floor((py + 0.5 - phase) * 4 / zoom) - top;
+                for (let px = start; px < right; px++) {
+                    const col = Math.floor((px + 0.5 - phase) * 4 / zoom) - left;
                     const source = (row * sprite.frameWidth + col) * 4;
                     if (!sprite.pixels[source + 3]) continue;
-                    pixels[(top + row) * width + left + col] =
+                    pixels[py * width + px] =
                         (sprite.pixels[source] << 16) | (sprite.pixels[source + 1] << 8) | sprite.pixels[source + 2];
                 }
             }
             return;
         }
+        // Draw walls after sizing the tile, as in the revision 239 zoom path.
         const rgb = loc.isInteractive !== 0 ? 0xee0000 : 0xeeeeee;
-        const row = [0, 0, 0, 3], col = [0, 0, 3, 0];
+        const left = edges[x], top = edges[size - y - 1];
+        const w = edges[x + 1] - left, h = edges[size - y] - top;
+        const offset = top * width + left;
+        const right = w - 1, bottom = (h - 1) * width;
         const drawWall = direction => {
-            const stride = direction & 1 ? 1 : width;
-            const start = offset + row[direction] * width + col[direction];
-            for (let i = 0; i < 4; i++) pixels[start + i * stride] = rgb;
+            const horizontal = direction & 1;
+            const stride = horizontal ? 1 : width;
+            const start = offset + (direction === 2 ? right : direction === 3 ? bottom : 0);
+            const length = horizontal ? w : h;
+            for (let i = 0; i < length; i++) pixels[start + i * stride] = rgb;
         };
         if (shape === 0 || shape === 2) drawWall(rotation);
         if (shape === 2) drawWall((rotation + 1) & 3);
-        if (shape === 3) {
-            const corners = [0, 3, 3 * width + 3, 3 * width];
-            pixels[offset + corners[rotation]] = rgb;
-        }
+        if (shape === 3) pixels[offset + [0, right, bottom + right, bottom][rotation]] = rgb;
         if (shape === 9) {
-            for (let i = 0; i < 4; i++) pixels[offset + i * width + (rotation & 1 ? i : 3 - i)] = rgb;
+            const steps = Math.max(w, h) - 1;
+            for (let i = 0; i <= steps; i++) {
+                const row = Math.round(i * (h - 1) / steps);
+                const col = Math.round(i * right / steps);
+                pixels[offset + row * width + (rotation & 1 ? col : right - col)] = rgb;
+            }
         }
     }
 }

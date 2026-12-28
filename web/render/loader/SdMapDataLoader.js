@@ -93,12 +93,12 @@ async function loadMinimapScene(state, {scene, sceneLocUpdates}, signal, sharedS
 
 export async function loadMinimap(state, input, signal) {
     const {scene, border} = await loadMinimapScene(state, input, signal);
-    return rasterMinimap(state, scene, input.level, input.neighbors, border);
+    return rasterMinimap(state, scene, input.level, input.neighbors, border, input.minimapZoom);
 }
 
-async function rasterMinimap(state, scene, level, neighbors, border) {
+async function rasterMinimap(state, scene, level, neighbors, border, zoom) {
     const brightness = getPaletteBrightness();
-    const blob = await loadMinimapBlob(state.minimapImageRenderer, scene, level, neighbors, border);
+    const blob = await loadMinimapBlob(state.minimapImageRenderer, scene, level, neighbors, border, zoom);
     return {blob, brightness};
 }
 

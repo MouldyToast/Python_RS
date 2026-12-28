@@ -205,12 +205,25 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     client.minimapGeometry = createMinimapGeometry({plane: level, scale: 1, worldX, worldY,
         centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
 
+    // Include every square the mask can reveal without refetching on rotation.
+    const radius = zoom < 1 ? mask.radius / (4 * zoom) : 0;
     for (const map of maps) {
-        const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, level);
-        if (!url) continue;
-        const texture = textures.getTextureFromUrl(url);
-        if (!texture) continue;
         const size = map.size ?? 64;
+        const mx = map.x >> 6, my = map.z >> 6;
+        const url = client.getMinimapImageUrl(mx, my, level);
+        if (!url) continue;
+        let texture;
+        if (radius) {
+            const dx = Math.max(map.x - worldX, worldX - map.x - size, 0);
+            const dy = Math.max(map.z - worldY, worldY - map.z - size, 0);
+            if (dx * dx + dy * dy <= radius * radius) {
+                const scaled = client.getZoomedMinimapImageUrl(mx, my, level, url);
+                if (scaled) texture = textures.getTextureFromUrl(scaled);
+            }
+        }
+        // Keep the normal image visible through worker generation and image decode.
+        texture ??= textures.getTextureFromUrl(url);
+        if (!texture) continue;
         minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
     }
 

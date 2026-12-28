@@ -88,7 +88,7 @@ export class GameRenderer extends Renderer {
         this.minimapRequests = new WeakMap();
     }
 
-    async requestMinimapImage(mapX, mapY, level) {
+    async requestMinimapImage(mapX, mapY, level, baseUrl) {
         if (!Number.isInteger(level) || level < 0 || level >= 4) return;
         const manager = this.mapManager;
         if (!manager) return;
@@ -102,22 +102,32 @@ export class GameRenderer extends Renderer {
             !this.minimapView?.instanceMap && manager.terrain.get(key) === square;
         let requests = this.minimapRequests.get(square);
         if (!requests) this.minimapRequests.set(square, requests = new Map());
-        if ((requests.get(level) ?? 0) > Date.now()) {
+        const client = this.osrsClient;
+        const zoom = baseUrl ? client.minimapZoom : 4;
+        const controller = baseUrl ? client.minimapZoomController : undefined;
+        const slot = baseUrl ? level + 4 : level;
+        const prior = requests.get(slot);
+        if (prior && prior.baseUrl === baseUrl && prior.controller === controller && prior.until > Date.now()) {
             globalThis.sceneProbe?.count("minimap.suppressed");
             return;
         }
-        requests.set(level, Infinity);
-        const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
-            this.minimapRequests.get(square) === requests && attached();
+        const request = {baseUrl, controller, until: Infinity};
+        requests.set(slot, request);
+        const signal = controller ? AbortSignal.any([manager.signal, controller.signal]) : manager.signal;
+        const isCurrent = () => !signal.aborted && this.mapManager === manager &&
+            this.minimapRequests.get(square) === requests && requests.get(slot) === request && attached() &&
+            (!baseUrl || client.minimapImageUrls.get(client.getMinimapImageKey(mapX, mapY, level)) === baseUrl);
         try {
-            const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
+            const payload = baseUrl ? {...input, minimapZoom: Math.round(zoom * 4) / 4} : input;
+            const result = await client.workerPool.queueMinimap(payload, level, signal);
             if (!isCurrent()) {
                 globalThis.sceneProbe?.upload(result, "floorDiscard", {key, level});
                 return;
             }
-            if (result?.blob && result.brightness === this.osrsClient.brightness) {
+            if (result?.blob && result.brightness === client.brightness) {
                 globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
-                this.osrsClient.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
+                if (baseUrl) client.setZoomedMinimapImage(baseUrl, zoom, result.blob);
+                else client.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
                 this.osrsClient.onMinimapRender?.(true);
                 return;
             }
@@ -125,7 +135,7 @@ export class GameRenderer extends Renderer {
             if (!isCurrent() || error.name === "AbortError") return;
             console.warn("Could not load minimap floor", level, error);
         } finally {
-            requests.set(level, Date.now() + 1000);
+            request.until = Date.now() + 1000;
         }
         setTimeout(() => {
             if (isCurrent() && this.osrsClient.renderer?.minimapView?.level === level) {

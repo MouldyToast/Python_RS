@@ -334,6 +334,8 @@ export class OsrsClient {
     static MAX_MINIMAP_URLS = 128;
     static MAX_MINIMAP_URLS_MOBILE = 64;
     minimapImageUrls = new Map();
+    // One smaller image per base URL, sharing its floor, brightness and LRU lifetime.
+    minimapZoomImages = new Map();
 
     getMinimapImageKey(mapX, mapY, level = 0) {
         return getMapPlaneId(mapX | 0, mapY | 0, level);
@@ -365,22 +367,63 @@ export class OsrsClient {
         }
     }
 
+    getZoomedMinimapImageUrl(mapX, mapY, level, baseUrl) {
+        const cached = this.minimapZoomImages.get(baseUrl);
+        if (cached?.zoom === this.minimapZoom) return cached.url;
+        if (this.minimapZoomTimer === undefined) {
+            this.minimapZoomController ??= new AbortController();
+            void this.worldRenderer?.requestMinimapImage(mapX, mapY, level, baseUrl);
+        }
+    }
+
+    setZoomedMinimapImage(baseUrl, zoom, blob) {
+        const previous = this.minimapZoomImages.get(baseUrl);
+        if (previous) this.evictMinimapTexture(previous.url);
+        this.minimapZoomImages.set(baseUrl, {zoom, url: URL.createObjectURL(blob)});
+    }
+
+    evictMinimapTexture(url) {
+        this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
+        URL.revokeObjectURL(url);
+    }
+
     releaseMinimapImageUrl(key) {
         const url = this.minimapImageUrls.get(key);
         if (!url) return;
-        this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
-        URL.revokeObjectURL(url);
+        const companion = this.minimapZoomImages.get(url);
+        if (companion) {
+            this.evictMinimapTexture(companion.url);
+            this.minimapZoomImages.delete(url);
+        }
+        this.evictMinimapTexture(url);
         globalThis.sceneProbe?.count("url.released");
         this.minimapImageUrls.delete(key);
     }
 
+    cancelMinimapZoom() {
+        clearTimeout(this.minimapZoomTimer);
+        this.minimapZoomTimer = undefined;
+        this.minimapZoomController?.abort();
+        this.minimapZoomController = undefined;
+    }
+
     clearMinimapImageUrls() {
+        this.cancelMinimapZoom();
         this.worldRenderer?.clearMinimapSources();
         for (const key of this.minimapImageUrls.keys()) this.releaseMinimapImageUrl(key);
     }
 
     setMinimapZoom(zoom) {
-        this.minimapZoom = Math.max(2, Math.min(8, zoom));
+        const next = Math.max(2, Math.min(8, zoom));
+        if (next !== this.minimapZoom) {
+            this.cancelMinimapZoom();
+            this.minimapZoom = next;
+            // Project immediately, but avoid rebuilding every intermediate wheel step.
+            if (next < 4) this.minimapZoomTimer = setTimeout(() => {
+                this.minimapZoomTimer = undefined;
+                this.onMinimapRender?.(true);
+            }, 80);
+        }
         this.onMinimapRender?.();
     }
 
