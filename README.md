@@ -1,5 +1,7 @@
 # Python_RS
 
+© 2026 MouldyToast. The [BSD 2-Clause License](LICENSE) applies to original Python_RS code. See [third-party credits and licences](#third-party-credits-and-licences) for other components.
+
 ## Server keys on the experimental Python branch
 
 Each checkout keeps its server files in `rsprox-py/` beside `config.py`, regardless of the launch directory. On startup the server loads an existing unencrypted PKCS #1 or PKCS #8 `key.pem` there, or generates a new PKCS #8 key if absent. It writes the matching public modulus to `rsprox-py/modulus.txt`. Keep the private key out of Git.
@@ -74,3 +76,16 @@ Server startup through Stage 7E and the automatic four-worker cap were accepted.
 - [ ] Repeat the original cold visits and warm returns. The first-visit targets are below 100 ms for the two 12-decode controls (ticks 41 and 48, originally 286.05 and 248.29 ms) and below 50 ms for the nine-decode control (tick 84, originally 109.16 ms). Preserve warm performance (tick 67, 0.28 ms). Use the original routes to identify visits even when tick numbers change. Check login, boundary walking and teleports.
 - [ ] Time instance creation, rebuild and reclamation separately. The old 0.81 ms at tick 91 covered rebuild only. Check rotation, entry, exit, teardown, slot reuse, re-entry and correct collision and scenery after reuse. Use the remaining true copies for rotation and slot checks after encounter migration.
 - [ ] Exercise sailing, construction, doors, gates, stairs, bridges, water, roofs, routefinding, projectile blocking, overlapping actors, NPC behaviour, combat and simultaneous transitions. Confirm every cumulative static-map counter above stays at zero throughout gameplay.
+
+## Third-party credits and licences
+
+Third-party code, data and assets retain their own licences and copyright notices, including those in individual source files.
+
+- [TSPS](https://github.com/RSPSApp/tsps) by dennisdev and xrsps provided code and data for the [cache and model reader](web/LICENSE-cache-model-reader), [RuneLite-style client features](web/runelite/LICENSE-TSPS) and [weapon animations](data/LICENSE-tsps-weapon-stances).
+- [RuneLite](https://github.com/runelite/runelite) and [Quest Helper](https://github.com/Zoinkwiz/quest-helper) provided [sidebar and panel images](web/public/runelite/LICENSE.md). RuneLite also provided the [GPU map area definitions](web/render/LICENSE-mapAreas.txt).
+- The [minimap image renderer](web/rs/map/MinimapImageRenderer.js) includes work by dennisdev, Abex and Mark.
+- The browser client uses [Foxglove’s wasm-bz2](https://github.com/foxglove/wasm-bz2) and Julian Seward’s libbzip2. See the [compression library notices](web/rs/compression/wasm-bz2/LICENSE).
+
+Python_RS uses [OpenRune](https://github.com/OpenRune/OpenRune-Server) as a gameplay reference and [RSProx](https://github.com/blurite/rsprox) for native client connections and protocol comparisons.
+
+The [OpenRS2 Archive](https://archive.openrs2.org/) supplies the game cache. The project licence does not cover Jagex’s Old School RuneScape game data, assets or trademarks.
