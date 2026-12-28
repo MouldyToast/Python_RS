@@ -81,7 +81,7 @@ test("the PNG crops the scene border after rasterization", async () => {
     const pixels = new Int32Array(12 * 12).fill(0xff0000);
     for (let y = 4; y < 8; y++) pixels.fill(0x008040, y * 12 + 4, y * 12 + 8);
     const scene = {size: 3};
-    const {blob} = await loadMinimapBlob({renderMinimap: () => ({pixels})}, scene, 0, [], 1);
+    const blob = await loadMinimapBlob({renderMinimap: () => pixels}, scene, 0, 1);
     const bytes = await blob.arrayBuffer();
     const view = new DataView(bytes);
     assert.deepEqual([view.getUint32(16), view.getUint32(20)], [4, 4]);
@@ -162,7 +162,7 @@ test("minimap texture loads coalesce, retry errors and ignore evicted image comp
     assert.equal(cache.pendingUrlLoads.size, 0);
 });
 
-test("live scenery keeps the previous image and walls during decode and discards a superseded bitmap", async t => {
+test("terrain replacement keeps the previous image and walls during decode and discards a superseded bitmap", async t => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
     t.after(() => {
         if (original) Object.defineProperty(globalThis, "createImageBitmap", original);
@@ -182,14 +182,15 @@ test("live scenery keeps the previous image and walls during decode and discards
     });
     const old = URL.createObjectURL(new Blob(["old"]));
     t.after(() => client.clearMinimapImageUrls());
-    const layer = id => ({walls: Uint8Array.of(1, 2, id, 12), sprites: Int16Array.of(id, 3, 4)});
+    const layer = id => ({walls: Uint8Array.of(1, 2, id, 12), sprites: Int16Array.of(id, 3, 4, 1, 1, 1)});
     client.setMinimapImageUrl(50, 50, old, 0, layer(1));
     textures.urlTextures.set(old, "old");
     client.workerPool = {queueMinimap: async input =>
         ({blob: new Blob(), brightness: client.brightness, layer: layer(input.sprite)})};
     async function change(sprite) {
         renderer.registerMinimapSource(square, {scene: {}, sprite});
-        client.updateMinimapLayer(50, 50, 0, layer(sprite));
+        void renderer.requestMinimapImage(50, 50, 0);
+        assert.deepEqual(client.minimapLayers.get(old), layer(1));
         assert.equal(client.getMinimapImageUrl(50, 50), old);
         assert.equal(client.getMinimapImageUrl(50, 50), old);
         await Promise.resolve();
@@ -208,4 +209,36 @@ test("live scenery keeps the previous image and walls during decode and discards
     assert.deepEqual(client.minimapLayers.get(url), layer(3));
     assert.deepEqual([...textures.urlTextures], [[url, "current"]]);
     assert.deepEqual(closed, ["current", "stale"]);
+});
+
+test("palette swaps keep the old floor through a live edit and cannot resurrect an evicted URL", async () => {
+    const square = {x: 3200, z: 3200}, client = new OsrsClient();
+    const jobs = [];
+    client.workerPool = {queueMinimap() {
+        const job = Promise.withResolvers();
+        jobs.push(job);
+        return job.promise;
+    }};
+    const renderer = client.worldRenderer = Object.assign(Object.create(GameRenderer.prototype), {
+        osrsClient: client, minimapRequests: new WeakMap(), minimapSources: new WeakMap(),
+    });
+    renderer.mapManager = {signal: new AbortController().signal, terrain: new Map([["50,50",square]])};
+    renderer.registerMinimapSource(square, {scene: {}});
+    const url = URL.createObjectURL(new Blob(["old"]));
+    const layer = {walls: new Uint8Array(), sprites: new Int16Array()};
+    client.setMinimapImageUrl(50, 50, url, 0, layer);
+    client.workerPalette.redraw();
+    assert.equal(client.getMinimapImageUrl(50, 50), url);
+    renderer.registerMinimapSource(square, {scene: {updated:true}});
+    client.updateMinimapLayer(50, 50, 0, {...layer, sprites:Int16Array.of(6, 2, 5, 1, 1, 1)});
+    assert.equal(client.getMinimapImageUrl(50, 50), url);
+    assert.equal(jobs.length, 2);
+    jobs[0].resolve({blob: new Blob(["stale"]), brightness:client.brightness, layer});
+    await Promise.resolve();
+    assert.equal(client.minimapLayers.get(url).sprites[0], 6);
+    client.releaseMinimapFloors(50, 50);
+    jobs[1].resolve({blob: new Blob(["late"]), brightness:client.brightness, layer});
+    await Promise.resolve();
+    assert.equal(client.minimapImageUrls.size, 0);
+    assert.equal(client.staleMinimapPalette.size, 0);
 });

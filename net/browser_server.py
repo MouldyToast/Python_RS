@@ -60,6 +60,7 @@ ASSETS = {
     "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),
     "/render/render/minimap.js": ("render/render/minimap.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapRenderer.js": ("widgets/gl/MinimapRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/MinimapScenery.js": ("widgets/gl/MinimapScenery.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),

@@ -133,7 +133,7 @@ async function buildMap(host, key, scene, windowCurrent, windowSignal, instance,
     const params = squareBuildInput(key, scene, instance, locSourceUpdate);
     params.hdMaterials = renderer.osrsClient?.clientPlugins?.hdEnabled?.() ?? false;
     if (job) {
-        Object.assign(params, {doorOnly, locOnly, locSourceUpdate, pendingChange: true});
+        Object.assign(params, {doorOnly, locOnly, locSourceUpdate, pendingChange: true, reuseMinimapTerrain: !!narrow});
         if (!ordinary) params.locUpdate = partial;
         if (partial) params.residentAnimations = new Set(existing?.sceneryAnimations.map(track => track.geometryKey));
     }

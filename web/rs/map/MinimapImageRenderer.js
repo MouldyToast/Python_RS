@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 import {adjustHslLight, HSL_RGB_MAP} from "../util/ColorUtil.js";
+import {Scene} from "../scene/Scene.js";
 import {OverlayFloorType} from "../config/floortype/OverlayFloorType.js";
 
 const minimapRgb = hsl => hsl == null ? 0 : HSL_RGB_MAP[adjustHslLight(hsl, 96)];
@@ -52,8 +53,8 @@ const tileRotation2D = [
     [3, 7, 11, 15, 2, 6, 10, 14, 1, 5, 9, 13, 0, 4, 8, 12],
 ];
 
-// Each stroke owns up to four source samples. Later strokes and opaque sprite
-// texels can cover any subset, including the shared pixel of an L-shaped wall.
+// Each stroke owns up to four source samples. Later strokes
+// can cover any subset, including the shared pixel of an L-shaped wall.
 class WallLayer {
     constructor(width, border, owners) {
         this.width = width;
@@ -103,26 +104,18 @@ class WallLayer {
                 records.push(col, row, type, code);
             }
         }
-        // Exact ordered sprite placements tell a live update whether the PNG is reusable.
+        // Sprite records use destination tiles relative to the cropped south-west corner.
         return {walls: Uint8Array.from(records), sprites: Int16Array.from(this.sprites)};
     }
 }
 
 export class MinimapImageRenderer {
-    constructor(locTypeLoader, mapScenes, textureLoader) {
+    constructor(locTypeLoader, textureLoader) {
         this.locTypeLoader = locTypeLoader;
-        this.loadMapScenes = mapScenes;
         this.textureLoader = textureLoader;
     }
 
-    getMapScenes() {
-        return this.mapScenes ??= this.loadMapScenes().then(sprites => sprites ?? []).catch(error => {
-            this.mapScenes = undefined;
-            throw error;
-        });
-    }
-
-    async renderMinimap(square, level, neighbors = [], border = 0) {
+    async renderMinimap(square, level) {
         const size = square.size ?? 64, width = size * 4;
         const pixels = new Int32Array(width * width).fill(1);
         const overlayColors = new Map();
@@ -153,60 +146,55 @@ export class MinimapImageRenderer {
             }
         }
 
-        const layer = await this.renderScenery(square, level, neighbors, border, pixels);
-        return {pixels, layer};
+        return pixels;
     }
 
-    // A partial build has placements and flags but no blended terrain. Reuse
-    // the same occlusion pass without rasterizing or encoding a new floor.
-    async renderScenery(square, level, neighbors = [], border = 0, pixels) {
+    // Slot selection also runs on partial builds, which have no blended terrain.
+    renderScenery(square, level, neighbors = [], border = 0, vars) {
         const size = square.size ?? 64, width = size * 4;
-        const plane = square.planes[level], above = square.planes[level + 1];
-        const mapScenes = await this.getMapScenes();
-        // This pass is synchronous after sprite loading. Only the packed output
-        // escapes, so successive floors can share the worker's scratch grid.
         if (!this.owners || this.owners.length < width * width) this.owners = new Uint32Array(width * width);
         else this.owners.fill(0, 0, width * width);
         const layer = new WallLayer(width, border, this.owners);
-        // TSPS rasterizes the border before cropping. Only map-scene sprites
-        // anchored in the adjacent square can overlap this square's output.
-        for (const neighbor of neighbors) {
-            if (!neighbor) continue;
-            const dx = (neighbor.square[0] - square.square[0]) * size;
-            const dy = (neighbor.square[1] - square.square[1]) * size;
-            for (const planeLevel of [level, level + 1]) {
-                const source = neighbor.planes[planeLevel];
-                for (const [id, x, y, shape, rotation] of source?.minimapLocs ?? source?.locPlacements ?? []) {
-                    const flags = source.renderFlags?.[x * size + y] ?? 0;
-                    if (planeLevel === level ? flags & 0x18 : !(flags & 8)) continue;
-                    if (this.locTypeLoader.load(id)?.mapSceneId >= 0) {
-                        this.drawLoc(layer, pixels, [id, x + dx, y + dy, shape, rotation], mapScenes);
+        const collect = (source, dx, dy) => {
+            const locations = new Map();
+            for (let upper = 0; upper <= 1; upper++) {
+                const plane = source.planes[level + upper];
+                for (const loc of plane?.minimapLocs ?? plane?.locPlacements ?? plane?.locations ?? []) {
+                    const [, x, y, shape] = loc;
+                    if (source !== square) {
+                        const pad = Scene.MAP_SQUARE_BORDER_SIZE;
+                        if (x + dx < -pad || y + dy < -pad || x + dx >= size + pad || y + dy >= size + pad) continue;
                     }
+                    const slot = shape <= 3 ? 0 : shape >= 9 && shape < 22 ? 1 : shape === 22 ? 2 : -1;
+                    if (slot < 0) continue;
+                    const tile = x * size + y, flags = plane.renderFlags?.[tile] ?? 0;
+                    if (upper ? !(flags & 8) : flags & 0x18) continue;
+                    if (!locations.has(tile)) locations.set(tile, []);
+                    const slots = locations.get(tile), index = slot + upper * 3;
+                    if (slot === 1) slots[index] ??= loc;
+                    else slots[index] = loc;
                 }
             }
-        }
-
-        const locations = new Map();
-        for (const source of [plane, above]) {
-            if (!source) continue;
-            for (const loc of source.minimapLocs ?? source.locPlacements ?? source.locations ?? []) {
-                const [, x, y, shape] = loc;
-                const slot = shape <= 3 ? 0 : shape >= 9 && shape < 22 ? 1 : shape === 22 ? 2 : -1;
-                if (slot < 0) continue;
-                const tile = x * size + y, flags = source.renderFlags?.[tile] ?? 0;
-                if (source === plane ? flags & 0x18 : !(flags & 8)) continue;
-                if (!locations.has(tile)) locations.set(tile, []);
-                const slots = locations.get(tile);
-                const index = slot + (source === above ? 3 : 0);
-                if (slot === 1) slots[index] ??= loc;
-                else slots[index] = loc;
+            // Preserve View B stroke packing. The viewport merges sprite records
+            // from all sources in Java's Z, X, plane and slot order.
+            for (const tile of [...locations.keys()].sort((a, b) => a - b)) {
+                locations.get(tile).forEach(([id, x, y, shape, rotation], slot) => {
+                    let loc = this.locTypeLoader.load(id);
+                    if (loc?.transforms && vars) loc = loc.transform(vars, this.locTypeLoader);
+                    if (!loc) return;
+                    if (loc.mapSceneId >= 0) {
+                        layer.sprites.push(loc.mapSceneId, x + dx - border, y + dy - border,
+                            loc.sizeX, loc.sizeY, slot);
+                    } else if (source === square) {
+                        this.drawWall(layer, x, y, shape, rotation, loc, slot);
+                    }
+                });
             }
-        }
-        // Preserve the original x, y, plane and slot order, including bridge tiles.
-        for (const tile of [...locations.keys()].sort((a, b) => a - b)) {
-            for (const loc of locations.get(tile)) {
-                if (loc) this.drawLoc(layer, pixels, loc, mapScenes);
-            }
+        };
+        collect(square, 0, 0);
+        for (const neighbor of neighbors) {
+            if (neighbor) collect(neighbor, (neighbor.square[0] - square.square[0]) * size,
+                (neighbor.square[1] - square.square[1]) * size);
         }
         return layer.finish();
     }
@@ -226,35 +214,9 @@ export class MinimapImageRenderer {
         }
     }
 
-    drawLoc(layer, pixels, [id, x, y, shape, rotation], mapScenes) {
+    drawWall(layer, x, y, shape, rotation, loc, slot) {
         const {width} = layer;
-        const loc = this.locTypeLoader.load(id);
-        if (!loc) return;
-        if (loc.mapSceneId >= 0) {
-            const sprite = mapScenes?.[loc.mapSceneId];
-            if (!sprite) return;
-            const left = x * 4 + Math.trunc((loc.sizeX * 4 - sprite.frameWidth) / 2) + sprite.x;
-            const top = (width / 4 - y - loc.sizeY) * 4 +
-                Math.trunc((loc.sizeY * 4 - sprite.frameHeight) / 2) + sprite.y;
-            const edge = layer.border * 4;
-            if (left >= width - edge || top >= width - edge ||
-                left + sprite.frameWidth <= edge || top + sprite.frameHeight <= edge) return;
-            layer.sprites.push(loc.mapSceneId, left, top);
-            for (let row = 0; row < sprite.frameHeight; row++) {
-                if (top + row < 0 || top + row >= width) continue;
-                for (let col = 0; col < sprite.frameWidth; col++) {
-                    if (left + col < 0 || left + col >= width) continue;
-                    const source = (row * sprite.frameWidth + col) * 4;
-                    if (!sprite.pixels[source + 3]) continue;
-                    const target = (top + row) * width + left + col;
-                    layer.owners[target] = 0;
-                    if (pixels) pixels[target] =
-                        (sprite.pixels[source] << 16) | (sprite.pixels[source + 1] << 8) | sprite.pixels[source + 2];
-                }
-            }
-            return;
-        }
-        const tint = loc.isInteractive !== 0 ? 16 : 0;
+        const tint = (loc.isInteractive !== 0 ? 16 : 0) | (slot >= 3 ? 32 : 0);
         const offset = ((width / 4 - y - 1) * width + x) * 4;
         const edge = direction => {
             const start = offset + (direction === 3 ? 3 * width : direction === 2 ? 3 : 0);

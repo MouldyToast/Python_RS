@@ -40,6 +40,7 @@ import { ClientPluginManager } from "./plugins/ClientPluginManager.js";
 import { RuneLite } from "../runelite/client/RuneLite.js";
 import { WorldMapController, WORLD_MAP_GROUP_ID, WORLD_MAP_TARGET_UID } from "./worldMap/WorldMapController.js";
 import { ArchiveMapElementTypeLoader } from "../rs/config/meltype/MapElementTypeLoader.js";
+import { SpriteLoader } from "../rs/sprite/SpriteLoader.js";
 import { GraphicsDefaults } from "../rs/config/defaults/GraphicsDefaults.js";
 import { SpriteTextureLoader } from "../rs/texture/SpriteTextureLoader.js";
 import { Dat2CacheLoaderFactory } from "../rs/cache/loader/Dat2CacheLoaderFactory.js";
@@ -170,7 +171,10 @@ export class OsrsClient {
         this.workerPalette = new WorkerPaletteSync(
             gamma => this.workerPool?.setPaletteBrightness(gamma) ?? Promise.resolve(),
             () => {
-                this.clearMinimapImageUrls();
+                // Keep complete visible floors while the new palette is rasterised.
+                this.worldRenderer?.clearMinimapSources();
+                this.staleMinimapPalette = new Set(this.minimapImageUrls.values());
+                this.onMinimapRender?.(true);
                 this.worldMap?.imageCache?.clearWorldMapImages();
                 this.onMapPaletteChanged?.();
             },
@@ -295,6 +299,15 @@ export class OsrsClient {
         }, delay);
     }
 
+    // Finish decoding before the first floor can be presented. The atlas
+    // lives with the cache and never crosses a worker boundary.
+    async loadMapScenes(manifest) {
+        this.graphicsDefaults = manifest.indices?.[17]
+            ? await GraphicsDefaults.load(this.createCacheIndex(manifest, 17)) : undefined;
+        this.mapScenes = manifest.indices?.[8] ? await SpriteLoader.loadMapScenes(
+            this.createCacheIndex(manifest, 8), this.graphicsDefaults) : undefined;
+    }
+
     async runPhasedLoading(manifest, showPhase, prepareWidgets) {
         const login = this.loginRenderer;
         const cache = this.getSpriteCache(manifest);
@@ -304,9 +317,7 @@ export class OsrsClient {
         await showPhase(15, "Loading logo…");
         await login.loadLogoImage(cache);
         await showPhase(25, "Loading sprites…");
-        if (manifest.indices[17]) {
-            this.graphicsDefaults = await GraphicsDefaults.load(this.createCacheIndex(manifest, 17));
-        }
+        await this.loadMapScenes(manifest);
         await login.loadTitleSprites(cache, this.graphicsDefaults?.flamePalettes);
         await showPhase(35, "Loading fonts…");
         await login.loadFonts(cache);
@@ -335,6 +346,7 @@ export class OsrsClient {
     static MAX_MINIMAP_URLS_MOBILE = 64;
     minimapImageUrls = new Map();
     minimapLayers = new Map();
+    staleMinimapPalette = new Set();
 
     getMinimapImageKey(mapX, mapY, level = 0) {
         return getMapPlaneId(mapX | 0, mapY | 0, level);
@@ -348,8 +360,8 @@ export class OsrsClient {
             // Keep access order in the map so the oldest entry is first.
             this.minimapImageUrls.delete(key);
             this.minimapImageUrls.set(key, url);
-            if (this.minimapLayers.get(url)?.dirty) void this.worldRenderer?.requestMinimapImage(mapX, mapY, level);
-        } else {
+        }
+        if (!url || this.staleMinimapPalette.has(url)) {
             void this.worldRenderer?.requestMinimapImage(mapX, mapY, level);
         }
         return url;
@@ -360,10 +372,8 @@ export class OsrsClient {
         const previous = this.minimapLayers.get(url);
         if (!previous) return;
         const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
-        // Keep the complete previous pair visible until a changed sprite is ready.
-        previous.dirty = !same(previous.sprites, layer.sprites);
-        if (previous.dirty || same(previous.walls, layer.walls)) return;
-        this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
+        if (same(previous.sprites, layer.sprites)) layer.sprites = previous.sprites;
+        if (!same(previous.walls, layer.walls)) this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
         this.minimapLayers.set(url, layer);
     }
 
@@ -384,6 +394,7 @@ export class OsrsClient {
         const url = this.minimapImageUrls.get(key);
         if (!url) return;
         this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
+        this.staleMinimapPalette.delete(url);
         this.minimapLayers.delete(url);
         this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
         URL.revokeObjectURL(url);
@@ -399,6 +410,7 @@ export class OsrsClient {
 
     clearMinimapImageUrls() {
         this.worldRenderer?.clearMinimapSources();
+        this.worldRenderer?.widgetsOverlay?.minimap?.clearScenery?.();
         for (const key of this.minimapImageUrls.keys()) this.releaseMinimapImageUrl(key);
     }
 
@@ -426,6 +438,7 @@ export class OsrsClient {
         this.workerCacheReady = workerReady;
         try {
             if (showPhase && this.loginRenderer) return await this.runPhasedLoading(manifest, showPhase, prepareWidgets);
+            await this.loadMapScenes(manifest);
             const result = await this.prepareCache(manifest);
             if (manifest.indices?.[3] && manifest.indices[12]) {
                 this.initWidgetManager(this.loaderFactory);

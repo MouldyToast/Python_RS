@@ -12,6 +12,7 @@ async function buildInstance(host, instance, signal, current, apply, locUpdate, 
         [`${loc.x},${loc.y},${loc.level},${loc.shape},${loc.rotation}`, loc]));
     const result = await host.workerPool.queueLoad("instance-terrain", {
         instance: {templateChunks, regionX, regionY}, sceneryVars, locUpdates, locUpdate, residentAnimations,
+        reuseMinimapTerrain: !!instance.applied && !!host.instanceTerrain?.minimapMap,
         textureIdIndexMap, textureSize, smoothTerrain, minimizeDrawCalls, loadedTextureIds: new Set(host.layers.keys()),
         level: renderer.getPlayerRawPlane(), roofCutawayGeometry: renderer.roofCutawayGeometry,
         hdMaterials: renderer.osrsClient?.clientPlugins?.hdEnabled?.() ?? false,
@@ -72,7 +73,9 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
                 square.updateLocBounds();
                 if (previous?.locTracks.length) LocAnimated.carryOver(previous.locTracks, square.locTracks);
                 if (!previous) host.mapManager?.clearMaps();
-                host.osrsClient?.clearMinimapImageUrls();
+                if (instance.applied && minimapMap?.minimapLayers && !minimapMap.minimapBlobs) {
+                    renderer.minimapRequests.delete(host.instanceTerrain.minimapMap);
+                } else host.osrsClient?.clearMinimapImageUrls();
                 clearInstanceIcons(host);
                 if (minimapMap) renderer.registerMinimapData(minimapMap, minimapMap);
             } catch (error) {
@@ -159,6 +162,7 @@ export async function scheduleInstanceLocUpdate(host, batch) {
                 for (const [level, plane] of minimapMap.source.planes.entries()) {
                     map.source.planes[level].locPlacements = plane.locPlacements;
                 }
+                map.reads = minimapMap.reads;
                 host.renderer.minimapRequests.delete(map);
                 host.renderer.registerMinimapData(map, minimapMap);
                 host.osrsClient?.onMinimapRender?.(true);

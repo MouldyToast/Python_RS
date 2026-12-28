@@ -214,9 +214,9 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         const texture = textures.getTextureFromUrl(url);
         if (!texture) continue;
         minimapRenderer.drawTile(texture, dx * 4, dy * 4, size * 4);
-        minimapRenderer.queueWalls(url, client.minimapLayers?.get(url)?.walls, dx, dy);
+        minimapRenderer.queueLayer(url, client.minimapLayers?.get(url), map, dx, dy);
     }
-    minimapRenderer.flushWalls();
+    minimapRenderer.flushLayers(view, client.mapScenes);
 
     for (const map of maps) {
         const icons = client.renderer.getMinimapIcons(map.x >> 6, map.z >> 6, level);

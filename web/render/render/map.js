@@ -152,10 +152,10 @@ export function loadMap(host, key, data, {scene, build, instance, version, reads
     if (!instance && (data.minimapBlobs?.length || data.minimapLayers)) {
         // A full replacement can carry just one floor. Other cached floors
         // must be rebuilt from the replacement source on first use.
-        if (!partial) renderer.osrsClient.releaseMinimapFloors(mx, mz);
+        if (data.minimapBlobs?.length) renderer.osrsClient.releaseMinimapFloors(mx, mz);
         renderer.registerMinimapSource(square, {
             scene: build.sceneLocUpdates ? {square: scene.square} : minimapSquare(scene),
-            sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
+            minimapVars, sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
         });
     }
     if (!instance && !square.farOnly) {

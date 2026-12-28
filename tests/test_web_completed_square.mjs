@@ -74,6 +74,9 @@ function fixture() {
 test("completed storage round trip retains grounding and rejects incomplete products", () => {
     const row = structuredClone(fixture());
     assert.ok(validCompleted(row,key,input));
+    const baked = structuredClone(row);
+    baked.data.minimapLayers[0].sprites = Int16Array.of(6, 3, 4);
+    assert.ok(!validCompleted(baked, key, input));
     const horizon = completedRecord({...row, data: {...row.data, farOnly: true}});
     assert.ok(!validCompleted(horizon, key, input));
     assert.equal(squareHeight(new Map([["50,50",row.resident]]),0,3200,3200),-1);

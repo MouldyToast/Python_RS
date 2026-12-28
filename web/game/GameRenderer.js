@@ -33,6 +33,10 @@ export class GameRenderer extends Renderer {
                     this.reloadMultiLocSquare(map.x >> 6, map.z >> 6, "full");
             }
         }
+        const instanceMap = this.instanceHost?.instanceTerrain?.minimapMap;
+        if (instanceMap?.reads && !varReadsMatch(vars, instanceMap.reads)) {
+            this.reloadMultiLocSquare(instanceMap.x >> 6, instanceMap.z >> 6, "full");
+        }
         const loader = this.osrsClient.cs2Vm?.varManager?.varBitTypeLoader;
         for (const kind of ["varps", "varbits"]) {
             const before = previous[kind] ?? {}, after = next[kind] ?? {};
@@ -96,7 +100,7 @@ export class GameRenderer extends Renderer {
         const instance = this.minimapView?.instanceMap;
         const square = instance ?? manager.terrain.get(key);
         if (!square || (square.x >> 6) !== mapX || (square.z >> 6) !== mapY) return;
-        const input = instance ? {scene: instance.source} : this.minimapSources.get(square);
+        const input = instance ? {scene: instance.source, minimapVars: this.instanceHost?.sceneryVars} : this.minimapSources.get(square);
         if (!input) return;
         const attached = () => instance ? this.minimapView?.instanceMap === instance :
             !this.minimapView?.instanceMap && manager.terrain.get(key) === square;
@@ -107,7 +111,11 @@ export class GameRenderer extends Renderer {
             return;
         }
         requests.set(level, Infinity);
+        const client = this.osrsClient;
+        const floorKey = client.getMinimapImageKey(mapX, mapY, level);
+        const previous = client.minimapImageUrls.get(floorKey);
         const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
+            client.minimapImageUrls.get(floorKey) === previous &&
             this.minimapRequests.get(square) === requests && attached();
         try {
             const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
@@ -116,9 +124,8 @@ export class GameRenderer extends Renderer {
                 return;
             }
             if (result?.blob && result.brightness === this.osrsClient.brightness) {
-                const client = this.osrsClient, textures = this.widgetsOverlay?.textures;
-                const previous = client.minimapImageUrls.get(client.getMinimapImageKey(mapX, mapY, level));
-                // Decode live scenery replacements before retiring the visible floor.
+                const textures = this.widgetsOverlay?.textures;
+                // Decode terrain replacements before retiring the visible floor.
                 const image = textures?.urlTextures.has(previous) && typeof createImageBitmap === "function"
                     ? await createImageBitmap(result.blob) : undefined;
                 try {

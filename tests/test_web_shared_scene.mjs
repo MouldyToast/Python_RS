@@ -364,9 +364,8 @@ test("initial and late minimaps agree on four cropped floors, border sprites and
     f.types[2].mapFunctionId = 8;
     f.types[1].mapSceneId = 0;
     f.state.mapElementTypeLoader = {async init(){}, load:id => ({minimapVisible:true,spriteId:id+10})};
-    const sprite = {frameWidth:16,frameHeight:8,x:0,y:0,pixels:new Uint8Array(16*8*4).fill(255)};
     f.state.minimapImageRenderer = new MinimapImageRenderer(f.builder.locTypeLoader,
-        async () => [sprite], {getAverageHsl:async () => 123});
+        {getAverageHsl:async () => 123});
     const {scene,square} = await shared(f);
     const input = {scene:square,sceneLocUpdates:{},minimapVars:{varps:{6:2}},neighbors:[]};
     for (const level of [0,1,2,3]) {
@@ -478,7 +477,6 @@ test("worker retains only loc repeats, isolates replacement, and clears on abort
         requests.push(id);
         return f.builder.locModelLoader.modelLoader.getModel();
     }}));
-    t.mock.method(MinimapImageRenderer.prototype, "getMapScenes", async () => []);
     const cache = {2:{1:[0],4:[0]},5:{},7:{3:[0],4:[0]},9:{0:[]}};
     const init = () => renderDataWorker.initCache(cache, [], [], {1:Int8Array.of(1,18,52,86,0),4:Int8Array.of(0)});
     const old = globalThis.sceneProbe;

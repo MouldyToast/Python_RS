@@ -1,9 +1,7 @@
 import { getPaletteBrightness, setPaletteBrightness } from "../../rs/util/ColorUtil.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
-import { GraphicsDefaults } from "../../rs/config/defaults/GraphicsDefaults.js";
 import { ArchiveMapElementTypeLoader } from "../../rs/config/meltype/MapElementTypeLoader.js";
 import {MinimapImageRenderer} from "../../rs/map/MinimapImageRenderer.js";
-import {SpriteLoader} from "../../rs/sprite/SpriteLoader.js";
 import { ObjModelLoader } from "../../rs/config/objtype/ObjModelLoader.js";
 import { buildGroundItemGeometry } from "../../render/ground/GroundItemMeshBuilder.js";
 import { BuildSteps } from "../../common/utils/BuildSteps.js";
@@ -254,10 +252,7 @@ function initWorker(cache, instances, textureIds, configGroups, fetchGroup) {
     workerState.playerModelLoader = cache && new PlayerModelLoader(factory.getIdkTypeLoader(), modelLoader, factory.getObjTypeLoader());
     textureLoader = factory?.getTextureLoader();
     workerState.mapElementTypeLoader = factory && new ArchiveMapElementTypeLoader(factory.configIndex);
-    workerState.minimapImageRenderer = factory && new MinimapImageRenderer(factory.getLocTypeLoader(), async () => {
-        const defaults = cache[17] && await GraphicsDefaults.load(factory.createIndex(17));
-        return SpriteLoader.loadIntoIndexedSprites(factory.createIndex(8), defaults?.mapScenes ?? 317);
-    }, textureLoader);
+    workerState.minimapImageRenderer = factory && new MinimapImageRenderer(factory.getLocTypeLoader(), textureLoader);
     worldMapTiles?.dispose();
     worldMapTiles = cache?.[18] && cache[19] && cache[20] ? new WorldMapTileJob(factory, workerState, worldMapEpoch) : undefined;
     workerState.npcModelLoader = cache ? new NpcModelLoader(modelLoader, factory.getNpcTypeLoader()) : undefined;
@@ -316,6 +311,10 @@ async function refreshNpcs({scene, level, npcTypes, textureSize, layers}, instan
     return models;
 }
 
+function layerTransfers(layers) {
+    return layers.flatMap(layer => [layer.walls.buffer, layer.sprites.buffer]);
+}
+
 function terrainTransfers(result, transfer, instance, retained) {
     transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
         .filter(Boolean).map(array => array.buffer));
@@ -324,7 +323,7 @@ function terrainTransfers(result, transfer, instance, retained) {
         transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
     }
     transfer.push(
-        ...(result.minimapLayers ?? []).flatMap(layer => [layer.walls.buffer, layer.sprites.buffer]),
+        ...layerTransfers(result.minimapLayers ?? []),
         ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
             result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
             result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
@@ -429,7 +428,7 @@ async function buildCompletedSquare(worker, input, key, signal, state) {
             end?.();
             const result = await loadMinimapData(workerState, {scene, level, neighbors: [], minimapVars: input.sceneryVars},
                 true, signal, attempt.scene);
-            return {result, transfer: []};
+            return {result, transfer: layerTransfers(result.minimapLayers)};
         }
         const terrain = createTerrainInput({...input, scene, plane: attempt.plane ?? scene.planes[input.level], neighbors: [],
             edgeChanged: !input.locUpdate, minimapVars: input.sceneryVars, layers: input.loadedTextureIds,
@@ -519,6 +518,7 @@ export const renderDataWorker = {
                 await workerState.sceneBuilder.locTypeLoader.init(signal);
                 return loadMinimap(workerState, payload, signal);
             }, signal);
+            transfer = layerTransfers([result.layer]);
         } else if (operation === "instance-terrain") {
             if (!workerState.sceneBuilder) throw new Error("Instance terrain requires cache-backed scene data.");
             const state = {...workerState, floorMaterials: await workerState.floorMaterialsLoader.get(0)};
@@ -573,7 +573,7 @@ export const renderDataWorker = {
                     if (track.packed) transfer.push(track.packed.vertices.buffer);
                 }
                 for (const map of data.collisionDatas) transfer.push(map.flags.buffer);
-                for (const layer of minimapMap.minimapLayers ?? []) transfer.push(layer.walls.buffer, layer.sprites.buffer);
+                transfer.push(...layerTransfers(minimapMap.minimapLayers));
                 transfer = terrainTransfers(data, transfer, true);
             }
         } else if (operation === "terrain") {
@@ -626,6 +626,7 @@ export const renderDataWorker = {
                     result.npcModels = await refreshNpcs(payload, instances, [], signal);
                     dropLoadedTextures(result, payload.loadedTextureIds);
                     // Restored chunks alias the packed buffers until the next edit.
+                    transfer.push(...layerTransfers(result.minimapLayers ?? []));
                     return {result, transfer};
                 }
                 if (hit) globalThis.sceneProbe?.count("mesh.selectorMismatch");

@@ -522,7 +522,7 @@ export class SceneBuilder {
             const shape = locModelShape(type);
             const models = select(loc, shape);
             const placement = [id, x, y, type, rotation, models];
-            if (type <= 3 || type === 9 || type === 22 || loc.mapSceneId >= 0) {
+            if (type <= 3 || type >= 9 && type <= 22) {
                 (square.planes[level].minimapLocs ??= []).push([id, x, y, type, rotation]);
             }
             if (loc.transforms) {

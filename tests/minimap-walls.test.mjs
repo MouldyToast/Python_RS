@@ -8,25 +8,24 @@ import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree
 
 function renderer() {
     const types = [{isInteractive: 0}, {isInteractive: 1}, {mapSceneId: 0, sizeX: 1, sizeY: 1}];
-    const sprite = {frameWidth: 4, frameHeight: 4, x: 0, y: 0, pixels: new Uint8Array(64)};
-    sprite.pixels.set([238, 0, 0, 255], 4);
-    return new MinimapImageRenderer({load: id => types[id]}, async () => [sprite]);
+    return new MinimapImageRenderer({load: id => types[id]});
 }
 
-test("View B crops and merges runs, preserves corner ownership and clips only opaque sprite pixels", async () => {
+test("View B crops and merges runs, preserves corner ownership and leaves sprite occlusion to the selected zoom", async () => {
     const image = renderer();
     const scene = {size: 6, planes: [{colors: [], locPlacements: [
         [0, 0, 1, 0, 0], [0, 1, 1, 0, 0], [0, 1, 2, 0, 0], [0, 1, 3, 0, 0],
         [0, 2, 1, 2, 3], [1, 2, 2, 3, 2], [0, 2, 3, 9, 0], [1, 2, 4, 9, 1],
         [0, 3, 1, 0, 1], [2, 3, 1, 22, 0], [1, 3, 2, 0, 3], [1, 4, 2, 0, 3],
     ]}]};
-    const {pixels, layer} = await image.renderMinimap(scene, 0, [], 1);
+    const pixels = await image.renderMinimap(scene, 0);
+    const layer = image.renderScenery(scene, 0, [], 1);
     assert.deepEqual([...layer.walls], [
         0, 1, 0, 17, 1, 3, 3, 13, 1, 3, 0, 12, 1, 2, 24, 0, 1, 1, 4, 12,
-        1, 0, 21, 12, 2, 3, 1, 0, 2, 3, 1, 14, 2, 2, 19, 16,
+        1, 0, 21, 12, 2, 3, 1, 12, 2, 2, 19, 16,
     ]);
-    assert.deepEqual([...pixels.filter(v => v !== 1)], [0xee0000], "a red sprite stays in the base image");
-    assert.deepEqual(await image.renderScenery(scene, 0, [], 1), layer);
+    assert.ok(pixels.every(v => v === 1), "terrain includes no sprite or wall pixels");
+    assert.deepEqual([...layer.sprites], [0, 2, 0, 1, 1, 2]);
 });
 
 test("104-tile instances use destination coordinates, hidden floors and promoted bridge walls", async () => {
@@ -35,19 +34,19 @@ test("104-tile instances use destination coordinates, hidden floors and promoted
         {locPlacements: [[0, 101, 82, 0, 1]]},
         {renderFlags: {[index]: 8, [index + 1]: 16}, locPlacements: [[1, 101, 82, 0, 1], [0, 101, 83, 0, 0]]},
     ]};
-    assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 21, 17, 12]);
+    assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 21, 49, 12]);
     assert.equal((await image.renderScenery(scene, 1)).walls.length, 0);
     scene.planes[1].locPlacements.length = 0;
     assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 21, 1, 12]);
 });
 
-test("door edits replace only changed wall buffers and a changed map-scene requests its own floor", () => {
+test("door edits replace only changed wall buffers and changed sprites reuse the same terrain", () => {
     const client = new OsrsClient(), released = [], requested = [];
     const host = client.worldRenderer = {osrsClient: client, minimapIcons: new Map(),
         widgetsOverlay: {minimap: {releaseWalls: url => released.push(url)}, textures: {evictUrl() {}}},
         requestMinimapImage: (...args) => requested.push(args), clearMinimapSources() {}};
     const square = {x: 3200, z: 3200};
-    const layer = (kind, sprite = 3) => ({walls: Uint8Array.of(25, 23, kind, 12), sprites: Int16Array.of(sprite, 8, 8)});
+    const layer = (kind, sprite = 3) => ({walls: Uint8Array.of(25, 23, kind, 12), sprites: Int16Array.of(sprite, 8, 8, 1, 1, 1)});
     registerMinimapData(host, square, {minimapBlobs: [new Blob(), new Blob()],
         minimapPalette: [client.brightness, client.brightness], minimapLayers: [layer(18), layer(0)]});
     const url = client.getMinimapImageUrl(50, 50);
@@ -59,11 +58,16 @@ test("door edits replace only changed wall buffers and a changed map-scene reque
     assert.deepEqual(requested, []);
     registerMinimapData(host, square, {minimapLayers: [layer(19), layer(1, 4)]});
     assert.equal(client.getMinimapImageUrl(50, 50, 1), upper);
-    assert.equal(client.minimapLayers.get(upper).walls[2], 0);
-    assert.deepEqual(requested, [[50, 50, 1]]);
+    assert.deepEqual(client.minimapLayers.get(upper), layer(1, 4));
+    for (const sprite of [8, 3]) {
+        registerMinimapData(host, square, {minimapLayers: [layer(19, sprite)]});
+        assert.equal(client.minimapLayers.get(url).sprites[0], sprite);
+        assert.equal(client.getMinimapImageUrl(50, 50), url);
+    }
+    assert.deepEqual(requested, []);
     client.clearMinimapImageUrls();
     assert.equal(client.minimapLayers.size, 0);
-    assert.deepEqual(released, [url, url, upper]);
+    assert.deepEqual(released, [url, upper, upper, url]);
 });
 
 test("widget 1338 draws live item dots above walls and icons on the current floor only", () => {

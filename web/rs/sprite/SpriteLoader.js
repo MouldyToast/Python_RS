@@ -1,4 +1,8 @@
 export class SpriteLoader {
+    static loadMapScenes(index, defaults) {
+        return this.loadIntoIndexedSprites(index, defaults?.mapScenes >= 0 ? defaults.mapScenes : 317);
+    }
+
     static async loadIntoIndexedSprites(index, id) {
         const file = (await index.getArchive(id))?.get(0);
         return file && decodeIndexedSprites(file);

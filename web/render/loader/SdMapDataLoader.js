@@ -61,24 +61,26 @@ export async function loadMinimapData(state, input, imageMissing, signal, shared
     const {scene, border} = await loadMinimapScene(state, input, signal, sharedScene);
     const vars = VarManager.fromSceneryVars(minimapVars ?? {});
     const endIcons = globalThis.sceneProbe?.span("icons");
-    const {result: minimapIcons, reads} = recordVarReads(vars, tracked => scene.planes.map(plane =>
-        extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked)));
-    endIcons?.();
-    const result = {minimapIcons, reads};
-    if (locUpdate) {
-        result.minimapLayers = [];
-        for (let plane = 0; plane < scene.planes.length; plane++) {
-            result.minimapLayers[plane] = await state.minimapImageRenderer.renderScenery(scene, plane, input.neighbors, border);
+    const floors = instance || locUpdate || input.reuseMinimapTerrain
+        ? scene.planes.map((_, i) => i) : imageMissing ? [level] : [];
+    const {result, reads} = recordVarReads(vars, tracked => {
+        const minimapIcons = scene.planes.map(plane =>
+            extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked));
+        endIcons?.();
+        if (!floors.length) return {minimapIcons};
+        const minimapLayers = [];
+        for (const plane of floors) {
+            minimapLayers[plane] = state.minimapImageRenderer.renderScenery(scene, plane, input.neighbors, border, tracked);
         }
-    } else if (imageMissing) {
-        result.minimapLayers = [];
+        return {minimapIcons, minimapLayers};
+    });
+    result.reads = reads;
+    if (imageMissing && !locUpdate && !input.reuseMinimapTerrain) {
         result.minimapBlobs = [];
         result.minimapPalette = [];
-        for (const plane of instance ? [0, 1, 2, 3] : [level]) {
-            const {blob, brightness, layer} = await rasterMinimap(state, scene, plane, input.neighbors, border);
-            result.minimapBlobs[plane] = blob;
-            result.minimapLayers[plane] = layer;
-            result.minimapPalette[plane] = brightness;
+        for (const plane of floors) {
+            result.minimapPalette[plane] = getPaletteBrightness();
+            result.minimapBlobs[plane] = await loadMinimapBlob(state.minimapImageRenderer, scene, plane, border);
         }
     }
     return result;
@@ -100,12 +102,10 @@ async function loadMinimapScene(state, {scene, sceneLocUpdates, locUpdate}, sign
 
 export async function loadMinimap(state, input, signal) {
     const {scene, border} = await loadMinimapScene(state, input, signal);
-    return rasterMinimap(state, scene, input.level, input.neighbors, border);
-}
-
-async function rasterMinimap(state, scene, level, neighbors, border) {
+    const vars = VarManager.fromSceneryVars(input.minimapVars ?? {});
+    const layer = state.minimapImageRenderer.renderScenery(scene, input.level, input.neighbors, border, vars);
     const brightness = getPaletteBrightness();
-    const {blob, layer} = await loadMinimapBlob(state.minimapImageRenderer, scene, level, neighbors, border);
+    const blob = await loadMinimapBlob(state.minimapImageRenderer, scene, input.level, border);
     return {blob, brightness, layer};
 }
 
@@ -143,7 +143,8 @@ export async function loadInstanceMinimapData(state, scene, input) {
     const {regionX, regionY} = input.instance;
     const source = minimapScene(scene, !!input.locUpdate);
     return {size: scene.sizeX, x: (regionX - 6) * 8, z: (regionY - 6) * 8, source,
-        ...await loadMinimapData(state, {scene: source, instance: true, locUpdate: input.locUpdate, minimapVars: input.sceneryVars}, true)};
+        ...await loadMinimapData(state, {scene: source, instance: true, locUpdate: input.locUpdate,
+            reuseMinimapTerrain: input.reuseMinimapTerrain, minimapVars: input.sceneryVars}, true)};
 }
 
 export const SCENE_BORDER_SIZE = Scene.MAP_SQUARE_BORDER_SIZE;

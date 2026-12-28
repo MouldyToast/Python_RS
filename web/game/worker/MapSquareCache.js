@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 59; // Wall-free minimap PNGs paired with visible strokes.
+const TERRAIN_FORMAT = 60; // Terrain-only PNGs, View B strokes and six-field map-scene placements.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 11;
+const CACHE_FORMAT = 12;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
 const terrainPrefix = `terrain:${gameCache.revision}:${gameCache.cache}:v${TERRAIN_FORMAT}:`;
 // Separate namespace. Legacy terrain records require an already decoded source.
@@ -37,7 +37,7 @@ export function varReadsMatch(vars, reads) {
 // and partial loc updates describe live scenes.
 export function isCacheable(input) {
     return !input.instance && !input.worldEntity && !input.overrideRenderPos && !input.minimapOnly &&
-        !input.farOnly && !input.pendingChange && !input.locUpdate && !input.locSourceUpdate &&
+        !input.farOnly && !input.pendingChange && !input.reuseMinimapTerrain && !input.locUpdate && !input.locSourceUpdate &&
         !input.residentAnimations?.size && !input.extraNpcs?.length &&
         !Object.values(input.sceneLocUpdates ?? input.locUpdates ?? {}).some(changes => changes.length);
 }
@@ -161,7 +161,7 @@ export function validCompleted(entry, key, {square, textureSize}) {
             d.minimapBlobs.some(Boolean) && d.minimapBlobs.every((b, i) => !b ||
                 b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i]) &&
                 d.minimapLayers[i].walls instanceof Uint8Array && d.minimapLayers[i].walls.length % 4 === 0 &&
-                d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 3 === 0) &&
+                d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 6 === 0) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
             shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&
