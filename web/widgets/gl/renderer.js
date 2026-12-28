@@ -1,5 +1,5 @@
 // Widget quad pass adapted from TSPS. See web/LICENSE-cache-model-reader.
-import { createProgram } from "./gl-utils.js";
+import { createGL, createProgram } from "./gl-utils.js";
 import { ModelTriangleRenderer } from "./ModelTriangleRenderer.js";
 import { ModelTriangles } from "../../ui/model/ModelTriangles.js";
 
@@ -52,7 +52,7 @@ void main() {
 
 export class GLRenderer {
     constructor(canvas) {
-        const gl = this.gl = canvas.getContext("webgl2", {alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true});
+        const gl = this.gl = createGL(canvas);
         if (!gl) throw new Error("Could not initialize the widget overlay");
         const program = this.program = createProgram(gl, VERTEX, FRAGMENT);
         this.locations = Object.fromEntries(["batched", "rect", "viewport", "angle", "tint", "textured", "flip", "contentUv", "masked", "maskImage", "maskBounds"]

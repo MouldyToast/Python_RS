@@ -95,7 +95,7 @@ test("floor URLs survive partial loc changes and are revoked on replacement and 
     const client = new OsrsClient();
     const released = [], requested = [];
     const renderer = client.worldRenderer = {
-        osrsClient: client, widgetsOverlay: {textures: {evictUrl: url => released.push(url)}},
+        minimapIcons: new Map(), osrsClient: client, widgetsOverlay: {textures: {evictUrl: url => released.push(url)}},
         requestMinimapImage: (...args) => requested.push(args), clearMinimapSources() {},
     };
     const square = {x: 3136, z: 3264};

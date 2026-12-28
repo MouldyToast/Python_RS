@@ -234,6 +234,7 @@ function residentScene(t) {
         nextLocReloadBatchId: 1, pendingLocReloadBatches: new Map(), queuedLocReloadBatchByMap: new Map(),
         activeLocReloads: new Map(), forceResize() {}, getPlayerRawPlane: () => 0,
         instanceHost: {sceneryVars: {varbits: {6: 1}}}, onLocAnimationReady() {}, registerMinimapSource() {},
+        minimapIcons: new Map(), registerMinimapData() {},
         reloadMultiLocSquare: (...args) => scheduleLocGeometryUpdate(renderer, ...args),
     };
     const manager = renderer.mapManager = new MapManager(null, {
@@ -246,7 +247,7 @@ function residentScene(t) {
     const uploadHost = {mapManager: manager, mapsToLoad: [], pendingStreamMapsByGeneration: new Map(), scheduleDraw() {}};
     const host = renderer.mapLoadHost = {
         renderer, mapManager: manager, uploadHost, getSquareNpcBundles: () => [], uploadMaterials() {},
-        registerMinimapData() {}, loadVisibleNpcModels() {},
+        loadVisibleNpcModels() {},
         installLocAnimations: (mesh, tracks, data) => mesh.refreshLocGeometry(data),
         squareBuildInput: (key, scene) => ({square: scene.square, sceneryVars: renderer.instanceHost.sceneryVars,
             locUpdates: {locAnimationOverrides: []}}),

@@ -215,10 +215,14 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     }
 
     for (const map of maps) {
-        for (const icon of map.minimapIcons?.[level] ?? []) {
+        const icons = client.renderer.getMinimapIcons(map.x >> 6, map.z >> 6, level);
+        if (!icons) continue;
+        for (const icon of icons) {
+            const iconTex = textures.peekSpriteById(icon.spriteId);
+            if (!iconTex) continue;
             const point = project((map.x + icon.localX + 0.5 - worldX) * 4,
                 (worldY - map.z - icon.localY - 0.5) * 4);
-            minimapRenderer.drawOverlay(textures.getWidgetSpriteById(icon.spriteId), point.x, point.y);
+            minimapRenderer.drawOverlay(iconTex, point.x, point.y);
         }
     }
     for (const dot of getMinimapDots(client, view)) {

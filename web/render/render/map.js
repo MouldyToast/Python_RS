@@ -1,5 +1,5 @@
 // Adapted from TSPS client/render/render/map.ts. See web/runelite/LICENSE-TSPS.
-import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
+import { getMapPlaneId, getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { WebGLMapSquare } from "../WebGLMapSquare.js";
 import { minimapSquare } from "../loader/SdMapLoaderInput.js";
 import { clearLocGroup, locUpdateGroup, retireUnmatchedRemovals } from "./locs.js";
@@ -79,6 +79,11 @@ export function clearMaps({renderer, uploadHost}) {
     renderer.pendingLocGeometryUpdates.clear();
     renderer.locReloadVersions.clear();
     cancelPendingMapUploads(uploadHost);
+    renderer.minimapIcons.clear();
+}
+
+export function getMinimapIcons(host, mapX, mapY, level = 0) {
+    return host.minimapIcons.get(getMapPlaneId(mapX, mapY, level));
 }
 
 function reloadWholeSquare(host, key) {
@@ -151,7 +156,9 @@ export function loadMap(host, key, data, {scene, build, instance, version, reads
         });
     }
     if (partial !== "door" && !square.farOnly && square.worldViewId === undefined) {
-        host.registerMinimapData(renderer, square, data);
+        // Instance chunks are staged until the combined scene is installed.
+        if (instance) square.minimapIcons = data.minimapIcons;
+        else renderer.registerMinimapData(square, data);
         if (refresh && data.minimapIcons) renderer.osrsClient?.onMinimapRender?.(true);
     }
     if (instance) instance.meshes.set(key, square);

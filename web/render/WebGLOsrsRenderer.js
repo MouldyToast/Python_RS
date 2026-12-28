@@ -5,6 +5,8 @@ import { applyWorldEntityLoc, clearWorldEntityLocs, loadWorldEntityScene, schedu
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
 import { clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "./render/locs.js";
+import { getMinimapIcons } from "./render/map.js";
+import { clearMinimapIconsForMap, registerMinimapData } from "./render/minimap.js";
 import { scheduleInstanceLocRebuild } from "./render/instance.js";
 import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
@@ -53,6 +55,20 @@ export class WebGLOsrsRenderer extends GameRenderer {
     worldEntityLocs = new Map();
     worldEntityOverlays = new Map();
     worldEntityAnimator = new WorldEntityAnimator();
+
+    minimapIcons = new Map();
+
+    registerMinimapData(square, mapData) {
+        registerMinimapData(this, square, mapData);
+    }
+
+    getMinimapIcons(mapX, mapY, level = 0) {
+        return getMinimapIcons(this, mapX, mapY, level);
+    }
+
+    clearMinimapIconsForMap(mapX, mapY) {
+        clearMinimapIconsForMap(this, mapX, mapY);
+    }
 
     getRootPosition(actor) {
         if (!actor.onWorldEntity) return actor;
@@ -198,6 +214,13 @@ export class WebGLOsrsRenderer extends GameRenderer {
     setMapManager(mapManager, scheduleDraw, npcCandidatesProvider, playerCandidatesProvider) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
+        if (mapManager) {
+            const previousOnMapRemoved = mapManager.onMapRemoved;
+            mapManager.onMapRemoved = (mapX, mapY) => {
+                if (this.mapManager === mapManager) this.clearMinimapIconsForMap(mapX, mapY);
+                previousOnMapRemoved?.(mapX, mapY);
+            };
+        }
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
         if (this.sceneRaycaster) {
             this.sceneRaycaster.mapAreaProvider = () => visibleMapArea(this);

@@ -1,4 +1,3 @@
-import { registerMinimapData } from "./minimap.js";
 import { LocAnimated } from "../loc/LocAnimated.js";
 
 // An instance owns its destination meshes as a unit until the next scene installs.
@@ -137,11 +136,12 @@ export async function scheduleInstanceLocUpdate(host, batch) {
         if (failed && current()) throw failed.reason;
         if (group === "loc" && current() && displayed.minimapMap) {
             const map = displayed.minimapMap;
-            map.minimapIcons = Array.from({length: 4}, (_, level) =>
+            const minimapIcons = Array.from({length: 4}, (_, level) =>
                 [...displayed.meshes.values()].flatMap(square =>
                     (square.minimapIcons?.[level] ?? []).map(icon => ({
                         ...icon, localX: square.x - map.x + icon.localX, localY: square.z - map.z + icon.localY,
                     }))));
+            host.renderer.registerMinimapData(map, {minimapIcons});
             host.osrsClient?.onMinimapRender?.(true);
         }
     } catch (error) {
@@ -162,7 +162,8 @@ function replaceSceneWithInstance(host, instance, build, sources, meshes, minima
     if (!host.instanceTerrain) host.mapManager?.clearMaps();
     releaseMeshes(host.instanceTerrain?.meshes);
     host.osrsClient?.clearMinimapImageUrls();
-    if (minimapMap) registerMinimapData(host, minimapMap, minimapMap);
+    clearInstanceIcons(host);
+    if (minimapMap) host.renderer.registerMinimapData(minimapMap, minimapMap);
     host.instanceTerrain = {sources, meshes, minimapMap};
     if (host.onLocAnimationReady) {
         for (const square of meshes.values()) host.onLocAnimationReady(square.locAnimationOverrides.values());
@@ -171,6 +172,13 @@ function replaceSceneWithInstance(host, instance, build, sources, meshes, minima
     instance.applied = build;
     instance.ready.resolve(true);
     host.scheduleDraw();
+}
+
+function clearInstanceIcons(host) {
+    const map = host.instanceTerrain?.minimapMap;
+    if (map && host.renderer.instanceHost === host) {
+        host.renderer.clearMinimapIconsForMap(map.x >> 6, map.z >> 6);
+    }
 }
 
 function releaseMeshes(meshes) {
@@ -184,6 +192,7 @@ export function clearInstance(host) {
     host.instance = undefined;
     releaseMeshes(host.instanceTerrain?.meshes);
     const installed = host.instanceTerrain;
+    clearInstanceIcons(host);
     host.instanceTerrain = undefined;
     if (installed) {
         host.osrsClient?.clearMinimapImageUrls();

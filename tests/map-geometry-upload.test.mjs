@@ -181,7 +181,8 @@ test("the renderer hands worker geometry to the stream and publishes it on uploa
     const enteredQueue = Promise.withResolvers();
     const events = [];
     const host = {
-        renderer: {locMapRevisions: new Map(), onLocAnimationReady: () => events.push("animations")},
+        renderer: {locMapRevisions: new Map(), onLocAnimationReady: () => events.push("animations"),
+            registerMinimapData: () => events.push("minimap")},
         mapManager: map, uploadHost,
         worker: {async queueLoad(operation, input) {
             assert.equal(operation, "terrain");
@@ -195,7 +196,6 @@ test("the renderer hands worker geometry to the stream and publishes it on uploa
         }),
         getSquareNpcBundles: () => [],
         uploadMaterials: () => events.push("materials"),
-        registerMinimapData: () => events.push("minimap"),
         loadVisibleNpcModels: () => events.push("npcs"),
     };
     const loading = queueLoadMap(host, key, {scene, current: () => true, signal: new AbortController().signal,

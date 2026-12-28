@@ -7,7 +7,7 @@ import { getCollisionFlagAt } from "./render/render/collision.js";
 import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
 import { Frustum } from "./game/Frustum.js";
 import { ACTOR_GROUND_CLEARANCE_MODEL_UNITS } from "./render/render/init/shaders.js";
-import { publishMinimapView, registerMinimapData } from "./render/render/minimap.js";
+import { publishMinimapView } from "./render/render/minimap.js";
 import { GroundItemMeshes } from "./render/render/draw3.js";
 import { getGfxPlacement } from "./render/render/draw.js";
 import { buildNpcModelHighlightTriangles } from "./render/render/interact/highlight2.js";
@@ -202,7 +202,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         needsBorderUpdate,
     });
     const { terrain, recentSquares } = mapManager;
-    const instanceHost = { workerPool: worker, sceneryVars, installSquare, reloadLocGeometry, scheduleDraw,
+    const instanceHost = { renderer, workerPool: worker, sceneryVars, installSquare, reloadLocGeometry, scheduleDraw,
         mapManager,
         getLocUpdates: () => renderer.getLocUpdates(),
         onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
@@ -453,7 +453,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         square.bytes += locUpdate === "door" ? square.refreshDoorGeometry(data)
             : square.refreshLocGeometry(data, [], scene.locAnimations ?? []);
         if (locUpdate !== "door") {
-            registerMinimapData(renderer, square, data);
+            if (data.minimapIcons) square.minimapIcons = data.minimapIcons;
             square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         }
         square.locAnimationOverrides = build.locAnimationOverrides;
@@ -468,7 +468,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     const mapLoadHost = {
         renderer, mapManager, uploadHost, squareBuildInput, worker, getSquareNpcBundles,
-        uploadMaterials, registerMinimapData, loadVisibleNpcModels, installLocAnimations,
+        uploadMaterials, loadVisibleNpcModels, installLocAnimations,
         locSourceUpdate: clientManifest.source === "cache" && assets.textureIds ?
             (mx, mz, locRevision) => ({locRevision, locUpdates: renderer.getLocUpdates(mx, mz),
                 sceneryVars, loadedTextureIds: new Set(layers.keys())}) : undefined,
@@ -1376,6 +1376,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
     return {
         get minimapView() { return renderer.minimapView; },
+        getMinimapIcons: (mapX, mapY, level) => renderer.getMinimapIcons(mapX, mapY, level),
         getCameraAngles() { return controls.getCameraAngles(); },
         setCameraAngles(pitch, yaw) { controls.setCameraAngles(pitch, yaw); },
         setNpcOwnerClient(client) {

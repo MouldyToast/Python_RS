@@ -1,12 +1,38 @@
 # WebGL minimap zoom and wall flicker
 
-**Checkpoint · revision 243, cache 2796.** The rollback restores the renderer and tests from
+**Revision 243, cache 2796.** The zoom rollback restored the renderer and tests from
 [37396953](https://github.com/MouldyToast/Python_RS/commit/37396953c2612b90b158bef5eb239b9221538283).
 The original zoom controls, floor cache and click handling stay in place. Thin walls can disappear
 again at low zoom. The next change should address wall continuity, brightness and scenery detail
 together in one reviewed implementation.
 
-## Reproduce the problem
+## Icon alignment during movement
+
+[TSPS widget 1338](https://github.com/RSPSApp/tsps/blob/2f202c00d9d6652fadad8e823d667e8b1f6c66c3/client/widgets/gl/widgetsGl/renderWidgetTree.ts)
+projects each static icon from the square base plus its local tile coordinate plus 0.5.
+The terrain and icons share the same interpolated player position, zoom and rotation.
+Keep icons upright and anchored to the terrain. Only the local player stays at screen centre.
+
+The baseline already put all 13,091 observed icon draws on tile centres during a Lumbridge
+walk. The visible mismatch was at sprite edges. [createGL](../web/widgets/gl/gl-utils.js)
+now disables widget multisampling as in TSPS. Python_RS retains the drawing buffer for
+partial HUD redraws. The 3D scene uses a separate context.
+
+[WebGLOsrsRenderer](../web/render/WebGLOsrsRenderer.js) owns the icon lists by square
+and floor. Registration replaces supplied floors and eviction clears all four.
+[TextureCache](../web/widgets/gl/texture-cache.js) fetches missing sprites asynchronously.
+[WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js) budgets 2 ms per frame for
+decoding and uploading ready sprites. The widget draws terrain, icons, dots and markers
+in that order, then captures click geometry.
+
+At 1× scale and 4 pixels per tile, all 665 isolated icon crops from the recorded walk and
+1,461 from controlled straight and diagonal movement matched the TSPS renderer in Chromium
+with SwiftShader. Both renderers can advance by a display pixel when sampling a sprite.
+Check real hardware and fractional display scales separately. Keep the
+[alignment](../tests/minimap-dot-alignment.test.mjs), [sprite loading](../tests/minimap-icon-warm.test.mjs)
+and [WebGL edge](../tests/test_web_minimap_icons.py) tests when changing terrain filtering.
+
+## Reproduce the wall problem
 
 Stand at Lumbridge (3222, 3218, plane 0) at 1× UI scale. Zoom out from 4 to 2 pixels per tile.
 Watch the west wall of the castle at 0°, then alternate between 15° and 16°. Move while turning

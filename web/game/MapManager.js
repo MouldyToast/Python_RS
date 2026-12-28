@@ -265,6 +265,7 @@ export class MapManager {
         this.releaseMesh(mesh);
         this.terrainBytes -= mesh.bytes;
         this.terrain.delete(key);
+        this.onMapRemoved?.(mesh.x >> 6, mesh.z >> 6);
     }
 
     retainReadyScenery(outgoing) {
@@ -663,11 +664,18 @@ export class MapManager {
         if (source && (this.activeViewKeys.has(key) || this.activeSquares.has(key))) this.activeSquares.set(key, source);
     }
 
-    clearMaps() {
-        this.suspend();
-        for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
+    releaseMaps() {
+        for (const mesh of this.terrain.values()) {
+            this.releaseMesh(mesh);
+            this.onMapRemoved?.(mesh.x >> 6, mesh.z >> 6);
+        }
         this.terrain.clear();
         this.terrainBytes = 0;
+    }
+
+    clearMaps() {
+        this.suspend();
+        this.releaseMaps();
         this.recentSquares.clear();
         this.activeSquares.clear();
         this.visibleMaps.length = this.visibleMapCount = 0;
@@ -677,10 +685,8 @@ export class MapManager {
         this.disposed = true;
         this.initialWindow.resolve(false);
         this.cancelObsoleteSceneBuilds();
-        for (const mesh of this.terrain.values()) this.releaseMesh(mesh);
+        this.releaseMaps();
         this.visibleMaps.length = this.visibleMapCount = 0;
-        this.terrain.clear();
-        this.terrainBytes = 0;
         this.retainedScenery.clear();
         this.gridMapIdSet.clear();
         this.recentSquares.clear();

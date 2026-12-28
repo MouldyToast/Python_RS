@@ -1,13 +1,26 @@
+import { getMapPlaneId } from "../../rs/map/MapFileIndex.js";
 import { getMinimapMaps } from "../../widgets/gl/MinimapRenderer.js";
 
-// Static images change on a full build. Partial loc updates only replace icons.
-export function registerMinimapData(renderer, square, mapData) {
-    if (mapData.minimapIcons) square.minimapIcons = mapData.minimapIcons;
-    if (!mapData.minimapBlobs?.length) return;
-    const client = renderer.osrsClient;
+export function clearMinimapIconsForMap(host, mapX, mapY) {
     for (let level = 0; level < 4; level++) {
-        const blob = mapData.minimapPalette[level] === client.brightness && mapData.minimapBlobs[level];
-        if (blob) client.setMinimapImageUrl(square.x >> 6, square.z >> 6, URL.createObjectURL(blob), level);
+        host.minimapIcons.delete(getMapPlaneId(mapX, mapY, level));
+    }
+}
+
+// A partial update can replace icons without supplying a new floor image.
+export function registerMinimapData(host, square, mapData) {
+    const client = host.osrsClient;
+    const mapX = square.x >> 6, mapY = square.z >> 6;
+    for (let level = 0; level < 4; level++) {
+        const blob = mapData.minimapBlobs?.[level];
+        if (blob && mapData.minimapPalette[level] === client.brightness) {
+            client.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(blob), level);
+        }
+        const icons = mapData.minimapIcons?.[level];
+        if (icons === undefined) continue;
+        const key = getMapPlaneId(mapX, mapY, level);
+        if (icons.length) host.minimapIcons.set(key, icons);
+        else host.minimapIcons.delete(key);
     }
 }
 
