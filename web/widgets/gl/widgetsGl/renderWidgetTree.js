@@ -224,9 +224,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         for (const icon of icons) {
             const iconTex = textures.peekSpriteById(icon.spriteId);
             if (!iconTex) continue;
-            const point = project((map.x + icon.localX + 0.5 - worldX) * 4,
-                (worldY - map.z - icon.localY - 0.5) * 4);
-            minimapRenderer.drawOverlay(iconTex, point.x, point.y);
+            minimapRenderer.drawLandmark(iconTex, map.x + icon.localX, map.z + icon.localY, view);
         }
     }
     for (const dot of getMinimapDots(client, view)) {

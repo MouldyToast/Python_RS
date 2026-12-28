@@ -51,6 +51,82 @@ class MinimapIconTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_landmark_pixels_survive_movement_zoom_rotation_and_ui_scaling(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+            )
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
+                result = page.evaluate("""async () => {
+                    const {GLRenderer} = await import("/widgets/gl/renderer.js");
+                    const {MinimapRenderer} = await import("/widgets/gl/MinimapRenderer.js");
+                    const {TextureCache} = await import("/widgets/gl/texture-cache.js");
+                    const {CacheIndex} = await import("/rs/cache/CacheIndex.js");
+                    const {loadClientManifest} = await import("/game/Caches.js");
+                    const {SpriteLoader} = await import("/rs/sprite/SpriteLoader.js");
+                    const sprites = new CacheIndex(8, (await loadClientManifest()).indices[8]);
+                    const canvas = Object.assign(document.createElement("canvas"), {width: 677, height: 643});
+                    const renderer = new GLRenderer(canvas), gl = renderer.gl;
+                    const map = new MinimapRenderer(renderer);
+                    const ready = Promise.withResolvers();
+                    const textures = new TextureCache(renderer, {sprites}, ready.resolve);
+                    textures.peekSpriteById(1488);
+                    await ready.promise;
+                    textures.warmPendingSprites();
+                    const icon = textures.peekSpriteById(1488);
+                    const source = await SpriteLoader.loadIntoIndexedSprite(sprites, 1488);
+                    const mask = {width: 152, height: 152, texture: renderer.texture(new ImageData(152, 152))};
+                    const pixels = new Uint8Array(64 * 64 * 4);
+                    let frames = 0;
+                    for (const percent of [100, 125, 126, 150, 165, 175, 200, 300, 400]) {
+                        const scale = percent / 100;
+                        let baseline;
+                        for (let i = 0; i < 25; i++) {
+                            const zoom = 2 + i / 4;
+                            const view = {x: 3223.5 + (i % 9) / 13, z: 3217.5 + (i % 13) / 17};
+                            const yaw = i * 655 & 16383;
+                            const angle = yaw * Math.PI / 8192;
+                            const sin = Math.trunc(65536 * Math.sin(angle)), cos = Math.trunc(65536 * Math.cos(angle));
+                            const dx = Math.trunc((3222.5 * 128 - Math.floor(view.x * 128)) * zoom / 128);
+                            const dz = Math.trunc((3218.5 * 128 - Math.floor(view.z * 128)) * zoom / 128);
+                            mask.x = i % 12;
+                            mask.y = i % 7;
+                            const x = mask.x + 69 + ((dz * sin + dx * cos) >> 16);
+                            const y = mask.y + 69 - ((dz * cos - dx * sin) >> 16);
+                            renderer.begin(canvas.width / scale, canvas.height / scale);
+                            renderer.clip({x0: 0, y0: 0, x1: 168, y1: 168});
+                            map.begin(mask, angle, zoom / 4);
+                            map.drawLandmark(icon, 3222, 3218, view);
+                            gl.readPixels(Math.round(x * percent / 100) - 2,
+                                canvas.height - Math.round(y * percent / 100) - 62, 64, 64,
+                                gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                            if (!baseline) {
+                                baseline = pixels.slice();
+                                if (!baseline.some(Boolean)) throw Error("missing landmark");
+                                if (percent === 100) {
+                                    for (let row = 0; row < 15; row++) for (let col = 0; col < 15 * 4; col++) {
+                                        if (pixels[((61 - row) * 64 + 2) * 4 + col] !== source.pixels[row * 60 + col])
+                                            throw Error("landmark differs from cache");
+                                    }
+                                }
+                            }
+                            if (!pixels.every((value, j) => value === baseline[j]))
+                                throw Error("landmark changed at " + percent + "% zoom " + zoom);
+                            frames++;
+                        }
+                    }
+                    return [frames, gl.getError()];
+                }""")
+                self.assertEqual(result, [225, 0])
+            finally:
+                browser.close()
+
     def test_wall_coverage_mask_and_buffer_lifetime(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server

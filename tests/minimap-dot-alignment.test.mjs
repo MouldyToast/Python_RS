@@ -15,7 +15,7 @@ function world() {
     return client.renderer;
 }
 
-test("static icons stay over the same terrain pixel through movement, turns and square crossings", () => {
+test("landmarks use RuneLite rounding while terrain and clicks stay fractional across a square boundary", () => {
     const host = world(), client = host.osrsClient;
     const calls = [];
     const renderer = {clip() {}, setMask() {}, drawQuad(...args) { calls.push(args); }};
@@ -30,7 +30,9 @@ test("static icons stay over the same terrain pixel through movement, turns and 
     const squares = new Map([["50,50", square]]);
     host.registerMinimapData(square, {minimapIcons: [[], [{localX: 63, localY: 25, spriteId: 77}]]});
     const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
-    for (const zoom of [2, 3.25, 4, 8]) for (const angle of [0, 0.41, Math.PI / 2]) {
+    // Signed 16.16 sine and cosine from the reference's 14-bit yaw table.
+    const turns = [[0, 0, 65536], [0.41, 26120, 60105], [Math.PI / 2, 65536, 0], [-0.93, -52534, 39180]];
+    for (const [angle, sin, cos] of turns) for (let zoom = 2; zoom <= 8; zoom += 0.25) {
         client.minimapZoom = zoom;
         for (let step = 0; step <= 128; step++) {
             calls.length = 0;
@@ -40,11 +42,49 @@ test("static icons stay over the same terrain pixel through movement, turns and 
                 {client, manager, textures, minimapRenderer, hitRects: [], clip: {x0: 0, y0: 0, x1: 128, y1: 128}});
             const [[floor, left, top, size], [id, x, y, w, h, , , rotation]] = calls;
             assert.deepEqual([floor, id, w, h, rotation], ["floor", 77, 15, 15, 0]);
-            // Measure from the actual rotated square, independently of the player's position.
+            // The icon is at (3263.5, 3225.5). Odd steps include half a fine unit in Z.
+            const east = Math.trunc(-step * zoom / 128);
+            const north = Math.trunc(-Math.floor(step / 2) * zoom / 128);
+            assert.equal(x, 57 + Math.floor((east * cos + north * sin) / 65536));
+            assert.equal(y, 57 - Math.floor((north * cos - east * sin) / 65536));
+
+            // The original continuous tile centre still matches the actual terrain and click inverse.
+            const [px, py] = client.minimapGeometry.worldToMinimap(3263.5, 3225.5);
             const dx = (63.5 - 32) * zoom, dy = (32 - 25.5) * zoom;
-            close(x + w / 2, left + size / 2 + dx * Math.cos(angle) - dy * Math.sin(angle));
-            close(y + h / 2, top + size / 2 + dx * Math.sin(angle) + dy * Math.cos(angle));
-            assert.deepEqual(minimapRenderer.clickGeometry.tileAt(x + w / 2, y + h / 2), {x: 3263, y: 3225});
+            close(px, left + size / 2 + dx * Math.cos(angle) - dy * Math.sin(angle));
+            close(py, top + size / 2 + dx * Math.sin(angle) + dy * Math.cos(angle));
+            assert.deepEqual(minimapRenderer.clickGeometry.tileAt(px, py), {x: 3263, y: 3225});
+        }
+    }
+});
+
+test("landmark distance uses truncated offsets and includes the 80-pixel boundary", () => {
+    const calls = [];
+    const minimap = new MinimapRenderer({setMask() {}, drawQuad(...args) { calls.push(args); }});
+    const sprite = {texture: 15, width: 16, height: 13};
+    const view = {x: 3180.25, z: 3178.5};
+    minimap.begin({x: 7, y: 9, width: 153, height: 151}, 0, 0.5);
+    minimap.drawLandmark(sprite, 3220, 3178, view); // 80.5 truncates to 80
+    minimap.drawLandmark(sprite, 3220, 3179, view);
+    minimap.drawLandmark(sprite, 3140, 3178, view);
+    assert.deepEqual(calls.map(call => call.slice(0, 5)), [[15, 155, 78, 16, 13], [15, -4, 78, 16, 13]]);
+});
+
+test("landmark origins land on physical pixels at every interface scale and zoom", () => {
+    const gl = {setMask() {}, drawQuad(texture, x, y) { this.x = x; this.y = y; }};
+    const minimap = new MinimapRenderer(gl);
+    const sprite = {texture: 12, width: 15, height: 15};
+    const view = {x: 3222.25, z: 3218.625};
+    for (let percent = 100; percent <= 400; percent++) {
+        const scale = percent / 100;
+        gl.scaleX = 677 / (677 / scale);
+        gl.scaleY = 643 / (643 / scale);
+        for (let zoom = 2; zoom <= 8; zoom += 0.25) {
+            minimap.begin({x: 6, y: 11, width: 152, height: 152}, Math.PI / 2, zoom / 4);
+            minimap.drawLandmark(sprite, 3224, 3217, view);
+            const x = 75 - Math.trunc(1.125 * zoom), y = 80 + Math.trunc(2.25 * zoom);
+            assert.equal(gl.x, Math.round(x * percent / 100) / gl.scaleX);
+            assert.equal(gl.y, Math.round(y * percent / 100) / gl.scaleY);
         }
     }
 });

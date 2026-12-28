@@ -15,6 +15,11 @@ export function getMinimapMaps(squares, x, y, instanceMap) {
     return maps;
 }
 
+// Undo division noise in canvasSize / logicalSize at exact half-pixel ties.
+function alignPixel(value, scale) {
+    return Math.round(value * scale + 1e-9) / scale;
+}
+
 // Inverse sample once per logical mask pixel. Identical integer coordinates
 // select both the visible colour and the owner used by the wall pass.
 const SAMPLE = `
@@ -188,6 +193,10 @@ export class MinimapRenderer {
         this.cos = Math.cos(angle);
         this.sin = Math.sin(angle);
         this.angle = angle;
+        // Landmarks also need the scenery rotation on floors with no scenery.
+        const yaw = (Math.round(angle * 8192 / Math.PI) & 16383) * Math.PI / 8192;
+        this.cos16 = Math.trunc(Math.cos(yaw) * 65536);
+        this.sin16 = Math.trunc(Math.sin(yaw) * 65536);
         // A stable bound avoids changing the set of indexed floors on yaw alone.
         this.extent = (Math.max(mask.width, mask.height) + 16) / (8 * zoom) + 1;
         this.dotInstances.length = 0;
@@ -258,9 +267,6 @@ export class MinimapRenderer {
         if (changed) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, surface.side, surface.side * 2,
             gl.RGBA, gl.UNSIGNED_BYTE, surface.bytes);
         gl.activeTexture(gl.TEXTURE0);
-        const yaw = (Math.round(this.angle * 8192 / Math.PI) & 16383) * Math.PI / 8192;
-        this.cos16 = Math.trunc(Math.cos(yaw) * 65536);
-        this.sin16 = Math.trunc(Math.sin(yaw) * 65536);
         this.hasScenery = true;
         gl.useProgram(this.sceneryProgram);
         try {
@@ -379,6 +385,22 @@ export class MinimapRenderer {
             this.renderer.drawTextureBatch(texture, this.dotBuffer.subarray(0, count));
         }
         this.dotInstances.length = 0;
+    }
+
+    drawLandmark(sprite, tileX, tileZ, view) {
+        // Rev 239 ib: truncate the zoomed fine-unit deltas before rotation.
+        const dx = Math.trunc((tileX * 128 + 64 - Math.floor(view.x * 128)) * this.zoom / 32);
+        const dz = Math.trunc((tileZ * 128 + 64 - Math.floor(view.z * 128)) * this.zoom / 32);
+        if (dx * dx + dz * dz > 6400) return;
+
+        // qr: signed shifts round negative results down. Centre the full sprite
+        // using integer halves, then align its origin to the framebuffer.
+        const {mask, cos16, sin16, renderer} = this;
+        const x = mask.x + (mask.width >> 1) + ((dz * sin16 + dx * cos16) >> 16) - (sprite.width >> 1);
+        const y = mask.y + (mask.height >> 1) - ((dz * cos16 - dx * sin16) >> 16) - (sprite.height >> 1);
+        const {scaleX = 1, scaleY = 1} = renderer;
+        renderer.drawQuad(sprite.texture, alignPixel(x, scaleX), alignPixel(y, scaleY),
+            sprite.width, sprite.height, 0xffffff, 1, 0);
     }
 
     drawOverlay(sprite, screenX, screenY, width, height, angle = 0, pivotX, pivotY) {

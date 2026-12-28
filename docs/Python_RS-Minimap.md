@@ -1,9 +1,10 @@
-# WebGL minimap scenery and View B walls
+# WebGL minimap scenery, View B walls and landmark icons
 
 **Revision 243, cache 2796.** Widget 1338 draws terrain, zoom-aware map-scene
-sprites, View B walls and live overlays. Only scenery uses the integer raster
-from the supplied revision 239 zoom-enabled client. The camera, player, terrain,
-click projection and overlay anchors keep their original fractional coordinates.
+sprites, View B walls, landmark icons, dots and markers in that order.
+Scenery and landmarks share the revision 239 zoom-enabled client's fixed-point
+rotation. The camera, player, terrain, View B walls, clicks and other overlays
+keep their continuous projection.
 
 ## From scene to widget
 
@@ -135,31 +136,64 @@ The widget projection and overlay order were checked against TSPS main
 [`ce52c36f`](https://github.com/RSPSApp/tsps/tree/ce52c36f28718442665552dd9c412c076d4c4cfc/client/widgets/gl).
 The earlier zoom experiments below describe the fixed-texture baseline.
 
-## Icon alignment during movement
+## Landmark icon positioning
 
-[TSPS widget 1338](https://github.com/RSPSApp/tsps/blob/2f202c00d9d6652fadad8e823d667e8b1f6c66c3/client/widgets/gl/widgetsGl/renderWidgetTree.ts)
-projects each static icon from the square base plus its local tile coordinate plus 0.5.
-The terrain and icons share the same interpolated player position, zoom and rotation.
-Keep icons upright and anchored to the terrain. Only the local player stays at screen centre.
+[The loader](../web/render/loader/SdMapDataLoader.js) resolves type-22 decorations,
+including transforms and map element visibility. It removes the scene border
+and emits local tile coordinates and sprite IDs for each floor.
+[Registration](../web/render/render/minimap.js) replaces supplied floors,
+retains omitted floors and clears empty ones. Eviction releases all four.
+[Widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js) adds the ordinary
+square or combined instance origin to the local coordinates. It checks
+[TextureCache](../web/widgets/gl/texture-cache.js) without blocking.
+[WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js) budgets 2 ms per frame
+for ready sprites. The texture keeps its full canvas and trim offsets.
 
-The baseline already put all 13,091 observed icon draws on tile centres during a Lumbridge
-walk. The visible mismatch was at sprite edges. [createGL](../web/widgets/gl/gl-utils.js)
-now disables widget multisampling as in TSPS. Python_RS retains the drawing buffer for
-partial HUD redraws. The 3D scene uses a separate context.
+[TSPS main](https://github.com/RSPSApp/tsps/blob/16b05db972bbf88c55eccc11cd29c7c1967fe13a/client/widgets/gl/widgetsGl/renderWidgetTree.ts)
+uses fractional overlay centres. An odd-sized sprite can keep the same opaque
+pixel count while its interior changes under nearest sampling. Python_RS uses
+the supplied client's `pm` → `ib` → `qr` → `bu.ap` (`class52.method1064`) for
+[landmarks](../web/widgets/gl/MinimapRenderer.js).
 
-[WebGLOsrsRenderer](../web/render/WebGLOsrsRenderer.js) owns the icon lists by square
-and floor. Registration replaces supplied floors and eviction clears all four.
-[TextureCache](../web/widgets/gl/texture-cache.js) fetches missing sprites asynchronously.
-[WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js) budgets 2 ms per frame for
-decoding and uploading ready sprites. The widget draws terrain, scenery, walls, icons, dots and markers
-in that order, then captures click geometry.
+1. For each axis subtract `floor(view × 128)` from `tile × 128 + 64`. The view
+   already includes the player's half tile. Multiply by pixels per tile, divide
+   by 128 and truncate towards zero. Cull when `dx² + dz² > 6400`.
+2. Use the same 14-bit yaw as scenery, even on an empty floor. Add
+   `(dz × sin16 + dx × cos16) >> 16` to the mask centre X and subtract
+   `(dz × cos16 − dx × sin16) >> 16` from centre Y. Signed shifts round down.
+3. Use integer halves for mask and sprite dimensions. Round the resulting
+   top-left corner to the nearest framebuffer pixel per axis, with exact
+   half-pixel ties rounding up. Keep the sprite upright at its native logical
+   dimensions. The widget mask remains active, including near the rim.
 
-At 1× scale and 4 pixels per tile, all 665 isolated icon crops from the recorded walk and
-1,461 from controlled straight and diagonal movement matched the TSPS renderer in Chromium
-with SwiftShader. Both renderers can advance by a display pixel when sampling a sprite.
-Check real hardware and fractional display scales separately. Keep the
-[alignment](../tests/minimap-dot-alignment.test.mjs), [sprite loading](../tests/minimap-icon-warm.test.mjs)
-and [WebGL edge](../tests/test_web_minimap_icons.py) tests when changing terrain filtering.
+Only the landmark draw uses this positioning. A landmark can step relative to
+the terrain during movement. Clicks still target the continuous world position
+under the pointer. Dots, hints, destinations and the separate world map keep
+their existing projections. Widget multisampling stays disabled.
+
+### Landmark verification
+
+In Chromium 149 with SwiftShader, compare isolated icons against the zoom-enabled
+right side of `RuneLite-Minimap-Comparison.html` at 1×. Use all 39 supplied sprite
+IDs at each of the 25 zooms. In 975 frames, including 200 clipped at the rim,
+coverage and colour matched after accounting for the replay's opaque black
+sentinel. A further 290 frames matched with all landmarks on the nine supplied
+squares, moving south from Lumbridge while turning at 2 px/tile and cycling zoom.
+
+For the scale sweep, read the widget framebuffer around sprite 1488 after
+compensating for its expected integer placement. Compare the entire crop at
+each zoom with the first crop at that scale. All 22,575 frames matched across
+100–400% in 1% steps, 25 zoom levels and 1×, 2× and 3× density multipliers.
+These are renderer inputs. The live viewport can cap the requested scale.
+
+[Projection checks](../tests/minimap-dot-alignment.test.mjs) cover the full UI
+percentage range, signed rotation, culling, square crossings, click inversion,
+floors and instance refresh. [WebGL checks](../tests/test_web_minimap_icons.py)
+exercise the real cache sprite at nine scales and all zooms, including
+half-pixel ties. [Loading checks](../tests/minimap-icon-warm.test.mjs) cover
+asynchronous warming. On hardware, walk and turn near a landmark at 2 px/tile,
+check its interior and mask edge at fractional UI scale and confirm clicks
+still follow the ground.
 
 ## Reproduce the original wall problem
 
