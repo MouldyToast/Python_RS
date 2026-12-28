@@ -429,3 +429,28 @@ test("an in-flight hover is discarded when the filter changes under a stationary
     await checkInteractions(host);
     assert.equal(updates.length, 1);
 });
+
+test("weighted picks follow the baked foot and keep placement and terrain caches separate", async () => {
+    const anchors = [36, 38];
+    const calls = [];
+    const {picker, square} = pickerFor(sourceScene(anchors.map(z => [42, 32, z, 10, 0])),
+        {42: {id: 42, actions: ["Use"], contourGroundType: 2}}, async (_, shape, rotation, seq, frame, contour) => {
+            calls.push(contour.entityZ);
+            const y = contour.heightMap[contour.entityX >> 7][contour.entityZ >> 7] - contour.entityY;
+            return {...model(), contourVerticesY: [y, y, -128]};
+        });
+    square.locsAnimated = anchors.map(z => ({id: 42, x: 32 * 128 + 64, y: z * 128 + 64,
+        level: 0, seqId: 7, frame: 1, contour: {plane: 0, entityY: -128}}));
+    const ray = {eye: [3232.5, -0.3, 3232], direction: [0, 0, 1], near: 0.25, far: 40};
+    square.heightMapTextureData.fill(16);
+    const tile = (36 + 6) * HEIGHT_MAP_SIZE + 32 + 6;
+    square.heightMapTextureData[tile] = 24;
+    for (let i = 0; i < 2; i++) {
+        assert.deepEqual((await picker.raycast(ray, options)).map(hit => hit.tileY), [3238]);
+    }
+    assert.equal(calls.length, 2);
+    square.heightMapTextureData = square.heightMapTextureData.slice();
+    square.heightMapTextureData[tile] = 16;
+    assert.equal((await picker.raycast(ray, options)).length, 2);
+    assert.equal(calls.length, 4);
+});

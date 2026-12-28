@@ -724,7 +724,7 @@ export class SceneBuffer {
             for (let i = start; i < start + range[1]; i++) {
                 const local = indices[i] - vertexOffset;
                 const face = faces[Math.floor(local / 3)], corner = local % 3;
-                appendSourceCorner(vertices, model, face, corner, textureIds, 0, 0, 0, model.verticesY,
+                appendSourceCorner(vertices, model, face, corner, textureIds, 0, 0, 0, model.contourVerticesY ?? model.verticesY,
                     sourceLayer(model, face, bands));
             }
             return [first, range[1]];
@@ -788,7 +788,7 @@ export class SceneBuffer {
         const x = offset?.[0] ?? (instanced ? -4096 : 0);
         const y = offset?.[1] ?? 0;
         const z = offset?.[2] ?? (instanced ? -4096 : 0);
-        const ys = offset ? model.contourVerticesY ?? model.verticesY : model.verticesY;
+        const ys = instanced ? model.verticesY : model.contourVerticesY ?? model.verticesY;
         const bands = model.faceRenderPriorities && VertexBuffer.packedPriorities(model.faceRenderPriorities);
         const indices = [model.indices1, model.indices2, model.indices3];
         const colors = [model.faceColors1, model.faceColors2, model.faceColors3];

@@ -6,6 +6,8 @@ import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
 import { resolveHeightSamplePlaneForLocal, resolveInteractionPlaneForLocal } from "./PlaneResolver.js";
+import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
+import { Scene } from "../../rs/scene/Scene.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { npcTypeHasModel } from "../../rs/config/npctype/NpcType.js";
@@ -59,6 +61,7 @@ function paddedFaceDepth(projected, pad, a, b, c) {
 export class SceneRaycaster {
     projected = new Float32Array(0);
     locModelMeshCache = new Map();
+    contourPlanes = new WeakMap();
     readyLocModelMeshes = new WeakMap();
     animatedLocIndex = new WeakMap();
 
@@ -69,6 +72,7 @@ export class SceneRaycaster {
 
     clearCache() {
         this.locModelMeshCache.clear();
+        this.contourPlanes = new WeakMap();
         this.interactLocModelLoader?.clearCache();
         this.interactLocModelLoader = undefined;
     }
@@ -381,8 +385,10 @@ export class SceneRaycaster {
                                     animated = {seqId: override.seqId, frame: 0};
                                 }
                             }
-                            return {entityX: x, entityZ: z, groundY,
-                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated)};
+                            const contour = animated?.contour && this.pickContour(square, animated.contour,
+                                tileCenterX - (baseX << 7), tileCenterZ - (baseZ << 7));
+                            return {entityX: x, entityZ: z, groundY: contour ? -1.5 - contour.entityY / 128 : groundY,
+                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated, contour)};
                         };
                         const parts = instanceLoc ? instanceLoc.parts.map(([x, z, rotation]) =>
                             partAt((baseX << 7) + x, (baseZ << 7) + z, rotation)) : [partAt(entityX, entityZ, modelRotation)];
@@ -472,33 +478,50 @@ export class SceneRaycaster {
         return matches?.find(loc => loc.level === level) ?? matches?.[0];
     }
 
-    getLocModelMesh(locType, modelType, modelRotation, animated) {
+    // Weighted poses depend on the destination terrain. Share the signed grid and
+    // its pick meshes only while the corresponding height texture data is live.
+    pickContour(square, {plane, entityY}, x, z) {
+        const data = square.heightMapTextureData;
+        let planes = this.contourPlanes.get(data);
+        if (!planes) this.contourPlanes.set(data, planes = []);
+        const layer = planes[plane] ??= {
+            heightMap: SceneBuilder.projectHeightMap((u, v) => sampleLocVertexHeight(data, plane, u, v), plane),
+            meshes: new Map(),
+        };
+        const pad = Scene.MAP_SQUARE_BORDER_SIZE * 128;
+        return {heightMap: layer.heightMap, meshes: layer.meshes, entityX: x + pad, entityY, entityZ: z + pad};
+    }
+
+    getLocModelMesh(locType, modelType, modelRotation, animated, contour) {
         const seqId = animated ? (animated.frame === -1 ? -1 : animated.seqId) : locType.seqId ?? -1;
         const seqFrame = seqId === -1 ? -1 : animated && !animated.skeletal ? animated.frame : 0;
-        const key = `${locType.id}|${modelType}|${modelRotation}|${seqId}|${seqFrame}`;
-        const cached = this.locModelMeshCache.get(key);
+        const cache = contour?.meshes ?? this.locModelMeshCache;
+        let key = `${locType.id}|${modelType}|${modelRotation}|${seqId}|${seqFrame}`;
+        if (contour) key += `|${contour.entityX}|${contour.entityY}|${contour.entityZ}`;
+        const cached = cache.get(key);
         if (cached) return cached;
         const loader = this.getInteractLocModelLoader();
         if (!loader) return;
-        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame)
+        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame, contour)
             .then(model => {
                 const mesh = this.buildLocModelMesh(model);
                 if (mesh) this.readyLocModelMeshes.set(request, mesh);
-                else if (this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                else if (cache.get(key) === request) cache.delete(key);
                 return mesh;
             })
             .catch(error => {
-                if (this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                if (cache.get(key) === request) cache.delete(key);
                 console.warn("Could not load loc model for picking", key, error);
             });
-        this.locModelMeshCache.set(key, request);
-        if (this.locModelMeshCache.size > 1024) this.locModelMeshCache.delete(this.locModelMeshCache.keys().next().value);
+        cache.set(key, request);
+        if (cache.size > 1024) cache.delete(cache.keys().next().value);
         return request;
     }
 
     buildLocModelMesh(model) {
         if (!model?.verticesCount) return;
-        const {verticesX, verticesY, verticesZ, indices1, indices2, indices3, faceColors3} = model;
+        const {verticesX, verticesZ, indices1, indices2, indices3, faceColors3} = model;
+        const verticesY = model.contourVerticesY ?? model.verticesY;
         const faceCount = Math.min(model.faceCount, indices1.length, indices2.length, indices3.length);
         if (!faceCount) return;
         const axes = [verticesX, verticesY, verticesZ];

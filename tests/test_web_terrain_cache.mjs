@@ -237,6 +237,7 @@ test("old transformed animation tracks miss on restore but their static fragment
     const cache = createMapSquareCache({open: () => request(db)});
     assert.deepEqual(await cache.readSquare(key), entry);
     entry.data.sceneryTracks[0].locsAnimated[0].id = 1;
+    entry.resolvedContours = true; // Previous format sampled the full slope for opcode 81.
     assert.equal(await cache.readSquare(key), undefined);
     assert.deepEqual(await cache.readSquare(key, true), entry);
     const current = {data: {...entry.data, sceneryTracks: [{...entry.data.sceneryTracks[0], offset: [2, 1, 3]}]}};

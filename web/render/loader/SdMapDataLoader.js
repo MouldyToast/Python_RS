@@ -207,7 +207,7 @@ function defaultLocSequence(type) {
     return type.seqId !== -1 ? type.seqId : type.randomSeqIds?.[0] ?? -1;
 }
 
-async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smooth) {
+async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smooth, contour) {
     const sequence = await loader.seqTypeLoader.get(entity.seqId);
     if (!sequence) return;
     const skeletal = sequence.skeletalId >= 0;
@@ -242,7 +242,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
                 continue;
             }
             const model = await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame,
-                undefined, cycle / length, next);
+                contour, cycle / length, next);
             signal?.throwIfAborted();
             if (model && frameId !== undefined) poses.set(frameId, frames.length);
             append(model);
@@ -254,7 +254,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
     }
     let baseFrame;
     if (!(sequence.frameStep > 0 && sequence.frameStep <= count) || preparedLocSequence(entity.id, entity.type) === entity.seqId) {
-        const rest = await loader.getModelAnimated(type, entity.type, entity.rotation, -1, 0);
+        const rest = await loader.getModelAnimated(type, entity.type, entity.rotation, -1, 0, contour);
         signal?.throwIfAborted();
         if (rest) {
             baseFrame = frames.length;
@@ -303,7 +303,10 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
             }
             const isDoor = isDoorLocType(type);
             if ((locUpdate === "door" && !isDoor) || (locUpdate === "loc" && isDoor)) continue;
-            if ((selected || isDoor || animatedEntity.seqId === -1) && type.models?.[entity.type]?.length) {
+            const needsRestModel = !!selected || isDoor || animatedEntity.seqId === -1;
+            const weighted = type.contourGroundType === 2;
+            let contour;
+            if ((needsRestModel || weighted) && type.models?.[entity.type]?.length) {
                 const swap = entity.rotation === 1 || entity.rotation === 3;
                 const width = swap ? parent.sizeY : parent.sizeX;
                 const length = swap ? parent.sizeX : parent.sizeY;
@@ -315,15 +318,18 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
                 const top = length + y <= scene.sizeY ? y + ((length + 1) >> 1) : y + 1;
                 const sceneHeight = (heights[left][bottom] + heights[right][bottom] +
                     heights[left][top] + heights[right][top]) >> 2;
+                contour = {heightMap: heights, heightMapAbove: scene.tileHeights[entity.level + 1],
+                    entityX: (x << 7) + (width << 6), entityY: sceneHeight, entityZ: (y << 7) + (length << 6)};
+            }
+            if (needsRestModel && contour) {
                 const model = await builder.locModelLoader.getModelAnimated(type, entity.type, entity.rotation,
-                    -1, -1, {heightMap: heights, heightMapAbove: scene.tileHeights[entity.level + 1],
-                        entityX: (x << 7) + (width << 6), entityY: sceneHeight, entityZ: (y << 7) + (length << 6)});
+                    -1, -1, contour);
                 if (!model) scene.missingModel = true;
                 if (model) {
                     const target = isDoor ? scene.doorSceneModels : scene.sceneModels;
                     const sequence = {seqId: animatedEntity.seqId, seqRandomStart: animatedEntity.seqRandomStart,
                         prepared: prepared !== undefined};
-                    target.push({entity, placement, model, sequence, interactId: type.id, sceneHeight,
+                    target.push({entity, placement, model, sequence, interactId: type.id, sceneHeight: contour.entityY,
                         groundConforming: type.contourGroundType > 0, forceMerge: type.contourGroundType > 1});
                 }
             }
@@ -334,15 +340,17 @@ export async function addLocEntities(scene, builder, vars = {}, signal, transpar
             // their frames before packing, then attach the writer's final spans.
             if (selected || farOnly) continue;
             if (!isDoor && animatedEntity.seqId !== -1 && type.models?.[entity.type]?.length) {
-                const key = animationGroupKey(type, animatedEntity);
-                loc.geometryKey = [placement.x, placement.y, placement.level, entity.id, key].join(",");
+                if (weighted) loc.contour = {plane: entity.level, entityY: contour.entityY};
+                const poseKey = animationGroupKey(type, animatedEntity);
+                loc.geometryKey = [placement.x, placement.y, placement.level, entity.id, poseKey].join(",");
+                const key = weighted ? loc.geometryKey : poseKey;
                 if (residentAnimations?.has(loc.geometryKey)) {
                     scene.residentLocAnimations.push(loc);
                     continue;
                 }
                 let group = groups.get(key);
                 if (!group) {
-                    const anim = await addLocAnimationFrames(sceneBuf, builder.locModelLoader, animatedEntity, type, signal, smooth);
+                    const anim = await addLocAnimationFrames(sceneBuf, builder.locModelLoader, animatedEntity, type, signal, smooth, contour);
                     if (!anim) continue;
                     group = {anim, locs: []};
                     groups.set(key, group);
@@ -1133,6 +1141,9 @@ export class SdMapDataLoader {
             return {min, max};
         }
 
+        // A selector refresh or exported square may have only the flat height buffer.
+        // Materialise a signed grid lazily, once per plane containing weighted models.
+        const contourMaps = [];
         for (const range of locations) {
             signal?.throwIfAborted();
             const [id, tx, tz, shape, angle, models, parent = id, plane = level, override] = placements[range.index];
@@ -1147,7 +1158,8 @@ export class SdMapDataLoader {
             const [width, length] = angle & 1 ? [placed.length, placed.width] : [placed.width, placed.length];
             const x = tx + width / 2, z = tz + length / 2;
             // The placement owns the footprint, but the visible model owns its contour.
-            const groundPlane = type.contourGroundType > 0 ? plane : undefined;
+            const weighted = type.contourGroundType === 2;
+            const groundPlane = type.contourGroundType > 0 && !weighted ? plane : undefined;
             const h = groundPlane !== undefined ? 0 : centerHeight(x, z, (u, v) => height(u, v, plane));
             const tile = (plane * 64 + tx) * 64 + tz;
             const [dx, dz] = decorationOffset(shape, angle, wallDisplacements.get(tile), diagonalWalls.get(tile));
@@ -1166,11 +1178,19 @@ export class SdMapDataLoader {
                     parts.push({...range, key, geometryKey, resident: true});
                     continue;
                 }
-                const groupKey = animationGroupKey(type, entity);
+                // A weighted pose already contains the slope at this placement.
+                const groupKey = weighted ? geometryKey : animationGroupKey(type, entity);
                 let group = groups.get(groupKey);
                 if (!group) {
                     const buffer = new SceneBuffer(state.transparentTextures, layers);
-                    const anim = await addLocAnimationFrames(buffer, builder.locModelLoader, entity, type, signal, false);
+                    let contour;
+                    if (weighted) {
+                        const heightMap = sharedScene?.tileHeights[plane] ??
+                            (contourMaps[plane] ??= SceneBuilder.projectHeightMap(height, plane));
+                        contour = {heightMap, entityX: (x + SCENE_BORDER_SIZE) * 128,
+                            entityY: -h * 128, entityZ: (z + SCENE_BORDER_SIZE) * 128};
+                    }
+                    const anim = await addLocAnimationFrames(buffer, builder.locModelLoader, entity, type, signal, false, contour);
                     if (!anim || !buffer.indices.length) break;
                     const geometry = buffer.buildLocAnimationData(anim, scrollingLayers);
                     group = {geometry, skeletal: anim.skeletal, baseFrame: anim.baseFrame,
@@ -1181,6 +1201,7 @@ export class SdMapDataLoader {
                 const loc = {id, x: x * 128 + (part ? 0 : pickX), y: z * 128 + (part ? 0 : pickZ),
                     level: Math.max(0, plane - Number(!!bridge)),
                     frame: 0, skeletal: group.skeletal, seqId: entity.seqId};
+                if (weighted) loc.contour = {plane, entityY: -h * 128};
                 parts.push({...range, ...group, key, geometryKey, locsAnimated: [loc], offset,
                     groundPlane, depthLayer: plane + (locPriority(shape) & 7), preparedOrigin, randomStart: entity.seqRandomStart,
                     usesScrollingTexture: group.geometry.usesScrollingTexture,
@@ -1453,7 +1474,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         (plane.staticLocs ??= []).push({...placement, sceneModel, door: doorGeometry, textureIds: true,
             vertices: Float32Array.from(vertices), alpha: Float32Array.from(alpha)});
     }
-    const addAnimation = ({placement, part, entity, interactId, preparedOrigin, geometryKey}, anim, packed) => {
+    const addAnimation = ({placement, part, entity, interactId, preparedOrigin, geometryKey, contour}, anim, packed) => {
         const render = renderLocs.get(placement);
         if (!render) return;
         const x = originX + placement.x, z = originY + placement.y;
@@ -1472,6 +1493,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         }
         const locAnimated = {id: interactId, level: render.logicalLevel, seqId: entity.seqId, frame: 0,
             skeletal: anim.skeletal, x: offsetX, y: offsetZ};
+        if (contour) locAnimated.contour = contour;
         const prepared = preparedOrigin && {tileX: roofTile[0], tileY: roofTile[1],
             shape: placement.type, rotation: placement.rotation, locId: placement.id};
         if (packed.textureIds.size) {

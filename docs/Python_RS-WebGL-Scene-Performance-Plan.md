@@ -12,6 +12,41 @@
 
 **Start after the three-stage instance plan passes.** Its accepted build becomes the first control. Reproduce the findings below on that build before editing. If it already resolves one, retain the proof and regression case and omit the redundant change. The first trace is a scenery update arriving immediately before [setMapManager](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/WebGLOsrsRenderer.js#L197).
 
+## Weighted animated scenery
+
+**28 December 2026 · Renderer correction on `rev243_pure_python`.** The
+control `acfe2cf` applied the full terrain slope to every vertex of animated
+opcode 81 models. [TSPS Model.contourGround](https://github.com/RSPSApp/tsps/blob/e1821266fa7d304ae803071fb47089303bf4a06c/client/rs/model/Model.ts)
+supports height weighting on the CPU. The GPU choice in
+[PR 11061](https://github.com/RSPSApp/tsps/pull/11061) still has only two modes.
+
+Ordinary and instance animation builders now pass the destination terrain
+to the existing model loader for type 2. It applies the visible definition's
+weight after posing and rotation. Each placement keeps its own local vertex
+heights, including rest frames. The draw adds the centre height once and
+picking uses the same contour. Rigid and full slope models retain shared
+poses. Older transformed animation tracks rebuild once while static
+fragments remain reusable. No shader or cache data edits are required.
+
+**Checks against cache 2796.** The 63,934 definitions yielded 24 visible
+weighted parent and model combinations with a default sequence. Six select
+cactus 1396 (parameter 20,480). Six Bloodwood trees each select three
+variants 40798–40800 (parameter 256).
+
+- Compared the same posed coordinates and heights with the TSPS CPU method.
+  All 384 poses matched over 71,070 used vertices, including a flat cactus
+  control. Checked the picking meshes and 390,690 indexed WebGL corners.
+- Captured 28 paired views in Chromium 149 with SwiftShader. Checked the
+  first pose at all 12 placements in all four instance rotations, plus
+  cache upgrade, warm restore, eviction and rebuild at (3211, 2953, 0).
+- The full suite passed with 531 Node and 2,548 Python tests including
+  live login. No skips. The pyramid door retained its draw counts and
+  buffer sizes through animation override, clear and restore.
+
+**Next check.** Inspect the cactus near (3211, 2953, 0) and Bloodwood
+trunks near (2596, 7779, 0) and (2700, 7824, 0) on a hardware GPU.
+The captures set selectors directly and cover software WebGL.
+
 ## Animated scenery contouring
 
 Independent renderer correction against

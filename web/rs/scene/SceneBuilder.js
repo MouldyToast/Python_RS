@@ -641,6 +641,16 @@ export class SceneBuilder {
         return scene;
     }
 
+    static projectHeightMap(height, plane, grid) {
+        const pad = Scene.MAP_SQUARE_BORDER_SIZE;
+        const span = Scene.MAP_SQUARE_SIZE + pad * 2 + 1;
+        grid ??= Array.from({length: span}, () => new Int32Array(span));
+        for (let u = 0; u < span; u++) for (let v = 0; v < span; v++) {
+            grid[u][v] = Math.round(-128 * height(u - pad, v - pad, plane));
+        }
+        return grid;
+    }
+
     // Synchronous exported squares already contain resolved mesh IDs. Decode
     // that input at the boundary and share the cache model transforms and light pass.
     static buildProjectedScene(square, level, height, onlyPlacement, allPlanes) {
@@ -666,12 +676,10 @@ export class SceneBuilder {
                 resize: def.resize, offset: def.offset, ambient: def.ambient, contrast: def.contrast,
                 recolor: Object.entries(def.recolor ?? {}).map(pair => pair.map(Number)),
                 retexture: Object.entries(def.retexture ?? {}).map(pair => pair.map(Number))};
-            const sample = (u, v, l) => Math.round(-128 * height(u - pad, v - pad, l));
             for (const l of contourGroundType === 4 ? [mapLevel, mapLevel + 1] : [mapLevel]) {
                 if (heights.has(l) || l >= square.planes.length) continue;
                 heights.add(l);
-                const grid = scene.tileHeights[l];
-                for (let u = 0; u <= size; u++) for (let v = 0; v <= size; v++) grid[u][v] = sample(u, v, l);
+                SceneBuilder.projectHeightMap(height, l, scene.tileHeights[l]);
             }
             const entityX = tx * 128 + sizeX * 64, entityZ = ty * 128 + sizeY * 64;
             const grid = scene.tileHeights[mapLevel];

@@ -312,3 +312,58 @@ test("animated contours follow the selected model while placement and packet ove
     assert.equal(changed[0].groundPlane, 1);
     assert.ok(changed[0].geometry && changed.slice(1).every(t => t.resident));
 });
+
+test("weighted animation bakes opposite slopes per placement for ordinary and instance draws", async () => {
+    const {Model} = await import("../web/rs/model/Model.js");
+    const {LocEntity} = await import("../web/rs/scene/entity/LocEntity.js");
+    const {Scene} = await import("../web/rs/scene/Scene.js");
+    const {SceneBuffer} = await import("../web/render/buffer/SceneBuffer.js");
+    const {addLocEntities} = await import("../web/render/loader/SdMapDataLoader.js");
+    const pose = Object.assign(new Model(), {
+        verticesCount: 3, usedVertexCount: 3, faceCount: 2,
+        verticesX: [-64, 64, 0], verticesY: [0, -20, -128], verticesZ: [0, 0, 32],
+        indices1: [0, 0], indices2: [1, 1], indices3: [2, 2],
+        faceColors1: [0, 0], faceColors2: [0, 0], faceColors3: [0, 0], faceAlphas: [0, 64],
+    });
+    const type = {id: 7, sizeX: 1, sizeY: 1, seqId: 42, models: {10: [8]},
+        contourGroundType: 2, contourGroundParam: 80 * 256};
+    const locModelLoader = new LocModelLoader({}, {
+        seqTypeLoader: {get: async () => ({frameIds: [1, 1], frameLengths: [2, 3], frameStep: -1})},
+    });
+    locModelLoader.getModelAnimated = async (def, shape, rotation, seq, frame, contour) =>
+        locModelLoader.placeModel(pose, def, contour);
+    const sceneBuilder = {locModelLoader, locTypeLoader: {init() {}, load: () => type}};
+    const loader = new SdMapDataLoader();
+    const xs = [1, 5];
+    const locations = xs.map(x => [7, x, 3, 10, 1, [8]]);
+    const heights = Int32Array.from({length: 4096}, (_, i) => [128, 96, 160, 128, 128, 160, 96][i >> 6] ?? 128);
+    const scene = {square: [0, 0], planes: [{locations, heights}], types: {7: {width: 1, length: 1, seqId: 42}}};
+    const input = {scene, level: 0, heights: new Map(), layers: new Map()};
+    const ranges = xs.map((_, index) => ({index}));
+    const tracks = await loader.sceneryAnimations({sceneBuilder}, input, ranges);
+    // The foot follows all 32 units, the middle follows half, the tip stays fixed.
+    const expected = [[32, -36, -128], [-32, -4, -128]];
+    assert.equal(tracks.length, 2);
+    for (const [i, track] of tracks.entries()) {
+        assert.equal(track.groundPlane, undefined);
+        assert.equal(track.offset[1], 1);
+        const {vertices, indices, ranges} = track.geometry;
+        assert.equal(track.baseFrame, 2);
+        for (const frame of ranges) for (const [offset, count] of frame) {
+            const ids = indices.slice(offset / 4, offset / 4 + count);
+            assert.deepEqual(Array.from(ids, j => 16384 - (vertices[3*j+1] & 32767)), expected[i]);
+        }
+    }
+    const instance = new Scene(1, 10, 10);
+    for (const [x, column] of instance.tileHeights[0].entries()) column.fill(-heights[x * 64]);
+    instance.locations = xs.map(x => ({x, y: 3, level: 0, models: [new LocEntity(7, 10, 1, 0, x, 3, 42, false)]}));
+    await addLocEntities(instance, sceneBuilder);
+    assert.equal(instance.locAnimatedGroups.length, 2);
+    for (const [i, group] of instance.locAnimatedGroups.entries()) {
+        const {vertices, frames} = new SceneBuffer(new Set()).packLocFrames(instance.locAnimationGeometry, group.anim);
+        for (const frame of frames) for (const [first, count] of frame) {
+            assert.deepEqual(Array.from({length: count}, (_, j) => -128 * vertices[(first+j)*9+1]), expected[i]);
+        }
+    }
+    assert.equal(pose.contourVerticesY, undefined);
+});
