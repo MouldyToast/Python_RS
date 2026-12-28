@@ -1,29 +1,4 @@
-# api/bosses/runtime/encounter_registry.py - port of OpenRune
-# api/bosses/runtime/EncounterRegistry.kt (verified against 2026-07-14
-# shallow clone)
-"""EncounterRegistry - the NPC_SPEC_REGISTRY of the design doc.
-
-Kotlin's @Singleton becomes a module-level instance (`encounter_registry`),
-matching the PluginScript no-DI convention. Two maps, as in the Kotlin:
-
-  _specs       npc_type_id -> RegisteredSpec        (startup registration)
-  _encounters  npc world-slot index -> BossEncounter (live per-NPC state)
-
-Adaptations:
-- OpenRune keys live encounters by NpcUid; our npc_world reuses the same
-  Npc object (and slot index) across respawn, so encounters key on
-  npc.index and are removed at death (`remove`, wired into
-  combat_pvn._start_death - the mirror of their NpcStateEvents.Respawn
-  reset). `of()` also recreates when the stored object identity changed.
-- OpenRune's `of()` falls back to `specs.values.first()` for an
-  unregistered type; that silent fallback violates the v3.1
-  deterministic-routing contract, so ours raises instead - `of()` is only
-  reachable through `lookup()` returning an entry.
-- Duplicate registration of an npc_type_id is a startup ERROR (two files
-  claiming one NPC is a content bug, never last-writer-wins).
-"""
-
-__all__ = ["EncounterRegistry", "RegisteredSpec", "encounter_registry"]
+__all__ = ["EncounterRegistry", "RegisteredSpec"]
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping
@@ -71,8 +46,6 @@ class EncounterRegistry:
     # -- live encounters ---------------------------------------------------
 
     def of(self, npc, entry):
-        """Kotlin: of(npc) with getOrPut. Lazy per-NPC live state; recreated
-        after `remove` (death) or if the world slot was reassigned."""
         from api.bosses.runtime.boss_encounter import BossEncounter
         enc = self._encounters.get(npc.index)
         if enc is None or enc.npc is not npc:
@@ -80,16 +53,24 @@ class EncounterRegistry:
             self._encounters[npc.index] = enc
         return enc
 
+    def active_npcs(self):
+        return (encounter.npc for encounter in self._encounters.values())
+
     def current(self, npc):
         encounter = self._encounters.get(npc.index)
         if encounter is not None and encounter.npc is npc:
             return encounter
         return None
 
-    def remove(self, npc_index):
-        """Kotlin: remove(npc) - wired into the NPC death path so a
-        respawned NPC starts clean in its first phase."""
-        self._encounters.pop(npc_index, None)
+    def end(self, npc):
+        """Close the current life and release any instance-owned effects."""
+        encounter = self.current(npc)
+        if encounter is None:
+            return
+        if encounter.instance_run is not None:
+            encounter.instance_run.close()
+        else:
+            self.remove_current(encounter)
 
     def remove_current(self, encounter):
         """Remove the encounter only while it owns its NPC slot."""
@@ -109,10 +90,3 @@ class EncounterRegistry:
         """Test harness reset - never called by the server."""
         self._specs.clear()
         self._encounters.clear()
-
-
-# Module singleton (Kotlin @Singleton, PluginScript no-DI convention).
-encounter_registry = EncounterRegistry()
-
-
-

@@ -1,65 +1,67 @@
-"""NPC death animation, killer hooks, despawn and the final npc_death event."""
-
 __all__ = [
     "process_deaths",
     "start_death",
 ]
 
+from engine.world import same_area
 import logging
+from weakref import ref
 
-from api.combat.combat_commons import ANIM_PRIO_DEATH, FACE_RESET
-from api.combat.combat_scripts.combat_nvp import _npc_disengage
+from engine.game.npc_activity import mark_pending
+from api.combat.combat_commons import ANIM_PRIO_DEATH
+from api.player.actions import cancel_npc_target
+from api.combat.npc_targeting import disengage
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from api.player_output.output import _play_npc_anim, _synth_sound
 
 logger = logging.getLogger("rsprox.combat")
 
 
-def start_death(npc_combat, seq_durations, session, st, npc, defs):
-    """rsmod NpcDeath.kt: hide ops (dead flag covers targeting),
-    play the death seq, wait its tick duration, then drop + despawn.
-    The death anim outranks any attack/defend anim queued this tick
-    (ANIM_PRIO_DEATH), and the NPC leaves combat on both sides."""
+def start_death(seq_durations, session, st, npc, defs):
+    from engine.world import current_world
+
+    mark_pending(npc)
     npc.dead = True
-    # Sitting 4 - drop any boss encounter so a respawned NPC starts
-    # clean in its first phase (OpenRune NpcStateEvents.Respawn ->
-    # resetBoss; our Npc object persists across respawn, so death is
-    # the reset point).
-    from api.bosses.runtime.encounter_registry import encounter_registry
-    encounter_registry.remove(npc.index)
+    npc.death_ticks = seq_durations.get(defs.death_anim)
+    npc.killer_ref = ref(session) if session is not None else None
+    current_world().encounters.end(npc)
     _play_npc_anim(st, npc, defs.death_anim, ANIM_PRIO_DEATH)
     if session is not None:
         _synth_sound(session, defs.death_sound)
-    ticks = seq_durations.get(defs.death_anim)
-    st.deaths.append([npc, ticks])
-    if session is not None and st.target_index == npc.index:
-        st.target_index = None
-        session.player_info_state.set_face_entity(FACE_RESET)
-    _npc_disengage(st, npc, face_reset=False)  # avatar despawns
-    source_name = getattr(session, "username", "world")
-    logger.info(f"[{source_name}] {npc.name} dies "
-                f"(death anim {defs.death_anim}, {ticks} ticks, "
-                f"drop obj {defs.drop_obj}, "
-                f"respawn {defs.respawn_ticks} ticks)")
+        cancel_npc_target(session, npc)
+    disengage(st, npc, face_reset=False)
 
 
-def process_deaths(server, npc_combat, session, st):
-    remaining = []
-    for entry in st.deaths:
-        entry[1] -= 1
-        if entry[1] > 0:
-            remaining.append(entry)
+def process_deaths(server, npc_combat, sessions, finished_deaths):
+    for npc in finished_deaths:
+        if server.npc_world.get(npc.index) is not npc:
             continue
-        npc = entry[0]
+        killer = npc.killer_ref() if npc.killer_ref else None
+        npc.killer_ref = None
+        if killer is not None and (not killer.logged_in or killer not in sessions or not same_area(killer, npc)):
+            killer = None
         defs = npc_combat.get(npc.type_id)
-        if session is not None and hasattr(server, "npc_death_hooks"):
-            context = NpcDeathKillContext(session, npc, defs, (npc.cur_x, npc.cur_z))
-            server.npc_death_hooks.on_kill(context)
+        try:
+            if killer is not None and hasattr(server, "npc_death_hooks"):
+                area = getattr(npc, "private_area", None)
+                tile = (area.spec.loot_tile(npc, killer) if area and area.spec.loot_tile
+                        else (npc.cur_x, npc.cur_z))
+                context = NpcDeathKillContext(killer, npc, defs, tile)
+                server.npc_death_hooks.on_kill(context)
+        except Exception:
+            logger.exception("NPC kill hook failed for %s", npc.index)
+        if server.npc_world.get(npc.index) is not npc:
+            continue
+        manager = getattr(server, "instance_manager", None)
+        instance = manager.session_for_id(manager.npcs.instance_id(npc)) if manager else None
         server.npc_world.despawn(npc, defs.respawn_ticks)
-        # npc_death - death finalized (drops spawned, despawn queued).
-        # Instance and slayer subscribers observe the finalized death.
-        bus = getattr(server, "bus", None)
-        if bus is not None:
-            bus.publish_unbound("npc_death", npc=npc,
-                                killer_session=session)
-    st.deaths = remaining
+        try:
+            if instance is not None:
+                manager.handle_boss_kill(instance, npc, server.tick)
+            if server.bus is not None:
+                server.bus.publish_unbound("npc_death", npc=npc, killer_session=killer)
+        except Exception:
+            logger.exception("NPC death event failed for %s", npc.index)
+        finally:
+            if instance is not None and not instance.spec.respawn_npcs:
+                manager.npcs.remove(instance, npc)

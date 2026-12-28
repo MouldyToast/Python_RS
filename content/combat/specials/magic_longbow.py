@@ -32,7 +32,7 @@ def attack(server, equipment, npc_combat, session, state, npc, spec, weapon, tic
     weapon_id = weapon[0]
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     base = max(1, equipment.weapon_fx(weapon_id).speed - (style.name == "rapid"))
-    state.action_delay = tick + base + (weapon_id == MAGIC_COMP_BOW)
+    session.action_delay = tick + base + (weapon_id == MAGIC_COMP_BOW)
     session.varps.set_varp(refs.varps.sa_energy, energy_after)
     animation = equipment.weapon_attack_animation(weapon_id, style.child, "range", against_npc=True)
     _play_player_anim(session, state, animation, ANIM_PRIO_ATTACK)

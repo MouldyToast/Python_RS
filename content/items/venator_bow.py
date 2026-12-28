@@ -1,5 +1,3 @@
-"""Venator bow charge state and ricochets from TSPS VenatorBow.plugin.js."""
-
 from random import choice
 
 from api.areas.multiway import npc_in_multiway
@@ -11,12 +9,12 @@ from api.combat.ranged.ranged_data import (
 )
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.npc.combat_npc_defs import _ensure_npc_hp
-from api.player_output.dialogs import choice_dialog, item_statement, mesbox
+from api.player_output.dialogs import Dialogue, item_statement, mesbox
 from api.player_output.output import _broadcast_proj_anim, _synth_sound
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import count_dialog, held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import EventBus, PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import ProjAnimType
 from engine.game.projectile import create_projectile
@@ -97,7 +95,7 @@ def next_target(session, origin, candidates, excluded):
 def bounce_targets(world, session, primary):
     if not npc_in_multiway(primary, session):
         return
-    candidates = world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level)
+    candidates = world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, area=getattr(session, "private_area", None))
     first = next_target(session, primary, candidates, {primary.index})
     if first is None:
         return
@@ -191,22 +189,21 @@ class VenatorBowPlugin(PluginScript):
             mes(session, "Your venator bow is already fully charged.")
             return
 
-        def submit(amount):
-            if inv[first_slot] is not bow:
-                return
+        def submit(slot, amount):
             used = min(amount, room, inv_count(inv, ESSENCE))
             if used <= 0:
                 return
             inv_remove(inv, ESSENCE, used)
             current = charges(bow) + used
-            inv[first_slot] = with_charges(bow, current)
+            inv[slot] = with_charges(bow, current)
             inv_send(session, inv)
-            item_statement(session, inv[first_slot][0],
+            item_statement(session, inv[slot][0],
                            f"You use {used:,} ancient essence to charge your venator bow. "
                            f"It now has <col=ff0000>{current:,}</col> charges.")
 
         most = min(room, inv_count(inv, ESSENCE))
-        count_dialog(session, f"How many charges do you wish to add to your venator bow? (0 - {most:,})", submit)
+        held_count_dialog(session, bow,
+                          f"How many charges do you wish to add to your venator bow? (0 - {most:,})", submit, slot=first_slot)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)
@@ -214,9 +211,7 @@ class VenatorBowPlugin(PluginScript):
         amount = charges(bow)
         if not amount:
             return
-        stack = next((item for item in inv if item and item[0] == ESSENCE and not item_meta(item)), None)
-        if ((stack is not None and stack[1] + amount > 0x7fffffff)
-                or inv_add(inv, self.server, ESSENCE, amount) != amount):
+        if not inv_add_all(inv, self.server, [(ESSENCE, amount)]):
             mes(session, "You don't have enough inventory space to uncharge your venator bow.")
             return
         inv[slot] = with_charges(bow, 0)
@@ -234,26 +229,26 @@ class VenatorBowPlugin(PluginScript):
             return
         most = min(MAX_CHARGES, charges(item) + inv_count(bank, ESSENCE))
         count_dialog(session, f"How many charges do you want your venator bow to have? (0 - {most:,})",
-                     lambda wanted: self.configure_charges(session, bank, item, wanted))
+                     lambda wanted: self.configure_charges(session, bank, slot, item, wanted))
 
-    def configure_charges(self, session, bank, bow, wanted):
+    def configure_charges(self, session, bank, slot, bow, wanted):
         from api.bank.bank_storage import add_banked_item, remove_banked_item
         from content.interfaces.bank.bank import is_bank_open
 
-        if not is_bank_open(session) or not any(item is bow for item in bank):
+        if not is_bank_open(session) or bank[slot] is not bow:
             return
         current = charges(bow)
         target = min(wanted, MAX_CHARGES, current + inv_count(bank, ESSENCE))
         if target < 0 or target == current:
             return
         if target > current:
-            remove_banked_item(session, bank, ESSENCE, target - current)
+            if not remove_banked_item(session, bank, ESSENCE, target - current):
+                return
         elif not add_banked_item(session, self.server, bank, ESSENCE, current - target):
             mes(session, "You don't have enough space in your bank account.")
             return
 
-        # Essence may empty a numbered tab or add a new slot ahead of the bow.
-        slot = next(index for index, item in enumerate(bank) if item is bow)
+        slot = bank.slot_of(bow)
         bank[slot] = with_charges(bow, target)
         inv_send(session, bank)
         mes(session, charge_message(target))
@@ -266,15 +261,15 @@ class VenatorBowPlugin(PluginScript):
                             f"You need {NUMBER_WORDS[missing]} more.", None)
             return
 
-        def confirm(choice):
-            if choice == 1:
-                self.create_bow(session, inv)
+        Dialogue(session, valid=lambda: inv.is_current(session)).start(self._assemble, inv)
 
-        mesbox(session, "Do you wish to use five venator shards to create a venator bow?"
-                        "<br>This process is non-reversible.",
-               lambda: choice_dialog(session, "Do you wish to create a venator bow?", ("Yes.", "No."), confirm))
-
-    def create_bow(self, session, inv):
+    def _assemble(self, dialogue, inv):
+        yield dialogue.message("Do you wish to use five venator shards to create a venator bow?"
+                               "<br>This process is non-reversible.")
+        pick = yield dialogue.choice("Do you wish to create a venator bow?", ("Yes.", "No."))
+        if pick != 1:
+            return
+        session = dialogue.session
         if inv_count(inv, SHARD) < SHARDS_PER_BOW:
             return
         first = next(item for item in inv if item is not None and item[0] == SHARD)

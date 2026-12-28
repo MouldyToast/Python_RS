@@ -9,12 +9,57 @@ from engine.game.loc_world import LocWorld
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
 from engine.process.player_logout_process import PlayerLogoutProcess
 from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+from net.player_info import PlayerInfoState
+from net.player_registry import PlayerRegistry
 from net.protocol_defs_r243 import ServerProt
 from engine.game_cycle import GameCycle
 from engine.process.player_post_tick_process import PlayerPostTickProcess
 
 
 class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
+    def test_failed_rebuild_removes_stale_player_before_next_logout_phase(self):
+        registry = PlayerRegistry()
+        players = {}
+        for index in (1, 2, 3):
+            info = PlayerInfoState(index, str(index), registry)
+            registry.register(index, info)
+            players[index] = SimpleNamespace(
+                logged_in=True, player_index=index, username=str(index), player_info_state=info,
+                cur_x=3200, cur_z=3200, cur_level=0, running=False,
+                build_center_x=3200, build_center_z=3200,
+            )
+        logout = PlayerLogoutProcess(players, registry)
+        area = Mock()
+        post = PlayerPostTickProcess(Mock(), registry, logout, area)
+        observer, failed, newcomer = players.values()
+        post.update_protocol_info([observer, failed])
+        observer.player_info_state.encode_tick()
+        self.assertIn(2, observer.player_info_state._high_res_set)
+        post.clean_up_pending_updates([observer, failed])
+        registry.post_update()
+
+        area.process.side_effect = [ValueError("rebuild"), None, None]
+        with self.assertLogs("rsprox.posttick", "ERROR"):
+            post.update_protocol_info([failed, observer, newcomer])
+        self.assertEqual(failed._logout_reason, "build_area_error")
+        self.assertIs(registry.get_info(2), failed.player_info_state)
+        for session in (observer, newcomer):
+            session.player_info_state.encode_tick()
+            self.assertEqual(session.player_info_state._high_res_set, {1, 3})
+
+    async def test_cleanup_failure_does_not_strand_other_masks_zones_or_deltas(self):
+        failed, healthy = Mock(), Mock()
+        failed.player_info_state.clear_pending.side_effect = ValueError("cleanup")
+        post = PlayerPostTickProcess(Mock(), Mock(), Mock(), Mock())
+        post.update_protocol_info = Mock()
+        post.process_post_tick = AsyncMock()
+        with self.assertLogs("rsprox.posttick", "ERROR"):
+            await post.process([failed, healthy], 1, None)
+        post.logout_process.queue_logout.assert_called_once_with(failed, reason="player_cleanup_error")
+        healthy.player_info_state.clear_pending.assert_called_once_with()
+        post.zone_processor.clear_pending_zone_updates.assert_called_once_with()
+        post.player_registry.post_update.assert_called_once_with()
+
     async def test_world_durations_and_protocol_updates_follow_cycle_boundaries(self):
         calls = []
         bus = EventBus()
@@ -29,11 +74,11 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         player.packet_writer = Mock()
         player.writer.transport.get_write_buffer_size.return_value = 0
         npc_world = Mock(
-            prepare_updates=lambda: calls.append("prepare_npcs"),
+            prepare_updates=lambda views: calls.append("prepare_npcs"),
             post_tick=lambda: calls.append("npc_cleanup"),
         )
         zone_updates = Mock(
-            process=lambda session: calls.append("zone_output"),
+            process=lambda session, tick: calls.append("zone_output"),
             clear_pending_zone_updates=lambda: calls.append("zone_cleanup"),
         )
         registry = Mock(post_update=lambda: calls.append("registry_cleanup"))
@@ -52,9 +97,8 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
             Mock(), Mock(), Mock(process=AsyncMock()), player_post, {1: player},
             bus=bus,
         )
-        grounds = Mock(tick=lambda tick, active: calls.append(("obj_expiry", tick)))
-        with patch("engine.process.world_post_tick_process.get_ground_objs",
-                   return_value=grounds):
+        grounds = Mock(tick=lambda tick: calls.append(("obj_expiry", tick)))
+        with patch.object(cycle.world, "ground_objs", grounds):
             await cycle.run_cycle()
 
         self.assertEqual(calls, [
@@ -88,7 +132,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         loc_world.schedule_revert(
             (x, z, 0), lambda players: loc_world._changes.update({
                 (x, z, 0, 2): {"id": 42, "shape": 10, "angle": 0},
-            }), ticks=1,
+            }), ticks=1, tiles=((x, z),),
         )
         zone_updates = PlayerZoneUpdateProcessor(loc_world)
         registry = Mock()
@@ -127,7 +171,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(build_tick.call_args.kwargs["include_tick_end"])
         self.assertEqual([entry.args[0] for entry in player.packet_writer.send_raw.call_args_list],
                          [ServerProt.REBUILD_NORMAL_V3, ServerProt.SERVER_TICK_END])
-        map_loader.load_area.assert_called_once_with(x, z, radius=80)
+        map_loader.load_area.assert_not_called()
         self.assertEqual(player.ticks_sent, 1)
         calls = output.mock_calls
         self.assertLess(calls.index(call.writer.write(b"rebuild")),
@@ -143,7 +187,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
     async def test_observers_share_prepared_npc_updates_for_one_cycle(self):
         x, z = 3200, 3200
         world = NpcWorld()
-        world._spawn(42, x, z, 0, stationary=True)
+        world.spawn(42, x, z, 0, stationary=True)
         npc = world.get(1)
         world.step_npc(npc, 1, 0)
         npc.visible_ops = 31
@@ -157,7 +201,7 @@ class CyclePostTickTest(unittest.IsolatedAsyncioTestCase):
 
         def tracker():
             state = NpcInfoState()
-            state.high_res.append(npc.index)
+            state.encode_tick(x, z, 0, world)
             return state
 
         expected = tracker().encode_tick(x, z, 0, world)

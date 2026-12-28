@@ -10,37 +10,59 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 # Directory layout
 # ---------------------------------------------------------------------------
-RSPROX_HOME = Path(os.path.expanduser("~")) / "Python_RS" / "rsprox-py"
+PROJECT_ROOT = Path(__file__).resolve().parent
+RSPROX_HOME = PROJECT_ROOT / "rsprox-py"
 RSA_KEY_FILE = RSPROX_HOME / "key.pem"
 LOGS_DIR = RSPROX_HOME / "logs"
-SAVES_DIR = Path(__file__).resolve().parent / "saves" / "players"
-                                                # per-player JSON saves —
-                                                # project-local (api/account)
-
-# RuneLite home directory name — patched into the JAR bytecode so
-# RuneLite stores settings, plugins, screenshots, etc. here instead
-# of ~/.runelite. Change this one constant to relocate everything.
-RUNELITE_HOME_NAME = "Python_RS\\.runelite-offline"
-RUNELITE_HOME = Path(os.path.expanduser("~")) / RUNELITE_HOME_NAME
-
-# Project-local data directory — override with DATA_DIR env var.
-# Primary location for npc_spawns.json, music_regions.json,
-# rsmod_npcs.toml, prices.js, osrs-dumps/, etc.
-DATA_DIR = Path(os.environ.get("DATA_DIR", "")) if os.environ.get("DATA_DIR") \
-    else Path(__file__).resolve().parent / "data"
+SAVES_DIR = PROJECT_ROOT / "saves" / "players"
+CACHE_DIR = PROJECT_ROOT / "cache"
+DATA_DIR = Path(os.environ.get("DATA_DIR") or PROJECT_ROOT / "data")
 
 ALL_DIRS = [RSPROX_HOME, LOGS_DIR, SAVES_DIR, DATA_DIR]
 
-with Path(__file__).with_name("web").joinpath("game-cache.json").open(encoding="utf-8") as cache_config:
+
+def default_cache_dir() -> Path:
+    """Prefer the project cache, retaining data/cache for existing installs."""
+    fallback = DATA_DIR / "cache"
+    for directory in (CACHE_DIR, fallback):
+        if (directory / "main_file_cache.dat2").is_file():
+            return directory
+    return CACHE_DIR
+
+
+def resolve_dumps_path():
+    fallback = PROJECT_ROOT / "osrs-dumps"
+    override = os.environ.get("OSRS_DUMPS_PATH")
+    candidates = (override, DATA_DIR / "osrs-dumps", fallback)
+    return next((Path(path) for path in candidates if path and Path(path).is_dir()), fallback)
+
+
+def data_file_candidates(filename, *, override=None):
+    if override:
+        yield Path(override)
+    yield DATA_DIR / filename
+    yield PROJECT_ROOT / filename
+
+
+with (PROJECT_ROOT / "web" / "game-cache.json").open(encoding="utf-8") as cache_config:
     GAME_CACHE = json.load(cache_config)
 
+# On revision upgrades check RuneLite's latest GPU regions.txt against the
+# pinned web/scripts/runelite/import-map-areas.mjs source (see AGENTS.md).
 CURRENT_REVISION = GAME_CACHE["revision"]
+CACHE_ID = GAME_CACHE["cache"]
+CACHE_DOWNLOAD_URL = f"https://archive.openrs2.org/caches/runescape/{CACHE_ID}/disk.zip"
+
+
+def require_cache_snapshot(data, name):
+    """Reject stale catalogues when the active game snapshot changes."""
+    if (data["revision"], data["cache"]) != (CURRENT_REVISION, CACHE_ID):
+        raise ValueError(f"{name} require revision {CURRENT_REVISION}/cache {CACHE_ID}")
 
 
 def require_current_revision(revision: int) -> None:
     if revision != CURRENT_REVISION:
         raise ValueError(f"Only game revision {CURRENT_REVISION} is supported (got {revision})")
-HTTP_SERVER_PORT = 43600
 
 # ── XP rates ───────────────────────────────────────────────────────
 # Applied to the XP AWARDED, never to the level thresholds — the xp

@@ -1,11 +1,8 @@
-"""Content door and gate policies. Follows TSPS Doors.plugin.js at d0aa2a861628479b101aed64be1f8954cf89e5f0."""
-
 import re
 
 from api.locs.door_state import DoorState, Loc
 from engine.game.loc_world import _send_synth_sound
 from engine.game.movement import force_walk, telejump
-from engine.game.player_queue import is_delayed
 from engine.game.step_validator import can_travel
 
 from .door_data import DOOR_DATA, DOOR_NAMES
@@ -107,14 +104,13 @@ class DoorMechanics(DoorState):
         if physical not in VARROCK_OPEN and not ("close" in ops and "open" not in ops):
             route.block_access_flags |= 0x5
 
-    def operate(self, session, dispatcher, target, option):
+    def operate(self, session, target, option):
         visible_id = target["id"]
         base_id = target.get("base_id", visible_id)
         clicked = self._live_loc(base_id, target["x"], target["z"], session.cur_level)
         if clicked is None or base_id in self.excluded or visible_id in self.excluded:
             return False
-        request = dict(session=session, dispatcher=dispatcher, target=target,
-                       loc=clicked, option=option, handled=False)
+        request = dict(session=session, loc=clicked, handled=False)
         self.bus.publish_unbound("door:toggle", request=request)
         if request["handled"]:
             return True
@@ -161,7 +157,7 @@ class DoorMechanics(DoorState):
         return True
 
     def _cross_varrock(self, session, clicked, active):
-        if is_delayed(session) or getattr(session, "force_walk_only", False):
+        if getattr(session, "force_walk_only", False):
             return True
         if active is None:
             if any(self._live_loc(loc.id, loc.x, loc.z, loc.level) != loc for loc in VARROCK_CLOSED):
@@ -223,8 +219,6 @@ class DoorMechanics(DoorState):
         return (left, right), tuple(opened)
 
     def _catalog_double_partner(self, clicked, visible_id, family):
-        # TSPS first discovers one adjacent member of the family, then resolves
-        # that pair by the special partner list or the face-specific ID offset.
         partner = self._partner(clicked, family, OFFSETS, same_wall=visible_id in self.catalog.same_wall)
         if partner is None:
             return None

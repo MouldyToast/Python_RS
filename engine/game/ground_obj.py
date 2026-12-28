@@ -1,33 +1,16 @@
-"""
-ground_obj.py — server-side ground item state + OBJ packet plumbing.
-
-[OR: engine/game/obj/Obj.kt + api/registry/obj/ObjRegistry.kt +
- api/repo/obj/ObjRepository.kt — merged into one module because we
- have no DI; sections below mirror the three OpenRune files.]
-
-Lives at: engine/game/ground_obj.py
-
-Owns the OBJ_ADD_SPECIFIC / OBJ_DEL_SPECIFIC encoders that previously
-lived (duplicated) in api/npc/npc_death.py `_spawn_drop` and
-api/cheat/commands.py `cmd_obj`.  Wire formats verified against rsprot
-osrs-239 ObjAddSpecificEncoder.kt / ObjDelSpecificEncoder.kt.
-
-Singleton pattern matches api/instances/instance_manager:
-`init_ground_objs()` in game_server startup, `get_ground_objs()`
-everywhere else (game_cycle tick, combat drop rolls).
-"""
+"""Ground item storage, delayed landings and expiry."""
 
 __all__ = [
     "GroundObj",
     "GroundObjRegistry",
     "get_ground_objs",
-    "init_ground_objs",
 ]
 
+from engine.world import current_world
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from net import zone_codecs as zones
+from engine.game.zone_updates import zone_key
 
 logger = logging.getLogger("rsprox.ground_obj")
 
@@ -50,6 +33,16 @@ class GroundObj:
     meta: dict | None = None
     op_flags: int = 0xFF
 
+    # A targeted delivery does not change which stack is registered as public.
+    recipients: frozenset[str] | None = None
+
+    area: object = None
+    fired: bool = False
+
+    def visible_to(self, username, area=None):
+        return (self.area is area and self.receiver in ("", username)
+                and (self.recipients is None or username in self.recipients))
+
     @property
     def coord_key(self):
         return (self.x, self.z, self.level)
@@ -60,73 +53,129 @@ class GroundObj:
 # ───────────────────────────────────────────────────────────────
 
 class GroundObjRegistry:
-    """Server-side ground item state.  Owns all add/del/find operations
-    and the OBJ_ADD_SPECIFIC / OBJ_DEL_SPECIFIC packet encoders."""
-
-    def __init__(self):
+    def __init__(self, obj_types=None):
+        self.obj_types = obj_types or {}
+        self.world = current_world()
         self._objs = {}       # (x, z, level) → [GroundObj, ...]
         self._by_uid = {}     # uid → GroundObj (fast removal)
+        self._by_zone = {}
         self._next_uid = 0
         self._scheduled_drops = []
 
     # ---- storage ----------------------------------------------------
 
     def add(self, obj_id, count, x, z, level=0,
-            receiver="", despawn_ticks=-1, tick=0, *, meta=None, op_flags=0xFF):
+            receiver="", despawn_ticks=-1, tick=0, *, meta=None, op_flags=0xFF, recipients=None,
+            area=None, fired=False):
         """Create a ground item, store it, return the GroundObj.
 
         despawn_ticks is RELATIVE (ticks from now); stored absolute.
         -1 = never expires server-side (client gets 0xFFFF).
         """
+        if area is not None:
+            if area.destroyed:
+                return None
+            if despawn_ticks < 0:
+                despawn_ticks = area.spec.ground_lifetime
+            definition = self.obj_types.get(obj_id)
+            if definition and (definition.stackable or definition.certtemplate > 0):
+                for item in self._objs.get((x, z, level), ()):
+                    if (item.area is area and item.receiver == receiver and item.recipients == recipients
+                            and item.obj_id == obj_id and item.meta == meta and item.fired == fired
+                            and item.op_flags == op_flags and item.despawn_tick - item.spawn_tick == despawn_ticks
+                            and item.count + count <= 2_147_483_647):
+                        self.world.zone_updates.queue_obj("obj_del", replace(item))
+                        item.count += count
+                        item.spawn_tick = tick
+                        item.despawn_tick = tick + despawn_ticks
+                        self.world.zone_updates.queue_obj("obj_add", item)
+                        return item
         gobj = GroundObj(
             obj_id=obj_id, count=count, x=x, z=z, level=level,
             receiver=receiver, spawn_tick=tick,
             despawn_tick=(tick + despawn_ticks) if despawn_ticks >= 0 else -1,
-            uid=self._next_uid, meta=meta, op_flags=op_flags,
+            uid=self._next_uid, area=area, fired=fired, meta=meta, op_flags=op_flags, recipients=recipients,
         )
         self._next_uid += 1
         self._objs.setdefault(gobj.coord_key, []).append(gobj)
         self._by_uid[gobj.uid] = gobj
+        self._by_zone.setdefault(zone_key(x, z, level), {})[gobj.uid] = gobj
+        self.world.zone_updates.queue_obj("obj_add", gobj)
         return gobj
 
-    def delete(self, gobj):
+    def in_zone(self, key):
+        return self._by_zone.get(key, {}).values()
+
+    def delete(self, gobj, *, notify=True):
         """Remove a ground item from the registry.  Returns True if it
         was present (False = already gone — the 'Too late' race)."""
         if self._by_uid.get(gobj.uid) is not gobj:
             return False
         del self._by_uid[gobj.uid]
-        bucket = self._objs.get(gobj.coord_key)
-        if bucket is not None:
-            try:
-                bucket.remove(gobj)
-            except ValueError:
-                pass
-            if not bucket:
-                del self._objs[gobj.coord_key]
+        bucket = self._objs[gobj.coord_key]
+        bucket.remove(gobj)
+        if not bucket:
+            del self._objs[gobj.coord_key]
+        key = zone_key(*gobj.coord_key)
+        del self._by_zone[key][gobj.uid]
+        if not self._by_zone[key]:
+            del self._by_zone[key]
+        if notify:
+            self.world.zone_updates.queue_obj("obj_del", gobj)
+        else:
+            self.world.zone_updates.discard_obj(gobj)
         return True
 
-    def find_at(self, x, z, level=0):
+    def find_at(self, x, z, level=0, *, area=None):
         """All ground items on a tile (copy — safe to mutate registry
         while iterating the result)."""
-        return list(self._objs.get((x, z, level), ()))
+        return [obj for obj in self._objs.get((x, z, level), ()) if obj.area is area]
 
-    def find(self, obj_id, x, z, level=0, receiver=""):
+    def find(self, obj_id, x, z, level=0, receiver="", *, area=None):
         """Find a specific item type at a tile.  receiver="" matches
         public items only; pass a username to match private ones."""
         for gobj in self._objs.get((x, z, level), ()):
-            if gobj.obj_id == obj_id and gobj.receiver == receiver:
+            if gobj.area is area and gobj.obj_id == obj_id and gobj.receiver == receiver:
                 return gobj
         return None
 
-    def find_visible(self, obj_id, x, z, level, username):
+    def find_visible(self, obj_id, x, z, level, username, *, area=None):
         """Resolve the player's private stack first, then a public stack."""
-        return (self.find(obj_id, x, z, level, receiver=username)
-                or self.find(obj_id, x, z, level))
+        objects = self._objs.get((x, z, level), ())
+        for receiver in (username, ""):
+            for obj in objects:
+                if obj.obj_id == obj_id and obj.receiver == receiver and obj.visible_to(username, area):
+                    return obj
+        return None
 
-    def is_visible(self, gobj, level, username):
+    def is_visible(self, gobj, level, username, *, area=None):
         return (self._by_uid.get(gobj.uid) is gobj
                 and gobj.level == level
-                and gobj.receiver in ("", username))
+                and gobj.visible_to(username, area))
+
+    def rescue_private(self, area, player, destination, tick):
+        """Move a solo visitor's remaining stacks out before tearing down the view."""
+        for obj in tuple(self._by_uid.values()):
+            if not obj.visible_to(player.username, area):
+                continue
+            remaining = obj.despawn_tick - tick if obj.despawn_tick >= 0 else -1
+            if obj.despawn_tick >= 0 and remaining <= 0:
+                continue
+            if self.delete(obj, notify=False):
+                self.add(obj.obj_id, obj.count, *destination, receiver=player.username,
+                         tick=tick, despawn_ticks=remaining, meta=obj.meta,
+                         op_flags=obj.op_flags, fired=obj.fired, recipients=obj.recipients)
+        for drop in self._scheduled_drops:
+            if drop.visible_to(player.username, area):
+                drop.x, drop.z, drop.level = destination
+                drop.area = None
+                drop.receiver = player.username
+
+    def clear_private(self, area):
+        self._scheduled_drops[:] = [drop for drop in self._scheduled_drops if drop.area is not area]
+        for obj in tuple(self._by_uid.values()):
+            if obj.area is area:
+                self.delete(obj, notify=False)
 
     def clear_area(self, x_min, z_min, x_max, z_max, level=None):
         """Drop all registry state inside a rectangle (inclusive).
@@ -144,122 +193,34 @@ class GroundObjRegistry:
             if in_area(x, z, lvl):
                 removed.extend(self._objs[key])
         for gobj in removed:
-            self.delete(gobj)
+            self.delete(gobj, notify=False)
         if removed:
             logger.info(f"ground_obj: cleared {len(removed)} item(s) in "
                         f"({x_min},{z_min})..({x_max},{z_max})")
         return removed
 
-    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta, *, count=1):
+    def schedule_drop(self, tick, receiver, obj_id, x, z, level, meta, *, count=1, area=None):
         self._scheduled_drops.append(GroundObj(
-            obj_id, count, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta))
+            obj_id, count, x, z, level=level, receiver=receiver, spawn_tick=tick, meta=meta, area=area))
 
-    def tick(self, current_tick, active=()):
-        """Publish due drops and expire items past their despawn_tick. Called once per game
-        tick (game_cycle postTick, beside loc_world.process_reverts —
-        rsmod entityLifecycle → objRepo.processDurations).
-
-        No OBJ_DEL is sent: the client received the same
-        timeUntilDespawn in OBJ_ADD and despawns the item itself on
-        the matching tick."""
-        waiting = []
+    def tick(self, current_tick):
+        """Retire due work before publishing any landings or expiring stacks."""
+        due, waiting = [], []
         for drop in self._scheduled_drops:
-            if drop.spawn_tick > current_tick:
+            if drop.spawn_tick <= current_tick:
+                due.append(drop)
+            else:
                 waiting.append(drop)
-                continue
-            observers = [session for session in active
-                         if session.username == drop.receiver and session.cur_level == drop.level]
-            self.spawn_and_send(observers, drop.obj_id, drop.count, drop.x, drop.z,
-                                level=drop.level, receiver=drop.receiver,
-                                tick=current_tick, meta=drop.meta)
         self._scheduled_drops = waiting
+        for drop in due:
+            self.add(drop.obj_id, drop.count, *drop.coord_key, receiver=drop.receiver,
+                     tick=current_tick, meta=drop.meta, area=drop.area, fired=True)
         expired = [g for g in self._by_uid.values()
                    if g.despawn_tick >= 0 and current_tick >= g.despawn_tick]
         for gobj in expired:
             self.delete(gobj)
         return expired
 
-    # ---- packet encoders (extracted from npc_death + commands) ------
-    #
-    # OBJ_ADD_SPECIFIC (37, 17B): p2Alt3(timeUntilPublic) +
-    #   p2(timeUntilDespawn) + p1Alt2(ownershipType) + p1Alt2(opFlags) +
-    #   p4(quantity) + p4(coordGrid) + p1Alt1(neverBecomesPublic) + p2(id)
-    # OBJ_DEL_SPECIFIC (72, 10B): p2Alt1(id) + p4Alt1(coordGrid) +
-    #   p4Alt3(quantity)
-    # coordGrid packed = (level<<28) | (x<<14) | z
-
-    @staticmethod
-    def send_obj_add(session, obj_id, count, x, z, level=0,
-                     time_until_public=0, time_until_despawn=0xFFFF,
-                     never_becomes_public=0, ownership_type=0,
-                     op_flags=0xFF):
-        """Encode + send OBJ_ADD_SPECIFIC to one player."""
-        from api.player_output.output import _send
-        _send(session, *zones.obj_add(
-            obj_id, count, x, z, level, time_until_public, time_until_despawn,
-            never_becomes_public, ownership_type, op_flags),
-              f"OBJ_ADD({obj_id}x{count})")
-
-    @staticmethod
-    def send_obj_del(session, obj_id, count, x, z, level=0):
-        """Encode + send OBJ_DEL_SPECIFIC to one player.  count must
-        match what the client sees or the del is ignored."""
-        from api.player_output.output import _send
-        _send(session, *zones.obj_del(obj_id, count, x, z, level),
-              f"OBJ_DEL({obj_id}x{count})")
-
-    # ---- convenience: registry + wire in one call -------------------
-
-    @staticmethod
-    def _iter_sessions(session_or_players):
-        if session_or_players is None:
-            return ()
-        if hasattr(session_or_players, "writer"):    # single session
-            return (session_or_players,)
-        return session_or_players
-
-    def spawn_and_send(self, session_or_players, obj_id, count,
-                       x, z, level=0, receiver="",
-                       despawn_ticks=-1, tick=0, op_flags=0xFF, *, meta=None):
-        """Add to registry + send OBJ_ADD to the specified players.
-        The wire despawn matches the registry despawn so client and
-        server agree on expiry."""
-        gobj = self.add(obj_id, count, x, z, level=level,
-                        receiver=receiver, despawn_ticks=despawn_ticks,
-                        tick=tick, meta=meta, op_flags=op_flags)
-        wire_despawn = despawn_ticks if despawn_ticks >= 0 else 0xFFFF
-        for session in self._iter_sessions(session_or_players):
-            self.send_obj_add(session, obj_id, count, x, z, level=level,
-                              time_until_despawn=wire_despawn,
-                              op_flags=op_flags)
-        return gobj
-
-    def remove_and_send(self, session_or_players, gobj):
-        """Delete from registry + send OBJ_DEL to the specified players.
-        Returns False if the item was already gone (pickup race)."""
-        if not self.delete(gobj):
-            return False
-        for session in self._iter_sessions(session_or_players):
-            self.send_obj_del(session, gobj.obj_id, gobj.count,
-                              gobj.x, gobj.z, level=gobj.level)
-        return True
-
-
-# ───────────────────────────────────────────────────────────────
-# Singleton (matches instance_manager pattern)
-# ───────────────────────────────────────────────────────────────
-
-_registry = None
-
-
-def init_ground_objs():
-    """Called once from game_server startup.  Returns the registry."""
-    global _registry
-    _registry = GroundObjRegistry()
-    return _registry
-
 
 def get_ground_objs():
-    """Module-level access for code without a server ref
-    (game_cycle tick, combat drop rolls)."""
-    return _registry
+    return current_world().ground_objs

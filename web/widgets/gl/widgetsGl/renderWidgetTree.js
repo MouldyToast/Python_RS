@@ -205,23 +205,22 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     client.minimapGeometry = createMinimapGeometry({plane: level, scale: 1, worldX, worldY,
         centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
 
-    const visible = new Set();
     for (const map of maps) {
-        const blob = client.getMinimapImage(map, level);
-        if (!blob) continue;
-        visible.add(blob);
-        const texture = minimapRenderer.textureFor(blob);
-        if (!texture) continue;
         const size = map.size ?? 64;
-        minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
+        const dx = map.x - worldX, dy = worldY - map.z - size;
+        if (!minimapRenderer.visible(dx, dy, size)) continue;
+        const floor = client.getMinimapFloor(map.x >> 6, map.z >> 6, level);
+        if (floor) minimapRenderer.queueLayer(floor, map);
     }
-    minimapRenderer.retainTiles(visible);
+    minimapRenderer.flushLayers(view, client.mapScenes);
 
     for (const map of maps) {
-        for (const icon of map.minimapIcons?.[level] ?? []) {
-            const point = project((map.x + icon.localX + 0.5 - worldX) * 4,
-                (worldY - map.z - icon.localY - 0.5) * 4);
-            minimapRenderer.drawOverlay(textures.getWidgetSpriteById(icon.spriteId), point.x, point.y);
+        const icons = client.renderer.getMinimapIcons(map.x >> 6, map.z >> 6, level);
+        if (!icons) continue;
+        for (const icon of icons) {
+            const iconTex = textures.peekSpriteById(icon.spriteId);
+            if (!iconTex) continue;
+            minimapRenderer.drawLandmark(iconTex, map.x + icon.localX, map.z + icon.localY, view);
         }
     }
     for (const dot of getMinimapDots(client, view)) {
@@ -268,19 +267,29 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
 export function renderWidgetTreeGL(renderer, root, options) {
     const {manager, textures, models, hitRects} = options;
 
+    let drag;
     function draw(widget, parentX, parentY, parentClip, dragging = false) {
         if (widget.hidden) return;
+        if (options.hitsOnly && !widget.isLayoutValid) manager.ensureLayout(widget);
         const {width, height} = widget;
         const x = parentX + widget.x, y = parentY + widget.y;
         const clip = intersect(parentClip, {x0: x, y0: y, x1: x + width, y1: y + height});
         if (clip.x1 <= clip.x0 || clip.y1 <= clip.y0) return;
         const drawClip = options.damage ? intersect(clip, options.damage) : clip;
-        if (drawClip.x1 <= drawClip.x0 || drawClip.y1 <= drawClip.y0) return;
-        if (!dragging && !options.damage) {
+        const paint = drawClip.x1 > drawClip.x0 && drawClip.y1 > drawClip.y0;
+        if (!dragging && (!options.damage || options.refreshHits)) {
+            if (!options.hitsOnly) widget.rootIndex = root.rootIndex;
             hitRects.push({widget, x, y, ...clip});
-            if (options.drag?.widget === widget) return;
+            if (options.drag?.widget === widget) {
+                drag = options.drag;
+                return;
+            }
         }
-        renderer.clip(drawClip);
+        // A changed root also replaces the hit list, including undamaged siblings.
+        if (!paint && !options.refreshHits) return;
+        if (paint && !options.hitsOnly) renderer.clip(drawClip);
+        else if (widget.type !== 0 || widget.contentType === 1338 || widget.contentType === 1339 ||
+            widget.contentType === 1400 || widget.contentType === 1401) return;
         const alpha = dragging && widget.dragRenderBehaviour !== 1
             ? 0.5 : (255 - (widget.transparency ?? widget.opacity ?? 0)) / 255;
         if (widget.contentType === 1400 || widget.contentType === 1401) {
@@ -331,18 +340,18 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 break;
             case 6: {
                 const itemModel = widget.itemId >= 0 ? options.objTypeLoader?.load(widget.itemId)?.model : undefined;
-                const image = models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
+                const image = widget.isNpcChathead || widget.isPlayerChathead
+                    ? models.renderModelCanvas(widget)
+                    : models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
                 if (image) {
                     renderer.clip(options.damage ? intersect(parentClip, options.damage) : parentClip);
-                    renderer.drawQuad(image.texture, x + (width >> 1) + image.x, y + (height >> 1) + image.y,
-                        image.width, image.height);
+                    renderer.drawModelTexture(image, x + (width >> 1), y + (height >> 1));
                 }
                 break;
             }
         }
     }
     draw(root, options.origin?.x ?? 0, options.origin?.y ?? 0, options.clip);
-    const drag = options.drag;
     if (drag) draw(drag.widget, drag.x - drag.widget.x, drag.y - drag.widget.y, options.clip, true);
 }
 

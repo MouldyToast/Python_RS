@@ -29,6 +29,9 @@ WILDERNESS = (
 def should_show(session, position, mobile):
     if session is None or mobile or getattr(session, "login_is_new", True):
         return False
+    # A resumed fight starts automatically. Never block its inputs behind Play.
+    if getattr(session, "fight_cave", None) is not None:
+        return False
     x, z, level = (position[key] for key in ("x", "z", "level"))
     return not any(x0 <= x <= x1 and z0 <= z <= z1 and level == plane
                    for x0, x1, z0, z1, plane in WILDERNESS)

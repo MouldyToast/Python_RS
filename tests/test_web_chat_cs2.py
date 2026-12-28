@@ -34,7 +34,7 @@ const scripts = new Map(Object.entries(JSON.parse(process.argv[1])).map(([id, by
 assert(scripts.get(925).instructions.includes(Opcodes.IF_SETONCHATTRANSMIT));
 assert(scripts.get(663).instructions.includes(Opcodes.CHAT_GETHISTORYEX_BYUID));
 const history = new ChatHistoryStore(() => 123);
-const vm = new Cs2Vm({widgetManager: {ensureLayout() {}}, varManager: new VarManager(), getChatHistory: () => history});
+const vm = new Cs2Vm({widgetManager: {beginBatch() {}, endBatch() {}}, varManager: new VarManager(), getChatHistory: () => history});
 vm.run(scripts.get(553));
 assert.equal(vm.popInt(), -1);
 history.addMessage(0, "It's a Tree.");
@@ -88,17 +88,17 @@ assert.equal(vm.popInt(), latest);
                     const input = (key, keyCode) => processWidgetKeyboardInput(client,
                         inputManager.keyDown(new KeyboardEvent("keydown", {key, keyCode, cancelable: true})));
                     client.cs2Vm.varManager.setVarbit(8119, 1);
-                    const loadTree = client.clientScripts.loadScriptTree.bind(client.clientScripts);
+                    const prepare = client.clientScripts.prepareScripts.bind(client.clientScripts);
                     const keyScripts = new Set([...manager.groups.values()].flatMap(group =>
                         [...group.widgets.values()].map(widget => widget.onKey?.[0]).filter(id => id > 0)));
                     let typingScriptRequests = 0;
-                    client.clientScripts.loadScriptTree = ids => {
+                    client.clientScripts.prepareScripts = ids => {
                         if (ids.some(id => keyScripts.has(id))) typingScriptRequests++;
-                        return loadTree(ids);
+                        return prepare(ids);
                     };
                     // A mounted key handler keeps its dependencies even if
-                    // unrelated scripts fill the loader's 128-entry cache.
-                    client.clientScripts.scripts.entries.clear();
+                    // unrelated scripts fill the loader's 1024-entry cache.
+                    client.clientScripts.cache.clear();
                     for (const ch of "pattern1z:wave:hello X") await input(ch, ch.toUpperCase().charCodeAt(0));
                     await input("Backspace", 8);
                     const keyScriptRequests = typingScriptRequests;
@@ -116,9 +116,11 @@ assert.equal(vm.popInt(), latest);
                     cycle++;
                     await client.applyServerPacket({type:"message_game", bytes:btoa("\\0\\0It's a Tree.\\0")});
                     client.addGameMessage("A public message", 2, "Other player");
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await client.processScriptEvents();
                     return {
                         gameTabOnOp, keyScriptRequests,
                         pmUsesLookup,
@@ -147,6 +149,101 @@ assert.equal(vm.popInt(), latest);
                           for text in ('::msg "a command"', "::bank")),
                     ],
                 })
+            finally:
+                browser.close()
+
+    def test_incoming_messages_rebuild_without_full_layout(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+            )
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                result = page.evaluate(r"""async () => {
+                    const {OsrsClient} = await import("/game/OsrsClient.js");
+                    const manifest = await (await fetch("/scene/manifest.json")).json();
+                    const client = new OsrsClient();
+                    await client.initCache(manifest, {initCache() {}, queueLoad() {}});
+                    const manager = client.widgetManager;
+                    manager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    client.cs2Vm.varManager.setVarbit(4608, 1);
+                    for (const [slot, groupId] of [[96, 162], [93, 163]]) {
+                        await client.handleWidgetPayload({action:"open_sub", targetUid:(161 << 16) | slot, groupId, mode:1});
+                    }
+                    client.stopClientTickLoop();
+                    await client.widgetPacketQueue;
+                    let cycle = 100, passes = 0;
+                    client.cs2Vm.context.getClientClock = () => cycle;
+                    const layout = manager.layoutRoot.bind(manager);
+                    manager.layoutRoot = () => { passes++; layout(); };
+                    const area = manager.getWidgetByUid((162 << 16) | 59);
+                    const lines = ["You pick the man's pocket.", "You pick the man's pocket.",
+                        "You get some logs.", "It's a tree.", "You eat the shrimp."];
+                    const packet = text => ({type:"message_game", bytes:btoa("\0\0" + text + "\0")});
+                    const rows = [];
+                    for (let count = 1; count <= 125; count++, cycle++) {
+                        const text = lines[cycle % lines.length] + " " + count;
+                        const start = performance.now();
+                        await client.applyServerPacket(packet(text));
+                        client.widgetTransmitProcessor.processWidgetTransmits();
+                        await client.processScriptEvents();
+                        manager.validateAllLayouts();
+                        manager.flushChildRebuilds();
+                        const ms = performance.now() - start;
+                        const visible = area.children.some(w => !w.hidden && w.text?.includes(text) && w.width > 0);
+                        if (!visible || passes || [5, 10, 25, 50, 75, 100, 125].includes(count)) {
+                            rows.push({count, passes, ms, visible, length:client.chatHistory.getLength(0)});
+                        }
+                    }
+                    // Keep the full game channel and grow cross-channel history past 100.
+                    for (let i = 1; i <= 25; i++, cycle++) {
+                        const start = performance.now();
+                        client.addGameMessage("Public line " + i, 2, "Other player");
+                        client.widgetTransmitProcessor.processWidgetTransmits();
+                        await client.processScriptEvents();
+                        manager.validateAllLayouts();
+                        manager.flushChildRebuilds();
+                        const ms = performance.now() - start;
+                        if (i === 25) rows.push({count:125, passes, ms,
+                            visible:area.children.some(w => !w.hidden && w.text?.includes("Public line 25") && w.width > 0),
+                            length:client.chatHistory.getLength(0), publicLength:client.chatHistory.getLength(2)});
+                    }
+                    const burst = ["You pick the man's pocket.", "You pick the man's pocket.",
+                        "You get some logs.", "It's a tree.", "You eat the shrimp.",
+                        "You defeat the goblin.", "You receive some coins."];
+                    const run = client.cs2Vm.runScriptEvent.bind(client.cs2Vm);
+                    let rebuilds = 0;
+                    client.cs2Vm.runScriptEvent = (event, ...args) => {
+                        if (event.args[0] === 663) rebuilds++;
+                        return run(event, ...args);
+                    };
+                    for (const text of burst) await client.applyServerPacket(packet(text));
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
+                    manager.validateAllLayouts();
+                    manager.flushChildRebuilds();
+                    const rendered = area.children.filter(w => !w.hidden && w.width > 0 && burst.includes(w.text))
+                        .sort((a, b) => a.y - b.y).map(w => w.text);
+                    return {rows, rebuilds, burst, rendered, passes, bottom:area.scrollY + area.height === area.scrollHeight};
+                }""")
+                self.assertEqual(result["rebuilds"], 1)
+                self.assertEqual(result["rendered"], result["burst"])
+                self.assertEqual(result["passes"], 0)
+                self.assertTrue(result["bottom"])
+                rows = result["rows"]
+                for row in rows:
+                    self.assertEqual(row["passes"], 0, row)
+                    self.assertTrue(row["visible"], row)
+                    self.assertEqual(row["length"], min(row["count"], 100))
+                self.assertEqual([row["count"] for row in rows], [5, 10, 25, 50, 75, 100, 125, 125])
+                self.assertEqual(rows[-1]["publicLength"], 25)
+                print("Chat transmit and layout (ms)", rows)
             finally:
                 browser.close()
 
@@ -193,15 +290,17 @@ assert.equal(vm.popInt(), latest);
                     let cycle = 100;
                     client.cs2Vm.context.getClientClock = () => cycle;
                     for (let i = 0; i < 30; i++) client.addGameMessage("Scroll test line " + i);
-                    await client.widgetTransmitProcessor.processWidgetTransmits();
+                    client.widgetTransmitProcessor.processWidgetTransmits();
+                    await client.processScriptEvents();
                     cycle++;
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await client.processScriptEvents();
 
                     const world = document.querySelector("#world");
                     const overlay = createWidgetsOverlay(document.querySelector("#stage"), client, manifest);
                     new WidgetInputController(client, overlay, () => undefined,
                         new InputManager(world, client, () => undefined, () => false));
-                    client.onWidgetRender = overlay.requestRender;
+                    client.onWidgetRender = overlay.scheduleDraw;
                     overlay.setVisible(true);
                     overlay.draw();
                     const area = manager.getWidgetByUid((162 << 16) | 59);

@@ -26,6 +26,7 @@ export function registerWidgetEventOps(handlers) {
     handlers.set(Opcodes.IF_SETONDRAG, ctx => ctx.setEventHandlerByUid("onDrag"));
     handlers.set(Opcodes.IF_SETONTARGETLEAVE, ctx => ctx.setEventHandlerByUid("onTargetLeave"));
     handlers.set(Opcodes.IF_SETONTARGETENTER, ctx => ctx.setEventHandlerByUid("onTargetEnter"));
+    handlers.set(Opcodes.IF_SETONDIALOGABORT, ctx => ctx.setEventHandlerByUid("onDialogAbort"));
     handlers.set(Opcodes.IF_SETONKEY, ctx => ctx.setEventHandlerByUid("onKey"));
     handlers.set(Opcodes.IF_SETONFRIENDTRANSMIT, ctx => ctx.setEventHandlerByUid("onFriendTransmit"));
     handlers.set(Opcodes.IF_SETONCLANTRANSMIT, ctx => ctx.setEventHandlerByUid("onClanTransmit"));

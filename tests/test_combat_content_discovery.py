@@ -13,15 +13,16 @@ from api.combat.combat_commons import CombatState
 from api.combat.combat_weapon.special_attack_registry import (
     CombatPlugin, SpecialAttackRegistry, standalone_registry,
 )
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 
 
 def boot():
     server = SimpleNamespace(special_attack_registry=SpecialAttackRegistry(),
                              persistence_registry=PersistenceRegistry(), tick=10)
     bus = EventBus()
-    load_plugins("content.combat", bus, server)
-    load_plugins("content.items", bus, server, plugin_type=CombatPlugin)
+    PluginScan("content.combat").start(bus, server)
+    PluginScan("content.items").start(bus, server, plugin_type=CombatPlugin)
     server.special_attack_registry.validate()
     return server, bus
 
@@ -78,7 +79,7 @@ class Example(SpecialAttackPlugin):
 """, encoding="utf-8")
             self.addCleanup(sys.modules.pop, "fixture_specials.example", None)
             self.addCleanup(sys.modules.pop, "fixture_specials", None)
-            self.assertEqual(load_plugins(package.name, bus, server), 1)
+            self.assertEqual(PluginScan(package.name).start(bus, server), 1)
             self.assertTrue(registry.has_special(item))
             self.assertFalse(other.special_attack_registry.has_special(item))
             self.assertFalse(standalone_registry().has_special(item))
@@ -89,7 +90,7 @@ class Example(SpecialAttackPlugin):
             self.assertTrue(registry.dispatch(server, None, None, session, CombatState(), None, "melee", 1))
             self.assertEqual(values, {300: 875, 301: 0})
             with self.assertRaisesRegex(ValueError, "Duplicate special"):
-                load_plugins(package.name, bus, server)
+                PluginScan(package.name).start(bus, server)
 
     def test_combat_api_has_no_content_imports(self):
         root = Path(__file__).resolve().parents[1] / "api" / "combat"

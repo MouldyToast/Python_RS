@@ -156,3 +156,19 @@ test("movement keeps phase across valid tracks and clears it across missing trac
     actor.anim = [1];
     assert.equal(controller.sample(actor, 100).frame, 0);
 });
+
+test("the landing snapshot releases a repeating cast for local and nearby players", () => {
+    const movement = { frameIds: [1], frameLengths: [5], frameStep: 0, maxLoops: null };
+    const lengths = [6, 6, 6, 6, 20, 4, 4, 4, 4, 4, 4, 11];
+    const cast = { frameIds: lengths.map((_, i) => i), frameLengths: lengths, frameStep: 1, maxLoops: null };
+    const controller = createPlayerAnimController({ load: id => id === 714 ? cast : movement });
+    for (const id of [1, 2]) {
+        const tile = { id, x: 3067, z: 10253, level: 0 };
+        const actor = moveActor(undefined, { ...tile, action: { stamp: 1, seqId: 714, delay: 0, age: 0 } }, 0, false);
+        assert.equal(controller.sample(actor, 0).seqId, 714);
+        assert.equal(controller.sample(actor, 1780).frame, 11);
+        const landed = moveActor(actor, { id, x: 2271, z: 4680, level: 0, gait: "teleport",
+            action: { stamp: 2, seqId: -1, delay: 0, age: 0 } }, 1800, false);
+        assert.equal(controller.sample(landed, 1800).seqId, 808);
+    }
+});

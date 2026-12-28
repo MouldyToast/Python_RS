@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from api.config import refs
 
 MAX_ENERGY = 1000
+SPECIALIZED_REQUIREMENT_THRESHOLD = 10
 
 
 @dataclass
@@ -12,6 +13,7 @@ class AdjustCost:
     player: object
     base_cost: int
     cost: int = field(init=False)
+    divisor: int = 1
 
     def __post_init__(self):
         self.cost = self.base_cost
@@ -25,7 +27,11 @@ def adjusted_cost(server, player, base_cost):
     bus.publish_unbound("special_attack_adjust_cost", event=event)
     if not isinstance(event.cost, int) or event.cost < 0:
         raise ValueError(f"Invalid special attack cost: {event.cost!r}")
-    return event.cost
+    if not isinstance(event.divisor, int) or event.divisor < 1:
+        raise ValueError(f"Invalid special attack cost divisor: {event.divisor!r}")
+    if event.cost < SPECIALIZED_REQUIREMENT_THRESHOLD:
+        return event.cost
+    return (event.cost + event.divisor - 1) // event.divisor
 
 
 def special_energy(player):

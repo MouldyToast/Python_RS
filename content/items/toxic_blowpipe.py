@@ -1,16 +1,14 @@
-"""Inventory and equipment actions from TSPS ToxicBlowpipe.plugin.js."""
-
 from dataclasses import replace
 
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.ranged.blowpipe import (
     BlowpipeState, DARTS, LIMIT, PIPES, REJECTED_POISONED_DARTS, SCALES,
 )
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _msg
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_plan_exchange, inv_send
 
 
 class ToxicBlowpipePlugin(PluginScript):
@@ -53,18 +51,15 @@ class ToxicBlowpipePlugin(PluginScript):
             if not added:
                 _msg(session, "Your blowpipe cannot hold any more darts.")
                 return
-            if swapping:
-                merge = next((entry for entry in inv if entry and entry[0] == state.dart_id), None)
-                if ((merge and merge[1] + state.dart_count > 0x7fffffff)
-                        or (not merge and not inv.has_free_space() and added != quantity)):
-                    _msg(session, "You need more inventory space to swap the loaded darts.")
-                    return
             previous = (state.dart_id, state.dart_count) if swapping else None
             state = replace(state, dart_id=material_id, dart_count=(0 if swapping else state.dart_count) + added)
-        inv[second_slot] = (material_id, quantity - added) if added != quantity else None
-        if previous is not None:
-            inv_add(inv, self.server, *previous)
-        inv[first_slot] = state.write(pipe_item)
+        planned = inv_plan_exchange(inv, self.server, [(material_id, added)],
+                                    [previous] if previous else [], slot=second_slot).inventory
+        if planned is None:
+            _msg(session, "You need more inventory space to swap the loaded darts.")
+            return
+        planned[first_slot] = state.write(pipe_item)
+        inv.apply(planned)
         inv_send(session, inv)
         self._show(session, state)
 
@@ -104,23 +99,13 @@ class ToxicBlowpipePlugin(PluginScript):
         if not returns:
             return
 
-        def confirm(choice):
-            if choice != 1 or inv[slot] is not item:
+        def confirm(slot, choice):
+            if choice != 1:
                 return
-            missing = 0
-            for obj_id, count in returns:
-                stack = next((entry for entry in inv if entry and entry[0] == obj_id), None)
-                if stack is None:
-                    missing += 1
-                elif stack[1] + count > 0x7fffffff:
-                    _msg(session, "You don't have enough free inventory space to do that.")
-                    return
-            if inv.free_space() < missing:
+            if not inv_add_all(inv, self.server, returns):
                 _msg(session, "You don't have enough free inventory space to do that.")
                 return
-            for obj_id, count in returns:
-                inv_add(inv, self.server, obj_id, count)
             inv[slot] = BlowpipeState(scales=0 if both else state.scales).write(item)
             inv_send(session, inv)
 
-        choice_dialog(session, "Are you sure you want to uncharge it?", ["Yes", "No"], confirm)
+        held_choice_dialog(session, item, "Are you sure you want to uncharge it?", ["Yes", "No"], confirm, slot=slot)

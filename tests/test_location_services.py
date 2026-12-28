@@ -3,44 +3,37 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch, call
+from unittest.mock import Mock, patch
 
 from api.locs import climb_links, loc_pairs, transport_connections
-from content.generic.locs import doors, ladders, transitions
+from content.generic.locs import ladders, loc_teleports
+from api.parsers.entity_defs import EntityDef, EntityDefs
 from engine.events.event_bus import EventBus
 
 
 class LocationServicesTests(unittest.TestCase):
-    def test_plugins_share_one_pair_discovery_cache(self):
-        expected = loc_pairs.PairSets({1: 2}, {3: 4})
-        server = object()
-        with (patch.object(loc_pairs, "_cache", None),
-              patch.object(loc_pairs, "_build", return_value=expected) as build):
-            self.assertIs(doors.get_pairs(server), expected)
-            self.assertIs(transitions.get_pairs(server), expected)
-            build.assert_called_once_with(server)
+    def test_pair_discovery_is_shared_only_within_the_same_definitions(self):
+        first = EntityDefs(".")
+        second = EntityDefs(".")
+        first.locs = {
+            1: EntityDef(1, "door", {"op1": "Open"}),
+            2: EntityDef(2, "door_open", {"op1": "Close"}),
+        }
+        pairs = first.loc_pairs
+        self.assertEqual(pairs.door_pairs, {1: 2})
+        self.assertIs(first.loc_pairs, pairs)
+        self.assertFalse(second.loc_pairs.door_pairs)
 
-    def test_partner_uses_loaded_nearest_placement_before_loading_more_maps(self):
-        angles = {(3203, 3200, 0, 42): 0, (3201, 3200, 1, 42): 0}
-        loader = Mock()
-        self.assertEqual(loc_pairs.find_partner_pos(angles, 42, 3200, 3200, loader),
-                         (3201, 3200, 1))
-        loader.load_area.assert_not_called()
-
-    def test_partner_dungeon_fallback_loads_before_rescanning(self):
-        angles = {}
-        def load(x, z, radius):
-            if z == 9600:
-                angles[(x + 1, z, 0, 42)] = 0
-        loader = Mock(load_area=Mock(side_effect=load))
-        self.assertEqual(loc_pairs.find_partner_pos(angles, 42, 3200, 3200, loader),
-                         (3201, 9600, 0))
-        self.assertEqual(loader.load_area.call_args_list, [call(3200, 9600, radius=16)])
+    def test_partner_uses_nearest_prepared_placement_including_dungeons(self):
+        angles = {(3203, 3200, 0, 42): 0, (3201, 3200, 1, 42): 0, (3201, 9600, 0, 43): 0}
+        self.assertEqual(loc_pairs.find_partner_pos(angles, 42, 3200, 3200), (3201, 3200, 1))
+        self.assertEqual(loc_pairs.find_partner_pos(angles, 43, 3200, 3200), (3201, 9600, 0))
+        self.assertIsNone(loc_pairs.find_partner_pos(angles, 44, 3200, 3200))
 
     def test_both_plugins_share_the_committed_transport_catalog(self):
         catalog = transport_connections.load_transitions()
         self.assertIs(ladders.load_transitions(), catalog)
-        self.assertIs(transitions.tc.load_transitions(), catalog)
+        self.assertIs(loc_teleports.tc.load_transitions(), catalog)
         project = Path(__file__).resolve().parents[1]
         self.assertEqual(transport_connections._CATALOG_PATH,
                          project / "data/transports/loc_transitions.json")

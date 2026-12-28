@@ -1,5 +1,6 @@
 """Live boat and deck registry, following TSPS BoatManager.ts (affd3aa)."""
 
+from engine.world import current_world
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -64,31 +65,21 @@ class BoatRecord:
         return self._encode_deck_locs(self.sail_op_flags)
 
 
-_live_boats = {}
-
-
 def live_boats():
-    return _live_boats.values()
+    return current_world().live_boats.values()
 
 
 def register_live_boat(record):
     """Register a sailing boat or fixed ship."""
-    _live_boats[record.we_index] = record
+    current_world().live_boats[record.we_index] = record
     logger.info(f"WorldEntity: live boat registered index="
                 f"{record.we_index} type={record.type_id} rider="
                 f"{getattr(record.rider_session, 'username', '?')}")
 
 
 def unregister_live_boat(we_index):
-    """Remove a disposed boat and clear its deck ground items."""
-    record = _live_boats.pop(we_index, None)
-    if record is not None:
-        from engine.game.ground_obj import get_ground_objs
-        ground_objs = get_ground_objs()
-        region = getattr(record, "region", None)
-        if ground_objs is not None and region is not None:
-            ground_objs.clear_area(region.base_x, region.base_z, region.base_x + region.width_tiles - 1,
-                                   region.base_z + region.length_tiles - 1)
+    """Stop tracking a boat. Its region owns deck cleanup."""
+    if current_world().live_boats.pop(we_index, None) is not None:
         logger.info(f"WorldEntity: live boat unregistered "
                     f"index={we_index}")
 
@@ -105,7 +96,7 @@ def dispose_boat(record):
 
 def get_live_boat(we_index):
     """BoatRecord for a live boat index, or None."""
-    return _live_boats.get(we_index)
+    return current_world().live_boats.get(we_index)
 
 
 @dataclass(frozen=True)
@@ -143,7 +134,7 @@ def boat_at(x, z):
     """Find the live deck containing an instance tile."""
     if not in_instance_area(x):
         return None
-    for rec in _live_boats.values():
+    for rec in current_world().live_boats.values():
         if rec.region is not None and rec.region.contains(x, z):
             return rec
     return None
@@ -155,7 +146,7 @@ def is_sailable(map_loader, x, z, level):
             and not map_loader.collision.get(x, z, level) & (LOC | BLOCK_WALK))
 
 
-def _update_rider_root(session, boat, map_loader):
+def _update_rider_root(session, boat):
     ride = getattr(session, "worldentity_ride", None)
     if ride is None:
         return
@@ -166,8 +157,7 @@ def _update_rider_root(session, boat, map_loader):
         session.build_center_x = x
         session.build_center_z = z
         session.pending_root_rebuild = (x, z)
-        if map_loader is not None:
-            map_loader.load_area(x, z, radius=80)
+
 
 def integrate_boats(active, tick, *, map_loader=None, after_move=None):
     """Advance live boats after player main and before observer encoding."""
@@ -185,10 +175,10 @@ def integrate_boats(active, tick, *, map_loader=None, after_move=None):
                 record.events_pending = []
 
             tick_boat(boat, tile_check)
-            _update_rider_root(session, boat, map_loader)
+            _update_rider_root(session, boat)
             if record is not None:
                 for guest in record.guests:
-                    _update_rider_root(guest, boat, map_loader)
+                    _update_rider_root(guest, boat)
 
             # Mirror the post-movement pose every fifth tick (r243).
             if tick % POSE_MIRROR_PERIOD == 0:

@@ -17,7 +17,7 @@ caught, logged, and reported generically.
 What works fully (verified against rsprot/rsmod wire formats):
   teleporting (via engine.game.movement.telejump - GPI teleport block
   + the tick loop's automatic REBUILD_NORMAL), NPC spawning
-  (NpcWorld._spawn is picked up by NPC_INFO's per-tick range scan),
+  (NpcWorld.spawn is picked up by NPC_INFO's per-tick range scan),
   inventory item spawning (UPDATE_INV_FULL inv 93, rsmod's
   -(1234+invId) combinedId convention), ground items
   (OBJ_ADD_SPECIFIC), stats (UPDATE_STAT_V2), anims/gfx/overhead
@@ -36,6 +36,12 @@ from net import script_codecs as script_packets
 import logging
 import shlex
 from pathlib import Path
+
+from api.spells_autocast.autocast_weapons import set_spellbook
+from api.stats.stats import (
+    STAT_HITPOINTS, STAT_NAMES, STAT_PRAYER, base_level, set_current_level, set_debug_level,
+    set_run_energy,
+)
 
 logger = logging.getLogger("rsprox.commands")
 
@@ -179,7 +185,7 @@ TELE_PLACES = {
     "the_inferno": (2270, 5344), "inferno": (2270, 5344),
     "prifddinas": (3264, 6064), "prif": (3264, 6064),
     "fort_collosseum": (1823, 3105), "collosseum": (1823, 3105),
-    "fight_cave": (2399, 5088), "fight": (2399, 5088),
+    "fight_cave": (2441, 5171), "fight": (2441, 5171),
     "vorkath": (2272, 4049), "vork": (2272, 4049),
     "nex": (2905, 5200),
     "gwd": (2875, 5310), "godwars": (2875, 5310),
@@ -301,6 +307,8 @@ def cmd_inst(session, server, args):
     rid = _int(args[0], "region_id") if args else 9033
     src_level = _int(args[1], "src_level") if len(args) >= 2 else 0
 
+    if src_level not in range(4):
+        raise CommandError("Source level must be between 0 and 3")
     region = mgr.allocate([rid], src_level=src_level)
 
     # Landing tile: known-good lever landing for the KBD lair,
@@ -313,7 +321,11 @@ def cmd_inst(session, server, args):
 
     session._debug_instance = region
     session._inst_return = (session.cur_x, session.cur_z, session.cur_level)
-    telejump(session, ix, iz, 0)
+    try:
+        telejump(session, ix, iz, src_level)
+    except Exception:
+        mgr.release_debug_copy(session)
+        raise
     _msg(session, f"Instance uid={region.uid} slot={region.slot} - "
                   f"jumped to ({ix}, {iz}).")
     logger.info(f"[{session.username}] ::inst region={rid} "
@@ -330,14 +342,12 @@ def cmd_instfree(session, server, args):
     x, z, level = getattr(session, "_inst_return", None) or \
         (session.spawn_x, session.spawn_z, session.spawn_level)
     telejump(session, x, z, level)
-    mgr.free(region)
-    session._debug_instance = None
-    session._inst_return = None
+    mgr.release_debug_copy(session)
     _msg(session, f"Instance uid={region.uid} freed.")
     logger.info(f"[{session.username}] ::instfree uid={region.uid}")
 
 
-@command("instleave", help="Leave and destroy your current instance")
+@command("instleave", help="Leave your current encounter")
 def cmd_instleave(session, server, args):
     mgr = getattr(server, "instance_manager", None)
     if mgr is None:
@@ -346,9 +356,7 @@ def cmd_instleave(session, server, args):
     if inst_session is None:
         raise CommandError("Not inside an instance")
     key = inst_session.key
-    x, z, level = mgr.leave(session, inst_session, server.tick)
-    from engine.game.movement import telejump
-    telejump(session, x, z, level)
+    mgr.exit(session, inst_session)
     _msg(session, f"Left instance ({key}).")
     logger.info(f"[{session.username}] ::instleave key={key}")
 
@@ -418,12 +426,9 @@ def cmd_varp(session, server, args):
     value = _int(args[1])
     if vtype == "varbit":
         session.varps.set_varbit(vid, value)
-        defn = session.varps.store.get(vid)
-        if defn is not None:
-            session.varps.dirty.add(defn[0])   # force-send even if unchanged
+        session.varps.resync_varbit(vid)
     else:
-        session.varps.set_varp(vid, value)
-        session.varps.dirty.add(vid)           # force-send even if unchanged
+        session.varps.set_varp(vid, value, force=True)
     _flush_varps(session)
     _msg(session, f"{vtype} {args[0]} ({vid}) = {value}")
 
@@ -453,16 +458,6 @@ def cmd_getvar(session, server, args):
     _msg(session, f"{vtype} {args[0]} ({vid}) = {value}")
 
 
-# ---------------------------------------------------------------------------
-# Stats
-# ---------------------------------------------------------------------------
-
-# Stats wire canonical home is api/stats/stats.py (S2 split). No
-# external users import these through commands any more (s7 grep) -
-# the import serves the in-file stat commands only.
-from api.stats.stats import STAT_NAMES, _send_stat, xp_for_level
-
-
 @command("lvl", usage="<skill|id> <level>", aliases=("setlevel", "level"),
          help="Set a skill's level (xp derived from the level)")
 def cmd_lvl(session, server, args):
@@ -481,14 +476,14 @@ def cmd_lvl(session, server, args):
     level = _int(args[1], "level")
     if not 1 <= level <= 99:
         raise CommandError("Level must be 1..99")
-    _send_stat(session, stat, level)
+    set_debug_level(session, stat, level)
     _msg(session, f"{STAT_NAMES[stat].capitalize()} set to {level}.")
 
 
 @command("master", help="Set all skills to 99")
 def cmd_master(session, server, args):
     for stat in range(len(STAT_NAMES)):
-        _send_stat(session, stat, 99)
+        set_debug_level(session, stat, 99)
     _msg(session, "All skills set to 99.")
 
 
@@ -497,24 +492,10 @@ def cmd_heal(session, server, args):
     stats = getattr(session, "stats", None)
     if stats is None:
         raise CommandError("Stats not initialized")
-    level, centi = stats[3]                 # STAT_HITPOINTS
-    session.max_hp = level
-    session.hp = level
-    # current level rides in UPDATE_STAT_V2 - send hp as current
-    _send_stat(session, 3, level, centi // 100)
-    # Prayer back to the xp-implied base (stats[5][0] is the CURRENT
-    # drainable level - same model the prayer drain subtracts from).
-    from api.stats.stats import xp_for_level
-    pcur, pcenti = stats[5]                 # STAT_PRAYER
-    pbase = 1
-    while pbase < 99 and pcenti // 100 >= xp_for_level(pbase + 1):
-        pbase += 1
-    if pcur != pbase:
-        stats[5] = [pbase, pcenti]
-        _send_stat(session, 5, pbase, pcenti // 100)
-    # Restore special attack energy to 100% (varp 300, 1000 = 100%)
+    session.max_hp = stats[STAT_HITPOINTS][0]
+    set_current_level(session, STAT_HITPOINTS, session.max_hp)
+    set_current_level(session, STAT_PRAYER, base_level(stats, STAT_PRAYER))
     session.varps.set_varp(300, 1000)
-    # Cure poison/venom
     from api.mechanics.toxins.player_poison import cure_poison
     cure_poison(session)
     _msg(session, "You feel much better.")
@@ -523,8 +504,8 @@ def cmd_heal(session, server, args):
 @command("resetstats", help="Set all skills back to 1 (hitpoints 10)")
 def cmd_resetstats(session, server, args):
     for stat in range(len(STAT_NAMES)):
-        level = 10 if STAT_NAMES[stat] == "hitpoints" else 1
-        _send_stat(session, stat, level)
+        level = 10 if stat == STAT_HITPOINTS else 1
+        set_debug_level(session, stat, level)
     _msg(session, "Stats reset.")
 
 
@@ -559,11 +540,9 @@ def cmd_obj(session, server, args):
     obj_id = _resolve_id(server, "obj.sym", args[0], "item",
                           dump="dump.obj")
     count = _int(args[1], "count") if len(args) > 1 else 1
-    # Registry + OBJ_ADD_SPECIFIC - engine/game/ground_obj owns the
-    # wire format now (level 0, public, permanent - as before).
-    server.ground_objs.spawn_and_send(
-        session, obj_id, count, session.cur_x, session.cur_z,
-        tick=server.tick)
+    server.ground_objs.add(
+        obj_id, count, session.cur_x, session.cur_z,
+        tick=server.tick, recipients=frozenset({session.username}), area=session.private_area)
     _, by_id = _sym(server, "obj.sym")
     _msg(session, f"Dropped {count}x {by_id.get(obj_id, obj_id)} "
                   f"at ({session.cur_x}, {session.cur_z}).")
@@ -572,12 +551,11 @@ def cmd_obj(session, server, args):
 @command("delobj", help="Delete all ground items on your tile")
 def cmd_delobj(session, server, args):
     reg = server.ground_objs
-    objs = reg.find_at(session.cur_x, session.cur_z,
-                       getattr(session, "cur_level", 0))
+    objs = reg.find_at(session.cur_x, session.cur_z, session.cur_level, area=session.private_area)
     if not objs:
         raise CommandError("No ground items on this tile")
     for gobj in objs:
-        reg.remove_and_send(session, gobj)
+        reg.delete(gobj)
     _msg(session, f"Removed {len(objs)} ground item(s).")
 
 
@@ -609,7 +587,11 @@ def cmd_npc(session, server, args):
         raise CommandError("NPC world not loaded")
     spawned = 0
     for _ in range(count):
-        spawned += world._spawn(npc_id, session.cur_x, session.cur_z, 0)
+        if area := getattr(session, "private_area", None):
+            npc = server.instance_manager.npcs.spawn_at(area, npc_id, session.cur_x, session.cur_z)
+        else:
+            npc = world.spawn(npc_id, session.cur_x, session.cur_z, 0)
+        spawned += npc is not None
     _, by_id = _sym(server, "npc.sym")
     _msg(session, f"Spawned {spawned}x {by_id.get(npc_id, npc_id)} "
                   f"(picked up by NPC_INFO next tick).")
@@ -633,39 +615,32 @@ def cmd_god(session, server, args):
 @command("if", usage="<interface id>", aliases=("openif", "interface"),
          help="Open an interface as a main modal")
 def cmd_if(session, server, args):
-    from api.player_output.ui_api import _open_sub, _runclientscript, \
-        SUB_MODAL, CS2_MAINMODAL_OPEN
-    from api.config.refs import components
+    from api.player_output.ui_api import if_open_main_modal
+
     if not args:
         raise CommandError("Which interface?")
     iface = _int(args[0], "interface id")
-    _runclientscript(session, CS2_MAINMODAL_OPEN, -1, -1)
-    _open_sub(session, iface, *components.toplevel_osrs_stretch_mainmodal,
-              SUB_MODAL, f"::if {iface}")
+    if_open_main_modal(session, iface)
     _msg(session, f"Opened interface {iface} in mainmodal.")
 
 
 @command("overlay", usage="<interface id>",
          help="Open an interface as a floater overlay")
 def cmd_overlay(session, server, args):
-    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
-    from api.config.refs import components
+    from api.player_output.ui_api import if_open_overlay
     if not args:
         raise CommandError("Which interface?")
     iface = _int(args[0], "interface id")
-    _open_sub(session, iface, *components.toplevel_osrs_stretch_floater,
-              SUB_OVERLAY, f"::overlay {iface}")
+    if_open_overlay(session, iface)
     _msg(session, f"Opened interface {iface} in floater.")
 
 
 @command("closeif", help="Close mainmodal, sidemodal and floater",
          aliases=("close",))
 def cmd_closeif(session, server, args):
-    from api.player_output.ui_api import close_modals, _close_sub
-    from api.config.refs import components
+    from api.player_output.ui_api import close_modals, if_close_floater
     close_modals(session)
-    _close_sub(session, *components.toplevel_osrs_stretch_floater,
-               "::closeif")
+    if_close_floater(session)
     _msg(session, "Closed modal/overlay slots.")
 
 
@@ -698,17 +673,10 @@ def cmd_events(session, server, args):
                   f"mask {hex(mask)}.")
 
 
-# ---------------------------------------------------------------------------
-# Misc state
-# ---------------------------------------------------------------------------
-
 @command("energy", usage="[0-100]", help="Set run energy % (default 100)")
 def cmd_energy(session, server, args):
-    from net import player_codecs as player_packets
-    pct = _int(args[0], "energy") if args else 100
-    pct = max(0, min(100, pct))
-    _send(session, *player_packets.run_energy(pct * 100), "UPDATE_RUNENERGY")
-    _msg(session, f"Run energy set to {pct}%.")
+    set_run_energy(session, _int(args[0], "energy") if args else 100)
+    _msg(session, f"Run energy set to {session.run_energy:g}%.")
 
 
 @command("weight", usage="<kg>", help="Set displayed carried weight")
@@ -840,6 +808,6 @@ def cmd_spellbook(session, server, args):
     val = books.get(name)
     if val is None:
         raise CommandError(f"Unknown book. Use: {', '.join(books)}")
-    session.varps.set_varbit(4070, val)
+    set_spellbook(session, val, getattr(server, "autocast_weapons", None))
     _flush_varps(session)
     _msg(session, f"Spellbook -> {name}")

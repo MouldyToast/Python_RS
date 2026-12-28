@@ -1,54 +1,10 @@
-"""
-api/config/refs.py — shared client references for interfaces, player variables, and CS2.
-
-Replaces runtime name resolution (_Resolver, install_auto_handlers,
-install_settings_dropdowns) with explicit declarations. Nothing here is
-discovered at boot. verify() checks declared symbols against osrs-dumps.
-
-Modelled on rsmod's api/config/refs/Base*.kt (BaseComponents, BaseVarps,
-BaseVarBits). rsmod declares each type by internal name plus an identity
-hash and resolves it once at startup, failing loudly on a mismatch
-(ComponentReferenceResolver -> CacheTypeHashMismatch). verify() below is
-the same idea against osrs-dumps symbol data.
-
-Comp is a 2-element tuple subclass, so every existing call site keeps
-working unchanged:
-
-    comp[0], comp[1]                  -> iface, child
-    on_if_button_id(bus, *comp, fn)   -> unpacks
-    COMPONENT_EVENTS[comp]            -> hashes as (iface, child)
-
-Migration: replace `res.comp("settings_side:runmode")` with
-`components.settings_side_runmode`. Nothing else in the call site changes.
-"""
-
 import logging
 
 logger = logging.getLogger("rsprox.refs")
 
 
 class Comp(tuple):
-    """A 2-element (interface_id, child_id) tuple that also carries its name.
-
-    It MUST be exactly two elements long. Call sites do:
-
-        on_if_button_id(bus, *comp, fn)
-
-    so anything that widens the tuple silently breaks every unpack site with
-    a "takes 4 positional arguments but 5 were given" TypeError. That is
-    what a 3-field NamedTuple did here originally.
-
-    The name is an attribute, not a tuple field, so it is invisible to
-    iteration, len(), and unpacking, while still being available to
-    verify() and __repr__. Equality and hashing are inherited from tuple
-    unchanged, which is what makes a Comp and a raw (iface, child) tuple
-    interchangeable as dict keys in both directions.
-    """
-
-    # No __slots__: a tuple subtype cannot declare non-empty __slots__, and
-    # declaring an empty one removes __dict__ and makes `self.name = name`
-    # fail at class-definition time. The per-instance __dict__ costs ~100
-    # bytes across ~161 constants, which is nothing.
+    """An (interface, child) pair with a separate symbol name for verification."""
 
     def __new__(cls, iface, child, name=""):
         self = super().__new__(cls, (iface, child))
@@ -86,6 +42,7 @@ class interfaces:
     account                 = 109
     chatbox                 = 162
     combat_interface        = 593
+    gravestone_retrieval    = 602
     emote                   = 216
     friends                 = 429
     questlist               = 399
@@ -121,6 +78,9 @@ class interfaces:
     chatmenu                = 219
     deathkeep               = 4
     equipment               = 84
+    equipment_side          = 85
+    ge_pricechecker         = 464
+    ge_pricechecker_side    = 238
     quickprayer             = 77
     toa_partylist           = 772
     toa_lobby               = 773
@@ -210,6 +170,7 @@ class components:
     chatmenu_options                                   = Comp( 219,    1, "chatmenu:options")
 
     # --- combat_interface (593) ---
+    combat_interface_switch_button = Comp(593, 48, "combat_interface:switch_button")
     combat_interface_title                             = Comp( 593,    3, "combat_interface:title")
     combat_interface_category                          = Comp( 593,    5, "combat_interface:category")
     combat_interface_0                                 = Comp( 593,    6, "combat_interface:0")
@@ -266,7 +227,7 @@ class components:
     # --- equipment_side (85) ---
     # An empty layer in equipment_side.if3 — every child is created by
     # CS2 149 interface_inv_init at open time.
-    equipment_side_items                               = Comp(  85,    0, "equipment_side:items")
+    equipment_side_items                               = Comp(interfaces.equipment_side, 0, "equipment_side:items")
 
     # --- inventory (149) ---
     inventory_items                                    = Comp( 149,    0, "inventory:items")
@@ -278,6 +239,23 @@ class components:
     # --- magic_spellbook (218) ---
     magic_spellbook_teleport_home_standard             = Comp( 218,    6, "magic_spellbook:teleport_home_standard")
     magic_spellbook_wind_strike                        = Comp( 218,   11, "magic_spellbook:wind_strike")
+    magic_spellbook_charge                            = Comp( 218,   71, "magic_spellbook:charge")
+    magic_spellbook_cure_me                           = Comp( 218,  118, "magic_spellbook:cure_me")
+    magic_spellbook_cure_group                        = Comp( 218,  122, "magic_spellbook:cure_group")
+    magic_spellbook_dream                             = Comp( 218,  130, "magic_spellbook:dream")
+    magic_spellbook_magic_imbue                       = Comp( 218,  133, "magic_spellbook:magic_imbue")
+    magic_spellbook_vengeance                         = Comp( 218,  147, "magic_spellbook:vengeance")
+    magic_spellbook_heal_group                        = Comp( 218,  148, "magic_spellbook:heal_group")
+    magic_spellbook_mark_of_darkness                 = Comp( 218,  175, "magic_spellbook:mark_of_darkness")
+    magic_spellbook_ward_of_arceuus                   = Comp( 218,  179, "magic_spellbook:ward_of_arceuus")
+    magic_spellbook_lesser_corruption                 = Comp( 218,  180, "magic_spellbook:lesser_corruption")
+    magic_spellbook_greater_corruption                = Comp( 218,  181, "magic_spellbook:greater_corruption")
+    magic_spellbook_demonic_offering                  = Comp( 218,  182, "magic_spellbook:demonic_offering")
+    magic_spellbook_sinister_offering                 = Comp( 218,  183, "magic_spellbook:sinister_offering")
+    magic_spellbook_degrime                           = Comp( 218,  184, "magic_spellbook:degrime")
+    magic_spellbook_shadow_veil                       = Comp( 218,  185, "magic_spellbook:shadow_veil")
+    magic_spellbook_vile_vigour                       = Comp( 218,  186, "magic_spellbook:vile_vigour")
+    magic_spellbook_death_charge                      = Comp( 218,  188, "magic_spellbook:death_charge")
     magic_spellbook_filtermenu                         = Comp( 218,  206, "magic_spellbook:filtermenu")
 
     # --- music (239) ---
@@ -301,7 +279,13 @@ class components:
     orbs_worldmap                                      = Comp( 160,   55, "orbs:worldmap")
 
     # --- orbs_nomap (895) --- minimap-minimised variant of 160
+    orbs_nomap_xp_drops                                = Comp( 895,    4, "orbs_nomap:xp_drops")
+    orbs_nomap_prayerbutton                            = Comp( 895,   18, "orbs_nomap:prayerbutton")
+    orbs_nomap_runbutton                               = Comp( 895,   26, "orbs_nomap:runbutton")
+    orbs_nomap_specbutton                              = Comp( 895,   34, "orbs_nomap:specbutton")
     orbs_nomap_worldmap                                = Comp( 895,   53, "orbs_nomap:worldmap")
+    orbs_osm_specbutton                                = Comp( 897,   32, "orbs_osm:specbutton")
+    orbs_osm_nomap_specbutton                          = Comp( 898,   33, "orbs_osm_nomap:specbutton")
 
     # --- worldmap (595) ---
     # 595:0 carries onload=worldmap_init(...) in the cache, so the whole
@@ -338,12 +322,16 @@ class components:
     settings_side_audio_tab                            = Comp( 116,   66, "settings_side:audio_tab")
     settings_side_display_tab                          = Comp( 116,   67, "settings_side:display_tab")
     settings_side_master_bobble_container              = Comp( 116,   94, "settings_side:master_bobble_container")
+    settings_side_master_slider_bobble                 = Comp( 116,   95, "settings_side:master_slider_bobble")
     settings_side_master_icon                          = Comp( 116,   96, "settings_side:master_icon")
     settings_side_music_bobble_container               = Comp( 116,  108, "settings_side:music_bobble_container")
+    settings_side_music_slider_bobble                  = Comp( 116,  109, "settings_side:music_slider_bobble")
     settings_side_music_icon                           = Comp( 116,  110, "settings_side:music_icon")
     settings_side_sound_bobble_container               = Comp( 116,  122, "settings_side:sound_bobble_container")
+    settings_side_sound_slider_bobble                  = Comp( 116,  123, "settings_side:sound_slider_bobble")
     settings_side_sound_icon                           = Comp( 116,  124, "settings_side:sound_icon")
     settings_side_areasounds_bobble_container          = Comp( 116,  136, "settings_side:areasounds_bobble_container")
+    settings_side_areasounds_slider_bobble             = Comp( 116,  137, "settings_side:areasounds_slider_bobble")
     settings_side_areasound_icon                       = Comp( 116,  138, "settings_side:areasound_icon")
 
     # --- side_journal (629) ---
@@ -542,6 +530,7 @@ class components:
     # tournament_supplies
     tournament_supplies_list = Comp(interfaces.tournament_supplies, 4, "tournament_supplies:list")
     tournament_supplies_loadout_name = Comp(interfaces.tournament_supplies, 8, "tournament_supplies:loadout_name")
+    tournament_supplies_inv = Comp(interfaces.tournament_supplies, 9, "tournament_supplies:inv")
     tournament_supplies_catalogue_list = Comp(interfaces.tournament_supplies, 31, "tournament_supplies:catalogue_list")
     tournament_supplies_catalogue_scrollbar = Comp(interfaces.tournament_supplies, 32, "tournament_supplies:catalogue_scrollbar")
     tournament_supplies_loadout_apply = Comp(interfaces.tournament_supplies, 33, "tournament_supplies:loadout_apply")
@@ -682,6 +671,13 @@ class components:
 
     # shared_bank_side
     shared_bank_side_items = Comp(interfaces.shared_bank_side, 0, "shared_bank_side:items")
+
+    omnishop_main_button_1 = Comp(interfaces.omnishop_main, 26, "omnishop_main:button_1")
+    omnishop_main_button_2 = Comp(interfaces.omnishop_main, 27, "omnishop_main:button_2")
+    omnishop_main_button_3 = Comp(interfaces.omnishop_main, 28, "omnishop_main:button_3")
+    omnishop_main_button_4 = Comp(interfaces.omnishop_main, 29, "omnishop_main:button_4")
+    omnishop_main_list = Comp(interfaces.omnishop_main, 38, "omnishop_main:list")
+    omnishop_main_dropdown_content = Comp(interfaces.omnishop_main, 41, "omnishop_main:dropdown_content")
 
     # omnishop_side
     omnishop_side_items = Comp(interfaces.omnishop_side, 0, "omnishop_side:items")
@@ -842,6 +838,13 @@ FRAME_TARGETS = {
         "overlay_atmosphere":     27,
         "overlay_hud":            33,
         "sidemodal":              79,
+        "stone0":                 64,
+        "stone1":                 65,
+        "stone2":                 66,
+        "stone3":                 67,
+        "stone4":                 68,
+        "stone5":                 69,
+        "stone6":                 70,
         "side0":                  81,
         "side1":                  82,
         "side2":                  83,
@@ -877,6 +880,13 @@ FRAME_TARGETS = {
         "overlay_atmosphere":      1,
         "overlay_hud":             8,
         "sidemodal":              74,
+        "stone0":                 59,
+        "stone1":                 60,
+        "stone2":                 61,
+        "stone3":                 62,
+        "stone4":                 63,
+        "stone5":                 64,
+        "stone6":                 65,
         "side0":                  76,
         "side1":                  77,
         "side2":                  78,
@@ -912,6 +922,13 @@ FRAME_TARGETS = {
         "overlay_atmosphere":      1,
         "overlay_hud":             8,
         "sidemodal":              71,
+        "stone0":                 52,
+        "stone1":                 53,
+        "stone2":                 54,
+        "stone3":                 55,
+        "stone4":                 56,
+        "stone5":                 57,
+        "stone6":                 58,
         "side0":                  73,
         "side1":                  74,
         "side2":                  75,
@@ -1003,7 +1020,12 @@ class varps:
     option_run (173) is sent separately by sync_run_varp_login().
     Anything with a clientcode field must appear in both places.
     """
+    aide_tele_timer         = 892
     com_mode                = 43
+    corruption              = 2974
+    date_minutes            = 3078
+    magearena_charge        = 272
+    map_clock               = 3079
     musicplay               = 18
     option_areasounds       = 872
     option_attackpriority   = 1107
@@ -1013,6 +1035,7 @@ class varps:
     option_nodef            = 172
     option_run              = 173
     option_sounds           = 169
+    tracking_deaths         = 4517
     sa_attack               = 301
     sa_energy               = 300
     lastcastspell           = 108
@@ -1052,6 +1075,7 @@ class varps:
     ge_last_offer_price = 4727
     ge_last_offer_quantity = 4726
     ge_last_searched = 2674
+    ge_newoffer_price = 5753
     if1 = 261
     if2 = 262
     if3 = 263
@@ -1066,6 +1090,7 @@ class varps:
     omnishop_selected_side_id = 3870
     option_areasounds_override = 5589
     osb5 = 1704
+    cws_var_3 = 1047
     poh_nexus_teleport = 1799
     poh_nexus_temp = 1806
     port_tasks_completed = 5207
@@ -1133,9 +1158,9 @@ class varps:
     toa_temp_transmit_5 = 3592
 
 
-# ---------------------------------------------------------------------------
-# Varbits
-# ---------------------------------------------------------------------------
+NON_PERSISTENT_VARPS = frozenset((varps.date_minutes, varps.musicplay, varps.music_current_track,
+                                  varps.ge_newoffer_price))
+
 
 class varbits:
     """Player varbits (osrs-dumps/symbols/varbit.sym)."""
@@ -1153,6 +1178,7 @@ class varbits:
     option_sounds_saved             = 12427
     resizable_stone_arrangement     = 4607
     settings_hd_new_renderer_toggle = 16617
+    camera_zoom_mouse_disabled      = 6357
     settings_side_panel_tab         = 9683
     chatbox_scrollbarside           = 6374
     skull_prevent_enabled           = 13131
@@ -1172,6 +1198,8 @@ class varbits:
     # tabs / hud
     combat_weapon_category          = 357
     music_current_playlist          = 19731
+    dont_update_music_on_playlist_change = 19736
+    use_shuffle_mode_on_manual_music_selection = 19737
     quickprayer_active              = 4103
     side_journal_tab                = 8168
     xpdrops_enabled                 = 4702
@@ -1189,7 +1217,9 @@ class varbits:
     # prayer filter menu (541:42), comsub 0..n
     prayer_filter_blocklowtier      = 6574
 
-    # spellbook filters
+    varrock_ge_teleport             = 4585
+    seers_camelot_teleport          = 4560
+    yanille_teleport_location       = 4548
     magic_filter_blockcombat        = 6605
     magic_filter_blocklacklevel     = 6607
     magic_filter_blocklackrunes     = 6608
@@ -1221,6 +1251,7 @@ class varbits:
     arceuus_shadow_veil_cooldown = 12291
     arceuus_vile_vigour_cooldown = 12292
     arceuus_ward_cooldown = 12293
+    corruption_target_iterations = 12142
     bank_bankops_toggle_on = 16125
     bank_chugging_fill_open = 17871
     bank_currenttab = 4150
@@ -1298,6 +1329,7 @@ class varbits:
     mm_potion_storage_unlocked = 11295
     option_hide_rooftops_override = 17775
     poh_building_mode = 2176
+    poh_teleport_building_mode = 14670
     poh_doors_option = 6269
     poh_house_location = 2187
     poh_house_style = 2188
@@ -1353,6 +1385,7 @@ class varbits:
     sailing_last_personal_boat_boarded = 18554
     sailing_log_tab_opened = 18572
     sailing_player_is_on_player_boat = 19104
+    sailing_port_task_cancel_warning_disabled = 18130
     sailing_port_task_opened_slot = 19135
     sailing_preloaded_anims = 19118
     sailing_previous_boat_data_slot = 19130
@@ -1411,6 +1444,8 @@ class varbits:
     toa_client_p7 = 14353
     toa_client_partyslot = 14354
     toa_client_partystatus = 14345
+    toa_midraidloot_stats_timer = 14344
+    toa_midraidloot_energy_active = 14361
     toa_client_primary0 = 14362
     toa_client_primary1 = 14363
     toa_client_primary2 = 14364
@@ -1422,6 +1457,7 @@ class varbits:
     toa_client_raid_level = 14380
     toa_preset_selected = 14541
     tob_lobby_well_contents = 6455
+    vengeance_rebound = 2450
     vengeance_timelimit = 2451
 
     bounty_task_item_counter_1 = 14662
@@ -1659,6 +1695,7 @@ class client_scripts:
     bank_capacity_explanation = 1495
     bank_side_locks_init = 7784
     buff_bar_layout_redraw = 5937
+    buff_bar_start = 5931
     camera_set_zoom_limits = 603
     cc_deleteall = 2249
     chatdefault_restoreinput = 2158
@@ -1680,10 +1717,11 @@ class client_scripts:
     if_settextalign = 600
     interface_inv_init = 149
     meslayer_close = 101
+    meslayer_mode7 = 108
     meslayer_mode14 = 750
     music_now_playing_text = 3932
     notification_display_init = 3343
-    omnishop_main_info_setup = 7146
+    omnishop_main_info_update = 9772
     omnishop_main_init = 7140
     omnishop_side_init = 7246
     playermember = 828
@@ -1722,39 +1760,8 @@ class client_scripts:
     worldmap_transmitdata = 1749
 
 
-# ---------------------------------------------------------------------------
-# IF_SETEVENTS  (was: COMPONENT_EVENTS, auto-populated at boot)
-# ---------------------------------------------------------------------------
-# {(iface, child): (start_sub, end_sub, event_mask)}
-#
-# Previously scattered: install_settings_dropdowns() populated the two
-# attack-priority entries, and combat.py / emotes.py / prayer_plugin.py /
-# settings_plugin.py / xp_orb.py each mutated the dict at startup. The
-# login path iterates this to emit IF_SETEVENTS_V2.
-#
-# Masks are built lazily in build_component_events() so this module does
-# not import api.player_output.interfaces (avoids an import cycle --
-# interfaces.py is engine-level and loads before content).
-
 # (iface, child): (start, end, op_numbers)
 _EVENT_TABLE = {
-    # music jukebox rows -- built by CS2 script9290 with cc_setop(1..5)
-    components.music_jukebox: (0, 4095, (1, 2, 3, 4, 5)),
-    # settings dropdowns (was auto-detected from struct param_1077/1091)
-    components.settings_side_attack_priority_player_buttons: (1, 5, (1,)),
-    components.settings_side_attack_priority_npc_buttons: (1, 4, (1,)),
-    # settings sliders
-    components.settings_side_master_bobble_container: (0, 21, (1,)),
-    components.settings_side_music_bobble_container: (0, 21, (1,)),
-    components.settings_side_sound_bobble_container: (0, 21, (1,)),
-    components.settings_side_areasounds_bobble_container: (0, 21, (1,)),
-    components.settings_side_brightness_bobble_container: (0, 21, (1,)),
-    components.settings_side_display_dynamic_setting_1_buttons: (1, 3, (1,)),
-    components.settings_side_display_dynamic_setting_2_buttons: (1, 3, (1,)),
-
-    # questlist rows — quest entries need OP1..OP5 for click/rightclick
-    components.questlist_list: (0, 214, (1, 2, 3, 4, 5)),
-
     # chatbox achievement click — unlocked achievement notifications
     components.chatbox_chat_achievement_click: (0, 646, (1,)),
 
@@ -1768,12 +1775,6 @@ _EVENT_TABLE = {
 
 
 def build_component_events(extra=None):
-    """Return {(iface, child): (start, end, mask)} for IF_SETEVENTS_V2.
-
-    `extra` merges caller-supplied entries (inventory/worn slots, emote
-    grid, prayer filter menu) whose ranges depend on runtime inventory
-    sizes and so cannot be written down here.
-    """
     from api.player_output.interfaces import IfEvent
     out = {}
     for key, (start, end, ops) in _EVENT_TABLE.items():
@@ -1784,93 +1785,6 @@ def build_component_events(extra=None):
     if extra:
         out.update(extra)
     return out
-
-
-# ---------------------------------------------------------------------------
-# Plain varp/varbit toggles  (was: install_auto_handlers)
-# ---------------------------------------------------------------------------
-# The CS2 tracer classified 77 buttons across the gameframe and produced
-# exactly 9 "toggle" handlers. Six of those nine are already claimed by
-# content plugins (settings_plugin, prayer_plugin, combat_tab,
-# settings_tab), so on_if_button_id_if_absent skipped them. The three
-# below are the entire live output of the tracer + generator.
-#
-# (iface, child): (kind, var_id, var_name)   kind: "varp" | "varbit"
-TOGGLES = {
-    components.settings_side_display_dynamic_setting_2: (
-        "varbit", varbits.settings_hd_new_renderer_toggle,
-        "settings_hd_new_renderer_toggle",
-    ),
-    # mobile orb layouts -- never opened by the desktop gameframe, kept
-    # so behaviour matches the old auto system exactly.
-    (897, 32): ("varp", varps.sa_attack, "sa_attack"),
-    (898, 33): ("varp", varps.sa_attack, "sa_attack"),
-}
-
-
-def register_toggles(bus, on_if_button_id_if_absent):
-    """Register TOGGLES on the bus. Returns the number registered."""
-    n = 0
-    for (iface, child), (kind, vid, vname) in TOGGLES.items():
-        n += bool(on_if_button_id_if_absent(
-            bus, iface, child, _make_toggle(kind, vid, vname)))
-    return n
-
-
-def _make_toggle(kind, var_id, var_name):
-    def handler(session, op, sub=-1, **_):
-        pv = session.varps
-        get = pv.get_varbit if kind == "varbit" else pv.get_varp
-        set_ = pv.set_varbit if kind == "varbit" else pv.set_varp
-        new = 0 if get(var_id) else 1
-        set_(var_id, new)
-        logger.info(f"[{session.username}] {var_name} -> {new}")
-    handler.__name__ = f"toggle_{var_name}"
-    return handler
-
-
-# ---------------------------------------------------------------------------
-# Settings dropdowns  (was: install_settings_dropdowns)
-# ---------------------------------------------------------------------------
-# Derived previously from three joined dump sources: the
-# settings_get_dropdown CS2 switch, dump.struct param_1077/param_1091,
-# and the .if3 onload chain. Written down instead. Labels are kept only
-# for logging; the client renders its own from the enum.
-#
-# component: (varp_id, varp_name, [labels])
-DROPDOWNS = {
-    components.settings_side_attack_priority_player_buttons: (
-        varps.option_attackpriority, "option_attackpriority",
-        ["Depends on combat levels", "Always right-click",
-         "Left-click where available", "Hidden", "Right-click for clanmates"],
-    ),
-    components.settings_side_attack_priority_npc_buttons: (
-        varps.option_attackpriority_npc, "option_attackpriority_npc",
-        ["Depends on combat levels", "Always right-click",
-         "Left-click where available", "Hidden"],
-    ),
-}
-
-
-def register_dropdowns(bus, on_if_button_id_if_absent):
-    """Register DROPDOWNS on the bus. Returns the number registered."""
-    n = 0
-    for comp, (vid, vname, labels) in DROPDOWNS.items():
-        n += bool(on_if_button_id_if_absent(
-            bus, comp.iface, comp.child,
-            _make_dropdown(vid, vname, labels)))
-    return n
-
-
-def _make_dropdown(varp_id, varp_name, labels):
-    def handler(session, op, sub=-1, **_):
-        if sub < 1 or sub > len(labels):
-            return
-        val = sub - 1
-        session.varps.set_varp(varp_id, val)
-        logger.info(f"[{session.username}] {varp_name} -> {labels[val]}({val})")
-    handler.__name__ = f"dropdown_{varp_name}"
-    return handler
 
 
 # ---------------------------------------------------------------------------

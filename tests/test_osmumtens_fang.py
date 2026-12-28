@@ -1,22 +1,14 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import CombatState
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.parsers.entity_defs import _parse_config_dump
 from content.combat.effects import osmumtens_fang as fang
 from content.combat.spec_attacks import try_spec_attack
 from engine.game.npc_world import Npc
+from tests.fixtures import WeaponTestCase
 
 
-class OsmumtensFangTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class OsmumtensFangTests(WeaponTestCase):
     def setUp(self):
         self.player = SimpleNamespace(username="test", cur_x=3222, cur_z=3218, cur_level=0,
                                       worn=[None] * 14, combat=CombatState(), player_index=1)
@@ -37,7 +29,7 @@ class OsmumtensFangTests(unittest.TestCase):
         self.player.cur_x, self.player.cur_z = 6435, 39
         regions = Mock()
         regions.zone_copy_at.return_value = (3520 >> 3, 5120 >> 3, 0, 1)
-        with (patch("content.bosses.toa.shared.get_region_manager", return_value=regions),
+        with (patch("api.areas.get_region_manager", return_value=regions),
               patch.object(fang, "roll_up_to", side_effect=[1, 35, 10, 11, 3, 28]) as roll):
             self.assertEqual(fang.roll_damage(self.player, "stab", 100, 80, 40), 34)
         regions.zone_copy_at.assert_called_once_with(6435 >> 3, 39 >> 3, 0)
@@ -67,7 +59,7 @@ class OsmumtensFangTests(unittest.TestCase):
             self.assertTrue(try_spec_attack(None, self.equipment, npc_combat,
                                             player, player.combat, npc, "melee", 100))
         self.assertEqual(roll.call_args_list, [call(150), call(80), call(150), call(34)])
-        self.assertEqual((varps[300], varps[301], player.combat.action_delay), (750, 0, 105))
+        self.assertEqual((varps[300], varps[301], player.action_delay), (750, 0, 105))
         self.assertEqual([event.args[2] for event in animation.call_args_list], [9471, 11222])
         spot.assert_called_once_with(player, 2833)
         hit, = player.combat.pending_hits

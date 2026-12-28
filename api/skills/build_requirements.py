@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from api.skills.recipe_definitions import material_totals
+
 
 class BuildRefusal(Enum):
     LOCKED = auto()
@@ -17,14 +19,7 @@ class BuildRequirements:
     required_unlocks: tuple[int, ...] = ()
 
     def material_totals(self):
-        """Aggregate repeated rows before validating or charging inventory."""
-        totals = {}
-        for item_id, count in self.materials:
-            if count < 0:
-                raise ValueError(f"Negative material count for item {item_id}")
-            if count:
-                totals[item_id] = totals.get(item_id, 0) + count
-        return tuple(totals.items())
+        return material_totals(self.materials, allow_zero=True)
 
     def refusal(self, level_of, unlock_value, material_count):
         if any(not unlock_value(key) for key in self.required_unlocks):

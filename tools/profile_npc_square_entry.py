@@ -81,9 +81,10 @@ async def profile(args):
         game = server.game
         world = game.npc_world
         for x, z in locations:
-            slots.append(world._next_index)
-            if not world._spawn(2790, x + 1, z, 0, stationary=True):
+            npc = world.spawn(2790, x + 1, z, 0, stationary=True)
+            if npc is None:
                 raise RuntimeError("Could not spawn the scene-entry probe NPC")
+            slots.append(npc.index)
         return server
 
     with patch.object(web, "start_server", capture):

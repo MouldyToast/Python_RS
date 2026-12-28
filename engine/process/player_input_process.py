@@ -7,10 +7,15 @@ from net import input_codecs, protocol
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.session_output import send as send_packet
+from api.config.gameframe_loader import TAB_OVERLAYS
+from api.player.actions import replace_action
 from api.player_output.output import _flush_varps
-from engine.game.inv import INV_INVENTORY
+from engine.events.event_bus import EventBus
+from engine.game.movement import set_route
+from engine.game.player_queue import advance_recurring_timers
 logger = logging.getLogger("rsprox.input")
 
+TAB_GROUPS = frozenset(group for group, _, _ in TAB_OVERLAYS)
 MAX_PACKETS_PER_CYCLE = 100
 MAX_PENDING_PACKETS = 1024
 
@@ -21,19 +26,9 @@ def send_message_game(session, text):
 
 
 class PlayerInputProcess:
-    """Constructed with the collaborators the handlers touch.
-    Collaborator names match the GameServer attribute names so the
-    moved bodies stay byte-identical."""
-
     def __init__(self, comp_names, interactions, bus, dumps_loader,
                  logout_process, players_dict=None, packet_registry=None,
                  game=None):
-        # `game` — the owning GameServer, handed to command dispatch so
-        # ::commands see the real server (npc_world, entity_defs, ...).
-        # The input process only carries dumps_loader/interactions/bus,
-        # which made ::npc ("NPC world not loaded") and ::npcattrs fail
-        # while sym-based commands worked by coincidence. None keeps
-        # offline harnesses working (dispatch falls back to self).
         self.game = game
         self.comp_names = comp_names
         self._players_dict = players_dict if players_dict is not None else {}
@@ -43,12 +38,9 @@ class PlayerInputProcess:
         self.logout_process = logout_process
         self.packet_registry = packet_registry  # PacketHandlerRegistry | None
 
-    # ------------------------------------------------------------------
-    # Per-tick preTick step (called by GameCycle before player logic)
-    # ------------------------------------------------------------------
-
     def process(self, session):
         """Snapshot previous coordinates and process this cycle's input in order."""
+        advance_recurring_timers(session)
         session.prev_x = session.cur_x
         session.prev_z = session.cur_z
 
@@ -67,7 +59,7 @@ class PlayerInputProcess:
                 self.logout_process.queue_logout(session, reason="input_error")
                 break
 
-    async def _read_client_packets(self, session):  # session: game_server.PlayerSession
+    async def _read_client_packets(self, session):
         """Read and decode client→server packets using ClientProt table."""
         pending = session.incoming_packets = deque()
         disconnect_reason = "clean_close"
@@ -166,18 +158,18 @@ class PlayerInputProcess:
             handler(session, payload, self._players_dict)
 
     def _handle_interface_input(self, session, name, info):
+        ui = getattr(session, "ui", None)
+        if isinstance(info, dict) and ui is not None:
+            for key in ("interface_id", "sel_interface", "tgt_interface"):
+                group = info.get(key)
+                if group in TAB_GROUPS and ui.top_level != -1 and not ui.contains_overlay(group):
+                    return
+
         if name == "IF_BUTTON":
             component = self.comp_names.fmt(info['interface_id'], info['component_id'])
             logger.debug(f"[{session.username}] IF_BUTTON: {component}")
             self._handle_if_button(session, info['interface_id'], info['component_id'], 1)
         elif name == "IF_BUTTONX":
-            if (info["interface_id"], info["component_id"]) == (149, 0) and info["obj"] >= 0:
-                # A preceding operation in the input queue may have changed the slot.
-                inventory = session.invs.get(INV_INVENTORY)
-                slot = info["sub"]
-                item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-                if item is None or item[0] != info["obj"]:
-                    return
             component = self.comp_names.fmt(info['interface_id'], info['component_id'])
             logger.debug(
                 f"[{session.username}] IF_BUTTONX: {component} "
@@ -186,35 +178,27 @@ class PlayerInputProcess:
             self._handle_if_button(
                 session, info['interface_id'], info['component_id'], info['op'], sub=info['sub'], obj=info['obj'],
             )
-            # All button handling (including music, dropdowns, and
-            # auto-generated toggles) routes through the event bus.
+        elif name == "IF_SCRIPT_TRIGGER":
+            if info is None or info["obj"] != -1:
+                return
+            packed = info["interface_id"] << 16 | info["component_id"]
+            if self.bus.publish("if_script_trigger", packed, session=session, sub=info["sub"],
+                                crc=info["crc"], args=info["args"]):
+                _flush_varps(session)
         elif name == "IF_SUBOP":
-            logger.debug(
-                f"[{session.username}] IF_SUBOP: {info['interface_id']}:{info['component_id']} "
-                f"sub={info['sub']} obj={info['obj']} op={info['op']} subop={info['subop']}"
-            )
-            self._handle_if_subop(session, info)
-        elif name == "IF_BUTTOND":
-            logger.debug(
-                f"[{session.username}] IF_BUTTOND: sel={info['sel_interface']}:{info['sel_component']} "
-                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
-            )
-            self._handle_if_buttond(session, info)
-        elif name == "IF_BUTTONT":
-            logger.debug(
-                f"[{session.username}] IF_BUTTONT: sel={info['sel_interface']}:{info['sel_component']} "
-                f"-> tgt={info['tgt_interface']}:{info['tgt_component']}"
-            )
-            self._handle_if_buttont(session, info)
+            packed = (info["interface_id"] << 16) | info["component_id"]
+            if 0 <= info["subop"] < 20 and self.bus.publish(
+                    "if_subop", packed, session=session, op=info["op"], sub=info["sub"],
+                    obj=info["obj"], subop=info["subop"] + 1):
+                _flush_varps(session)
+        elif name in ("IF_BUTTOND", "IF_BUTTONT"):
+            event = "if_drag" if name == "IF_BUTTOND" else "if_button_t"
+            self._handle_component_pair(session, info, event)
         elif name == "RESUME_P_COUNTDIALOG":
             count = info
             logger.info("[%s] RESUME_P_COUNTDIALOG: %s", session.username, count)
             self._handle_resume_countdialog(session, count)
         elif name == "CLOSE_MODAL":
-            # Sent by the client's `if_close` op — the standard steelborder
-            # X button (equipment stats, deathkeep, price checker, XP
-            # setup, ...) and the Esc key. rsmod CloseModalHandler calls
-            # ifClose — cancel dialogs, clear weak queues, close modals.
             from api.player_output.ui_api import if_close
             logger.info(f"[{session.username}] CLOSE_MODAL")
             if_close(session, self.bus)
@@ -242,34 +226,9 @@ class PlayerInputProcess:
     def _apply_move_click(self, session, message: MoveGameClick | MoveMinimapClick, packet_name):
         dest_x, dest_z = message.x, message.z
         key_combo = message.key_combination
-        # ── clearPendingAction (OpenRune MoveGameClickHandler) ──
-        # Close modals, cancel dialogs, clear interaction.
-        from api.player_output.ui_api import clear_pending_action
-        clear_pending_action(session, self.bus)
-        # Combat-specific cleanup (queued hits still land).
-        from api.combat.combat_commons import cancel
-        cancel(session)
-        # Clear retaliate queue + face-lock. cancel() only
-        # resets face_entity when target_index is set, but
-        # start_npc_attack (auto-retaliate) sets face_entity
-        # before the interaction processor assigns target_index.
-        st = getattr(session, "combat", None)
-        if st is not None:
-            st.player_retaliate_queue = []
+        replace_action(session, self.bus, discard_retaliation=True)
         session.player_info_state.pending_face_entity = -1
-        # set_route with plain-walk defaults — folds the
-        # walk_click_stale_route_patch_v1 inline resets into
-        # the route-write API (audit v4 move #24): the walk
-        # click was the one producer that leaked stale
-        # strategy fields; the API sets all fields atomically
-        # and nulls _path/_route for the recompute.
-        from engine.game.movement import set_route
         set_route(session, dest_x, dest_z, client_request=True)
-        # ctrl-click (key_combo=1) temporarily inverts run mode
-        # for this movement only. session.running is the
-        # persistent orb toggle — don't overwrite it. Must come
-        # AFTER set_route, which consumes ctrl_run to None (the
-        # no-ctrl case needs no else branch for that reason).
         if key_combo == 1:
             session.ctrl_run = not session.running
         logger.debug(
@@ -289,178 +248,29 @@ class PlayerInputProcess:
             component_id = welcome_screen.PLAY
             self.bus.publish_unbound("gameframe_ready", session=session)
         packed = (interface_id << 16) | component_id
-        if obj is None or not self.bus.publish_claimable(
-                "if_buttonx", packed, session=session, op=op, sub=sub, obj=obj):
-            self.bus.publish("if_button", packed,
-                             session=session, op=op, sub=sub)
-        # Flush any varp changes back to the client.
+        claimed = self.bus.publish_claimable(
+            "configured_button", packed, session=session, op=op, sub=sub, obj=obj)
+        if not claimed and obj is not None:
+            claimed = self.bus.publish_claimable(
+                "if_buttonx", packed, session=session, op=op, sub=sub, obj=obj)
+        if not claimed:
+            self.bus.publish("if_button", packed, session=session, op=op, sub=sub)
         _flush_varps(session)
 
-    def _handle_if_subop(self, session, info):
-        """IF_SUBOP — submenu option click (rsprot IfSubOp: interface/
-        component/sub/obj/op + subop).
-
-        Dispatches to the "if_subop" bus event keyed on (obj, iop).
-        The packet's ``op`` field uses button-op numbering (same as
-        IF_BUTTONX), not iop numbering.  Convert via
-        BUTTON_OP_TO_HELD_OP so handlers always see iop numbers.
-
-        Content plugins (e.g. skillcapes.py) register handlers via
-        on_if_subop(bus, obj_id, iop, handler) which receive the
-        subop index to determine which submenu entry was clicked.
-        """
-        from api.combat.combat_weapon.combat_equipment import BUTTON_OP_TO_HELD_OP
-        from engine.events.event_bus import EventBus
-        obj_id = info.get("obj", -1)
-        button_op = info.get("op", -1)
-        if obj_id < 0 or button_op < 0:
-            return
-        slot, subop = info["sub"], info["subop"]
-        if (info["interface_id"], info["component_id"]) == (149, 0):
-            inventory = session.invs.get(INV_INVENTORY)
-            item = inventory[slot] if inventory is not None and 0 <= slot < len(inventory) else None
-            if item is None or item[0] != obj_id or not 0 <= subop < 20:
-                return
-        iop = BUTTON_OP_TO_HELD_OP.get(button_op, -1)
-        if iop < 0:
-            return
-        self.bus.publish(
-            "if_subop", EventBus.compose_key(obj_id, iop),
-            session=session, obj=obj_id, op=iop,
-            subop=subop + 1, sub=slot)
-
-    def _handle_if_buttond(self, session, info):
-        """Inventory drag reorder (rsmod IfButtonD -> InvButtonDrag).
-
-        Keyed "if_drag" subscribers get first refusal (content plugins
-        register their own component pairs — e.g. equipment_side:items
-        in content/interfaces/equipment_tab.py). The inventory:items path below is
-        the fallback; any other unregistered component pair stays
-        decode-log-only, same policy as IF_SUBOP.
-        Swap semantics: inv 93 has no insert mode. Check both item
-        IDs and resend the authoritative inventory even if a move
-        raced a server-side inventory change."""
-        from engine.events.event_bus import EventBus
-        sel_packed = (info["sel_interface"] << 16) | info["sel_component"]
-        tgt_packed = (info["tgt_interface"] << 16) | info["tgt_component"]
+    def _handle_component_pair(self, session, info, event):
+        source = (info["sel_interface"] << 16) | info["sel_component"]
+        target = (info["tgt_interface"] << 16) | info["tgt_component"]
         if self.bus.publish(
-                "if_drag", EventBus.compose_key(sel_packed, tgt_packed),
-                session=session,
-                sel_comp=sel_packed, tgt_comp=tgt_packed,
+                event, EventBus.compose_key(source, target), session=session,
+                sel_comp=source, tgt_comp=target,
                 sel_sub=info["sel_sub"], sel_obj=info["sel_obj"],
                 tgt_sub=info["tgt_sub"], tgt_obj=info["tgt_obj"]):
-            # Flush varp changes the same way _handle_if_button and
-            # _handle_if_buttont do — a bank drag moves tab sizes.
             _flush_varps(session)
-            return
-
-        inv_items = None
-        if self.dumps_loader is not None:
-            inv_items = self.dumps_loader.component_ids.get(
-                "inventory:items")
-        if inv_items is None:
-            inv_items = (149, 0)
-        if ((info["sel_interface"], info["sel_component"]) != inv_items
-                or (info["tgt_interface"], info["tgt_component"])
-                != inv_items):
-            return
-        from engine.game.inv import INV_INVENTORY, _get_inv
-        from api.player_output.output import _send_inv
-        inv = _get_inv(session)
-        sel, tgt = info["sel_sub"], info["tgt_sub"]
-        if not (0 <= sel < len(inv) and 0 <= tgt < len(inv)) \
-                or sel == tgt:
-            return
-        source, target = inv[sel], inv[tgt]
-        target_matches = info["tgt_obj"] == target[0] if target is not None else info["tgt_obj"] in (-1, 6512)
-        if source is not None and info["sel_obj"] == source[0] and target_matches:
-            inv[sel], inv[tgt] = target, source
-            logger.debug(f"[{session.username}] inv drag: slot {sel} <-> {tgt}")
-        _send_inv(session, INV_INVENTORY, inv)
-
-    def _handle_if_buttont(self, session, info):
-        """Route IF_BUTTONT (use component on component — spell/item
-        targeting) via the event bus.
-
-        Key mirrors OpenRune IfButtonTHandler.kt → IfOverlayButtonT:
-        composeLongKey(selectedComponent.packed, targetComponent.packed).
-        No modal/overlay split or IfEvent target verification yet —
-        rsprox interfaces are all overlay-path. Unkeyed pairs stay
-        logged-only (the log line above this dispatch)."""
-        from engine.events.event_bus import EventBus
-        sel_packed = (info["sel_interface"] << 16) | info["sel_component"]
-        tgt_packed = (info["tgt_interface"] << 16) | info["tgt_component"]
-        handled = self.bus.publish(
-            "if_button_t", EventBus.compose_key(sel_packed, tgt_packed),
-            session=session,
-            sel_comp=sel_packed, tgt_comp=tgt_packed,
-            sel_sub=info["sel_sub"], sel_obj=info["sel_obj"],
-            tgt_sub=info["tgt_sub"], tgt_obj=info["tgt_obj"])
-        if not handled:
-            handled = self._handle_held_u(session, info,
-                                          sel_packed, tgt_packed)
-        if not handled:
-            return
-        # Flush any varp changes back to the client (rune pouch
-        # varbits from attempt_cast, etc.) — same as _handle_if_button.
-        _flush_varps(session)
-
-    def _handle_held_u(self, session, info, sel_packed, tgt_packed):
-        """Use inventory item on inventory item (OpenRune opHeldU).
-        Both IF_BUTTONT components are inventory:items; the bus event
-        is keyed by the OBJ pair. Mirrors rsmod HeldUInteractions:
-        verify both slots, then try (selected, target) and
-        (target, selected) orientations — first registered handler
-        wins; neither -> the engine default message."""
-        from engine.events.event_bus import EventBus
-        inv_items = None
-        if self.dumps_loader is not None:
-            inv_items = self.dumps_loader.component_ids.get(
-                "inventory:items")
-        if inv_items is None:
-            inv_items = (149, 0)
-        inv_packed = (inv_items[0] << 16) | inv_items[1]
-        if sel_packed != inv_packed or tgt_packed != inv_packed:
-            return False
-        sel_slot, tgt_slot = info["sel_sub"], info["tgt_sub"]
-        sel_obj, tgt_obj = info["sel_obj"], info["tgt_obj"]
-        if min(sel_slot, tgt_slot, sel_obj, tgt_obj) < 0:
-            return False
-        if sel_slot == tgt_slot:
-            return False
-        # objectVerify: the claimed objs must still be in those slots.
-        from engine.game.inv import _get_inv
-        inv = _get_inv(session)
-        for slot, obj in ((sel_slot, sel_obj), (tgt_slot, tgt_obj)):
-            if not (0 <= slot < len(inv)) or inv[slot] is None \
-                    or inv[slot][0] != obj:
-                return False
-        from engine.interact.interaction_state import cancel_interaction_action
-        cancel_interaction_action(session)
-        for first, fslot, second, sslot in (
-                (sel_obj, sel_slot, tgt_obj, tgt_slot),
-                (tgt_obj, tgt_slot, sel_obj, sel_slot)):
-            if self.bus.publish(
-                    "held_u", EventBus.compose_key(first, second),
-                    session=session,
-                    first_obj=first, first_slot=fslot,
-                    second_obj=second, second_slot=sslot):
-                return True
-        send_message_game(session, "Nothing interesting happens.")
-        return True
 
     def _handle_resume_countdialog(self, session, count):
-        """Invoke the pending count_dialog callback (ui_api.
-        count_dialog); OpenRune resumes with count.absoluteValue."""
-        callback = getattr(session, "pending_count_input", None)
-        session.pending_count_input = None
-        if callback is None:
-            return
-        try:
-            callback(abs(count))
-        except Exception:
-            logger.exception(
-                f"[{session.username}] count-dialog callback failed")
+        from api.player_output.ui_api import resume_input
+
+        resume_input(session, "count", count)
         _flush_varps(session)
 
     def _handle_public_chat(self, session, message):

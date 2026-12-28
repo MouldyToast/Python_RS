@@ -3,11 +3,59 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from api.instances.instance_manager import InstanceManager
+from api.instances.instance_session import InstanceSession
+from api.instances.instance_settings import InstanceSettings
+from engine.events.event_bus import EventBus
+from engine.game.npc_world import NpcWorld
+from engine.game.player_queue import cancel_action, delay, queue_action, set_timer
 from engine.game_cycle import GameCycle
 from engine.process.player_logout_process import PlayerLogoutProcess
 
 
 class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
+    async def test_world_callbacks_run_before_input_and_defer_nested_work(self):
+        events = []
+        world = NpcWorld()
+        bus = EventBus()
+        bus.subscribe_unbound("start_cycle", lambda tick: events.append(("start", tick)))
+        player = SimpleNamespace(logged_in=True, fully_ready=True, cur_x=3200, cur_z=3200, cur_level=0,
+                                 npc_info_state=None)
+        cycle = GameCycle(
+            world, Mock(), Mock(),
+            Mock(process=lambda _: events.append(("input", world.tick))),
+            Mock(process=AsyncMock()), Mock(process=AsyncMock()), {1: player}, bus=bus,
+        )
+
+        def first(owner):
+            events.append(("first", owner.tick))
+            cancel_action(owner, "cancelled")
+            queue_action(owner, 1, lambda w: events.append(("nested", w.tick)))
+            raise ValueError("failed callback")
+
+        queue_action(world, 1, first)
+        queue_action(world, 1, lambda w: events.append(("cancelled", w.tick)), key="cancelled")
+        queue_action(world, 1, lambda w: events.append(("second", w.tick)))
+        queue_action(world, 2, lambda w: events.append(("later", w.tick)))
+        with self.assertLogs("rsprox.player_queue", level="ERROR"):
+            await cycle.run_cycle()
+        await cycle.run_cycle()
+        self.assertEqual(events, [
+            ("start", 0), ("first", 0), ("second", 0), ("input", 0),
+            ("start", 1), ("later", 1), ("nested", 1), ("input", 1),
+        ])
+        self.assertFalse(world._action_queue)
+
+    def test_world_main_only_advances_relative_callbacks(self):
+        world = NpcWorld()
+        delay(world, 2)
+        set_timer(world, "timer", 2, Mock())
+        callback = Mock()
+        queue_action(world, 1, callback)
+        world.process_world_main(7)
+        callback.assert_called_once_with(world)
+        self.assertEqual(world._delay_ticks, 2)
+        self.assertEqual(world._timers["timer"].remaining, 2)
+
     async def test_logout_precedes_clock_advance_and_observer_updates(self):
         events = []
         observer = SimpleNamespace(
@@ -34,8 +82,8 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
 
         cycle = GameCycle(
             npc_world=Mock(
-                pre_tick=lambda tick: events.append(("npc_pre_tick", tick)),
-                process_tick=lambda: events.append(("npc", cycle.tick)),
+                process_world_main=lambda tick: events.append(("world_main", tick)),
+                process_tick=lambda players, pending: events.append(("npc", cycle.tick)),
             ),
             loc_world=Mock(process_reverts=lambda tick, active: events.append(
                 ("world_post", tick))),
@@ -45,11 +93,12 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             post_tick_process=Mock(process=player_post_tick),
             players=players,
         )
-        await cycle.run_cycle()
-        await cycle.run_cycle()
+        with patch.object(cycle.player_shuffle._random, "shuffle"):
+            await cycle.run_cycle()
+            await cycle.run_cycle()
 
         self.assertEqual(events, [
-            ("npc_pre_tick", 0),
+            ("world_main", 0),
             ("input", "observer", 0),
             ("input", "leaving", 0),
             ("npc", 0),
@@ -57,7 +106,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             ("logout", 2, 0),
             ("world_post", 1),
             ("player_post", ["observer"], 1),
-            ("npc_pre_tick", 1),
+            ("world_main", 1),
             ("input", "observer", 1),
             ("npc", 1),
             ("player_main", "observer", 1),
@@ -67,10 +116,29 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(players, {1: observer})
         leaving.writer.close.assert_called_once()
 
+    async def test_failed_expiry_check_still_runs_player_main_and_retries(self):
+        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        main = AsyncMock()
+        cycle = GameCycle(Mock(), Mock(), Mock(), Mock(), Mock(process=main),
+                          Mock(process=AsyncMock()), {1: player})
+        manager = InstanceManager(cycle)
+        room = InstanceSession(1, "owner", "fixture", InstanceSettings("fixture", grace_ticks=0))
+        room.enter_grace(0)
+        manager.destroy = Mock(side_effect=[ValueError("deadline"), None])
+        manager.sessions[1] = room
+        with patch.object(cycle.world, "instance_manager", manager):
+            with self.assertLogs("rsprox.instances.manager", level="ERROR"):
+                await cycle.run_cycle()
+            main.assert_awaited_once_with(player, 0)
+            await cycle.run_cycle()
+        self.assertEqual(manager.destroy.call_count, 2)
+        manager.destroy.assert_called_with(room)
+        main.assert_awaited_with(player, 1)
+
     async def test_due_instance_controller_runs_after_npc_main_before_player_main(self):
         events = []
         player = SimpleNamespace(logged_in=True, fully_ready=True)
-        npc_world = Mock(process_tick=lambda: events.append(("npc", cycle.tick)))
+        npc_world = Mock(process_tick=lambda players, pending: events.append(("npc", cycle.tick)))
 
         async def player_main(session, tick):
             events.append(("player", tick))
@@ -79,12 +147,10 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
             npc_world, Mock(), Mock(), Mock(), Mock(process=player_main),
             Mock(process=AsyncMock()), {1: player},
         )
-        manager = InstanceManager(Mock(), cycle)
-        expiring_instance = Mock()
-        expiring_instance.is_expired.side_effect = lambda tick: tick == 1
-        expiring_instance.occupants = set()
+        manager = InstanceManager(cycle)
+        expiring_instance = InstanceSession(1, "owner", "fixture", InstanceSettings("fixture", grace_ticks=1))
+        expiring_instance.enter_grace(0)
         manager.sessions[1] = expiring_instance
-        manager._enter_coord = Mock(return_value=(3200, 3200, 0))
 
         def destroy(instance):
             self.assertIs(instance, expiring_instance)
@@ -93,8 +159,7 @@ class CycleClockAndLogoutTest(unittest.IsolatedAsyncioTestCase):
 
         manager.destroy = destroy
         manager.schedule(1, lambda: events.append(("callback", cycle.tick)))
-        with patch("engine.process.controller_main_process.get_instance_manager",
-                   return_value=manager):
+        with patch.object(cycle.world, "instance_manager", manager):
             for _ in range(3):
                 await cycle.run_cycle()
 

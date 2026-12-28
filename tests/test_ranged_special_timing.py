@@ -1,21 +1,14 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, PARAM_RANGED_STRENGTH
-from api.parsers.entity_defs import _parse_config_dump
+from api.combat.combat_weapon.combat_equipment import PARAM_RANGED_STRENGTH
 from api.stats.stats import STAT_RANGED
 from content.combat.spec_attacks import try_spec_attack
+from tests.fixtures import WeaponTestCase
 
 
-class RangedSpecialTimingTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class RangedSpecialTimingTests(WeaponTestCase):
     def setUp(self):
         self.varps = {43: 1, 300: 1000, 301: 1}
         self.player = SimpleNamespace(
@@ -89,7 +82,7 @@ class RangedSpecialTimingTests(unittest.TestCase):
             roll.return_value = 0
             self.assertTrue(self.swing())
         self.assertEqual(launch.call_args.args[1].end_time, 71)
-        self.assertEqual(self.player.combat.action_delay, 100 + self.equipment.weapon_fx(10284).speed)
+        self.assertEqual(self.player.action_delay, 100 + self.equipment.weapon_fx(10284).speed)
         self.assertIsNone(self.player.worn[13])
         roll.assert_called_once_with(0, 11)
 
@@ -117,9 +110,9 @@ class RangedSpecialTimingTests(unittest.TestCase):
         spend.assert_called_once_with(self.player, self.npc, 13, amount=2)
         self.assertEqual(self.varps[300], 500)
         self.assertEqual(self.varps[301], 0)
-        self.assertEqual(self.player.combat.action_delay, 104)
+        self.assertEqual(self.player.action_delay, 104)
         self.assertEqual([hit.delay for hit in self.player.combat.pending_hits], [2, 3])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 102)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 102)])
         maximum = (320 + 109 * (self.equipment.param(892, PARAM_RANGED_STRENGTH) + 64)) // 640
         self.assertEqual([hit.damage for hit in self.player.combat.pending_hits], [maximum] * 2)
         self.assertEqual([call.kwargs["special_multiplier"] for call in
@@ -155,6 +148,6 @@ class RangedSpecialTimingTests(unittest.TestCase):
         sound.assert_called_once_with(self.player, 2536)
         impact.assert_called_once_with(self.player, 7, 344, height=177, delay=65)
         self.assertEqual(self.varps[300], 350)
-        self.assertEqual(self.player.combat.action_delay, 106)
+        self.assertEqual(self.player.action_delay, 106)
         self.assertEqual([(hit.damage, hit.delay) for hit in self.player.combat.pending_hits], [(0, 4)])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 104)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 104)])

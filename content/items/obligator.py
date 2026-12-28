@@ -11,9 +11,10 @@ from api.npc.combat_npc_defs import _ensure_npc_hp, melee_defence_bonus
 from api.player_output.output import _play_player_anim, _send_player_spotanim, _synth_sound
 from api.player_output.ui_api import mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_login
-from content.items.powered_staff import PRESET_TEXT, plain_amount, refund_resources, restricted, take_plain
+from api.skills.recipe_definitions import units_available
+from content.items.powered_staff import PRESET_TEXT, plain_amount, restricted, take_plain
 from engine.events.event_bus import PluginScript
-from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, inv_count, inv_send
+from engine.game.inv import INV_INVENTORY, INV_WORN, _get_inv, inv_add_all, inv_send
 from engine.game.item import item_meta, item_stack
 
 
@@ -87,7 +88,7 @@ def _secondaries(world, session, primary):
     tiles = {(x + dx * step, z + dz * step)
              for x, z in _footprint(primary) for step in range(3)}
     candidates = [
-        npc for npc in world.npcs_in_range(tx, tz, primary.level, distance=size + 8)
+        npc for npc in world.npcs_in_range(tx, tz, primary.level, distance=size + 8, area=getattr(primary, "private_area", None))
         if npc.index != primary.index and not npc.dead
         and (npc.max_hp <= 0 or npc.hp > 0) and npc.defn is not None
         and any(op.lower() == "attack" for op in npc.defn.ops.values() if op)
@@ -114,7 +115,7 @@ class Obligator(MeleeWeapon):
         count = charges(weapon)
         charged = not smash and count > 0
         if smash:
-            combat.action_delay = tick + 3
+            session.action_delay = tick + 3
         anims = SMASH_ANIMS if smash else THRUST_ANIMS
         _play_player_anim(session, combat, anims[sex], ANIM_PRIO_ATTACK)
         _synth_sound(session, equipment.melee_attack_sound(weapon[0], mode))
@@ -135,8 +136,7 @@ class Obligator(MeleeWeapon):
                                 for kind in ("stab", "slash"))
                 damage_percent = 100 + 20 * (min(npc.size, 3) - 1)
             queue_melee_swing(equipment, npc_combat, session, combat, npc, tick,
-                              "crush", style, rolls=rolls, damage_percent=damage_percent,
-                              bind_target=True)
+                              "crush", style, rolls=rolls, damage_percent=damage_percent)
 
         if charged and session.worn[WEARPOS_RIGHTHAND] is weapon:
             session.worn[WEARPOS_RIGHTHAND] = with_charges(weapon, count - 1)
@@ -177,9 +177,9 @@ class ObligatorPlugin(PluginScript):
         if not room:
             mes(session, "Your Obligator cannot hold any more charges.")
             return
-        batches = min(room, *(plain_amount(inv, obj) // amount for obj, amount in MATERIALS.items()))
+        batches = min(room, units_available(inv, MATERIALS.items(), count=plain_amount))
         if not batches:
-            if all(inv_count(inv, obj) >= amount for obj, amount in MATERIALS.items()):
+            if units_available(inv, MATERIALS.items()):
                 mes(session, PRESET_TEXT)
             else:
                 mes(session, "You need an ascension shard, 60 nature runes and 60 death runes for 30 charges.")
@@ -213,7 +213,7 @@ class ObligatorPlugin(PluginScript):
             return
         refunds = [(obj, left * amount // BATCH_CHARGES) for obj, amount in MATERIALS.items()
                    if left * amount >= BATCH_CHARGES]
-        if not refund_resources(inv, self.server, refunds):
+        if not inv_add_all(inv, self.server, refunds):
             mes(session, "Your inventory is too full to hold the shards and runes.")
             return
         inv[slot] = with_charges(inv[slot], 0)

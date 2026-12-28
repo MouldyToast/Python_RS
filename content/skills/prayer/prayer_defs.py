@@ -1,28 +1,3 @@
-"""
-content/interfaces/prayer_tab/prayer_defs.py — rev-239 prayer data.
-
-Every value here is verified against primary sources — do not "fix"
-from memory:
-  - varbit ids / bit layout:   osrs-dumps config/dump.varbit.
-    All 29 prayers are single bits of varp 83 (`prayer0`);
-    prayer_allactive (varbit 4101) spans bits 0-28 of the same varp.
-  - components / names / levels / sounds:  osrs-dumps config/dump.obj
-    params on the enum_4956 obj list (param_630 = bit id,
-    param_1751 = component, param_1753 = level, param_1755 = sound).
-    NOTE: the obj slots are mislabeled `xmas16_*` in the dump — the
-    params are the real prayer configs (obj ids 20803-20831).
-  - drain effects / unlock reqs:  OpenRune
-    .data/raw-cache/server/items.toml (param.prayer_drain_effect,
-    prayer_unlock_varbit, statreq1_level).
-  - collision groups:  cache enums 866 (attack), 867 (strength),
-    868 (defence), 869 (overhead) — keyed by bit id.
-  - sounds 2663 (disable) / 2672 (depletion):  OpenRune
-    .data/gamevals/synth.rscm.
-
-OpenRune reference: content/interfaces/prayer-tab
-(Prayer.kt, PrayerRepository.kt, PrayerTabScript.kt).
-"""
-
 from dataclasses import dataclass
 
 from api.config import refs
@@ -157,10 +132,6 @@ COLLISION_GROUPS = (ATTACK_GROUP, STRENGTH_GROUP,
                     DEFENCE_GROUP, OVERHEAD_GROUP)
 
 
-# ── bone burying / ash scattering (Bones.java) ────────────────────
-# Every obj id verified against rev-239 osrs-dumps obj.sym.
-# XP values from OpenRune Bones enum (wiki-sourced).
-
 SEQ_BURY = 827          # seq.human_pickupfloor
 SEQ_SCATTER = 2295      # seq.farming_ingredient_sprinkle
 SYNTH_BURY = 2738       # synth_2738 (bury sound)
@@ -175,101 +146,59 @@ ALTAR_XP_MULT = 3.5          # gilded / home altar multiplier
 @dataclass(frozen=True)
 class BoneDef:
     obj_id: int
-    xp: float          # base prayer xp (wiki units)
-    name: str           # display name for messages
+    xp: float
+    name: str
     is_ash: bool = False
+    offering_restore: int = 1
+    offering_level: int = 0
 
 
-# ── bones (iop1 = "Bury") ─────────────────────────────────────────
-#
-# obj.sym name              id    wiki xp
-# ──────────────────────────────────────────
 BONE_DEFS = (
-    # Regular bones & variants (all 4.5 xp)
-    BoneDef(526,    4.5,  "bones"),              # bones
-    BoneDef(2530,   4.5,  "bones"),              # newbiebones
-    BoneDef(3187,   4.5,  "bones"),              # mm_skeleton_bones
-    BoneDef(528,    4.5,  "burnt bones"),         # bones_burnt
-
-    # Bat bones
-    BoneDef(530,    5.0,  "bat bones"),           # bat_bones
-
-    # Wolf bones
-    BoneDef(2859,   4.5,  "wolf bones"),          # wolf_bones
-
-    # Monkey bones (all 5.0 xp)
-    BoneDef(3179,   5.0,  "monkey bones"),        # mm_small_ninja_monkey_bones
-    BoneDef(3180,   5.0,  "monkey bones"),        # mm_medium_ninja_monkey_bones
-    BoneDef(3181,   5.0,  "monkey bones"),        # mm_normal_gorilla_monkey_bones
-    BoneDef(3182,   5.0,  "monkey bones"),        # mm_bearded_gorilla_monkey_bones
-    BoneDef(3183,   5.0,  "monkey bones"),        # mm_normal_monkey_bones
-    BoneDef(3185,   5.0,  "monkey bones"),        # mm_small_zombie_monkey_bones
-    BoneDef(3186,   5.0,  "monkey bones"),        # mm_large_zombie_monkey_bones
-
-    # Big bones
-    BoneDef(532,   15.0,  "big bones"),           # big_bones
-
-    # Shaikahan bones (Tai Bwo Wannai beast)
-    BoneDef(3123,  25.0,  "shaikahan bones"),     # tbwt_beast_bones
-
-    # Jogre bones & variants
-    BoneDef(3125,  15.0,  "jogre bones"),         # tbwt_jogre_bones
-    BoneDef(3127,  16.0,  "burnt jogre bones"),   # tbwt_burnt_jogre_bones
-    BoneDef(3128,  17.0,  "pasty jogre bones"),   # tbwt_burnt_jogre_bones_in_raw_karambwanji_paste
-    BoneDef(3129,  17.0,  "pasty jogre bones"),   # tbwt_burnt_jogre_bones_in_cooked_karambwanji_paste
-    BoneDef(3131,  17.0,  "pasty jogre bones"),   # tbwt_jogre_bones_in_raw_karambwanji_paste
-    BoneDef(3132,  17.0,  "pasty jogre bones"),   # tbwt_jogre_bones_in_cooked_karambwanji_paste
-    BoneDef(3130,  17.0,  "marinated jogre bones"),  # tbwt_burnt_jogre_bones_marinated
-
-    # Zogre bones
-    BoneDef(4812,  22.5,  "zogre bones"),         # zogre_bones
-
-    # Baby dragon bones
-    BoneDef(534,   30.0,  "babydragon bones"),    # babydragon_bones
-
-    # Wyrm bones
-    BoneDef(22780, 50.0,  "wyrm bones"),          # wyrm_bones
-
-    # Dragon bones & wyvern bones (both 72 xp)
-    BoneDef(536,   72.0,  "dragon bones"),        # dragon_bones
-    BoneDef(6812,  72.0,  "wyvern bones"),        # wyvern_bones
-
-    # Drake bones
-    BoneDef(22783, 80.0,  "drake bones"),         # drake_bones
-
-    # Fayrg bones
-    BoneDef(4830,  84.0,  "fayrg bones"),         # zogre_ancestral_bones_fayg
-
-    # Lava dragon bones
-    BoneDef(11943, 85.0,  "lava dragon bones"),   # lava_dragon_bones
-
-    # Raurg bones
-    BoneDef(4832,  96.0,  "raurg bones"),         # zogre_ancestral_bones_raurg
-
-    # Hydra bones
-    BoneDef(22786, 110.0, "hydra bones"),         # hydra_bones
-
-    # Dagannoth king bones
-    BoneDef(6729,  125.0, "dagannoth bones"),     # dagannoth_king_bones
-
-    # Ourg bones
-    BoneDef(4834,  140.0, "ourg bones"),          # zogre_ancestral_bones_ourg
-
-    # Superior dragon bones
-    BoneDef(22124, 150.0, "superior dragon bones"),  # dragon_bones_superior
-
-    # Long bone / Curved bone (15 xp, no bonecrusher effects)
-    BoneDef(10976, 15.0,  "long bone"),           # dorgesh_construction_bone
-    BoneDef(10977, 15.0,  "curved bone"),         # dorgesh_construction_bone_curved
+    BoneDef(526,    4.5,  "bones"),
+    BoneDef(2530,   4.5,  "bones"),  # newbiebones
+    BoneDef(3187,   4.5,  "bones"),  # mm_skeleton_bones
+    BoneDef(528,    4.5,  "burnt bones"),
+    BoneDef(530,    5.0,  "bat bones"),
+    BoneDef(2859,   4.5,  "wolf bones"),
+    BoneDef(3179,   5.0,  "monkey bones"),  # mm_small_ninja_monkey_bones
+    BoneDef(3180,   5.0,  "monkey bones"),  # mm_medium_ninja_monkey_bones
+    BoneDef(3181,   5.0,  "monkey bones"),  # mm_normal_gorilla_monkey_bones
+    BoneDef(3182,   5.0,  "monkey bones"),  # mm_bearded_gorilla_monkey_bones
+    BoneDef(3183,   5.0,  "monkey bones"),  # mm_normal_monkey_bones
+    BoneDef(3185,   5.0,  "monkey bones"),  # mm_small_zombie_monkey_bones
+    BoneDef(3186,   5.0,  "monkey bones"),  # mm_large_zombie_monkey_bones
+    BoneDef(532,   15.0,  "big bones"),
+    BoneDef(3123,  25.0,  "shaikahan bones"),
+    BoneDef(3125,  15.0,  "jogre bones"),
+    BoneDef(3127,  16.0,  "burnt jogre bones"),
+    BoneDef(3128,  17.0,  "pasty jogre bones"),  # tbwt_burnt_jogre_bones_in_raw_karambwanji_paste
+    BoneDef(3129,  17.0,  "pasty jogre bones"),  # tbwt_burnt_jogre_bones_in_cooked_karambwanji_paste
+    BoneDef(3131,  17.0,  "pasty jogre bones"),  # tbwt_jogre_bones_in_raw_karambwanji_paste
+    BoneDef(3132,  17.0,  "pasty jogre bones"),  # tbwt_jogre_bones_in_cooked_karambwanji_paste
+    BoneDef(3130,  17.0,  "marinated jogre bones"),
+    BoneDef(4812,  22.5,  "zogre bones"),
+    BoneDef(534,   30.0,  "babydragon bones"),
+    BoneDef(22780, 50.0,  "wyrm bones"),
+    BoneDef(536,   72.0,  "dragon bones"),
+    BoneDef(6812,  72.0,  "wyvern bones"),
+    BoneDef(22783, 80.0,  "drake bones"),
+    BoneDef(4830,  84.0,  "fayrg bones"),
+    BoneDef(11943, 85.0,  "lava dragon bones"),
+    BoneDef(4832,  96.0,  "raurg bones"),
+    BoneDef(22786, 110.0, "hydra bones", offering_restore=2),
+    BoneDef(6729,  125.0, "dagannoth bones", offering_restore=2),
+    BoneDef(4834,  140.0, "ourg bones", offering_restore=2),
+    BoneDef(22124, 150.0, "superior dragon bones", offering_restore=2, offering_level=70),
+    BoneDef(10976, 15.0,  "long bone"),
+    BoneDef(10977, 15.0,  "curved bone"),
 )
 
-# ── demonic ashes (iop1 = "Scatter") ──────────────────────────────
 ASH_DEFS = (
-    BoneDef(25766,  10.0, "fiendish ashes",  is_ash=True),   # fiendish_ashes
-    BoneDef(25769,  25.0, "vile ashes",      is_ash=True),   # vile_ashes
-    BoneDef(25772,  65.0, "malicious ashes", is_ash=True),   # malicious_ashes
-    BoneDef(25775,  85.0, "abyssal ashes",   is_ash=True),   # abyssal_ashes
-    BoneDef(25778, 110.0, "infernal ashes",  is_ash=True),   # infernal_ashes
+    BoneDef(25766,  10.0, "fiendish ashes",  is_ash=True),
+    BoneDef(25769,  25.0, "vile ashes",      is_ash=True),
+    BoneDef(25772,  65.0, "malicious ashes", is_ash=True),
+    BoneDef(25775,  85.0, "abyssal ashes",   is_ash=True),
+    BoneDef(25778, 110.0, "infernal ashes", is_ash=True, offering_restore=2),
 )
 
 ALL_BONE_DEFS = {b.obj_id: b for b in BONE_DEFS + ASH_DEFS}

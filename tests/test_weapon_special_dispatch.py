@@ -1,30 +1,24 @@
 """Regression coverage for weapon-specific dispatch and delayed-hit effects."""
 
+from engine.world import current_world
 from contextlib import ExitStack
 from inspect import getmodule
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, call, patch
 
 from api.combat.combat_commons import CombatState, HitType
 from api.combat.combat_manager import special_attack_manager as manager
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.combat_weapon.special_attack_registry import get_spec, standalone_registry
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import (
     STAT_ATTACK, STAT_HITPOINTS, STAT_PRAYER, STAT_STRENGTH, xp_for_level,
 )
 from content.combat import spec_attacks as dispatcher
 from engine.game.npc_world import Npc, npc_effective_level
+from tests.fixtures import WeaponTestCase
 
 
-class WeaponSpecialDispatchTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class WeaponSpecialDispatchTests(WeaponTestCase):
     def setUp(self):
         self.varps = {43: 0, 300: 1000, 301: 1}
         self.player = SimpleNamespace(
@@ -110,17 +104,16 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
     def test_dagger_keeps_two_independent_hits(self):
         hits = self.melee(1215, [11, 8])
         self.assertEqual([hit.damage for hit in hits], [11, 8])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 101), (3, 101)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 101), (self.player.combat.identity, 101)])
 
     def test_claws_keep_existing_four_hit_distribution(self):
         hits = self.melee(13652, 20)
         self.assertEqual([hit.damage for hit in hits], [20, 10, 5, 5])
-        self.assertEqual(self.npc.retaliate_queue, [(3, 101)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.player.combat.identity, 101)])
 
     def test_saradomin_heals_from_rolled_damage_not_applied_damage(self):
         hit, = self.melee(11806, 40)
-        module = getmodule(standalone_registry().legacy_handlers["Healing Blade"][0])
-        with patch.object(module, "_send_stat") as send:
+        with patch("api.stats.stats.send_stat") as send:
             self.land(hit, 2)
         self.assertEqual(self.player.hp, 50)
         self.assertEqual(self.player.stats[STAT_PRAYER][0], 20)
@@ -209,6 +202,9 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
         from api.player_output.output import _area_sound_at
         from content.combat.specials.dark_bow import play_target_doublefire
 
+        from engine.game.zone_updates import ZoneUpdateQueue
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+        self.enterContext(patch.object(current_world(), "zone_updates", ZoneUpdateQueue()))
         listener = SimpleNamespace(cur_x=3202, cur_z=3205, cur_level=0)
         distant = SimpleNamespace(cur_x=3217, cur_z=3205, cur_level=0)
         with (patch("api.player_output.output._observers_of", return_value=(self.player, listener, distant)),
@@ -216,11 +212,14 @@ class WeaponSpecialDispatchTests(unittest.TestCase):
             play_target_doublefire(self.player, self.npc)
             play_target_doublefire(self.player, self.npc, single=True)
             _area_sound_at(self.player, 3737, 10, delay=81, target=self.npc)
+            sound.assert_not_called()
+            for viewer in (listener, self.player, distant):
+                PlayerZoneUpdateProcessor(SimpleNamespace(world=current_world()))._send_transient(viewer, {(400, 400, 0)}, 1)
         self.assertEqual(sound.call_args_list, [
             call(listener, 3731, 3201, 3205, 0, range_tiles=10, delay=0, drop_off=0),
             call(listener, 3734, 3201, 3205, 0, range_tiles=10, delay=0, drop_off=0),
-            call(self.player, 3737, 3201, 3205, 0, range_tiles=10, delay=81, drop_off=0),
             call(listener, 3737, 3201, 3205, 0, range_tiles=10, delay=81, drop_off=0),
+            call(self.player, 3737, 3201, 3205, 0, range_tiles=10, delay=81, drop_off=0),
         ])
 
     def test_rosewood_delegates_with_rapid_burst_spec(self):

@@ -1,10 +1,13 @@
 // World picking follows TSPS SceneRaycaster.ts.
 import { getPerformancePolicy } from "../performance/PerformancePolicy.js";
 import { inverseViewModelRay, rayIntersectsBox } from "../math/Raycast.js";
+import { mapAreaAt, squareVisibility } from "../../render/MapAreas.js";
 import { InteractType } from "../../render/InteractType.js";
 import { sampleLocVertexHeight } from "./BridgeHeightSampler.js";
 
 import { resolveHeightSamplePlaneForLocal, resolveInteractionPlaneForLocal } from "./PlaneResolver.js";
+import { SceneBuilder } from "../../rs/scene/SceneBuilder.js";
+import { Scene } from "../../rs/scene/Scene.js";
 import { LocModelLoader } from "../../rs/config/loctype/LocModelLoader.js";
 import { wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
 import { npcTypeHasModel } from "../../rs/config/npctype/NpcType.js";
@@ -58,6 +61,7 @@ function paddedFaceDepth(projected, pad, a, b, c) {
 export class SceneRaycaster {
     projected = new Float32Array(0);
     locModelMeshCache = new Map();
+    contourPlanes = new WeakMap();
     readyLocModelMeshes = new WeakMap();
     animatedLocIndex = new WeakMap();
 
@@ -68,6 +72,7 @@ export class SceneRaycaster {
 
     clearCache() {
         this.locModelMeshCache.clear();
+        this.contourPlanes = new WeakMap();
         this.interactLocModelLoader?.clearCache();
         this.interactLocModelLoader = undefined;
     }
@@ -99,6 +104,7 @@ export class SceneRaycaster {
         const npcsByMap = this.npcCandidatesProvider?.();
         const {visibleMaps, visibleMapCount} = this.mapManager;
         const maps = [...visibleMaps.slice(0, visibleMapCount), ...(this.worldEntityMapsProvider?.() ?? [])];
+        const area = this.mapAreaProvider?.();
         const mapRays = new Map();
         for (const square of maps) {
             const effectiveRay = square.worldViewId === undefined ? ray : this.getWorldEntityAdjustedRay(ray, square);
@@ -110,7 +116,7 @@ export class SceneRaycaster {
             const frame = mouseFrame(effectiveRay, focalPx);
             const plane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
             mapRays.set(square, {ray: effectiveRay, frame, plane});
-            this.traverseMapTiles(square, effectiveRay, box, plane, resolvedLocTypes, candidates, hits);
+            this.traverseMapTiles(square, effectiveRay, box, plane, resolvedLocTypes, candidates, hits, area);
             this.collectNpcHitsForMap(square, effectiveRay, frame, npcsByMap?.get(square), hits, plane, actorStacks);
         }
         this.collectPlayerHits(ray, basePlane, hits, actorStacks, mapRays);
@@ -146,6 +152,7 @@ export class SceneRaycaster {
         const frame = mouseFrame(ray, focalPx);
         const candidates = [];
         const resolvedLocTypes = new Map();
+        const area = this.mapAreaProvider?.();
         const {visibleMaps, visibleMapCount, worldEntityMapIds} = this.mapManager;
         for (let i = 0; i < visibleMapCount; i++) {
             const square = visibleMaps[i];
@@ -153,7 +160,7 @@ export class SceneRaycaster {
             const x = square.getRenderBaseTileX(), z = square.getRenderBaseTileY();
             const span = square.getLocalTileSpan();
             const box = rayIntersectsBox(ray, [x, -1000, z], [x + span, 1000, z + span]);
-            if (box) this.traverseMapTiles(square, ray, box, undefined, resolvedLocTypes, candidates, undefined, true);
+            if (box) this.traverseMapTiles(square, ray, box, undefined, resolvedLocTypes, candidates, undefined, area, true);
         }
         let best;
         for (const {parts, hit} of candidates) {
@@ -180,9 +187,10 @@ export class SceneRaycaster {
         }
     }
 
-    collectObjHits(square, ray, x, z, plane, hits) {
+    collectObjHits(square, ray, x, z, plane, hits, area) {
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const worldX = baseX + x, worldZ = baseZ + z;
+        if (area !== undefined && mapAreaAt(worldX, worldZ) !== area) return;
         const stacks = this.osrsClient.groundItems?.getStacksAt(worldX, worldZ, plane, square.worldViewId);
         if (!stacks?.length) return;
         const heightPlane = resolveHeightSamplePlaneForLocal(square, plane, x, z);
@@ -279,7 +287,10 @@ export class SceneRaycaster {
         return Number.isFinite(best) ? best : undefined;
     }
 
-    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits, roofHover = false) {
+    traverseMapTiles(square, ray, {tMin, tMax}, basePlane, resolvedLocTypes, candidates, hits, area, roofHover = false) {
+        const visibility = squareVisibility(square, area);
+        if (visibility < 0) return;
+        const mixedArea = visibility === 0 ? area : undefined;
         const span = square.getLocalTileSpan();
         const clampTile = value => Math.min(span - 1, Math.max(0, Math.floor(value)));
         const x0 = ray.eye[0] - square.getRenderBaseTileX() + tMin * ray.direction[0];
@@ -294,8 +305,9 @@ export class SceneRaycaster {
         let nextZ = dz ? (stepZ > 0 ? z + 1 - z0 : z0 - z) * deltaZ : Infinity;
         const visited = new Uint8Array(MAX_LEVELS * span * span);
         for (let step = 0; step <= span * 2 + 2; step++) {
-            if (!roofHover) this.collectObjHits(square, ray, x, z, basePlane, hits);
-            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover);
+            if (!roofHover) this.collectObjHits(square, ray, x, z, basePlane, hits, mixedArea);
+            // A loc can extend into the ray from a neighbouring chunk. Test its anchor.
+            this.collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover, mixedArea);
             if (x === endX && z === endZ) break;
             if (nextX < nextZ) {
                 x += stepX;
@@ -308,7 +320,7 @@ export class SceneRaycaster {
         }
     }
 
-    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover) {
+    collectTileHits(square, x, z, basePlane, visited, resolvedLocTypes, candidates, roofHover, area) {
         const span = square.getLocalTileSpan();
         const baseX = square.getRenderBaseTileX(), baseZ = square.getRenderBaseTileY();
         const effectivePlane = square.interactionPlane >= 0 ? square.interactionPlane : basePlane;
@@ -326,8 +338,9 @@ export class SceneRaycaster {
 
                     const ids = square.getLocIdsAtLocal(level, anchorX, anchorZ);
                     if (!ids.length) continue;
-                    const typeRots = square.getLocTypeRotsAtLocal(level, anchorX, anchorZ);
                     const worldX = baseX + anchorX, worldZ = baseZ + anchorZ;
+                    if (area !== undefined && mapAreaAt(worldX, worldZ) !== area) continue;
+                    const typeRots = square.getLocTypeRotsAtLocal(level, anchorX, anchorZ);
                     for (let i = 0; i < ids.length; i++) {
                         const id = ids[i];
                         const locType = this.getResolvedLocType(id, resolvedLocTypes);
@@ -372,8 +385,10 @@ export class SceneRaycaster {
                                     animated = {seqId: override.seqId, frame: 0};
                                 }
                             }
-                            return {entityX: x, entityZ: z, groundY,
-                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated)};
+                            const contour = animated?.contour && this.pickContour(square, animated.contour,
+                                tileCenterX - (baseX << 7), tileCenterZ - (baseZ << 7));
+                            return {entityX: x, entityZ: z, groundY: contour ? -1.5 - contour.entityY / 128 : groundY,
+                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated, contour)};
                         };
                         const parts = instanceLoc ? instanceLoc.parts.map(([x, z, rotation]) =>
                             partAt((baseX << 7) + x, (baseZ << 7) + z, rotation)) : [partAt(entityX, entityZ, modelRotation)];
@@ -463,33 +478,52 @@ export class SceneRaycaster {
         return matches?.find(loc => loc.level === level) ?? matches?.[0];
     }
 
-    getLocModelMesh(locType, modelType, modelRotation, animated) {
+    // Weighted poses depend on the destination terrain. Share the signed grid and
+    // its pick meshes only while the corresponding height texture data is live.
+    pickContour(square, {plane, entityY}, x, z) {
+        const data = square.heightMapTextureData;
+        let planes = this.contourPlanes.get(data);
+        if (!planes) this.contourPlanes.set(data, planes = []);
+        const border = square.size ? 0 : Scene.MAP_SQUARE_BORDER_SIZE;
+        const layer = planes[plane] ??= {
+            heightMap: SceneBuilder.projectHeightMap((u, v) => sampleLocVertexHeight(data, plane, u, v),
+                plane, undefined, square.size, border),
+            meshes: new Map(),
+        };
+        const pad = border * 128;
+        return {heightMap: layer.heightMap, meshes: layer.meshes, entityX: x + pad, entityY, entityZ: z + pad};
+    }
+
+    getLocModelMesh(locType, modelType, modelRotation, animated, contour) {
         const seqId = animated ? (animated.frame === -1 ? -1 : animated.seqId) : locType.seqId ?? -1;
         const seqFrame = seqId === -1 ? -1 : animated && !animated.skeletal ? animated.frame : 0;
-        const key = `${locType.id}|${modelType}|${modelRotation}|${seqId}|${seqFrame}`;
-        const cached = this.locModelMeshCache.get(key);
+        const cache = contour?.meshes ?? this.locModelMeshCache;
+        let key = `${locType.id}|${modelType}|${modelRotation}|${seqId}|${seqFrame}`;
+        if (contour) key += `|${contour.entityX}|${contour.entityY}|${contour.entityZ}`;
+        const cached = cache.get(key);
         if (cached) return cached;
         const loader = this.getInteractLocModelLoader();
         if (!loader) return;
-        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame)
+        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame, contour)
             .then(model => {
                 const mesh = this.buildLocModelMesh(model);
                 if (mesh) this.readyLocModelMeshes.set(request, mesh);
-                else if (this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                else if (cache.get(key) === request) cache.delete(key);
                 return mesh;
             })
             .catch(error => {
-                if (this.locModelMeshCache.get(key) === request) this.locModelMeshCache.delete(key);
+                if (cache.get(key) === request) cache.delete(key);
                 console.warn("Could not load loc model for picking", key, error);
             });
-        this.locModelMeshCache.set(key, request);
-        if (this.locModelMeshCache.size > 1024) this.locModelMeshCache.delete(this.locModelMeshCache.keys().next().value);
+        cache.set(key, request);
+        if (cache.size > 1024) cache.delete(cache.keys().next().value);
         return request;
     }
 
     buildLocModelMesh(model) {
         if (!model?.verticesCount) return;
-        const {verticesX, verticesY, verticesZ, indices1, indices2, indices3, faceColors3} = model;
+        const {verticesX, verticesZ, indices1, indices2, indices3, faceColors3} = model;
+        const verticesY = model.contourVerticesY ?? model.verticesY;
         const faceCount = Math.min(model.faceCount, indices1.length, indices2.length, indices3.length);
         if (!faceCount) return;
         const axes = [verticesX, verticesY, verticesZ];

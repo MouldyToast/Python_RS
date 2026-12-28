@@ -195,6 +195,10 @@ def close_modal():
     return ClientProt.CLOSE_MODAL, b""
 
 
+def resume_countdialog(amount):
+    return ClientProt.RESUME_P_COUNTDIALOG, struct.pack(">i", amount)
+
+
 def resume_namedialog(name):
     buf = JagBuf()
     buf.pjstr(name)
@@ -208,19 +212,34 @@ def resume_pause_button(uid, slot):
     return ClientProt.RESUME_PAUSEBUTTON, buf.to_bytes()
 
 
+def if_script_trigger(uid, slot, crc, args):
+    buf = JagBuf()
+    buf.p2(0xffff)
+    buf.p2_alt2(slot)
+    buf.p4_alt3(uid)
+    buf.p4_alt2(crc)
+    for value in args:
+        encoded = (value << 1) ^ (value >> 31)
+        while encoded >= 128:
+            buf.p1(128 | (encoded & 127))
+            encoded >>= 7
+        buf.p1(encoded)
+    return ClientProt.IF_SCRIPT_TRIGGER, buf.to_bytes()
+
+
 def if_buttonx(uid, op, slot=-1, item_id=-1):
     payload = struct.pack(">IHHB", uid, slot & 0xFFFF, item_id & 0xFFFF, op)
     return ClientProt.IF_BUTTONX, payload
 
 
 def if_subop(uid, op, slot, item_id, sub_op_id):
-    payload = struct.pack(">IHHBB", uid, slot, item_id, op, sub_op_id - 1)
+    payload = struct.pack(">IHHBB", uid, slot & 0xFFFF, item_id & 0xFFFF, op, sub_op_id - 1)
     return ClientProt.IF_SUBOP, payload
 
 
-def if_buttond(uid, source_slot, target_slot, source_item, target_item):
+def if_buttond(uid, source_slot, target_slot, source_item, target_item, *, target_uid=None):
     payload = JagBuf()
-    payload.p4_alt3(uid)
+    payload.p4_alt3(uid if target_uid is None else target_uid)
     payload.p2_alt2(target_slot)
     payload.p4_alt1(uid)
     payload.p2_alt1(target_item)

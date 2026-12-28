@@ -5,14 +5,14 @@ from api.bank import bank_storage, bank_transactions
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
-from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
+from content.interfaces.bank import bank_side_ops, bank_controls, deposit_box
 from engine.game.inv import INV_BANK, INV_INVENTORY, INV_LOOTING_BAG, get_inv
 from engine.game.item import item_stack
 from net.protocol import encode_if_set_events, encode_varp
 from net.protocol_defs_r243 import ServerProt
-from net.state_codecs import encode_inv_full, encode_inv_partial
+from net.state_codecs import encode_inv_full, encode_inv_partial, encode_inv_stop
 from net.social_codecs import game_message
-from test_bank_worn import BankEquipmentFixture
+from tests.bank_fixture import BankEquipmentFixture
 
 BAG = (11941, 1)
 SWORD = (1323, 1)
@@ -25,7 +25,7 @@ DISMISS = (15, 8)
 BOX_GRID = (192, 24)
 
 
-class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
+class BankSideOpsTests(BankEquipmentFixture):
     def setUp(self):
         super().setUp()
         self.bag = get_inv(self.player, INV_LOOTING_BAG)
@@ -75,20 +75,21 @@ class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.assertEqual(self.worn[3], SWORD)
         self.assertIsNone(self.backpack[0])
         self.assertEqual(self.masks(), (0, 4, 0, 0))
-        deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+        deposit_box.open_deposit_box(self.player, self.server)
         self.click(BOX_GRID, 9, 2)
         self.assertEqual(self.worn[12], (11866, 1))
         self.assertIsNone(self.backpack[2])
         self.assertEqual(self.masks(), (0, 0, 0, 0))
         self.assertEqual(self.changes, ["changed", "changed"])
 
-    def test_empty_or_invalid_extra_op_resyncs_backpack_without_mutation(self):
+    def test_extra_op_resyncs_only_granted_empty_slots(self):
         self.backpack[0] = SWORD
         self.open()
         for slot in (-1, 1, self.backpack.size):
             self.output.clear()
             self.click(SIDE, 9, slot)
-            self.assertEqual(self.output, [encode_inv_full(INV_INVENTORY, self.backpack)[:2]])
+            expected = [encode_inv_full(INV_INVENTORY, self.backpack)[:2]] if slot == 1 else []
+            self.assertEqual(self.output, expected)
             self.assertEqual(self.backpack[0], SWORD)
         self.assertEqual(self.changes, [])
 
@@ -121,6 +122,25 @@ class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
             encode_varp(4385, BAG[0], "")[:2],
         ])
         self.assertEqual(self.backpack[0], BAG)
+
+    def test_bag_display_ends_once_on_dismiss_or_bank_close(self):
+        self.open_bag()
+        self.click(SIDE, 9, 0)
+        self.click(DISMISS)
+        self.assertNotIn(INV_LOOTING_BAG, self.player.inv_transmitted)
+        self.assertIn(INV_BANK, self.player.inv_transmitted)
+        self.assertFalse(self.player.ui.has_event(*BAG_GRID, 0, IfEvent.Op10))
+        self.click(SIDE, 9, 0)
+        if_close(self.player, self.bus)
+        self.assertNotIn(INV_LOOTING_BAG, self.player.inv_transmitted)
+        self.assertEqual(self.output.count(encode_inv_stop(INV_LOOTING_BAG)[:2]), 2)
+
+    def test_box_extra_op_cannot_open_a_bank_side_panel(self):
+        self.backpack[0] = BAG
+        deposit_box.open_deposit_box(self.player, self.server)
+        self.click(BOX_GRID, 9, 0)
+        self.assertNotIn(INV_LOOTING_BAG, self.player.inv_transmitted)
+        self.assertEqual(self.view(), (0, 0))
 
     def test_tab_note_flips_keep_bag_and_dismiss_mirrors_view(self):
         self.bag[1] = SHARK
@@ -169,8 +189,8 @@ class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.assertEqual(bank_storage.tab_size(self.player, 1), 3)
         self.assertTrue(self.bag.is_empty())
         self.assertEqual(self.view(), (1, BAG[0]))
-        # Existing behaviour sends only the source bag, not the bank.
         self.assertEqual(self.output, [encode_inv_partial(INV_LOOTING_BAG, self.bag, [4, 9])[:2],
+                                       encode_inv_partial(INV_BANK, self.bank, [1, 2])[:2],
                                        encode_varp(867, self.player.varps.get_varp(867), "")[:2]])
 
     def test_partial_bulk_loot_full_bank_and_empty_bag_feedback(self):
@@ -188,6 +208,7 @@ class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.assertEqual(self.output, [
             game_message("You don't have enough space in your bank account."),
             encode_inv_partial(INV_LOOTING_BAG, self.bag, [0])[:2],
+            encode_inv_partial(INV_BANK, self.bank, [0])[:2],
         ])
         self.output.clear()
         self.click(BANK_ALL)
@@ -208,10 +229,8 @@ class BankSideOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.click(BAG_GRID, 10, 0)
         self.assertEqual(self.output, [game_message("I'd better be careful eating this.")])
         self.output.clear()
-        with self.assertLogs("rsprox.content.bank", level="INFO") as messages:
-            for op in range(1, 9):
-                self.click(BAG_GRID, op, 0)
-        self.assertEqual(len(messages.output), 8)
+        for op in range(1, 9):
+            self.click(BAG_GRID, op, 0)
         self.click(BAG_GRID, 10, -1)
         self.click(BAG_GRID, 10, self.bag.size)
         self.assertEqual(self.output, [])

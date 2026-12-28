@@ -17,6 +17,7 @@ api/player/output/UpdateInventory.kt, not the inv model.
 
 __all__ = [
     "INV_BANK",
+    "INV_GRAVESTONE",
     "INV_CAPACITY",
     "INV_GROUP_STORAGE",
     "INV_INVENTORY",
@@ -26,22 +27,34 @@ __all__ = [
     "INV_SIZES",
     "INV_STACK",
     "INV_WORN",
+    "ExchangePlan",
+    "ExchangeResult",
     "Inv",
+    "InventorySelection",
+    "InventoryTargets",
     "_get_inv",
     "_stackable_ids",
     "get_inv",
     "inv_add",
+    "inv_add_all",
+    "inv_plan_exchange",
+    "inv_plan_removal",
+    "inv_slots_missing",
     "inv_count",
     "inv_has",
     "inv_has_space",
     "inv_remove",
     "inv_send",
     "inv_send_stop",
+    "inv_refresh",
     "verify_inv_sizes",
 ]
 
 import logging
+from copy import deepcopy
+from enum import Enum, auto
 from pathlib import Path
+from typing import NamedTuple
 
 from api.sailing.cargo import INV_CARGO_HOLD
 from engine.game.item import item_meta, item_stack
@@ -49,41 +62,20 @@ from engine.game.item import item_meta, item_stack
 logger = logging.getLogger("rsprox.inv")
 
 
-INV_INVENTORY = 93        # backpack
-INV_WORN = 94             # equipment  (also defined in
-                          # api/combat/combat_weapon/combat_equipment.py
-                          # as INV_WORN — engine cannot import that, and
-                          # retiring the duplicate is its own patch)
-INV_BANK = 95             # bank
-# Group Ironman shared storage.  BOTH ids are hardcoded in the
-# rev-239 clientscripts and cannot be substituted:
-# [proc,shared_bank_update] reads inv_getobj(inv_group_temp, ...) and
-# [proc,shared_bank_side_build] reads inv_size(inv_player_temp).  The
-# shared bank's side panel is a SECOND container, not inv 93.
-INV_GROUP_STORAGE = 659   # inv_group_temp,  dump.inv size=200
-INV_PLAYER_TEMP = 660     # inv_player_temp, dump.inv size=28
-# [clientscript,bankside_init] draws 15:11 from this inv directly —
-# ~bankside_bag_draw($lootingbag_items, looting_bag) plus an
-# if_setoninvtransmit over {looting_bag} — so transmitting it is the
-# whole of populating the panel.
-INV_LOOTING_BAG = 516     # looting_bag, dump.inv size=28
-INV_CAPACITY = 28         # legacy alias for INV_SIZES[INV_INVENTORY]
+BLANK_OBJECT = 6512
 
-# Container rules, keyed by inv id.  rsmod reads these off the cache
-# InvType (dump.inv `size=`) plus per-inv overrides in
-# api/config/editors/InvEdits.kt.  dump.inv is already parsed by
-# api/parsers/entity_defs.py (`invs[id].raw["size"]`); sourcing
-# INV_SIZES from it lands with the bank, when a 1410-slot container
-# makes the literal untenable.
-# 95 = 1410 in dump.inv, not the 800 rsmod calls "capacity".  The array
-# is the full 1410; usable capacity is gated separately — rsmod puts it
-# behind the `bank_capacity` varbit on a SYNTHETIC varp
-# (inv_capacity_65530, built in VarpBuilds.kt, absent from the cache),
-# so it is pure server state the client never sees.  Not needed to
-# render the interface; it lands with the deposit path.
-INV_SIZES = {INV_INVENTORY: 28, INV_WORN: 14, INV_BANK: 1410,
+INV_INVENTORY = 93
+INV_WORN = 94
+INV_BANK = 95
+INV_LOOTING_BAG = 516
+INV_GRAVESTONE = 525
+INV_GROUP_STORAGE = 659
+INV_PLAYER_TEMP = 660
+INV_CAPACITY = 28
+
+INV_SIZES = {INV_INVENTORY: INV_CAPACITY, INV_WORN: 14, INV_BANK: 1410,
              INV_GROUP_STORAGE: 200, INV_PLAYER_TEMP: 28,
-             INV_LOOTING_BAG: 28,
+             INV_LOOTING_BAG: 28, INV_GRAVESTONE: 120,
              **dict.fromkeys(INV_CARGO_HOLD.values(), 240),  # sailing boat holds (dump.inv)
              207: 42,                 # trail_puzzlehintinv (loadout preview)
              # Revision 243 InvType capacity. GE payouts use slots 0 and 1.
@@ -149,27 +141,6 @@ def verify_inv_sizes(server):
 
 
 class Inv:
-    """One inventory container.  [rsmod: game/inv/Inventory.kt]
-
-    rsmod's Inventory carries `type: UnpackedInvType`, so size, stack
-    rule and scope travel with the container instead of being known at
-    every call site.  Same here.
-
-      slots    -- [(obj_id, count) | None] * size
-      modified -- slot indices changed since the last transmit
-                  (rsmod Inventory.modifiedSlots BitSet).  Written by
-                  __setitem__; nothing reads it yet.
-      stack    -- "normal" | "always" | "never"   (InvStackType).
-                  The bank is "always": every obj stacks there
-                  regardless of its own stackable flag.
-      scope    -- "perm" | "temp" | "shared"      (InvScope).  Only
-                  "perm" containers are saved.
-
-    The dunder surface exists so the ~150 existing
-    `session.worn[...]` / `session.debug_inv[...]` sites keep working
-    against a container object instead of a list.
-    """
-
     __slots__ = ("inv_id", "size", "stack", "scope", "slots", "modified")
 
     def __init__(self, inv_id, size, stack="normal", scope="perm"):
@@ -179,8 +150,6 @@ class Inv:
         self.scope = scope
         self.slots = [None] * size
         self.modified = set()
-
-    # ── list-compatible surface ─────────────────────────────────────
 
     def __len__(self):
         return self.size
@@ -193,7 +162,6 @@ class Inv:
 
     def __setitem__(self, i, value):
         if isinstance(i, slice):
-            # alchemy.py commits its shadow copy with `inv[:] = work`.
             self.slots[i] = value
             if len(self.slots) != self.size:
                 raise ValueError(
@@ -202,18 +170,74 @@ class Inv:
             self.modified.update(range(*i.indices(self.size)))
             return
         if self.slots[i] != value or item_meta(self.slots[i]) != item_meta(value):
-            self.slots[i] = value
             self.modified.add(i)
-
-    def index(self, value):
-        """list.index — kept for combat_equipment_ops._first_free."""
-        return self.slots.index(value)
+        self.slots[i] = value
 
     def __repr__(self):
         return (f"Inv(id={self.inv_id}, size={self.size}, "
                 f"used={self.occupied_space()})")
 
-    # ── rsmod Inventory helpers ─────────────────────────────────────
+    def is_current(self, session):
+        return session.invs.get(self.inv_id) is self
+
+    def slot_of(self, item):
+        if item is None:
+            return None
+        return next((slot for slot, held in enumerate(self.slots) if held is item), None)
+
+    def matches(self, slot, obj):
+        return 0 <= slot < self.size and self[slot] is not None and self[slot][0] == obj
+
+    def matches_drop(self, slot, obj):
+        if not 0 <= slot < self.size:
+            return False
+        if self[slot] is None:
+            return obj in (-1, BLANK_OBJECT)
+        return self.matches(slot, obj)
+
+    def matches_drag(self, source, target, source_obj, target_obj, *, insert=False, allow_redraw=True):
+        if not (0 <= source < self.size and 0 <= target < self.size) or source == target:
+            return False
+        if self.matches(source, source_obj) and self.matches_drop(target, target_obj):
+            return True
+        if not allow_redraw or not self.matches(source, target_obj):
+            return False
+        # Drag-complete scripts can redraw both widgets before IF_BUTTOND.
+        replacement = target
+        if insert and self[target] is not None:
+            replacement = source + (1 if source < target else -1)
+        return self.matches_drop(replacement, source_obj)
+
+    def reorder(self, source, target, *, insert=False):
+        if not insert or abs(target - source) == 1:
+            self[source], self[target] = self[target], self[source]
+            return
+        moved = self[source]
+        step = 1 if source < target else -1
+        for slot in range(source, target, step):
+            self[slot] = self[slot + step]
+        self[target] = moved
+
+    def compact(self, start=0, end=None):
+        """Close gaps in [start, end), shifting later slots as a block."""
+        if end is None:
+            end = self.size
+        if not 0 <= start <= end <= self.size:
+            raise ValueError("Invalid inventory range")
+        last = self.size
+        while last > start and self[last - 1] is None:
+            last -= 1
+        write = start
+        for read in range(start, last):
+            item = self[read]
+            if item is None and read < end:
+                continue
+            if read != write:
+                self[write] = item
+            write += 1
+        for slot in range(write, last):
+            self[slot] = None
+        return write != last
 
     def is_empty(self):
         return all(s is None for s in self.slots)
@@ -245,10 +269,61 @@ class Inv:
                 self.slots[i] = None
                 self.modified.add(i)
 
+    def copy(self):
+        planned = Inv(self.inv_id, self.size, stack=self.stack, scope="temp")
+        planned.slots = self.slots.copy()
+        return planned
+
+    def apply(self, planned):
+        for slot in planned.modified:
+            self[slot] = planned[slot]
+
     def clear_modified(self):
-        """[rsmod Inventory.clearModifiedSlots] — called after a
-        transmit.  No caller yet; see the patch header."""
         self.modified.clear()
+
+
+class InventorySelection:
+    def __init__(self, inventory, item, slot=None):
+        self.inventory = inventory
+        self.item = item
+        self.slot = slot
+        self.metadata = deepcopy(item_meta(item))
+
+    def current_slot(self, session, *, allow_count_change=False):
+        inv = self.inventory
+        if not inv.is_current(session):
+            return None
+        slot = inv.slot_of(self.item) if self.slot is None else self.slot
+        if slot is None or not 0 <= slot < len(inv):
+            return None
+        current = inv[slot]
+        if current is None or item_meta(current) != self.metadata:
+            return None
+        if current is self.item:
+            return slot
+        if not allow_count_change or self.metadata is not None:
+            return None
+        obj, count = self.item
+        if current[0] == obj and current[1] != count and count > 0 and current[1] > 0:
+            return slot
+        return None
+
+
+class InventoryTargets:
+    def __init__(self, inventory, matches=None):
+        self.inventory = inventory
+        self.matches = matches
+        self.slots = self._matching_slots()
+        self._selected = [InventorySelection(inventory, inventory[slot], slot) for slot in self.slots]
+
+    def _matching_slots(self):
+        return tuple(slot for slot, item in enumerate(self.inventory)
+                     if item is not None and (self.matches is None or self.matches(item[0])))
+
+    def is_current(self, session):
+        return (self.inventory.is_current(session)
+                and self._matching_slots() == self.slots
+                and all(selection.current_slot(session) is not None for selection in self._selected))
 
 
 def get_inv(session, inv_id):
@@ -281,25 +356,6 @@ _STACKABLE = None   # obj ids that occupy ONE slot regardless of count
 
 
 def _stackable_ids(server):
-    """Lazily build the set of obj ids that merge into a single
-    inventory slot.
-
-    rsmod UnpackedObjType.isStackable:
-        (stackable || certtemplate > 0) && objvar.isEmpty()
-
-    The certtemplate half is the part the cache never spells out. A
-    noted item carries NO stackable opcode — obj 1520 `cert_willow_logs`
-    is literally just `certlink` + `certtemplate`. The client stacks it
-    because ItemComposition.toNote() copies the note template (obj 799)
-    over the type and forces isStackable = 1. 4,642 obj ids in rev 239
-    are notes and NOT ONE of them sets opcode 11 / `stackable=yes`, so
-    testing that flag alone gives every note its own slot.
-
-    Primary source is server.obj_types — the binary decode_all_objs()
-    registry built at startup, which carries `stackable` (opcode 11)
-    and `certtemplate` (opcode 98) directly. The dump.obj text parse
-    stays as the fallback for a server booted without a decoded cache;
-    it applies the same two-part rule."""
     global _STACKABLE
     if _STACKABLE is not None:
         return _STACKABLE
@@ -336,78 +392,121 @@ def _stackable_ids(server):
     return _STACKABLE
 
 
-# ───────────────────────────────────────────────────────────────
-# Container operations  [rsmod: api/invtx (subset)]
-#
-# Every one takes the container explicitly, as rsmod's
-# Player.invAdd(inv, type, count) does. Content code calls these
-# instead of touching inv.slots.
-#
-# `server` is required only where stackability matters
-# (_stackable_ids needs dumps_loader); containers carry no server ref.
-# `session` is required only by inv_send, which needs somewhere to
-# write the packet.
-#
-# NOT IMPLEMENTED: stack == "never" (rsmod InvStackType.Never). No
-# container uses it, and what it should mean for an obj that is itself
-# stackable is a decision rather than a derivation. Anything that sets
-# it today will silently get "normal" behaviour.
-# ───────────────────────────────────────────────────────────────
+MAX_STACK_SIZE = 0x7FFFFFFF
+
+
+def _stack_slot(inv, obj_id, limit):
+    for slot in range(limit):
+        item = inv[slot]
+        if item and item[0] == obj_id and not item_meta(item):
+            return slot
+    return None
+
+
+def _stacks(inv, server, obj_id):
+    return inv.stack == "always" or obj_id in _stackable_ids(server)
+
 
 def inv_add(inv, server, obj_id, count=1, *, meta=None, slot_limit=None):
-    """Add item(s) to a container. Stackables merge into an existing
-    stack (or claim one free slot); non-stackables take one slot each.
-    Returns the number actually added (0 if full).
-    slot_limit bounds the usable prefix of a fixed-size inventory.
-    Does NOT send — call inv_send() after a batch of changes.
-
-    A container with stack == "always" merges everything regardless of
-    the obj's own flag — rsmod InvEdits.kt gives the bank
-    InvStackType.Always, and Inventory.count() reads
-    `singleStack = type.stack == Always || objType.isStackable`.
-    Inert until INV_STACK has an entry."""
     limit = inv.size if slot_limit is None else min(inv.size, slot_limit)
-    if limit <= 0:
+    if count <= 0 or limit <= 0 or (meta and count != 1):
         return 0
-    if meta:
-        free = inv.first_free(limit)
-        if free is None or count != 1:
+    if not meta and _stacks(inv, server, obj_id):
+        slot = _stack_slot(inv, obj_id, limit)
+        if slot is not None:
+            count = min(count, MAX_STACK_SIZE - inv[slot][1])
+            if count <= 0:
+                return 0
+            inv[slot] = (obj_id, inv[slot][1] + count)
+            return count
+        slot = inv.first_free(limit)
+        if slot is None:
             return 0
-        inv[free] = item_stack(obj_id, count, meta)
-        return count
-    if inv.stack == "always" or obj_id in _stackable_ids(server):
-        for i in range(limit):
-            slot = inv[i]
-            if slot is not None and slot[0] == obj_id and not item_meta(slot):
-                inv[i] = (obj_id, slot[1] + count)
-                return count
-        free = inv.first_free(limit)
-        if free is None:
-            return 0
-        inv[free] = (obj_id, count)
+        count = min(count, MAX_STACK_SIZE)
+        inv[slot] = (obj_id, count)
         return count
     placed = 0
-    for _ in range(count):
-        free = inv.first_free(limit)
-        if free is None:
-            break
-        inv[free] = (obj_id, 1)
-        placed += 1
+    for slot in range(limit):
+        if inv[slot] is None:
+            inv[slot] = item_stack(obj_id, 1, meta)
+            placed += 1
+            if placed == count:
+                break
     return placed
 
 
-def inv_remove(inv, obj_id, count=1):
-    """Remove up to `count` of an item. Drains stacks partially and
-    clears emptied slots. Returns the number actually removed."""
+def inv_slots_missing(inv, server, items):
+    needed = 0
+    stacks = set()
+    for item in items:
+        obj_id, count = item
+        if item_meta(item) or not _stacks(inv, server, obj_id):
+            needed += count
+        elif obj_id not in stacks:
+            stacks.add(obj_id)
+            if _stack_slot(inv, obj_id, inv.size) is None:
+                needed += 1
+    return max(0, needed - inv.free_space())
+
+
+def inv_plan_removal(inv, costs, *, slot=None):
+    planned = inv.copy()
+    for obj_id, count in costs:
+        if count <= 0 or inv_remove(planned, obj_id, count, slot=slot) != count:
+            return None
+    return planned
+
+
+class ExchangeResult(Enum):
+    """Only success is truthy for callers that need no refusal detail."""
+    SUCCESS = auto()
+    MISSING_INPUT = auto()
+    NO_SPACE = auto()
+
+    def __bool__(self):
+        return self is ExchangeResult.SUCCESS
+
+
+class ExchangePlan(NamedTuple):
+    result: ExchangeResult
+    inventory: Inv | None
+
+
+def inv_plan_exchange(inv, server, costs, outputs, *, slot=None) -> ExchangePlan:
+    """Only a complete exchange exposes a copy that can be applied."""
+    planned = inv_plan_removal(inv, costs, slot=slot)
+    if planned is None:
+        return ExchangePlan(ExchangeResult.MISSING_INPUT, None)
+    for item in outputs:
+        obj_id, count = item
+        if count <= 0 or inv_add(planned, server, obj_id, count, meta=item_meta(item)) != count:
+            return ExchangePlan(ExchangeResult.NO_SPACE, None)
+    return ExchangePlan(ExchangeResult.SUCCESS, planned)
+
+
+def inv_add_all(inv, server, items):
+    planned = inv_plan_exchange(inv, server, (), items).inventory
+    if planned is None:
+        return False
+    inv.apply(planned)
+    return True
+
+
+def inv_remove(inv, obj_id, count=1, *, slot=None):
+    """Remove up to count, confined to the specified slot when given."""
+    if slot is not None and not 0 <= slot < len(inv):
+        return 0
+    indices = range(len(inv)) if slot is None else (slot,)
     left = count
-    for i, slot in enumerate(inv):
+    for index in indices:
         if left <= 0:
             break
-        if slot is None or slot[0] != obj_id:
+        item = inv[index]
+        if item is None or item[0] != obj_id or item[1] <= 0:
             continue
-        take = min(slot[1], left)
-        remaining = slot[1] - take
-        inv[i] = item_stack(obj_id, remaining, item_meta(slot)) if remaining > 0 else None
+        take = min(item[1], left)
+        remaining = item[1] - take
+        inv[index] = item_stack(obj_id, remaining, item_meta(item)) if remaining else None
         left -= take
     return count - left
 
@@ -424,15 +523,7 @@ def inv_has(inv, obj_id, count=1):
 
 
 def inv_has_space(inv, server, obj_id, count=1):
-    """True if inv_add(inv, server, obj_id, count) would fully fit:
-    stackables need an existing stack OR one free slot; non-stackables
-    need `count` free slots. Mirrors inv_add's always-stack rule."""
-    free = inv.free_space()
-    if inv.stack == "always" or obj_id in _stackable_ids(server):
-        if any(slot is not None and slot[0] == obj_id for slot in inv):
-            return True
-        return free >= 1
-    return free >= count
+    return inv_plan_exchange(inv, server, (), [(obj_id, count)]).inventory is not None
 
 
 def _transmitted(session):
@@ -446,21 +537,6 @@ def _transmitted(session):
 
 
 def inv_send(session, inv, force_full=False, other=False):
-    """Send a container: full on the first transmit, changed slots
-    after.  [rsmod Player.startInvTransmit / Inventory.modifiedSlots]
-
-    Driven by Inv.modified.  Nothing outside this module writes
-    Inv.slots, and all three writes here mark, so the record is
-    complete.
-
-    An empty modified set on an already-transmitted container sends
-    FULL, not nothing.  bank.py's four 'rsmod resendSlot — resync'
-    sites (1314, 1590, 2259, 2395) reject a client action WITHOUT
-    mutating anything — their job is to overwrite what the client drew
-    speculatively, and a partial carrying zero slots would leave it
-    wrong with nothing logged anywhere.  The DEBUG line names any hot
-    path worth converting to an explicit slot mark later.
-    """
     from api.player_output.output import _send_inv, _send_inv_partial
     sent = _transmitted(session)
     slots = sorted(inv.modified)
@@ -476,13 +552,13 @@ def inv_send(session, inv, force_full=False, other=False):
     inv.clear_modified()
 
 
-def inv_send_stop(session, inv):
-    """Tell the client to stop listening to a container and drop its
-    cached copy.  [rsmod Player.stopInvTransmit]
+def inv_refresh(session, inv):
+    if inv.inv_id in _transmitted(session):
+        inv_send(session, inv)
 
-    Forget the previous transmit so the next inv_send sends a full
-    snapshot even if only one slot changed.
-    """
+
+def inv_send_stop(session, inv, *, notify=True):
     from api.player_output.output import _send_inv_stop
     _transmitted(session).discard(inv.inv_id)
-    _send_inv_stop(session, inv.inv_id)
+    if notify:
+        _send_inv_stop(session, inv.inv_id)

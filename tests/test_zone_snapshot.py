@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from api.instances.zone_snapshot import encode_zone_snapshot
-from api.sailing.boat_scene import build_deck_loc_packets, _place_deck_locs
+from api.sailing.boat_scene import build_deck_loc_packets, place_deck_locs
 from content.skills.sailing import sailing_shipyard
 from content.skills.sailing.sailing_defs import DeckLoc
 from api.sailing.facility_definitions import (
@@ -68,7 +68,7 @@ class ZoneSnapshotTests(unittest.TestCase):
         session = SimpleNamespace(varps=Mock())
         session.varps.get_varbit.side_effect = [1, 0]
         with patch("api.sailing.boat_scene.toggle_facility_collision") as collision:
-            placements = _place_deck_locs(session, self.region, boat, 2, definitions)
+            placements = place_deck_locs(session, self.region, boat, 2, definitions)
         self.assertEqual(placements, (DeckLoc(127, 6403, 67, 1, 10, 1, 15),))
         collision.assert_called_once_with(session, placements[0])
 

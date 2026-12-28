@@ -1,25 +1,17 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState
 from api.combat.combat_scripts.combat_pvn import _registry_weapon_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.parsers.entity_defs import _parse_config_dump
 from content.items import scythe_of_vitur as scythe
 from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv, inv_count
 from engine.game.item import item_meta, item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class ScytheOfViturTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class ScytheOfViturTests(WeaponTestCase):
     def setUp(self):
         self.registry = WeaponRegistry()
         self.bus = EventBus()
@@ -67,11 +59,11 @@ class ScytheOfViturTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in roll.call_args_list], [47, 23, 11])
         self.assertEqual([(hit.damage, hit.delay, hit.target_life) for hit in self.player.combat.pending_hits],
                          [(47, 1, (target, 3)), (13, 1, (target, 3)), (0, 1, (target, 3))])
-        self.assertEqual(target.retaliate_queue, [(3, 101)])
+        self.assertEqual(target.retaliate_queue, [(self.player.combat.identity, 101)])
         self.assertEqual(self.player.worn[3][0], 25738)
         self.assertEqual(item_meta(self.player.worn[3]), {"copy": 2})
         self.assertEqual(anim.call_args.args[2], 8056)
-        self.assertEqual(self.player.combat.action_delay, 105)
+        self.assertEqual(self.player.action_delay, 105)
         refresh.assert_called_once()
 
     def test_cleave_uses_each_victims_roll_and_only_the_forward_arc(self):
@@ -112,7 +104,8 @@ class ScytheOfViturTests(unittest.TestCase):
         inv[:4] = [(22486, 1), (565, 600), (22446, 1), (22447, 2)]
         module = "content.items.scythe_of_vitur."
         with (patch(module + "mesbox") as box, patch(module + "count_dialog") as prompt,
-              patch(module + "item_statement") as item_box, patch(module + "choice_dialog") as choices,
+              patch("api.player_output.ui_api.count_dialog") as charge,
+              patch(module + "item_statement") as item_box, patch("api.player_output.dialogs.choice_dialog") as choices,
               patch(module + "inv_send"), patch(module + "_flush_varps"),
               patch("engine.game.inv._stackable_ids", return_value={565, 22447})):
             self.assertTrue(self.bus.publish("loc_op2", 32985, session=self.player))
@@ -123,7 +116,7 @@ class ScytheOfViturTests(unittest.TestCase):
 
             self.assertTrue(self.bus.publish("loc_u", 32654, session=self.player, info={"sub": 0, "obj": 22486}))
             item_box.call_args.args[3]()
-            prompt.call_args.args[2](2)
+            charge.call_args.args[2](2)
             self.assertEqual(inv[0][0], 22325)
             self.assertEqual(scythe.charges(inv[0]), 200)
             self.assertEqual(scythe.well_sets(self.player), 1)

@@ -11,6 +11,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
+from config import require_cache_snapshot
+
 from api.combat.combat_weapon.special_attack_types import SpecType
 
 
@@ -32,8 +34,7 @@ class SpecialAttackDefinitions:
 def load_special_attack_definitions() -> SpecialAttackDefinitions:
     with SPECIAL_ATTACKS_PATH.open(encoding="utf-8") as source:
         data = json.load(source)
-    if (data["revision"], data["cache"]) != (243, 2796):
-        raise ValueError("Special attack definitions require revision 243/cache 2796")
+    require_cache_snapshot(data, "Special attack definitions")
 
     profiles = {}
     for row in data["profiles"]:

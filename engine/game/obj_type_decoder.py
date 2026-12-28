@@ -6,7 +6,6 @@ from __future__ import annotations
 import logging
 import struct
 from dataclasses import dataclass, field
-from typing import Optional
 
 logger = logging.getLogger("rsprox.obj_type_decoder")
 
@@ -57,8 +56,6 @@ class ObjTypeData:
     iop: dict = field(default_factory=dict)   # {0: "Wear", 1: "Drop", ...}
     # params — the key field for equipment identification
     params: dict = field(default_factory=dict)  # {int_key: int_or_str}
-    # sym name — populated after load by marrying with entity_defs
-    sym_name: str = ""
     bronzeman: bool = False
     holding_whitelist: tuple[int, ...] = ()
 
@@ -295,40 +292,16 @@ def decode_obj(obj_id: int, data: bytes) -> ObjTypeData:
     return t
 
 
-# ---------------------------------------------------------------------------
-# Bulk decoder
-# ---------------------------------------------------------------------------
-
 def decode_all_objs(cache) -> dict[int, ObjTypeData]:
-    """Decode all OBJ types from the binary cache.
+    from api.cache.cache_store import ArchiveIndex, read_group_files
 
-    Args:
-        cache: CacheStore instance with read_group() method.
-
-    Returns:
-        {obj_type_id: ObjTypeData} for every OBJ in the cache.
-    """
-    from api.cache.cache_store import (
-        ArchiveIndex, decompress, split_group_files,
-    )
-
-    idx = ArchiveIndex.parse(cache, JS5_CONFIG_ARCHIVE)
-    file_ids = idx.group_file_ids.get(JS5_OBJ_GROUP, [])
-    if not file_ids:
-        logger.warning("No OBJ files found in JS5 config archive")
+    index = ArchiveIndex.parse(cache, JS5_CONFIG_ARCHIVE)
+    try:
+        files = read_group_files(cache, JS5_CONFIG_ARCHIVE, index, JS5_OBJ_GROUP)
+    except ValueError as error:
+        logger.error("Cannot load OBJ types: %s", error)
         return {}
 
-    raw = cache.read_group(JS5_CONFIG_ARCHIVE, JS5_OBJ_GROUP)
-    if raw is None:
-        logger.error("Failed to read OBJ config group from cache")
-        return {}
-
-    data = decompress(raw)
-    if not data:
-        logger.error("Failed to decompress OBJ config group")
-        return {}
-
-    files = split_group_files(data, file_ids)
     result = {}
     errors = 0
     equippable = 0
@@ -349,108 +322,3 @@ def decode_all_objs(cache) -> dict[int, ObjTypeData]:
         f"({equippable} equippable, {errors} errors)"
     )
     return result
-
-
-# ---------------------------------------------------------------------------
-# Combat stat param IDs (from cache param mapping, verified against wiki)
-# ---------------------------------------------------------------------------
-
-PARAM_ASTAB = 0         # attack stab
-PARAM_ASLASH = 1        # attack slash
-PARAM_ACRUSH = 2        # attack crush
-PARAM_AMAGIC = 3        # attack magic
-PARAM_ARANGE = 4        # attack ranged
-PARAM_DSTAB = 5         # defence stab
-PARAM_DSLASH = 6        # defence slash
-PARAM_DCRUSH = 7        # defence crush
-PARAM_DMAGIC = 8        # defence magic
-PARAM_DRANGE = 9        # defence ranged
-PARAM_STR = 10          # melee strength
-PARAM_PRAYER = 11       # prayer bonus
-PARAM_RSTR = 13         # ranged strength
-PARAM_ASPEED = 14       # attack speed (ticks)
-PARAM_MDMG = 299        # magic damage (percent)
-
-
-# ---------------------------------------------------------------------------
-# Enum decoder — reads key→value maps from JS5 archive 2, group 8
-# ---------------------------------------------------------------------------
-
-JS5_ENUM_GROUP = 8
-
-
-def decode_enum(cache, enum_id: int) -> dict:
-    """Decode one enum from the binary cache.
-
-    Returns {int_key: int_or_str_value} for the enum's entries,
-    or empty dict if the enum doesn't exist.
-    """
-    from api.cache.cache_store import (
-        ArchiveIndex, decompress, split_group_files,
-    )
-
-    idx = ArchiveIndex.parse(cache, JS5_CONFIG_ARCHIVE)
-    file_ids = idx.group_file_ids.get(JS5_ENUM_GROUP, [])
-    if enum_id not in file_ids:
-        return {}
-
-    raw = cache.read_group(JS5_CONFIG_ARCHIVE, JS5_ENUM_GROUP)
-    if raw is None:
-        return {}
-
-    data = decompress(raw)
-    files = split_group_files(data, file_ids)
-    enum_data = files.get(enum_id)
-    if not enum_data:
-        return {}
-
-    entries = {}
-    pos = 0
-    while pos < len(enum_data):
-        op = enum_data[pos]; pos += 1
-        if op == 0:
-            break
-        if op == 1:                             # inputtype (u8, skip)
-            pos += 1
-        elif op == 2:                           # outputtype (u8, skip)
-            pos += 1
-        elif op == 3:                           # default string
-            end = enum_data.index(0, pos)
-            pos = end + 1
-        elif op == 4:                           # default int
-            pos += 4
-        elif op == 5:                           # string entries
-            count = (enum_data[pos] << 8) | enum_data[pos + 1]; pos += 2
-            for _ in range(count):
-                key = struct.unpack_from(">i", enum_data, pos)[0]; pos += 4
-                end = enum_data.index(0, pos)
-                entries[key] = enum_data[pos:end].decode("cp1252", errors="replace")
-                pos = end + 1
-        elif op == 6:                           # int entries
-            count = (enum_data[pos] << 8) | enum_data[pos + 1]; pos += 2
-            for _ in range(count):
-                key = struct.unpack_from(">i", enum_data, pos)[0]; pos += 4
-                entries[key] = struct.unpack_from(">i", enum_data, pos)[0]; pos += 4
-        else:
-            logger.warning(f"Enum {enum_id}: unknown opcode {op}")
-            break
-
-    return entries
-
-
-# ---------------------------------------------------------------------------
-# Special attack energy — enum 906
-# ---------------------------------------------------------------------------
-
-ENUM_SPEC_ENERGY = 906
-
-
-def load_spec_energy(cache) -> dict[int, int]:
-    """Load special attack energy costs from the cache.
-
-    Returns {obj_id: energy_cost} where energy is in tenths of percent
-    (500 = 50%). Items not in the dict have no special attack.
-    """
-    raw = decode_enum(cache, ENUM_SPEC_ENERGY)
-    # Filter out the default (-1) and keep only real entries
-    return {k: v for k, v in raw.items() if v >= 0}

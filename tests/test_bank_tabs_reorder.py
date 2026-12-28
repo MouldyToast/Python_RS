@@ -1,27 +1,17 @@
 """Bank tab selection, relocation and reordering via real rev243 input dispatch."""
-from pathlib import Path
-from types import SimpleNamespace
-import unittest
-from unittest.mock import Mock, patch
 
 from api.bank import bank_storage, bank_transactions
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
-from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from api.player_output.ui_api import if_close
-from api.script import script_dsl
-from content.interfaces.bank import bank, bank_side_ops, bank_controls, deposit_box
+from content.interfaces.bank import bank_side_ops, bank_controls, deposit_box
 from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_INVENTORY, INV_WORN, _get_inv, get_inv, inv_send
+from engine.game.inv import INV_BANK, INV_INVENTORY, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
 from net.protocol import encode_if_set_events, encode_inv_partial, encode_varp
 from net.state_codecs import encode_inv_full
 from net.social_codecs import game_message
+from tests.bank_fixture import BankGridTestCase, clicked_item
 
 COINS = (995, 17)
 SHARK = (385, 1)
@@ -36,74 +26,30 @@ SEARCH = (12, 42)
 EXT_MAIN = 1428
 
 
-class BankTabsReorderTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        cls.loader = DumpsLoader(root).load()
-        objs = _parse_config_dump(root / "config/dump.obj")
-        cls.server = SimpleNamespace(
-            entity_defs=SimpleNamespace(objs=objs, objs_by_sym={
-                obj.sym_name: obj for obj in objs.values() if obj.sym_name}),
-            combat_system=None,
-        )
-        cls.store = VarbitStore()
-        cls.store.load_names(root)
-        by_name = {name: id for id, name in cls.store.varp_names.items()}
-        for id, definition in _parse_config_dump(root / "config/dump.varbit").items():
-            raw = definition.raw
-            if raw.get("basevar") in by_name and "startbit" in raw and "endbit" in raw:
-                cls.store.defs[id] = (by_name[raw["basevar"]], int(raw["startbit"]),
-                                      int(raw["endbit"]))
-
+class BankTabsReorderTests(BankGridTestCase):
     def setUp(self):
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.loader, None)
-        self.bus = EventBus()
-        self.server = SimpleNamespace(**vars(self.__class__.server), bus=self.bus)
-        bank.BankOpenScript().startup(self.bus, self.server)
-        self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
-        self.player = Player(username="BankTabsTester", varps=PlayerVarps(self.store))
-        self.player.bank_capacity = 62
-        self.player.ui = InterfaceState()
-        self.player.current_toplevel = 161
-        self.output = []
-        self.player.packet_writer = Mock()
-        self.player.packet_writer.send_raw.side_effect = (
-            lambda prot, payload, context: self.output.append((prot, bytes(payload))) or b""
-        )
-        self.player.writer = Mock()
-        self.bank = get_inv(self.player, INV_BANK)
-        self.backpack = _get_inv(self.player)
-        self.worn = get_inv(self.player, INV_WORN)
+        super().setUp()
         self.seed([COINS], [])
-
-    def seed(self, entries, sizes, selected=0, capacity=62):
-        self.bank[:] = entries + [None] * (self.bank.size - len(entries))
-        for tab in range(1, 10):
-            bank_storage.set_tab_size(self.player, tab, sizes[tab - 1] if tab <= len(sizes) else 0)
-        self.player.bank_capacity = capacity
-        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, selected)
-        bank.open_bank(self.player, self.server)
-        _flush_varps(self.player)
-        self.open_output = list(self.output)
-        self.output.clear()
-
-    def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
-        PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
 
     def flush(self):
         _flush_varps(self.player)
         self.output.clear()
 
-    def drag(self, src, dst, source, target, obj=-1, target_obj=-1):
+    def drag(self, src, dst, source, target, obj=None, target_obj=None):
+        def item(component, slot):
+            if component == TABS or (component == GRID and slot >= self.bank.size):
+                return -1
+            return clicked_item(self.bank if component == GRID else self.backpack, slot)
+
+        if obj is None:
+            obj = item(src, source)
+        if target_obj is None:
+            target_obj = item(dst, target)
         key = EventBus.compose_key((src[0] << 16) | src[1], (dst[0] << 16) | dst[1])
         self.assertTrue(self.bus.contains("if_drag", key))
-        PlayerInputProcess._handle_if_buttond(self.input, self.player, dict(
+        PlayerInputProcess._handle_component_pair(self.input, self.player, dict(
             sel_interface=src[0], sel_component=src[1], sel_sub=source, sel_obj=obj,
-            tgt_interface=dst[0], tgt_component=dst[1], tgt_sub=target, tgt_obj=target_obj))
+            tgt_interface=dst[0], tgt_component=dst[1], tgt_sub=target, tgt_obj=target_obj), "if_drag")
 
     def tabs(self):
         return [bank_storage.tab_size(self.player, t) for t in range(1, 10)]
@@ -163,6 +109,34 @@ class BankTabsReorderTests(unittest.TestCase):
         self.assertEqual(self.player.varps.get_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES), 1)
         self.assertEqual(self.output, [encode_varp(parent, self.player.varps.get_varp(parent), "")[:2]])
         self.assert_layout([COINS, SHARK], [1, 1])
+
+    def test_bank_open_and_tab_moves_preserve_independent_equal_charge_copies(self):
+        first, second, third = [item_stack(4151, 1, {"charges": 5}) for _ in range(3)]
+        self.seed([None, first, second, None, third, SHARK], [3, 2])
+        self.assert_layout([first, second, third, SHARK], [2, 1])
+        self.assertIs(self.bank[0], first)
+        self.assertIs(self.bank[1], second)
+        self.assertIs(self.bank[2], third)
+        self.drag(TABS, TABS, 12, 11)
+        self.assertIs(self.bank[0], third)
+        self.assertIs(self.bank[1], first)
+        self.assertIs(self.bank[2], second)
+        self.click(TABS, op=6, sub=11)
+        self.assert_layout([first, second, SHARK, third], [2])
+        self.assertIs(self.bank[3], third)
+        item_meta(third)["charges"] = 1
+        self.assertEqual([item_meta(self.bank[i])["charges"] for i in (0, 1, 3)], [5, 5, 1])
+
+    def test_insert_between_equal_charge_copies_keeps_each_instance(self):
+        first, second = [item_stack(4151, 1, {"charges": 5}) for _ in range(2)]
+        self.seed([SHARK, first, second], [3])
+        self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
+        self.flush()
+        self.drag(GRID, GRID, 0, 2)
+        self.assertIs(self.bank[0], first)
+        self.assertIs(self.bank[1], second)
+        self.assertEqual(self.bank[2], SHARK)
+        self.assert_bank_update([0, 2])
 
     def test_collapse_tab_moves_its_block_into_main_and_resets_invalid_selection(self):
         self.seed([COINS, SHARK, SWORD, LOBSTER, (1277, 1)], [2, 1, 1], selected=3)
@@ -242,11 +216,11 @@ class BankTabsReorderTests(unittest.TestCase):
         expected = encode_inv_full(INV_BANK, self.bank)[:2]
         for src, dst, a, b in ((GRID, GRID, 0, 1), (GRID, GRID, 3, 2),
                                 (GRID, TABS, 0, 11), (GRID, GRID, 0, EXT_MAIN+1),
-                                (GRID, TABS, 3, 13), (GRID, GRID, -1, EXT_MAIN)):
+                                (GRID, TABS, 3, 13)):
             self.drag(src, dst, a, b)
             self.assertEqual(self.output, [expected])
             self.output.clear()
-        for a, b in ((-1, 0), (0, -1), (0, 0), (0, EXT_MAIN+10)):
+        for a, b in ((-1, EXT_MAIN), (-1, 0), (0, -1), (0, 0), (0, EXT_MAIN+10)):
             self.drag(GRID, GRID, a, b)
             self.assertEqual(self.output, [])
         self.assert_layout([COINS, SHARK, LOBSTER], [1, 1])
@@ -282,7 +256,7 @@ class BankTabsReorderTests(unittest.TestCase):
         for comp in (SIDE, WORN_SIDE, deposit_box.COMP_BOX_INVENTORY):
             with self.subTest(comp=comp):
                 if comp == deposit_box.COMP_BOX_INVENTORY:
-                    deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+                    deposit_box.open_deposit_box(self.player, self.server)
                 self.backpack[0], self.backpack[2] = SWORD, SHARK
                 inv_send(self.player, self.backpack)
                 bank_side_ops.refresh_side_ops(self.player, self.server)
@@ -302,3 +276,32 @@ class BankTabsReorderTests(unittest.TestCase):
                 self.output.clear()
                 self.drag(comp, comp, 0, self.backpack.size)
                 self.assertEqual(self.output, [])
+
+    def test_icon_drops_validate_graphics_text_new_tab_and_extended_targets(self):
+        self.seed([PLACEHOLDER, SHARK, SWORD], [1, 1])
+        for src, dst, source, target, item, target_item in (
+            (GRID, TABS, 2, 11, 995, 15469),
+            (GRID, TABS, 2, 11, 1323, 385),
+            (GRID, TABS, 2, 14, 1323, -1),
+            (GRID, GRID, 2, EXT_MAIN + 1, 1323, 385),
+            (GRID, GRID, 2, EXT_MAIN + 3, 1323, -1),
+            (GRID, GRID, 2, EXT_MAIN + 1, 995, -1),
+            (TABS, TABS, 11, 12, 995, 385),
+            (TABS, TABS, 11, 12, 15469, 995),
+        ):
+            with self.subTest(src=src, dst=dst, target=target, item=item, target_item=target_item):
+                self.drag(src, dst, source, target, item, target_item)
+                self.assert_layout([PLACEHOLDER, SHARK, SWORD], [1, 1])
+                self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
+                self.output.clear()
+        self.drag(TABS, TABS, 11, 12, 15469, 385)
+        self.assert_layout([SHARK, PLACEHOLDER, SWORD], [1, 1])
+        self.drag(GRID, GRID, 2, EXT_MAIN + 1, 1323, 6512)
+        self.assert_layout([SHARK, SWORD, PLACEHOLDER], [2, 1])
+
+    def test_grid_to_icon_requires_the_target_grant(self):
+        self.seed([COINS, SHARK], [])
+        self.player.ui.set_events(*TABS, 11, 11, IfEvent.Op1)
+        self.drag(GRID, TABS, 1, 11)
+        self.assert_layout([COINS, SHARK])
+        self.assertEqual(self.output, [])

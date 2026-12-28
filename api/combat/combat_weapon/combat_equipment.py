@@ -18,6 +18,7 @@ __all__ = [
     "PARAM_ADDITIVE_RANGED_STRENGTH",
     "PARAM_ATTACKRANGE",
     "PARAM_ATTACKRATE",
+    "PARAM_WEAR_OP_INDEX",
     "PARAM_ATTACK_CRUSH",
     "PARAM_ATTACK_MAGIC",
     "PARAM_ATTACK_RANGED",
@@ -57,7 +58,6 @@ __all__ = [
     "WORN_SLOT_COMPONENTS_FALLBACK",
     "WeaponFx",
     "worn_bonuses",
-    "inventory_events_mask",
     "magic_damage_bonus_base",
     "offensive_magic_bonus",
     "offensive_magic_bonus_raw",
@@ -140,6 +140,7 @@ PARAM_ATTACKRANGE = 13      # vanilla dump.obj attack-range param
                             # (shortbow param_13=7, tumekens_shadow
                             # param_13=8, matching live ranges)
 PARAM_ATTACKRATE = 14
+PARAM_WEAR_OP_INDEX = 148
 PARAM_DEATH_DROP = 46
 PARAM_MAGIC_STRENGTH = 65
 PARAM_MAGIC_DAMAGE = 299    # ITEM magic damage in 0.1% units (occult
@@ -217,15 +218,6 @@ CATEGORY_STANCES = {
 # inventory items is SHIFTED relative to the item's iop index.
 BUTTON_OP_TO_HELD_OP = {2: 1, 3: 2, 4: 3, 6: 4, 7: 5}
 BUTTON_OP_EXAMINE = 10
-
-# rsmod InvOpenScript.onInvOpen — the exact IF_SETEVENTS event set for
-# inventory:items (149:0) subs 0..27.
-def inventory_events_mask(IfEvent):
-    return (IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op6
-            | IfEvent.Op7 | IfEvent.Op10
-            | IfEvent.TgtObj | IfEvent.TgtNpc | IfEvent.TgtLoc
-            | IfEvent.TgtPlayer | IfEvent.TgtInv | IfEvent.TgtCom
-            | IfEvent.Depth1 | IfEvent.DragTarget | IfEvent.Target)
 
 # wornitems (387) wearpos -> component child, from cache enum 2775:
 WORN_SLOT_COMPONENTS_FALLBACK = {

@@ -1,3 +1,4 @@
+from engine.world import current_world
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -8,6 +9,9 @@ from content.skills.sailing.sailing_static_ships import ZENITH
 from content.skills.sailing import sailing_gangplank as gangplank
 from api.sailing.boat_collision import BoatHull
 from engine.events.event_bus import EventBus
+from engine.game.movement import occupy_player_tile
+from engine.routefinder.collision_flags import BLOCK_NPCS
+from engine.routefinder.collision_map import CollisionFlagMap
 from api.sailing.boat import BoatState
 from api.sailing.boarding import attach_deck
 from api.sailing.boat_manager import BoatRecord, integrate_boats
@@ -23,8 +27,27 @@ class StaticShipOptionTests(unittest.TestCase):
         self.boat = BoatRecord(1024, pose, None, region, 9, 2, 4, b"", None, lambda _: ())
         self.ship = ships.StaticShip(ZENITH, self.boat)
         self.bus = EventBus()
-        self.enterContext(patch.object(ships, "_ships", {1024: self.ship}))
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", {1024: self.boat}))
+        self.enterContext(patch.object(current_world(), "static_ships", {1024: self.ship}))
+        self.enterContext(patch.object(current_world(), "live_boats", {1024: self.boat}))
+
+    def test_board_and_leave_move_occupancy_to_deck_not_root_anchor(self):
+        player = self.session
+        player.player_info_state = Mock()
+        collision = player._collision_ref = CollisionFlagMap()
+        shore = player.cur_x, player.cur_z, player.cur_level
+        dx, dz, level = self.ship.spec.boarding_tile
+        deck = self.boat.region.base_x + dx, self.boat.region.base_z + dz, level
+        anchor = 3054, 3193, 0
+        for tile in (shore, deck, anchor):
+            collision.set(*tile, 0)
+        occupy_player_tile(player)
+        self.assertIsNone(ships.board(player, self.ship))
+        self.assertEqual(collision.get(*shore), 0)
+        self.assertEqual(collision.get(*anchor), 0)
+        self.assertEqual(collision.get(*deck), BLOCK_NPCS)
+        self.assertTrue(ships.leave(player))
+        self.assertEqual(collision.get(*deck), 0)
+        self.assertEqual(collision.get(*shore), BLOCK_NPCS)
 
     def test_option_rejects_untracked_reused_private_and_unreachable_entities(self):
         board = self.enterContext(patch.object(ships, "board"))
@@ -82,7 +105,7 @@ class StaticShipOptionTests(unittest.TestCase):
         owner = SimpleNamespace(username="Owner")
         region = SimpleNamespace(base_x=6200, base_z=40)
         moving = BoatRecord(1025, state, owner, region, 0, 1, 1, b"", None, lambda _: ())
-        self.enterContext(patch("api.sailing.boat_manager._live_boats",
+        self.enterContext(patch.object(current_world(), "live_boats",
                                 {1024: self.boat, 1025: moving}))
         attach_deck(owner, moving, steering=state)
         owner.build_center_x, owner.build_center_z = 3054, 3193
@@ -118,7 +141,7 @@ class StaticShipOptionTests(unittest.TestCase):
         region = SimpleNamespace(base_x=6200, base_z=40)
         origin = BoatRecord(1025, state, session, region, 0, 1, 1, b"", None, lambda _: ())
         live = {1024: self.boat, 1025: origin}
-        self.enterContext(patch("api.sailing.boat_manager._live_boats", live))
+        self.enterContext(patch.object(current_world(), "live_boats", live))
         self.enterContext(patch.object(ships, "telejump"))
         attach_deck(session, origin, steering=state)
         tracker = session.we_tracker

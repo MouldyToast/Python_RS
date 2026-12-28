@@ -4,7 +4,7 @@ import test from "node:test";
 import { cameraView } from "../web/camera.js";
 import { WorldEntity } from "../web/game/worldview/WorldEntity.js";
 import { WorldEntityAnimator } from "../web/render/WorldEntityAnimator.js";
-import { clearWorldEntityOverlays, loadWorldEntityScene } from "../web/render/render/worldEntity.js";
+import { clearWorldEntityLocs, clearWorldEntityOverlays, loadWorldEntityScene } from "../web/render/render/worldEntity.js";
 import { getWorldEntityMovement, projectDeckToWorld } from "../web/render/render/worldEntityMotion.js";
 import { WorldEntityType } from "../web/rs/config/worldentitytype/WorldEntityType.js";
 
@@ -103,11 +103,13 @@ test("sailing keeps the server movement rate across render frames and consumes e
 test("deck rebuilds keep the resident mesh until the newest worker result is published", async () => {
     const view = {id: 5, configId: 1, baseX: 6432, baseY: 32, templateChunks: [[[-1]], [[123]], [[-1]], [[-1]]]};
     const pending = [], released = [];
-    const host = {osrsClient: {}, worldEntityAnimator: new WorldEntityAnimator(), worldEntityOverlays: new Map(),
+    const host = {osrsClient: {}, getPlayerRawPlane: () => 0, worldEntityAnimator: new WorldEntityAnimator(), worldEntityOverlays: new Map(),
         worldEntityLocs: new Map()};
     const context = {
+        layers: new Map([[5, 1]]),
         workerPool: {queueLoad(kind, payload, signal) {
             assert.equal(kind, "instance-terrain");
+            assert.deepEqual([...payload.loadedTextureIds], [5]);
             assert.deepEqual([payload.instance.regionX, payload.instance.regionY], [804, 4]);
             assert.equal(payload.instance.templateChunks[1][6][6], 123);
             assert.equal(payload.instance.templateChunks[1][6][7], -1);
@@ -116,12 +118,13 @@ test("deck rebuilds keep the resident mesh until the newest worker result is pub
         sceneryVars() {},
         installSquare(key, square, current, signal, destination) {
             assert.equal(destination.entityIndex, 5);
+            assert.equal(destination.mapData.get(key), square.name);
             destination.meshes.set(key, {name: square.name, delete() { released.push(square.name); }});
         },
         scheduleDraw() {},
     };
     const complete = (index, name) => pending[index].resolve({
-        squares: new Map([["100,0", {hasTemplate: true, name}]]),
+        squares: new Map([["100,0", {hasTemplate: true, name}]]), mapData: new Map([["100,0", name]]),
     });
     const start = async now => {
         const load = loadWorldEntityScene(host, view, context, now);
@@ -142,7 +145,22 @@ test("deck rebuilds keep the resident mesh until the newest worker result is pub
     complete(2, "latest");
     await latest.load;
     assert.deepEqual(released, ["initial"]);
-    clearWorldEntityOverlays(host, context);
+    const departing = await start(900);
+    clearWorldEntityLocs(host, 5);
+    assert.equal(pending[3].signal.aborted, true);
     assert.deepEqual(released, ["initial", "latest"]);
+    const replacement = loadWorldEntityScene(host, {...view, configId: 2}, context, 1200);
+    await Promise.resolve();
+    const overlay = host.worldEntityOverlays.get(5);
+    assert.equal(overlay.meshes, undefined);
+    assert.equal(overlay.sources, undefined);
+    complete(4, "replacement");
+    await replacement;
+    complete(3, "departed");
+    await departing.load;
+    assert.equal(overlay.sources.get("100,0").name, "replacement");
+    assert.equal(overlay.meshes.get("100,0").name, "replacement");
+    clearWorldEntityOverlays(host, context);
+    assert.deepEqual(released, ["initial", "latest", "replacement"]);
     assert.equal(host.worldEntityOverlays.has(5), false);
 });

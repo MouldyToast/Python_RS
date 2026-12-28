@@ -1,11 +1,14 @@
-"""Refuse the locked door operations catalogued by TSPS LockedDoors.plugin.js."""
-
 from api.player_output.dialogs import mesbox, npc_dialogue
+from api.player_output.ui_api import mes
 from engine.events.event_bus import PluginScript
 from engine.game.loc_world import _send_synth_sound
-from engine.game.player_queue import queue_action
+from engine.game.movement import action_position
+from engine.game.player_queue import cancel_action, queue_action
 
 from .door_data import DOOR_DATA
+
+
+_DOOR_REPLY = "locked_door_reply"
 
 
 class LockedDoors(PluginScript):
@@ -20,15 +23,10 @@ class LockedDoors(PluginScript):
             return
         request["handled"] = True
         session = request["session"]
-        origin = (session.cur_x, session.cur_z, session.cur_level)
-        token = object()
-        session.pending_locked_door = token
+        origin = action_position(session)
 
         def answer(player):
-            if getattr(player, "pending_locked_door", None) is not token:
-                return
-            player.pending_locked_door = None
-            if (player.cur_x, player.cur_z, player.cur_level) != origin:
+            if action_position(player) != origin:
                 return
             if entry.get("sound"):
                 _send_synth_sound(player, entry["sound"])
@@ -37,9 +35,10 @@ class LockedDoors(PluginScript):
             elif entry.get("box"):
                 mesbox(player, entry["message"], None)
             else:
-                request["dispatcher"].send_message(player, entry["message"])
+                mes(player, entry["message"])
 
         if entry.get("delay"):
-            queue_action(session, entry["delay"], answer)
+            queue_action(session, entry["delay"], answer, key=_DOOR_REPLY)
         else:
+            cancel_action(session, _DOOR_REPLY)
             answer(session)

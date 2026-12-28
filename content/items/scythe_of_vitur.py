@@ -1,5 +1,3 @@
-"""The Scythe of Vitur's hit sequence and charging, from TSPS."""
-
 import random
 
 from api.config import refs
@@ -12,14 +10,14 @@ from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.combat.method.impl.melee_combat_method import melee_rolls
 from api.inv_plugin.combat_equipment_ops import after_equipment_change
 from api.npc.combat_npc_defs import _ensure_npc_hp
-from api.player_output.dialogs import choice_dialog, item_statement, mesbox
+from api.player_output.dialogs import held_choice_dialog, item_statement, mesbox
 from api.player_output.output import _flush_varps, _play_npc_anim, _play_player_anim, _synth_sound
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import count_dialog, held_count_dialog, held_item_reply, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_loc, on_op_loc_u, on_op_worn
 from api.stats.stats import add_combat_xp
-from content.items.powered_staff import PRESET_TEXT, plain_amount, refund_resources, take_plain
+from content.items.powered_staff import PRESET_TEXT, plain_amount, take_plain
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_send
 from engine.game.item import item_meta, item_stack
 
 
@@ -73,7 +71,7 @@ def cleave_targets(world, session, primary):
     tiles = tuple((session.cur_x + x, session.cur_z + z)
                   for x, z in (_DIRECTIONS[(facing + offset) % 8] for offset in (-1, 0, 1)))
     targets = []
-    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level):
+    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, area=getattr(session, "private_area", None)):
         if npc.index == primary.index or npc.dead or (npc.max_hp > 0 and npc.hp <= 0):
             continue
         if not any(npc.cur_x <= x < npc.cur_x + npc.size and npc.cur_z <= z < npc.cur_z + npc.size
@@ -137,14 +135,10 @@ class ScytheOfVitur(MeleeWeapon):
             for damage in hits:
                 add_combat_xp(session, style, damage)
                 state.pending_hits.append(PendingHit(
-                    target_index=npc.index, damage=damage, delay=1,
-                    hit_type=HitType.MELEE, source_index=session.player_index,
-                    target_life=(npc, npc.spawn_generation),
+                    npc, damage=damage, delay=1,
+                    hit_type=HitType.MELEE,
                 ))
-            npc.retaliate_queue.append((session.player_index, tick + 1))
-            state.engaged_npcs.add(npc.index)
-            npc.aggressive_player = session.player_index
-            npc.last_combat = max(npc.last_combat, tick)
+            state.queue_npc_retaliation(npc, session.player_index, tick)
         return True
 
 
@@ -285,7 +279,7 @@ class ScytheOfViturPlugin(PluginScript):
             return
         inv = _get_inv(session)
         runes = sets * RUNES_PER_VIAL
-        if not refund_resources(inv, self.server, [(BLOOD_RUNE, runes), (NOTED_VIAL_OF_BLOOD, sets)]):
+        if not inv_add_all(inv, self.server, [(BLOOD_RUNE, runes), (NOTED_VIAL_OF_BLOOD, sets)]):
             mes(session, "You don't have enough inventory space.")
             return
         inv_send(session, inv)
@@ -316,15 +310,13 @@ class ScytheOfViturPlugin(PluginScript):
             self.lower_scythe(session, item)
             return
 
-        def select(option):
-            if not any(entry is item for entry in _get_inv(session)):
-                return
+        def select(_slot, option):
             if option == 1:
                 self.lower_scythe(session, item)
             elif option == 2:
                 self.offer_uncharge(session, item)
 
-        choice_dialog(session, "Select an option", ("Charge the scythe", "Uncharge the scythe"), select)
+        held_choice_dialog(session, item, "Select an option", ("Charge the scythe", "Uncharge the scythe"), select)
 
     def lower_scythe(self, session, item):
         if not scythe_room(item):
@@ -334,21 +326,21 @@ class ScytheOfViturPlugin(PluginScript):
             mesbox(session, "The well is empty.", None)
             return
 
-        def prompt():
-            if not any(entry is item for entry in _get_inv(session)):
-                return
+        def prompt(_slot):
             most = min(well_sets(session), scythe_room(item))
             if most:
-                count_dialog(session, f"How many sets of 100 charges do you wish to apply? (Up to {most:,})",
-                             lambda amount: self.apply_sets(session, item, amount))
+                held_count_dialog(session, item,
+                                  f"How many sets of 100 charges do you wish to apply? (Up to {most:,})",
+                                  lambda slot, amount: self.apply_sets(session, slot, amount))
 
-        item_statement(session, item[0], "You lower your scythe into the well...", prompt)
+        item_statement(session, item[0], "You lower your scythe into the well...",
+                       held_item_reply(session, item, prompt))
 
-    def apply_sets(self, session, item, requested):
+    def apply_sets(self, session, slot, requested):
         inv = _get_inv(session)
-        slot = next((index for index, entry in enumerate(inv) if entry is item), None)
+        item = inv[slot]
         sets = min(requested, well_sets(session), scythe_room(item))
-        if slot is None or sets < 1:
+        if sets < 1:
             return
         added = sets * CHARGES_PER_VIAL
         inv[slot] = updated = with_charges(item, charges(item) + added)
@@ -365,19 +357,25 @@ class ScytheOfViturPlugin(PluginScript):
         if well_sets(session) + sets > WELL_MAX_SETS:
             mesbox(session, "The well cannot hold any more charges.", None)
             return
+
+        def confirm(slot, option):
+            if option == 1:
+                self.uncharge_into_well(session, slot)
+
+        def prompt(_slot):
+            held_choice_dialog(session, item, "Select an option", ("Proceed", "Cancel"), confirm)
+
         item_statement(session, item[0],
                        f"If you uncharge your scythe into the well, {sets * CHARGES_PER_VIAL:,} charges "
-                       "will be added to the well.",
-                       lambda: choice_dialog(session, "Select an option", ("Proceed", "Cancel"),
-                                             lambda option: self.uncharge_into_well(session, item) if option == 1 else None))
+                       "will be added to the well.", held_item_reply(session, item, prompt))
 
     @staticmethod
-    def uncharge_into_well(session, item):
+    def uncharge_into_well(session, slot):
         inv = _get_inv(session)
-        slot = next((index for index, entry in enumerate(inv) if entry is item), None)
+        item = inv[slot]
         sets = charges(item) // CHARGES_PER_VIAL
         total = well_sets(session) + sets
-        if slot is None or not sets or total > WELL_MAX_SETS:
+        if not sets or total > WELL_MAX_SETS:
             return
         inv[slot] = updated = with_charges(item, 0)
         inv_send(session, inv)

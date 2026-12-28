@@ -1,3 +1,5 @@
+import { GraphicsDefaults } from "../../rs/config/defaults/GraphicsDefaults.js";
+import { SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { WorldMapArchiveRenderer } from "../../rs/map/WorldMapArchiveRenderer.js";
 
@@ -15,7 +17,10 @@ export class WorldMapTileJob {
             varManager: VarManager.fromSceneryVars({}),
             floorMaterialsLoader: state.floorMaterialsLoader,
             textureLoader: factory.getTextureLoader(),
-            loadMapScenes: () => state.minimapImageRenderer.getMapScenes(),
+            loadMapScenes: async () => {
+                const defaults = factory.indices[17] && await GraphicsDefaults.load(factory.createIndex(17));
+                return SpriteLoader.loadMapScenes(factory.createIndex(8), defaults);
+            },
             beforeRaster: async signal => {
                 do {
                     await new Promise(resolve => setTimeout(resolve, 0));

@@ -153,18 +153,6 @@ def notify_friends_login(session, players_dict):
             _send_friend_presence(session, other_name, world_id=WORLD_ID)
 
 
-def notify_friends_logout(session, players_dict):
-    """When `session` logs out, send an offline UPDATE_FRIENDLIST to
-    every other player who has `session.username` on their friend list."""
-    my_name = session.username
-    for other in players_dict.values():
-        if other is session or not getattr(other, "fully_ready", False):
-            continue
-        other_social = get_social(other)
-        if my_name.lower() in (k.lower() for k in other_social.friends):
-            _send_friend_presence(other, my_name, world_id=0)
-
-
 def _send_friend_presence(session, friend_name: str, world_id: int):
     """Push a single-entry UPDATE_FRIENDLIST (online or offline)."""
     _send(session, *wire.friends([friend_name], world_id, WORLD_NAME, OSRS_PLATFORM),
@@ -355,6 +343,7 @@ class SocialPlugin(PluginScript):
     pipeline binding."""
 
     def startup(self, bus, server):
+        self.server = server
         # Lifecycle hooks
         bus.subscribe_unbound("session_login", self._on_session_login)
         bus.subscribe_unbound("session_engine_login",
@@ -380,4 +369,14 @@ class SocialPlugin(PluginScript):
         notify_friends_login(session, players)
 
     def _on_logout(self, session, players):
-        notify_friends_logout(session, players)
+        name = session.username
+        for other in players.values():
+            if other is session or not other.fully_ready or not other.logged_in:
+                continue
+            if not any(friend.lower() == name.lower() for friend in get_social(other).friends):
+                continue
+            try:
+                _send_friend_presence(other, name, world_id=0)
+            except Exception:
+                logger.exception("Offline notification failed for %s", other.username)
+                self.server.logout_process.queue_logout(other, reason="friend_presence_error")

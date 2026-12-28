@@ -1,37 +1,4 @@
-"""
-types.py — merged combat-commons type/constant module (Merge 1 of the
-combat file consolidation, combat_file_audit_v6).
-
-Absorbs three former combat_commons modules plus the combat-animation
-constants from the dissolved api/npc/npc_death.py:
-
-  - combat_core.py   -> shared constants (hitmarks, humanoid defaults,
-                        ranges, autocast varbits) + _inv helper.
-                        History: extracted from combat.py Phase 2a;
-                        carved S1/S2/S3; hub closed at S3 cleanup.
-  - combat_state.py  -> CombatState, HitType, PendingHit, IncomingHit,
-                        cancel(). [OR: Player entity fields +
-                        engine/game/hit.]
-  - magic_types.py   -> pure magic/combat type definitions mirroring
-                        OpenRune api/combat/combat-commons 1:1
-                        (Spellbook, MagicSpell*, AttackStyle/Type
-                        families, CombatStance, CombatAttack).
-  - npc_death.py     -> ANIM_PRIO_ATTACK/DEFEND/DEATH + FACE_RESET
-                        (combat animation constants — imported only by
-                        combat files). The rest of npc_death moved to
-                        api/npc/combat_npc_defs (_ensure_npc_hp) or was
-                        inlined into combat_nvp (death/escape consts).
-
-Kotlin's companion `get(id)` operators (return null on unknown value)
-are mirrored as `get()` classmethods returning None; Kotlin's
-`from(...)` converters are mirrored as `from_style()` / `from_type()`.
-
-Zero imports from other combat modules — stdlib only (the one lazy
-import in _inv reaches engine/game/inv at call time).
-"""
-
 __all__ = [
-    # --- combat_core ---
     "COMBAT_ACTIVECOMBAT_DELAY",
     "DEFAULT_ATTACKRATE",
     "HEADBAR_HEALTH_30",
@@ -50,7 +17,6 @@ __all__ = [
     "NPC_SPELL_ATTACK_RANGE",
     "PLAYER_DEATH_ANIM_DELAY",
     "PLAYER_DEATH_FINISH_DELAY",
-    "PLAYER_HEALTH_REGEN_INTERVAL",
     "PLAYER_HIT_SOUND_DELAY",
     "RANGED_CATEGORIES",
     "RANGED_STANCES",
@@ -67,18 +33,16 @@ __all__ = [
     "VARBIT_AUTOCAST_SPELL",
     "WANDER_FREEZE_TICKS",
     "_inv",
-    # --- npc_death (combat-anim constants) ---
     "ANIM_PRIO_ATTACK",
     "ANIM_PRIO_DEATH",
     "ANIM_PRIO_DEFEND",
     "FACE_RESET",
-    # --- combat_state ---
     "CombatState",
     "HitType",
+    "HitImpact",
     "IncomingHit",
     "PendingHit",
     "cancel",
-    # --- magic_types ---
     "AttackStyle",
     "AttackType",
     "CombatAttack",
@@ -93,17 +57,17 @@ __all__ = [
     "Spellbook",
     "is_bind_spell",
     "is_bolt_spell",
-    "is_demonbane_spell",
     "is_earth_spell",
     "is_fire_spell",
-    "is_god_spell",
     "is_water_spell",
     "is_wind_spell",
 ]
 
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import Enum, IntEnum
 from typing import Callable, Optional
+
+from engine.game.npc_activity import mark_pending
 
 
 # ===========================================================================
@@ -157,9 +121,6 @@ LONGRANGE_RANGE_BONUS = 2
 MAX_ATTACK_RANGE = 10
 MSG_NO_AMMO = "There is no ammo left in your quiver."
 
-# Regen + player death (DEATH_RESPAWN_X/Z + JINGLE_DEATH_2 inlined
-# into combat_nvp at Merge 1):
-PLAYER_HEALTH_REGEN_INTERVAL = 100
 PLAYER_DEATH_ANIM_DELAY = 2
 PLAYER_DEATH_FINISH_DELAY = 6
 SEQ_HUMAN_DEATH = 836
@@ -205,74 +166,139 @@ class HitType:
 
 @dataclass
 class PendingHit:
-    """A player hit queued against an NPC (player → NPC).
-    OpenRune: queueHit(source, delay, HitType, damage, modifier)."""
-    target_index: int           # NPC world-slot index
-    damage: int                 # rolled damage (may be modified at landing)
-    delay: int                  # server ticks until landing (1 for melee)
+    target: InitVar[object]
+    damage: int
+    delay: int
     hit_type: int = HitType.MELEE
-    source_index: int = -1      # player index (for loot attribution)
     on_land: Optional[Callable] = None
-                                # landing-time effect hook fired by
-                                # apply_pending_hits AFTER _land_hit:
-                                #   on_land(session, st, npc, damage,
-                                #           tick)
-                                # `damage` is the APPLIED damage (the
-                                # roll capped to the hp the target had
-                                # at landing). Never fires on fizzled
-                                # hits (target dead/despawned before
-                                # landing) — OSRS landing-time
-                                # semantics for freeze/drain/heal.
-    venom_target: tuple | None = None  # NPC and life captured at launch
-    target_life: tuple | None = None   # Fired hit cannot land on a reused slot
-    splash: bool = False            # Resolve magic effects without a damage splat
+    venomous: bool = False
+    splash: bool = False
     extra_splats: tuple[int, ...] = ()
     on_splats_land: Optional[Callable] = None
-    poison_severity: int = 0        # Enchanted bolt poison, in severity points
+    poison_severity: int = 0
     defend_on_impact: bool = False
+    blocked_on_launch: bool | None = field(init=False, default=None)
+    target_index: int = field(init=False)
+    target_life: tuple = field(init=False)
+
+    def __post_init__(self, target):
+        if getattr(target, "private_area", None) is not None:
+            from engine.world import current_world
+            encounter = current_world().encounters.current(target)
+            self.blocked_on_launch = bool(encounter and encounter.invulnerable)
+        self.target_index = target.index
+        self.target_life = (target, getattr(target, "spawn_generation", 0))
+
+    def targets(self, npc):
+        target, generation = self.target_life
+        return target is npc and generation == getattr(npc, "spawn_generation", 0)
+
+
+@dataclass(frozen=True)
+class HitImpact:
+    """Defer defence to landing. A positive roll triggers on_hit before HP loss."""
+
+    penetration: int = 0
+    on_hit: Callable[[object, int], None] | None = None
+
+    def __post_init__(self):
+        if not 0 <= self.penetration <= 100:
+            raise ValueError("Prayer penetration must be between 0 and 100")
 
 
 @dataclass
 class IncomingHit:
-    """An NPC hit queued against the player (NPC → player).
-    OpenRune: queueHit(source, delay, HitType, damage)."""
-    source_index: int           # NPC world-slot index
-    damage: int                 # rolled damage
-    land_tick: int              # absolute tick when the hit can land
+    source: object
+    damage: int
+    land_tick: int
     hit_type: int = HitType.MELEE
+    impact: HitImpact | None = None
+    source_type: int = field(init=False)
+    generation: int = field(init=False)
+
+    def __post_init__(self):
+        self.source_type = self.source.type_id
+        self.generation = getattr(self.source, "spawn_generation", 0)
 
 
 @dataclass
 class CombatState:
+    identity: object = field(default_factory=object, init=False, repr=False, compare=False)
     target_index: int = None
-    action_delay: int = 0       # absolute tick of next allowed swing
-                                # (OpenRune: player.actionDelay)
-    skill_anim_delay: int = 0   # absolute tick of next skilling-anim
-                                # re-trigger (rsmod skillAnimDelay).
-                                # Distinct from action_delay on purpose:
-                                # gather cycle is 3 ticks, the anim
-                                # re-fires every 4, so it loops smoothly
-                                # instead of restarting each swing.
     pending_hits: list = field(default_factory=list)   # [PendingHit, ...]
-    deaths: list = field(default_factory=list)
-    # --- NvP (Session B) ---
     incoming_hits: list = field(default_factory=list)   # [IncomingHit, ...]
-    engaged_npcs: set = field(default_factory=set)
-    # retaliate_queue removed in R4 — moved to npc.retaliate_queue
+    engaged_npcs: dict = field(default_factory=dict)
     player_retaliate_queue: list = field(default_factory=list)
     anim_prio: int = 0
     ascension_last_shot_right: bool = False
-    # --- R3: combat tracking vars (OpenRune PlayerProperties.kt) ---
-    last_combat: int = 0                # varp.lastcombat — tick when an NPC
-                                        # last hit this player
-    aggressive_npc_index: int = -1      # varp.aggressive_npc — NPC index
-                                        # that last swung at this player
-    # --- Real player death (Session C) ---
+    last_combat: int = 0
+    aggressive_npc_life: tuple | None = None
+    npc_contacts: dict[int, tuple] = field(default_factory=dict, init=False, repr=False)
+    charge_until: int = 0
+    mark_of_darkness_until: int = 0
+    death_charge_charges: int = 0
+    ward_of_arceuus_until: int = 0
+    poison_next_tick: int = 0
+    poison_immune_until: int = 0
+    venom_immune_until: int = 0
     dying_ticks: int = -1
+    death_override: tuple[int, Callable] | None = None
     cast_spell: int = None
     zoryas_flow: object = None
     soulreaper_stacks: int = 0
     soulreaper_decay_tick: int = 0
+    damage_taken: int = 0
+
+    def remember_npc(self, npc):
+        """Ownership can outlast engagement. Keep one life token per slot until logout."""
+        life = getattr(npc, "life_id", None)
+        if life is not None:
+            self.npc_contacts[npc.index] = life
+
+    def engage(self, npc):
+        self.remember_npc(npc)
+        mark_pending(npc)
+        self.engaged_npcs[npc.index] = (npc, getattr(npc, "spawn_generation", 0))
+
+    def release_npc(self, npc):
+        current = self.engaged_npcs.get(npc.index)
+        if current is None or current[0] is not npc or current[1] != npc.spawn_generation:
+            return
+        if not npc.dead and any(owner is self.identity for owner, _ in npc.retaliate_queue):
+            return
+        del self.engaged_npcs[npc.index]
+
+    def live_engagements(self, world):
+        for index, (npc, generation) in list(self.engaged_npcs.items()):
+            if world.get(index) is not npc or npc.dead or npc.spawn_generation != generation:
+                del self.engaged_npcs[index]
+            else:
+                yield npc
+
+    def queue_npc_retaliation(self, npc, player_index, tick, delay=1, *, combat=True):
+        self.engage(npc)
+        npc.retaliate_queue.append((self.identity, tick + delay))
+        npc.aggressive_player = player_index
+        npc.aggressive_combat = self.identity
+        if combat:
+            npc.last_combat = max(npc.last_combat, tick)
+
+    def record_npc_attack(self, npc, player_index, tick):
+        self.remember_npc(npc)
+        npc.last_attack = self.last_combat = tick
+        npc.attacking_player = player_index
+        npc.attacking_combat = self.identity
+        self.aggressive_npc_life = npc.life_id
+        self.queue_retaliation(npc, tick)
+
+    def under_attack_from_other(self, npc, tick):
+        return (self.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick
+                and self.aggressive_npc_life is not None and self.aggressive_npc_life != npc.life_id)
+
+    def queue_retaliation(self, npc, tick):
+        from engine.interact.interaction_state import NpcTarget
+
+        self.player_retaliate_queue.append((NpcTarget(npc), tick + 1))
 
 
 def cancel(session):
@@ -584,18 +610,6 @@ _BOLT_SPELLS = frozenset({
     3291,   # 35_fire_bolt
 })
 
-_GOD_SPELLS = frozenset({
-    3309,   # 60_claws_of_guthix
-    3310,   # 60_flames_of_zamorak
-    3311,   # 60_saradomin_strike
-})
-
-_DEMONBANE_SPELLS = frozenset({
-    20398,  # br_mithril_scimitar (Arceuus demonbane spell obj)
-    20399,  # br_willow_bow
-    20400,  # br_adamant_scimitar
-})
-
 _BIND_SPELLS = frozenset({
     3283,   # 20_bind
     3300,   # 50_snare
@@ -637,12 +651,6 @@ _FIRE_SPELLS = frozenset({
 
 def is_bolt_spell(spell_obj):
     return spell_obj in _BOLT_SPELLS
-
-def is_god_spell(spell_obj):
-    return spell_obj in _GOD_SPELLS
-
-def is_demonbane_spell(spell_obj):
-    return spell_obj in _DEMONBANE_SPELLS
 
 def is_bind_spell(spell_obj):
     return spell_obj in _BIND_SPELLS

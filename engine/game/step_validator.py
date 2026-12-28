@@ -1,14 +1,8 @@
-"""
-Step validator — exact port of rsmod StepValidator.kt (Session C: full
-size parameter; the size-1 branches are byte-for-byte the pre-Session-C
-behavior).
+"""Validate the leading edges swept by a square footprint in one step."""
+from enum import IntEnum
 
-canTravel dispatches on the step direction to a per-direction isBlocked*
-function; each one checks every collision tile swept by moving a
-size x size footprint one step (rsmod engine/routefinder/StepValidator.kt,
-CollisionStrategy.Normal: canMove(flag, block) = (flag & block) == 0).
-"""
 from engine.routefinder.collision_flags import (
+    BLOCK_WALK, LOC, ROOF,
     BLOCK_WEST, BLOCK_EAST, BLOCK_SOUTH, BLOCK_NORTH,
     BLOCK_SOUTH_WEST, BLOCK_SOUTH_EAST, BLOCK_NORTH_WEST, BLOCK_NORTH_EAST,
     BLOCK_NORTH_AND_SOUTH_EAST, BLOCK_NORTH_AND_SOUTH_WEST,
@@ -16,16 +10,44 @@ from engine.routefinder.collision_flags import (
 )
 
 
+class MoveRestrict(IntEnum):
+    NORMAL = 0
+    BLOCKED = 1
+    BLOCKED_NORMAL = 2
+    INDOORS = 3
+    OUTDOORS = 4
+    NO_MOVE = 5
+    PASS_THRU = 6
+    NO_CLIP = 7
+
+
 def can_travel(collision, level, x, z, offset_x, offset_z, size=1,
-               extra_flag=0):
+               extra_flag=0, restrict=MoveRestrict.NORMAL):
     """
     Check if a size x size entity at south-west corner (x,z) can move by
     (offset_x, offset_z). Returns True if the step is allowed.
-    Exact port of rsmod StepValidator.canTravel (Normal strategy).
     """
+    if restrict == MoveRestrict.NO_MOVE:
+        return False
+
     def can_move(tx, tz, block_flag):
+        if restrict == MoveRestrict.NO_CLIP:
+            return True
         tile_flag = collision.get(tx, tz, level)
-        return (tile_flag & (block_flag | extra_flag)) == 0
+        mask = block_flag | extra_flag
+        if restrict == MoveRestrict.NORMAL:
+            return not tile_flag & mask
+        if restrict == MoveRestrict.BLOCKED:
+            return bool(tile_flag & BLOCK_WALK) and not tile_flag & (mask & ~BLOCK_WALK)
+        if restrict == MoveRestrict.BLOCKED_NORMAL:
+            # Step masks use the low eight wall bits and LOC. Their
+            # projectile equivalents are nine bits higher.
+            mask = (block_flag & (LOC | 0xff)) << 9
+        elif restrict == MoveRestrict.INDOORS:
+            return bool(tile_flag & ROOF) and not tile_flag & mask
+        elif restrict == MoveRestrict.OUTDOORS:
+            mask |= ROOF
+        return not tile_flag & mask
 
     if offset_x == 0 and offset_z == -1:  # south
         return not _blocked_south(can_move, x, z, size)

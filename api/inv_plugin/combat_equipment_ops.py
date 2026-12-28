@@ -1,23 +1,11 @@
-"""
-combat_equipment_ops.py — inventory/worn equipment operations.
-
-Methods extracted from CombatSystem Phase 2b: handle_inventory_click,
-equip_from_inv, handle_worn_click, unequip, drop_from_inv,
-after_equipment_change, _send_both_invs, _first_free,
-_update_appearance, _update_combat_tab, equipment_bonus_texts.
-
-Every function takes an EquipCtx (built once in _install_data)
-carrying the instance attrs it needs — equipment, server, and the
-three combat-tab UI refs.
-"""
-
 __all__ = [
     "EquipCtx",
-    "_first_free",
+    "inventory_blocked",
     "_send_both_invs",
     "_update_appearance",
     "_update_combat_tab",
     "after_equipment_change",
+    "confirm_item_action",
     "drop_from_inv",
     "equip_from_inv",
     "equipment_bonus_texts",
@@ -27,55 +15,41 @@ __all__ = [
     "unequip",
 ]
 
-from net import interface_output
 import logging
 from collections import namedtuple
-
-from api.config.refs import components
 
 from api.combat.combat_commons import (
     VARBIT_AUTOCAST_DEFMODE, VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL,
     _inv,
 )
 from api.combat.combat_weapon.combat_equipment import (
-    CLIENT_ONLY_WEARPOS, INV_WORN, PARAM_ATTACK_CRUSH,
+    BUTTON_OP_EXAMINE, BUTTON_OP_TO_HELD_OP, CLIENT_ONLY_WEARPOS, INV_WORN, PARAM_ATTACK_CRUSH,
     PARAM_ATTACK_MAGIC, PARAM_ATTACK_RANGED, PARAM_ATTACK_SLASH,
     PARAM_ATTACK_STAB, PARAM_DEFENCE_CRUSH, PARAM_DEFENCE_MAGIC,
     PARAM_DEFENCE_RANGED, PARAM_DEFENCE_SLASH, PARAM_DEFENCE_STAB,
-    PARAM_MELEE_STRENGTH, PARAM_PRAYER_BONUS, PARAM_RANGED_STRENGTH,
+    PARAM_MELEE_STRENGTH, PARAM_PRAYER_BONUS, PARAM_RANGED_STRENGTH, PARAM_WEAR_OP_INDEX,
     WEARPOS_HAT, WEARPOS_LEFTHAND, WEARPOS_LEGS,
-    WEARPOS_RIGHTHAND, WEARPOS_TORSO,
+    WEARPOS_RIGHTHAND, WEARPOS_TORSO, WEAPON_CATEGORY_IDS, WEAPON_CATEGORY_TEXT,
     magic_damage_bonus_base, offensive_magic_bonus, worn_bonuses,
 )
+from api.config.refs import components, varps
+from api.spells_autocast.autocast_weapons import clear_active_autocast
 from api.player.worn.equipment_checks import (
-    is_virtus_mask, is_virtus_robe_bottom,
-    is_virtus_robe_top,
+    held_item, is_virtus_mask, is_virtus_robe_bottom, is_virtus_robe_top, worn_item,
 )
 from api.player_output.output import _flush_varps, _msg, _send
-from engine.game.inv import INV_INVENTORY
+from engine.game.inv import INV_INVENTORY, inv_send
 from engine.game.item import item_meta
-from api.combat.combat_weapon.combat_equipment import (
-    BUTTON_OP_EXAMINE, BUTTON_OP_TO_HELD_OP,
-    WEAPON_CATEGORY_IDS, WEAPON_CATEGORY_TEXT,
-)
+from engine.game.player_queue import is_delayed
+from engine.interact.interaction_state import clear_interaction
+from net import interface_output
 
 logger = logging.getLogger("rsprox.combat")
 
-# Context bundle built once in CombatSystem._install_data and
-# captured by the handler closures.  Every equipment-ops function
-# receives this as its first positional arg.
 EquipCtx = namedtuple("EquipCtx", [
-    "equipment",               # EquipmentDefs instance
-    "server",                  # GameServer (for _stackable_ids in unequip)
-    "varbit_weapon_category",  # resolved varbit id or None
-    "comp_combat_title",       # resolved (iface, child) or None
-    "comp_combat_category",    # resolved (iface, child) or None
+    "equipment", "server", "varbit_weapon_category", "comp_combat_title", "comp_combat_category",
 ])
 
-
-# ------------------------------------------------------------------
-# low-level inventory helpers
-# ------------------------------------------------------------------
 
 def _send_both_invs(session):
     from api.player_output.output import _send_inv
@@ -83,91 +57,105 @@ def _send_both_invs(session):
     _send_inv(session, INV_WORN, session.worn)
 
 
-def _first_free(inv):
-    try:
-        return inv.index(None)
-    except ValueError:
-        return None
+def inventory_blocked(session):
+    return (is_delayed(session) or session.hp <= 0 or session.combat is None
+            or session.combat.dying_ticks >= 0)
 
 
-# ------------------------------------------------------------------
-# inventory click (IF_BUTTONX on inventory:items)
-# ------------------------------------------------------------------
+def _dispatch_item_action(bus, session, container, slot, op, subop, *, from_overlay=True):
+    from api.player_output.ui_api import has_modal, if_close
 
-def handle_inventory_click(ctx, session, op, sub):
-    """IF_BUTTONX on inventory:items. `sub` = inventory slot, `op` =
-    client button op (SHIFTED — rsmod HeldOpScript.toHeldOp)."""
+    item = container[slot]
+    if subop is None:
+        event = f"worn_op{op}"
+    else:
+        event = f"worn_subop{op}" if container.inv_id == INV_WORN else f"held_subop{op}"
+    if not bus.contains(event, item[0]):
+        return
+    if from_overlay:
+        if inventory_blocked(session) or has_modal(session):
+            inv_send(session, container, force_full=True)
+            return
+        if_close(session, bus, from_overlay=True)
+    if inventory_blocked(session) or container[slot] is not item:
+        inv_send(session, container, force_full=True)
+        return
+    if subop is None:
+        bus.publish(event, item[0], session=session, wearpos=slot, obj_id=item[0], op=op)
+    else:
+        clear_interaction(session)
+        bus.publish(event, item[0], session=session, container=container, slot=slot,
+                    obj_id=item[0], op=op, subop=subop)
+
+
+def handle_inventory_click(ctx, session, op, sub, obj, subop=None):
+    from api.player_output.ui_api import if_close
+
     inv = _inv(session)
-    if not (0 <= sub < len(inv)) or inv[sub] is None:
-        return
-    obj_id, count = inv[sub]
-    if op == BUTTON_OP_EXAMINE:
-        _msg(session, ctx.equipment.examine(obj_id))
-        return
     held_op = BUTTON_OP_TO_HELD_OP.get(op)
-    if held_op is None:
-        logger.info(f"[{session.username}] inv click op={op} "
-                    f"(unmapped) on {ctx.equipment.name(obj_id)}")
+    if held_op is None and (op != BUTTON_OP_EXAMINE or subop is not None):
         return
-    from engine.interact.interaction_state import cancel_interaction_action
-    cancel_interaction_action(session)
-    # Bus-first (rsmod HeldOpScript typed events): a plugin handler
-    # for (held_op, obj) overrides the engine defaults below — e.g.
-    # tumekens_charging blocks Wield on the uncharged shadow.
-    bus = getattr(ctx.server, "bus", None)
-    if bus is not None and bus.publish(
-            f"held_op{held_op}", obj_id,
-            session=session, slot=sub, obj_id=obj_id, op=held_op):
+    if not 0 <= sub < len(inv):
         return
-    iop_text = ctx.equipment.iops(obj_id).get(held_op, "")
-    # rsmod opHeld2: default action for held op 2 is equip whenever
-    # the obj is equipable — regardless of the iop label.
-    equipable = ctx.equipment.wearpos(obj_id)[0] is not None
-    if held_op == 2 and equipable:
-        equip_from_inv(ctx, session, sub)
+    item = inv[sub]
+    if item is None or item[0] != obj:
+        inv_send(session, inv, force_full=True)
         return
-    # The op2 rule above is rsmod's opHeld2 default and covers 5249 of the
-    # 5378 equipable objs in dump.obj. The remaining 129 carry the label on
-    # another slot — 126 on iop1, 3 on iop4 — and had no way to be equipped
-    # at all. Mostly the pre-2020 degradable crystal gear (crystal bow
-    # 4213-4224, crystal halberd 13091-13102, the nzone copies 13080-13090).
-    # Equip on the label wherever it sits.
-    if equipable and iop_text.strip().lower() in ("wear", "wield", "equip"):
-        equip_from_inv(ctx, session, sub)
+    if op == BUTTON_OP_EXAMINE:
+        _msg(session, ctx.equipment.examine(obj))
         return
-    # iop5 default: client ObjType initializes inventory ops to
-    # {null, null, null, null, "Drop"} before decode — the dump
-    # omits it, so default-Drop items resolve ''. Explicit non-Drop
-    # iop5 labels (Destroy, Release) open the confirmdestroy dialog.
-    if iop_text.lower() == "drop" or (held_op == 5 and not iop_text):
-        drop_from_inv(ctx, session, sub)
+
+    if subop is not None:
+        _dispatch_item_action(ctx.server.bus, session, inv, sub, held_op, subop)
         return
-    if iop_text.lower() in ("destroy", "release"):
-        _confirm_destroy(ctx, session, sub, obj_id, count)
+    if_close(session, ctx.server.bus, from_overlay=True)
+    if inventory_blocked(session) or inv[sub] is not item:
+        inv_send(session, inv, force_full=True)
         return
-    logger.info(f"[{session.username}] held op {held_op} "
-                f"'{iop_text}' on {ctx.equipment.name(obj_id)} — "
-                f"unhandled")
-    _msg(session, "Nothing interesting happens.")
+    clear_interaction(session)
+    _dispatch_held_op(ctx, session, sub, item, held_op)
 
 
-# ------------------------------------------------------------------
-# equip / unequip / drop
-# ------------------------------------------------------------------
+def _wear_op(equipment, obj):
+    op = equipment.param(obj, PARAM_WEAR_OP_INDEX, 2)
+    return op if 1 <= op <= 5 else 2
+
+
+def _dispatch_held_op(ctx, session, slot, item, held_op):
+    obj = item[0]
+    if ctx.server.bus.publish(f"held_op{held_op}", obj, session=session, slot=slot, obj_id=obj, op=held_op):
+        return
+    label = ctx.equipment.iops(obj).get(held_op, "").strip().lower()
+    if ctx.equipment.wearpos(obj)[0] is not None and (
+        held_op == _wear_op(ctx.equipment, obj) or label in ("wear", "wield", "equip")
+    ):
+        _equip(ctx, session, slot, item)
+    elif label == "drop" or (held_op == 5 and not label):
+        drop_from_inv(ctx, session, slot)
+    elif label in ("destroy", "release"):
+        confirm_item_action(session, item, "Are you sure you want to destroy this item?",
+                            "This action cannot be undone.", _destroy_item, slot=slot)
+    else:
+        _msg(session, "Nothing interesting happens.")
+
 
 def equip_from_inv(ctx, session, inv_slot):
-    """rsmod HeldEquipOp.equip — swap into the primary wearpos,
-    unequip conflicting wearpos2/3 slots (and the 2h weapon when a
-    shield goes on). Stat requirements are skipped on this offline
-    sandbox (::master exists); documented simplification."""
     inv = _inv(session)
-    obj = inv[inv_slot]
+    obj = inv[inv_slot] if 0 <= inv_slot < len(inv) else None
+    if obj is None or inventory_blocked(session):
+        inv_send(session, inv, force_full=True)
+        return
+    if ctx.equipment.wearpos(obj[0])[0] is None:
+        _msg(session, "You can't equip that.")
+        return
+    _dispatch_held_op(ctx, session, inv_slot, obj, _wear_op(ctx.equipment, obj[0]))
+
+
+def _equip(ctx, session, inv_slot, obj):
+    inv = _inv(session)
     obj_id, count = obj
     name = ctx.equipment.name(obj_id)
     wp1, wp2, wp3 = ctx.equipment.wearpos(obj_id)
-    if wp1 is None:
-        _msg(session, "You can't wear that.")
-        return
 
     bus = getattr(ctx.server, "bus", None)
     if bus is not None:
@@ -176,8 +164,6 @@ def equip_from_inv(ctx, session, inv_slot):
         if not result["allow"]:
             return
 
-    # conflict slots to clear (rsmod: wearpos2/3 unless client-only;
-    # + RightHand when equipping to LeftHand over a 2h weapon)
     unequip_wearpos = []
     for wp in (wp2, wp3):
         if wp is not None and wp not in CLIENT_ONLY_WEARPOS:
@@ -189,124 +175,76 @@ def equip_from_inv(ctx, session, inv_slot):
                 and WEARPOS_RIGHTHAND not in unequip_wearpos):
             unequip_wearpos.append(WEARPOS_RIGHTHAND)
 
-    # space check: the primary occupant reuses inv_slot; every extra
-    # unequip needs a free slot (minus the one freed if primary was
-    # empty — rsmod: intoSlot = invSlot when !unequipPrimary)
     primary_occupied = session.worn[wp1] is not None
     extra = [wp for wp in unequip_wearpos if session.worn[wp] is not None]
-    free_needed = len(extra) - (0 if primary_occupied else 1)
-    if free_needed > 0:
-        frees = sum(1 for s in inv if s is None) - 1 + 1  # inv_slot
-        # inv_slot itself frees up; count holes excluding it:
-        frees = sum(1 for i, s in enumerate(inv)
-                    if s is None and i != inv_slot)
-        if frees < free_needed:
-            _msg(session, "You don't have enough free space to do that.")
-            return
+    slots_needed = len(extra) if primary_occupied else len(extra) - 1
+    if slots_needed > inv.free_space():
+        _msg(session, "You don't have enough free space to do that.")
+        return
 
-    # --- transaction ---
     inv[inv_slot] = None
     displaced = session.worn[wp1]
-    session.worn[wp1] = obj
+    session.worn[wp1] = worn_item(obj)
     if displaced is not None:
         from engine.game.inv import _stackable_ids
         if (displaced[0] == obj_id
                 and obj_id in _stackable_ids(ctx.server)):
-            # same STACKABLE item already worn (arrows, darts, bolts)
-            # — merge counts. Non-stackables (whips, ...) swap like
-            # any other item: same check unequip() below already
-            # does; rsmod invtx merges stacks only for stackables.
             session.worn[wp1] = (obj_id, displaced[1] + count)
         else:
-            inv[inv_slot] = displaced
+            inv[inv_slot] = held_item(displaced)
     first_extra_into_slot = not primary_occupied
     for wp in extra:
-        item = session.worn[wp]
+        item = held_item(session.worn[wp])
         session.worn[wp] = None
         if first_extra_into_slot:
             inv[inv_slot] = item
             first_extra_into_slot = False
         else:
-            free = _first_free(inv)
-            inv[free] = item        # guaranteed by the space check
+            free = inv.first_free()
+            inv[free] = item
 
     logger.info(f"[{session.username}] equip {name} -> wearpos {wp1}"
                 + (f" (unequipped {[w for w in extra]})" if extra else ""))
     after_equipment_change(ctx, session)
 
 
-def handle_worn_click(ctx, session, wearpos, op):
-    """IF_BUTTON on a wornitems slot. op1 = Remove (rsmod
-    WornInteractions.wornOp1 -> unequip), op10 = Examine."""
-    item = session.worn[wearpos] if wearpos < len(session.worn) else None
-    if item is None:
+def handle_worn_click(ctx, session, wearpos, op, *, from_overlay=False, obj=-1, subop=None):
+    from api.player_output.ui_api import if_close
+
+    worn = session.worn
+    item = worn[wearpos] if 0 <= wearpos < len(worn) else None
+    if item is None or obj not in (-1, item[0]):
+        inv_send(session, worn, force_full=True)
+        return
+    bus = ctx.server.bus
+    if 2 <= op <= 9:
+        _dispatch_item_action(bus, session, worn, wearpos, op, subop, from_overlay=from_overlay)
+        return
+    if subop is not None:
         return
     if op == BUTTON_OP_EXAMINE:
         _msg(session, ctx.equipment.examine(item[0]))
-        return
-    # Bus-first (rsmod WornOpScript typed events). Worn op indexing:
-    # op1=Remove; obj worn ops assumed to arrive at their raw index
-    # (op2 = the item's first custom worn op, e.g. Tumeken Check) —
-    # flagged for live verification.
-    bus = getattr(ctx.server, "bus", None)
-    if bus is not None and bus.publish(
-            f"worn_op{op}", item[0],
-            session=session, wearpos=wearpos, obj_id=item[0], op=op):
-        return
-    if op == 1:
-        unequip(ctx, session, wearpos)
-        return
-    logger.info(f"[{session.username}] worn op {op} on wearpos "
-                f"{wearpos} ({ctx.equipment.name(item[0])}) — unhandled")
+    elif op == 1:
+        if from_overlay:
+            if_close(session, bus, from_overlay=True)
+        if inventory_blocked(session) or worn[wearpos] is not item:
+            inv_send(session, worn, force_full=True)
+        elif not bus.publish("worn_op1", item[0], session=session, wearpos=wearpos, obj_id=item[0], op=op):
+            unequip(ctx, session, wearpos)
 
 
 def handle_equip_side_click(ctx, session, sub, op):
-    """IF_BUTTONX on equipment_side:items (85:0) — the inventory grid
-    beside the equipment-stats screen. rsmod
-    EquipmentStats.opHeldSide.
-
-    The ops here are NOT the shifted inventory:items ops: CS2 154
-    interface_inv_draw_slot_big assigns op1 from the init string
-    ("Equip") and hardcodes op10="Examine", so BUTTON_OP_TO_HELD_OP
-    does not apply. op1 is rsmod's opHeld2 — the same held-op-2 path
-    inventory:items reaches via client op3 — so plugin overrides keyed
-    on "held_op2" (tumekens_charging, ...) still get first refusal.
-
-    Returns True when the worn set changed, so the caller can rerun
-    updateBonuses (rsmod does the same `obj != inv[invSlot]` check).
-    """
-    from engine.game.inv import inv_send
-    inv = _inv(session)
-    if not (0 <= sub < len(inv)) or inv[sub] is None:
-        inv_send(session, inv)                   # rsmod resendSlot
-        return False
-    before = inv[sub]
-    obj_id = before[0]
     if op == BUTTON_OP_EXAMINE:
-        _msg(session, ctx.equipment.examine(obj_id))
-        return False
-    if op != 1:
-        logger.info(f"[{session.username}] equipment_side op {op} on "
-                    f"{ctx.equipment.name(obj_id)} — unhandled")
-        return False
-    if ctx.equipment.wearpos(obj_id)[0] is None:
-        _msg(session, "You can't equip that.")
-        return False
-    bus = getattr(ctx.server, "bus", None)
-    if bus is not None and bus.publish(
-            "held_op2", obj_id,
-            session=session, slot=sub, obj_id=obj_id, op=2):
-        return False
-    equip_from_inv(ctx, session, sub)
-    return inv[sub] != before
+        _msg(session, ctx.equipment.examine(_inv(session)[sub][0]))
+    elif op == 1:
+        equip_from_inv(ctx, session, sub)
 
 
 def unequip(ctx, session, wearpos):
-    """rsmod WornUnequipOp — worn item back to the first free
-    inventory slot (merging onto an existing stack of the same id)."""
     item = session.worn[wearpos]
     if item is None:
         return
+    item = held_item(item)
     obj_id, count = item
     inv = _inv(session)
     from engine.game.inv import _stackable_ids
@@ -318,7 +256,7 @@ def unequip(ctx, session, wearpos):
                 merged = True
                 break
     if not merged:
-        free = _first_free(inv)
+        free = inv.first_free()
         if free is None:
             _msg(session, "You don't have enough free space to do that.")
             return
@@ -330,17 +268,17 @@ def unequip(ctx, session, wearpos):
 
 
 def drop_from_inv(ctx, session, inv_slot):
-    """Held 'Drop' — registry-backed ground item at the player's
-    tile (engine/game/ground_obj owns the wire — same path as
-    death drops and ::obj, so Take can find it) + inv update."""
     inv = _inv(session)
     obj = inv[inv_slot]
     obj_id, count = obj
     inv[inv_slot] = None
     from engine.game.ground_obj import get_ground_objs
-    get_ground_objs().spawn_and_send(
-        session, obj_id, count, session.cur_x, session.cur_z,
-        level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj))
+    get_ground_objs().add(
+        obj_id, count, session.cur_x, session.cur_z,
+        level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj),
+        area=getattr(session, "private_area", None),
+        despawn_ticks=300 if getattr(session, "private_area", None) else -1,
+        recipients=frozenset({session.username}))
     from api.player_output.output import _send_inv, _synth_sound
     _send_inv(session, INV_INVENTORY, inv)
     _synth_sound(session, 2739)   # put_down (rsmod synth.sym)
@@ -348,98 +286,21 @@ def drop_from_inv(ctx, session, inv_slot):
                 f"{ctx.equipment.name(obj_id)} x{count}")
 
 
-def _confirm_destroy(ctx, session, slot, obj_id, count, *,
-                     title="Are you sure you want to destroy this item?",
-                     note="This action cannot be undone.", confirm=None):
-    """Open the confirmdestroy dialog (interface 584) as a chat modal.
+def confirm_item_action(session, item, title, note, on_confirm, *, slot=None):
+    from api.player_output.dialogs import confirm_destroy
+    from api.player_output.ui_api import held_item_reply
 
-    OpenRune: HeldDropOp.attemptDestroy -> Dialogue.destroyWarning ->
-    ProtectedAccess.confirmDestroy.  The title/desc come from synthetic
-    server-side params (destroy_note_title 65481, destroy_note_desc
-    65482) injected by OpenRune's items.toml.  We use the defaults
-    here; per-item overrides are a data-file addition.
+    def accept(current):
+        on_confirm(session, _inv(session), current, item)
 
-    The confirmdestroy CS2 (814) creates Yes/No buttons that send
-    RESUME_PAUSEBUTTON with sub=1 (Yes) or sub=0 (No).  The handler
-    is registered in dialogs.py via register_pausebutton_handler.
-    """
-    from api.player_output.dialogs import (
-        CHAT_MODAL, CS2_CHATBOX_RESET_BACKGROUND, CS2_CHAT_ONSETUPCHANGE,
-        EV_PAUSEBUTTON, VARBIT_CHATMODAL_UNCLAMP,
-        register_pausebutton_handler,
-    )
-    from api.player_output.output import _flush_varps
-    from api.player_output.ui_api import (
-        _open_sub, SUB_MODAL, if_set_events, run_client_script,
-    )
-
-    IFACE_CONFIRMDESTROY = 584
-    COMP_UNIVERSE = (584, 0)
-    CS2_CONFIRMDESTROY_INIT = 814
-
-    # Stash the pending destroy so the pausebutton handler knows what
-    # to delete.  Replaces any previous pending (only one dialog at a
-    # time).
-    session.pending_destroy = (slot, obj_id, _inv(session)[slot], confirm)
-
-    # Open the chat modal — same sequence as choice_dialog in
-    # dialogs.py.
-    session.varps.set_varbit(VARBIT_CHATMODAL_UNCLAMP, 0)
-    _flush_varps(session)
-    run_client_script(session, CS2_CHATBOX_RESET_BACKGROUND)
-    _open_sub(session, IFACE_CONFIRMDESTROY,
-              CHAT_MODAL[0], CHAT_MODAL[1], SUB_MODAL, "confirmdestroy")
-    run_client_script(session, CS2_CHAT_ONSETUPCHANGE)
-
-    # CS2 814: confirmdestroy_init(obj, count, header, message)
-    run_client_script(session, CS2_CONFIRMDESTROY_INIT,
-                      obj_id, count, title, note)
-
-    # Grant PauseButton events on universe children 0 (No) and 1 (Yes)
-    if_set_events(session, COMP_UNIVERSE, 0, 1, EV_PAUSEBUTTON)
-
-    # Register the one-shot pausebutton handler (idempotent — same
-    # iface key overwrites).
-    register_pausebutton_handler(
-        IFACE_CONFIRMDESTROY,
-        lambda s, child, sub, _c=ctx: _on_destroy_confirm(s, child, sub, _c))
-
-    logger.info(f"[{session.username}] confirm destroy: "
-                f"{ctx.equipment.name(obj_id)} x{count} slot={slot}")
+    reply = held_item_reply(session, item, accept, slot=slot)
+    if reply is not None:
+        confirm_destroy(session, item, title, note, reply)
 
 
-def _on_destroy_confirm(session, child, sub, ctx):
-    """RESUME_PAUSEBUTTON handler for confirmdestroy (interface 584).
-    sub=1 -> Yes (destroy), sub=0 -> No (cancel)."""
-    from api.player_output.output import _send_inv
-    from api.player_output.ui_api import _close_sub
-    from api.player_output.dialogs import CHAT_MODAL
-
-    pending = getattr(session, "pending_destroy", None)
-    session.pending_destroy = None
-
-    # Close the chat modal
-    _close_sub(session, CHAT_MODAL[0], CHAT_MODAL[1], "confirmdestroy")
-
-    if sub != 1 or pending is None:
-        return   # No / dismissed / stale
-
-    slot, obj_id, item, confirm = pending
-    inv = _inv(session)
-    if confirm is not None:
-        owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-        if owned_slot is not None:
-            confirm(session, inv, owned_slot, item)
-        return
-    if not (0 <= slot < len(inv)) or inv[slot] is None or inv[slot][0] != obj_id:
-        return
-    _, cur_count = inv[slot]
-
-    # Destroy: remove from inv, NO ground item.
+def _destroy_item(session, inv, slot, item):
     inv[slot] = None
-    _send_inv(session, INV_INVENTORY, inv)
-    logger.info(f"[{session.username}] destroyed "
-                f"{ctx.equipment.name(obj_id)} x{cur_count}")
+    inv_send(session, inv, force_full=True)
 
 
 # ------------------------------------------------------------------
@@ -473,23 +334,7 @@ def after_equipment_change(ctx, session, *, preserve_special=False):
     _flush_varps(session)
 
 
-_VARP_AUTOCAST_SPELL_OBJ = 4720  # varp.autocast_spell_obj (-1 = none)
-
-
-def _clear_active_autocast(session):
-    """CombatTabScript.clearActiveAutocast."""
-    session.varps.set_varbit(VARBIT_AUTOCAST_SET, 0)
-    session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, 0)
-    session.varps.set_varbit(VARBIT_AUTOCAST_DEFMODE, 0)
-    session.varps.set_varp(_VARP_AUTOCAST_SPELL_OBJ, -1)
-
-
 def _load_saved_magic_autocast(ctx, session):
-    """OpenRune CombatTabScript.onWearposChange ->
-    loadSavedMagicAutocast: restore the per-weapon-category saved
-    autocast if the new weapon still supports it (staff + spellbook +
-    rune checks), else clear. Falls back to the Phase-4 category-only
-    clear when the autocast service is missing."""
     weapon = session.worn[WEARPOS_RIGHTHAND]
     aw = getattr(ctx.server, "autocast_weapons", None)
     registry = getattr(ctx.server, "magic_spell_registry", None)
@@ -504,26 +349,25 @@ def _load_saved_magic_autocast(ctx, session):
 
     varbits = aw.get_var_bits_for(weapon)
     if weapon is None or varbits is None:
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
     saved_id, saved_defensive = aw.get_saved(session, varbits)
     spell = registry.get_autocast_spell(saved_id)
     if saved_id == 0 or spell is None:
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
     # Official behavior note (CombatTabScript): the spellbook param is
     # NOT rechecked against the current spellbook on weapon switch.
 
     if not aw.can_staff_autocast_silent(weapon, saved_id):
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
-    # has_runes sends the missing-requirement message itself.
     if not runes.has_runes(session, spell):
         aw.reset(session, varbits)
-        _clear_active_autocast(session)
+        clear_active_autocast(session)
         return
 
     session.varps.set_varbit(VARBIT_AUTOCAST_SPELL, saved_id)
@@ -531,7 +375,7 @@ def _load_saved_magic_autocast(ctx, session):
                              1 if saved_defensive else 0)
     session.varps.set_varbit(VARBIT_AUTOCAST_SET,
                              1 if saved_id != 0 else 0)
-    session.varps.set_varp(_VARP_AUTOCAST_SPELL_OBJ, spell.obj)
+    session.varps.set_varp(varps.autocast_spell_obj, spell.obj)
 
 
 def _update_appearance(ctx, session):
@@ -575,8 +419,6 @@ def _update_combat_tab(ctx, session):
 
 
 def equipment_bonus_texts(ctx, session):
-    """{component_name: text} for the equipment-stats interface (84)
-    — consumed by equipment_tab.open_equipment_stats."""
     b = worn_bonuses(ctx.equipment, session)
     weapon = session.worn[WEARPOS_RIGHTHAND]
     speed = ctx.equipment.weapon_fx(weapon[0] if weapon else None).speed
@@ -614,8 +456,6 @@ def equipment_bonus_texts(ctx, session):
         components.equipment_stabdef: f"Stab: {fmt(b[PARAM_DEFENCE_STAB])}",
         components.equipment_slashdef: f"Slash: {fmt(b[PARAM_DEFENCE_SLASH])}",
         components.equipment_crushdef: f"Crush: {fmt(b[PARAM_DEFENCE_CRUSH])}",
-        # rsmod maps def_range -> magicdef component and vice versa
-        # (see _EQUIP_BONUS_TEXTS comments in content/interfaces/equipment_tab.py):
         components.equipment_magicdef: f"Range: {fmt(b[PARAM_DEFENCE_RANGED])}",
         components.equipment_rangedef: f"Magic: {fmt(b[PARAM_DEFENCE_MAGIC])}",
         components.equipment_meleestrength:

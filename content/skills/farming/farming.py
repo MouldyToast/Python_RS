@@ -1,19 +1,11 @@
 """
 content/skills/farming/farming.py — Farming.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the data is in farming_defs.py; this file is the
 state machine (a port of the Zenyte skill archive's FarmingSpot /
 FarmingProduct.transform / action classes, retargeted onto rsprox-py's
 mechanisms).
-
-REQUIRES oploct_dispatcher_patch_v1 (OPLOCT wiring). Without it,
-clicking patches still works (rake/harvest/cure/clear/inspect), but
-using an item on a patch — planting, watering, composting — never
-reaches the server: the client sends OPLOCT (62), which the dispatcher
-currently drops. The inventory's IF_SETEVENTS mask already includes
-TgtLoc (combat_equipment.inventory_events_mask), so no login change is
-needed.
 
 HOW FARMING FITS THE SKILL FRAMEWORK
     Patches are per-player varbit multilocs. The dispatcher already
@@ -34,25 +26,14 @@ HOW FARMING FITS THE SKILL FRAMEWORK
     table and farming-variant ids here.
 
 THE TRANSMIT REFRESH (see farming_defs docstring)
-    ~30 shared farming_transmit_* varbits carry every patch. Each
-    player tick, patches whose ±PATCH_RECT rectangle contains the
-    player get their stored value pushed into their transmit varbit
-    (0 = full weeds for untouched patches — the client default, but it
-    must still be sent when ENTERING a patch's rect, because the same
-    varbit may hold another patch's value from the last farm run).
-    Varbits set here flush in the same tick (player_main_process
-    flushes right after the player_tick publish); values changed by
-    actions (which fire later, in interaction processing) flush next
-    tick — one 600 ms visual lag, same ordering rsmod lives with.
+    Patches share transmit varbits. Refresh nearby values after the save
+    has loaded and every ten ticks, including during protected actions.
+    A click between refreshes advances the selected patch or bin first.
 
 GROWTH
-    Wall-clock, Zenyte's catch-up loop verbatim: while the stamp is in
-    the past, advance one stage per cycle, rolling disease per stage
-    (blocked on the first form, while WATERED, and by compost tiers),
-    stopping on the DISEASED->DEAD transition so an offline patch dies
-    rather than skipping past it. GROWTH_MULTIPLIER in the defs scales
-    everything for testing (there is no ::farm debug command in v1 —
-    set the multiplier low instead).
+    Saved epoch deadlines advance by elapsed growth cycles. Changing
+    the display cadence must not change offline yields or disease rolls.
+    Compost grants extra lives once at maturity, never on regrowth.
 
 COMPOST BINS
     Same infrastructure as a patch (transmit varbit -> multiloc), so
@@ -83,13 +64,18 @@ __all__ = ["FarmingPlugin"]
 import logging
 import time
 
+from api.parsers.sym_resolve import resolve_sym
 from api.account.character.persistence_registry import PersistenceSegment
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim, _synth_sound)
 from api.player_output.ui_api import mes
-from api.skills.skill_plugin import SkillPlugin
+from api.skills.gathering_attempt import arm_swing, swing_due
+from api.skills.gathering_tools import best_tool, resolve_tools
+from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_FARMING, STAT_WOODCUTTING
+from engine.game.player_queue import set_timer
 from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
                             inv_remove, inv_send)
 
@@ -108,6 +94,7 @@ BIN_EMPTY, BIN_FILLING, BIN_ROTTING, BIN_READY, BIN_OPEN = (
     "bin_empty", "bin_filling", "bin_rotting", "bin_ready", "bin_open")
 
 _SEC = 60.0  # minutes -> seconds
+TRANSMIT_INTERVAL = 10
 
 
 def _cycle_s(crop):
@@ -195,13 +182,13 @@ class FarmSpot:
         raise ValueError(f"transform {cur}->{target} @ {self.v}")
 
     # ── growth (FarmingSpot.process) ────────────────────────────
-    def process(self, now, rng, bush_max):
+    def process(self, now, rng):
         """Catch-up loop. Returns True if the value changed."""
         if self.t < 0:
             return False
         before = self.v
         if self.crop is None:                       # weeds regrow
-            while 0 <= self.t < now and self.v > 0:
+            while 0 <= self.t <= now and self.v > 0:
                 self.v -= 1
                 self.t += fd.WEEDS_CYCLE_MIN * _SEC * fd.GROWTH_MULTIPLIER
             if self.v == 0:
@@ -209,43 +196,34 @@ class FarmSpot:
             return self.v != before
 
         c = self.crop
-        was_grown = self.state() in (GROWN, REGAIN, HEALTH)
-        while 0 <= self.t < now:
+        bonus = fd.COMPOST_LIVES.get(self.compost, 0)
+        fruit_cycle = fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
+        while 0 <= self.t <= now:
             st = self.state()
-            # bush berry regeneration (lives climb back on the bush)
-            if (self.patch.type == fd.BUSH and self.lives < bush_max
-                    and st in (STUMP, GROWN, REGAIN)):
-                self.lives += 1
-                self.v = c.grown
-                if self.lives >= bush_max:
+            if self.patch.type == fd.BUSH and st in (STUMP, GROWN, REGAIN):
+                # Count from the saved deadline so logging out cannot lose cycles.
+                if self.lives < c.lives + bonus:
+                    self.lives += 1
+                    self.v = c.grown
+                self.t = self.t + fruit_cycle if self.lives < c.lives + bonus else -1.0
+            elif st in (DEAD, GROWN, HEALTH) or (st == REGAIN and not c.regrow):
+                self.t = -1.0
+            elif st in (STUMP, REGAIN):
+                self.v = self.transform(st, GROWN if st == STUMP else REGAIN)
+                self.t = self.t + fruit_cycle if self.state() == REGAIN else -1.0
+            elif st == DISEASED:
+                self.v = self.transform(st, DEAD)
+                self.t = -1.0
+            elif self._disease_roll(st, rng):
+                self.v = self.transform(st, DISEASED)
+                self.t += _cycle_s(c)
+            else:
+                self.v = self.transform(st, GROWING)
+                if self.state() in (GROWN, HEALTH):
+                    self.lives += bonus
                     self.t = -1.0
                 else:
-                    self.t = now + fd.FRUIT_REGROW_MIN * _SEC \
-                        * fd.GROWTH_MULTIPLIER
-                break
-            if st in (DEAD, GROWN, HEALTH) or (
-                    st == REGAIN and not c.regrow):
-                self.t = -1.0
-                break
-            # regain ladder climbs on the fruit timer, not the crop
-            # cycle (wiki: 1 fruit / 45 min; Zenyte mixed the two)
-            self.t += (fd.FRUIT_REGROW_MIN if st == REGAIN
-                       else c.cycle_min) * _SEC * fd.GROWTH_MULTIPLIER
-            if st == DISEASED or self._disease_roll(st, rng):
-                self.v = self.transform(
-                    st, DEAD if st == DISEASED else DISEASED)
-                break
-            if st == STUMP:
-                self.v = self.transform(st, GROWN)
-                break
-            if st == REGAIN:
-                self.v = self.transform(st, REGAIN)
-                continue
-            self.v = self.transform(st, GROWING)
-        # compost lives bonus lands ONCE, on reaching grown
-        if not was_grown and self.state() in (GROWN, HEALTH) \
-                and self.compost:
-            self.lives += fd.COMPOST_LIVES[self.compost]
+                    self.t += _cycle_s(c)
         return self.v != before
 
     def _disease_roll(self, st, rng):
@@ -392,7 +370,7 @@ class FarmingPlugin(SkillPlugin):
         self._cans = {}            # can obj id -> charges
         self._can_down = {}        # can obj id -> next-lower can id
         self._composts = {}        # compost obj id -> tier
-        self._axes = []            # [(obj_id, level, anim)] best first
+        self._axes = ()
         self._products = {}        # crop name -> product obj id
         self._seed_of = {}         # crop name -> seed obj id
         self._logs = {}            # crop name -> log obj id
@@ -412,7 +390,7 @@ class FarmingPlugin(SkillPlugin):
         nodes = {}
         for p in fd.PATCHES:
             try:
-                base = self.resolve(server, p.loc, "loc")
+                base = resolve_sym("loc", p.loc)
             except KeyError:
                 logger.warning(f"farming: patch loc {p.loc!r} missing")
                 continue
@@ -435,7 +413,7 @@ class FarmingPlugin(SkillPlugin):
         # keep working with no special case.
         for p in fd.BIN_PATCHES:
             try:
-                base = self.resolve(server, p.loc, "loc")
+                base = resolve_sym("loc", p.loc)
             except KeyError:
                 logger.warning(f"farming: compost bin loc {p.loc!r} "
                                f"missing")
@@ -454,7 +432,7 @@ class FarmingPlugin(SkillPlugin):
 
         for p in getattr(fd, "BIG_BIN_PATCHES", []):
             try:
-                base = self.resolve(server, p.loc, "loc")
+                base = resolve_sym("loc", p.loc)
             except KeyError:
                 logger.warning(f"farming: big compost bin loc {p.loc!r} "
                                f"missing")
@@ -474,29 +452,29 @@ class FarmingPlugin(SkillPlugin):
 
         for c in fd.CROPS:
             self._crop_by_name[c.name] = c
-            sid = self.resolve(server, c.seed, "obj")
+            sid = resolve_sym("obj", c.seed)
             self._crop_by_seed[sid] = c
             self._seed_of[c.name] = sid
-            self._products[c.name] = self.resolve(server, c.product, "obj")
+            self._products[c.name] = resolve_sym("obj", c.product)
             if c.log:
-                self._logs[c.name] = self.resolve(server, c.log, "obj")
+                self._logs[c.name] = resolve_sym("obj", c.log)
 
         for name in ("RAKE", "DIBBER", "SPADE", "SECATEURS",
                      "MAGIC_SECATEURS", "PLANT_CURE", "BUCKET",
                      "WEEDS_ITEM", "EMPTY_CAN", "ZEAH_CAN"):
-            self._obj[name] = self.resolve(server, getattr(fd, name), "obj")
+            self._obj[name] = resolve_sym("obj", getattr(fd, name))
         for sym, tier in fd.COMPOSTS.items():
-            self._composts[self.resolve(server, sym, "obj")] = tier
+            self._composts[resolve_sym("obj", sym)] = tier
         prev = self._obj["EMPTY_CAN"]
         for n in range(1, 9):
-            cid = self.resolve(server, f"watering_can_{n}", "obj")
+            cid = resolve_sym("obj", f"watering_can_{n}")
             self._cans[cid] = n
             self._can_down[cid] = prev
             prev = cid
         self._cans[self._obj["ZEAH_CAN"]] = 999
         for sym in ("vial_empty", "plantpot"):     # lenient extras
             try:
-                self._obj[sym] = self.resolve(server, sym, "obj")
+                self._obj[sym] = resolve_sym("obj", sym)
             except KeyError:
                 self._obj[sym] = None
 
@@ -512,24 +490,22 @@ class FarmingPlugin(SkillPlugin):
                              (fd.BIN_COMPOST_EXTRA, self._bin_plain)):
             for sym in syms:
                 try:
-                    target.add(self.resolve(server, sym, "obj"))
+                    target.add(resolve_sym("obj", sym))
                 except KeyError:
                     logger.warning(f"farming: compostable {sym!r} missing")
         self._bin_plain -= self._bin_super         # super wins a tie
         for kind, vals in fd.BIN_VALUES.items():
-            self._bin_product[kind] = self.resolve(
-                server, vals["product"], "obj")
-        self._obj["TOMATO"] = self.resolve(server, fd.BIN_TOMATO, "obj")
-        self._obj["VOLCANIC_ASH"] = self.resolve(
-            server, fd.VOLCANIC_ASH, "obj")
+            self._bin_product[kind] = resolve_sym("obj", vals["product"])
+        self._obj["TOMATO"] = resolve_sym("obj", fd.BIN_TOMATO)
+        self._obj["VOLCANIC_ASH"] = resolve_sym("obj", fd.VOLCANIC_ASH)
 
         # Compost potion (4→3→2→1→vial). Each dose resolves to its
         # next-lower id; the 1-dose resolves to an empty vial.
         vial = self._obj.get("vial_empty")
         for sym, nxt in fd.COMPOST_POTION.items():
             try:
-                pid = self.resolve(server, sym, "obj")
-                nid = self.resolve(server, nxt, "obj") if nxt else vial
+                pid = resolve_sym("obj", sym)
+                nid = resolve_sym("obj", nxt) if nxt else vial
                 self._potion_ids[pid] = nid
             except KeyError:
                 pass
@@ -538,28 +514,19 @@ class FarmingPlugin(SkillPlugin):
         # reached lazily through server.bottomless_bucket in _compost.
         try:
             self._bottomless_ids = frozenset((
-                self.resolve(server, fd.BOTTOMLESS_EMPTY, "obj"),
-                self.resolve(server, fd.BOTTOMLESS_FILLED, "obj"),
+                resolve_sym("obj", fd.BOTTOMLESS_EMPTY),
+                resolve_sym("obj", fd.BOTTOMLESS_FILLED),
             ))
         except KeyError:
             self._bottomless_ids = frozenset()
             logger.warning("farming: bottomless bucket syms missing")
 
-        # Chop-down borrows Woodcutting's axe table (ids + anims).
+        from content.skills.woodcutting.woodcutting_defs import AXES
         try:
-            from content.skills.woodcutting.woodcutting_defs import AXES
-            from api.skills.gathering_loc import PARAM_LEVELREQUIRE
-            for tool in AXES:
-                oid = self.resolve(server, tool.obj, "obj")
-                lvl = tool.level
-                if lvl is None:
-                    defn = server.entity_defs.objs.get(oid)
-                    lvl = defn.param_int(PARAM_LEVELREQUIRE, 0) if defn else 0
-                self._axes.append((oid, max(1, lvl), tool.anim))
-            self._axes.sort(key=lambda t: -t[1])
-        except Exception as e:                       # never block boot
-            logger.warning(f"farming: axe table unavailable ({e}) — "
-                           f"Chop down will ask for an axe it can't see")
+            self._axes = resolve_tools(AXES, server.entity_defs.objs, by_level=True)
+        except KeyError as error:
+            self._axes = ()
+            logger.warning("Farming axes unavailable: %s", error)
         return nodes
 
     def _register_hooks(self, bus, server):
@@ -583,15 +550,8 @@ class FarmingPlugin(SkillPlugin):
             oid = self._obj.get(sym)
             if oid is not None:
                 bus.subscribe_if_absent("loc_u_obj", oid, _item_h)
-        # Compost bins route by VARIANT ID, never through bind_verb —
-        # see the COMPOST BINS note at the top of the module. Op1 is
-        # Close / Open / Take depending on the variant the player is
-        # looking at, so the handler resolves it from stored state
-        # rather than from the op text; op5 is always Dump. loc_u
-        # catches every item used on the bin EXCEPT the ones farming
-        # already claims on loc_u_obj (seeds, cans, buckets, tools) —
-        # the dispatcher checks loc_u_obj first, so _on_item_on_patch
-        # forwards those.
+        # Bin variants own every item use before the patch item handlers.
+        # The stored bin state determines whether op1 opens, closes or takes.
         taken = 0
         for vid in self._bin_variants:
             for ev, handler in (("loc_op1", self._on_bin_op),
@@ -608,7 +568,7 @@ class FarmingPlugin(SkillPlugin):
         # Bottomless bucket on a patch (uses-as-compost path).
         for bid in self._bottomless_ids:
             bus.subscribe_if_absent("loc_u_obj", bid, self._on_item_on_patch)
-        bus.subscribe_unbound("player_tick", self._tick)
+        bus.subscribe_unbound("session_engine_login", self._start_refresh)
         reg = getattr(server, "persistence_registry", None)
         if reg is not None:
             reg.register(FarmingPersistence(self))
@@ -622,7 +582,7 @@ class FarmingPlugin(SkillPlugin):
     def _st(self, session):
         st = getattr(session, "_farming", None)
         if st is None:
-            st = {"spots": {}, "bins": {}, "inrange": set()}
+            st = {"spots": {}, "bins": {}}
             session._farming = st
         return st
 
@@ -632,6 +592,8 @@ class FarmingPlugin(SkillPlugin):
         if s is None:
             s = FarmSpot(patch)                     # fresh = full weeds
             spots[patch.key] = s
+        if s.process(time.time(), self.rng):
+            self._refresh(session, s)
         return s
 
     def _bin(self, session, patch):
@@ -642,6 +604,8 @@ class FarmingPlugin(SkillPlugin):
                     else fd.BIN_VALUES)
             b = BinSpot(patch, vals=vals)
             bins[patch.key] = b
+        if b.rot(time.time()):
+            self._refresh(session, b)
         return b
 
     def _bin_capacity(self, b):
@@ -656,37 +620,40 @@ class FarmingPlugin(SkillPlugin):
         return fd.BIG_BIN_ASH_QTY if b.patch.key in self._big_bins \
             else fd.BIN_ASH_QTY
 
-    def _bush_max(self, spot):
-        return 4 + fd.COMPOST_LIVES.get(spot.compost, 0)
-
     def _refresh(self, session, spot):
-        if spot.patch.key in self._st(session)["inrange"]:
-            session.varps.set_varbit(self._varbit_of[spot.patch.key],
-                                     spot.v)
+        varbit = self._varbit_of.get(spot.patch.key)
+        if varbit is not None:
+            session.varps.set_varbit(varbit, spot.v)
 
-    # ── the tick: growth + transmit refresh ─────────────────────
-    def _tick(self, session=None, tick=None, **_):
+    def _start_refresh(self, session, **_):
+        self._refresh_nearby(session)
+        set_timer(session, "farming_transmit", TRANSMIT_INTERVAL, self._refresh_nearby, repeat=True)
+
+    def _refresh_nearby(self, session):
         st = self._st(session)
         now = time.time()
-        for s in st["spots"].values():
-            if s.process(now, self.rng, self._bush_max(s)):
-                self._refresh(session, s)
-        for b in st["bins"].values():
-            if b.rot(now):
-                self._refresh(session, b)
-        px, pz = session.cur_x, session.cur_z
-        inrange = st["inrange"]
-        for p in self._patch_by_key.values():
-            inside = (abs(px - p.x) <= fd.PATCH_RECT
-                      and abs(pz - p.z) <= fd.PATCH_RECT)
-            if inside and p.key not in inrange:
-                inrange.add(p.key)
-                held = (st["bins"] if p.type == fd.COMPOST_BIN
-                        else st["spots"]).get(p.key)
-                session.varps.set_varbit(self._varbit_of[p.key],
-                                         held.v if held else 0)
-            elif not inside:
-                inrange.discard(p.key)
+        for spot in st["spots"].values():
+            spot.process(now, self.rng)
+        for bin_spot in st["bins"].values():
+            bin_spot.rot(now)
+
+        # A shared varbit belongs to the nearest visible patch, including empty ones.
+        nearest = {}
+        for key, patch in self._patch_by_key.items():
+            distance = max(abs(session.cur_x - patch.x), abs(session.cur_z - patch.z))
+            if distance > fd.PATCH_RECT:
+                continue
+            varbit = self._varbit_of[key]
+            if varbit not in nearest or distance <= nearest[varbit][0]:
+                nearest[varbit] = distance, key
+        for varbit in dict.fromkeys(self._varbit_of.values()):
+            value = 0
+            if varbit in nearest:
+                _, key = nearest[varbit]
+                held = st["spots"].get(key) or st["bins"].get(key)
+                if held is not None:
+                    value = held.v
+            session.varps.set_varbit(varbit, value)
 
     # ── op dispatch ─────────────────────────────────────────────
     def dispatch(self, session=None, type_id=None, node=None, info=None,
@@ -698,7 +665,6 @@ class FarmingPlugin(SkillPlugin):
             mes(session, "Nothing interesting happens.")
             return
         spot = self._spot(session, patch)
-        spot.process(time.time(), self.rng, self._bush_max(spot))
         op = getattr(interaction, "op", 1)
         if op == 2:
             return self._inspect(session, spot)
@@ -723,44 +689,21 @@ class FarmingPlugin(SkillPlugin):
             return self._clear(session, spot, interaction)
         mes(session, "The patch has something growing in it.")
 
-    # ── shared cycle helpers (gathering_loc's action_delay shape) ──
     def _begin(self, session, interaction, anim=-1, snd=None, gfx=None,
                msg=None, ticks=None):
-        """True while the action is still counting down. First call
-        plays the fx and arms the timer; the payload runs on the call
-        where this returns False."""
-        cst = session.combat
-        tick = self.server.tick
-        if cst.action_delay < tick:
-            cst.action_delay = tick + (ticks or self.ACT_TICKS)
+        """Wait for a patch or bin action, including shorter repeat cycles."""
+        def start():
             if anim != -1:
-                _play_player_anim(session, cst, anim, prio=0)
+                _play_player_anim(session, session.combat, anim, prio=0)
             if gfx is not None:
                 _send_player_spotanim(session, gfx[0], height=gfx[1])
             if snd is not None:
                 _synth_sound(session, snd)
             if msg:
                 mes(session, msg)
-            if interaction is not None:
-                interaction.keep_alive()
-            return True
-        if cst.action_delay != tick:
-            if interaction is not None:
-                interaction.keep_alive()
-            return True
-        return False
+            return ticks or self.ACT_TICKS
 
-    def _again(self, session, interaction, anim=-1, snd=None,
-               ticks=None):
-        """Re-arm a looping action for another cycle."""
-        cst = session.combat
-        cst.action_delay = self.server.tick + (ticks or self.ACT_TICKS)
-        if anim != -1:
-            _play_player_anim(session, cst, anim, prio=0)
-        if snd is not None:
-            _synth_sound(session, snd)
-        if interaction is not None:
-            interaction.keep_alive()
+        return not action_due(session, interaction, self.server.tick, start)
 
     # ── actions ─────────────────────────────────────────────────
     def _rake(self, session, spot, interaction):
@@ -770,94 +713,86 @@ class FarmingPlugin(SkillPlugin):
             return
         if self._begin(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE):
             return
-        if self.rng.randint(0, 4) < 4:              # Zenyte 4-in-5
+
+        def remove_weeds():
             spot.v += 1
-            spot.t = time.time() + fd.WEEDS_CYCLE_MIN * _SEC \
-                * fd.GROWTH_MULTIPLIER
+            spot.t = time.time() + fd.WEEDS_CYCLE_MIN * _SEC * fd.GROWTH_MULTIPLIER
             self._refresh(session, spot)
-            inv_add(inv, self.server, self._obj["WEEDS_ITEM"], 1)
-            inv_send(session, inv)
-            stat_advance(session, self.STAT, 4.0)
-            if spot.is_clear():
-                mes(session, "You have successfully cleared this patch "
-                             "for new crops.")
+
+        if self.rng.randint(0, 4) < 4:
+            if not award_skilling_product(session, self.server, self.STAT, 4.0, (),
+                                          [(self._obj["WEEDS_ITEM"], 1)], on_award=remove_weeds,
+                                          full_message="You don't have enough inventory space to hold any more weeds."):
                 _play_player_anim(session, session.combat, -1, prio=0)
                 return
-        self._again(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE)
+            if spot.is_clear():
+                mes(session, "You have successfully cleared this patch for new crops.")
+                _play_player_anim(session, session.combat, -1, prio=0)
+                return
+        self._begin(session, interaction, fd.ANIM_RAKE, fd.SND_RAKE)
 
     def _harvest(self, session, spot, interaction):
-        crop, patch = spot.crop, spot.patch
+        crop = spot.crop
         inv = _get_inv(session)
+        full = "You need some free inventory space to harvest the produce."
         if inv.free_space() <= 0:
-            mes(session, "You need some free inventory space to harvest "
-                         "the produce.")
+            mes(session, full)
             return
-        anim, snd, pick_snd = fd.HARVEST_FX[patch.type]
+        anim, snd, pick_snd = fd.HARVEST_FX[spot.patch.type]
         if self._begin(session, interaction, anim, snd):
             return
-        # regrow-ladder crops (fruit trees, cactus, calquat, mushroom)
+        if crop.regrow and spot.state() == REGAIN and spot.v == crop.regrow[0] != 0:
+            mes(session, "There isn't anything to pick right now — give it time to regrow.")
+            if spot.t < 0:
+                spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
+            return
+
+        def finish():
+            self._take_produce(session, spot)
+            if spot.crop is None and crop.pet_key:
+                from content.pets.pet import try_skilling_pet
+                try_skilling_pet(session, self.server, self.STAT, crop.pet_key)
+            if pick_snd is not None:
+                _synth_sound(session, pick_snd)
+
+        if not award_skilling_product(session, self.server, self.STAT, crop.harvest_xp, (),
+                                      [(self._products[crop.name], 1)], full_message=full, on_award=finish):
+            return
+        if spot.crop is None or spot.state() == STUMP:
+            return
+        if not crop.regrow and inv.free_space() <= 0:
+            mes(session, full)
+            return
+        self._begin(session, interaction, anim, snd)
+
+    def _take_produce(self, session, spot):
+        crop, patch = spot.crop, spot.patch
         if crop.regrow:
-            if spot.state() == REGAIN and spot.v == crop.regrow[0] \
-                    and crop.regrow[0] != 0:
-                mes(session, "There isn't anything to pick right now — "
-                             "give it time to regrow.")
-                if spot.t < 0:
-                    spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
-                        * fd.GROWTH_MULTIPLIER
-                return
-            self._give_product(session, inv, crop, pick_snd)
             if spot.state() == GROWN:
                 spot.v = crop.regrow[-1]
             else:
-                i = crop.regrow.index(spot.v)
-                spot.v = crop.regrow[i - 1]
+                spot.v = crop.regrow[crop.regrow.index(spot.v) - 1]
             if spot.v == 0 and patch.type == fd.MUSHROOM:
-                self._clear_to_weeded(session, spot)    # last bittercap
+                self._clear_to_weeded(session, spot)
                 return
-            if spot.t < 0 or spot.t > time.time() + fd.FRUIT_REGROW_MIN \
-                    * _SEC * fd.GROWTH_MULTIPLIER:
-                spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
-                    * fd.GROWTH_MULTIPLIER
+            deadline = time.time() + fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
+            if spot.t < 0 or spot.t > deadline:
+                spot.t = deadline
             self._refresh(session, spot)
-            self._again(session, interaction, anim, snd)
             return
-        # lives crops (allotment / herb / hops / flower / seaweed /
-        # belladonna / bush)
-        self._give_product(session, inv, crop, pick_snd)
-        # lives==1 crops (flowers, belladonna) are single-pick in the
-        # live game — no keep-roll, or one lucky roll farms forever.
+        # Single-pick crops never roll to keep a life.
         if crop.lives == 1 or self._lose_life(session, crop):
             spot.lives -= 1
             if patch.type == fd.BUSH:
                 if spot.t < 0:
-                    spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC \
-                        * fd.GROWTH_MULTIPLIER
+                    spot.t = time.time() + fd.FRUIT_REGROW_MIN * _SEC * fd.GROWTH_MULTIPLIER
                 if spot.lives <= 0:
-                    spot.v = crop.clear             # empty bush, regrows
+                    spot.v = crop.clear
                     self._refresh(session, spot)
                     mes(session, "You have picked the bush clean.")
-                    return
             elif spot.lives <= 0:
-                mes(session, f"The {patch.type.replace('_', ' ')} patch "
-                             f"is now empty.")
+                mes(session, f"The {patch.type.replace('_', ' ')} patch is now empty.")
                 self._clear_to_weeded(session, spot)
-                return
-        if inv.free_space() <= 0:
-            mes(session, "You need some free inventory space to harvest "
-                         "the produce.")
-            return
-        self._again(session, interaction, anim, snd)
-
-    def _give_product(self, session, inv, crop, pick_snd):
-        inv_add(inv, self.server, self._products[crop.name], 1)
-        inv_send(session, inv)
-        stat_advance(session, self.STAT, crop.harvest_xp)
-        if crop.pet_key:
-            from content.pets.pet import try_skilling_pet
-            try_skilling_pet(session, self.server,
-                             self.STAT, crop.pet_key)
-        if pick_snd is not None:
-            _synth_sound(session, pick_snd)
 
     def _lose_life(self, session, crop):
         """Zenyte successProbability: keep-life chance interpolates
@@ -932,14 +867,18 @@ class FarmingPlugin(SkillPlugin):
         if self._begin(session, interaction, fd.ANIM_SPADE, fd.SND_SPADE,
                        msg="You start digging the farming patch..."):
             return
-        if spot.state() == STUMP and spot.patch.type in TREE_TYPES:
-            roots = self._products.get(spot.crop.name)
-            if roots and spot.patch.type in (fd.TREE, fd.HARDWOOD):
-                inv_add(inv, self.server, roots, 1)
-                inv_send(session, inv)
-        mes(session, "You have successfully cleared this patch for new "
-                     "crops.")
-        self._clear_to_weeded(session, spot)
+
+        def clear():
+            self._clear_to_weeded(session, spot)
+            mes(session, "You have successfully cleared this patch for new crops.")
+
+        if spot.state() == STUMP and spot.patch.type in (fd.TREE, fd.HARDWOOD):
+            roots = self._products[spot.crop.name]
+            award_skilling_product(session, self.server, self.STAT, 0, (), [(roots, 1)],
+                                   full_message="You don't have enough inventory space to hold the roots.",
+                                   on_award=clear)
+        else:
+            clear()
 
     def _check_health(self, session, spot, interaction):
         if self._begin(session, interaction, ticks=1):
@@ -955,38 +894,39 @@ class FarmingPlugin(SkillPlugin):
             try_skilling_pet(session, self.server,
                              self.STAT, crop.pet_key)
         spot.v = spot.transform(HEALTH, GROWN)
-        if spot.compost:
-            spot.lives += fd.COMPOST_LIVES[spot.compost]
         self._refresh(session, spot)
 
     def _chop(self, session, spot, interaction):
-        # TODO(farming-woodcutting): route through the WC gather loop
-        # for per-log yields; v1 is one swing -> one log -> stump.
-        axe = None
-        held = {s[0] for s in _get_inv(session) if s is not None}
-        for entry in (getattr(session, "worn", None) or []):
-            if entry is not None:
-                held.add(entry[0])
-        wc_level = session.stats[STAT_WOODCUTTING][0]
-        for oid, req, anim in self._axes:
-            if oid in held and wc_level >= req:
-                axe = (oid, req, anim)
-                break
+        tick = self.server.tick
+        if not arm_swing(session, interaction, tick):
+            return
+        axe = best_tool(session, session.stats[STAT_WOODCUTTING][0], self._axes)
         if axe is None:
             mes(session, "You need an axe to chop this tree down.")
             return
-        if self._begin(session, interaction, axe[2],
-                       msg="You swing your axe at the tree..."):
+        due = swing_due(session, interaction, tick, axe, "You swing your axe at the tree...")
+        if session.interaction is not interaction:
             return
-        inv = _get_inv(session)
+        if not due:
+            interaction.keep_alive()
+            return
+
+        def stump():
+            spot.v = spot.transform(GROWN, STUMP)
+            spot.t = time.time() + fd.TREE_REGROW_S * fd.GROWTH_MULTIPLIER
+            self._refresh(session, spot)
+            mes(session, "You chop the tree down.")
+            if log is not None:
+                from content.pets.pet import try_skilling_pet
+                try_skilling_pet(session, self.server, STAT_WOODCUTTING, log)
+
         log = self._logs.get(spot.crop.name)
-        if log and inv.free_space() > 0:
-            inv_add(inv, self.server, log, 1)
-            inv_send(session, inv)
-        spot.v = spot.transform(GROWN, STUMP)
-        spot.t = time.time() + fd.TREE_REGROW_S * fd.GROWTH_MULTIPLIER
-        self._refresh(session, spot)
-        mes(session, "You chop the tree down.")
+        if log is None:
+            stump()
+        else:
+            award_skilling_product(session, self.server, STAT_WOODCUTTING, 0, (), [(log, 1)],
+                                   full_message="Your inventory is too full to hold any more logs.",
+                                   on_award=stump)
         _play_player_anim(session, session.combat, -1, prio=0)
 
     def _inspect(self, session, spot):
@@ -1046,23 +986,10 @@ class FarmingPlugin(SkillPlugin):
     def _on_item_on_patch(self, session=None, info=None, interaction=None,
                           dispatcher=None, **_):
         base = info.get("base_id", info.get("id"))
-        if base in self._bin_by_base:
-            # The dispatcher tries loc_u_obj (keyed on the USED item)
-            # before loc_u (keyed on the target loc), so every item
-            # farming claims for patches — seeds, cans, compost
-            # buckets, rake, spade, secateurs, plant cure — arrives
-            # here even when the player aimed it at a compost bin.
-            return self._on_item_on_bin(session=session, info=info,
-                                        interaction=interaction)
         patch = self._patch_by_base.get(base)
         if patch is None:
-            # Item used on a non-farming loc (e.g. using a rake on a
-            # tree stump). The handler was registered for the item, not
-            # the loc; walk away cleanly so the dispatcher's lazy
-            # "Nothing interesting happens." default fires.
             return
         spot = self._spot(session, patch)
-        spot.process(time.time(), self.rng, self._bush_max(spot))
         obj = info.get("obj", -1)
         inv = _get_inv(session)
         if not inv_has(inv, obj):
@@ -1226,8 +1153,6 @@ class FarmingPlugin(SkillPlugin):
         if patch is None:
             return
         b = self._bin(session, patch)
-        if b.rot(time.time()):
-            self._refresh(session, b)
         if getattr(interaction, "op", 1) == 5:
             return self._bin_dump(session, b, interaction)
         st = b.state()
@@ -1246,8 +1171,6 @@ class FarmingPlugin(SkillPlugin):
         if patch is None:
             return
         b = self._bin(session, patch)
-        if b.rot(time.time()):
-            self._refresh(session, b)
         obj = info.get("obj", -1)
         if not inv_has(_get_inv(session), obj):
             return                                   # stale client state
@@ -1297,7 +1220,7 @@ class FarmingPlugin(SkillPlugin):
         if b.items >= cap or not inv_has(inv, obj):
             _play_player_anim(session, session.combat, -1, prio=0)
             return
-        self._again(session, interaction, fd.ANIM_BIN_FILL,
+        self._begin(session, interaction, fd.ANIM_BIN_FILL,
                     fd.SND_BIN_FILL, ticks=1)
 
     def _bin_close(self, session, b, interaction):
@@ -1360,7 +1283,7 @@ class FarmingPlugin(SkillPlugin):
         if not self._bin_take_ready(session, inv, loose, bucket):
             _play_player_anim(session, session.combat, -1, prio=0)
             return
-        self._again(session, interaction, fd.ANIM_BIN_FILL,
+        self._begin(session, interaction, fd.ANIM_BIN_FILL,
                     fd.SND_BIN_TAKE, ticks=2)
 
     def _bin_take_ready(self, session, inv, loose, bucket):

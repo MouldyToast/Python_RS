@@ -8,7 +8,8 @@ from typing import Callable, NamedTuple
 
 from api.combat.combat_weapon.special_attack_types import CombatSpecial, SpecType
 from api.parsers.special_attack_definitions import load_special_attack_definitions
-from engine.events.event_bus import EventBus, PluginScan, PluginScript
+from engine.events.event_bus import EventBus, PluginScript
+from engine.events.plugin_scan import PluginScan
 
 
 class ResolvedSpecial(NamedTuple):

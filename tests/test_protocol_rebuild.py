@@ -10,9 +10,9 @@ from api.cache.cache_store import ArchiveIndex
 from engine.routefinder.collision_flags import LOC
 from engine.map.map_loader import GameMapLoader
 from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
-from game_server import GameServer
 from net.native_client_r243 import NativeClientR243
 from net.player_info import build_tick_packets
+from net.player_registry import PlayerRegistry
 from net.rebuild import decode_login, rebuild_normal, rebuild_region, rebuild_world_entity, world_entity_payload
 
 
@@ -25,7 +25,8 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         session = SimpleNamespace(player_index=2, username="test", writer=writer,
                                   packet_writer=Mock(packet_count=1), rebuild_sent=False)
         session.packet_writer.send_raw.side_effect = lambda prot, payload, context: payload
-        await GameServer._send_rebuild_login(game, session, 3201, 4104, level=3)
+        await PlayerBuildAreaProcessor(game.map_loader).initialize(
+            session, 3201, 4104, 3, game.player_registry)
         packet, payload = session.packet_writer.send_raw.call_args.args
         self.assertEqual(packet, (25, -2))
         self.assertEqual(len(payload), 4614)
@@ -37,7 +38,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         writer.write.assert_called_once_with(payload)
         writer.drain.assert_awaited_once()
         self.assertTrue(session.rebuild_sent)
-        game.map_loader.load_area.assert_called_once_with(3201, 4104, radius=80)
+        game.map_loader.load_area.assert_not_called()
         native = SimpleNamespace(receive=AsyncMock(return_value=(25, payload)))
         self.assertEqual(await NativeClientR243.initial_position(native), (3201, 4104, 3))
         self.assertEqual(native.npc_build_base, (3152, 4056))
@@ -89,7 +90,7 @@ class RebuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.packet_writer.send_raw.call_args.args[0], (25, -2))
         self.assertEqual(session.writer.write.call_count, 2)
         self.assertEqual(session.npc_info_state.reset.call_count, 2)
-        loader.load_area.assert_called_once_with(3200, 3200, radius=80)
+        loader.load_area.assert_not_called()
 
     def test_sparse_templates_rotations_and_first_seen_order(self):
         # Two zones share a square. The last present zone packs to zero.
@@ -160,11 +161,6 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
                                   rebuild_sent=False, writer=Mock(drain=AsyncMock()),
                                   packet_writer=Mock(send_raw=record, packet_count=0),
                                   player_info_state=state)
-        game = SimpleNamespace(player_registry=None, map_loader=Mock())
-
-        async def login(*args, **kwargs):
-            await GameServer._send_rebuild_login(game, *args, **kwargs)
-
         def board(player, **kwargs):
             from net.worldentity_info import seed_tracker
             seed_tracker(player, 7, 3222 << 7, 3218 << 7, 0, 12)
@@ -173,8 +169,9 @@ assert.throws(() => decodeServerPacket("rebuild_region", bytes.subarray(0, -1)),
             player.cur_x, player.cur_z, player.cur_level = 6435, 36, 1
             state._we_pending = (b"add", b"deck", 7, None, [])
 
-        process = PlayerLoginProcess({}, Mock(), Mock(), Mock(), SimpleNamespace(toplevel_id=161),
-                                     SimpleNamespace(defs={}), Mock(), Mock(), login, AsyncMock())
+        process = PlayerLoginProcess({}, PlayerRegistry(), Mock(), Mock(), SimpleNamespace(toplevel_id=161),
+                                     SimpleNamespace(defs={}), PlayerBuildAreaProcessor(Mock()),
+                                     Mock(), AsyncMock())
         with patch("engine.process.player_login_process.send_login_packets", side_effect=board):
             await process.add_player(session)
         self.assertEqual([op for op, _ in sent[:2]], [25, 114])

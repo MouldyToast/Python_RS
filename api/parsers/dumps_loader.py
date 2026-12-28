@@ -29,6 +29,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from api.parsers.sym_resolve import symbol_rows
+
 logger = logging.getLogger("rsprox.dumps")
 
 
@@ -212,34 +214,23 @@ class DumpsLoader:
     # ------------------------------------------------------------------
     # Symbols
     # ------------------------------------------------------------------
-    def _sym_lines(self, filename):
-        p = self.path / "symbols" / filename
-        if not p.exists():
-            logger.warning(f"missing {p}")
-            return
-        with open(p, encoding="utf-8") as f:
-            for line in f:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) >= 2:
-                    yield parts
-
     def _load_symbols(self):
-        for parts in self._sym_lines("varp.sym"):
+        for parts in symbol_rows(self.path, "varp.sym"):
             vid, name = int(parts[0]), parts[1]
             self.varp_names[name] = vid
             self.varp_ids[vid] = name
 
-        for parts in self._sym_lines("varbit.sym"):
+        for parts in symbol_rows(self.path, "varbit.sym"):
             vid, name = int(parts[0]), parts[1]
             self.varbit_names[name] = vid
             self.varbit_ids[vid] = name
 
-        for parts in self._sym_lines("varc.sym"):
+        for parts in symbol_rows(self.path, "varc.sym"):
             vid, name = int(parts[0]), parts[1]
             self.varc_names[name] = vid
             self.varc_ids[vid] = name
 
-        for parts in self._sym_lines("clientscript.sym"):
+        for parts in symbol_rows(self.path, "clientscript.sym"):
             sid, bracketed = int(parts[0]), parts[1]
             # "[clientscript,orbs_init]" → "orbs_init"
             name = bracketed.strip("[]").split(",", 1)[-1]
@@ -250,12 +241,12 @@ class DumpsLoader:
 
         for symfile in ("interface.sym", "toplevelinterface.sym",
                         "overlayinterface.sym"):
-            for parts in self._sym_lines(symfile):
+            for parts in symbol_rows(self.path, symfile):
                 iid, name = int(parts[0]), parts[1]
                 self.interface_names[name] = iid
                 self.interface_ids[iid] = name
 
-        for parts in self._sym_lines("component.sym"):
+        for parts in symbol_rows(self.path, "component.sym"):
             key, name = parts[0], parts[1]
             if ":" not in key:
                 continue

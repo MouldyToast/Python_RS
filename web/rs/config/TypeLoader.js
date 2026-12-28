@@ -8,10 +8,15 @@ export class ArchiveTypeLoader {
 
     load(id) {
         const data = this.archive?.get(id);
-        if (!data) return;
+        if (!data) {
+            globalThis.sceneProbe?.count("definition.missing");
+            return;
+        }
         if (!this.types.has(id)) {
             const type = new this.Type(id);
+            globalThis.sceneProbe?.count("definition.decode");
             type.decode(data);
+            globalThis.sceneProbe?.count("definition.decoded");
             this.types.set(id, type);
         }
         return this.types.get(id);

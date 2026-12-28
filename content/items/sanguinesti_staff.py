@@ -2,18 +2,20 @@
 
 from random import random
 
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from content.consumables.consumables import _heal
+from api.skills.recipe_definitions import units_available
+from api.stats.stats import heal_hitpoints
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_send
 
 from content.items.powered_staff import (
-    PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
+    PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 
 BLOOD_RUNE = 565
 RUNES_PER_CHARGE = 2
+RUNES = ((BLOOD_RUNE, RUNES_PER_CHARGE),)
 
 
 class SanguinestiStaff(PoweredStaff):
@@ -38,7 +40,7 @@ class SanguinestiStaff(PoweredStaff):
 
     def on_hit_landed(self, caster, target, damage, tick, proc):
         if proc:
-            _heal(caster, damage // 2)
+            heal_hitpoints(caster, damage // 2)
 
     def register(self, bus):
         for charged, uncharged in self.pairs:
@@ -77,15 +79,13 @@ class SanguinestiStaff(PoweredStaff):
             mes(session, "Your Sanguinesti staff is already fully charged.")
             return
         room = self.max_charges - current
-        affordable = min(room, plain_amount(inv, BLOOD_RUNE) // RUNES_PER_CHARGE)
+        affordable = min(room, units_available(inv, RUNES, count=plain_amount))
         if affordable < 1:
             mes(session, "You need two blood runes for each charge.")
             return
 
-        def apply_charges(amount):
-            if inv[slot] is not staff:
-                return
-            added = min(amount, room, plain_amount(inv, BLOOD_RUNE) // RUNES_PER_CHARGE)
+        def apply_charges(slot, amount):
+            added = min(amount, affordable, units_available(inv, RUNES, count=plain_amount))
             if added <= 0:
                 return
             take_plain(inv, BLOOD_RUNE, added * RUNES_PER_CHARGE)
@@ -94,7 +94,8 @@ class SanguinestiStaff(PoweredStaff):
             suffix = "" if added == 1 else "s"
             mes(session, f"You apply {added:,} charge{suffix} to your Sanguinesti staff.")
 
-        count_dialog(session, f"How many charges do you want to apply? (Up to {affordable:,})", apply_charges)
+        held_count_dialog(session, staff,
+                          f"How many charges do you want to apply? (Up to {affordable:,})", apply_charges, slot=slot)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)
@@ -104,7 +105,7 @@ class SanguinestiStaff(PoweredStaff):
             mes(session, "Your Sanguinesti staff has no charges to remove.")
             return
         runes = count * RUNES_PER_CHARGE
-        if not refund_resources(inv, self.server, [(BLOOD_RUNE, runes)]):
+        if not inv_add_all(inv, self.server, [(BLOOD_RUNE, runes)]):
             mes(session, "Your inventory is too full to hold the blood runes.")
             return
         inv[slot] = self.with_charges(staff, 0)

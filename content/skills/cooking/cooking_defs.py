@@ -257,10 +257,7 @@ FOODS = [
     CookFood("uncooked_pitta_bread", "pitta_bread", "burnt_pitta_bread",
              58, 40, 75, 75, fire_ok=False),
 
-    # -- oven warmers (roadmap 1c): burnt=None = can never burn;
-    #    msg replaces the generic success line. The two cocktail heat
-    #    steps are unreachable until Phase 5 makes the preheat shakers
-    #    obtainable — harmless to carry now. --
+    # Oven warmers never burn. Pour XP and the shaker return belong to garnish.
     CookFood("bowl_water", "bowl_hot_water", None, 1, 0, 0, 0,
              fire_ok=False, msg="You boil the water."),
     CookFood("bowl_nettlewater", "bowl_nettletea", None, 20, 52, 0, 0,

@@ -1,78 +1,31 @@
-"""
-ui_api.py — shared UI primitives + OpenRune-shaped helpers for content
-plugins. THE one module content code imports for client-UI operations
-(§6a / batch 1 move #20 — tab_content's primitives and gameframe
-translation merged in here; gameframe SWITCHING went to
-content/interfaces/gameframe.py, move #9).
-
-Purpose: make porting OpenRune content scripts mechanical. Every
-function below is the snake_case twin of an OpenRune Player extension
-from api/player/src/main/kotlin/org/rsmod/api/player/ui/
-PlayerInterfaceExtensions.kt (or output/), with the same choreography.
-When a Kotlin script says `player.ifOpenMainSidePair(...)`, the Python
-port says `if_open_main_side_pair(session, ...)` — nothing to invent.
-
-Mapping (OpenRune → here):
-  mes(text)                          → mes(session, text)
-  runClientScript(id, *args)         → run_client_script(session, id, *args)
-  ifOpenMainSidePair(main, side,
-      colour, transparency, bus)     → if_open_main_side_pair(session, main_if, side_if, colour, transparency)
-  ifOpenMainModal(interf, bus,
-      colour, transparency)          → if_open_main_modal(session, interface_id, colour, transparency)
-  ifOpenMain(interf, bus)            → if_open_main(session, interface_id)
-  ifOpenSide(interf, bus)            → if_open_side(session, interface_id)
-  ifOpenOverlay(interf, target, bus) → if_open_overlay(session, interface_id, target)
-  ifOpenOverlay(interf, bus)         → if_open_overlay(session, interface_id)      # default floater
-  ifCloseSub(interf, bus)            → if_close_sub(session, target)               # by slot, see note
-  ifCloseModals(bus)                 → close_modals(session)                       # re-export
-  ifSetText(internal, text)          → if_set_text(session, comp, text)
-  ifSetEvents(internal, range, ...)  → if_set_events(session, comp, start, end, mask)
-
-Notes vs OpenRune:
-  * OpenRune resolves interface/component *names* through RSCM and
-    tracks open subs per player, so ifCloseSub takes the interface.
-    We address the target SLOT (a (toplevel, child) tuple) directly —
-    the caller knows which slot it opened into. Slot constants
-    (MAINMODAL, SIDEMODAL, FLOATER on canonical toplevel 161) are
-    declared below from api/config/refs.py.
-  * No eventBus parameter: OpenRune threads it to publish if_open /
-    if_close events. Our bus publishes for those can be added at
-    these choke points later without touching any plugin.
-  * The modal-open CS2s are cache scripts: 917
-    toplevel_mainmodal_background(colour, transparency) and 2524
-    toplevel_mainmodal_open(colour, transparency) — same ids
-    OpenRune's topLevelMainModalBackground/-Open invoke.
-
-The primitives (_send_now, _open_sub, ...) and the gameframe
-translation layer live HERE since batch 1 (move #20) — merged in from
-tab_content.py, which is gone. _send_now is output._send under its
-click-handler-context name (the duplicate body retired, move #3).
-"""
-
 from net import interface_output
 from net import script_codecs as script_packets
 import logging
+from functools import partial
 
-from net.protocol import encode_if_open_sub, encode_if_set_events
+from engine.game.player_queue import clear_timer, has_action, is_delayed, queue_action, set_timer
+
+from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
-from api.config.refs import FRAME_TARGETS, components
-# _send_now is output._send under its click-handler-context name — the
-# tab_content duplicate body was retired onto the canonical (move #3).
-from api.player_output.output import _send as _send_now
+from api.config.refs import FRAME_TARGETS, client_scripts, components, varbits, varps
+from api.player_output.output import _flush_varps, _send as _send_now
 
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
-    "mes", "run_client_script",
+    "InputDialog", "cancel_input_dialog", "resume_input",
+    "clear_main_input", "count_dialog", "held_item_reply", "held_count_dialog", "open_input_overlay", "confirm_overlay",
+    "mes", "meslayer_close", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
+    "display_modal_inventories", "hide_modal_inventory",
     "if_open_main_side_pair", "if_open_main_modal", "if_open_main",
-    "if_open_side", "if_open_overlay", "if_open_floating_modal", "if_close_floating_modal",
-    "if_close_sub", "close_modals",
-    "if_close", "if_close_modals", "clear_pending_action",
-    "if_set_text", "if_set_events",
+    "if_open_side", "if_open_overlay", "if_open_floater", "clear_floater",
+    "overlay_at", "if_close_overlay", "if_close_floater", "if_close_sub", "close_modals",
+    "if_close", "if_close_modals", "clear_chat_dialog", "has_chat_dialog", "has_modal",
+    "if_set_text", "if_set_events", "if_set_hide",
     "MAINMODAL", "SIDEMODAL", "FLOATER", "OVERLAY_ATMOSPHERE",
     "SUB_MODAL", "SUB_OVERLAY",
     "CS2_MAINMODAL_BACKGROUND", "CS2_MAINMODAL_OPEN",
-    "translate_target", "current_toplevel",
+    "translate_target", "current_toplevel", "if_move_gameframe",
 ]
 
 # IF_OPENSUB sub types (rsmod IfSubType.kt): Modal(0), Overlay(1)
@@ -127,23 +80,10 @@ def _child_on_frame(toplevel, child):
 
 
 def current_toplevel(session):
-    """The gameframe this session is currently rendering.
-
-    Set at login and maintained by _switch_gameframe. The fallback only
-    fires for a session that predates the login assignment.
-    """
     return getattr(session, "current_toplevel", None) or CANONICAL_TOPLEVEL
 
 
 def translate_target(session, dest_if, dest_child):
-    """(dest_if, dest_child) -> the pair to put on the wire.
-
-    Only canonical-161 parents are rewritten. Anything else is already
-    frame-independent (side_journal:tab_container, chatbox:chatmodal) or
-    was resolved for a specific frame by the caller (_switch_gameframe's
-    orbs re-open passes dest/orbs_child directly), so it passes through
-    untouched and cannot be double-translated.
-    """
     if dest_if != CANONICAL_TOPLEVEL:
         return dest_if, dest_child
     top = current_toplevel(session)
@@ -158,9 +98,26 @@ def translate_target(session, dest_if, dest_child):
     return top, child
 
 
-# ---------------------------------------------------------------------------
-# Send primitives (merged from tab_content.py — batch 1, move #20)
-# ---------------------------------------------------------------------------
+def if_move_gameframe(session, dest):
+    source = current_toplevel(session)
+    _send_now(session, *interface_output.open_top(dest), f"IF_OPENTOP({dest})")
+    mounted = getattr(session, "open_modal_ifaces", ()) or ()
+    modals = dict(zip(("mainmodal", "sidemodal"), mounted))
+    for name, src in FRAME_TARGETS[source].items():
+        overlay = pack_combined(source, src) in session.ui.overlays
+        if not overlay and modals.get(name) is None:
+            continue
+        dst = FRAME_TARGETS[dest].get(name)
+        if dst is None:
+            logger.warning("No frame target for %s moving %s to %s", name, source, dest)
+            continue
+        if overlay:
+            session.ui.move_overlay(source, src, dest, dst)
+        _send_now(session, *interface_output.move_sub(source, src, dest, dst),
+                  f"IF_MOVESUB({name} {source}:{src}→{dest}:{dst})")
+    session.current_toplevel = dest
+    session.ui.set_top_level(dest)
+
 
 def _message(session, text):
     from net.social_codecs import game_message
@@ -172,16 +129,64 @@ def _runclientscript(session, script_id, *args):
               f"CS2_{script_id}")
 
 
-def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx):
+def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None, busy=False):
+    if (dest_if, dest_child) == components.chatbox_chatmodal:
+        _clear_chat_input(session)
+        if busy:
+            _claim_busy(session)
+        if getattr(session, "ui", None) is not None:
+            session.ui.open_modal(sub_if, dest_if, dest_child)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
-    _send_now(session, *encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
-              f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
+    if send is None:
+        send = partial(_send_now, session)
+    send(*encode_if_open_sub(sub_if, dest_if, dest_child, sub_type),
+         f"IF_OPENSUB({ctx} -> {dest_if}:{dest_child})")
+
+
+MAIN_MODAL_SETUP = "main_modal_setup"
+
+
+def clear_main_input(session):
+    cancel_input_dialog(session)
+    ui = getattr(session, "ui", None)
+    if ui is not None:
+        for interface in getattr(session, "open_modal_ifaces", ()) or ():
+            ui.close_children(interface)
+            ui.clear_events(interface)
+    _release_busy(session, MAINMODAL)
+    clear_timer(session, MAIN_MODAL_SETUP)
+    session.main_modal_data = None
+    session.main_modal_read_only = False
+    for inv_id in tuple(getattr(session, "main_modal_inventories", ())):
+        hide_modal_inventory(session, inv_id)
+    cleanup = getattr(session, "main_modal_cleanup", None)
+    if cleanup is not None:
+        session.main_modal_cleanup = None
+        cleanup(session)
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
+    target = (dest_if, dest_child)
+    if target == MAINMODAL:
+        clear_main_input(session)
+        session.open_modal_ifaces = []
+    elif target == SIDEMODAL:
+        mounted = getattr(session, "open_modal_ifaces", ())
+        if len(mounted) == 2:
+            clear_main_input(session)
+            session.open_modal_ifaces = [mounted[0]] if mounted[0] is not None else []
+    if target == components.chatbox_chatmodal:
+        _clear_chat_input(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
+    ui = getattr(session, "ui", None)
+    if ui is not None:
+        ui.close_at_target(pack_combined(dest_if, dest_child))
+    _cancel_overlay_reply(session, target)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
+
+    if target == FLOATER:
+        clear_floater(session)
 
 
 def _set_text(session, comp, text):
@@ -189,131 +194,195 @@ def _set_text(session, comp, text):
               f"IF_SETTEXT({comp[0]}:{comp[1]})")
 
 
-def close_modals(session, bus=None):
-    """Close tracked floating modals and both ordinary modal slots — the CLOSE_MODAL client packet (opcode
-    95), sent by the standard steelborder X button (`if_close`) and the
-    Esc key. IF_CLOSESUB on an empty slot is a harmless no-op."""
-    if_close_floating_modal(session, bus)
-    _close_sub(session, *components.toplevel_osrs_stretch_mainmodal,
-               "mainmodal")
-    _close_sub(session, *components.toplevel_osrs_stretch_sidemodal,
-               "sidemodal")
+def close_modals(session):
+    if_close_floater(session, modal_only=True)
+    _close_main_side(session)
 
 
-# ── output ─────────────────────────────────────────────────────────
+def _close_main_side(session):
+    _close_sub(session, *MAINMODAL, "mainmodal")
+    _close_sub(session, *SIDEMODAL, "sidemodal")
+
 
 def mes(session, text):
-    """Chatbox game message. OpenRune: Player.mes(text)."""
     _message(session, text)
 
 
 def run_client_script(session, script_id, *args):
-    """RUNCLIENTSCRIPT. OpenRune: Player.runClientScript(id, *args)."""
     _runclientscript(session, script_id, *args)
 
 
-# ── modal opens ────────────────────────────────────────────────────
+def meslayer_close(session, mode):
+    if getattr(session, "logged_in", True):
+        run_client_script(session, client_scripts.meslayer_close, mode)
+
+
+def interface_inv_init(session, component, inventory_id, *, columns, rows, options, drag_type=0):
+    if len(options) > 5:
+        raise ValueError("interface_inv_init accepts at most five options")
+    labels = tuple(options) + ("",) * (5 - len(options))
+    run_client_script(session, client_scripts.interface_inv_init, pack_combined(*component),
+                      inventory_id, columns, rows, drag_type, -1, *labels)
+
+
+def shop_main_init(session, inventory_id, title, *, enable_buy_50=True):
+    run_client_script(session, client_scripts.shop_main_init, inventory_id, title, -1, 0, int(enable_buy_50))
+
+
+def start_buff_timers(session, tick, active, cooldown=None, *, duration=None, duration_adjustment=0):
+    clock = max(tick, 1, 1 - duration_adjustment)
+    _flush_varps(session)
+    _send_now(session, *encode_varp(varps.map_clock, clock, "map_clock"))
+    value = clock + duration_adjustment if duration is None else duration
+    run_client_script(session, client_scripts.buff_bar_start, active, value)
+    if cooldown is not None:
+        run_client_script(session, client_scripts.buff_bar_start, cooldown, clock)
+
+
+def display_modal_inventories(session, *inventories):
+    from engine.game.inv import inv_send
+
+    for inventory in inventories:
+        session.main_modal_inventories[inventory.inv_id] = inventory
+        inv_send(session, inventory, force_full=True)
+
+
+def hide_modal_inventory(session, inv_id):
+    from engine.game.inv import inv_send_stop
+
+    inventory = session.main_modal_inventories.pop(inv_id, None)
+    if inventory is not None:
+        inv_send_stop(session, inventory, notify=getattr(session, "logged_in", True))
+
+
+def _open_modals(session, main, side=None, *, data=None, on_close=None, inventory=None):
+    if has_chat_dialog(session):
+        clear_chat_dialog(session)
+    mounted = [main] if side is None else [main, side]
+    previous = getattr(session, "open_modal_ifaces", None)
+    if previous and previous != mounted:
+        _close_main_side(session)
+    else:
+        clear_main_input(session)
+    session.open_modal_ifaces = mounted
+    session.main_modal_data = inventory if data is None else data
+    session.main_modal_cleanup = on_close
+    session.main_modal_inventories = {}
+    if inventory is not None:
+        display_modal_inventories(session, inventory)
+    if main is not None:
+        _open_sub(session, main, *MAINMODAL, SUB_MODAL, f"{main}→mainmodal")
+    if side is not None:
+        _open_sub(session, side, *SIDEMODAL, SUB_MODAL, f"{side}→sidemodal")
+
 
 def if_open_main_side_pair(session, main_if, side_if,
-                           colour=-1, transparency=-1):
-    """CS2 917 background + main-modal + side-modal (both Modal subs).
-    OpenRune: Player.ifOpenMainSidePair(main, side, colour,
-    transparency, eventBus)."""
+                           colour=-1, transparency=-1, *, data=None, on_close=None, inventory=None,
+                           read_only=False):
     _runclientscript(session, CS2_MAINMODAL_BACKGROUND,
                      colour, transparency)
-    _open_sub(session, main_if, MAINMODAL[0], MAINMODAL[1], SUB_MODAL,
-              f"{main_if}→mainmodal")
-    _open_sub(session, side_if, SIDEMODAL[0], SIDEMODAL[1], SUB_MODAL,
-              f"{side_if}→sidemodal")
-    _note_open_modal(session, main_if, side_if)
-
-
-def _note_open_modal(session, *interface_ids):
-    """Remember which interfaces occupy the modal slots.
-
-    CLOSE_MODAL carries no interface id, so without this the server
-    cannot tell what it just closed and script_dsl.on_if_close has
-    nothing to fire on.  Overlays are deliberately not tracked — only
-    what close_modals actually closes.
-    """
-    session.open_modal_ifaces = [i for i in interface_ids if i]
+    _open_modals(session, main_if, side_if, data=data, on_close=on_close, inventory=inventory)
+    session.main_modal_read_only = read_only
 
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
-                       defer_background=False):
-    """CS2 2524 open + main-modal sub.
-    OpenRune: Player.ifOpenMainModal(interf, eventBus, colour,
-    transparency) = topLevelMainModalOpen + ifOpenMain.
-
-    defer_background skips CS2 2524, leaving the modal dim undrawn. For a
-    host whose own onload draws content the caller is about to replace:
-    open the sub with the interface root hidden, dress it a tick later,
-    then send CS2 2524 and unhide together so the dim and the finished
-    window appear on the same frame. Without it the dim lands a tick early,
-    over an empty screen.
-
-    The caller owns the deferred CS2 2524 in that case —
-    CS2_MAINMODAL_OPEN (this module). The modal slot is registered here
-    either way, so close_modals and on_if_close keep working.
-    """
+                       defer_background=False, *, data=None, configure=None, on_close=None,
+                       busy=False, deferred_busy_if=None, inventory=None):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
-    if_open_main(session, interface_id)
-    _note_open_modal(session, interface_id)
+    _open_modals(session, interface_id, data=data, on_close=on_close, inventory=inventory)
+    opened = session.open_modal_ifaces
+    if busy:
+        _claim_busy(session, MAINMODAL)
+    elif deferred_busy_if is not None:
+        _defer_busy(session, MAINMODAL,
+                    lambda player: player.open_modal_ifaces is opened and deferred_busy_if(player))
 
-
-def if_open_main(session, interface_id):
-    """Main-modal sub only (no CS2).
-    OpenRune: Player.ifOpenMain(interf, eventBus)."""
-    _open_sub(session, interface_id, MAINMODAL[0], MAINMODAL[1],
-              SUB_MODAL, f"{interface_id}→mainmodal")
-
-
-def if_open_floating_modal(session, interface_id):
-    """Mount a modal in the viewport-sized floater slot."""
-    target = translate_target(session, *FLOATER)
-    session.ui.open_modal(interface_id, *target)
-    _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
-
-
-def if_close_floating_modal(session, bus=None):
-    """Close the floater only when a modal owns it."""
-    target = translate_target(session, *FLOATER)
-    group = session.ui.modals.get(pack_combined(*target))
-    if group is None:
+    if configure is None:
         return
-    session.ui.close_modal(group)
-    _close_sub(session, *FLOATER, "floating modal")
-    if bus is not None:
-        bus.publish("if_close", group, session=session)
+
+    def setup(player):
+        if player.open_modal_ifaces is opened and getattr(player, "logged_in", True):
+            player.main_modal_data = configure(player)
+
+    set_timer(session, MAIN_MODAL_SETUP, 2, setup)
+
+
+def if_open_main(session, interface_id, *, data=None, on_close=None):
+    _open_modals(session, interface_id, data=data, on_close=on_close)
+
+
+def if_close_floater(session, *, modal_only=False):
+    ui = session.ui
+    target = pack_combined(*translate_target(session, *FLOATER))
+    if target in ui.modals or (not modal_only and target in ui.overlays):
+        if_close_sub(session, FLOATER)
+
+
+def clear_floater(session):
+    cleanup = getattr(session, "floater_cleanup", None)
+    if cleanup is not None:
+        session.floater_cleanup = None
+        cleanup(session)
+
+
+def if_open_floater(session, interface_id, *, modal=False, on_close=None, data=None, send=None):
+    if_close_floater(session)
+    if modal and getattr(session, "open_modal_ifaces", None) == [interface_id]:
+        if_close_sub(session, MAINMODAL)
+    session.floater_cleanup = on_close
+    if modal:
+        session.ui.open_modal(interface_id, *translate_target(session, *FLOATER))
+        _open_sub(session, interface_id, *FLOATER, SUB_MODAL, f"{interface_id}→floater")
+    else:
+        _open_overlay(session, interface_id, FLOATER, data, send)
 
 
 def if_open_side(session, interface_id):
-    """Side-modal Modal sub.
-    OpenRune: Player.ifOpenSide(interf, eventBus)."""
-    _open_sub(session, interface_id, SIDEMODAL[0], SIDEMODAL[1],
-              SUB_MODAL, f"{interface_id}→sidemodal")
+    _open_modals(session, None, interface_id)
 
 
-def if_open_overlay(session, interface_id, target=None):
-    """Overlay sub on a (toplevel, child) target; default = floater —
-    same default as OpenRune's single-arg overload.
-    OpenRune: Player.ifOpenOverlay(interf[, target], eventBus)."""
-    t = target or FLOATER
-    _open_sub(session, interface_id, t[0], t[1], SUB_OVERLAY,
-              f"{interface_id}→{t[0]}:{t[1]}")
+def _cancel_overlay_reply(session, target):
+    prompt = getattr(session, "pending_input", None)
+    if isinstance(prompt, InputDialog) and prompt.target == target:
+        session.pending_input = None
 
 
-# ── closes ─────────────────────────────────────────────────────────
+def if_open_overlay(session, interface_id, target=FLOATER, *, data=None, send=None):
+    if target == FLOATER:
+        return if_open_floater(session, interface_id, data=data, send=send)
+    _cancel_overlay_reply(session, target)
+    _open_overlay(session, interface_id, target, data, send)
+
+
+def _open_overlay(session, interface_id, target, data, send):
+    session.ui.open_overlay(interface_id, *translate_target(session, *target), data=data)
+    _open_sub(session, interface_id, *target, SUB_OVERLAY, f"{interface_id}→{target}", send=send)
+    if session.ui.bus is not None:
+        session.ui.bus.publish("if_open", interface_id, session=session, send=send)
+
+
+def overlay_at(session, target):
+    return session.ui.overlays.get(pack_combined(*translate_target(session, *target)))
+
+
+def if_close_overlay(session, interface_id, target=FLOATER):
+    if overlay_at(session, target) != interface_id:
+        return False
+    if_close_sub(session, target)
+    return True
+
 
 def if_close_sub(session, target, ctx=""):
-    """Close whatever occupies the (toplevel, child) slot.
-    OpenRune: Player.ifCloseSub(interf, eventBus) — see module note
-    on slot- vs interface-addressing."""
     _close_sub(session, target[0], target[1], ctx or f"{target[0]}:{target[1]}")
 
 
 # ── component state ────────────────────────────────────────────────
+
+def if_set_hide(session, component, hidden):
+    _send_now(session, *interface_output.set_hide(*component, hidden),
+              f"IF_SETHIDE({component[0]}:{component[1]})")
+
 
 def if_set_text(session, comp, text):
     """IF_SETTEXT on a (iface, child) component.
@@ -321,170 +390,202 @@ def if_set_text(session, comp, text):
     _set_text(session, comp, text)
 
 
-def count_dialog(session, title, callback):
-    """Numeric-entry chatbox dialog (OpenRune ProtectedAccess.
-    countDialog): RUNCLIENTSCRIPT 108 (meslayer_mode7) opens the
-    client's count input; the reply arrives as RESUME_P_COUNTDIALOG
-    and game_server invokes `callback(abs(count))`. No coroutines —
-    one pending callback per session; a new dialog replaces it."""
-    session.pending_count_input = callback
-    _runclientscript(session, 108, title)
+def _claim_busy(session, target=components.chatbox_chatmodal, *, flush=True):
+    if not session.varps.get_varbit(varbits.busy):
+        session.busy_modal = target
+        session.varps.set_varbit(varbits.busy, 1)
+        if flush:
+            _flush_varps(session)
 
 
-# [rsmod ProtectedAccess.confirmOverlay -> ifConfirmOverlay]
-# interfaces.popupoverlay; symbols/interface.sym gives 289.
+def _defer_busy(session, target, eligible):
+    def claim(player):
+        if getattr(player, "logged_in", True) and eligible(player):
+            _claim_busy(player, target)
+
+    queue_action(session, 1, claim)
+
+
+def _release_busy(session, target=components.chatbox_chatmodal, *, flush=True):
+    if getattr(session, "busy_modal", None) == target:
+        session.busy_modal = None
+        session.varps.set_varbit(varbits.busy, 0)
+        if flush and getattr(session, "logged_in", True):
+            _flush_varps(session)
+
+
+class InputDialog:
+    def __init__(self, session, kind, callback, target=None, *, cancel_on_action=True):
+        self.session = session
+        self.kind = kind
+        self.target = target
+        self.cancel_on_action = cancel_on_action
+        self.modal = getattr(session, "open_modal_ifaces", None)
+        self.callback = callback
+        self.selection = None
+        self.on_cancel = None
+
+    def finish(self, *, cancelled):
+        session = self.session
+        if session.pending_input is not self:
+            return False
+        session.pending_input = None
+        _release_busy(session)
+        logged_in = getattr(session, "logged_in", True)
+        if (cancelled or not logged_in) and self.on_cancel is not None:
+            self.on_cancel()
+        if not logged_in:
+            return False
+        if self.target is not None:
+            if_close_sub(session, self.target)
+        elif cancelled:
+            _send_now(session, *interface_output.trigger_on_dialog_abort(), "abort input dialog")
+        return True
+
+    def __call__(self, value):
+        if not self.finish(cancelled=False):
+            return
+        session = self.session
+        if (is_delayed(session) or self.modal is not getattr(session, "open_modal_ifaces", None)
+                or (self.selection is not None
+                    and self.selection.current_slot(session, allow_count_change=self.kind == "count") is None)):
+            if self.on_cancel is not None:
+                self.on_cancel()
+            return
+        if self.callback is not None:
+            self.callback(value)
+
+
+def cancel_input_dialog(session):
+    prompt = getattr(session, "pending_input", None)
+    if prompt is not None:
+        prompt.finish(cancelled=True)
+
+
+def resume_input(session, kind, value):
+    prompt = getattr(session, "pending_input", None)
+    if prompt is None or prompt.kind != kind:
+        return
+    try:
+        prompt(value)
+    except Exception:
+        logger.exception("[%s] %s dialog callback failed", session.username, kind)
+
+
+def count_dialog(session, title, callback, *, busy=False):
+    clear_chat_dialog(session)
+    session.pending_input = InputDialog(session, "count", lambda value: callback(abs(value)))
+    if busy:
+        _claim_busy(session)
+    _runclientscript(session, client_scripts.meslayer_mode7, title)
+
+
+def held_item_reply(session, item, callback, *, slot=None):
+    from engine.game.inv import InventorySelection, _get_inv
+
+    selection = InventorySelection(_get_inv(session), item, slot)
+    if selection.current_slot(session) is None:
+        return
+
+    def submit(*args):
+        current = selection.current_slot(session)
+        if current is not None:
+            callback(current, *args)
+
+    return submit
+
+
+def held_count_dialog(session, item, title, callback, *, slot=None, busy=False):
+    submit = held_item_reply(session, item, callback, slot=slot)
+    if submit is not None:
+        count_dialog(session, title, submit, busy=busy)
+
+
 POPUPOVERLAY = 289
-# ClientScripts.kt:244-251 —
-#   runClientScript(4212, "$title|$text|$cancel|$confirm", target.packed)
-# Rev-239 [clientscript,script4212] takes (string, component), which
-# confirms the argument order and the single pipe-joined string.
 CS2_CONFIRM_OVERLAY = 4212
 
 
-def confirm_overlay(session, target, title, text, cancel, confirm,
-                    callback):
-    """Popup confirmation over a (iface, child) target.
+def open_input_overlay(session, interface_id, target, callback=None):
+    clear_chat_dialog(session)
+    if_open_overlay(session, interface_id, target)
+    session.pending_input = InputDialog(session, "count", callback, target,
+                                        cancel_on_action=interface_id == POPUPOVERLAY)
 
-    The reply arrives on RESUME_P_COUNTDIALOG — the same packet
-    count_dialog uses.  rsmod pauses on ResumePCountDialogInput and
-    reads `input.count != 0` as the answer (ProtectedAccess.kt:2818).
-    So this borrows session.pending_count_input; opening a confirm
-    while a count dialog is pending replaces it, exactly as a second
-    count dialog would.
 
-    rsmod closes the overlay after capturing the answer and before
-    the caller acts on it (ifConfirmOverlayClose, ProtectedAccess.kt:
-    2820) — same order here.
+def confirm_overlay(session, target, title, text, cancel, confirm, on_confirm):
+    def reply(choice):
+        if choice == 1:
+            on_confirm()
 
-    callback(True) on confirm, callback(False) on cancel.
-    """
-    from api.player_output.interfaces import pack_combined
-
-    def _resume(count, _s=session, _t=target, _cb=callback):
-        if_close_sub(_s, _t, "confirm_overlay")
-        _cb(count != 0)
-
-    session.pending_count_input = _resume
-    if_open_overlay(session, POPUPOVERLAY, target)
+    open_input_overlay(session, POPUPOVERLAY, target, reply)
     run_client_script(session, CS2_CONFIRM_OVERLAY,
                       f"{title}|{text}|{cancel}|{confirm}",
-                      pack_combined(*target))
+                      pack_combined(*translate_target(session, *target)))
+    if target == FLOATER:
+        if_set_hide(session, (POPUPOVERLAY, 2), True)
 
 
-def if_set_events(session, comp, start, end, mask):
-    """IF_SETEVENTS_V2 on a sub range — immediate send (click-handler
-    context). For LOGIN-time authorization use COMPONENT_EVENTS instead
-    (send_login_packets iterates it).
-    OpenRune: Player.ifSetEvents(internal, range, *events)."""
-    _send_now(session, *encode_if_set_events(comp[0], comp[1], start, end, mask),
-              f"IF_SETEVENTS({comp[0]}:{comp[1]})")
+def if_set_events(session, comp, start, end, mask, *, send=None):
+    if comp[0] == CANONICAL_TOPLEVEL:
+        comp = translate_target(session, *comp)
+    ui = getattr(session, "ui", None)
+    if ui is not None and (comp[0] in (getattr(session, "open_modal_ifaces", ()) or ())
+                           or ui.contains_overlay(comp[0]) or ui.contains_modal(comp[0])):
+        ui.set_events(*comp, start, end, mask)
+    if send is None:
+        send = partial(_send_now, session)
+    send(*encode_if_set_events(*comp, start, end, mask), f"IF_SETEVENTS({comp[0]}:{comp[1]})")
 
 
-# ── clearPendingAction / ifClose (OpenRune PlayerInterfaceExtensions) ──
-#
-# Call chain on every MoveGameClick and new OpNpc/OpLoc/OpObj:
-#   clearPendingAction → ifClose → cancelActiveDialog
-#                                → weakQueueList.clear
-#                                → ifCloseModals
-#                      → clearInteraction
-
-# Every session attribute that holds a pending dialog or skillmenu
-# callback. Walking away nulls all of them so stale handlers cannot
-# fire after the interface that set them has been closed.
-_PENDING_DIALOG_ATTRS = (
-    # dialogs.py
-    "pending_choice_input",
-    "pending_head_dialogue",
-    "pending_mesbox_callback",
-    "pending_item_statement",
-    "pending_string_input",
-    "pending_name_input",
-    # ui_api.py (count_dialog / confirm_overlay)
-    "pending_count_input",
-    # skill menus (interface 270 skillmulti + chatmenu)
-    "pending_fletch_menu",
-    "pending_herb_menu",
-    "pending_cook_menu",
-    "pending_combo_menu",
-    "pending_smelt_items",
-    "pending_magic_menu",
-    "pending_craft_gem",
-    "pending_craft_bstaff",
-    "pending_craft_leather",
-    "pending_craft_lshield",
-    "pending_craft_glass",
-    "pending_craft_pottery",
-    "pending_craft_spin",
-    "pending_craft_weave",
-    "pending_craft_mglass",
-    "pending_craft_soda",
-    "pending_craft_jewellery",
-    # shipyard workbench
-    "_pending_workbench",
-    # combat equipment (destroy dialog)
-    "pending_destroy",
-    # construction build menu
-    "poh_pending_build",
-    "poh_pending_create",
-    # alchemy cast-in-progress
-    "alchemy_pending",
-    # teleother accept/decline
-    "pending_teleother",
-)
+def clear_chat_dialog(session):
+    ui = getattr(session, "ui", None)
+    target = components.chatbox_chatmodal
+    if ui is not None and pack_combined(*target) in ui.modals and getattr(session, "logged_in", True):
+        if_close_sub(session, target)
+    else:
+        _clear_chat_input(session)
 
 
-def _cancel_active_dialog(session):
-    """OpenRune: cancelActiveDialog — null every pending callback so
-    stale handlers cannot fire after their interface has been closed."""
-    for attr in _PENDING_DIALOG_ATTRS:
-        if getattr(session, attr, None) is not None:
-            setattr(session, attr, None)
+def _clear_chat_input(session):
+    if getattr(session, "pending_input", None) is not None:
+        cancel_input_dialog(session)
+    else:
+        _release_busy(session)
+    session.pending_skill_menu = None
+    prompt = getattr(session, "pending_chat", None)
+    if prompt is not None:
+        session.pending_chat = None
+        prompt.close(session)
 
 
-def if_close_modals(session, bus=None):
-    """OpenRune: Player.ifCloseModals(eventBus) — send IF_CLOSESUB for
-    the chatbox:chatmodal slot AND the mainmodal/sidemodal slots, then
-    fire if_close events for any tracked open modal interfaces.
+def has_chat_dialog(session):
+    return (getattr(session, "pending_input", None) is not None
+            or getattr(session, "pending_chat", None) is not None
+            or getattr(session, "pending_skill_menu", None) is not None)
 
-    The chatbox slot is frame-independent (always 162:568); the modal
-    slots go through translate_target for gameframe translation."""
-    # chatbox:chatmodal — chatmenu (219), skillmulti (270), mesbox, etc.
+
+def has_modal(session):
+    from api.skills.production_task import ALCHEMY_QUEUE
+
+    return (bool(getattr(session, "open_modal_ifaces", None) or session.ui.modals)
+            or has_action(session, ALCHEMY_QUEUE)
+            or has_chat_dialog(session))
+
+
+def if_close_modals(session):
     _close_sub(session, *components.chatbox_chatmodal, "ifClose")
-    # mainmodal (161:16) + sidemodal (161:74)
-    close_modals(session, bus)
-    # Fire if_close events for whatever the server remembers as open.
-    if bus is not None:
-        for iface in list(getattr(session, "open_modal_ifaces", ()) or ()):
-            try:
-                bus.publish("if_close", iface, session=session)
-            except Exception:
-                logger.exception(
-                    f"[{getattr(session, 'username', '?')}] "
-                    f"if_close handler failed for interface {iface}")
-    session.open_modal_ifaces = []
+    close_modals(session)
 
 
-def if_close(session, bus=None):
-    """OpenRune: Player.ifClose(eventBus) — cancel active dialogs,
-    clear weak queues, and close all modals.
+def if_close(session, bus=None, *, from_overlay=False):
+    from api.skills.production_task import interrupt
 
-    We have no coroutine system; clearing pending callbacks covers the
-    same ground as cancelActiveCoroutine. Production tasks are also
-    cancelled — they are the closest analogue to weak queues."""
-    if bus is not None:
-        bus.publish_unbound("dialog_close", session=session)
-    _cancel_active_dialog(session)
-    # weakQueueList.clear() — production tasks are our weak-queue analogue
-    from api.skills.production_task import cancel_others
-    cancel_others(session)
-    if_close_modals(session, bus)
-
-
-def clear_pending_action(session, bus=None):
-    """OpenRune: Player.clearPendingAction(eventBus) — called on walk
-    clicks and at the start of every new interaction.
-
-    Closes modals, cancels dialogs, and clears the interaction."""
-    if_close(session, bus)
-    session.interaction = None
-    session.follow_target = None
+    try:
+        if bus is not None:
+            bus.publish_unbound("dialog_close", session=session)
+        # A queued cast counts as a modal until interruption removes it.
+        close = not from_overlay or has_modal(session)
+    finally:
+        interrupt(session, keep_weak=from_overlay)
+    if close:
+        if_close_modals(session)

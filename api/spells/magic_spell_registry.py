@@ -22,7 +22,7 @@ Cast xp (OpenRune custom param 65391) comes from magic_castxp.SPELL_CASTXP
 since the vanilla cache lacks it.
 
 Attached to server.magic_spell_registry during boot, initialized *before*
-load_plugins so content plugins can iterate combat_spells() at startup.
+script startup so content plugins can iterate combat_spells() at startup.
 Replaces: combat_magic.ELEMENTAL_SPELLS.
 """
 
@@ -107,7 +107,7 @@ class MagicSpellRegistry:
     # -- init (OpenRune init / loadObjSpells / loadAutocastSpells) --------
     def init(self, dumps, entity_defs):
         """Build the spell maps. Call once during boot, after DumpsLoader
-        and EntityDefs are loaded, before load_plugins."""
+        and EntityDefs are loaded, before script startup."""
         if self._obj_spells is not None:
             raise RuntimeError("`init` already called for this repository.")
 

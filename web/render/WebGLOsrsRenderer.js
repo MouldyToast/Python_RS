@@ -1,10 +1,13 @@
 import { sceneTileHeight } from "../game/scene/SceneGeometry.js";
 import { WorldEntityAnimator } from "./WorldEntityAnimator.js";
 import { getWorldEntityMovement, pickSeaPoint, projectDeckToWorld } from "./render/worldEntityMotion.js";
-import { applyWorldEntityLoc, clearWorldEntityLocs } from "./render/worldEntity.js";
+import { applyWorldEntityLoc, clearWorldEntityLocs, loadWorldEntityScene, scheduleWorldEntityLocRebuild } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
-import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
+import { clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "./render/locs.js";
+import { getMinimapIcons } from "./render/map.js";
+import { clearMinimapIconsForMap, registerMinimapData } from "./render/minimap.js";
+import { scheduleInstanceLocRebuild } from "./render/instance.js";
 import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
@@ -15,8 +18,10 @@ import { getRequestedMsaaSamples } from "./render/settings.js";
 import { getPerformancePolicy } from "../game/performance/PerformancePolicy.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
+import { visibleMapArea } from "./MapAreas.js";
 import { RoofCutaway } from "./RoofCutaway.js";
 import { resolveEffectiveRenderDistanceTiles } from "./render/draw2.js";
+import { getPlayerRawPlane } from "./render/camera/roof.js";
 import { render } from "./render/frame/render.js";
 import { SceneFrameHold } from "./SceneFrameHold.js";
 import { disposeFramebuffers } from "./render/init/framebuffers.js";
@@ -38,9 +43,32 @@ export class WebGLOsrsRenderer extends GameRenderer {
     locAnimTimers = new Map();
     locMapRevisions = new Map();
     locRevision = 0;
+    pendingDoorLocUpdates = new Set();
+    pendingLocGeometryUpdates = new Set();
+    pendingLocUpdates = new Set();
+    locReloadVersions = new Map();
+    pendingLocReloadMaps = new Map();
+    activeLocReloads = new Map();
+    nextLocReloadBatchId = 1;
+    pendingLocReloadBatches = new Map();
+    queuedLocReloadBatchByMap = new Map();
     worldEntityLocs = new Map();
     worldEntityOverlays = new Map();
     worldEntityAnimator = new WorldEntityAnimator();
+
+    minimapIcons = new Map();
+
+    registerMinimapData(square, mapData) {
+        registerMinimapData(this, square, mapData);
+    }
+
+    getMinimapIcons(mapX, mapY, level = 0) {
+        return getMinimapIcons(this, mapX, mapY, level);
+    }
+
+    clearMinimapIconsForMap(mapX, mapY) {
+        clearMinimapIconsForMap(this, mapX, mapY);
+    }
 
     getRootPosition(actor) {
         if (!actor.onWorldEntity) return actor;
@@ -89,6 +117,24 @@ export class WebGLOsrsRenderer extends GameRenderer {
 
     applyWorldEntityLoc(entityIndex, type, payload, receivedAt) {
         applyWorldEntityLoc(this, entityIndex, type, payload, receivedAt);
+    }
+
+    reloadMultiLocSquare(mapX, mapY, group) {
+        if (this.instanceHost?.instance) scheduleInstanceLocRebuild(this.instanceHost, this.instanceHost.instance);
+        else scheduleLocGeometryUpdate(this, mapX, mapY, group);
+    }
+
+    loadWorldEntityScene(entityIndex) {
+        const view = this.osrsClient.worldViewManager.getWorldView(entityIndex);
+        if (view && this.deckHost) return loadWorldEntityScene(this, view, this.deckHost, performance.now());
+    }
+
+    getOverlayMapForEntity(entityIndex) {
+        return this.worldEntityOverlays.get(entityIndex)?.meshes?.values().next().value;
+    }
+
+    scheduleWorldEntityLocRebuild(entityIndex) {
+        scheduleWorldEntityLocRebuild(this, entityIndex);
     }
 
     clearWorldEntityLocs(entityIndex) {
@@ -168,8 +214,19 @@ export class WebGLOsrsRenderer extends GameRenderer {
     setMapManager(mapManager, scheduleDraw, npcCandidatesProvider, playerCandidatesProvider) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
+        if (mapManager) {
+            const previousOnMapRemoved = mapManager.onMapRemoved;
+            mapManager.onMapRemoved = (mapX, mapY) => {
+                if (this.mapManager === mapManager) {
+                    this.clearMinimapIconsForMap(mapX, mapY);
+                    this.osrsClient.releaseMinimapFloors?.(mapX, mapY);
+                }
+                previousOnMapRemoved?.(mapX, mapY);
+            };
+        }
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
         if (this.sceneRaycaster) {
+            this.sceneRaycaster.mapAreaProvider = () => visibleMapArea(this);
             this.sceneRaycaster.worldEntityMapsProvider = () => this.interactionView?.deckSquares ?? [];
             this.sceneRaycaster.worldEntityTransformProvider = square => this.getWorldEntityTransformForMap(square);
             this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;
@@ -179,7 +236,12 @@ export class WebGLOsrsRenderer extends GameRenderer {
             }) : undefined;
         }
         this.scheduleInteractionFrame = scheduleDraw;
+        this.clearSceneInteractions();
+    }
+
+    clearSceneInteractions() {
         this.interactionView = undefined;
+        this.osrsClient.sceneGeometry = undefined;
         this.inputManager?.clearInteraction();
         this.closeWorldMenu?.();
         this.pendingInteractionClick = undefined;
@@ -196,7 +258,7 @@ export class WebGLOsrsRenderer extends GameRenderer {
     }
 
     getPlayerRawPlane() {
-        return this.interactionView?.rawPlane | 0;
+        return getPlayerRawPlane(this);
     }
 
     getControlledPlayerWorldViewId() {

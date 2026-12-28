@@ -1,5 +1,6 @@
 """Serve the standalone Python_RS browser and its local game WebSocket."""
 
+from engine.world import same_area, world_scope
 import argparse
 import base64
 import asyncio
@@ -23,10 +24,10 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 from api.combat.combat_commons.bas_anim_data import resolve_bas
-from api.config.refs import components, interfaces
+from api.config.refs import client_scripts, components, interfaces
 from content.interfaces.settings_plugin import send_settings_catalog
 from api.instances.instance_region import in_instance_area
-from config import CURRENT_REVISION, RSPROX_HOME
+from config import CURRENT_REVISION, PROJECT_ROOT, RSPROX_HOME
 from content.interfaces import worldmap
 from content.interfaces import welcome_screen
 from engine.game.inv import INV_INVENTORY
@@ -42,20 +43,24 @@ from net.session_codecs import decode_active_world
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
 
-WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
+WEB_ROOT = PROJECT_ROOT / "web"
 ASSETS = {
     "/game/plugins/ClientPluginManager.js": ("game/plugins/ClientPluginManager.js", "text/javascript; charset=utf-8"),
     "/game/plugins/immersiveroofs/ImmersiveRoofsPlugin.js": ("game/plugins/immersiveroofs/ImmersiveRoofsPlugin.js", "text/javascript; charset=utf-8"),
     "/game/plugins/immersiveroofs/RoofFootprints.js": ("game/plugins/immersiveroofs/RoofFootprints.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roofCutaway.js": ("render/render/camera/roofCutaway.js", "text/javascript; charset=utf-8"),
     "/render/render/terrain/pick.js": ("render/render/terrain/pick.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/gpu/GpuPlugin.js": ("game/plugins/gpu/GpuPlugin.js", "text/javascript; charset=utf-8"),
+    "/render/MapAreas.js": ("render/MapAreas.js", "text/javascript; charset=utf-8"),
+    "/render/mapAreas.json": ("render/mapAreas.json", "application/json; charset=utf-8"),
     "/game-cache.json": ("game-cache.json", "application/json; charset=utf-8"),
     "/runelite/LICENSE-TSPS": ("runelite/LICENSE-TSPS", "text/plain; charset=utf-8"),
     "/game/scene/minimapProjection.js": ("game/scene/minimapProjection.js", "text/javascript; charset=utf-8"),
-    "/game/worker/MinimapData.js": ("game/worker/MinimapData.js", "text/javascript; charset=utf-8"),
     "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),
     "/render/render/minimap.js": ("render/render/minimap.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapRenderer.js": ("widgets/gl/MinimapRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/MinimapScenery.js": ("widgets/gl/MinimapScenery.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/MinimapTerrain.js": ("widgets/gl/MinimapTerrain.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
@@ -65,6 +70,7 @@ ASSETS = {
     "/render/render/interact/playerMenu.js": ("render/render/interact/playerMenu.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/minimenu.js": ("rs/cs2/minimenu.js", "text/javascript; charset=utf-8"),
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
+    "/render/loc/LocSlots.js": ("render/loc/LocSlots.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity.js": ("render/render/worldEntity.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity2.js": ("render/render/worldEntity2.js", "text/javascript; charset=utf-8"),
@@ -127,6 +133,7 @@ ASSETS = {
     "/game/InteractionModes.js": ("game/InteractionModes.js", "text/javascript; charset=utf-8"),
     "/game/sailing/HelmSteering.js": ("game/sailing/HelmSteering.js", "text/javascript; charset=utf-8"),
     "/game/worldview/WorldViewManager.js": ("game/worldview/WorldViewManager.js", "text/javascript; charset=utf-8"),
+    "/game/TransmitCycles.js": ("game/TransmitCycles.js", "text/javascript; charset=utf-8"),
     "/game/cs2/ClientScriptLoader.js": ("game/cs2/ClientScriptLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/db/DbRepository.js": ("rs/config/db/DbRepository.js", "text/javascript; charset=utf-8"),
     "/rs/config/db/DbRowLoader.js": ("rs/config/db/DbRowLoader.js", "text/javascript; charset=utf-8"),
@@ -147,6 +154,7 @@ ASSETS = {
     "/rs/config/vartype/VarManager.js": ("rs/config/vartype/VarManager.js", "text/javascript; charset=utf-8"),
     "/rs/config/vartype/bit/VarBitType.js": ("rs/config/vartype/bit/VarBitType.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/ClientType.js": ("rs/cs2/ClientType.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/Cs2ArrayObject.js": ("rs/cs2/Cs2ArrayObject.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Cs2Vm.js": ("rs/cs2/Cs2Vm.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Opcodes.js": ("rs/cs2/Opcodes.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ChatOps.js": ("rs/cs2/handlers/ChatOps.js", "text/javascript; charset=utf-8"),
@@ -155,26 +163,35 @@ ASSETS = {
     "/rs/cs2/handlers/ClientOps.js": ("rs/cs2/handlers/ClientOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/ConfigOps.js": ("rs/cs2/handlers/ConfigOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/CoreOps.js": ("rs/cs2/handlers/CoreOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/LongOps.js": ("rs/cs2/handlers/LongOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/HandlerTypes.js": ("rs/cs2/handlers/HandlerTypes.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/MathOps.js": ("rs/cs2/handlers/MathOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/StringOps.js": ("rs/cs2/handlers/StringOps.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/handlers/UnsupportedOps.js": ("rs/cs2/handlers/UnsupportedOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/VarOps.js": ("rs/cs2/handlers/VarOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/WidgetEventOps.js": ("rs/cs2/handlers/WidgetEventOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/WidgetOps.js": ("rs/cs2/handlers/WidgetOps.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/handlers/index.js": ("rs/cs2/handlers/index.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/Script.js": ("rs/cs2/Script.js", "text/javascript; charset=utf-8"),
+    "/rs/cs2/ScriptEnd.js": ("rs/cs2/ScriptEnd.js", "text/javascript; charset=utf-8"),
     "/game/settings/allSettingsClient.js": ("game/settings/allSettingsClient.js", "text/javascript; charset=utf-8"),
     "/ui/UiScale.js": ("ui/UiScale.js", "text/javascript; charset=utf-8"),
     "/ui/ScreenBrightness.js": ("ui/ScreenBrightness.js", "text/javascript; charset=utf-8"),
     "/common/gamemode/GamemodeContentStore.js": ("common/gamemode/GamemodeContentStore.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetTransmitProcessor.js": ("game/widgets/WidgetTransmitProcessor.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetActionRouter.js": ("game/widgets/WidgetActionRouter.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/widgetActionPayload.js": ("game/widgets/widgetActionPayload.js", "text/javascript; charset=utf-8"),
     "/game/widgets/widgetActionHandlers.js": ("game/widgets/widgetActionHandlers.js", "text/javascript; charset=utf-8"),
+    "/network/serverConnection/outgoing/bank.js": ("network/serverConnection/outgoing/bank.js", "text/javascript; charset=utf-8"),
+    "/widgets/WidgetFlags.js": ("widgets/WidgetFlags.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/interaction/widgetDragHelpers.js": ("game/widgets/interaction/widgetDragHelpers.js", "text/javascript; charset=utf-8"),
     "/widgets/menu/utils.js": ("widgets/menu/utils.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInteractionController.js": ("game/widgets/WidgetInteractionController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetDragInput.js": ("game/widgets/input/widgetDragInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetReleaseInput.js": ("game/widgets/input/widgetReleaseInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/WidgetInputController.js": ("game/widgets/WidgetInputController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/widgetInputSetup.js": ("game/widgets/input/widgetInputSetup.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetKeyboardInput.js": ("game/widgets/input/widgetKeyboardInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetHoldInput.js": ("game/widgets/input/widgetHoldInput.js", "text/javascript; charset=utf-8"),
     "/rs/config/meltype/MapElementType.js": ("rs/config/meltype/MapElementType.js", "text/javascript; charset=utf-8"),
@@ -187,7 +204,13 @@ ASSETS = {
     "/render/render/frame/render2.js": ("render/render/frame/render2.js", "text/javascript; charset=utf-8"),
     "/render/render/frame/render.js": ("render/render/frame/render.js", "text/javascript; charset=utf-8"),
     "/render/render/collision.js": ("render/render/collision.js", "text/javascript; charset=utf-8"),
+    "/ui/devoverlay/LoadingMessageOverlay.js": ("ui/devoverlay/LoadingMessageOverlay.js", "text/javascript; charset=utf-8"),
     "/ui/devoverlay/WidgetsOverlay.js": ("ui/devoverlay/WidgetsOverlay.js", "text/javascript; charset=utf-8"),
+    "/render/ChatheadFactory.js": ("render/ChatheadFactory.js", "text/javascript; charset=utf-8"),
+    "/render/PlayerChatheadFactory.js": ("render/PlayerChatheadFactory.js", "text/javascript; charset=utf-8"),
+    "/ui/model/ModelTriangles.js": ("ui/model/ModelTriangles.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/ModelTriangleRenderer.js": ("widgets/gl/ModelTriangleRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/gl-utils.js": ("widgets/gl/gl-utils.js", "text/javascript; charset=utf-8"),
     "/ui/model/Model2DRenderer.js": ("ui/model/Model2DRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/components/TextRenderer.js": ("widgets/components/TextRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/renderer.js": ("widgets/gl/renderer.js", "text/javascript; charset=utf-8"),
@@ -203,10 +226,12 @@ ASSETS = {
     "/rs/cs2/handlers/WorldMapOps.js": ("rs/cs2/handlers/WorldMapOps.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsGl/worldMapLabels.js": ("widgets/gl/widgetsGl/worldMapLabels.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsGl/widgetDrawRules.js": ("widgets/gl/widgetsGl/widgetDrawRules.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/widgetsGl/interactionMenuCache.js": ("widgets/gl/widgetsGl/interactionMenuCache.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsGl/renderWidgetTree.js": ("widgets/gl/widgetsGl/renderWidgetTree.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/widgetsOverlayFactory.js": ("widgets/gl/widgetsOverlayFactory.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetItemModel.js": ("widgets/WidgetItemModel.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetLoader.js": ("widgets/WidgetLoader.js", "text/javascript; charset=utf-8"),
+    "/widgets/WidgetInteraction.js": ("widgets/WidgetInteraction.js", "text/javascript; charset=utf-8"),
     "/widgets/WidgetManager.js": ("widgets/WidgetManager.js", "text/javascript; charset=utf-8"),
     "/widgets/layout/WidgetLayout.js": ("widgets/layout/WidgetLayout.js", "text/javascript; charset=utf-8"),
     "/game/ecs/NpcEcs.js": ("game/ecs/NpcEcs.js", "text/javascript; charset=utf-8"),
@@ -327,7 +352,6 @@ ASSETS = {
     "/rs/config/seqtype/SeqType.js": ("rs/config/seqtype/SeqType.js", "text/javascript; charset=utf-8"),
     "/rs/config/seqtype/SeqTypeLoader.js": ("rs/config/seqtype/SeqTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqFrameLoader.js": ("rs/model/seq/SeqFrameLoader.js", "text/javascript; charset=utf-8"),
-    "/rs/model/SceneryLighting.js": ("rs/model/SceneryLighting.js", "text/javascript; charset=utf-8"),
     "/rs/scene/SceneNormals.js": ("rs/scene/SceneNormals.js", "text/javascript; charset=utf-8"),
     "/rs/scene/WallDecorationOffset.js": ("rs/scene/WallDecorationOffset.js", "text/javascript; charset=utf-8"),
     "/game/PlayerAnimController.js": ("game/PlayerAnimController.js", "text/javascript; charset=utf-8"),
@@ -339,15 +363,18 @@ ASSETS = {
     "/render/shaders/includes/multi-draw.js": ("render/shaders/includes/multi-draw.js", "text/javascript; charset=utf-8"),
     "/game/scene/BridgeHeightSampler.js": ("game/scene/BridgeHeightSampler.js", "text/javascript; charset=utf-8"),
     "/game/scene/TileSurface.js": ("game/scene/TileSurface.js", "text/javascript; charset=utf-8"),
+    "/render/loader/SdMapLoaderInput.js": ("render/loader/SdMapLoaderInput.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
     "/game/plugins/animationsmoothing/exclusions.js": ("game/plugins/animationsmoothing/exclusions.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/common/utils/BuildSteps.js": ("common/utils/BuildSteps.js", "text/javascript; charset=utf-8"),
+    "/common/utils/Int32IndexMap.js": ("common/utils/Int32IndexMap.js", "text/javascript; charset=utf-8"),
     "/render/buffer/ModelHashBuffer.js": ("render/buffer/ModelHashBuffer.js", "text/javascript; charset=utf-8"),
     "/render/loader/SceneChunkCache.js": ("render/loader/SceneChunkCache.js", "text/javascript; charset=utf-8"),
     "/render/buffer/SceneBuffer.js": ("render/buffer/SceneBuffer.js", "text/javascript; charset=utf-8"),
     "/render/DrawRange.js": ("render/DrawRange.js", "text/javascript; charset=utf-8"),
+    "/render/buffer/IndexBuffer.js": ("render/buffer/IndexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/buffer/VertexBuffer.js": ("render/buffer/VertexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
@@ -370,6 +397,7 @@ ASSETS = {
     "/rs/scene/entity/LocEntity.js": ("rs/scene/entity/LocEntity.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocPacketAnimation.js": ("rs/scene/LocPacketAnimation.js", "text/javascript; charset=utf-8"),
     "/rs/model/Model.js": ("rs/model/Model.js", "text/javascript; charset=utf-8"),
+    "/render/loc/MultiLocVarps.js": ("render/loc/MultiLocVarps.js", "text/javascript; charset=utf-8"),
     "/render/loc/SceneLocs.js": ("render/loc/SceneLocs.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocModelLoader.js": ("rs/config/loctype/LocModelLoader.js", "text/javascript; charset=utf-8"),
     "/rs/config/loctype/LocType.js": ("rs/config/loctype/LocType.js", "text/javascript; charset=utf-8"),
@@ -385,6 +413,9 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
+    "/render/loader/FloorCover.js": ("render/loader/FloorCover.js", "text/javascript; charset=utf-8"),
+    "/render/loader/FarMapData.js": ("render/loader/FarMapData.js", "text/javascript; charset=utf-8"),
+    "/render/SceneryPolicy.js": ("render/SceneryPolicy.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),
     "/render/RenderDistancePolicy.js": ("render/RenderDistancePolicy.js", "text/javascript; charset=utf-8"),
     "/game/roof/RoofVisibility.js": ("game/roof/RoofVisibility.js", "text/javascript; charset=utf-8"),
@@ -517,6 +548,11 @@ def obj_name(game, obj_id):
     return definition.name if definition else f"Item {obj_id}"
 
 
+def ground_target(registry, item, session):
+    return registry.find_visible(item.obj_id, *item.coord_key, session.username,
+                                 area=getattr(session, "private_area", None))
+
+
 def visible_ground_items(game, session):
     registry = game.ground_objs
     ride = getattr(session, "worldentity_ride", None)
@@ -527,7 +563,7 @@ def visible_ground_items(game, session):
             continue
         definition = game.entity_defs.objs.get(item.obj_id)
         primary_take = not definition or (definition.ops.get(3) or "Take").casefold() == "take"
-        target = registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username)
+        target = ground_target(registry, item, session)
         yield {"uid": item.uid, "itemId": item.obj_id, "name": obj_name(game, item.obj_id),
                "count": item.count, "x": item.x, "z": item.z, "level": item.level,
                "opFlags": item.op_flags, "take": primary_take and target is item and current_world == world,
@@ -537,15 +573,16 @@ def visible_ground_items(game, session):
 def ground_item_view(registry, item, session):
     ride = getattr(session, "worldentity_ride", None)
     deck = boat_at(item.x, item.z)
+    area = getattr(session, "private_area", None)
     if deck is None:
         plane = ride[3] if ride else session.cur_level
-        return (registry.is_visible(item, plane, session.username)
+        return (registry.is_visible(item, plane, session.username, area=area)
                 and zone_key(item.x, item.z, item.level) in session.visible_zone_keys), None
     tracker = getattr(session, "we_tracker", None)
     tracked = tracker is not None and tracker.allocations.get(deck.we_index) is deck.allocation
     aboard = ride is not None and ride[0] == deck.we_index
     return ((tracked or aboard) and can_see_boat(session, deck)
-            and registry.is_visible(item, item.level, session.username)), deck.we_index
+            and registry.is_visible(item, item.level, session.username, area=area)), deck.we_index
 
 
 def scenery_vars(varps, selectors):
@@ -650,7 +687,7 @@ def browser_player_position(session, now, game=None, observer=None):
 def browser_npc_slots(session, game, views):
     for index in session.npc_info_state.high_res:
         npc = game.npc_world.get(index)
-        if npc is not None:
+        if npc is not None and same_area(session, npc):
             yield 0, index, npc.type_id, npc
     if views:
         from content.skills.sailing.sailing_defs import BOAT_TYPES
@@ -689,20 +726,28 @@ _UI_PACKET_TYPES = {
     ServerProt.HINT_ARROW[0]: "hint_arrow",
     ServerProt.CHAT_FILTER_SETTINGS[0]: "chat_filter_settings",
     ServerProt.CHAT_FILTER_SETTINGS_PRIVATECHAT[0]: "chat_filter_private",
+    ServerProt.TRIGGER_ONDIALOGABORT[0]: "trigger_ondialogabort",
     ServerProt.IF_OPENTOP[0]: "if_open_top",
     ServerProt.IF_OPENSUB[0]: "if_open_sub",
     ServerProt.IF_CLOSESUB[0]: "if_close_sub",
+    ServerProt.IF_SETOBJECT[0]: "if_set_object",
+    ServerProt.IF_SETANIM[0]: "if_set_anim",
+    ServerProt.IF_SETNPCHEAD[0]: "if_set_npc_head",
+    ServerProt.IF_SETPLAYERHEAD[0]: "if_set_player_head",
     ServerProt.IF_SETTEXT[0]: "if_set_text",
     ServerProt.IF_SETHIDE[0]: "if_set_hide",
     ServerProt.IF_SETEVENTS_V2[0]: "if_set_events_v2",
     ServerProt.RUNCLIENTSCRIPT[0]: "run_client_script",
     ServerProt.VARP_SMALL[0]: "varp_small",
     ServerProt.VARP_LARGE[0]: "varp_large",
+    ServerProt.VARP_LONG[0]: "varp_long",
     ServerProt.VARP_RESET[0]: "varp_reset",
     ServerProt.UPDATE_INV_STOPTRANSMIT[0]: "update_inv_stoptransmit",
     ServerProt.UPDATE_INV_FULL[0]: "update_inv_full",
     ServerProt.UPDATE_INV_PARTIAL[0]: "update_inv_partial",
     ServerProt.UPDATE_STAT_V2[0]: "update_stat",
+    ServerProt.UPDATE_RUNENERGY_V2[0]: "run_energy",
+    ServerProt.UPDATE_RUNWEIGHT[0]: "run_weight",
 }
 
 
@@ -720,8 +765,22 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
     world_entity_scenery = []
     deck_bases = {}
     server_packets = []
+    root_packet = None
+    fade_open = False
     while True:
         opcode, payload = await native.receive()
+        # if_move_gameframe sends the root and all IF_MOVESUBs together.
+        # Collect the native source/destination pairs before replacing the root.
+        if root_packet is not None:
+            if opcode == ServerProt.IF_MOVESUB[0]:
+                dest, source = struct.unpack(">II", payload)
+                root_packet.setdefault("transfers", []).append((source, dest))
+                continue
+            if widget_actions is not None:
+                widget_actions.set_root(root_payload, root_packet.get("transfers", ()))
+            root_packet = None
+        after_fade_open = fade_open
+        fade_open = opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.fade_overlay
         if opcode == ServerProt.SET_ACTIVE_WORLD_V2[0]:
             world, level = decode_active_world(payload)
         elif opcode in _SCENERY_PACKET_TYPES:
@@ -739,12 +798,22 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             if opcode == ServerProt.IF_OPENSUB[0] and int.from_bytes(payload[:2], "big") == interfaces.all_settings:
                 if catalog := send_settings_catalog():
                     server_packets.append(catalog)
-            if widget_actions is not None:
-                widget_actions.record(_UI_PACKET_TYPES[opcode], payload)
-            server_packets.append({
-                "type": _UI_PACKET_TYPES[opcode],
-                "bytes": base64.b64encode(payload).decode("ascii"),
-            })
+            metadata = None
+            if widget_actions is not None and opcode != ServerProt.IF_OPENTOP[0]:
+                metadata = widget_actions.record(_UI_PACKET_TYPES[opcode], payload, session)
+            encoded = base64.b64encode(payload).decode("ascii")
+            # TSPS sends the fade as an open_sub postScript. Revision 243 sends
+            # the same operation as two consecutive native packets.
+            if (after_fade_open and opcode == ServerProt.RUNCLIENTSCRIPT[0]
+                    and int.from_bytes(payload[-4:], "big") == client_scripts.fade_overlay):
+                server_packets[-1]["postScripts"] = [encoded]
+            else:
+                server_packets.append({"type": _UI_PACKET_TYPES[opcode], "bytes": encoded})
+                if metadata:
+                    server_packets[-1].update(metadata)
+                if opcode == ServerProt.IF_OPENTOP[0]:
+                    root_packet = server_packets[-1]
+                    root_payload = payload
         elif world == 0 and opcode in (ServerProt.REBUILD_NORMAL_V3[0], ServerProt.REBUILD_REGION_V2[0]):
             instanced = opcode == ServerProt.REBUILD_REGION_V2[0]
             base = npc_build_base(payload, instanced=instanced)
@@ -798,9 +867,14 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         elif opcode in (ServerProt.NPC_INFO_SMALL_V6[0], ServerProt.NPC_INFO_LARGE_V6[0]):
             x, z = origins.get(world, (0, 0))
+            replaced = None
             if world == 0:
                 x, z = base[0] + x, base[1] + z
+                updates = getattr(getattr(session, "npc_info_state", None), "browser_replacements", None)
+                if updates:
+                    replaced = updates.pop(player_info_tick, None)
             server_packets.append({
+                **({"replacedSlots": replaced} if replaced else {}),
                 "bytes": base64.b64encode(payload).decode("ascii"),
                 "large": opcode == ServerProt.NPC_INFO_LARGE_V6[0],
                 "localTileX": x, "localTileY": z, "level": level,
@@ -836,7 +910,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
                     other = game._players.get(index)
-                    if other is None or not other.logged_in or not other.fully_ready:
+                    if other is None or not other.logged_in or not other.fully_ready or not same_area(session, other):
                         continue
                     players.append({"id": index, "name": other.username,
                                     **browser_player_position(other, now, game, session)})
@@ -907,7 +981,8 @@ async def authenticate(ws, upstream_port, modulus):
 def visible_browser_npc(session, game, index):
     if type(index) is not int or not 0 < index < 65535 or index not in session.npc_info_state.high_res:
         return None
-    return game.npc_world.get(index)
+    npc = game.npc_world.get(index)
+    return npc if npc is not None and same_area(session, npc) and session.npc_info_state.tracks(npc) else None
 
 
 def visible_browser_obj(session, game, uid, *, for_action=False):
@@ -919,7 +994,9 @@ def visible_browser_obj(session, game, uid, *, for_action=False):
         return None
     visible, world = ground_item_view(registry, item, session)
     ride = getattr(session, "worldentity_ride", None)
-    if not visible or (for_action and (ride[0] if ride else None) != world):
+    if not visible:
+        return None
+    if for_action and ((ride[0] if ride else None) != world or ground_target(registry, item, session) is not item):
         return None
     return item
 
@@ -928,7 +1005,7 @@ def visible_browser_player(session, game, index):
     if type(index) is not int or index == session.player_index or index not in session.player_info_state._high_res_set:
         return None
     target = game._players.get(index)
-    return target if target is not None and target.logged_in and target.fully_ready else None
+    return target if target is not None and target.logged_in and target.fully_ready and same_area(session, target) else None
 
 
 async def relay_input(ws, native, session, game, widget_actions=None):
@@ -948,6 +1025,16 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                         and uid in ((welcome_screen.ROOT << 16) | child for child in
                                     (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
                     await native.if_buttonx(uid, op)
+            continue
+        if message.get("type") == "if_script_trigger":
+            uid, slot, crc = message.get("uid"), message.get("slot"), message.get("crc")
+            args = message.get("args")
+            if (widget_actions is not None and type(uid) is int and type(slot) is int
+                    and type(crc) is int and 0 <= crc < 1 << 32 and message.get("itemId") == -1
+                    and isinstance(args, list) and 1 <= len(args) <= 2
+                    and all(type(value) is int and -(1 << 31) <= value < 1 << 31 for value in args)
+                    and widget_actions.allows_trigger(uid, slot, game.bus)):
+                await native.if_script_trigger(uid, slot, crc, args)
             continue
         if message.get("type") == "world_map_click":
             coordinate = message.get("coordinate")
@@ -992,14 +1079,29 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if 3 + len(pattern) + len(encoded) <= 255:
                 await native.message_public(chat_type, colour, effect, pattern, encoded)
             continue
+        if message.get("type") == "widget_drag":
+            args = [message.get(key) for key in ("sourceWidgetId", "sourceSlot", "sourceItemId",
+                                                 "targetWidgetId", "targetSlot", "targetItemId")]
+            if (widget_actions is not None and all(type(n) is int for n in args)
+                    and widget_actions.accept_request(message, session)
+                    and widget_actions.allows_drag(session, game.bus, *args)):
+                uid, source, item, target_uid, target, other = args
+                await native.if_buttond(uid, source, target, item, other, target_uid=target_uid)
+            continue
         if message.get("type") == "inventory_move":
+            backpack = interfaces.inventory << 16
+            uid = message.get("uid", backpack)
             source, target = message.get("from"), message.get("to")
             source_item, target_item = message.get("sourceItem"), message.get("targetItem")
-            if (all(type(value) is int for value in (source, target, source_item, target_item))
+            if (all(type(value) is int for value in (uid, source, target, source_item, target_item))
                     and 0 <= source < 28 and 0 <= target < 28 and source != target
-                    and 0 <= source_item < 65535 and -1 <= target_item < 65535
-                    and session.ui.contains_overlay(149)):
-                await native.if_buttond(149 << 16, source, target, source_item, target_item)
+                    and 0 <= source_item < 65535 and -1 <= target_item < 65535):
+                if uid == backpack:
+                    if not session.ui.contains_overlay(interfaces.inventory):
+                        continue
+                elif widget_actions is None or not widget_actions.allows_equipment_move(uid, source, target):
+                    continue
+                await native.if_buttond(uid, source, target, source_item, target_item)
             continue
         if message.get("type") == "inventory_use_on":
             payload = message.get("payload")
@@ -1043,6 +1145,12 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                     await native.oploct(149 << 16, source, source_item, loc_id, x, z,
                                            ctrl=target.get("ctrl") is True)
             continue
+        if message.get("type") == "resume_countdialog":
+            amount = message.get("amount")
+            if (type(amount) is int and -(1 << 31) <= amount < 1 << 31
+                    and widget_actions is not None and widget_actions.accept_count(message, session)):
+                await native.resume_countdialog(amount)
+            continue
         if message.get("type") == "resume_namedialog":
             name = message.get("name")
             if isinstance(name, str) and len(name) <= 20 and "\0" not in name:
@@ -1051,7 +1159,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
         if message.get("type") == "resume_pause_button":
             uid, slot = message.get("uid"), message.get("slot")
             if (widget_actions is not None and type(uid) is int and type(slot) is int
-                    and widget_actions.allows_resume(uid, slot)):
+                    and widget_actions.allows_resume(uid, slot, game.bus, session)):
                 await native.resume_pause_button(uid, slot)
             continue
         if message.get("type") == "widget_action":
@@ -1062,11 +1170,44 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             sub_op_id = message.get("subOpId", 0)
             if type(sub_op_id) is not int or not 0 <= sub_op_id <= 20:
                 continue
+            if uid >> 16 in (interfaces.bankmain, interfaces.bankside):
+                item = message.get("itemId", -1)
+                if (widget_actions is not None and not sub_op_id and type(item) is int
+                        and widget_actions.accept_request(message, session)
+                        and widget_actions.allows_bank_action(uid, op, slot, item, game.bus, session)):
+                    await native.if_buttonx(uid, op, slot, item)
+                continue
             if (widget_actions is not None and sub_op_id == 0
-                    and widget_actions.allows_action(uid, op, slot, game.bus)):
+                    and widget_actions.allows_action(uid, op, slot, game.bus, session)):
                 item_id = message.get("itemId", -1)
                 if type(item_id) is int and -1 <= item_id < 65535:
                     await native.if_buttonx(uid, op, slot, item_id)
+                continue
+            group = uid >> 16
+            if group in (interfaces.wornitems, interfaces.equipment):
+                if group == interfaces.equipment:
+                    if widget_actions is None or not widget_actions.pair_open(interfaces.equipment, interfaces.equipment_side):
+                        continue
+                    slots = game.combat_system.equipment_slot_comps
+                else:
+                    if not session.ui.contains_overlay(group):
+                        continue
+                    slots = game.combat_system.worn_slot_comps
+                item_id = message.get("itemId", -1)
+                if (slot != -1 or type(item_id) is not int or not -1 <= item_id < 65535
+                        or not game.bus.contains("if_subop" if sub_op_id else "if_buttonx", uid)):
+                    continue
+                component = (group, uid & 0xffff)
+                wearpos = next((pos for pos, comp in slots.items()
+                                if comp == component), None)
+                item = session.worn[wearpos] if wearpos is not None else None
+                if item is None or item_id not in (-1, item[0]):
+                    continue
+                if sub_op_id:
+                    if 2 <= op <= 9 and game.bus.contains(f"worn_subop{op}", item[0]):
+                        await native.if_subop(uid, op, slot, item[0], sub_op_id)
+                elif op in (1, 10) or (2 <= op <= 9 and game.bus.contains(f"worn_op{op}", item[0])):
+                    await native.if_buttonx(uid, op, slot, item[0])
                 continue
             if uid == (149 << 16) and op in (2, 3, 4, 6, 7, 10) and session.ui.contains_overlay(149):
                 item_id = message.get("itemId")
@@ -1077,21 +1218,6 @@ async def relay_input(ws, native, session, game, widget_actions=None):
                     elif op != 10:
                         await native.if_subop(uid, op, slot, item_id, sub_op_id)
                 continue
-            if slot == -1 and sub_op_id == 0:
-                if op == 2 and any(
-                    uid == ((comp[0] << 16) | comp[1]) and session.ui.contains_overlay(comp[0])
-                    for comp in (components.orbs_worldmap, components.orbs_nomap_worldmap) if comp is not None
-                ):
-                    await native.if_buttonx(uid, op)
-                    continue
-                # The native world-map plugin tracks its floater separately from the login overlays.
-                if op == 1 and worldmap.is_open(session) and any(
-                    uid == ((comp[0] << 16) | comp[1])
-                    for comp in (components.worldmap_close, components.worldmap_esckey, components.worldmap_key_toggle)
-                    if comp is not None
-                ):
-                    await native.if_buttonx(uid, op)
-                    continue
             if op != 1 or sub_op_id:
                 continue
             if (slot == -1
@@ -1125,8 +1251,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             item = visible_browser_obj(session, game, message.get("uid"), for_action=True)
             op = message.get("op")
             if (item is not None and type(op) is int and 1 <= op <= 5
-                    and item.op_flags & (1 << (op - 1))
-                    and game.ground_objs.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is item):
+                    and item.op_flags & (1 << (op - 1))):
                 await native.opobj(op, item.obj_id, item.x, item.z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "obj_examine":
             item = visible_browser_obj(session, game, message.get("uid"))
@@ -1149,10 +1274,8 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
                 await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
-            registry = game.ground_objs
             item = visible_browser_obj(session, game, message["uid"], for_action=True)
-            if (item is None
-                    or registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is not item):
+            if item is None:
                 await send(ws, "item_notice", message="That item is no longer available.")
                 continue
             definition = game.entity_defs.objs.get(item.obj_id)
@@ -1189,6 +1312,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         if session is not None:
             session.browser_client = True
             session.player_info_state.browser_chat_updates = {}
+            session.npc_info_state.browser_replacements = {}
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
@@ -1218,6 +1342,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         if session is not None:
             session.browser_client = False
             session.player_info_state.browser_chat_updates = None
+            session.npc_info_state.browser_replacements = None
         if native is not None:
             await asyncio.gather(native.close(), return_exceptions=True)
 
@@ -1437,7 +1562,7 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
     if re.search(r"(Chrome|Chromium|Edg|OPR)/", agent) and not re.search(r"CriOS|FxiOS|EdgiOS", agent):
         response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; object-src 'none'; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; object-src 'none'; "
         "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     )
     return response
@@ -1445,7 +1570,7 @@ def handle_http(connection, request, scene_dir=None, cache_scenes=None):
 
 @asynccontextmanager
 async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None, *,
-                        cache_dir=None, asset_workers=2, cache_only=False):
+                        cache_dir=None, asset_workers=2, cache_only=False, probe=None):
     cache_scenes = None
     if cache_dir:
         cache_scenes = await asyncio.to_thread(
@@ -1453,19 +1578,29 @@ async def serve_browser(port, upstream_port, modulus, scene_dir=None, game=None,
             workers=asset_workers, map_loader=getattr(game, "map_loader", None), cache_only=cache_only,
         )
     async def handler(ws):
-        await handle_browser(ws, upstream_port, modulus, game,
-                             cache_scenes.scenery_selectors if cache_scenes else None)
+        if probe and ws.request.path == probe.path:
+            return await probe.collect(ws)
+        with world_scope(game):
+            await handle_browser(ws, upstream_port, modulus, game,
+                                 cache_scenes.scenery_selectors if cache_scenes else None)
 
     async def process_request(connection, request):
         try:
             path = urlsplit(request.path).path
         except ValueError:
             return handle_http(connection, request, scene_dir)
+        if probe and request.path == probe.path:
+            return probe.handshake(connection, request, origins)
+        if probe and request.path == probe.path + "/probe.mjs":
+            return probe.module(connection)
         if cache_scenes and path.startswith("/scene/"):
             cache_asset = path.startswith("/scene/cache/")
             if scene_dir is None or cache_asset:
                 return await cache_scenes.respond(connection, request)
-        return handle_http(connection, request, scene_dir, cache_scenes)
+        response = handle_http(connection, request, scene_dir, cache_scenes)
+        if probe and response is not None:
+            probe.instrument(path, response)
+        return response
 
     origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
     try:
@@ -1488,7 +1623,7 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--upstream-port", type=int, default=43594)
     parser.add_argument("--modulus-file", type=Path, default=RSPROX_HOME / "modulus.txt")
-    parser.add_argument("--scene-dir", type=Path, default=Path("web-assets"), help="Directory written by web.export_scene")
+    parser.add_argument("--scene-dir", type=Path, default=PROJECT_ROOT / "web-assets", help="Directory written by web.export_scene")
     args = parser.parse_args()
     try:
         modulus = int(args.modulus_file.read_text().strip(), 16)

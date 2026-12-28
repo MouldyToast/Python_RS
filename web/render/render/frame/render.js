@@ -1,4 +1,5 @@
-import { applyReadyStreamGenerationBatch } from "../streaming.js";
+import { syncSceneryDetail } from "../../SceneryPolicy.js";
+import { applyQueuedMap, applyReadyStreamGenerationBatch, takePreparedQueuedMap } from "../streaming.js";
 import { resolveEffectiveLodThresholdTiles } from "../misc.js";
 import { getRenderCullTile } from "../camera/roof.js";
 import { drawNpcCombatOverlays } from "../overlays4.js";
@@ -8,9 +9,24 @@ import {
 
 export function render(host, time) {
     host.renderer.forceResize();
-    const state = host.draw(time);
+    const state = host.draw(time, host.renderer.getPlayerRawPlane());
     // Held frames still need to advance the uploads that will release the hold.
-    applyReadyStreamGenerationBatch(host.uploadHost);
+    const uploads = host.uploadHost;
+    applyReadyStreamGenerationBatch(uploads);
+    // TSPS gives queued instances (including decks) a turn after the grid batch.
+    const map = takePreparedQueuedMap(uploads);
+    if (map) {
+        const id = map.batchId;
+        let next = map;
+        do {
+            const tags = host.renderer.queuedLocReloadBatchByMap;
+            if (id !== undefined && tags.get(next.key) === id) tags.delete(next.key);
+            applyQueuedMap(next);
+            next = id !== undefined && uploads.mapsToLoad[0]?.batchId === id
+                ? uploads.mapsToLoad.shift() : undefined;
+        } while (next);
+    }
+    if (uploads.mapsToLoad.length) uploads.scheduleDraw();
     host.spotAnimCache.endFrame();
     host.groundItems.endFrame();
     host.playerRenderer.endFrame();
@@ -89,7 +105,7 @@ export function appendPlayerPrayer(icons, player, project, height) {
     if (point) icons.push({headIconPrayer, point});
 }
 
-export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh) {
+export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance, refresh, streamAroundPlayer = false) {
     // TSPS passes the projected player centre into MapManager. Camera position
     // only determines queue order.
     host.playerPosUni[0] = position.x + 0.5;
@@ -97,7 +113,11 @@ export function updateMapStreaming(host, position, cameraX, cameraZ, inInstance,
     const renderDistance = host.getFrameRenderDistanceTiles();
     if (!inInstance) {
         const {x, y} = getRenderCullTile(host);
-        host.mapManager.update({x, z: y}, refresh, cameraX, cameraZ, renderDistance);
+        const settings = host.osrsClient?.clientPlugins?.scenerySettings?.();
+        host.syncMapStreamingPolicy?.(settings);
+        host.mapManager.update({x, z: y, streamAroundPlayer}, refresh, cameraX, cameraZ, renderDistance,
+            settings?.retainReducedSceneryUntil);
+        syncSceneryDetail(host);
     }
     return renderDistance;
 }

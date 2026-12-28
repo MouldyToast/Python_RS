@@ -1,6 +1,5 @@
-"""Packed metadata checks; no supplemental gameplay data is synthesized."""
 import os
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 import unittest
 from contextlib import ExitStack
@@ -9,13 +8,467 @@ from unittest.mock import Mock, patch
 
 from api.cache.cache_store import ArchiveIndex, CacheStore
 from api.cache.db_repository import DbColumn, DbRepository, DbRow
+from api.combat.combat_commons.types import CombatState
+from api.config.gameframe_loader import GameframeLoader
+from api.inv_plugin.held_op_script import HeldOpScript
+from api.player_output import dialogs, ui_api
+from api.player_output.interfaces import IfEvent
 from api.sailing.charting_tables import ChartInteraction, ChartType, load_sailing_charting_tables, load_spyglass_views
-from engine.game.varbits import PlayerVarps, VarbitStore
-from engine.events.event_bus import EventBus
-from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
-from content.skills.sailing import sailing_spyglass
+from content.bosses.toa import toa_party
+from content.interfaces import worldmap
+from content.interfaces.settings_plugin import SettingsPlugin
+from content.interfaces.skill_guides import SkillGuidesPlugin
+from content.skills.farming.bottomless_bucket import BottomlessBucketPlugin
 from content.skills.sailing import sailing_charting as charting
+from content.skills.sailing import sailing_spyglass
+from content.skills.sailing.sailing_charting_defs import CHART_INTERACTIONS
+from engine.events.event_bus import EventBus
+from engine.game.player_queue import delay, process_queues, process_timers, queue_action
+from net.player_info import PlayerInfoState
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net import client_encoders, interface_output
+from net.browser_widget_actions import BrowserWidgetActions
+from net.messages import MoveGameClick
+from net.script_codecs import run_client_script
+from net.protocol import encode_game_click
+from net.protocol_defs_r243 import ServerProt
+from tests.bank_fixture import BankPacketTestCase
 from tests.test_sailing_progress_tables import fixture_db, build_row
+
+
+class CaptainsLogTests(BankPacketTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server.loc_world = None
+        tools = ((31986,), (31803,), (31805,), (31807,), (7534, 7535))
+        tables = SimpleNamespace(
+            by_id={}, charts_by_loc={}, charts_by_type={}, charts_by_npc={},
+            tools_by_slot={slot: SimpleNamespace(items=items) for slot, items in enumerate(tools)},
+        )
+        self.server.sailing_content = SimpleNamespace(charting=tables)
+        charting.register_charting(self.bus, self.server)
+        self.server.combat_system = SimpleNamespace(
+            inv_comp=(149, 0), equip_ctx=SimpleNamespace(server=self.server))
+        HeldOpScript().startup(self.bus, self.server)
+        self.player.ui.bus = self.bus
+        self.player.logged_in = True
+        self.player.hp = 10
+        self.player.combat = CombatState()
+        self.backpack[0] = (31986, 1)
+
+    def test_read_spyglass_releases_only_its_own_busy_state(self):
+        self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
+        sailing_spyglass.register_spyglass(self.bus, self.server)
+        self.backpack[0] = (31803, 1)
+        busy = sailing_spyglass.VB_BUSY
+        for initial in (0, 1):
+            with self.subTest(initial=initial):
+                self.player.varps.set_varbit(busy, initial)
+                self.button((149, 0), 3, 0, 31803)
+                self.assertTrue(self.player.ui.contains_modal(193))
+                self.assertEqual(self.player.varps.get_varbit(busy), 1)
+                delay(self.player, 2)
+                self.packet(client_encoders.resume_pause_button(193 << 16, 1))
+                delay(self.player, 0)
+                self.assertFalse(self.player.ui.contains_modal(193))
+                self.assertEqual(self.player.varps.get_varbit(busy), initial)
+
+    def test_closed_log_rejects_tab(self):
+        self.button((935, 7), 2, 12)
+        self.assertEqual(self.player.varps.get_varbit(18572), 0)
+
+    def test_stale_close_preserves_raid_hud(self):
+        toa_party.open_raid_hud(self.player, 0)
+        self.button((935, 8), 1, 0)
+        self.assertTrue(self.player.ui.contains_overlay(481))
+
+    def test_held_actions_and_live_controls(self):
+        self.button((149, 0), 4, 0, 31986)
+        ui = self.player.ui
+        self.assertTrue(ui.contains_overlay(935))
+        self.assertEqual(self.player.varps.get_varbit(18572), 0)
+        self.assertFalse(ui.has_event(935, 7, 11, IfEvent.Op1))
+        self.assertFalse(ui.has_event(935, 8, 0, IfEvent.Op1))
+        self.assertFalse(ui.has_event(935, 16, 5, IfEvent.Op1))
+        for child, op, slot in ((7, 2, 12), (7, 1, 11), (16, 1, 0), (8, 1, 0), (8, 2, -1)):
+            with self.subTest(child=child, op=op, slot=slot):
+                self.button((935, child), op, slot)
+                self.assertTrue(ui.contains_overlay(935))
+                self.assertEqual(self.player.varps.get_varbit(18572), 0)
+                self.assertEqual(self.player.varps.get_varbit(19135), 0)
+        self.button((935, 7), 1, 12)
+        self.assertEqual(self.player.varps.get_varbit(18572), 1)
+        self.button((935, 16), 1, 4)
+        self.assertEqual(self.player.varps.get_varbit(19135), 5)
+        self.button((935, 16), 1, 5)
+        self.button((935, 16), 2, 1)
+        self.assertEqual(self.player.varps.get_varbit(19135), 5)
+        self.button((935, 7), 1, 10)
+        self.assertEqual(self.player.varps.get_varbit(18572), 0)
+        self.button((149, 0), 6, 0, 31986)
+        self.assertEqual(self.player.varps.get_varbit(18572), 1)
+        ui.clear_events(935)
+        self.button((935, 7), 1, 10)
+        self.assertEqual(self.player.varps.get_varbit(18572), 1)
+        self.button((935, 8), 1)
+        self.assertFalse(ui.contains_overlay(935))
+
+    def test_raid_cleanup_and_log_clicks_leave_main_quantity_intact(self):
+        amounts = []
+        toa_party.open_raid_hud(self.player, 5)
+        self.button((149, 0), 4, 0, 31986)
+        self.assertTrue(self.player.ui.contains_overlay(935))
+        ui_api.if_open_main(self.player, 100)
+        ui_api.count_dialog(self.player, "Amount", amounts.append)
+        toa_party.close_raid_hud(self.player)
+        self.button((935, 7), 1, 12)
+        self.button((935, 8), 1)
+        self.reply(3)
+        self.assertEqual(amounts, [3])
+        self.assertEqual(self.player.varps.get_varbit(18572), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [100])
+
+    def test_fill_commits_to_selected_bucket_in_both_item_use_orders(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        self.player.player_info_state = PlayerInfoState(1)
+        for action in ("empty", "filled", "bucket_first", "compost_first"):
+            with self.subTest(action=action):
+                filled = action == "filled"
+                bucket._write(self.player, 1 if filled else 0, 6 if filled else 0)
+                obj = 22997 if filled else 22994
+                self.backpack[:4] = [(22994, 1), (obj, 1), (6032, 1), (6032, 1)]
+                if action in ("empty", "filled"):
+                    self.button((149, 0), 4 if filled else 2, 1, obj)
+                else:
+                    a, b = (1, 2) if action == "bucket_first" else (2, 1)
+                    self.packet(client_encoders.if_buttont(149 << 16, a, b, self.backpack[a][0], self.backpack[b][0]))
+                self.assertIsNotNone(self.player.pending_input)
+                self.reply(1)
+                self.reply(1)
+                self.assertEqual(self.backpack[:4], [(22994, 1), (22997, 1), (1925, 1), (6032, 1)])
+                self.assertEqual(bucket._read(self.player), (1 << 16) | (8 if filled else 2))
+
+    def test_stale_fill_cannot_consume_compost(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        self.player.player_info_state = PlayerInfoState(1)
+        for action in ("remove", "move", "replace", "supplies", "charges", "zero", "walk", "delay", "logout"):
+            with self.subTest(action=action):
+                delay(self.player, 0)
+                bucket._write(self.player, 0, 0)
+                self.backpack[:4] = [None, (22994, 1), (6032, 1), (6032, 1)]
+                self.button((149, 0), 2, 1, 22994)
+                self.assertIsNotNone(self.player.pending_input)
+                if action in ("remove", "move", "replace"):
+                    item = self.backpack[1]
+                    self.backpack[1] = None
+                    if action == "move":
+                        self.backpack[0] = item
+                    if action == "replace":
+                        self.backpack[1] = tuple(list(item))
+                elif action == "supplies":
+                    self.backpack[3] = None
+                elif action == "charges":
+                    bucket._write(self.player, 1, 8)
+                elif action == "walk":
+                    self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+                elif action == "delay":
+                    delay(self.player, 1)
+                elif action == "logout":
+                    PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+                before = list(self.backpack), bucket._read(self.player)
+                self.reply(0 if action == "zero" else 2)
+                self.reply(1)
+                self.assertEqual((list(self.backpack), bucket._read(self.player)), before)
+                self.assertIsNone(self.player.pending_input)
+
+    def test_empty_requires_exact_confirmation_and_uses_clicked_bucket(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        for answer in (0, -1, 2, -2147483648, 2147483647, 1):
+            with self.subTest(answer=answer):
+                bucket._write(self.player, 1, 6)
+                self.backpack[1] = self.backpack[2] = (22997, 1)
+                self.button((149, 0), 7, 2, 22997)
+                self.assertEqual(self.output[-2][0], ServerProt.RUNCLIENTSCRIPT)
+                self.assertEqual(self.output[-1], interface_output.set_hide(289, 2, True))
+                self.output.clear()
+                self.reply(answer)
+                self.reply(1)
+                self.assertIsNone(self.player.pending_input)
+                self.assertEqual(self.output.count(interface_output.close_sub(161, 18)), 1)
+                self.assertEqual(self.backpack[1], (22997, 1))
+                self.assertEqual(self.backpack[2], (22994 if answer == 1 else 22997, 1))
+                self.assertEqual(bucket._read(self.player), 0 if answer == 1 else (1 << 16) | 6)
+
+    def test_fixed_frame_confirmation_uses_the_mounted_host(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        bucket._write(self.player, 1, 6)
+        self.player.current_toplevel = 548
+        self.backpack[1] = (22997, 1)
+        self.button((149, 0), 7, 1, 22997)
+        self.assertEqual(self.player.ui.get_overlay_target(289), 548 << 16 | 43)
+        self.assertIn((548 << 16 | 43).to_bytes(4), self.output[-2][1])
+        self.reply(0)
+        self.assertEqual(self.output[-1], interface_output.close_sub(548, 43))
+
+    def test_empty_rechecks_source_and_discarded_charges(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        for change in ("slot", "charges", "walk", "logout"):
+            with self.subTest(change=change):
+                bucket._write(self.player, 1, 6)
+                self.backpack[1] = (22997, 1)
+                self.button((149, 0), 7, 1, 22997)
+                self.assertTrue(self.player.ui.contains_overlay(289))
+                self.output.clear()
+                if change == "slot":
+                    self.backpack[1] = (995, 1)
+                elif change == "charges":
+                    bucket._write(self.player, 2, 9)
+                elif change == "walk":
+                    self.player.player_info_state = SimpleNamespace()
+                    self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+                else:
+                    PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+                before = self.backpack[1], bucket._read(self.player)
+                self.reply(1)
+                self.assertEqual((self.backpack[1], bucket._read(self.player)), before)
+                self.assertFalse(self.player.ui.contains_overlay(289))
+                self.assertEqual(self.output.count(interface_output.close_sub(161, 18)), int(change != "logout"))
+
+    def test_confirmation_replacement_and_stale_reply(self):
+        bucket = BottomlessBucketPlugin()
+        bucket.startup(self.bus, self.server)
+        bucket._write(self.player, 1, 6)
+        self.backpack[1] = (22997, 1)
+        self.button((149, 0), 4, 0, 31986)
+        self.button((149, 0), 7, 1, 22997)
+        prompt = self.player.pending_input
+        self.button((935, 8), 1)
+        self.assertTrue(self.player.ui.contains_overlay(289))
+        toa_party.open_raid_hud(self.player, 0)
+        self.assertIsNone(self.player.pending_input)
+        prompt(1)
+        self.assertTrue(self.player.ui.contains_overlay(481))
+        self.assertEqual(self.backpack[1], (22997, 1))
+        self.button((149, 0), 7, 1, 22997)
+        self.reply(1)
+        self.assertFalse(self.player.ui.contains_overlay(289))
+        self.assertEqual(self.backpack[1], (22994, 1))
+
+    def test_frames_and_browser_grants_follow_replacement(self):
+        types = {ServerProt.IF_OPENSUB: "if_open_sub", ServerProt.IF_CLOSESUB: "if_close_sub",
+                 ServerProt.IF_SETEVENTS_V2: "if_set_events_v2"}
+        for frame, child in ((161, 18), (164, 18), (548, 43)):
+            with self.subTest(frame=frame):
+                mirror = BrowserWidgetActions()
+                self.player.current_toplevel = frame
+                self.output.clear()
+                self.button((149, 0), 4, 0, 31986)
+                for packet, payload in self.output:
+                    if packet in types:
+                        mirror.record(types[packet], payload)
+                self.assertEqual(mirror.get_overlay_target(935), frame << 16 | child)
+                self.assertEqual(mirror.events[935], self.player.ui.events[935])
+                for comp, slot in ((7, 12), (16, 4), (8, -1)):
+                    self.assertTrue(mirror.allows_action(935 << 16 | comp, 1, slot, self.bus, self.player))
+                self.assertFalse(mirror.allows_action(935 << 16 | 7, 1, 11, self.bus, self.player))
+                self.output.clear()
+                toa_party.open_raid_hud(self.player, 0)
+                for packet, payload in self.output:
+                    if packet in types:
+                        mirror.record(types[packet], payload)
+                self.assertNotIn(935, self.player.ui.events)
+                self.assertNotIn(935, mirror.events)
+                self.assertFalse(mirror.allows_action(935 << 16 | 8, 1, -1, self.bus, self.player))
+                toa_party.close_raid_hud(self.player)
+
+    def test_tick_replacement_and_logout(self):
+        self.player.ui.open_overlay(320, 161, 77)
+        SkillGuidesPlugin().startup(self.bus, self.server)
+        packets = [
+            client_encoders.if_buttonx(149 << 16, 4, 0, 31986),
+            client_encoders.if_buttonx(320 << 16 | 1, 2),
+            client_encoders.if_buttonx(935 << 16 | 7, 1, 12),
+            client_encoders.if_buttonx(935 << 16 | 8, 1),
+        ]
+        self.player.incoming_packets = deque((op, data) for (op, _), data in packets)
+        self.inputs.process(self.player)
+        self.assertTrue(self.player.ui.contains_overlay(860))
+        self.assertEqual(self.player.varps.get_varbit(18572), 0)
+        self.button((149, 0), 4, 0, 31986)
+        self.button((860, 4), 1)
+        self.assertTrue(self.player.ui.contains_overlay(935))
+        PlayerLogoutProcess({}, Mock(), None, self.bus).queue_logout(self.player)
+        self.button((935, 7), 1, 12)
+        self.assertEqual(self.player.varps.get_varbit(18572), 0)
+        self.assertFalse(self.player.ui.overlays)
+        self.assertFalse(self.player.ui.events)
+
+    def test_settings_replacement_releases_search_and_rejects_stale_controls(self):
+        self.server.dumps_loader = self.loader
+        SettingsPlugin().startup(self.bus, self.server)
+        self.player.ui.open_overlay(116, 161, 87)
+        self.player.ui.open_overlay(320, 161, 77)
+        SkillGuidesPlugin().startup(self.bus, self.server)
+        self.button((116, 32), 1)
+        self.button((134, 11), 1)
+        self.assertTrue(self.player.varps.get_varbit(16073))
+        self.button((320, 1), 1)
+        self.assertTrue(self.player.ui.contains_modal(134))
+        self.button((320, 1), 2)
+        self.assertFalse(self.player.varps.get_varbit(16073))
+        self.assertEqual(self.player.varps.get_varbit(16074), 0)
+        self.assertNotIn(134, self.player.ui.events)
+        ui_api.if_open_main(self.player, 100)
+        self.button((134, 11), 1)
+        self.button((134, 4), 1)
+        self.assertFalse(self.player.varps.get_varbit(16073))
+        self.assertEqual(self.player.open_modal_ifaces, [100])
+        self.assertTrue(self.player.ui.contains_overlay(860))
+        self.button((860, 4), 1)
+        self.assertFalse(self.player.ui.contains_overlay(860))
+
+    def test_display_mode_drops_floater_and_moves_login_overlays(self):
+        self.player._gameframe = GameframeLoader()
+        self.server.dumps_loader = self.loader
+        SettingsPlugin().startup(self.bus, self.server)
+        for group, child, _ in self.player._gameframe.overlays:
+            ui_api.if_open_overlay(self.player, group, (161, child))
+        self.button((149, 0), 4, 0, 31986)
+        self.button((116, 40), 1, 1)
+        self.assertEqual(self.player.ui.top_level, 548)
+        self.assertNotIn(935, self.player.ui.events)
+        self.assertFalse(self.player.ui.contains_overlay(935))
+        self.button((116, 32), 1)
+        self.assertEqual(self.player.open_modal_ifaces, [134])
+        self.button((134, 4), 2)
+        self.assertFalse(self.player.open_modal_ifaces)
+        self.output.clear()
+        self.button((116, 40), 1, 3)
+        self.assertEqual([data for packet, data in self.output if packet == ServerProt.IF_OPENTOP],
+                         [interface_output.open_top(top)[1] for top in (161, 164)])
+        self.assertEqual(self.player.ui.get_overlay_target(160), 164 << 16 | 33)
+        self.assertEqual(self.player.varps.get_varbit(4607), 1)
+
+    def setup_map(self):
+        self.server.packet_registry = PacketHandlerRegistry()
+        self.player._gameframe = GameframeLoader()
+        self.player.cur_x = self.player.cur_z = 3200
+        self.player.cur_level = 0
+        self.player.current_toplevel = 548
+        self.player.ui.open_overlay(149, 548, 84)
+        self.player.ui.open_overlay(160, 548, 25)
+        worldmap.WorldMapPlugin().startup(self.bus, self.server)
+        self.player.incoming_packets = deque()
+
+    def map_cycle(self, tick):
+        self.inputs.process(self.player)
+        process_queues(self.player)
+        self.bus.publish_unbound("player_tick", session=self.player, tick=tick)
+        process_timers(self.player)
+
+    def markers(self):
+        return [(packet, data) for packet, data in self.output
+                if packet == ServerProt.RUNCLIENTSCRIPT and int.from_bytes(data[-4:], "big") == 1749]
+
+    def test_map_samples_after_three_cycles_from_orb_input_even_while_delayed(self):
+        self.setup_map()
+        (opcode, _), payload = client_encoders.if_buttonx(160 << 16 | 55, 2)
+        self.player.incoming_packets.append((opcode, payload))
+        self.map_cycle(0)
+        self.assertEqual(self.markers(), [run_client_script(1749, 3200 << 14 | 3200, -1, -1)])
+        self.output.clear()
+        delay(self.player, 10)
+        for tick in (1, 2, 3):
+            self.player.cur_x += 1
+            self.map_cycle(tick)
+            if tick < 3:
+                self.assertFalse(self.markers())
+        self.assertEqual(self.markers(), [run_client_script(1749, 3203 << 14 | 3200, -1, -1)])
+        self.output.clear()
+        for tick in (4, 5, 6):
+            self.map_cycle(tick)
+        self.player.cur_level = 1
+        for tick in (7, 8):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.map_cycle(9)
+        self.assertEqual(self.markers(), [run_client_script(1749, 1 << 28 | 3203 << 14 | 3200, -1, -1)])
+
+    def test_fullscreen_map_ignores_working_area_and_reopen_restarts_interval(self):
+        self.setup_map()
+        self.button((160, 55), 4)
+        self.player.cur_x = 6400
+        queue_action(self.player, 1, lambda _: self.button((895, 53), 3))
+        self.map_cycle(0)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6400 << 14 | 3200, -1, -1)])
+        self.output.clear()
+        self.player.cur_z += 1
+        for tick in (1, 2, 3):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.player.cur_x = 6399
+        for tick in (4, 5):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.map_cycle(6)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6399 << 14 | 3201, -1, -1)])
+        self.map_cycle(7)
+        self.button((595, 4), 1)
+        self.assertEqual(self.player.current_toplevel, 548)
+        self.button((895, 53), 2)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6399 << 14 | 3201, -1, -1)] * 2)
+        self.output.clear()
+        self.player.cur_z += 1
+        for tick in (8, 9):
+            self.map_cycle(tick)
+        self.assertFalse(self.markers())
+        self.map_cycle(10)
+        self.assertEqual(self.markers(), [run_client_script(1749, 6399 << 14 | 3202, -1, -1)])
+
+    def test_map_replacement_stops_markers_and_restores_frame(self):
+        self.setup_map()
+        self.button((149, 0), 4, 0, 31986)
+        self.button((160, 55), 4)
+        self.button((160, 55), 3)
+        self.assertFalse(worldmap.is_open(self.player))
+        self.button((895, 53), 3)
+        self.assertEqual(self.player.current_toplevel, 165)
+        self.assertTrue(worldmap.is_open(self.player))
+        self.player.ui.bus = None
+        self.assertNotIn(935, self.player.ui.events)
+        self.button((149, 0), 4, 0, 31986)
+        self.assertEqual(self.player.current_toplevel, 548)
+        self.assertIsNone(self.player._worldmap_marker)
+        self.assertEqual(self.player.ui.get_overlay_target(935), 548 << 16 | 43)
+        self.output.clear()
+        self.button((595, 38), 1)
+        self.button((595, 24), 1)
+        self.player.cur_x += 1
+        for tick in (1, 2, 3):
+            self.map_cycle(tick)
+        self.assertFalse(self.output)
+        self.button((895, 53), 2)
+        self.assertTrue(worldmap.is_open(self.player))
+        self.button((595, 4), 1)
+        self.assertFalse(worldmap.is_open(self.player))
+        self.assertIsNone(self.player._worldmap_marker)
+        self.assertNotIn(worldmap.POSITION_TIMER, self.player._timers)
+        self.button((895, 53), 3)
+        self.assertEqual(self.player.current_toplevel, 165)
+        self.output.clear()
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        self.assertIsNone(self.player._worldmap_marker)
+        self.assertIsNone(self.player._worldmap_prev_toplevel)
+        self.assertFalse(self.player._timers)
+        self.assertFalse(self.output)
 
 
 class ChartingValidationTests(unittest.TestCase):
@@ -76,6 +529,8 @@ class ChartingValidationTests(unittest.TestCase):
             for name in ("_flush_varps", "_synth_sound", "_send"):
                 stack.enter_context(patch("api.player_output.output." + name))
             xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
+            pet = stack.enter_context(patch("content.pets.pet.try_skilling_pet"))
+            world = stack.enter_context(patch("engine.world.current_world"))
             charting._complete_chart_task(session, 2, tables=tables)
             self.assertEqual(bits, {})
             self.assertEqual(words, {5016: 6, 5028: 5, 5029: 5})
@@ -85,6 +540,7 @@ class ChartingValidationTests(unittest.TestCase):
             self.assertEqual(xp.call_count, 2)
             charting._complete_chart_task(session, 2, tables=tables)
             self.assertEqual(xp.call_count, 2)
+            pet.assert_called_once_with(session, world.return_value, charting.STAT_SAILING, "sea_charting")
 
     def test_missing_and_duplicate_typed_links_rejected(self):
         db = self.fixture()

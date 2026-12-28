@@ -1,25 +1,73 @@
-"""Default inventory button dispatch (OpenRune HeldOpScript.kt)."""
+from api.config.refs import components
+from api.inv_plugin.combat_equipment_ops import inventory_blocked
+from api.player_output.interfaces import IfEvent
+from api.player_output.ui_api import if_close, if_set_events, mes
+from api.script.script_dsl import on_if_buttonx_id, on_if_drag_id, on_if_open
+from engine.events.event_bus import EventBus, PluginScript
+from engine.game.inv import _get_inv, inv_send
+from engine.interact.interaction_state import clear_interaction
 
-from engine.events.event_bus import PluginScript
-from api.script.script_dsl import on_if_button_id
+
+INVENTORY_EVENTS = (
+    IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op6 | IfEvent.Op7 | IfEvent.Op10
+    | IfEvent.TgtObj | IfEvent.TgtNpc | IfEvent.TgtLoc | IfEvent.TgtPlayer | IfEvent.TgtInv
+    | IfEvent.TgtCom | IfEvent.Depth1 | IfEvent.DragTarget | IfEvent.Target
+)
+
+
+def _grant_inventory(session, send):
+    if_set_events(session, components.inventory_items, 0, len(_get_inv(session)) - 1, INVENTORY_EVENTS, send=send)
 
 
 class HeldOpScript(PluginScript):
     def startup(self, bus, server):
         from api.inv_plugin.combat_equipment_ops import handle_inventory_click
 
+        self.bus = bus
         combat = server.combat_system
-        equip_ctx = combat.equip_ctx
+        interface, child = components.inventory_items
+        packed = (interface << 16) | child
 
-        # ── inventory:items (149:0) click ──────────────────────────
-        # OpenRune HeldOpScript.kt: onIfOverlayButton("component.inventory:items")
-        # Replaces: BUTTON_HANDLERS[inv_comp] = inv_click (direct assign)
-        # `op` is the SHIFTED client button op (rsmod HeldOpScript
-        # toHeldOp mapping {2→iop1, 3→iop2, 4→iop3, 6→iop4, 7→iop5});
-        # handle_inventory_click owns that translation.
-        inv_if, inv_child = combat.inv_comp
+        def click(**event):
+            handle_inventory_click(combat.equip_ctx, **event)
+            return True
 
-        def inv_click(session, op, sub=-1, _ctx=equip_ctx, **_):
-            handle_inventory_click(_ctx, session, op, sub)
+        on_if_open(bus, interface, _grant_inventory)
+        on_if_buttonx_id(bus, interface, child, click)
+        bus.subscribe("if_subop", packed, click)
+        on_if_drag_id(bus, packed, packed, self.drag)
+        bus.subscribe("if_button_t", EventBus.compose_key(packed, packed), self.use_item)
 
-        on_if_button_id(bus, inv_if, inv_child, inv_click)
+    def drag(self, session, **event):
+        if_close(session, self.bus, from_overlay=True)
+        move_inventory_item(session, **event)
+
+    def use_item(self, session, sel_sub, sel_obj, tgt_sub, tgt_obj, **_):
+        inv = _get_inv(session)
+        if inventory_blocked(session):
+            inv_send(session, inv, force_full=True)
+            return
+        if_close(session, self.bus, from_overlay=True)
+        if (inventory_blocked(session) or sel_sub == tgt_sub
+                or not inv.matches(sel_sub, sel_obj) or not inv.matches(tgt_sub, tgt_obj)):
+            inv_send(session, inv, force_full=True)
+            return
+        clear_interaction(session)
+        session.player_info_state.set_face_entity(-1)
+        for first, source, second, target in ((sel_obj, sel_sub, tgt_obj, tgt_sub),
+                                              (tgt_obj, tgt_sub, sel_obj, sel_sub)):
+            if self.bus.publish("held_u", EventBus.compose_key(first, second), session=session,
+                                first_obj=first, first_slot=source, second_obj=second, second_slot=target):
+                return
+        mes(session, "Nothing interesting happens.")
+
+
+def move_inventory_item(session, sel_sub, tgt_sub, sel_obj, tgt_obj, **_):
+    inv = _get_inv(session)
+    if not 0 <= tgt_sub < len(inv) or not 0 <= sel_sub < len(inv) or sel_sub == tgt_sub:
+        return
+    if not inventory_blocked(session) and inv.matches_drag(
+        sel_sub, tgt_sub, sel_obj, tgt_obj, allow_redraw=not getattr(session, "browser_client", False)
+    ):
+        inv.reorder(sel_sub, tgt_sub)
+    inv_send(session, inv, force_full=True)

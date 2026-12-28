@@ -1,22 +1,4 @@
-"""
-Zone update queue — OpenRune ZoneUpdateMap.kt equivalent.
-
-During the tick, game logic (door handlers, etc.) queues zone protocol
-events here instead of broadcasting them immediately. In post-tick,
-the tick loop flushes the queue once per player (filtered to each
-player's build area), then clears it after ALL players are done.
-
-This replaces the old immediate-broadcast pattern (_nearby_sessions)
-which conflicted with login replay: replay_changes_for() re-broadcast
-historical changes to every online player, and the fully_ready filter
-inside _nearby_sessions skipped the late joiner it was replaying FOR.
-
-Two kinds of state, mirroring PlayerZoneUpdateProcessor.kt:
-  transient  — this queue; events that happened THIS tick
-  persistent — LocWorld._changes; full current state, replayed to a
-               session when zones become newly visible (login for now,
-               per-zone visibility tracking is a later sitting)
-"""
+"""Ordered world changes for retained zones. Registries own persistent replay."""
 
 
 def zone_key(x, z, level):
@@ -25,44 +7,60 @@ def zone_key(x, z, level):
 
 
 class ZoneUpdateQueue:
-    """Per-tick queue of zone protocol events.
-
-    Entries: (zone_key, kind, payload_dict)
-      kind 'loc_del':     payload {x, z, level, shape, angle}
-      kind 'loc_add':     payload {loc_id, x, z, level, shape, angle}
-      kind 'loc_anim':    payload {x, z, level, shape, angle, seq_id}
-
-    NOTE any transient (non-persistent) kind added here must stay on
-    this queue and never join LocWorld._changes: a tree that fell thirty
-    seconds ago should be a stump for a late joiner, not a re-fired
-    effect. The
-    transient/persistent split in this module is what gets that right
-    for free.
-    """
-
     def __init__(self):
         self.pending = []
 
-    def queue_loc_del(self, x, z, level, shape, angle):
+    def discard_area(self, area):
+        self.pending[:] = [event for event in self.pending if event[2].get("area") is not area]
+
+    def queue_obj(self, kind, obj):
+        if obj.area is not None and kind == "obj_add":
+            # An item can merge again before this tick is delivered.
+            from dataclasses import replace
+            obj = replace(obj)
+        self.pending.append((zone_key(*obj.coord_key), kind, {
+            "x": obj.x, "z": obj.z, "obj": obj, "area": obj.area,
+        }))
+
+    def discard_obj(self, obj):
+        # A silent teardown can happen in the same cycle as placement.
+        self.pending = [event for event in self.pending if event[2].get("obj") is not obj]
+
+    def queue_sound(self, x, z, level, sound_id, viewers, radius=0, *, delay=0, drop_off=0,
+                    limit_range=True, area=None):
+        broadcast_radius = max(15, radius + 1)
+        listeners = {id(v) for v in viewers if v.cur_level == level and (
+            not limit_range or max(abs(v.cur_x - x), abs(v.cur_z - z)) <= broadcast_radius)}
+        if listeners:
+            self.pending.append((zone_key(x, z, level), "sound", {
+                "x": x, "z": z, "level": level, "sound_id": sound_id,
+                "listeners": listeners, "area": area, "radius": radius, "delay": delay, "drop_off": drop_off,
+            }))
+
+    def queue_loc_del(self, x, z, level, shape, angle, *, area=None):
         self.pending.append((zone_key(x, z, level), 'loc_del', {
-            'x': x, 'z': z, 'level': level,
+            'x': x, 'z': z, 'level': level, 'area': area,
             'shape': shape, 'angle': angle,
         }))
 
-    def queue_loc_add(self, loc_id, x, z, level, shape, angle):
+    def queue_loc_add(self, loc_id, x, z, level, shape, angle, *, area=None):
         self.pending.append((zone_key(x, z, level), 'loc_add', {
-            'loc_id': loc_id, 'x': x, 'z': z, 'level': level,
+            'loc_id': loc_id, 'x': x, 'z': z, 'level': level, 'area': area,
             'shape': shape, 'angle': angle,
         }))
 
-    def queue_loc_anim(self, x, z, level, shape, angle, seq_id):
+    def queue_loc_anim(self, x, z, level, shape, angle, seq_id, *, area=None):
         """Transient LOC_ANIM (rope swings etc.) — correctly never
         joins LocWorld._changes: an anim that played thirty seconds
-        ago must not re-fire for a late joiner (see class note)."""
+        ago must not re-fire for a late joiner."""
         self.pending.append((zone_key(x, z, level), 'loc_anim', {
-            'x': x, 'z': z, 'level': level,
+            'x': x, 'z': z, 'level': level, 'area': area,
             'shape': shape, 'angle': angle, 'seq_id': seq_id,
         }))
+
+    def clear_rect(self, x0, z0, x1, z1, *, area=None):
+        self.pending = [event for event in self.pending
+                        if not (event[2].get("area") is area and x0 <= event[2]["x"] < x1 and z0 <= event[2]["z"] < z1)]
 
     def clear_pending(self):
         """Called once per tick after ALL players have been flushed."""

@@ -1,68 +1,170 @@
 # Python_RS agent instructions
 
-## Browser renderer implementation
+Read this guide and the [skills roadmap](Python_RS-Skills-Refactor.md) before
+work. Use the skills roadmap as the active refactor checkpoint, including
+for shared API and engine changes arising from a skills review.
+Editing documentation or discussing the plan does not start implementation.
 
-Use revision 243 and OpenRS2 cache 2796 as configured in `web/game-cache.json`.
-Use the latest `main` from https://github.com/RSPSApp/tsps as the code and logic
-reference. Record the TSPS commit used for each change. TSPS `client/`
-corresponds to Python_RS `web/`.
+## One responsibility per session
 
-Trace the actual TSPS caller and callee before changing behavior. Follow its
-module paths, filenames, symbols, ownership and execution order. Where Python_RS
-owns the logic in the wrong file, move it into the module corresponding to TSPS
-and update its callers. For packet changes, also verify the revision-243 producer,
-mask, byte order and browser decoder.
+1. **Resume.** Check the branch and recent changes. Continue the active
+   responsibility or take the first unchecked item in roadmap order.
+   If all are complete, stop. Honour explicit review-only requests without
+   changing code or marking implementation complete.
+2. **Trace and compare.** Read the starting file in full. Map each
+   responsibility from callers through API and engine to state changes,
+   interruption, failure and cleanup. Search the whole repository for
+   equivalent handling, including registrations, callbacks, inheritance,
+   aliases, direct state access and tests. Compare real scripts and processors
+   at the pinned OpenRune revision. Identify what OpenRune lets us simplify
+   at each stage. Put a brief working map, decisions and ordered plan in
+   the current checkpoint before editing code or tests.
+3. **Consolidate.** Follow the selected responsibility across files. Reuse
+   existing operations. Keep gameplay in content, reusable operations in the
+   API and shared execution in the engine. Migrate every affected caller and
+   remove superseded paths in the same verified batch. Search again for old
+   uses. Preserve differences in timing, cancellation and failure guarantees.
+4. **Simplify.** Improve names and control flow. Remove proven dead code,
+   redundant wrappers and stale comments. Keep explanations of intent and
+   constraints. Limit content changes to caller migration. Leave unrelated
+   features for later. Raid features remain paused.
+5. **Verify and hand over.** Use the checks below. Update the roadmap with
+   one next action using the maintenance rules below. Push verified changes,
+   verify the remote files and stop before starting another item.
 
-## Revision 243 cache references
+Use OpenRune selectively. Prefer lightweight Python and require a live caller
+and a demonstrated gap for new APIs. Avoid parallel queues, synthetic actors,
+dependency injection frameworks, Kotlin module layouts, Gradle, code generation,
+database services, `or-cache` and YAML. Obtain approval for a new subsystem
+or top-level package.
 
-Use `data/osrs-dumps` as the first lookup for revision-243 cache-backed
-work. Start from the available ID, symbol, interface component, script,
-packet, or reproduction. Read the complete relevant definition and follow
-its references. The dump includes decoded definitions, interfaces, CS2
-scripts, and symbols. When a record or asset is missing from the dump,
-look it up directly in the active cache.
+## Gameplay review for every roadmap item
 
-- **Interfaces and client scripts:** Trace the interface and component
-  through its layout, listeners, CS2 scripts, variables, and assets.
-  Identify what opens or updates it, what runs on input, and which
-  state changes reach the screen.
-- **Sound and music:** Resolve the sound, ambient sound, jingle, or
-  MIDI ID. Trace the trigger through loading, scheduling, playback,
-  and any relevant volume, range, or loop settings.
-- **Projectiles and spot animations:** Follow the graphic definition
-  to its model and sequence. Trace the producer or packet through
-  spawn timing, source and target coordinates, height offsets,
-  movement, rendering, and expiry.
-- **Actors, items, scenery, and maps:** Follow relevant definitions
-  through variants, equipment slots, models, animations, materials,
-  and region placements.
+Before editing, trace both callers of the shared operation and gameplay that
+implements the same behaviour independently. Search by behaviour across
+`content/`, `api/` and `engine/`. Include tick listeners, local queues,
+pending state, callbacks and direct mutations even when they never import
+the shared helper. Record each mechanism, its owner and callers, and the
+corresponding pinned OpenRune script and processor where available.
 
-Use the active cache for the packed records and assets consumed at runtime.
-Verify raw bytes, opcodes, or asset data when changing a decoder or
-when the decoded dump leaves the behavior unclear.
+Compare timing, replacement, protection, cancellation, failure and cleanup.
+Where the same execution rules apply, migrate the callers and retire the
+duplicate code and registrations in this item. Keep gameplay choices in
+content. Retain distinct mechanisms when concrete behaviour requires them.
+Verify the affected gameplay paths and search again for bypasses.
 
-Trace the corresponding path in TSPS, from the caller that
-triggers the feature through the module that owns it to the consumer
-that renders it, plays it, or updates state. Follow TSPS module paths,
-filenames, symbols, ownership, and execution order. Use the
-revision-243 cache to verify the data that flows through that path.
+## Roadmap maintenance
 
-Record the IDs or symbols, the relevant caller and consumer, and the
-expected result in the test or change notes. Verify the feature
-through its normal entry point when the change crosses modules.
+Keep one current checkpoint in [the skills roadmap](Python_RS-Skills-Refactor.md).
+Before every push that updates the roadmap, review the whole handover.
+
+- Replace the working map and plan with the next open responsibility,
+  starting file and symbol, comparison target and outstanding checks.
+  Keep only decisions, risks and blockers that affect remaining work.
+- Update each affected checkbox in place. For partial work, keep it open
+  and state what remains. Close it only after all relevant paths have been
+  reviewed and required migrations verified. Keep one short result beside
+  it naming the owner, retired duplication, necessary exceptions and
+  decisive check. If nothing moved, state which behaviour justified that.
+- Remove superseded instructions, completed investigation notes, old
+  checkpoints and stale references. Preserve unrelated open work, current
+  reference pins and constraints. Remove the next action when all work is done.
+- Put session details in the delivery report. Use Git for history. Do not
+  append session reports, commit lists, resolved debugging narratives,
+  test totals or per-file change logs to the roadmap.
+- Check the diff for lost tasks, accidental status changes, duplicate
+  guidance and broken links. A new session should be able to start from
+  the checkpoint without reconstructing previous sessions.
+
+## Setup and reference
+
+Reuse the checkout, dependencies and references. Prefer `/workspace/Python_RS`,
+then search the workspace. Clone the target branch from
+[Python_RS](https://github.com/MouldyToast/Python_RS) only if missing.
+Check origin, branch and working tree. Fetch `origin rev243_refactor`,
+compare heads and fast-forward when safe. Preserve concurrent work.
+Do not add worktrees or rewrite history.
+
+Verify [OpenRune](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
+at `8151c2e9709c64511d3fbdf4f476b2b48786c338` before comparison.
+Use `sh /workspace/references/sync-reference.sh openrune` when available
+or verify directly upstream. Check the full HEAD and keep references
+read-only during comparison. Use the same helper with `tsps` for browser work.
+
+## Project constraints
+
+- Keep revision 243, cache 2796, automatic discovery, JSON saves, both
+  clients, tick order, existing readers, configuration and launch commands.
+  Preserve licences, attribution, directives and runtime documentation.
+- When upgrading the revision in `web/game-cache.json`, compare RuneLite's
+  latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt)
+  with the pin in `web/scripts/runelite/import-map-areas.mjs`. Review changes,
+  update the pin and BSD notice together, regenerate and run the importer
+  with `--check`. The check compares against the pin only. Keep it manual.
+- Keep renderer and data work separate. For cache-backed changes trace
+  definitions from `data/osrs-dumps` to runtime consumers. Verify missing or
+  ambiguous data and decoder changes against the packed cache.
+- For browser work refresh [TSPS](https://github.com/RSPSApp/tsps) main
+  before each relevant change and record its full SHA. Follow the actual
+  `client/` paths, symbols, ownership and execution order in `web/`. Verify
+  packet producers, masks, byte order and decoders where relevant.
 
 ## Verification and delivery
 
-Run the smallest test that proves the change. Use focused tests for packet
-decoding, movement and actor state. For visual changes, verify the affected
-scene in game or with the relevant local profiler when available. Record the
-reproduction and what was observed.
+| Impact | Required checks |
+| --- | --- |
+| Guides or review only | Check evidence, links, consistency and diff. Edit documentation only. |
+| Bounded change | Exercise the owner, all affected callers, registration, lifecycle and adjacent integrations. |
+| Broad or uncertain impact, shared execution, queues, movement, persistence or verification tools | Full Python and Node suites. |
+| Login, protocol, tick order or client compatibility | Full suites plus relevant native and browser integration. Confirm both ran. |
 
-Use the manual `WebGL visible draw` GitHub Actions workflow when the user asks
-for it or when the change needs a repeatable CI capture or benchmark that local
-verification cannot provide. Select the scenario for the changed path and link
-the run when used. Routine fixes can ship after the relevant local verification.
+Characterise behaviour before editing. Add regression tests for confirmed
+bugs. Check normal and interrupted paths, stale state, rollback and cleanup
+as applicable. Isolate mutable fixtures. Verify visual changes in game or
+with the relevant profiler. Run the WebGL visible draw workflow on request
+or when local checks cannot provide the required capture.
 
-Update the affected plan item and remove completed tasks from the active list.
-Push verified changes to `main`. Report the pushed commit, what was
-verified and what remains open.
+Reuse Python 3.12+, Node and cache 2796. Check project files and attachments before
+requesting or downloading a missing cache. Set `OSRS_CACHE_2796` and
+`PYTHON_RS_TEST_CACHE` to its extracted directory. For a known working
+Chromium binary set `PYTHON_RS_CHROMIUM` to its path. Otherwise leave it unset.
+Full verification checks browser launch before running the suites. It tries
+Playwright, the local Python_RS browser cache and system Chromium in order.
+An explicit override takes precedence and must launch successfully.
+
+If Chromium is unavailable, use `python -m playwright install chromium`.
+On Linux x86-64 runners where that download is unavailable, the optional
+`python -m tools.browser_test_config` command installs and caches Chromium
+149.0.0 from the @sparticuz/chromium npm package. It needs Node and npm.
+Use `python -m tools.verify` to discover this cache. No custom launcher or
+CPU assignment is required.
+
+- Focused checks use `python -m unittest` with a dotted test name.
+- Grouped checks use `python -m tools.verify` with test names or Node files.
+- Full coverage uses `python -m tools.verify --full`. Keep Playwright
+  isolated from CPU-heavy work.
+
+Full and targeted browser runs through tools.verify share a per-user lock on
+the same machine. Let waiting runs finish. Direct unittest runs bypass it.
+Full runs write separate node.log, python.log and welcome.log files.
+
+For a live login failure, inspect the verification log and the reported
+`welcome-*/state.json` and screenshot when available. Reproduce the failing
+scenario with `python -m tools.verify tests.test_web_welcome_login.WelcomeLoginTests.run_play`.
+Choose `run_first` for first login, equipment, fairy rings and logout,
+`run_play` for Play, inventory, scenery and cape menus, `run_escape` for Escape,
+or `run_mobile` for mobile bypass. Focused returning scenarios create an
+isolated account through the native server. Full discovery keeps the original
+four-login sequence and its saved account. A focused pass alone cannot
+establish that an end-to-end failure is resolved.
+
+Avoid redundant runs. Rerun invalidated checks and investigate failures,
+empty selections and skips. Preserve assertions, scenarios and timeouts.
+
+Fetch before publishing. Commit verified work with its checkpoint only to
+`rev243_refactor`. Never force-push or overwrite concurrent changes. Fetch
+again and compare the remote commit and files. Report decisions, checks,
+failures, skips and remaining gaps. For implementation include caller
+migrations, automated versus manual coverage and per-file changes from
+`git diff --name-status -M` and `git diff --numstat -M`. Separate production
+totals (+/−/net) from tests, documentation and data.

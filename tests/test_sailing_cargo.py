@@ -11,9 +11,10 @@ from api.sailing.facility_definitions import SailingFacilityDefinition, SailingF
 from content.skills.sailing import sailing_cargo_hold as hold, sailing_shipyard as shipyard, sailing_tasks as tasks
 from api.sailing.sailing_state import hotspot_varbit, boat_slot_varbit, _SLOT_OWNED
 from content.skills.sailing.sailing_defs import RAFT_TYPE
-from api.player_output.interfaces import pack_combined
+from api.player_output.interfaces import IfEvent, InterfaceState, pack_combined
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_INVENTORY, get_inv
+from engine.game.item import item_meta, item_stack
 from engine.game.obj_type_decoder import ObjTypeData
 
 
@@ -30,6 +31,9 @@ class SailingCargoTests(unittest.TestCase):
         self.session.sailing_region = SimpleNamespace(contains=lambda x, z: x == 6401 and z == 20)
         self.session.cur_x, self.session.cur_z = 6401, 20
         self.session.open_modal_ifaces = [hold.IF_CARGOHOLD, hold.IF_CARGOHOLD_SIDE]
+        self.session.ui = InterfaceState()
+        self.session.ui.set_events(*hold.COMP_ITEMS, 0, 239, hold.HOLD_EVENTS)
+        self.session.ui.set_events(*hold.COMP_SIDE_ITEMS, 0, 27, hold.SIDE_EVENTS)
         self.session.varps.get_varp.return_value = 964
         self.loc_info = {"x": 6401, "z": 20}
         self.hold = get_inv(self.session, cargo_inventory_id(self.session))
@@ -77,11 +81,62 @@ class SailingCargoTests(unittest.TestCase):
         ]})
         self.assertEqual([(inv.inv_id, inv.rows[0].count) for inv in saved], [(963, 11), (964, 5)])
 
+    def test_cargo_controls_require_their_live_slot_grants(self):
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        with patch.object(hold, "_on_tool_op") as collect, patch.object(hold, "_on_dismiss_warning") as dismiss:
+            for component, sub, handler in ((hold.COMP_TOOLS, 4, collect), (hold.COMP_SIDE_DISMISS, 0, dismiss)):
+                key = pack_combined(*component)
+                bus.publish("if_button", key, session=self.session, op=1, sub=sub)
+                self.session.ui.set_events(*component, sub, sub, IfEvent.Op1)
+                bus.publish("if_button", key, session=self.session, op=2, sub=sub)
+                bus.publish("if_button", key, session=self.session, op=1, sub=sub + 1)
+                handler.assert_not_called()
+                bus.publish("if_button", key, session=self.session, op=1, sub=sub)
+                handler.assert_called_once()
+
+    def test_cargo_grid_reply_checks_current_slot_and_boat(self):
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        self.hold[0] = (995, 8)
+        self.session.pending_input = None
+        with patch("api.player_output.ui_api._runclientscript"), patch.object(hold, "inv_send"):
+            for change in ("slot", "boat"):
+                with self.subTest(change=change):
+                    self.hold[0] = (995, 8)
+                    bus.publish_claimable("if_buttonx", pack_combined(*hold.COMP_ITEMS),
+                                          session=self.session, op=5, sub=0, obj=995)
+                    if change == "slot":
+                        self.hold[0] = (377, 1)
+                    else:
+                        self.session.sailing_boat = object()
+                    self.session.pending_input(1)
+                    self.assertTrue(get_inv(self.session, INV_INVENTORY).is_empty())
+
+    def test_cargo_x_rechecks_metadata_in_both_directions(self):
+        bus = EventBus()
+        hold.register_cargo_hold(bus, self.server)
+        backpack = get_inv(self.session, INV_INVENTORY)
+        with patch("api.player_output.ui_api._runclientscript"), patch.object(hold, "inv_send") as send:
+            for component, source, target in ((hold.COMP_ITEMS, self.hold, backpack),
+                                              (hold.COMP_SIDE_ITEMS, backpack, self.hold)):
+                with self.subTest(component=component):
+                    target.clear()
+                    source[0] = item = item_stack(377, 1, {"serial": 1})
+                    bus.publish_claimable("if_buttonx", pack_combined(*component),
+                                          session=self.session, op=5, sub=0, obj=377)
+                    item_meta(item)["serial"] = 2
+                    self.session.pending_input(1)
+                    self.assertIsNone(self.session.pending_input)
+                    self.assertIs(source[0], item)
+                    self.assertTrue(target.is_empty())
+                    send.assert_not_called()
+
     def test_withdraw_x_reply_after_boat_switch_does_not_touch_either_hold(self):
         self.hold[0] = (995, 8)
         self.legacy[0] = (995, 20)
         with patch.object(hold, "count_dialog") as dialog:
-            hold._on_main_withdraw(self.session, self.server, op=5, sub=0)
+            hold._cargo_item_op(self.session, self.server, op=5, sub=0, withdraw=True)
         self.session.sailing_data_slot = 1
         dialog.call_args.args[2](5)
         self.assertEqual(self.hold[0], (995, 8))
@@ -156,7 +211,7 @@ class SailingCargoTests(unittest.TestCase):
             patch("engine.game.inv.inv_send"),
             patch.object(tasks, "_refresh_appearance"),
         ):
-            hold._on_main_withdraw(self.session, self.server, op=1, sub=1)
+            hold._cargo_item_op(self.session, self.server, op=1, sub=1, withdraw=True)
         self.assertEqual(self.legacy[1], (crate_id, 1))
         self.assertEqual(self.hold[0], (crate_id, 1))
         self.assertIsNone(self.hold[1])
@@ -176,7 +231,7 @@ class SailingCargoTests(unittest.TestCase):
             patch.object(hold, "mes"),
         ):
             hold._on_deposit_all_inventory(self.session, self.server)
-            hold._do_deposit(self.session, self.server, 1, 377, 1)
+            hold._cargo_item_op(self.session, self.server, op=2, sub=1, withdraw=False)
         self.assertEqual(self.hold[0], (2, 60))
         self.assertEqual(self.hold[29], (377, 1))
         self.assertIsNone(self.hold[30])
@@ -199,7 +254,8 @@ class SailingCargoTests(unittest.TestCase):
         self.assertEqual(worn[tasks.CARGO_WORN_SLOT], (crate_id, 1))
 
     def test_shipyard_refuses_to_remove_a_loaded_hold_and_repacks_on_downgrade(self):
-        self.session._shipyard_region = object()
+        self.session._shipyard_region = self.session.sailing_region
+        self.session.cur_level = self.server.sailing_content.facilities.get_hotspot("raft", 0).level
         self.session._shipyard_active = True
         self.session._shipyard_boat_type = RAFT_TYPE
         self.session._shipyard_boat_slot = 2
@@ -226,8 +282,8 @@ class SailingCargoTests(unittest.TestCase):
             patch.object(hold, "mes") as message,
             patch.object(hold, "count_dialog") as dialog,
         ):
-            hold._on_side_deposit(self.session, self.server, op=2, sub=0)
-            hold._on_side_deposit(self.session, self.server, op=5, sub=0)
+            hold._cargo_item_op(self.session, self.server, op=2, sub=0, withdraw=False)
+            hold._cargo_item_op(self.session, self.server, op=5, sub=0, withdraw=False)
         self.assertEqual(message.call_args_list, [
             call(self.session, "The cargo hold cannot store that item."),
             call(self.session, "The cargo hold cannot store that item."),

@@ -11,11 +11,10 @@ from api.player_output.output import (
 )
 from api.player_output.ui_api import mes
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
-from engine.game.inv import inv_add
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import _send_sound_area_to
+from engine.world import current_world
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
-from engine.game.projectile import create_projectile, tile_distance
+from engine.game.projectile import create_projectile
 
 PRESET_TEXT = "Preset items cannot be used for this."
 PROJECTILE = ProjAnimType(
@@ -43,25 +42,6 @@ def take_plain(inv, obj_id, amount):
         left = item[1] - take
         inv[slot] = item_stack(obj_id, left, item_meta(item)) if left else None
         amount -= take
-
-
-def refunds_fit(inv, refunds):
-    """Check all stackable refunds before adding any of them."""
-    stacks = {}
-    for item in inv:
-        if item and not item_meta(item):
-            stacks.setdefault(item[0], item[1])
-    if sum(obj_id not in stacks for obj_id, _ in refunds) > inv.free_space():
-        return False
-    return all(stacks.get(obj_id, 0) + count <= 0x7fffffff for obj_id, count in refunds)
-
-
-def refund_resources(inv, server, refunds):
-    if not refunds_fit(inv, refunds):
-        return False
-    for obj_id, count in refunds:
-        inv_add(inv, server, obj_id, count)
-    return True
 
 
 class PoweredStaff(MagicWeapon):
@@ -174,7 +154,7 @@ class PoweredStaff(MagicWeapon):
 
         self.use_charge(session, staff, remaining)
         state = session.combat
-        self.manager.set_next_attack_delay(state, tick, self.attack_speed)
+        self.manager.set_next_attack_delay(session, tick, self.attack_speed)
         distance, end = self.start_cast(session, target)
 
         accurate = self.roll_accuracy(session, target, attack.style)
@@ -198,9 +178,9 @@ class PoweredStaff(MagicWeapon):
                 if graphic is not None:
                     _send_npc_spotanim(caster, npc.index, graphic, height=height)
                 if sound is not None:
-                    for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
-                        _send_sound_area_to(observer, sound, npc.cur_x, npc.cur_z, npc.level,
-                                            range_tiles=10, drop_off=0)
+                    viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level, source=npc)
+                    current_world().zone_updates.queue_sound(npc.cur_x, npc.cur_z, npc.level, sound, viewers,
+                                            10, limit_range=False)
             if self.land_sound is not None and caster.hp > 0:
                 _synth_sound(caster, self.land_sound)
             if accurate and caster.hp > 0:
@@ -208,15 +188,14 @@ class PoweredStaff(MagicWeapon):
 
         self.manager.queue_magic_hit(
             session, state, target, damage, end, self.hit_delay(distance, end), tick=tick,
-            on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate,
+            on_land=landed, splash=not accurate,
             defend_on_impact=self.defend_on_impact,
         )
         return self.manager.continue_combat(session)
 
     @staticmethod
     def send_sound(session, x, z, level, sound, delay=0):
-        for observer in _observers_of(x, z, level):
-            if observer is not session and tile_distance(observer.cur_x, observer.cur_z, x, z) <= 15:
-                _send_sound_area_to(observer, sound, x, z, level, delay=delay, range_tiles=10, drop_off=0)
+        viewers = (v for v in _observers_of(x, z, level, source=session) if v is not session)
+        current_world().zone_updates.queue_sound(x, z, level, sound, viewers, 10, delay=delay)
         # The browser plays synth packets for the local listener.
         _synth_sound(session, sound, delay=delay)

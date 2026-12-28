@@ -46,6 +46,7 @@ from api.bosses.spec.effect import (
     Whenever,
 )
 from api.bosses.spec.odds import Odds
+from api.combat.combat_commons.types import HitImpact
 from api.bosses.spec.selector import AbilityRef, PhaseRef
 from api.bosses.spec.target_expr import CurrentTarget, Self, TargetExpr
 
@@ -103,8 +104,9 @@ def hit(
     type: Union[HitType, str],
     target: TargetExpr = CurrentTarget,
     delay: int = 0,
+    *, impact: HitImpact | None = None,
 ) -> Hit:
-    return Hit(damage, type, target, delay)
+    return Hit(damage, type, target, delay, impact)
 
 
 def projectile(

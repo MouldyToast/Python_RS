@@ -11,22 +11,21 @@ This module owns the movement state machine. The tick loop calls
 process_movement() once per tick per player; it updates the player's
 position and sets the appropriate walk/run encoding on PlayerInfoState.
 """
+from engine.routefinder.collision_map import collision_for
 import logging
 from collections import deque
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
+from engine.game.player_queue import clear_weak_actions, queue_action
+from engine.world import current_world
 from engine.game.step_factory import validated_step
-from engine.interact.interaction_state import cancel_interaction_action
-from engine.routefinder.collision_flags import BLOCK_PLAYERS
-# engine -> api.player_output is the one blessed upward import
-# direction (batch 1, move #11).
+from engine.game.step_validator import can_travel
+from engine.interact.interaction_state import clear_interaction
+from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
+from api.config.refs import varps
 from api.player_output.output import _flush_varps
 
 logger = logging.getLogger("rsprox.movement")
-
-# --- Varp 173: option_run (rsmod varp.sym line 87) ---
-# Controls client-side run orb + animation state.
-# Value 0 = walk, 1 = run.
-# Encoding (rsprot osrs-239 VarpSmallEncoder.kt): p1Alt1(value) + p2Alt3(id)
-VARP_RUN_ID = 173
 
 
 class MoveSpeed:
@@ -35,51 +34,217 @@ class MoveSpeed:
     RUN = 2
 
 
+@dataclass(slots=True)
+class ForcedWalk:
+    destination: tuple[int, int, int]
+    position: tuple | None = None
+    minimum_ticks: int = 0
+    pause_ticks: int = 0
+    on_end: Callable | None = None
+    protected: bool = False
+
+    def protect(self, minimum_ticks, on_end, protected):
+        """Hold input until arrival and the minimum duration, or until cancelled."""
+        self.minimum_ticks = minimum_ticks
+        self.on_end = on_end
+        self.protected = protected
+
+    def after(self, session, ticks, callback):
+        def run(player):
+            if getattr(player, "_forced_walk", None) is self and self.position == action_position(player):
+                callback(player)
+
+        queue_action(session, ticks, run)
+
+
+@dataclass(slots=True)
+class _MovementScript:
+    duration: int
+    on_end: Callable | None
+    protected: bool
+    position_of: Callable
+    release_animation: bool = False
+    animation: tuple | None = None
+    steps: Generator | None = None
+    position: tuple | None = None
+    running: bool = False
+
+    def valid(self, player):
+        return (self.position == self.position_of(player)
+                and getattr(player, "logged_in", True)
+                and getattr(getattr(player, "combat", None), "dying_ticks", -1) < 0)
+
+    def resume(self, player):
+        if player._movement_script is not self:
+            return
+        if not self.valid(player):
+            self.end(player, False)
+            return
+        self.run(player)
+
+    def run(self, player, start=None):
+        self.running = True
+        info = player.player_info_state if self.release_animation else None
+        previous = info.last_sequence if info else None
+        try:
+            result = start(player) if start is not None else None
+            if isinstance(result, Generator):
+                self.steps = result
+            if self.steps is not None:
+                try:
+                    ticks = next(self.steps)
+                except StopIteration as done:
+                    self.steps = None
+                    result = done.value
+                else:
+                    if not isinstance(ticks, int) or ticks < 1:
+                        raise ValueError("Movement must yield a positive tick count")
+                    self.wait(player, ticks, info, previous)
+                    return
+            if player._movement_script is not self:
+                return
+            if isinstance(result, ForcedWalk):
+                player._movement_script = None
+                # A walk started from the queue steps in this same tick.
+                self.suspend(info, previous)
+                result.protect(self.duration + (1 if start is None else 0), self.finish, self.protected)
+            elif self.duration > 0:
+                self.wait(player, self.duration, info, previous)
+            else:
+                self.end(player, True)
+        except Exception:
+            self.suspend(info, previous)
+            self.end(player, False)
+            raise
+        finally:
+            self.running = False
+
+    def suspend(self, info, previous):
+        # Only animations followed by a wait are released. A sequence started
+        # on the final step is the landing animation and must keep playing.
+        if info and info.last_sequence is not previous:
+            self.animation = info.last_sequence
+
+    def wait(self, player, ticks, info, previous):
+        self.suspend(info, previous)
+        self.position = self.position_of(player)
+        self.duration -= ticks
+        queue_action(player, ticks, self.resume)
+
+    def end(self, player, arrived):
+        if player._movement_script is self:
+            player._movement_script = None
+            try:
+                if self.steps is not None:
+                    self.steps.close()
+            finally:
+                self.finish(player, arrived)
+
+    def finish(self, player, arrived):
+        if self.animation is not None:
+            player.player_info_state.release_sequence(self.animation)
+        if self.on_end is not None:
+            self.on_end(player, arrived)
+
+
+def action_position(session):
+    """Local tile and ride identity. A moving deck can retain its local coordinates."""
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None:
+        from api.sailing.boat_manager import RideContext
+        ride = RideContext.capture(session) or ride
+    return (getattr(session, "cur_x", None), getattr(session, "cur_z", None),
+            getattr(session, "cur_level", None), ride)
+
+
+def _interrupt_movement(player):
+    script = getattr(player, "_movement_script", None)
+    if script and not script.running:
+        script.end(player, False)
+
+
+def run_movement(player, duration, start, on_end=None, *, protected=True,
+                 position_of=action_position, release_animation=False):
+    """Hold movement for at least duration ticks. A script can yield tick counts
+    and return its final forced walk. Interruption closes the suspended script.
+    """
+    if previous := getattr(player, "_movement_script", None):
+        previous.end(player, False)
+        # Cancellation may itself start a newer movement or hand off to a walk.
+        if player._movement_script is not None or getattr(player, "_forced_walk", None) is not None:
+            return
+    script = player._movement_script = _MovementScript(
+        duration, on_end, protected, position_of, release_animation)
+    try:
+        script.run(player, start)
+    except Exception:
+        logger.exception("Movement script failed for %s", getattr(player, "username", None))
+
+
+def _end_walk(session, arrived=False):
+    walk = getattr(session, "_forced_walk", None)
+    if walk is not None:
+        session._forced_walk = None
+        if walk.on_end:
+            walk.on_end(session, arrived)
+
+
+def occupy_player_tile(session):
+    """Publish the admitted player on the walkable scene, including instance decks."""
+    collision = getattr(session, "_collision_ref", None)
+    if collision is None:
+        return
+    position = session.cur_x, session.cur_z, session.cur_level
+    if getattr(session, "_occupied_tile", None) == (collision, position):
+        return
+    release_player_tile(session)
+    collision.change_occupancy(*position, 1, BLOCK_NPCS, 1)
+    session._occupied_tile = collision, position
+
+
+def release_player_tile(session):
+    """Release only this session's contribution, even if a slot has been reused."""
+    tile = getattr(session, "_occupied_tile", None)
+    if tile is not None:
+        collision, position = tile
+        collision.change_occupancy(*position, 1, BLOCK_NPCS, -1)
+        session._occupied_tile = None
+
+
+def _move_player(session, x, z, level):
+    session.cur_x, session.cur_z, session.cur_level = x, z, level
+    # Preparation and logout can also move a player without admitting them.
+    if getattr(session, "_occupied_tile", None) is not None:
+        occupy_player_tile(session)
+
+
 def process_movement(session, map_loader):
-    """
-    Process one tick of movement for a player session.
-
-    Ported from rsmod PlayerMovementProcessor.process() +
-    processMoveSpeed() + move().
-
-    Updates session.cur_x/cur_z and sets the appropriate
-    walk/run encoding on session.player_info_state.
-
-    Args:
-        session: PlayerSession with cur_x, cur_z, target_x, target_z,
-                 running, _route (deque of waypoints), _path (BFS output),
-                 _path_idx, cur_level, player_info_state
-        map_loader: GameMapLoader for pathfinding and collision
-    """
-    # Dying players are input-locked (rsmod PlayerDeath.kt: the death
-    # sequence runs in a protected-access queue whose delay() blocks
-    # movement until the respawn teleport).
+    script = getattr(session, "_movement_script", None)
+    if script and not script.valid(session):
+        script.end(session, False)
     st = getattr(session, "combat", None)
-    if st is not None and getattr(st, "dying_ticks", -1) >= 0:
+    walk = getattr(session, "_forced_walk", None)
+    if getattr(st, "dying_ticks", -1) >= 0:
         clear_route(session)
         return
 
-    # Nothing to do if no target
+    if walk:
+        if not getattr(session, "logged_in", True) or walk.position != action_position(session):
+            clear_route(session)
+            return
+        walk.minimum_ticks -= 1
+        if walk.pause_ticks:
+            walk.pause_ticks -= 1
+            return
+        if session.target_x < 0:
+            _arrive(session, walk)
+            return
     if session.target_x < 0:
         return
-    # Coordinate-equality arrival applies ONLY to plain walks
-    # (shape -1). For strategy destinations the target coord is the
-    # TARGET'S tile (an NPC's position, a loc's SW corner) — a tile
-    # the player may be standing ON without being "arrived": the
-    # exclusive-rectangle case (NPC on the player's tile) requires a
-    # step OFF it, which only the strategy-terminated BFS below can
-    # produce. This guard was declaring arrival and clearing the
-    # route before find_route ever ran, re-creating "I can't reach
-    # that!" on same-tile NPC clicks even after the src==dest early
-    # return was removed from find_route. Non-exclusive strategy
-    # dests reach the same cleared-route outcome through the BFS
-    # (source pops first, reached() src==dest short-circuits, empty
-    # route -> clear_route below) — behaviour-identical, so only
-    # plain walks keep the cheap shortcut.
     if (getattr(session, 'route_loc_shape', -1) == -1
             and session.cur_x == session.target_x
             and session.cur_z == session.target_z):
-        clear_route(session)
+        _arrive(session, walk)
         return
 
     if getattr(session, '_route', None) is None:
@@ -107,7 +272,7 @@ def process_movement(session, map_loader):
     steps = 2 if move_speed == MoveSpeed.RUN else 1
 
     # --- move() — ported from rsmod PlayerMovementProcessor.move() ---
-    collision = map_loader.collision
+    collision = collision_for(session, map_loader.collision)
     level = session.cur_level
     start_x = session.cur_x
     start_z = session.cur_z
@@ -163,9 +328,12 @@ def process_movement(session, map_loader):
     if route and current == route[0]:
         route.popleft()
 
-    # Update position
-    session.cur_x = current[0]
-    session.cur_z = current[1]
+    # MovementQueue.didMovePreviousCycle counts actual steps, never telejumps.
+    if step_count:
+        session.last_move_cycle = getattr(current_world(), "tick", None)
+    _move_player(session, *current, level)
+    if walk:
+        walk.position = action_position(session)
 
     # --- Encode movement: delta-based opcode selection (matching rsprot) ---
     # rsprot PlayerInfo.kt prepareHighResMovement():
@@ -222,14 +390,23 @@ def process_movement(session, map_loader):
         f"sent={opcode_used} route_remaining={len(route) if route else 0}"
     )
 
-    # Clear target if route is exhausted or we arrived
-    if not route or (session.cur_x == session.target_x and
-                     session.cur_z == session.target_z):
+    if not route or (session.cur_x, session.cur_z) == (session.target_x, session.target_z):
+        _arrive(session, walk)
+
+
+def _arrive(session, walk):
+    if walk is None or (session.cur_x, session.cur_z, session.cur_level) != walk.destination:
         clear_route(session)
+        return
+    if session.target_x >= 0:
+        _reset_route(session)
+    if walk.minimum_ticks <= 0:
+        _end_walk(session, arrived=True)
 
 
 def resolve_route(session, map_loader):
     """Build waypoints for the current route destination."""
+    area = getattr(session, "private_area", None)
     path = map_loader.find_path(
         session.cur_level, session.cur_x, session.cur_z,
         session.target_x, session.target_z,
@@ -238,26 +415,29 @@ def resolve_route(session, map_loader):
         loc_shape=getattr(session, 'route_loc_shape', -1),
         loc_angle=getattr(session, 'route_loc_angle', 0),
         block_access_flags=getattr(session, 'route_block_access', 0),
+        **({'collision': area.loc_world.collision} if area else {}),
     )
     session._route = deque(path)
 
 
+def step_away(session, collision, *, directions=((-1, 0), (1, 0), (0, -1), (0, 1))):
+    """Request a normal walk to the first open neighbour in preference order."""
+    x, z = session.cur_x, session.cur_z
+    for dx, dz in directions:
+        if collision is None or can_travel(
+                collision, session.cur_level, x, z, dx, dz, extra_flag=BLOCK_PLAYERS):
+            set_route(session, x + dx, z + dz)
+            return
+
+
 def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
               *, client_request=False):
-    """THE route-write API (audit v4 move #24). Every producer of a
-    movement destination calls this; nothing outside movement.py may
-    write target_x/z or the route_* strategy fields directly. Setting
-    all fields atomically makes the stale-field bug class (§59)
-    unrepresentable — a producer physically cannot set a target
-    without setting the strategy.
-
-    shape: -1 plain walk, -2 pathing entity (exclusive rectangle),
-    >= 0 loc shape. w/l/angle/access mirror find_path's dest params.
-    Nulls _path/_route (forces BFS recompute) and consumes any
-    pending ctrl_run one-shot; callers that want a ctrl override
-    (walk click) set session.ctrl_run AFTER calling this.
-    """
-    cancel_interaction_action(session)
+    _interrupt_movement(session)
+    _end_walk(session)
+    clear_weak_actions(session)
+    session.force_walk_only = False
+    # A replacement can have the same destination and reach strategy.
+    session.route_generation = getattr(session, "route_generation", 0) + 1
     session.client_route_requested = client_request
     session.target_x = x
     session.target_z = z
@@ -272,25 +452,28 @@ def set_route(session, x, z, w=1, l=1, shape=-1, angle=0, access=0,
 
 
 def clear_route(session):
-    """THE route clear (audit v4 move #24) — arrival, aborts, death,
-    freeze, in-range stops. Resets target + strategy fields to
-    plain-walk defaults and clears the client's minimap flag."""
+    try:
+        _interrupt_movement(session)
+    finally:
+        try:
+            _end_walk(session)
+        finally:
+            _reset_route(session)
+
+
+def _reset_route(session):
     session.client_route_requested = False
     session.target_x = -1
     session.target_z = -1
     session._route = None
     session._path = None
-    # Reset reach params to defaults (plain coordinate destination)
     session.route_dest_width = 1
     session.route_dest_length = 1
     session.route_loc_shape = -1
     session.route_loc_angle = 0
     session.route_block_access = 0
     session.force_walk_only = False
-    # Clear the client's minimap destination flag (OpenRune
-    # clearMapFlag).  Guard: clear_route can be called before
-    # the session has a packet writer (e.g. during init/login).
-    if getattr(session, 'packet_writer', None) is not None:
+    if getattr(session, "logged_in", True) and getattr(session, "packet_writer", None) is not None:
         from api.player_output.output import clear_map_flag
         clear_map_flag(session)
 
@@ -310,16 +493,13 @@ def telejump(session, x, z, level=None):
     """
     old_x, old_z = session.cur_x, session.cur_z
     old_level = session.cur_level
-    session.cur_x = x
-    session.cur_z = z
-    if level is not None:
-        session.cur_level = level
+    _move_player(session, x, z, old_level if level is None else level)
     dx = x - old_x
     dz = z - old_z
     dlevel = session.cur_level - old_level
     # Cancel any in-progress pathing (clear_route semantics).
     clear_route(session)
-    session.interaction = None
+    clear_interaction(session)
     # A face-toward-loc queued at click time (set_face_square) is
     # stale after a jump — it would resolve next tick pointing back
     # at the loc the player just left. Relocated from the legacy
@@ -343,17 +523,9 @@ def telejump(session, x, z, level=None):
     # rsprot PlayerTemporaryMoveSpeedEncoder.kt (p1 encoding).
     session.player_info_state.set_temp_move_speed(127)
 
-    # World-entity exit guard (debug/dev teleports off a ridden boat —
-    # the real game has no such path): content registers
-    # session.we_exit_cleanup at entry; invoked on every jump while
-    # riding, and the CALLBACK decides in-instance vs exit (checks its
-    # own region) — the engine stays free of sailing knowledge.
-    # Ordinary disembark clears the ride flag before its telejump, so
-    # this never fires on the normal path.
-    _cleanup = getattr(session, "we_exit_cleanup", None)
-    if _cleanup is not None and \
-            getattr(session, "worldentity_ride", None) is not None:
-        _cleanup(session, x, z)
+    # A visit can own a temporary area even when its deck failed to load.
+    if cleanup := getattr(session, "we_exit_cleanup", None):
+        cleanup(session, x, z)
 
 
 def exact_move(session, start_x, start_z, end_x, end_z,
@@ -390,62 +562,34 @@ def exact_move(session, start_x, start_z, end_x, end_z,
         dx1, dz1, 0, 0, delay1, delay2, direction)
 
 
-def force_walk(session, x, z):
-    """Server-driven walk to (x, z) at WALK speed regardless of the
-    run toggle — Zenyte addWalkSteps(..., run=false) + setRunSilent.
-
-    Agility course legs walk ON blockwalk tiles (log balance,
-    tightropes), so neither BFS nor per-step collision validation may
-    run: Zenyte's addWalkSteps(..., check=false) is a collision-
-    ignoring interpolated line.  The route is authored here as that
-    naive line (diagonal toward the target, then straight — one
-    waypoint per tile) and process_movement steps it unvalidated
-    while force_walk_only is set.  set_route still runs first for
-    the target/strategy bookkeeping; the pre-filled _route skips the
-    BFS block (guarded on `_route is None`).
-
-    Does NOT touch session.running or varp 173 (no orb flicker): the
-    override is a per-route flag consumed by process_movement's speed
-    selection and cleared by clear_route when the route ends.
-    """
+def force_walk(session, x, z, *, via=()):
+    """Walk a scripted path at one tile per tick, bypassing collision."""
     set_route(session, x, z)
     route = deque()
     cx, cz = session.cur_x, session.cur_z
-    guard = 0
-    while (cx != x or cz != z) and guard < 64:
-        cx += (x > cx) - (x < cx)
-        cz += (z > cz) - (z < cz)
-        route.append((cx, cz))
-        guard += 1
+    for tx, tz in (*via, (x, z)):
+        while (cx, cz) != (tx, tz) and len(route) < 64:
+            cx += (tx > cx) - (tx < cx)
+            cz += (tz > cz) - (tz < cz)
+            route.append((cx, cz))
     session._route = route
     session.force_walk_only = True
+    walk = session._forced_walk = ForcedWalk((x, z, session.cur_level), action_position(session))
+    return walk
 
 
 def sync_run_varp_login(session):
-    """
-    Send varp 173 = 0 (walk mode) at login.
-    Called from the login sequence after IF_OPENTOP.
-
-    Force-dirties the varp: the store starts zeroed, so a plain
-    set_varp(173, 0) is a no-change no-op and nothing would go on the
-    wire — but "not sent" != "sent with value 0"; the client needs the
-    explicit transmit to leave its boot state (VARP learnings).
-    """
     session.running = False
-    session.varps.set_varp(VARP_RUN_ID, 0)
-    session.varps.dirty.add(VARP_RUN_ID)   # force-send even if unchanged
+    session.varps.set_varp(varps.option_run, 0, force=True)
     _flush_varps(session)
 
 
-def _sync_run_varp(session):
-    """
-    Sync varp 173 (option_run) through the session varp store.
+def toggle_run(session):
+    session.running = not session.running
+    _sync_run_varp(session)
+    session.player_info_state.set_move_speed(MoveSpeed.RUN if session.running else MoveSpeed.WALK)
 
-    Batch 1 (move #11) retired the hand-built VARP_SMALL and the
-    session._last_run_varp shadow — a parallel mechanism that bypassed
-    session.varps' dirty-tracking, so get_varp(173) read a stale 0
-    while running. The store only wires changed varps, which is the
-    same only-on-transition send the shadow implemented.
-    """
-    session.varps.set_varp(VARP_RUN_ID, 1 if session.running else 0)
+
+def _sync_run_varp(session):
+    session.varps.set_varp(varps.option_run, 1 if session.running else 0)
     _flush_varps(session)

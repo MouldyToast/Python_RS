@@ -1,39 +1,4 @@
-"""
-music_defs.py — music track definitions for the jukebox / music tab.
-
-The music-tab track list is dbtable-driven client-side. When the player
-clicks a track row, the client sends IF_SUBOP on the music scrollable
-(interface 239, component 9) with `sub` = the music **dbrow id** and
-`op` = 1 ("Play"). The server's job is: dbrow id → midi id → MIDI_SONG_V2.
-
-This maps that out from osrs-dumps (already-decoded, no cache dbtable
-decoder needed):
-
-  config/dump.dbrow  — every dbrow as `// <id>` + `[name]` + data=...
-                       lines. Music rows have table=music and a
-                       data=midi,<midi_name> field, plus displayname,
-                       duration, and variable (unlock varp index, bitpos).
-  symbols/midi.sym   — midi name → numeric midi id (881 tracks).
-
-Result: MusicTrack per dbrow id, with the numeric midi id ready to drop
-into MIDI_SONG_V2, plus displayname/duration/unlock info for later
-(now-playing text, unlock tracking — not required just to make audio
-play).
-
-Usage:
-    music = MusicDefs(r"D:\\rsprox-py\\osrs-dumps").load()
-    track = music.by_dbrow.get(sub)     # sub from IF_SUBOP
-    track.midi_id                        # → feed MIDI_SONG_V2
-    track.display_name, track.duration
-
-Why dump.dbrow and not the cache: the cache carries the same data in the
-`music` dbtable (config archive), but this server has no dbtable decoder
-yet and building one is a much larger job. dump.dbrow is the same data,
-already parsed, and the dbrow ids match what the client sends. If a
-dbtable decoder gets built later for other systems, this can switch to
-it without changing callers.
-"""
-
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,14 +6,15 @@ from pathlib import Path
 logger = logging.getLogger("rsprox.music")
 
 
-@dataclass
+@dataclass(frozen=True)
 class MusicTrack:
-    dbrow_id: int               # == IF_SUBOP sub value
+    dbrow_id: int
     name: str                   # symbolic, e.g. "music_rat_boss"
     midi_name: str              # e.g. "ratboss_01"
     midi_id: int                # numeric, for MIDI_SONG_V2 (-1 if unresolved)
     display_name: str = ""      # "Oh Rats!"
-    duration: int = 0           # seconds (client uses for auto-advance)
+    duration: int = 0
+    hidden: bool = False
     unlock_varp_index: int = -1 # 1-based index into musicmulti_* varps
     unlock_bitpos: int = -1
     area_id: int = -1           # music area ID (-1 = no area)
@@ -72,6 +38,16 @@ def _load_midi_sym(path):
     return names
 
 
+def load_music_regions(paths):
+    # music_regions.json derives from GregHib/void music_tracks.toml.
+    for path in paths:
+        if path.is_file():
+            with path.open(encoding="utf-8") as source:
+                return {int(region): indices for region, indices in json.load(source).items()}
+    logger.warning("music_regions.json not found — area music disabled")
+    return {}
+
+
 class MusicDefs:
     def __init__(self, dumps_path):
         self.path = Path(dumps_path)
@@ -82,14 +58,9 @@ class MusicDefs:
     def load(self):
         self.midi_names = _load_midi_sym(self.path / "symbols" / "midi.sym")
         self._parse_dbrows(self.path / "config" / "dump.dbrow")
-        # Build index list matching db_find(music:hidden, false) order.
-        # db_find returns results sorted by dbrow ID; the client's cc_create
-        # uses the result index as the component subId, so IF_BUTTONX sub
-        # values are indices into this list, NOT dbrow IDs.
-        self.by_index = [
-            self.by_dbrow[did]
-            for did in sorted(self.by_dbrow.keys())
-        ]
+        # Region indices include hidden records. CS2 9290 assigns slots after filtering.
+        self.by_index = tuple(self.by_dbrow[key] for key in sorted(self.by_dbrow))
+        self.jukebox = tuple(track for track in self.by_index if not track.hidden)
         self.by_area = {}
         self.by_area_default = {}
         for t in self.by_dbrow.values():
@@ -143,7 +114,7 @@ class MusicDefs:
                 dbrow_id=cur_id, name=cur_name or "",
                 midi_name=midi_name, midi_id=midi_id,
                 display_name=fields.get("displayname", ""),
-                duration=duration,
+                duration=duration, hidden=fields.get("hidden") == "true",
                 unlock_varp_index=var_idx, unlock_bitpos=var_bit,
                 area_id=area_id, area_default=area_default)
             self.by_dbrow[cur_id] = track
@@ -193,7 +164,7 @@ if __name__ == "__main__":
         t = next((x for x in m.by_dbrow.values() if x.name == name), None)
         if t:
             print(f"{name}: dbrow={t.dbrow_id} midi={t.midi_name}"
-                  f"({t.midi_id}) '{t.display_name}' {t.duration}s "
+                  f"({t.midi_id}) '{t.display_name}' {t.duration} ticks "
                   f"unlock=varp[{t.unlock_varp_index}]bit{t.unlock_bitpos}")
     print(f"total playable (midi resolved): "
           f"{sum(1 for t in m.by_dbrow.values() if t.midi_id >= 0)}")

@@ -29,7 +29,10 @@ Usage:
 
 import logging
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
+
+from api.locs.loc_pairs import build_loc_pairs
 
 logger = logging.getLogger("rsprox.entities")
 
@@ -169,6 +172,7 @@ class EntityDefs:
         self.npcs = _parse_config_dump(cfg / "dump.npc")
         self.objs = _parse_config_dump(cfg / "dump.obj")
         self.locs = _parse_config_dump(cfg / "dump.loc")
+        self.__dict__.pop("loc_pairs", None)
         self.invs = _parse_config_dump(cfg / "dump.inv")
         # Reverse index: sym_name → ObjDef (for autocast enum resolution)
         self.objs_by_sym = {}
@@ -180,6 +184,10 @@ class EntityDefs:
             f"{len(self.locs)} locs, {len(self.invs)} invs"
         )
         return self
+
+    @cached_property
+    def loc_pairs(self):
+        return build_loc_pairs(self.locs)
 
     def fmt(self, kind, entity_id, op=None):
         """Named logging, component_names.fmt style.

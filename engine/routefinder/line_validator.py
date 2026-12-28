@@ -1,37 +1,5 @@
-"""
-Line validator — ported from rsmod
-``engine/routefinder/LineValidator.kt`` (raycast) plus the line
-constants from ``LineRouteFinding.kt``'s companion object.
-
-Answers "can A see / walk in a straight line to B" by walking a
-fixed-point Bresenham-style ray from the nearest edge of the source
-footprint to the nearest edge of the destination footprint, testing
-the directional wall/projectile flags of every tile it enters.
-
-Two entry points, both rsmod-named:
-
-  * ``has_line_of_sight`` — projectile flags (walls, fences, windows).
-    Used by the interaction processor's ap-range check and by the
-    NPC-side ranged/magic gate.
-  * ``has_line_of_walk``  — walk flags (LOC / ground decor / walls).
-    Ported for parity; no caller yet.
-
-Target path:  engine/routefinder/line_validator.py
-
-Fidelity notes (rsmod parity):
-  * ``_scale_down`` reproduces Kotlin's ``ushr`` on a 32-bit Int, so a
-    negative accumulator wraps exactly as it does in rsmod rather than
-    floor-shifting as Python's ``>>`` would.
-  * ``_trunc_div`` reproduces Kotlin Int division (truncates toward
-    zero); Python's ``//`` floors, which would shift the tangent by one
-    scaled unit on negative slopes.
-  * The blocked-flag composites live here, not in collision_flags.py,
-    because rsmod keeps them in LineRouteFinding.kt beside the
-    algorithm rather than in CollisionFlag.kt.
-"""
 from engine.routefinder.collision_flags import (
-    BLOCK_WALK,
-    GROUND_DECOR,
+    BLOCK_TILE,
     LOC,
     LOC_PROJ_BLOCKER,
     WALL_EAST,
@@ -43,14 +11,6 @@ from engine.routefinder.collision_flags import (
     WALL_WEST,
     WALL_WEST_PROJ_BLOCKER,
 )
-
-# ---------------------------------------------------------------------------
-# Line constants — rsmod LineRouteFinding.Companion
-# ---------------------------------------------------------------------------
-WALK_BLOCKED_NORTH = WALL_NORTH | LOC | GROUND_DECOR | BLOCK_WALK
-WALK_BLOCKED_EAST = WALL_EAST | LOC | GROUND_DECOR | BLOCK_WALK
-WALK_BLOCKED_SOUTH = WALL_SOUTH | LOC | GROUND_DECOR | BLOCK_WALK
-WALK_BLOCKED_WEST = WALL_WEST | LOC | GROUND_DECOR | BLOCK_WALK
 
 SIGHT_BLOCKED_NORTH = LOC_PROJ_BLOCKER | WALL_NORTH_PROJ_BLOCKER
 SIGHT_BLOCKED_EAST = LOC_PROJ_BLOCKER | WALL_EAST_PROJ_BLOCKER
@@ -93,10 +53,6 @@ def _flagged(collision, x, z, level, flags):
     return (collision.get(x, z, level) & flags) != 0
 
 
-# ---------------------------------------------------------------------------
-# Public API — rsmod LineValidator
-# ---------------------------------------------------------------------------
-
 def has_line_of_sight(collision, level, src_x, src_z, dest_x, dest_z,
                       src_w=1, src_l=1, dest_w=1, dest_l=1, extra_flag=0):
     """True when a projectile can travel src -> dest unobstructed."""
@@ -115,14 +71,14 @@ def has_line_of_sight(collision, level, src_x, src_z, dest_x, dest_z,
 
 def has_line_of_walk(collision, level, src_x, src_z, dest_x, dest_z,
                      src_w=1, src_l=1, dest_w=1, dest_l=1, extra_flag=0):
-    """True when an entity can walk src -> dest in a straight line."""
+    blocked = BLOCK_TILE | extra_flag
     return ray_cast(
         collision, level, src_x, src_z, dest_x, dest_z,
         src_w, src_l, dest_w, dest_l,
-        flag_west=WALK_BLOCKED_WEST | extra_flag,
-        flag_east=WALK_BLOCKED_EAST | extra_flag,
-        flag_south=WALK_BLOCKED_SOUTH | extra_flag,
-        flag_north=WALK_BLOCKED_NORTH | extra_flag,
+        flag_west=WALL_WEST | blocked,
+        flag_east=WALL_EAST | blocked,
+        flag_south=WALL_SOUTH | blocked,
+        flag_north=WALL_NORTH | blocked,
         flag_location=LOC | extra_flag,
         flag_projectile_blocker=LOC_PROJ_BLOCKER | extra_flag,
         los=False,
@@ -133,7 +89,6 @@ def ray_cast(collision, level, src_x, src_z, dest_x, dest_z,
              src_w, src_l, dest_w, dest_l,
              flag_west, flag_east, flag_south, flag_north,
              flag_location, flag_projectile_blocker, los):
-    """rsmod LineValidator.rayCast — line-identical port."""
     start_x = _coordinate(src_x, dest_x, src_w)
     start_z = _coordinate(src_z, dest_z, src_l)
 

@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from api.npc.npc_info import NpcInfoState
+from api.player_output.interfaces import InterfaceState
 from engine.game.movement import clear_route, set_route
 from engine.game.npc_world import NpcWorld
 from engine.game_cycle import GameCycle
@@ -15,6 +17,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         calls = []
         player = SimpleNamespace(logged_in=True, fully_ready=True,
                                  cur_x=3200, cur_z=3200, cur_level=0,
+                                 ui=InterfaceState(), packet_writer=Mock(), writer=Mock(),
                                  player_info_state=SimpleNamespace(),
                                  running=False, username="test")
         opcode = ClientProt.MOVE_GAMECLICK[0]
@@ -45,7 +48,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(session.ctrl_run)
 
         cycle = GameCycle(
-            npc_world=Mock(process_tick=lambda: calls.append("npc")),
+            npc_world=Mock(process_tick=lambda players, pending: calls.append("npc")),
             loc_world=Mock(), logout_process=logout,
             input_process=Mock(process=read_input),
             main_process=SimpleNamespace(
@@ -53,12 +56,7 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
             post_tick_process=Mock(process=AsyncMock()),
             players={1: player},
         )
-        with (
-            patch("engine.game.player_queue.is_delayed", return_value=False),
-            patch("api.player_output.ui_api.clear_pending_action"),
-            patch("api.combat.combat_commons.cancel"),
-        ):
-            await cycle.run_cycle()
+        await cycle.run_cycle()
         logout.queue_logout.assert_not_called()
         self.assertEqual(calls, ["input", ("route", 3203, 3200), "npc", "player"])
 
@@ -72,9 +70,10 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(player.client_route_requested)
 
     async def test_input_schedules_npc_respawn_from_current_cycle(self):
-        player = SimpleNamespace(logged_in=True, fully_ready=True)
+        player = SimpleNamespace(logged_in=True, fully_ready=True, npc_info_state=NpcInfoState(),
+                                 cur_x=3200, cur_z=3200, cur_level=0)
         world = NpcWorld()
-        world._spawn(42, 3200, 3200, 0, stationary=True)
+        world.spawn(42, 3200, 3200, 0, stationary=True)
         npc = world.get(1)
         input_process = Mock()
         cycle = GameCycle(
@@ -86,7 +85,10 @@ class ClientRoutePhaseTest(unittest.IsolatedAsyncioTestCase):
 
         await cycle.run_cycle()
         self.assertIsNone(world.get(1))
+        self.assertIsNone(cycle.post_tick_process.process.await_args.args[2].get(1))
 
         input_process.process.side_effect = None
         await cycle.run_cycle()
         self.assertIs(world.get(1), npc)
+        snapshot = cycle.post_tick_process.process.await_args.args[2]
+        self.assertEqual(snapshot.get(1).life_id, npc.life_id)

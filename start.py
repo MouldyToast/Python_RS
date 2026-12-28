@@ -1,8 +1,7 @@
-import runpy
-import sys
+"""Launch the browser client with the same arguments as python -m web."""
 
-# Pass the arguments just like the terminal command
-sys.argv = ["web", "--cache", ".runelite-offline/cache"]
+from web.__main__ import main
 
-# Run the 'web' module as __main__
-runpy.run_module("web", run_name="__main__", alter_sys=True)
+
+if __name__ == "__main__":
+    main()

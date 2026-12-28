@@ -1,6 +1,6 @@
 # content/npcs — generated 2026-07-18 by npc_content_generator v5.1
 
-"""Vorkath — BOSS. TODO: port from OpenRune (content/bosses/... sitting 6)."""
+"""Stats for the quest Vorkath encounter."""
 template = "boss"
 npc_ids = [8060]
 attack_style = 'slash, magic, ranged, dragonfire'        # wiki
@@ -22,11 +22,4 @@ death_anim = 7949     # ds2_vorkath_death
 death_anim_ticks = 7
 extra_anims = {'ds2_vorkath_spawn': 7950, 'ds2_vorkath_ranged': 7952, 'ds2_vorkath_stomp': 7953, 'ds2_vorkath_defend_idle': 7955, 'ds2_vorkath_defend_down': 7956, 'ds2_vorkath_ranged_up': 7960}   # db — review for spec use
 
-# Uncomment when hand-writing the spec (api/bosses lands at sitting 3):
-# from api.bosses.dsl.boss_dsl import boss, ability, phase, weighted
-# from api.bosses.spec.effect import Anim, Hit, Projectile
-# from api.bosses.spec.condition import WithinMeleeRange
-# from api.bosses.spec.damage_expr import Roll
-#
-# spec = boss(...)
-spec = None  # boss stub — routes legacy until hand-written (startup INFO)
+spec = None  # Combat behavior is registered by content.bosses.vorkath.spec.

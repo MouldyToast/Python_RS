@@ -1,198 +1,24 @@
-"""
-content/skills/hunter/hunter.py — Hunter skill plugin (Phases 1+2:
-portable traps, deadfalls, net traps — levels 1→73+).
-
-Standalone PluginScript (NOT a GatheringLocPlugin, because hunter is
-neither verb-on-static-loc nor production — it is a trap state
-machine). Closest architectural siblings: firemaking.py (dynamic loc
-placement + player_tick task) and thieving.py (interaction keep_alive
-+ st.action_delay two-phase loc actions).
-
-Ported from the Zenyte hunter source (Kris, 25-01/04/2020):
-    hunter/Hunter.java                       (per-player trap list,
-                                              one-deadfall cap,
-                                              logout cleanup)
-    hunter/object/HunterTrap.java            (state machine, tick
-                                              consumers, failNetTrap
-                                              chain)
-    hunter/plugins/ItemTrapSetupAction.java  (portable lay flow)
-    hunter/plugins/HunterTrapItem.java       (Lay op wiring)
-    hunter/actions/CheckPlacedTrap.java      (check + reset)
-    hunter/actions/DismantlePlacedTrap.java  (dismantle)
-    hunter/actions/CreateDeadfallAction.java (deadfall build)
-    hunter/actions/CreateNetTrapAction.java  (net build + consumer
-                                              chain)
-    hunter/npc/HunterNPC.java                (prey AI + success
-                                              formula)
-    hunter/npc/BirdHunterNPC.java            (snare dive sequence)
-    hunter/npc/BoxTrapHunterNPC.java         (box dive + directional
-                                              loc pick)
-    hunter/npc/DeadfallHunterNPC.java        (kebbit dive + falling
-                                              boulder side pick)
-    hunter/npc/NetTrapHunterNPC.java         (salamander walk-on
-                                              sequence)
-    hunter/object/plugin/*.java              (op routing per loc)
-    hunter/node/NetTrap.java                 (sapling families +
-                                              tree anims)
-
-ARCHITECTURAL DEVIATION — no invisible dummy NPCs. Zenyte spawns an
-invisible dummy NPC under/beside every trap purely so its aggression
-system has an entity for prey to target, and so HunterUtils.findTrap
-can locate a trap from a clicked object by scanning for the dummy.
-This engine has neither of those constraints: a coordinate-keyed trap
-registry (the same server-side state pattern doors and farming use)
-is the lookup, and prey engagement is driven trap-side. Zenyte's
-per-NPC "1-in-7 per tick, find dummies within 3 tiles" scan inverts
-to a per-trap "1-in-7 per candidate prey within 3 tiles" scan on the
-owner's tick — distance is symmetric and the per-(npc, tick) engage
-probability is identical, so the observable behaviour matches.
-
-Trap styles:
-    PORTABLE (bird snare, box trap) — lay-anywhere from the item
-        (iop1/ground op4); shape 10 rot 2; the item returns on
-        check/dismantle and floor-drops on collapse/logout.
-    DEADFALL — knife + any logs on the map boulder (19215, a 2x1
-        loc); the built/trapping/full states inherit the boulder's
-        shape+angle; nothing returns (logs are spent); the boulder
-        itself is the "collapsed" id, so every teardown restores the
-        map by construction. One deadfall per player on top of the
-        global cap.
-    NET — rope + small fishing net on a map sapling; the sapling
-        swaps to TWO 1x1 locs (bent tree on the tree tile, staked
-        net one tile off in direction (N,E,S,W)[angle]); the
-        catching/full/failing/failed states are single length-2 locs
-        anchored at the SW-most tile of the pair (angle 0/1 → tree,
-        else net). Rope + net return on check/dismantle and
-        floor-drop on collapse/logout. A salamander escape runs
-        Zenyte's failNetTrap chain: counter jumps to 301, the
-        failing loc finalises to the failed loc at 302, and the
-        failed net collapses (materials dropped) at 401.
-    PITFALL — knife + any logs on an uncovered map pit (16 fixed
-        2x2 multiloc pits, species baked into the pit id). State is
-        a PER-PLAYER VARBIT on the pit's own multivar (0 empty, 1
-        covered, 3/4 caught-by-side — Zenyte's sendBit), so
-        ownership is implicit and two players can trap one pit
-        independently; nothing enters the loc-swap path or the
-        shared tile registry. The single consumer fires at 3
-        minutes; a catch resets it. Tease a big cat with the
-        teasing stick (op1=Tease — they carry no Attack op) and it
-        force-targets you in real combat; Jump the covered pit
-        (anim 3067, ±3 tiles perpendicular via the queued-telejump
-        primitive) and one tick later the beast runs to the pit
-        edge, rolls, and either walks in (die anim, growl, varbit
-        3/4 picked by travel direction with 3↔4 flipped at angles
-        1/2) or leaps 4 tiles across under the paired-projectile
-        visual (Jagex's own trick — NPCs cannot exactmove) and
-        resumes attacking. Dismantle pays big bones + exactly ONE
-        fur (50/50 perfect/shabby), XP, and the caught message with
-        Zenyte's "!" suffix.
-
-Phase 3 source files: PitfallObject.java, PitfallNPC.java,
-PitfallHunterNPC.java, CreatePitfallAction.java,
-DismantlePitfallAction.java, plus HunterUtils teased-NPC plumbing.
-
-Shared mechanics:
-    - Traps count ticks on their owner's player_tick. Prey ignore a
-      trap for its first 15 ticks; an untouched ACTIVE trap falls
-      over at tick 100; any collapse resets the counter to 101 so
-      decay lands at 201 — 60s after the last state change.
-    - Engagement: an idle matching prey within 3 tiles of the scan
-      tile (the net tile for net traps, the anchor otherwise)
-      engages with a 1-in-7 roll per tick, owner level permitting.
-      The catch is rolled AT ENGAGEMENT (Zenyte checkTraps):
-          p = rate/255 + max(0, lvl-req) * (1-rate/255)
-                                           / (neverFail-req)
-    - Arrival: birds and salamanders reach the exact target tile;
-      box prey and kebbits stop within 1 tile. Dive anims: bird
-      land 5171 / rise 5172; box success/fail per species; kebbit
-      5275/5277; salamanders play none and vanish on net contact
-      (Zenyte walkOnNet despawns before the loc swap). The
-      trap-snap sound plays on both outcomes; the creature sound on
-      success only.
-    - Check: thieving's two-phase shape — anim + 2-tick
-      action_delay + keep_alive, then payout: style returns (trap
-      item / nothing / rope+net), loot, XP, skilling-pet roll,
-      "You've caught a X." Dismantle: anim + message, returns 1
-      tick later. Reset (box + net): check payout then a fresh
-      same-tile lay 2 ticks later. Investigate: flavour text.
-    - Logout: every trap tears down; portable items and net
-      materials drop at the trap tiles for the owner.
-
-Integration points:
-    held_op1 / obj_op4        — portable Lay (dump.obj iop1/op4)
-    on_op_loc 1/2             — per trap-state loc id (dump.loc ops)
-    on_op_loc_u               — knife/logs on the boulder, rope/net
-                                on the saplings (plugin-owns-the-loc
-                                shape; rejects other items with
-                                "Nothing interesting happens.")
-    bus "player_tick"         — lay/build/relay tasks, trap timers,
-                                prey AI (all owner-driven)
-    on_player_logout          — trap teardown
-    LocWorld place/swap/remove_loc + live_loc_is — trap visuals +
-                                map shape/angle + set-trap races
-    _send_loc_anim_to         — sapling bend (5266, owner-local)
-    GroundObjRegistry         — setup floor item + drops
-    NpcWorld                  — prey lookup, validated steps, despawn
-    production_task           — "_hunter_lay" mutex slot
-    stat_advance              — STAT_HUNTER XP
-    try_skilling_pet          — pet roll on check
-
-Deviations from Zenyte (beyond the dummy-NPC removal):
-    - Failed birds play the rise anim but do not fly 1-5 tiles north.
-    - Prey walk with a greedy validated step (open hunter ground)
-      instead of a full pathfinder; a 25-tick engage timeout and an
-      8-blocked-step bail-out cover the stuck cases. Birds obey walk
-      clipping rather than projectile clipping.
-    - Dismantling a trap mid-dive disengages the prey instead of
-      letting it finish a failure sequence on the vanishing trap.
-    - Trap-event sounds and the sapling-bend loc anim are
-      owner-local (no area broadcast helper exposed yet).
-    - Reset re-lays on the TRAP's tiles: our reach walks the player
-      adjacent, Zenyte's TileStrategy walked them onto the tile.
-    - Timer consumers race an in-flight dismantle exactly like
-      Zenyte, settled dupe-free by a removed-guard at the payout.
-    - A kebbit escape removes the deadfall immediately (boulder
-      restored) instead of Zenyte's 60s empty-collapsed lingering —
-      the collapsed id IS the boulder, so the two are visually
-      identical, and immediate removal avoids a re-set collision
-      Zenyte leaves open.
-    - Anchored builds (2 ticks deadfall, 1 tick net) are not
-      movement-cancellable — Zenyte locks the player for the same
-      window; materials are refunded if the map loc was raced away.
-    - Corrected two Zenyte source bugs: NetTrap.RED pointed at the
-      orange salamander type, and the shared logs-setup gate
-      checked PITFALL's level 31 for deadfalls (true gate: 23).
-    - The +1 wilderness trap bonus waits for the W1-W5 sittings.
-    - Phase 3: the player's pit jump is anim + queued telejump
-      rather than a smooth EXACT_MOVE tween — the extended-info
-      block is unimplemented engine-wide (flagged as its own
-      sitting; agility wants it too). The beast's leap visual is
-      carried by the projectiles exactly as in Zenyte/OSRS while
-      the real NPC is force-stepped across (steps bypass
-      validation deliberately — the pit clips). Beast approach uses
-      the greedy stepper (walk pace, not Zenyte's run) with the
-      usual timeout; the calculateDestination player-side
-      sub-conditions (degenerate same-side skips) are dropped.
-      Teasing-stick item-on-NPC is not wired (the engine publishes
-      no npc_u event yet) — the Tease op is the path. Beasts keep
-      their no-damage Zenyte semantics only insofar as they carry
-      no Attack op; their own hits ride the normal nvp pipeline.
-
-Deferred to later phases (Zenyte files present in the source drop,
-untouched here): implings + butterflies + Puro-Puro, birdhouses,
-aerial fishing, trap smoking/baiting (Investigate references it),
-area sounds, EXACT_MOVE player force-movement.
-"""
+"""Hunter trap mechanics adapted from Zenyte Hunter by Kris (2020)."""
 
 __all__ = ["HunterPlugin"]
 
 import logging
 import random
 
+from engine.game.npc_activity import mark_pending
+from engine.game.loc_world import locs_for
+from engine.game.npc_display import show_sequence
+from api.skills import production_task
+from api.skills.skill_plugin import action_due
+from api.parsers.sym_resolve import resolve_sym
+from api.inv_plugin.inventory_api import inv_add_or_drop
 from engine.events.event_bus import PluginScript
+from engine.interact.interaction_state import NpcTarget
+from engine.game.movement import run_movement, step_away, telejump
+from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send, inv_slots_missing
 from api.script.script_dsl import (on_op_held, on_op_obj, on_op_loc,
                                    on_op_loc_u, on_op_npc,
-                                   on_player_logout, resolve_sym)
+                                   on_player_logout)
 
 logger = logging.getLogger("rsprox.hunter")
 
@@ -204,12 +30,13 @@ class _Trap:
     active → processing → collapsed → removed, with a transient
     dismantling window. INACTIVE has no runtime form here — the
     lay/build tasks own the pre-placement phase."""
-    __slots__ = ("owner", "style", "kind", "x", "z", "level",
+    __slots__ = ("owner", "private_area", "style", "kind", "x", "z", "level",
                  "shape", "angle", "net_tile", "placed", "tiles",
                  "state", "ticks", "prey", "engagement")
 
     def __init__(self, owner, style, kind, x, z, level, shape,
                  angle, placed, tiles, net_tile=None):
+        self.private_area = None
         self.owner = owner          # username
         self.style = style          # "portable" | "deadfall" | "net"
         self.kind = kind            # _RKind | _RDeadfall | _RNet
@@ -317,38 +144,17 @@ class _RPitPrey:
         self.name = name
 
 
-class _LayTask:
-    """Pending PORTABLE trap set-up (ItemTrapSetupAction)."""
-    __slots__ = ("kind", "x", "z", "level", "gobj", "done_tick",
-                 "stand")
+class _BuildTask:
+    """Paid builds stay at the original placement even when the hunter moves."""
+    __slots__ = ("style", "kind", "x", "z", "level", "source", "done_tick", "refund")
 
-    def __init__(self, kind, x, z, level, gobj, done_tick, stand):
+    def __init__(self, style, kind, x, z, level, source, done_tick, refund):
+        self.style = style
         self.kind = kind
         self.x = x
         self.z = z
         self.level = level
-        self.gobj = gobj
-        self.done_tick = done_tick
-        self.stand = stand          # (x, z) the player must hold
-
-
-class _BuildTask:
-    """Pending ANCHORED build (deadfall / net). Not movement-
-    cancellable — Zenyte locks the player for the same window —
-    but the map loc is re-verified at completion and the consumed
-    materials refunded if it was raced away."""
-    __slots__ = ("style", "kind", "x", "z", "level", "shape",
-                 "angle", "done_tick", "refund")
-
-    def __init__(self, style, kind, x, z, level, shape, angle,
-                 done_tick, refund):
-        self.style = style          # "deadfall" | "net"
-        self.kind = kind            # _RDeadfall | _RNet
-        self.x = x
-        self.z = z
-        self.level = level
-        self.shape = shape
-        self.angle = angle
+        self.source = source
         self.done_tick = done_tick
         self.refund = refund        # ((obj_id, count), ...)
 
@@ -381,11 +187,10 @@ class HunterPlugin(PluginScript):
         self._big_bones_id = None
         self._stick_id = None
         self._pits = {}             # {(x, z, level, owner): _Trap}
-        self._beast_last_pit = {}   # {npc_index: (x, z)} — no
-                                    #   back-to-back same-pit jumps
+        self._beast_last_pit = {}
         self._by_owner = {}         # {username: [_Trap, ...]}
-        self._at = {}               # {(x, z, level): _Trap}
-        self._engaged = {}          # {npc_index: _Trap}
+        self._at = {}               # (x, z, level[, area]) -> trap
+        self._engaged: dict[int, NpcTarget] = {}
 
     # ── startup ──────────────────────────────────────────────────
 
@@ -555,8 +360,7 @@ class HunterPlugin(PluginScript):
             on_op_loc(bus, 2, self._pit_set_id,
                       self._op_pit_dismantle)
             for sym in hd.PIT_FULL_SYMS:
-                on_op_loc(bus, 2, resolve_sym("loc", sym),
-                          self._op_pit_dismantle)
+                on_op_loc(bus, 2, sym, self._op_pit_dismantle)
         except KeyError as e:
             logger.error(f"HunterPlugin: pitfall sym miss {e}")
             errors += 1
@@ -565,11 +369,12 @@ class HunterPlugin(PluginScript):
             logger.warning(f"HunterPlugin: {errors} sym error(s) — "
                            f"partial functionality")
 
-        bus.subscribe_unbound("player_tick", self._tick)
+        production_task.bind(bus, "_hunter_lay")
+        bus.subscribe_unbound("player_tick", self._tick_build_and_pursuit)
+        production_task.bind(bus, "_hunter_relay")
+        bus.subscribe_unbound("player_tick", self._tick_traps)
         on_player_logout(bus, self._on_logout)
-
-        from api.skills.production_task import register
-        register("_hunter_lay")
+        bus.subscribe_unbound("instance_player_leave", self._leave_area)
 
         logger.info(f"HunterPlugin: {len(self._kinds)} portable "
                     f"kind(s), deadfall "
@@ -598,7 +403,7 @@ class HunterPlugin(PluginScript):
         registry = get_ground_objs()
         x, z = info["x"], info["z"]
         gobj = info.get("ground_obj")
-        if gobj is None or not registry.is_visible(gobj, session.cur_level, session.username):
+        if gobj is None or not registry.is_visible(gobj, session.cur_level, session.username, area=getattr(session, "private_area", None)):
             return
         # Lay on the ITEM's tile (Zenyte uses the floor item's
         # location) — the player may have resolved adjacent.
@@ -622,17 +427,15 @@ class HunterPlugin(PluginScript):
         x, z = ((target[0], target[1]) if target is not None
                 else (session.cur_x, session.cur_z))
         lvl = session.cur_level
-        if not self._tile_free(x, z, lvl):
+        if not self._tile_free(session, x, z, lvl):
             _mes(session, hd.MSG_CANT_HERE)
             return
 
         # ── consume the item ─────────────────────────────────────
-        from engine.game.inv import (_get_inv, inv_send, inv_remove)
         inv = _get_inv(session)
         if ground_gobj is not None:
             from engine.game.ground_obj import get_ground_objs
-            if not get_ground_objs().remove_and_send(session,
-                                                     ground_gobj):
+            if not get_ground_objs().delete(ground_gobj):
                 return
         elif slot is not None:
             if not (0 <= slot < len(inv)):
@@ -651,14 +454,11 @@ class HunterPlugin(PluginScript):
                 return
             inv_send(session, inv)
 
-        from api.skills.production_task import cancel_others
-        cancel_others(session, keep="_hunter_lay")
-
         # ── private floor item on the target tile ────────────────
         from engine.game.ground_obj import get_ground_objs
-        gobj = get_ground_objs().spawn_and_send(
-            session, rk.item_id, 1, x, z, level=lvl,
-            receiver=getattr(session, "username", ""),
+        gobj = get_ground_objs().add(
+            rk.item_id, 1, x, z, level=lvl,
+            receiver=getattr(session, "username", ""), area=getattr(session, "private_area", None),
             despawn_ticks=hd.FLOOR_ITEM_TICKS, tick=self.server.tick)
 
         from api.player_output.output import (_play_player_anim,
@@ -668,46 +468,37 @@ class HunterPlugin(PluginScript):
         _synth_sound(session, rk.d.setup_synth)
         _mes(session, hd.MSG_BEGIN_LAY)
 
-        session._hunter_lay = _LayTask(
-            kind=rk, x=x, z=z, level=lvl, gobj=gobj,
-            done_tick=self.server.tick + hd.SETUP_TICKS,
-            stand=(session.cur_x, session.cur_z))
+        production_task.start_stationary(
+            session, "_hunter_lay", self.server.tick + hd.SETUP_TICKS,
+            lambda player, tick: self._finish_lay(player, rk, gobj))
 
-    def _finish_lay(self, session, task):
+    def _finish_lay(self, session, rk, gobj):
         """ItemTrapSetupAction.processWithDelay: the tile survived
         the delay — consume the floor item, place the trap."""
         from content.skills.hunter.hunter_defs import (
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
         from engine.game.ground_obj import get_ground_objs
 
-        if not self._tile_free(task.x, task.z, task.level):
+        x, z, level = gobj.coord_key
+        if gobj.area is not getattr(session, "private_area", None) or not self._tile_free(session, x, z, level):
             return
-        registry = get_ground_objs()
-        gobj = registry.find(task.kind.item_id, task.x, task.z,
-                             level=task.level,
-                             receiver=getattr(session, "username", ""))
-        if gobj is None:
-            return                  # picked back up mid-setup
-        if not registry.remove_and_send(session, gobj):
+        if not get_ground_objs().delete(gobj):
             return
 
-        rk = task.kind
-        self.server.loc_world.place_loc(
-            task.x, task.z, task.level, rk.active_id,
+        locs_for(session, self.server.loc_world).place_loc(
+            x, z, level, rk.active_id,
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
 
         trap = _Trap(getattr(session, "username", ""), "portable",
-                     rk, task.x, task.z, task.level,
+                     rk, x, z, level,
                      TRAP_LOC_SHAPE, TRAP_LOC_ANGLE,
-                     placed=[(task.x, task.z, rk.active_id)],
-                     tiles=((task.x, task.z),))
+                     placed=[(x, z, rk.active_id)],
+                     tiles=((x, z),))
+        trap.private_area = getattr(session, "private_area", None)
         self._index_trap(trap)
 
-        # Step off the trap (Zenyte HunterUtils.walkAway: W,E,S,N),
-        # only if we are actually standing on it (a Reset relay lays
-        # the trap on a tile we are merely adjacent to).
-        if (session.cur_x, session.cur_z) == (task.x, task.z):
-            self._walk_away(session, task.x, task.z, task.level)
+        if (session.cur_x, session.cur_z) == (x, z):
+            step_away(session, locs_for(session, self.server.loc_world).collision)
 
     # ── anchored building (Phase 2) ──────────────────────────────
 
@@ -728,7 +519,6 @@ class HunterPlugin(PluginScript):
         if info is None or self._deadfall is None:
             return
         used = info.get("obj")
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), used) < 1:
             return
         if used != self._knife_id and used not in self._log_ids:
@@ -754,7 +544,7 @@ class HunterPlugin(PluginScript):
         df = self._deadfall
         if getattr(session, "_hunter_build", None) is not None:
             return              # a build is already mid-flight
-        if (x, z, lvl) in self._at:
+        if self._trap_key(session, x, z, lvl) in self._at:
             return
         level = session.stats[STAT_HUNTER][0]
         if level < hd.DEADFALL_LEVEL:
@@ -767,7 +557,6 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_ONE_DEADFALL)
             return
 
-        from engine.game.inv import _get_inv, inv_count, inv_send
         inv = _get_inv(session)
         if inv_count(inv, self._knife_id) < 1:
             _mes(session, hd.MSG_NEED_LOGS)
@@ -784,16 +573,16 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_NEED_LOGS)
             return
 
-        lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(x, z, lvl, df.boulder_id)
-        if shape is None:
+        lw = locs_for(session, self.server.loc_world)
+        source = lw.capture_loc(x, z, lvl, df.boulder_id)
+        if source is None:
             return                  # raced by another builder
 
         log_id, count = inv[logs_slot]
         inv[logs_slot] = ((log_id, count - 1) if count > 1 else None)
         inv_send(session, inv)
 
-        self._clear_tasks(session)
+        production_task.interrupt(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat, 5212, prio=0)
@@ -802,24 +591,24 @@ class HunterPlugin(PluginScript):
         session.player_info_state.set_face_square(x, z)
 
         session._hunter_build = _BuildTask(
-            "deadfall", df, x, z, lvl, shape, angle,
+            "deadfall", df, x, z, lvl, source,
             done_tick=tick + hd.DEADFALL_SETUP_TICKS,
             refund=((log_id, 1),))
 
     def _finish_deadfall(self, session, bt):
         df = bt.kind
-        lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(bt.x, bt.z, bt.level,
-                                      df.boulder_id)
-        if shape is None or (bt.x, bt.z, bt.level) in self._at:
-            self._refund(session, bt.refund)
+        lw = locs_for(session, self.server.loc_world)
+        tile = bt.x, bt.z, bt.level
+        placement = None if self._trap_key(session, *tile) in self._at else lw.swap_if_live(*tile, df.boulder_id, df.built_id)
+        if placement is None:
+            inv_add_or_drop(session, self.server, bt.refund)
             return
-        lw.swap_loc(bt.x, bt.z, bt.level, df.boulder_id, shape,
-                    angle, df.built_id)
+        shape, angle = placement
         trap = _Trap(getattr(session, "username", ""), "deadfall",
                      df, bt.x, bt.z, bt.level, shape, angle,
                      placed=[(bt.x, bt.z, df.built_id)],
                      tiles=((bt.x, bt.z),))
+        trap.private_area = getattr(session, "private_area", None)
         self._index_trap(trap)
 
     def _op_net_set(self, session=None, info=None, tick=None, **_):
@@ -841,7 +630,6 @@ class HunterPlugin(PluginScript):
         if nk is None:
             return
         used = info.get("obj")
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), used) < 1:
             return
         if used not in (self._rope_id, self._netitem_id):
@@ -857,10 +645,8 @@ class HunterPlugin(PluginScript):
         from api.stats.stats import STAT_HUNTER
         if getattr(session, "_hunter_build", None) is not None:
             return              # a build is already mid-flight
-        if (x, z, lvl) in self._at:
+        if self._trap_key(session, x, z, lvl) in self._at:
             return
-        from engine.game.inv import (_get_inv, inv_count, inv_remove,
-                                     inv_send)
         inv = _get_inv(session)
         if (inv_count(inv, self._rope_id) < 1
                 or inv_count(inv, self._netitem_id) < 1):
@@ -873,9 +659,9 @@ class HunterPlugin(PluginScript):
         if self._has_max_traps(session, level):
             return
 
-        lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(x, z, lvl, nk.young_id)
-        if shape is None:
+        lw = locs_for(session, self.server.loc_world)
+        source = lw.capture_loc(x, z, lvl, nk.young_id)
+        if source is None:
             if not quiet:
                 _mes(session, hd.MSG_TREE_USED)
             return
@@ -884,30 +670,29 @@ class HunterPlugin(PluginScript):
         inv_remove(inv, self._netitem_id, 1)
         inv_send(session, inv)
 
-        self._clear_tasks(session)
+        production_task.interrupt(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         from engine.game.loc_world import _send_loc_anim_to
         _play_player_anim(session, session.combat, hd.ANIM_NET_LAY,
                           prio=0)
-        _send_loc_anim_to(session, x, z, lvl, shape, angle,
+        _send_loc_anim_to(session, x, z, lvl, source.shape, source.angle,
                           hd.LOC_ANIM_SAPLING_BEND)
         _synth_sound(session, hd.NET_SETUP_SYNTH)
         session.player_info_state.set_face_square(x, z)
 
         session._hunter_build = _BuildTask(
-            "net", nk, x, z, lvl, shape, angle,
+            "net", nk, x, z, lvl, source,
             done_tick=tick + hd.NET_SETUP_TICKS,
             refund=((self._rope_id, 1), (self._netitem_id, 1)))
 
     def _finish_net(self, session, bt, tick):
         from content.skills.hunter.hunter_defs import NET_TILE_OFFSET
         nk = bt.kind
-        lw = self.server.loc_world
-        shape, angle = lw.live_loc_is(bt.x, bt.z, bt.level,
-                                      nk.young_id)
-        if shape is None or (bt.x, bt.z, bt.level) in self._at:
-            self._refund(session, bt.refund)
+        lw = locs_for(session, self.server.loc_world)
+        shape, angle = bt.source.shape, bt.source.angle
+        if self._trap_key(session, bt.x, bt.z, bt.level) in self._at:
+            inv_add_or_drop(session, self.server, bt.refund)
             return
         dx, dz = NET_TILE_OFFSET.get(angle, (0, 1))
         nx, nz = bt.x + dx, bt.z + dz
@@ -915,7 +700,7 @@ class HunterPlugin(PluginScript):
         # Zenyte removes a portable trap already sitting on the net
         # tile (CreateNetTrapAction existingPossibleTrap) via its
         # fall-over runnable.
-        existing = self._at.get((nx, nz, bt.level))
+        existing = self._at.get(self._trap_key(session, nx, nz, bt.level))
         if existing is not None:
             if existing.style == "portable":
                 owner_session = (session if existing.owner ==
@@ -924,7 +709,7 @@ class HunterPlugin(PluginScript):
                 self._fall_over(owner_session, existing)
                 self._prune_owner(existing.owner)
             else:
-                self._refund(session, bt.refund)
+                inv_add_or_drop(session, self.server, bt.refund)
                 return
 
         lw.remove_loc(bt.x, bt.z, bt.level, nk.young_id, shape,
@@ -938,56 +723,30 @@ class HunterPlugin(PluginScript):
                              (nx, nz, nk.net_id)],
                      tiles=((bt.x, bt.z), (nx, nz)),
                      net_tile=(nx, nz))
+        trap.private_area = getattr(session, "private_area", None)
         self._index_trap(trap)
 
-        # Moving off of the net tile is done a tick later (Zenyte
-        # schedules the same check).
-        if (session.cur_x, session.cur_z) == (nx, nz):
-            self._walk_away(session, nx, nz, bt.level)
+        if (session.cur_x, session.cur_z, session.cur_level) == (nx, nz, bt.level):
+            step_away(session, lw.collision)
 
-    # ── the owner tick ───────────────────────────────────────────
-
-    def _tick(self, session=None, tick=None, **_):
-        # 1. pending portable lay
-        task = getattr(session, "_hunter_lay", None)
-        if task is not None:
-            if (session.cur_x, session.cur_z) != task.stand:
-                session._hunter_lay = None      # moved — abandon;
-                                                # the floor item stays
-            elif tick >= task.done_tick:
-                session._hunter_lay = None
-                self._finish_lay(session, task)
-
-        # 2. pending anchored build (not movement-cancellable)
+    def _tick_build_and_pursuit(self, session, tick, **_):
+        # Anchored builds continue if the player moves.
         bt = getattr(session, "_hunter_build", None)
         if bt is not None and tick >= bt.done_tick:
             session._hunter_build = None
-            if bt.style == "deadfall":
+            if not bt.source.active or bt.source._world is not locs_for(session, self.server.loc_world):
+                inv_add_or_drop(session, self.server, bt.refund)
+            elif bt.style == "deadfall":
                 self._finish_deadfall(session, bt)
             elif bt.style == "pitfall":
                 self._finish_pitfall(session, bt)
             else:
                 self._finish_net(session, bt, tick)
 
-        # 2b. teased-beast pit pursuit
         if getattr(session, "_hunter_pursuit", None) is not None:
             self._process_pursuit(session, tick)
 
-        # 3. pending Reset relay
-        relay = getattr(session, "_hunter_relay", None)
-        if relay is not None:
-            style, kref, x, z, lvl, due, stand = relay
-            if (session.cur_x, session.cur_z) != stand:
-                session._hunter_relay = None
-            elif tick >= due:
-                session._hunter_relay = None
-                if style == "portable":
-                    self._begin_lay(session, kref, target=(x, z))
-                else:
-                    self._begin_net(session, kref, x, z, lvl, tick,
-                                    quiet=True)
-
-        # 4. this player's traps
+    def _tick_traps(self, session, tick, **_):
         traps = self._by_owner.get(getattr(session, "username", ""))
         if not traps:
             return
@@ -1059,9 +818,9 @@ class HunterPlugin(PluginScript):
         self._remove_trap(trap)
         registry = get_ground_objs()
         if style == "portable":
-            registry.spawn_and_send(
-                session, kind.item_id, 1, tx, tz, level=lvl,
-                receiver=trap.owner,
+            registry.add(
+                kind.item_id, 1, tx, tz, level=lvl,
+                receiver=trap.owner, area=trap.private_area,
                 despawn_ticks=hd.FLOOR_ITEM_TICKS,
                 tick=self.server.tick)
             if session is not None:
@@ -1073,9 +832,9 @@ class HunterPlugin(PluginScript):
         else:                       # net — rope + net at the net tile
             nx, nz = net_tile
             for obj_id in (self._rope_id, self._netitem_id):
-                registry.spawn_and_send(
-                    session, obj_id, 1, nx, nz, level=lvl,
-                    receiver=trap.owner,
+                registry.add(
+                    obj_id, 1, nx, nz, level=lvl,
+                    receiver=trap.owner, area=trap.private_area,
                     despawn_ticks=hd.FLOOR_ITEM_TICKS,
                     tick=self.server.tick)
             if session is not None:
@@ -1091,11 +850,12 @@ class HunterPlugin(PluginScript):
         level = session.stats[STAT_HUNTER][0]
         sx, sz = trap.scan_tile
         for npc in nw.npcs_in_range(sx, sz, trap.level,
-                                    SEEK_DISTANCE):
+                                    SEEK_DISTANCE, area=trap.private_area):
             prey = self._candidate(trap, npc)
             if prey is None:
                 continue
-            if npc.dead or npc.index in self._engaged:
+            claim = self._engaged.get(npc.index)
+            if npc.dead or (claim is not None and claim.resolve(nw) is npc):
                 continue
             if npc.target_index is not None:
                 continue            # busy fighting someone
@@ -1108,11 +868,11 @@ class HunterPlugin(PluginScript):
                                          prey.d.never_fail,
                                          prey.d.rate))
             trap.state = "processing"
-            trap.engagement = {"npc": npc.index, "prey": prey,
+            target = NpcTarget(npc)
+            trap.engagement = {"target": target, "prey": prey,
                                "success": success, "phase": "walk",
-                               "start": tick, "blocked": 0,
-                               "despawned": False}
-            self._engaged[npc.index] = trap
+                               "start": tick, "blocked": 0}
+            self._engaged[npc.index] = target
             return                  # one prey per trap
 
     def _candidate(self, trap, npc):
@@ -1148,13 +908,15 @@ class HunterPlugin(PluginScript):
         from content.skills.hunter import hunter_defs as hd
         eng = trap.engagement
         nw = self.server.npc_world
-        npc = nw.get(eng["npc"]) if eng else None
-        if (npc is None or npc.dead) and not eng.get("despawned"):
-            self._clear_engagement(trap)
-            trap.state = "active"
-            return
-        if npc is not None and not eng.get("despawned"):
-            npc.last_targeted_tick = tick   # hold the wander loop off
+        target = eng["target"]
+        npc = target.resolve(nw) if target else None
+        if target is not None:
+            if npc is None:
+                self._clear_engagement(trap)
+                trap.state = "active"
+                return
+            mark_pending(npc)
+            npc.last_targeted_tick = tick
 
         if eng["phase"] == "walk":
             if tick - eng["start"] > hd.ENGAGE_TIMEOUT_TICKS:
@@ -1164,7 +926,7 @@ class HunterPlugin(PluginScript):
             if self._at_target(npc, trap):
                 self._dive(trap, npc, eng)
                 return
-            if not self._step_toward(npc, trap):
+            if not nw.step_toward(npc, *trap.scan_tile):
                 eng["blocked"] += 1
                 if eng["blocked"] >= hd.ENGAGE_BLOCK_LIMIT:
                     self._clear_engagement(trap)
@@ -1204,23 +966,16 @@ class HunterPlugin(PluginScript):
             # NetTrapHunterNPC.walkOnNet: no animation; on success
             # the salamander vanishes as it touches the net.
             if eng["success"]:
-                trap.prey = prey
-                self._engaged.pop(npc.index, None)
-                self.server.npc_world.despawn(
-                    npc, hd.PREY_RESPAWN_TICKS)
-                eng["despawned"] = True
+                self._capture(trap, npc)
         elif trap.style == "deadfall":
-            npc.anim_id = (hd.ANIM_KEBBIT_DIVE if eng["success"]
-                           else hd.ANIM_KEBBIT_RETREAT)
-            npc.anim_delay = 0
+            show_sequence(npc, hd.ANIM_KEBBIT_DIVE if eng["success"] else hd.ANIM_KEBBIT_RETREAT, 0)
         else:                       # portable
             if trap.kind.d.box_style:
                 anim = (prey.d.success_anim if eng["success"]
                         else prey.d.fail_anim)
             else:
                 anim = hd.ANIM_BIRD_LAND
-            npc.anim_id = anim
-            npc.anim_delay = 0
+            show_sequence(npc, anim, 0)
         eng["phase"] = "animated"
 
     def _resolve_dive(self, session, trap, npc, eng):
@@ -1230,7 +985,6 @@ class HunterPlugin(PluginScript):
         the creature sound on success only."""
         from content.skills.hunter import hunter_defs as hd
         from api.player_output.output import _synth_sound
-        nw = self.server.npc_world
         prey = eng["prey"]
         success = eng["success"]
         style = trap.style
@@ -1242,16 +996,12 @@ class HunterPlugin(PluginScript):
                 trapping = self._trapping_id(npc, trap, prey)
                 self._swap_placed(trap,
                                   [(trap.x, trap.z, trapping)])
-                nw.despawn(npc, hd.PREY_RESPAWN_TICKS)
-                self._engaged.pop(npc.index, None)
-                trap.prey = prey
+                self._capture(trap, npc)
             elif style == "deadfall":
                 falling = self._falling_id(npc, trap, prey)
                 self._swap_placed(trap,
                                   [(trap.x, trap.z, falling)])
-                nw.despawn(npc, hd.PREY_RESPAWN_TICKS)
-                self._engaged.pop(npc.index, None)
-                trap.prey = prey
+                self._capture(trap, npc)
             else:                   # net — prey vanished at the dive
                 ax, az = trap.collapse_anchor
                 self._swap_placed(trap,
@@ -1311,36 +1061,28 @@ class HunterPlugin(PluginScript):
             return ids[0] if npc.cur_x > trap.x else ids[1]
         return ids[0] if npc.cur_x < trap.x else ids[1]
 
-    def _step_toward(self, npc, trap):
-        """One greedy validated step toward the scan tile."""
-        from engine.game.step_validator import can_travel
-        collision = self.server.loc_world.collision
-        nw = self.server.npc_world
-        tx, tz = trap.scan_tile
-        dx = (tx > npc.cur_x) - (tx < npc.cur_x)
-        dz = (tz > npc.cur_z) - (tz < npc.cur_z)
-        for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
-            if sx == 0 and sz == 0:
-                continue
-            if can_travel(collision, npc.level, npc.cur_x, npc.cur_z,
-                          sx, sz, size=npc.size):
-                nw.step_npc(npc, sx, sz)
-                return True
-        return False
+    def _capture(self, trap, npc):
+        from content.skills.hunter.hunter_defs import PREY_RESPAWN_TICKS
+
+        trap.prey = trap.engagement["prey"]
+        trap.engagement["target"] = None
+        self._engaged.pop(npc.index, None)
+        self.server.npc_world.despawn(npc, PREY_RESPAWN_TICKS)
 
     def _clear_engagement(self, trap, flee=False):
         from content.skills.hunter.hunter_defs import ANIM_BIRD_RISE
         eng = trap.engagement
         if eng is None:
             return
-        self._engaged.pop(eng["npc"], None)
-        if (flee and trap.style == "portable"
-                and not trap.kind.d.box_style):
-            npc = self.server.npc_world.get(eng["npc"])
-            if npc is not None and not npc.dead:
-                npc.anim_id = ANIM_BIRD_RISE
-                npc.anim_delay = 0
         trap.engagement = None
+        target = eng["target"]
+        if target is None or self._engaged.get(target.index) is not target:
+            return
+        del self._engaged[target.index]
+        if flee and trap.style == "portable" and not trap.kind.d.box_style:
+            npc = target.resolve(self.server.npc_world)
+            if npc is not None:
+                show_sequence(npc, ANIM_BIRD_RISE, 0)
 
     # ── pitfalls (Phase 3) ───────────────────────────────────────
 
@@ -1380,7 +1122,6 @@ class HunterPlugin(PluginScript):
         if pit is None:
             return
         used = info.get("obj")
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), used) < 1:
             return
         if used != self._knife_id and used not in self._log_ids:
@@ -1416,7 +1157,6 @@ class HunterPlugin(PluginScript):
             return
         if self._has_max_traps(session, level):
             return
-        from engine.game.inv import _get_inv, inv_count, inv_send
         inv = _get_inv(session)
         if inv_count(inv, self._knife_id) < 1:
             _mes(session, hd.MSG_NEED_LOGS)
@@ -1433,16 +1173,15 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_NEED_LOGS)
             return
 
-        shape, angle = self.server.loc_world.live_loc_is(
-            x, z, lvl, pit.base_id)
-        if shape is None:
+        source = locs_for(session, self.server.loc_world).capture_loc(x, z, lvl, pit.base_id)
+        if source is None:
             return                  # not the live map loc (odd)
 
         log_id, count = inv[logs_slot]
         inv[logs_slot] = ((log_id, count - 1) if count > 1 else None)
         inv_send(session, inv)
 
-        self._clear_tasks(session)
+        production_task.interrupt(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat, 5212, prio=0)
@@ -1451,7 +1190,7 @@ class HunterPlugin(PluginScript):
         session.player_info_state.set_face_square(x, z)
 
         session._hunter_build = _BuildTask(
-            "pitfall", pit, x, z, lvl, shape, angle,
+            "pitfall", pit, x, z, lvl, source,
             done_tick=tick + hd.PIT_SETUP_TICKS,
             refund=((log_id, 1),))
 
@@ -1459,10 +1198,10 @@ class HunterPlugin(PluginScript):
         from content.skills.hunter.hunter_defs import VB_PIT_SET
         owner = getattr(session, "username", "")
         if (bt.x, bt.z, bt.level, owner) in self._pits:
-            self._refund(session, bt.refund)
+            inv_add_or_drop(session, self.server, bt.refund)
             return
         trap = _Trap(owner, "pitfall", bt.kind, bt.x, bt.z,
-                     bt.level, bt.shape, bt.angle, placed=[],
+                     bt.level, bt.source.shape, bt.source.angle, placed=[],
                      tiles=())
         self._by_owner.setdefault(owner, []).append(trap)
         self._pits[(bt.x, bt.z, bt.level, owner)] = trap
@@ -1476,10 +1215,7 @@ class HunterPlugin(PluginScript):
             return "S" if pz > az else "N"
         return "W" if px > ax else "E"
 
-    def _op_pit_jump(self, session=None, info=None, tick=None, **_):
-        """PitfallObject.jump: anim 3067, sound, ±3 tiles across via
-        the queued telejump, then the teased beast follows one tick
-        later."""
+    def _op_pit_jump(self, session=None, info=None, tick=None, interaction=None, **_):
         from content.skills.hunter import hunter_defs as hd
         trap = self._find_pit(session, info)
         if trap is None or trap.state == "removed":
@@ -1492,60 +1228,66 @@ class HunterPlugin(PluginScript):
         dest = (session.cur_x + dx, session.cur_z + dz)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
-        _play_player_anim(session, session.combat,
-                          hd.ANIM_PLAYER_JUMP, prio=0)
-        _synth_sound(session, hd.PIT_JUMP_SYNTH)
-        session.player_info_state.set_face_square(dest[0], dest[1])
-        session.combat.action_delay = tick + 3
 
-        from engine.game.player_queue import queue_action
-        from engine.game.movement import telejump
+        def jump(player):
+            _play_player_anim(player, player.combat, hd.ANIM_PLAYER_JUMP, prio=0)
+            _synth_sound(player, hd.PIT_JUMP_SYNTH)
+            player.player_info_state.set_face_square(*dest)
+            player.action_delay = tick + 3
 
-        def _land(s):
-            telejump(s, dest[0], dest[1], trap.level)
+        def land(player, completed):
+            present = interaction.target_is_present if interaction else None
+            if (completed and trap.state != "removed" and self._find_pit(player, info) is trap
+                    and (present is None or present())):
+                telejump(player, *dest, trap.level)
+                self._beast_follow(player, trap)
 
-        def _chase(s):
-            self._beast_follow(s, trap)
-
-        queue_action(session, delay=1, callback=_land)
-        queue_action(session, delay=1, callback=_chase)
+        run_movement(session, 1, jump, land, protected=False)
 
     def _op_tease(self, session=None, info=None, tick=None, **_):
-        """PitfallNPC.tease: teasing stick required; the beast
-        force-targets the player in real combat until a pit is
-        jumped."""
         from content.skills.hunter import hunter_defs as hd
         if info is None:
             return
-        nw = self.server.npc_world
         npc = info.get("npc")
         if npc is None or npc.dead:
             return
         rp = self._pitprey_by_npc.get(npc.type_id)
         if rp is None:
             return
-        from engine.game.inv import _get_inv, inv_count
         if inv_count(_get_inv(session), self._stick_id) < 1:
             _mes(session, hd.MSG_NEED_TEASING_FMT.format(
                 name=rp.name))
             return
-        # Re-teasing: release the previous beast.
-        old = getattr(session, "_hunter_teased", None)
-        if old is not None and old != npc.index:
-            prev = nw.get(old)
-            if prev is not None and prev.target_index == \
-                    session.player_index:
-                prev.target_index = None
+        self._release_teased(session)
         from api.player_output.output import (_play_player_anim,
                                               _synth_sound)
         _play_player_anim(session, session.combat,
                           hd.ANIM_PLAYER_TEASE, prio=0)
-        npc.anim_id = hd.ANIM_BEAST_TEASE
-        npc.anim_delay = 0
+        show_sequence(npc, hd.ANIM_BEAST_TEASE, 0)
         _synth_sound(session, hd.PIT_TEASE_SYNTH)
-        session._hunter_teased = npc.index
+        session._hunter_teased = NpcTarget(npc)
+        session.combat.remember_npc(npc)
+        npc.target_combat = session.combat.identity
+        mark_pending(npc)
         npc.target_index = session.player_index
-        session.combat.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
+        session.action_delay = tick + hd.PIT_TEASE_DELAY_TICKS
+
+    def _teased_beast(self, session):
+        target = getattr(session, "_hunter_teased", None)
+        if target is None:
+            return None
+        npc = target.resolve(self.server.npc_world)
+        if npc is None or npc.target_combat is not session.combat.identity:
+            session._hunter_teased = None
+            return None
+        return npc
+
+    def _release_teased(self, session):
+        npc = self._teased_beast(session)
+        if npc is not None:
+            npc.target_index = None
+            npc.target_combat = None
+            session._hunter_teased = None
 
     def _beast_follow(self, session, trap):
         """PitfallHunterNPC.follow: route the teased beast to the
@@ -1555,12 +1297,8 @@ class HunterPlugin(PluginScript):
             return
         if getattr(session, "_hunter_pursuit", None) is not None:
             return
-        idx = getattr(session, "_hunter_teased", None)
-        if idx is None:
-            return
-        npc = self.server.npc_world.get(idx)
-        if npc is None or npc.dead:
-            session._hunter_teased = None
+        npc = self._teased_beast(session)
+        if npc is None:
             return
         ax, az = trap.x, trap.z
         if (trap.angle & 1) == 1:               # E/W axis
@@ -1580,14 +1318,14 @@ class HunterPlugin(PluginScript):
         if max(abs(npc.cur_x - edge[0]),
                abs(npc.cur_z - edge[1])) > hd.MAX_FOLLOW_DISTANCE:
             return
-        if self._beast_last_pit.get(npc.index) == (ax, az):
+        if self._beast_last_pit.get(npc.index) == (npc.life_id, ax, az):
             _mes(session, hd.MSG_SAME_PIT_FMT.format(
                 name=self._pitprey_by_npc[npc.type_id].name
                 .split()[-1]))
             return
-        npc.target_index = None                 # combat.reset()
+        npc.target_index = None
         session._hunter_pursuit = {
-            "npc": npc.index, "trap": trap, "phase": "approach",
+            "target": session._hunter_teased, "trap": trap, "phase": "approach",
             "edge": edge, "t0": self.server.tick, "dir": None}
 
     def _process_pursuit(self, session, tick):
@@ -1596,20 +1334,23 @@ class HunterPlugin(PluginScript):
         pur = session._hunter_pursuit
         trap = pur["trap"]
         nw = self.server.npc_world
-        npc = nw.get(pur["npc"])
+        npc = self._teased_beast(session)
+        if npc is None or session._hunter_teased is not pur["target"]:
+            session._hunter_pursuit = None
+            if trap.state == "processing":
+                trap.state = "active"
+            return
         rp = trap.kind.prey
 
-        def _abort(retarget=True):
+        def _abort():
             session._hunter_pursuit = None
-            if retarget and npc is not None and not npc.dead:
-                npc.target_index = session.player_index
+            mark_pending(npc)
+            npc.target_index = session.player_index
 
-        if npc is None or npc.dead:
-            _abort(retarget=False)
-            return
         if trap.state == "removed" and pur["phase"] in ("approach",):
             _abort()
             return
+        mark_pending(npc)
         npc.last_targeted_tick = tick
 
         phase = pur["phase"]
@@ -1635,18 +1376,7 @@ class HunterPlugin(PluginScript):
                     pur["phase"] = "leaping"
                     self._beast_leap_start(session, npc, rp, d)
                 return
-            # greedy validated walk toward the edge
-            dx = (ex > npc.cur_x) - (ex < npc.cur_x)
-            dz = (ez > npc.cur_z) - (ez < npc.cur_z)
-            from engine.game.step_validator import can_travel
-            collision = self.server.loc_world.collision
-            for sx, sz in ((dx, dz), (dx, 0), (0, dz)):
-                if sx == 0 and sz == 0:
-                    continue
-                if can_travel(collision, npc.level, npc.cur_x,
-                              npc.cur_z, sx, sz, size=npc.size):
-                    nw.step_npc(npc, sx, sz)
-                    return
+            nw.step_toward(npc, ex, ez)
             return
 
         if phase == "falling":
@@ -1660,8 +1390,7 @@ class HunterPlugin(PluginScript):
                 return
             if dt == 2:
                 _synth_sound(session, hd.PIT_CATCH_SYNTH)
-                npc.anim_id = hd.ANIM_BEAST_DIE
-                npc.anim_delay = 0
+                show_sequence(npc, hd.ANIM_BEAST_DIE, 0)
                 return
             if dt >= 4:
                 _synth_sound(session, hd.PIT_GROWL_SYNTH)
@@ -1693,10 +1422,11 @@ class HunterPlugin(PluginScript):
                     nw.step_npc(npc, sx, sz)
                 return
             if dt >= 3:
-                self._beast_last_pit[npc.index] = (trap.x, trap.z)
+                self._beast_last_pit[npc.index] = (npc.life_id, trap.x, trap.z)
                 session._hunter_pursuit = None
                 if trap.state == "processing":
                     trap.state = "active"
+                mark_pending(npc)
                 npc.target_index = session.player_index
             return
 
@@ -1711,8 +1441,7 @@ class HunterPlugin(PluginScript):
                   "E": (n, 0), "W": (-n, 0)}[d]
         sx, sz = npc.cur_x, npc.cur_z
         ex, ez = sx + dx, sz + dz
-        npc.anim_id = hd.ANIM_BEAST_LEAP
-        npc.anim_delay = 0
+        show_sequence(npc, hd.ANIM_BEAST_LEAP, 0)
         first = rp.d.proj_right if d in ("E", "N") else rp.d.proj_left
         second = rp.d.proj_left if d in ("E", "N") else rp.d.proj_right
         y1 = 1 if d in ("E", "W") else 0    # main offset (Zenyte)
@@ -1734,11 +1463,10 @@ class HunterPlugin(PluginScript):
         trap = self._find_pit(session, info)
         if trap is None or trap.state == "removed":
             return
-        st = session.combat
-        if st.action_delay < tick:
+
+        def start():
             if trap.prey is not None:
                 # bones + one fur — both non-stackable.
-                from engine.game.inv import _get_inv
                 if _get_inv(session).free_space() < 2:
                     _mes(session, hd.MSG_NO_SPACE_FMT.format(
                         count=2, s="s"))
@@ -1746,13 +1474,9 @@ class HunterPlugin(PluginScript):
             from api.player_output.output import _play_player_anim
             _play_player_anim(session, session.combat, 5212, prio=0)
             session.player_info_state.set_face_square(trap.x, trap.z)
-            st.action_delay = tick + hd.CHECK_DELAY_TICKS
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+            return hd.CHECK_DELAY_TICKS
+
+        if not action_due(session, interaction, tick, start, target=trap):
             return
         if trap.state in ("processing", "removed"):
             return                  # Zenyte aborts mid-fall
@@ -1764,15 +1488,8 @@ class HunterPlugin(PluginScript):
         _synth_sound(session, hd.PIT_TAKE_SYNTH)
         if rp is not None:
             fur = self.rng.choice((rp.shabby_id, rp.perfect_id))
-            self._give_or_drop(session, self._big_bones_id, 1)
-            self._give_or_drop(session, fur, 1)
+            inv_add_or_drop(session, self.server, [(self._big_bones_id, 1), (fur, 1)])
             stat_advance(session, STAT_HUNTER, rp.d.xp)
-            try:
-                from content.pets.pet import try_skilling_pet
-                try_skilling_pet(session, self.server, STAT_HUNTER,
-                                 rp.d.key)
-            except Exception as e:
-                logger.debug(f"hunter pet roll skipped: {e}")
             _mes(session, hd.MSG_CAUGHT_PIT_FMT.format(
                 article=_article(rp.name), name=rp.name))
         self._remove_pit(session, trap)
@@ -1794,11 +1511,21 @@ class HunterPlugin(PluginScript):
 
     # ── loc ops ──────────────────────────────────────────────────
 
+    @staticmethod
+    def _trap_key(actor, x, z, level):
+        area = getattr(actor, "private_area", None)
+        return (x, z, level, area) if area else (x, z, level)
+
+    def _leave_area(self, player, instance, **_):
+        for trap in self._by_owner.get(player.username, ()):
+            if trap.private_area is instance:
+                self._remove_trap(trap)
+        self._prune_owner(player.username)
+
     def _find_trap(self, session, info):
         if info is None:
             return None
-        return self._at.get((info["x"], info["z"],
-                             session.cur_level))
+        return self._at.get(self._trap_key(session, info["x"], info["z"], session.cur_level))
 
     def _op_investigate(self, session=None, info=None, **_):
         from content.skills.hunter.hunter_defs import (
@@ -1819,31 +1546,20 @@ class HunterPlugin(PluginScript):
         if trap.owner != getattr(session, "username", ""):
             _mes(session, hd.MSG_NOT_YOURS)
             return
-        st = session.combat
-        if st.action_delay < tick:
+
+        def start():
             if trap.state == "processing":
                 self._clear_engagement(trap, flee=True)
             trap.state = "dismantling"
             self._player_trap_anim(session, trap)
             session.player_info_state.set_face_square(trap.x, trap.z)
             _mes(session, hd.MSG_DISMANTLE)
-            st.action_delay = tick + hd.DISMANTLE_DELAY_TICKS
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        # payout: the style returns, take sound, teardown. The
-        # removed-guard settles the fall-over race: if a consumer
-        # tore the trap down during the 1-tick wait, the returns are
-        # already on the floor.
-        if trap.state == "removed":
+            return hd.DISMANTLE_DELAY_TICKS
+
+        if not action_due(session, interaction, tick, start, target=trap):
             return
         from api.player_output.output import _synth_sound
-        for obj_id, amount in self._style_returns(trap):
-            self._give_or_drop(session, obj_id, amount)
+        inv_add_or_drop(session, self.server, self._style_returns(trap))
         _synth_sound(session, self._style_take(trap))
         self._remove_trap(trap)
 
@@ -1868,8 +1584,8 @@ class HunterPlugin(PluginScript):
         if trap.owner != getattr(session, "username", ""):
             _mes(session, hd.MSG_NOT_YOURS)
             return
-        st = session.combat
-        if st.action_delay < tick:
+
+        def start():
             missing = self._slots_missing(session, trap)
             if missing > 0:
                 _mes(session, hd.MSG_NO_SPACE_FMT.format(
@@ -1877,18 +1593,11 @@ class HunterPlugin(PluginScript):
                 return
             self._player_trap_anim(session, trap)
             session.player_info_state.set_face_square(trap.x, trap.z)
-            st.action_delay = tick + hd.CHECK_DELAY_TICKS
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+            return hd.CHECK_DELAY_TICKS
+
+        if not action_due(session, interaction, tick, start, target=trap):
             return
 
-        # ── payout (CheckPlacedTrap.processWithDelay) ────────────
-        if trap.state != "collapsed":
-            return
         from api.player_output.output import _synth_sound
         from api.stats.stats import STAT_HUNTER
         from api.skills.skill_xp import stat_advance
@@ -1896,43 +1605,29 @@ class HunterPlugin(PluginScript):
         style = trap.style
         kind = trap.kind
         take = self._style_take(trap)
-        returns = self._style_returns(trap)
         tree_x, tree_z, lvl = trap.x, trap.z, trap.level
-        self._remove_trap(trap)
-        for obj_id, amount in returns:
-            self._give_or_drop(session, obj_id, amount)
+        restored = self._remove_trap(trap)
+        inv_add_or_drop(session, self.server, self._rewards(trap))
         _synth_sound(session, take)
         _mes(session, hd.MSG_DISMANTLE)
         if prey is not None:
-            if style == "net":
-                self._give_or_drop(session, prey.item_id, 1)
-                xp, pet_key, name = prey.d.xp, prey.d.key, prey.name
-            else:
-                for obj_id, mn, mx in prey.loot:
-                    self._give_or_drop(session, obj_id,
-                                       self.rng.randint(mn, mx))
-                xp, pet_key, name = (prey.d.xp, prey.d.key,
-                                     prey.name)
-            stat_advance(session, STAT_HUNTER, xp)
-            try:
+            stat_advance(session, STAT_HUNTER, prey.d.xp)
+            if style == "portable" and prey.d.trap == "box_trap":
                 from content.pets.pet import try_skilling_pet
-                try_skilling_pet(session, self.server, STAT_HUNTER,
-                                 pet_key)
-            except Exception as e:
-                logger.debug(f"hunter pet roll skipped: {e}")
+                # Box traps return the trap itself and one captured animal.
+                try_skilling_pet(session, self.server, STAT_HUNTER, prey.loot[0][0])
             _mes(session, hd.MSG_CAUGHT_FMT.format(
-                article=_article(name), name=name))
-        if reset:
-            if style == "net":
-                session._hunter_relay = (
-                    "net", kind, tree_x, tree_z, lvl,
-                    tick + hd.RESET_RELAY_TICKS,
-                    (session.cur_x, session.cur_z))
-            elif style == "portable":
-                session._hunter_relay = (
-                    "portable", kind, tree_x, tree_z, lvl,
-                    tick + hd.RESET_RELAY_TICKS,
-                    (session.cur_x, session.cur_z))
+                article=_article(prey.name), name=prey.name))
+        if reset and style in ("net", "portable"):
+            def relay(player, now):
+                if style == "portable":
+                    self._begin_lay(player, kind, target=(tree_x, tree_z))
+                elif restored is not None and restored.active:
+                    self._begin_net(player, kind, tree_x, tree_z, lvl, now, quiet=True)
+
+            production_task.start_stationary(
+                session, "_hunter_relay",
+                tick + hd.RESET_RELAY_TICKS, relay)
 
     def _player_trap_anim(self, session, trap):
         """CheckPlacedTrap/DismantlePlacedTrap: snare + nets use the
@@ -1983,7 +1678,7 @@ class HunterPlugin(PluginScript):
         """Replace every live loc of this trap with `new_entries`,
         all at the trap's shape/angle. Zone events queue in order,
         preserving del-before-add."""
-        lw = self.server.loc_world
+        lw = locs_for(trap, self.server.loc_world)
         for (px, pz, lid) in trap.placed:
             lw.remove_loc(px, pz, trap.level, lid, trap.shape,
                           trap.angle)
@@ -1995,31 +1690,29 @@ class HunterPlugin(PluginScript):
     def _remove_trap(self, trap):
         """HunterTrap.remove(): pull the live locs, restore the map
         defaults (boulder / young sapling), unindex, mark removed.
-        Owner-list pruning happens in _tick / logout / _prune."""
+        Owner-list pruning happens in _tick_traps / logout / _prune."""
         if trap.state == "removed":
             return
         if trap.engagement is not None:
             self._clear_engagement(trap)
-        lw = self.server.loc_world
+        lw = locs_for(trap, self.server.loc_world)
         for (px, pz, lid) in trap.placed:
             lw.remove_loc(px, pz, trap.level, lid, trap.shape,
                           trap.angle)
         trap.placed = []
-        if trap.style == "deadfall":
-            lw.place_loc(trap.x, trap.z, trap.level,
-                         trap.kind.boulder_id, trap.shape,
-                         trap.angle)
-        elif trap.style == "net":
-            lw.place_loc(trap.x, trap.z, trap.level,
-                         trap.kind.young_id, trap.shape, trap.angle)
+        restored = None
+        if trap.style in ("deadfall", "net"):
+            base = trap.kind.boulder_id if trap.style == "deadfall" else trap.kind.young_id
+            restored = lw.place_loc(trap.x, trap.z, trap.level, base, trap.shape, trap.angle)
         for tile in trap.tiles:
-            self._at.pop((tile[0], tile[1], trap.level), None)
+            self._at.pop(self._trap_key(trap, *tile, trap.level), None)
         trap.state = "removed"
+        return restored
 
     def _index_trap(self, trap):
         self._by_owner.setdefault(trap.owner, []).append(trap)
         for tile in trap.tiles:
-            self._at[(tile[0], tile[1], trap.level)] = trap
+            self._at[self._trap_key(trap, *tile, trap.level)] = trap
 
     def _prune_owner(self, owner):
         traps = self._by_owner.get(owner)
@@ -2034,11 +1727,9 @@ class HunterPlugin(PluginScript):
         from engine.game.ground_obj import get_ground_objs
         username = getattr(session, "username", "")
         traps = self._by_owner.pop(username, None)
-        session._hunter_lay = None
         session._hunter_build = None
-        session._hunter_relay = None
         session._hunter_pursuit = None
-        session._hunter_teased = None
+        self._release_teased(session)
         if not traps:
             return
         registry = get_ground_objs()
@@ -2058,23 +1749,13 @@ class HunterPlugin(PluginScript):
             returns = self._style_returns(trap)
             self._remove_trap(trap)
             for obj_id, amount in returns:
-                registry.spawn_and_send(
-                    None, obj_id, amount, drop_tile[0], drop_tile[1],
-                    level=trap.level, receiver=username,
+                registry.add(
+                    obj_id, amount, drop_tile[0], drop_tile[1],
+                    level=trap.level, receiver=username, area=trap.private_area,
                     despawn_ticks=FLOOR_ITEM_TICKS,
                     tick=self.server.tick)
 
     # ── shared helpers ───────────────────────────────────────────
-
-    def _clear_tasks(self, session):
-        from api.skills.production_task import cancel_others
-        cancel_others(session)
-        session._hunter_lay = None
-        session._hunter_relay = None
-
-    def _refund(self, session, refund):
-        for obj_id, amount in refund:
-            self._give_or_drop(session, obj_id, amount)
 
     def _has_max_traps(self, session, level):
         """HunterUtils.hasMaxTrapsLaid — 1 + level//20. The +1
@@ -2100,13 +1781,13 @@ class HunterPlugin(PluginScript):
                    and t.state in ("active", "processing")
                    for t in traps)
 
-    def _tile_free(self, x, z, level):
+    def _tile_free(self, session, x, z, level):
         """ItemTrapSetupAction.isTileOccupied: no shape-10 loc on
         the tile (firemaking's dynamic-layer check) and the tile is
         walkable. A registered trap on the tile also blocks."""
-        if (x, z, level) in self._at:
+        if self._trap_key(session, x, z, level) in self._at:
             return False
-        lworld = self.server.loc_world
+        lworld = locs_for(session, self.server.loc_world)
         layer = lworld._shape_to_layer(10)
         entry = lworld._changes.get((x, z, level, layer))
         if entry is not None and not entry.get("deleted"):
@@ -2116,61 +1797,19 @@ class HunterPlugin(PluginScript):
             return False
         return True
 
-    def _walk_away(self, session, x, z, level):
-        """HunterUtils.walkAway order: west, east, south, north."""
-        from engine.game.step_validator import can_travel
-        from engine.game.movement import set_route
-        collision = self.server.loc_world.collision
-        for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            if can_travel(collision, level, x, z, dx, dz):
-                set_route(session, x + dx, z + dz)
-                return
+    def _rewards(self, trap, *, maximum=False):
+        yield from self._style_returns(trap)
+        if trap.prey is None:
+            return
+        if trap.style == "net":
+            yield trap.prey.item_id, 1
+        else:
+            for obj_id, low, high in trap.prey.loot:
+                yield obj_id, high if maximum else self.rng.randint(low, high)
 
     def _slots_missing(self, session, trap):
-        """CheckPlacedTrap.start's slot arithmetic: how many MORE
-        free slots the payout needs. Stackables (both portable trap
-        items are, in rev-239; so are feathers and chinchompas) cost
-        one slot only when none are held."""
-        from engine.game.inv import (_get_inv, inv_count,
-                                     _stackable_ids)
-        inv = _get_inv(session)
-        stackable = _stackable_ids(self.server)
-        items = list(self._style_returns(trap))
-        if trap.prey is not None:
-            if trap.style == "net":
-                items.append((trap.prey.item_id, 1))
-            else:
-                items += [(obj_id, mx)
-                          for (obj_id, _mn, mx) in trap.prey.loot]
-        needed = 0
-        for obj_id, amount in items:
-            if obj_id in stackable:
-                if inv_count(inv, obj_id) == 0:
-                    needed += 1
-            else:
-                needed += amount
-        return max(0, needed - inv.free_space())
+        return inv_slots_missing(_get_inv(session), self.server, self._rewards(trap, maximum=True))
 
-    def _give_or_drop(self, session, obj_id, amount):
-        """Inventory.addOrDrop: overflow lands under the player."""
-        from content.skills.hunter.hunter_defs import FLOOR_ITEM_TICKS
-        from engine.game.inv import _get_inv, inv_add, inv_send
-        inv = _get_inv(session)
-        added = inv_add(inv, self.server, obj_id, amount)
-        if added > 0:
-            inv_send(session, inv)
-        left = amount - added
-        if left > 0:
-            from engine.game.ground_obj import get_ground_objs
-            get_ground_objs().spawn_and_send(
-                session, obj_id, left, session.cur_x, session.cur_z,
-                level=session.cur_level,
-                receiver=getattr(session, "username", ""),
-                despawn_ticks=FLOOR_ITEM_TICKS,
-                tick=self.server.tick)
-
-
-# ── module helpers ───────────────────────────────────────────────
 
 def _article(name):
     return "an" if name[:1] in "aeiou" else "a"

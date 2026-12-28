@@ -44,6 +44,7 @@ export class SpriteTextureLoader {
             }
             return {id, rgba, scroll};
         }, 64);
+        if (globalThis.sceneProbe) this.textures.probeLayer = "texture";
     }
 
     async squareMaterials(ids) {

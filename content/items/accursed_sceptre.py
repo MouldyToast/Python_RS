@@ -1,23 +1,19 @@
-"""The Accursed and Thammaron's sceptres from TSPS AccursedSceptre.plugin.js."""
-
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
 from random import randint
 
-from api.config import refs
 from api.areas.wilderness import is_in_location
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.inv_plugin.combat_equipment_ops import _confirm_destroy, after_equipment_change
+from api.inv_plugin.combat_equipment_ops import after_equipment_change, confirm_item_action
 from api.player_output.dialogs import item_statement
-from api.player_output.output import _flush_varps, _send, _synth_sound
-from api.player_output.ui_api import count_dialog, mes
-from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn, on_player_logout
-from api.stats.stats import STAT_MAGIC, xp_for_level
-from content.items.powered_staff import PRESET_TEXT, PoweredStaff, refund_resources, restricted
+from api.player_output.output import _synth_sound
+from api.player_output.ui_api import held_count_dialog, held_item_reply, mes
+from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
+from api.stats.stats import STAT_MAGIC, base_level
+from content.items.powered_staff import PRESET_TEXT, PoweredStaff, restricted
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_add, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 from engine.game.proj_types import PROJ_MAGIC_SPELL
-from net.interface_output import trigger_on_dialog_abort
 
 ACCURSED, ACCURSED_U, ACCURSED_A, ACCURSED_AU = 27665, 27662, 27679, 27676
 THAMMARONS, THAMMARONS_U, THAMMARONS_A, THAMMARONS_AU = 22555, 22552, 27788, 27785
@@ -36,7 +32,6 @@ ETHER, SKULL = 21820, 27673
 ACTIVATION_ETHER = 1000
 MAX_CHARGES = 16_000
 DISMANTLE_ETHER = 7500
-BUSY_VARBIT = refs.varbits.busy
 WILDERNESS_MULTIPLIER = 1.5
 NO_ETHER = "There is not enough revenant ether left powering your sceptre."
 
@@ -133,7 +128,7 @@ class AccursedSceptre(PoweredStaff):
     @staticmethod
     def can_equip(session, item, result):
         level = 70 if item[0] in ACCURSED_FORMS else 60
-        if session.stats[STAT_MAGIC][1] < xp_for_level(level) * 100:
+        if base_level(session.stats, STAT_MAGIC) < level:
             result["allow"] = False
             mes(session, f"You need a Magic level of at least {level} to wear this.")
 
@@ -168,32 +163,14 @@ class AccursedSceptre(PoweredStaff):
             mes(session, "Your sceptre cannot hold any more ether.")
             return
 
-        def submit(amount):
-            self.close_charge_prompt(session)
-            self.add_ether(session, inv, item, amount)
+        def submit(slot, amount):
+            self._add_ether(session, inv, slot, amount)
 
-        self.close_charge_prompt(session)
-        session.varps.set_varbit(BUSY_VARBIT, 1)
-        _flush_varps(session)
-        count_dialog(session, f"How many ether would you like to add? (0 - {most:,})", submit)
-        session.accursed_sceptre_prompt = submit
+        held_count_dialog(session, item,
+                          f"How many ether would you like to add? (0 - {most:,})", submit, busy=True)
 
-    @staticmethod
-    def close_charge_prompt(session, **_):
-        prompt = getattr(session, "accursed_sceptre_prompt", None)
-        if prompt is None:
-            return
-        session.accursed_sceptre_prompt = None
-        if session.pending_count_input is prompt:
-            session.pending_count_input = None
-            _send(session, *trigger_on_dialog_abort(), "abort sceptre ether prompt")
-        session.varps.set_varbit(BUSY_VARBIT, 0)
-        _flush_varps(session)
-
-    def add_ether(self, session, inv, item, amount):
-        slot = next((index for index, held in enumerate(inv) if held is item), None)
-        if slot is None:
-            return
+    def _add_ether(self, session, inv, slot, amount):
+        item = inv[slot]
         activated = item[0] in UNCHARGED_BY_CHARGED
         deposit = 0 if activated else ACTIVATION_ETHER
         ether = inv_count(inv, ETHER)
@@ -212,20 +189,16 @@ class AccursedSceptre(PoweredStaff):
             mes(session, f"You add {further}{added:,} revenant ether to your weapon, "
                          f"giving it a total of {current + added:,} charges.")
 
-    def ask_first(self, session, slot, item, title, note, confirm):
-        _confirm_destroy(self.server.combat_system.equip_ctx, session, slot, *item,
-                         title=title, note=note, confirm=confirm)
-
     def uncharge(self, session, slot, **_):
         item = _get_inv(session)[slot]
-        self.ask_first(session, slot, item, "Are you sure you want to uncharge it?",
-                       "If you uncharge this weapon, all the revenant ether will be returned to your inventory.",
-                       self.uncharge_now)
+        confirm_item_action(session, item, "Are you sure you want to uncharge it?",
+                            "If you uncharge this weapon, all the revenant ether will be returned to your inventory.",
+                            self.uncharge_now)
 
     def uncharge_now(self, session, inv, slot, item):
         paid = (item_meta(item) or {}).get(DEPOSIT_META) is True
         returned = charges(item) + (ACTIVATION_ETHER if paid else 0)
-        if returned and not refund_resources(inv, self.server, [(ETHER, returned)]):
+        if returned and not inv_add_all(inv, self.server, [(ETHER, returned)]):
             mes(session, "You don't have enough inventory space to uncharge your sceptre.")
             return
         changes = {CHARGES_KEY: None, DEPOSIT_META: None}
@@ -236,29 +209,27 @@ class AccursedSceptre(PoweredStaff):
         _synth_sound(session, 2381)
 
     def dismantle(self, session, slot, **_):
-        inv = _get_inv(session)
-        item = inv[slot]
+        item = _get_inv(session)[slot]
         if restricted(item):
             mes(session, PRESET_TEXT)
             return
         title = "Are you sure you want to dismantle this weapon?"
         if item[0] in ACCURSED_FORMS:
-            self.ask_first(session, slot, item, title, "You will receive its components back.", self.split_now)
+            confirm_item_action(session, item, title, "You will receive its components back.", self.split_now)
             return
         if (item_meta(item) or {}).get(UNPAID_META) is True:
             mes(session, "Your sceptre was never activated with ether, so it cannot be dismantled.")
             return
 
-        def confirm():
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-            if owned_slot is not None:
-                self.ask_first(session, owned_slot, item, title,
-                               "Your weapon will be broken down for <col=ef1020>7500 Revenant ether</col>.",
-                               self.dismantle_thammarons_now)
+        def confirm(_slot):
+            confirm_item_action(session, item, title,
+                                "Your weapon will be broken down for <col=ef1020>7500 Revenant ether</col>.",
+                                self.dismantle_thammarons_now)
 
         suffix = "au" if item[0] == THAMMARONS_AU else "u"
         item_statement(session, item[0], f"Thammaron's sceptre ({suffix}) will be dismantled for "
-                       "<col=ef1020>7500<br><col=ef1020>Revenant ether</col>.", confirm, announce=False)
+                       "<col=ef1020>7500<br><col=ef1020>Revenant ether</col>.",
+                       held_item_reply(session, item, confirm), announce=False)
 
     def split_now(self, session, inv, slot, item):
         if not inv.has_free_space():
@@ -271,7 +242,7 @@ class AccursedSceptre(PoweredStaff):
 
     def dismantle_thammarons_now(self, session, inv, slot, item):
         inv[slot] = None
-        if not refund_resources(inv, self.server, [(ETHER, DISMANTLE_ETHER)]):
+        if not inv_add_all(inv, self.server, [(ETHER, DISMANTLE_ETHER)]):
             inv[slot] = item
             mes(session, "You don't have enough inventory space to dismantle your sceptre.")
             return
@@ -295,8 +266,6 @@ class AccursedSceptrePlugin(PluginScript):
             else:
                 on_op_held(bus, 3, obj_id, sceptre.dismantle)
                 on_op_worn(bus, 2, obj_id, sceptre.swap)
-        bus.subscribe_unbound("dialog_close", sceptre.close_charge_prompt)
-        on_player_logout(bus, sceptre.close_charge_prompt)
 
 
 

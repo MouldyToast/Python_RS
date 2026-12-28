@@ -1,8 +1,10 @@
 """Multi-tick observer vectors captured before the Phase 6 extraction."""
+from engine.world import current_world
 import unittest
 
 from api.npc.npc_info import NpcInfoState
-from engine.game.npc_world import Npc, NpcUpdateSnapshot
+from engine.game.npc_updates import NpcUpdateSnapshot
+from engine.game.npc_world import Npc
 from net.player_info import PlayerInfoState
 from net.player_registry import PlayerRegistry
 
@@ -52,6 +54,40 @@ class ObserverTests(unittest.TestCase):
                                   ("c0217fec", "00c07fec", "00c07fec")])
         self.assertEqual(tick(), [bytes.fromhex("00217fec")] * 3)
 
+    def test_replacement_requires_a_fresh_add_per_delivered_observer(self):
+        from net.npc_codecs import encode_updates
+
+        for change in ("different type", "same type", "respawn", "transform"):
+            with self.subTest(change=change):
+                npc = Npc(42, 2790, None, 3200, 3200, 0)
+                npc.target_index = 9
+                first, second = NpcInfoState(), NpcInfoState()
+                before = snapshot(npc)
+                for observer in (first, second):
+                    observer.encode_tick(3200, 3200, 0, before)
+                if change == "respawn":
+                    npc.spawn_generation += 1
+                elif change == "transform":
+                    npc.type_id = 3105
+                else:
+                    npc = Npc(42, 3105 if change == "different type" else 2790, None, 3200, 3200, 0)
+                npc.target_index = 9
+                npc.say_text = "New"
+                after = snapshot(npc)
+                npc.clear_tick_state()
+                expected = encode_updates(3200, 3200, [None], [(after.get(42), 9)])
+                pending = []
+                self.assertEqual(first.encode_tick(3200, 3200, 0, after, pending=pending), expected)
+                pending.clear()
+                self.assertEqual(second.encode_tick(3200, 3200, 0, after), expected)
+                self.assertEqual(first.encode_tick(3200, 3200, 0, after, pending=pending), expected)
+                pending.pop()()
+                for observer in (first, second):
+                    self.assertEqual(observer.encode_tick(3200, 3200, 0, snapshot(npc))[0], b"\x01\x00")
+                    observer.reset()
+                    self.assertEqual(observer.encode_tick(3200, 3200, 0, after),
+                                     NpcInfoState().encode_tick(3200, 3200, 0, after))
+
     def test_npc_failed_add_can_retry(self):
         npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
         observer = NpcInfoState()
@@ -78,7 +114,7 @@ class BoatObserverTests(unittest.TestCase):
         record = boat_manager.BoatRecord(
             42, self.boat, None, None, 7, 2, 3, b"deck", None, lambda _: [],
         )
-        self.enterContext(patch.object(boat_manager, "_live_boats", {42: record}))
+        self.enterContext(patch.object(current_world(), "live_boats", {42: record}))
         self.observers = [SimpleNamespace(player_info_state=SimpleNamespace(),
                                           build_center_x=x, build_center_z=3200)
                           for x in (3200, 3248)]
@@ -88,7 +124,7 @@ class BoatObserverTests(unittest.TestCase):
         from unittest.mock import Mock, patch
 
         from api.cache.world_entity_repository import WorldEntityType
-        from api.sailing.boat_scene import prepare_worldentity_embark
+        from api.sailing.deck_entry import enter_owner_deck
         from api.sailing.facility_definitions import SailingFacilityDefinition, SailingFacilityDefinitions
         from api.sailing.dock_definitions import DOCK_BY_NAME
         from api.sailing.sailing_state import hotspot_varbit
@@ -117,8 +153,10 @@ class BoatObserverTests(unittest.TestCase):
         boat = replace(RAFT_TYPE, sail=sail, deck_locs=[
             DeckLoc(29506, 3843, 6461, 1, 10, 0, sail.opflags_down), *RAFT_TYPE.deck_locs,
         ])
-        with patch("api.sailing.boat_scene.toggle_facility_collision") as place:
-            prepare_worldentity_embark(owner, region, boat, dock, definitions, acceleration=128, base_speed=256,
+        with (patch("api.sailing.boat_scene.toggle_facility_collision") as place,
+              patch("api.sailing.boat_scene.alloc_boat_instance", return_value=region),
+              patch("api.sailing.boat_scene.next_we_index", return_value=43)):
+            enter_owner_deck(owner, boat, dock, definitions, slot=2, acceleration=128, base_speed=256,
                                        world_entity_types={boat.we_type_id: WorldEntityType(boat.we_type_id, bounds_width=128, bounds_height=384)})
             definitions.get_facility.assert_called_once_with("raft", 0, 15)
             placed = self.manager.get_live_boat(43)
@@ -260,11 +298,12 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.session = SimpleNamespace(
             cur_x=3200, cur_z=3200, cur_level=0, build_center_x=3200, build_center_z=3200,
             player_info_state=self.player, npc_info_state=NpcInfoState(), ticks_sent=0,
+            visible_zone_keys={(400, 400, 0)}, last_processed_zone=(400, 400, 0),
             username="Test", logged_in=True, writer=Mock(), pending_root_rebuild=(3200, 3200),
             packet_writer=PacketWriter(IsaacRandom([1, 2, 3, 4])))
         boat = SimpleNamespace(fine_x=3200 << 7, fine_z=3200 << 7, level=0, angle=0)
         rec = boat_manager.BoatRecord(42, boat, None, None, 7, 2, 3, b"deck", None, lambda sails: [])
-        self.enterContext(patch.object(boat_manager, "_live_boats", {42: rec}))
+        self.enterContext(patch.object(current_world(), "live_boats", {42: rec}))
         worlds.select_boats(self.session)
         npc = Npc(42, 2790, None, 3200, 3200, 0, cur_x=3200, cur_z=3200)
         self.updates = snapshot(npc)
@@ -276,6 +315,49 @@ class TickDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.player.tick_count, 0)
         self.assertEqual(len(self.player._we_sections), 1)
         self.assertEqual(self.session.pending_root_rebuild, (3200, 3200))
+        self.assertEqual(self.session.visible_zone_keys, {(400, 400, 0)})
+        self.assertEqual(self.session.last_processed_zone, (400, 400, 0))
+
+    async def test_sailing_rebuild_replays_overlapping_root_scenery_once(self):
+        from unittest.mock import Mock, patch
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+
+        player = self.session
+        player.worldentity_ride = (42, 3200, 3200, 0)
+        player.cur_x, player.cur_z, player.cur_level = 9000, 9000, 1
+        world = Mock(world=current_world())
+        world.visual_changes.return_value = [
+            ((3201, 3201, 0, 2), {"id": 99, "shape": 10, "angle": 0}),
+        ]
+        zones = PlayerZoneUpdateProcessor(world)
+        await self.post._encode_player(player, 1, self.updates)
+        self.assertIsNone(player.last_processed_zone)
+        self.assertFalse(player.visible_zone_keys)
+        with patch("engine.game.loc_world._send_zone_reset_to") as reset, \
+             patch("engine.game.loc_world._send_loc_add_to") as replay, \
+             patch.object(current_world().zone_updates, "pending", []):
+            zones.process(player)
+            zones.process(player)
+        reset.assert_any_call(player, 3200, 3200, 0)
+        replay.assert_called_once_with(player, 99, 3201, 3201, 0, 10, 0)
+
+    async def test_login_batch_commits_after_write_without_consuming_periodic_rebuild(self):
+        from unittest.mock import AsyncMock
+        from engine.process.player_login_process import PlayerLoginProcess
+
+        self.session.writer.drain = AsyncMock()
+        self.session.writer.write.side_effect = BrokenPipeError
+        with self.assertRaises(BrokenPipeError):
+            await PlayerLoginProcess._send_initial_tick(None, self.session)
+        self.assert_unsent()
+        self.session.writer.drain.assert_not_awaited()
+        self.session.writer.write.side_effect = lambda data: self.assert_unsent()
+        await PlayerLoginProcess._send_initial_tick(None, self.session)
+        self.assertEqual(self.session.we_tracker.order, [42])
+        self.assertEqual(self.session.npc_info_state.high_res, [])
+        self.assertEqual(self.session.pending_root_rebuild, (3200, 3200))
+        self.assertEqual(self.session.ticks_sent, 1)
+        self.session.writer.drain.assert_awaited_once_with()
 
     async def test_bad_deck_preserves_all_observers_until_corrected_write(self):
         from net.protocol_defs_r243 import ServerProt

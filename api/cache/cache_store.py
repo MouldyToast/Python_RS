@@ -355,12 +355,13 @@ def read_incr_short_smart(data, pos):
 class ArchiveIndex:
     """Parsed JS5 reference table for one archive."""
 
-    def __init__(self, name_to_group, group_file_ids):
+    def __init__(self, name_to_group, group_file_ids, group_crcs=None):
+        self.group_crcs = group_crcs or {}
         self.name_to_group = name_to_group  # {name_hash: group_id}
         self.group_file_ids = group_file_ids  # {group_id: [file_id, ...]}
 
     @staticmethod
-    def parse(cache, archive_id):
+    def parse(cache, archive_id, *, include_crcs=False):
         """Parse the JS5 index for an archive."""
         ref_data = cache.read_group(255, archive_id)
         if ref_data is None:
@@ -400,7 +401,10 @@ class ArchiveIndex:
                 nh = struct.unpack_from(">i", data, pos)[0]; pos += 4
                 name_to_group[nh] = group_ids[i]
 
-        # CRCs
+        # Only retain the CRC column for consumers verifying individual groups.
+        group_crcs = None
+        if include_crcs:
+            group_crcs = dict(zip(group_ids, struct.unpack_from(f">{group_count}I", data, pos)))
         pos += group_count * 4
 
         # Uncompressed checksums (if flags & 0x20)
@@ -441,7 +445,7 @@ class ArchiveIndex:
                 file_ids.append(prev_fid)
             group_file_ids[group_ids[i]] = file_ids
 
-        return ArchiveIndex(name_to_group, group_file_ids)
+        return ArchiveIndex(name_to_group, group_file_ids, group_crcs)
 
 
 def split_group_files(data, file_ids):

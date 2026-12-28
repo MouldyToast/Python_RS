@@ -126,9 +126,11 @@ def spend_quiver_shot(session, npc, wearpos, landing_tick=None, *, amount=1, equ
         _send_inv(session, INV_WORN, session.worn)
     if dropped:
         ground = get_ground_objs()
+        area = getattr(npc, "private_area", None)
         if landing_tick is None:
-            ground.spawn_and_send(session, obj_id, dropped, npc.cur_x, npc.cur_z,
-                                  level=npc.level, receiver=session.username, meta=meta)
+            ground.add(obj_id, dropped, npc.cur_x, npc.cur_z,
+                       level=npc.level, receiver=session.username, meta=meta, fired=True,
+                       area=area, tick=area.loc_world._current_tick if area else 0)
         else:
             ground.schedule_drop(landing_tick, session.username, obj_id, npc.cur_x, npc.cur_z,
-                                 npc.level, meta, count=dropped)
+                                 npc.level, meta, count=dropped, area=area)

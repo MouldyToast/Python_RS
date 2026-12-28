@@ -6,7 +6,7 @@ import random
 from api.combat.death.npc_death_hooks import NpcDeathKillHook
 from content.drops import loot_delivery
 from content.drops.shared_tables import TABLES
-from engine.events.event_bus import PluginModule
+from engine.events.plugin_scan import PluginModule
 
 logger = logging.getLogger("rsprox.combat")
 

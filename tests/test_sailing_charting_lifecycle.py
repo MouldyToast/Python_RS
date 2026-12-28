@@ -1,11 +1,13 @@
 """Synthetic charting actions and cutscene lifecycle regression coverage."""
 
+from engine.world import current_world
 import unittest
 from dataclasses import replace
 from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from engine.game.player_queue import process_queues, queue_action
 from api.sailing.boat_manager import RideContext
 from api.sailing.charting_tables import ChartDescriptor, ChartInteraction, ChartType, SpyglassShot, SpyglassView
 from content.skills.sailing import sailing_charting as chart, sailing_spyglass as spy
@@ -36,24 +38,24 @@ class ChartingLifecycleTests(unittest.TestCase):
                                         SpyglassShot(13, "lookat", 13, 14, 15, 5, 10),
                                     ), 22))
         self.stack = self.enterContext(ExitStack())
-        self.stack.enter_context(patch("api.sailing.boat_manager._live_boats", self.records))
+        self.stack.enter_context(patch.object(current_world(), "live_boats", self.records))
         self.stack.enter_context(patch("api.player_output.output._flush_varps"))
         self.complete = self.stack.enter_context(patch.object(chart, "_complete_chart_task"))
-        self.chart_queue = self.stack.enter_context(patch("engine.game.player_queue.queue_action"))
+        self.chart_queue = self.stack.enter_context(patch.object(chart, "queue_action", wraps=queue_action))
         self.spy_queue = self.stack.enter_context(patch.object(spy, "queue_action"))
         self.stack.enter_context(patch.object(spy, "_find_nearby_spyglass_task", return_value=(10, self.task)))
-        for name in ("_pkt", "_open_sub", "_flush", "_synth_sound", "_if_set_hide",
+        for name in ("_pkt", "if_open_overlay", "_flush_varps", "_synth_sound", "fade_out", "fade_in",
                      "run_client_script", "_cam_moveto_v3", "_cam_lookat_v3",
                      "_cam_shake_reset", "_cam_reset", "_cam_unlock",
                      "_close_cutscene_tabs", "_minimap_toggle", "mes"):
             self.stack.enter_context(patch.object(spy, name))
         self.restore_tabs = self.stack.enter_context(patch.object(spy, "_reopen_all_tabs"))
         self.hide = self.stack.enter_context(patch.object(spy, "_hide_ops"))
-        self.close = self.stack.enter_context(patch.object(spy, "_if_close"))
+        self.stack.enter_context(patch.object(spy, "overlay_at", return_value=spy.IF_FADE_OVERLAY))
+        self.close = self.stack.enter_context(patch.object(spy, "if_close_sub"))
 
     def chart_start(self):
         chart._start_chart_completion(self.session, 10, 100, 200, self.tables)
-        return self.chart_queue.call_args.args[2]
 
     def spy_start(self):
         spy._on_spyglass_use(self.session, tables=self.tables)
@@ -88,39 +90,41 @@ class ChartingLifecycleTests(unittest.TestCase):
         tables = SimpleNamespace(by_id={10: loc, 11: npc},
                                  charts_by_loc={1: (10,)}, charts_by_npc={2: (11,)})
         chart._on_chart_loc_click(self.session, tables=tables, info={"id": 1, "x": 100, "z": 200})
-        callback = self.chart_queue.call_args.args[2]
         chart._on_chart_npc_click(self.session, tables=tables, info={"id": 2, "x": 100, "z": 200})
         self.chart_queue.assert_called_once()
-        callback(self.session)
+        process_queues(self.session)
         self.complete.assert_called_once_with(self.session, 10, tables=tables, loc_x=100, loc_z=200)
         chart._on_chart_npc_click(self.session, tables=tables, info={"id": 2, "x": 100, "z": 200})
         self.assertEqual(self.chart_queue.call_count, 2)
         self.session.worldentity_ride = None
-        self.chart_queue.call_args.args[2](self.session)
+        process_queues(self.session)
         self.complete.assert_called_once()
 
     def test_deferred_charting_is_consume_once(self):
-        callback = self.chart_start()
-        callback(self.session)
-        callback(self.session)
+        self.chart_start()
+        process_queues(self.session)
+        process_queues(self.session)
         self.complete.assert_called_once_with(self.session, 10, tables=self.tables, loc_x=100, loc_z=200)
         self.assertEqual(self.bits[spy.VB_BUSY], 0)
 
     def test_deferred_charting_rejects_deck_transfer(self):
-        callback = self.chart_start()
+        self.chart_start()
         self.records[9] = SimpleNamespace(allocation=object())
-        callback(self.session)
+        process_queues(self.session)
         self.complete.assert_not_called()
         self.assertEqual(self.bits[spy.VB_BUSY], 0)
 
     def test_cancelled_charting_does_not_consume_a_new_action(self):
-        old = self.chart_start()
-        chart.cancel_charting_for_save(self.session)
-        current = self.chart_start()
-        old(self.session)
+        def replace_due_chart(session):
+            chart.cancel_charting_for_save(session)
+            self.chart_start()
+
+        queue_action(self.session, 1, replace_due_chart)
+        self.chart_start()
+        process_queues(self.session)
         self.complete.assert_not_called()
         self.assertEqual(self.bits[spy.VB_BUSY], 1)
-        current(self.session)
+        process_queues(self.session)
         self.complete.assert_called_once()
 
     def test_spyglass_full_sequence_restores_original_settings_and_commits_once(self):
@@ -147,6 +151,8 @@ class ChartingLifecycleTests(unittest.TestCase):
             ticks.append(self.spy_queue.call_args.args[1])
             self.advance()
         self.assertEqual(ticks, [1, 1, 2, 2, 2, 5, 4, 9, 3, 2])
+        spy.fade_out.assert_called_once_with(self.session, 50)
+        spy.fade_in.assert_called_once_with(self.session, 50, hide_hp=False)
         self.assertEqual([c.args[1:] for c in spy._cam_moveto_v3.call_args_list],
                          [(1, 2, 3, 232, 100), (10, 11, 12, 50, 30)])
         self.assertEqual([c.args[1:] for c in spy._cam_lookat_v3.call_args_list],
@@ -183,6 +189,16 @@ class ChartingLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.session._spyglass_sequence)
         self.assertEqual(self.bits[spy.VB_BUSY], 0)
         self.restore_tabs.assert_not_called()
+
+    def test_logout_before_next_shot_does_not_restore_overlays(self):
+        self.enter_cutscene()
+        self.session.logged_in = False
+        self.advance()
+        self.assertIsNone(self.session._spyglass_sequence)
+        self.assertEqual(self.bits[spy.VB_BUSY], 0)
+        self.restore_tabs.assert_not_called()
+        self.close.assert_not_called()
+        self.complete.assert_not_called()
 
     def test_spyglass_save_restores_cutscene_flags_without_packets(self):
         self.enter_cutscene()
@@ -234,7 +250,7 @@ class ChartingStartupReplayTests(unittest.TestCase):
         place_crates(world, tables)
         self.assertEqual(len(world._changes), 3)
         processor = PlayerZoneUpdateProcessor(world)
-        player = Mock()
+        player = Mock(private_area=None)
         with patch("engine.game.loc_world._send_loc_add_to") as send:
             for uid in (2, 3, 4, 5, 231):
                 interaction = tables.by_id[uid].interaction

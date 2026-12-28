@@ -8,7 +8,8 @@ from api.npc.npc_info import NpcInfoState
 from net.npc_codecs import _write_add
 from net.packet_framing import JagBuf
 from engine.game.npc_type_decoder import NpcTypeData
-from engine.game.npc_world import Npc, NpcWorld, NpcUpdateSnapshot, MOVE_WALK
+from engine.game.npc_updates import NpcUpdateSnapshot
+from engine.game.npc_world import Npc, NpcWorld, MOVE_WALK
 from net.browser_server import resolve_npc_type
 from net.protocol_defs_r243 import ServerProt
 
@@ -39,6 +40,11 @@ class NpcUpdateDecoderTests(unittest.TestCase):
         npc.anim_id = 5849
         capture((3201, 3300))
         npc.anim_id, npc.face_index = 65535, -1
+        capture((3201, 3250))
+        npc.type_id = 11704
+        npc.hitsplats, npc.headbar = [(11, 100, 0)], (11, 120)
+        capture((3201, 3250))
+        npc.type_id = 2790
         capture((3201, 3250))
         # Exercise the decoder's removal + re-add rule with native V6 fields.
         # The current world encoder normally reuses a slot across separate ticks.
@@ -73,6 +79,12 @@ assert.deepEqual(frames[2][1].removals,[42]);
 assert.equal(frames[3][1].spawns[0].tileX,3201);
 for (const frame of frames[3]) {
     assert.deepEqual(frame.updateBlocks.get(42),{seq:{id:-1,delay:0},faceEntity:-1});
+}
+for (const frame of frames[4]) {
+    assert.equal(frame.spawns[0].typeId,11704);
+    assert.deepEqual(frame.updateBlocks.get(42), {
+        hitsplats:[{type:11,damage:100,delayCycles:0,maximum:4}],
+        healthBars:[{id:11,cycleOffset:0,delayCycles:0,health:120,health2:120}]});
 }
 const [teleport, replacement] = JSON.parse(process.argv[2]).map(hex =>
     decoders[0].decode(Buffer.from(hex, 'hex'), {large:false,localTileX:3200,localTileY:3200,level:0}));
@@ -146,7 +158,7 @@ assert.deepEqual(render(actor,340),[]);
 
     def test_native_face_angle_reaches_client_turn_state(self):
         world = NpcWorld(npc_types={14014: NpcTypeData(14014, turn_speed=0)})
-        world._spawn(14014, 3200, 3200, 0, stationary=True, face_direction=512)
+        world.spawn(14014, 3200, 3200, 0, stationary=True, face_direction=512)
         npc = world.get(1)
         state = NpcInfoState(64)
         packets = []
@@ -200,7 +212,7 @@ for (const [tick, packet] of JSON.parse(process.argv[1]).entries()) {
 
     def test_face_tile_from_prepared_packets_turns_two_observers_once(self):
         world = NpcWorld()
-        world._spawn(14707, 3202, 3202, 0)
+        world.spawn(14707, 3202, 3202, 0)
         npc = world.get(1)
         observers = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
@@ -253,7 +265,7 @@ for (let i = 0; i < 2; i++) {
 
     def test_exact_move_readd_and_glide_for_two_observers(self):
         world = NpcWorld()
-        world._spawn(14709, 3204, 3196, 0)
+        world.spawn(14709, 3204, 3196, 0)
         npc = world.get(1)
         states = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
@@ -262,10 +274,13 @@ for (let i = 0; i < 2; i++) {
                 world.exact_move(npc, 3200, 3200)
                 npc.say_text = "go"
                 npc.anim_id = 123
-            snapshot = world.prepare_updates()
+            origins = [3200, 3240]
+            snapshot = world.prepare_updates(
+                (x, 3200, 0, state.render_distance) for state, x in zip(states, origins)
+            )
             world.post_tick()
             row = []
-            for state, origin in zip(states, [3200, 3240]):
+            for state, origin in zip(states, origins):
                 payload, prot = state.encode_tick(origin, 3200, 0, snapshot)
                 if tick == 1:
                     self.assertTrue(payload.endswith(bytes.fromhex(
@@ -319,24 +334,29 @@ for (let i = 0; i < 2; i++) {
 
     def test_combat_lock_late_observer_and_release_follow_native_packets(self):
         from api.combat.combat_commons.types import CombatState
-        from api.combat.combat_scripts.combat_nvp import npc_force_engage, clear_npc_player_combat
+        from api.combat.combat import CombatSystem
+        from api.combat.npc_targeting import clear_npc_player_combat
 
         world = NpcWorld()
-        world._spawn(2790, 3200, 3200, 0)
+        world.spawn(2790, 3200, 3200, 0)
         npc = world.get(1)
         npc.hp = npc.max_hp = 10
         session = SimpleNamespace(player_index=2, username="target", combat=CombatState())
         defs = SimpleNamespace(get=lambda _: SimpleNamespace(attackrate=4))
-        self.assertTrue(npc_force_engage(defs, session, npc, 0))
+        combat = SimpleNamespace(npc_combat=defs, server=SimpleNamespace(npc_world=world))
+        self.assertTrue(CombatSystem.engage_npc(combat, npc, session))
         observers = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
         for tick in range(4):
             if tick == 2:
                 clear_npc_player_combat(npc, session.combat, 2)
-            snapshot = world.prepare_updates()
+            origins = [3201, 3300 if tick == 0 else 3240]
+            snapshot = world.prepare_updates(
+                (x, 3200, 0, state.render_distance) for state, x in zip(observers, origins)
+            )
             world.post_tick()
             row = []
-            for observer, x in zip(observers, [3201, 3300 if tick == 0 else 3240]):
+            for observer, x in zip(observers, origins):
                 payload, prot = observer.encode_tick(x, 3200, 0, snapshot)
                 if tick == 2:
                     self.assertTrue(payload.endswith(bytes.fromhex("08 98")))
@@ -378,7 +398,7 @@ for (const observer of [0,1]) {
 
     def test_ordinary_teleport_readd_for_two_observers(self):
         world = NpcWorld()
-        world._spawn(2790, 3200, 3200, 0)
+        world.spawn(2790, 3200, 3200, 0)
         npc = world.get(1)
         observers = [NpcInfoState(64), NpcInfoState(64)]
         packets = []
@@ -397,10 +417,13 @@ for (const observer of [0,1]) {
                 world.telejump(npc, 3270, 3200)  # outside the western observer's view
             elif tick == 6:
                 world.teleport_in_view(npc, 3201, 3200)
-            snapshot = world.prepare_updates()
+            origins = [3200, 3248]
+            snapshot = world.prepare_updates(
+                (x, 3200, 0, state.render_distance) for state, x in zip(observers, origins)
+            )
             world.post_tick()
             row = []
-            for observer, origin in zip(observers, [3200, 3248]):
+            for observer, origin in zip(observers, origins):
                 payload, prot = observer.encode_tick(origin, 3200, 0, snapshot)
                 row.append(dict(hex=payload.hex(), large=prot == ServerProt.NPC_INFO_LARGE_V6,
                                 localTileX=origin, localTileY=3200, level=0))
@@ -449,13 +472,13 @@ for (const observer of [0,1]) {
         import base64
 
         world = NpcWorld()
-        world._spawn(14709, 3200, 3200, 0)
+        world.spawn(14709, 3200, 3200, 0)
         npc = world.get(1)
         observer = NpcInfoState(64)
         packets = []
 
         def capture():
-            snapshot = world.prepare_updates()
+            snapshot = world.prepare_updates([(3200, 3200, 0, observer.render_distance)])
             world.post_tick()
             payload, prot = observer.encode_tick(3200, 3200, 0, snapshot)
             packets.append(dict(bytes=base64.b64encode(payload).decode(),

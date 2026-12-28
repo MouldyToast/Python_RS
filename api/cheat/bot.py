@@ -34,18 +34,21 @@ import logging
 import random
 
 from api.config import refs
+from engine.map.zone_loc_map import zone_items
 from api.cheat.commands import CommandError, command, _msg
 from api.combat.combat_formulas.combat_formulas import combat_level
 from api.inv_plugin.combat_equipment_ops import _update_appearance
 from api.player.player import Player
 from api.player_output.interfaces import InterfaceState
-from api.parsers.sym_resolve import _load_seq_ids
+from api.parsers.sym_resolve import load_sym_names
 from api.stats.stats import STAT_HITPOINTS, xp_for_level
 from engine.events.event_bus import PluginScript
 from engine.game.inv import INV_INVENTORY, INV_WORN, get_inv
+from engine.game.movement import occupy_player_tile, release_player_tile
 from engine.game.varbits import PlayerVarps
 from engine.interact.interaction_ops import start_npc_attack
 from engine.interact.interaction_processor import process_interaction
+from engine.process.player_post_tick_process import prepare_player_info
 from net.player_info import PlayerInfoState
 
 logger = logging.getLogger("rsprox.bot")
@@ -72,8 +75,6 @@ GREET_CHANCE = 0.05
 NPC_SEARCH_RANGE = 8
 PLAYER_NOTICE_RANGE = 12
 
-_BOTS = []
-_EMOTE_SEQS = []
 
 
 class _Null:
@@ -147,12 +148,12 @@ def _charge_everything(server, bot):
 
 
 def _scan_locs(server, x, z, level, radius):
-    """One-off scan of map_loader.loc_angles for gatherable locs in range.
-    Done at spawn, not per tick — loc_angles holds every placed loc on
-    every loaded mapsquare."""
     defs = server.entity_defs.locs
     out = []
-    for (lx, lz, ll, loc_id) in server.map_loader.loc_angles:
+    nearby = (key for zx in range((x - radius) >> 3, ((x + radius) >> 3) + 1)
+              for zz in range((z - radius) >> 3, ((z + radius) >> 3) + 1)
+              for key, _ in zone_items(server.map_loader.loc_angles, zx, zz, level))
+    for lx, lz, ll, loc_id in nearby:
         if ll != level or abs(lx - x) > radius or abs(lz - z) > radius:
             continue
         d = defs.get(loc_id)
@@ -167,16 +168,17 @@ def _scan_locs(server, x, z, level, radius):
 
 def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
               stat_level=70, inv_slots=None):
-    idx = BOT_INDEX_BASE + len(_BOTS)
+    idx = BOT_INDEX_BASE + len(server.bots)
     b = Player(username=name, player_index=idx, cur_x=x, cur_z=z,
                cur_level=level, spawn_x=x, spawn_z=z, spawn_level=level,
                running=True)
+    b.logged_in = True
     b.writer = _NULL
     b.packet_writer = _NULL
     # Same CollisionFlagMap real sessions get at login
     # (game_server.py: session._collision_ref = map_loader.collision;
     # NpcWorld holds the same object). Without it a bot falls into the
-    # boot-edge branch of _in_op_range, _in_ap_range and _walk_to_loc
+    # boot-edge branch of _in_op_range, _in_ap_range and walk_to
     # (§60), which skips ReachStrategy AND the line-of-sight raycast —
     # bots melee through walls and shoot through them.
     b._collision_ref = server.map_loader.collision
@@ -203,7 +205,8 @@ def spawn_bot(server, name, x, z, level=0, radius=8, worn_slots=None,
     b.loc_targets = _scan_locs(server, x, z, level, radius)
 
     server.player_registry.register(idx, pis)
-    _BOTS.append(b)
+    occupy_player_tile(b)
+    server.bots.append(b)
     logger.info(f"bot '{name}' at ({x},{z},{level}) index={idx} "
                 f"cb={pis.combat_level} locs={len(b.loc_targets)}")
     return b
@@ -237,12 +240,12 @@ def _busy(b):
 
 def _try_fight(b, server, bus):
     npcs = server.npc_world.npcs_in_range(
-        b.cur_x, b.cur_z, b.cur_level, NPC_SEARCH_RANGE)
+        b.cur_x, b.cur_z, b.cur_level, NPC_SEARCH_RANGE, area=getattr(b, "private_area", None))
     random.shuffle(npcs)
     for npc in npcs:
         # start_npc_attack returns False when the npc has no Attack op or
         # no registered handler, so no need to pre-filter.
-        if not npc.dead and start_npc_attack(b, npc, bus):
+        if not npc.dead and start_npc_attack(b, npc, server.npc_world, bus):
             return True
     return False
 
@@ -291,14 +294,13 @@ def _flavour(b, server):
         b.greeted.add(near.username)
         pis.set_chat(random.choice(GREETINGS))
         return
-    if _EMOTE_SEQS and not busy and random.random() < EMOTE_CHANCE:
-        pis.set_sequence(random.choice(_EMOTE_SEQS))
+    if server.bot_emotes and not busy and random.random() < EMOTE_CHANCE:
+        pis.set_sequence(random.choice(server.bot_emotes))
     if random.random() < CHAT_CHANCE:
         pis.set_chat(random.choice(CHATTER))
 
 
 def _tick_bot(b, server, bus, tick):
-    pis = b.player_info_state
     if b.idle > 0:
         b.idle -= 1
     elif not _busy(b):
@@ -315,26 +317,29 @@ def _tick_bot(b, server, bus, tick):
 
     _flavour(b, server)
 
-    pis._cur_x, pis._cur_z = b.cur_x, b.cur_z
-    server.player_registry.update_position(
-        b.player_index, b.cur_level, b.cur_x, b.cur_z)
-    pis.prepare_tick()
+    prepare_player_info(b, server.player_registry)
+
+
+def pending_bot_hits(bots):
+    # Bots have no network view. Only their queued targets need a turn.
+    for bot in bots:
+        for hit in bot.combat.pending_hits:
+            yield hit.target_life
 
 
 class BotScript(PluginScript):
     def startup(self, bus, server):
-        global _EMOTE_SEQS
         self.server = server
         self.bus = bus
         self._last_tick = -1
-        seqs = _load_seq_ids(server.dumps_loader)
-        _EMOTE_SEQS = [seqs[n] for n in EMOTE_NAMES if n in seqs]
+        seqs = load_sym_names(server.dumps_loader.path, "seq.sym")
+        server.bot_emotes = [seqs[n] for n in EMOTE_NAMES if n in seqs]
         bus.subscribe_unbound("npc_combat_participants", self._add_combatants)
         bus.subscribe_unbound("player_tick", self._on_tick)
-        logger.info(f"BotScript ready ({len(_EMOTE_SEQS)} emotes)")
+        logger.info(f"BotScript ready ({len(server.bot_emotes)} emotes)")
 
     def _add_combatants(self, participants):
-        for bot in _BOTS:
+        for bot in self.server.bots:
             # Snapshot movement coordinates and clear last tick's output before NPC swings.
             bot.prev_x, bot.prev_z = bot.cur_x, bot.cur_z
             bot.player_info_state.clear_pending()
@@ -344,10 +349,11 @@ class BotScript(PluginScript):
         if tick == self._last_tick:
             return                       # one drive per tick, not per observer
         self._last_tick = tick
-        for b in _BOTS:
+        for b in self.server.bots:
             try:
                 _tick_bot(b, self.server, self.bus, tick)
             except Exception as e:
+                b.player_info_state._update_failed = True
                 logger.error(f"bot '{b.username}' tick: {e}", exc_info=True)
 
 
@@ -359,10 +365,10 @@ class BotScript(PluginScript):
          help="Spawn a fake player carrying a copy of your gear "
               "(worn + inventory).")
 def cmd_bot(session, server, args):
-    name = args[0] if args else f"Bot{len(_BOTS) + 1}"
+    name = args[0] if args else f"Bot{len(server.bots) + 1}"
     radius = int(args[1]) if len(args) > 1 else 8
     level = int(args[2]) if len(args) > 2 else 70
-    if len(_BOTS) >= 50:
+    if len(server.bots) >= 50:
         raise CommandError("bot limit reached (50)")
     worn_slots = [session.worn[wp] for wp in range(12)]
     inv_slots = list(get_inv(session, INV_INVENTORY))
@@ -374,11 +380,17 @@ def cmd_bot(session, server, args):
 
 @command("botclear", help="Remove all bots.")
 def cmd_botclear(session, server, args):
-    from api.combat.combat_scripts.combat_nvp import disengage_on_logout
+    n = len(server.bots)
+    clear_bots(server)
+    _msg(session, f"Removed {n} bot(s).")
 
-    for b in _BOTS:
+
+def clear_bots(server):
+    from api.combat.npc_targeting import disengage_on_logout
+
+    for b in server.bots:
+        b.logged_in = False
+        release_player_tile(b)
         disengage_on_logout(server.npc_world, b)
         server.player_registry.unregister(b.player_index)
-    n = len(_BOTS)
-    _BOTS.clear()
-    _msg(session, f"Removed {n} bot(s).")
+    server.bots.clear()

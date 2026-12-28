@@ -1,43 +1,21 @@
-"""
-content/skills/prayer/ectofuntus.py — Ectofuntus bone grinding & worship.
-
-Ported from OpenRune:
-  ectofuntus/BoneGrinding.java         3-phase grind loop
-  ectofuntus/EctofuntusAltar.java      worship (4× XP)
-  ectofuntus/SlimeCollecting.java      slime pool
-  ectofuntus/BucketOnSlimePool.java    item-on-loc trigger
-  ectofuntus/BonesOnEctofuntusLoader.java  item-on-loc trigger
-  ectofuntus/EctofuntusBin.java        bin Empty op
-  ectofuntus/EctofuntusBoneGrinder.java  handle Wind/Status ops
-  ectofuntus/EctofuntusTrapdoor.java   trapdoor open/close/climb
-  ectofuntus/EctofuntusStaircase.java  stairs climb up/down
-  ectofuntus/GhostDisciple.java        ecto-token claim NPC
-  ectofuntus/BonemealItem.java         bonemeal pot "Empty" iop
-
-Every loc, obj, seq, and npc ID verified against rev-239 osrs-dumps.
-
-State is three session attributes:
-  ecto_bone_status  0 = empty, 1 = bones loaded (unground)
-  ecto_bone_id      bone obj_id being processed (0 = empty)
-  ecto_tokens       accumulated tokens (claimed via Ghost Disciple)
-"""
+"""Ectofuntus grinding, slime collection and worship adapted from OpenRune."""
 
 import logging
 
+from api.inv_plugin.inventory_api import inv_exchange, inv_replace_one
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
     on_op_loc, on_op_loc_u, on_op_held,
 )
-from api.player_output.output import _play_player_anim, _synth_sound
+from api.player_output.output import _play_player_anim
 from api.player_output.ui_api import mes
-from api.stats.stats import STAT_PRAYER
+from api.stats.stats import STAT_PRAYER, base_level
+from api.skills import production_task
 from api.skills.skill_xp import stat_advance
-from engine.game.inv import _get_inv, inv_send, inv_has, inv_count
-
-from content.skills.prayer.prayer_defs import ALL_BONE_DEFS
+from engine.game.inv import ExchangeResult, _get_inv, inv_has, inv_send
 
 from content.skills.prayer.ectofuntus_defs import (
-    BONEMEAL_BY_BONE, BONEMEAL_POTS, ECTO_XP_MULT,
+    BONEMEAL_BY_BONE, WORSHIP_XP,
     LOC_BIN, LOC_ECTOFUNTUS, LOC_GRINDER_HANDLE, LOC_GRINDER_LOADER,
     LOC_TRAPDOOR_CLOSED, LOC_TRAPDOOR_OPEN,
     NPC_GHOST_DISCIPLE,
@@ -49,8 +27,6 @@ from content.skills.prayer.ectofuntus_defs import (
 
 logger = logging.getLogger("rsprox.content.prayer.ectofuntus")
 
-# Slime collection cadence: OpenRune processWithDelay returns 2 →
-# action fires every 3 ticks.
 SLIME_CYCLE = 3
 
 
@@ -85,12 +61,14 @@ class EctofuntusScript(PluginScript):
         bus.subscribe_if_absent(
             "loc_op2", LOC_TRAPDOOR_OPEN, self._trapdoor_close)
 
-        # ── bonemeal pot "Empty" (iop1 on bonemeal pots) ──────────
-        for bm_id in BONEMEAL_POTS:
-            on_op_held(bus, 1, bm_id, self._empty_bonemeal)
+        # Some bonemeal pots have no grinding recipe but still offer Empty.
+        for name, obj in server.entity_defs.objs_by_sym.items():
+            if name.startswith("pot_bonemeal") or obj.id == OBJ_BUCKET_SLIME:
+                for op, label in obj.iops.items():
+                    if label == "Empty":
+                        on_op_held(bus, op, obj.id, self._empty_container)
 
-        # ── slime collection tick ─────────────────────────────────
-        bus.subscribe_unbound("player_tick", self._slime_tick)
+        production_task.bind(bus, "slime_task")
 
         # ── ghost disciple NPC ────────────────────────────────────
         from api.script.script_dsl import on_op_npc
@@ -98,8 +76,6 @@ class EctofuntusScript(PluginScript):
 
         logger.info("EctofuntusScript: registered "
                     f"{len(BONEMEAL_BY_BONE)} bone types")
-
-    # ── bone loading (item-on-loader) ──────────────────────────────
 
     def _on_loader_use(self, session=None, info=None, **_):
         bone_id = info["obj"]
@@ -119,35 +95,18 @@ class EctofuntusScript(PluginScript):
                          "from the bin first.")
             return
 
-        # Superior dragon bones need 70 Prayer
-        if bone_id == 22124:
-            cur_level = session.stats[STAT_PRAYER][0]
-            from api.stats.stats import xp_for_level
-            base = 1
-            _, centi = session.stats[STAT_PRAYER]
-            while base < 99 and centi // 100 >= xp_for_level(base + 1):
-                base += 1
-            if base < 70:
-                mes(session, "You need a Prayer level of at least "
-                             "70 to grind superior dragon bones.")
-                return
-
-        inv = _get_inv(session)
-        slot = None
-        for i, e in enumerate(inv):
-            if e is not None and e[0] == bone_id:
-                slot = i
-                break
-        if slot is None:
+        if bone_id == 22124 and base_level(session.stats, STAT_PRAYER) < 70:
+            mes(session, "You need a Prayer level of at least 70 to grind superior dragon bones.")
             return
 
-        _, count = inv[slot]
-        inv[slot] = (bone_id, count - 1) if count > 1 else None
-        inv_send(session, inv)
+        if not inv_exchange(session, self.server, [(bone_id, 1)], (), refresh=False):
+            return
 
-        self._play_anim(session, SEQ_BONE_DUMP)
+        # Record each paid grinder transition before any fallible output.
         session.ecto_bone_status = 1
         session.ecto_bone_id = bone_id
+        inv_send(session, _get_inv(session))
+        self._play_anim(session, SEQ_BONE_DUMP)
         bdef = BONEMEAL_BY_BONE[bone_id]
         mes(session, f"You put the {bdef.name} in the loader.")
 
@@ -197,158 +156,83 @@ class EctofuntusScript(PluginScript):
             mes(session, "You need to grind the bones already "
                          "inside the grinder first.")
             return
-        if stored == 0:
-            mes(session, "There's no bonemeal in the bin "
-                         "right now.")
-            return
-
-        inv = _get_inv(session)
-        if not inv_has(inv, OBJ_POT_EMPTY):
-            mes(session, "You need an empty pot to collect "
-                         "the bonemeal.")
-            return
-
-        bdef = BONEMEAL_BY_BONE.get(stored)
-        if bdef is None:
+        recipe = BONEMEAL_BY_BONE.get(stored)
+        if recipe is None:
             session.ecto_bone_id = 0
+            mes(session, "There's no bonemeal in the bin right now.")
             return
 
-        # Remove pot, add bonemeal
-        for i, e in enumerate(inv):
-            if e is not None and e[0] == OBJ_POT_EMPTY:
-                _, c = e
-                inv[i] = (OBJ_POT_EMPTY, c - 1) if c > 1 else None
-                break
-        from engine.game.inv import inv_add
-        inv_add(inv, self.server, bdef.bonemeal_id, 1)
-        inv_send(session, inv)
+        result = inv_exchange(session, self.server, [(OBJ_POT_EMPTY, 1)],
+                              [(recipe.bonemeal_id, 1)], refresh=False)
+        if result is ExchangeResult.MISSING_INPUT:
+            mes(session, "You need an empty pot to collect the bonemeal.")
+            return
+        if result is ExchangeResult.NO_SPACE:
+            mes(session, "You don't have enough inventory space.")
+            return
 
-        self._play_anim(session, SEQ_BONEMEAL_COLLECT)
         session.ecto_bone_id = 0
+        inv_send(session, _get_inv(session))
+        self._play_anim(session, SEQ_BONEMEAL_COLLECT)
         mes(session, "You collect the ground bonemeal.")
 
     # ── slime collection ───────────────────────────────────────────
 
-    def _on_pool_use(self, session=None, info=None, **_):
+    def _on_pool_use(self, session, info, **_):
         if info["obj"] != OBJ_BUCKET_EMPTY:
             mes(session, "Nothing interesting happens.")
             return
-        inv = _get_inv(session)
-        if not inv_has(inv, OBJ_BUCKET_EMPTY):
-            mes(session, "You need an empty bucket to "
-                         "collect slime.")
+        if not inv_has(_get_inv(session), OBJ_BUCKET_EMPTY):
+            mes(session, "You need an empty bucket to collect slime.")
             return
-        session.slime_task = {
-            "anchor": (session.cur_x, session.cur_z),
-            "t": 0,
-        }
-        # First bucket filled immediately
-        self._fill_slime(session)
-
-    def _slime_tick(self, session=None, tick=None, **_):
-        task = getattr(session, "slime_task", None)
-        if task is None:
-            return
-        if (session.cur_x, session.cur_z) != task["anchor"]:
-            session.slime_task = None
-            return
-        task["t"] += 1
-        if task["t"] >= SLIME_CYCLE:
-            task["t"] = 0
-            self._fill_slime(session)
+        production_task.start(session, "slime_task", step=self._fill_slime,
+                              cycle=SLIME_CYCLE, immediate=True)
 
     def _fill_slime(self, session):
-        inv = _get_inv(session)
-        if not inv_has(inv, OBJ_BUCKET_EMPTY):
-            session.slime_task = None
-            return
-        for i, e in enumerate(inv):
-            if e is not None and e[0] == OBJ_BUCKET_EMPTY:
-                _, c = e
-                inv[i] = ((OBJ_BUCKET_EMPTY, c - 1)
-                          if c > 1 else None)
-                break
-        from engine.game.inv import inv_add
-        inv_add(inv, self.server, OBJ_BUCKET_SLIME, 1)
-        inv_send(session, inv)
+        result = inv_exchange(session, self.server, [(OBJ_BUCKET_EMPTY, 1)], [(OBJ_BUCKET_SLIME, 1)])
+        if not result:
+            if result is ExchangeResult.NO_SPACE:
+                mes(session, "You don't have enough inventory space.")
+            return False
         self._play_anim(session, SEQ_SLIME_FILL)
+        mes(session, "You fill the bucket from the pool of slime.")
+        return inv_has(_get_inv(session), OBJ_BUCKET_EMPTY)
 
     # ── worship ────────────────────────────────────────────────────
 
     def _worship(self, session, **_):
         tick = self.server.tick
-        if getattr(session, "ecto_worship_tick", 0) == tick:
+        if getattr(session, "ecto_worship_tick", None) == tick:
             return
         session.ecto_worship_tick = tick
 
-        inv = _get_inv(session)
-        if not inv_has(inv, OBJ_BUCKET_SLIME):
-            mes(session, "You need a bucket of slime and some "
-                         "bonemeal to do this.")
+        held = {item[0] for item in _get_inv(session) if item and item[1] > 0}
+        meal = next((pot for pot in WORSHIP_XP if pot in held), None)
+        if meal is None or OBJ_BUCKET_SLIME not in held:
+            mes(session, "You need a bucket of slime and some bonemeal to do this.")
             return
 
-        # Find a bonemeal pot in inventory
-        bm_slot = None
-        bm_def = None
-        for i, e in enumerate(inv):
-            if e is not None and e[0] in BONEMEAL_POTS:
-                bm_slot = i
-                bm_def = BONEMEAL_POTS[e[0]]
-                break
-        if bm_slot is None:
-            mes(session, "You need a bucket of slime and some "
-                         "bonemeal to do this.")
+        costs = [(OBJ_BUCKET_SLIME, 1), (meal, 1)]
+        outputs = [(OBJ_POT_EMPTY, 1), (OBJ_BUCKET_EMPTY, 1)]
+        if not inv_exchange(session, self.server, costs, outputs):
+            mes(session, "You don't have enough inventory space.")
             return
-
-        # Consume slime bucket
-        for i, e in enumerate(inv):
-            if e is not None and e[0] == OBJ_BUCKET_SLIME:
-                _, c = e
-                inv[i] = ((OBJ_BUCKET_SLIME, c - 1)
-                          if c > 1 else None)
-                break
-
-        # Consume bonemeal pot
-        bm_obj_id = inv[bm_slot][0]
-        _, bm_count = inv[bm_slot]
-        inv[bm_slot] = ((bm_obj_id, bm_count - 1)
-                        if bm_count > 1 else None)
-
-        # Return empty pot + empty bucket
-        from engine.game.inv import inv_add
-        inv_add(inv, self.server, OBJ_POT_EMPTY, 1)
-        inv_add(inv, self.server, OBJ_BUCKET_EMPTY, 1)
-        inv_send(session, inv)
 
         self._play_anim(session, SEQ_ECTO_PRAY)
+        xp = stat_advance(session, STAT_PRAYER, WORSHIP_XP[meal])
+        session.ecto_tokens = getattr(session, "ecto_tokens", 0) + 5
+        logger.debug("[%s] worshipped Ectofuntus with pot %s (+%s xp, tokens=%s)",
+                     session.username, meal, xp, session.ecto_tokens)
 
-        # Award 4× XP
-        bone_def = ALL_BONE_DEFS.get(bm_def.bone_id)
-        if bone_def is not None:
-            stat_advance(session, STAT_PRAYER,
-                         bone_def.xp * ECTO_XP_MULT)
-
-        # Accumulate ecto-tokens
-        tokens = getattr(session, "ecto_tokens", 0) + 5
-        session.ecto_tokens = tokens
-
-        logger.debug(f"[{session.username}] worshipped ectofuntus "
-                     f"with {bm_def.name} "
-                     f"(+{bone_def.xp * ECTO_XP_MULT if bone_def else 0} xp, "
-                     f"tokens={tokens})")
-
-    # ── bonemeal pot "Empty" iop1 ──────────────────────────────────
-
-    def _empty_bonemeal(self, session, slot=-1, obj_id=-1, **_):
+    def _empty_container(self, session, slot, obj_id, **_):
         inv = _get_inv(session)
-        if not (0 <= slot < len(inv)):
+        if not inv.matches(slot, obj_id) or inv[slot][1] <= 0:
             return
-        entry = inv[slot]
-        if entry is None or entry[0] != obj_id:
+        bucket = obj_id == OBJ_BUCKET_SLIME
+        if not inv_replace_one(session, slot, obj_id, OBJ_BUCKET_EMPTY if bucket else OBJ_POT_EMPTY):
+            mes(session, "You don't have enough inventory space.")
             return
-        inv[slot] = (OBJ_POT_EMPTY, 1)
-        inv_send(session, inv)
-        mes(session, "You empty the pot.")
+        mes(session, "You empty the bucket." if bucket else "You empty the pot.")
 
     # ── trapdoor ───────────────────────────────────────────────────
 
@@ -370,11 +254,12 @@ class EctofuntusScript(PluginScript):
             mes(session, "You haven't got any unclaimed "
                          "ecto-tokens right now.")
             return
-        inv = _get_inv(session)
-        from engine.game.inv import inv_add
-        inv_add(inv, self.server, OBJ_ECTOTOKEN, tokens)
-        inv_send(session, inv)
+        if not inv_exchange(session, self.server, (), [(OBJ_ECTOTOKEN, tokens)], refresh=False):
+            mes(session, "You need some more free inventory space to do this.")
+            return
+        # A failed inventory write must not leave paid tokens claimable.
         session.ecto_tokens = 0
+        inv_send(session, _get_inv(session))
         mes(session, f"The ghost disciple hands you "
                      f"{tokens} ecto-token{'s' if tokens != 1 else ''}.")
 

@@ -216,6 +216,11 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
+    async def resume_countdialog(self, amount):
+        packet, payload = client_encoders.resume_countdialog(amount)
+        self._writer.write(self._outbound.send_raw(packet, payload))
+        await self._writer.drain()
+
     async def resume_namedialog(self, name):
         packet, payload = client_encoders.resume_namedialog(name)
         self._writer.write(self._outbound.send_raw(packet, payload))
@@ -223,6 +228,11 @@ class NativeClientR243:
 
     async def resume_pause_button(self, uid, slot):
         packet, payload = client_encoders.resume_pause_button(uid, slot)
+        self._writer.write(self._outbound.send_raw(packet, payload))
+        await self._writer.drain()
+
+    async def if_script_trigger(self, uid, slot, crc, args):
+        packet, payload = client_encoders.if_script_trigger(uid, slot, crc, args)
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
@@ -236,8 +246,9 @@ class NativeClientR243:
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 
-    async def if_buttond(self, uid, source_slot, target_slot, source_item, target_item):
-        packet, payload = client_encoders.if_buttond(uid, source_slot, target_slot, source_item, target_item)
+    async def if_buttond(self, uid, source_slot, target_slot, source_item, target_item, *, target_uid=None):
+        packet, payload = client_encoders.if_buttond(uid, source_slot, target_slot, source_item, target_item,
+                                                    target_uid=target_uid)
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 

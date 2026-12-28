@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass, field
 
-from api.combat.combat_commons import CombatState
-from api.combat.death.npc_death import process_deaths
 from api.combat.hit.npc_hit_processor import land_hit
 from api.instances.instance_manager import get_instance_manager
 
@@ -21,13 +19,12 @@ class Burn:
     npc: object
     generation: int
     next_tick: int
-    stacks: list[tuple[str, int]] = field(default_factory=list)
+    stacks: list[tuple[object, int]] = field(default_factory=list)
 
 
 class NpcBurns:
     def __init__(self):
         self._active = {}
-        self._deaths = {}
 
     def apply(self, attacker, npc, tick, *, damage=10, severity="normal"):
         if npc.dead or npc.hp <= 0:
@@ -44,7 +41,7 @@ class NpcBurns:
             burn = self._active[npc.index] = Burn(npc, npc.spawn_generation, tick + INTERVAL)
         if len(burn.stacks) >= MAX_STACKS:
             return False
-        burn.stacks.append((attacker.username.lower(), tick + max(1, damage) * INTERVAL))
+        burn.stacks.append((attacker.combat.identity, tick + max(1, damage) * INTERVAL))
         return True
 
     def consume(self, npc):
@@ -55,14 +52,13 @@ class NpcBurns:
         return sum(max(0, (expiry - burn.next_tick) // INTERVAL + 1)
                    for _, expiry in burn.stacks)
 
+    def pending_npcs(self):
+        return ((effect.npc, effect.generation) for effect in self._active.values())
+
     def process(self, server, npc_combat, seq_durations, sessions, tick):
-        if not self._active and not self._deaths:
+        if not self._active:
             return
-        online = {session.username.lower(): session for session in sessions if session.logged_in}
-        for owner, state in list(self._deaths.items()):
-            process_deaths(server, npc_combat, online.get(owner), state)
-            if not state.deaths:
-                del self._deaths[owner]
+        online = {session.combat.identity: session for session in sessions if session.logged_in}
 
         for index, burn in list(self._active.items()):
             npc = burn.npc
@@ -76,7 +72,7 @@ class NpcBurns:
             if live:
                 owner = live[0][0]
                 session = online.get(owner)
-                state = session.combat if session is not None else CombatState()
+                state = session.combat if session is not None else None
                 applied = land_hit(npc_combat, seq_durations, session, state, npc, len(live),
                                    toxin_hitmark=BURN_HITMARK)
                 instance = get_instance_manager()
@@ -84,9 +80,6 @@ class NpcBurns:
                     for credited, _ in live[:applied]:
                         if credited in online:
                             instance.record_damage(npc, online[credited], 1)
-                if npc.dead:
-                    deaths = self._deaths.setdefault(owner, CombatState()).deaths
-                    deaths.append(state.deaths.pop())
             burn.next_tick = tick + INTERVAL
             burn.stacks = [(owner, expiry) for owner, expiry in live if expiry > tick]
             if npc.dead or not burn.stacks:

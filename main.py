@@ -1,20 +1,18 @@
 """
 Usage:
-    python main.py --cache ~/.runelite/cache --revision 243
+    python main.py
 """
 
-import os
 import asyncio
 import logging
 import argparse
 from pathlib import Path
 
-from config import DATA_DIR
-from config import CURRENT_REVISION, RUNELITE_HOME, require_current_revision
-
 from config import (
+    CURRENT_REVISION, require_current_revision,
     RSPROX_HOME, create_directories, RSA_KEY_FILE, JavConfig,
 )
+from api.cache.cache_installer import prepare_cache
 from net.crypto import load_or_generate_rsa_key, get_modulus_hex
 from net.http_server import HttpServer
 from net.world_list import WorldList
@@ -39,6 +37,13 @@ async def start_server(cache_dir: str, revision: int = CURRENT_REVISION):
     require_current_revision(revision)
     from game_server import OsrsServer
 
+    cache_path = Path(cache_dir)
+    data_file = cache_path / "main_file_cache.dat2"
+    if not data_file.is_file():
+        logger.error("Cache data file not found: %s", data_file)
+        logger.error("Use --cache to specify the path to your OSRS cache files")
+        return False
+
     # 1. RSA key — rsprox re-encrypts login with this modulus
     rsa_key = load_or_generate_rsa_key(RSA_KEY_FILE)
     modulus = get_modulus_hex(rsa_key)
@@ -49,17 +54,12 @@ async def start_server(cache_dir: str, revision: int = CURRENT_REVISION):
 
     # 2. Start the game server (JS5 + login + tick loop)
     game_port = 43594
-    cache_path = Path(cache_dir)
-    if not cache_path.exists():
-        logger.error(f"Cache directory not found: {cache_path}")
-        logger.error("Use --cache to specify the path to your OSRS cache files")
-        return False
-
     game_server = OsrsServer(
         cache_dir=cache_path,
         host="0.0.0.0",
         port=game_port,
         revision=revision,
+        rsa_key=rsa_key,
     )
     await game_server.start()
 
@@ -93,28 +93,14 @@ def create_proxy_http_server(config_path: Path, revision: int) -> HttpServer:
     return HttpServer(config, WorldListProvider(), host, port, localize_worlds=False)
 
 
-def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path: Path | None = None):
+def run_server(cache_dir: str | None, revision: int = CURRENT_REVISION, jav_config_path: Path | None = None):
     """Start the game server and wait for rsprox to connect clients."""
     require_current_revision(revision)
     setup_logging()
     http = create_proxy_http_server(jav_config_path, revision) if jav_config_path else None
     create_directories()
 
-    if cache_dir is None:
-        _cache_candidates = [
-            RUNELITE_HOME / "cache",
-            DATA_DIR / "cache",
-        ]
-        found = next((p for p in _cache_candidates if p.exists()), None)
-        if found:
-            cache_dir = str(found)
-            logger.info(f"Using default cache location: {cache_dir}")
-        else:
-            logger.error("No cache directory specified. Use --cache /path/to/cache")
-            logger.error("Searched:")
-            for c in _cache_candidates:
-                logger.error(f"  {c}")
-            return
+    cache_dir = str(prepare_cache(cache_dir))
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -139,12 +125,8 @@ def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path
     except KeyboardInterrupt:
         logger.info("Shutting down...")
     finally:
-        if game_server is not None:
-            svc = getattr(game_server, "account_saving_service", None)
-            if svc is not None:
-                for session in list(game_server._players.values()):
-                    if getattr(session, "fully_ready", False):
-                        svc.save(session)
+        if game_server:
+            loop.run_until_complete(game_server.stop())
         if http:
             loop.run_until_complete(http.stop())
         loop.close()
@@ -156,14 +138,17 @@ def run_server(cache_dir: str, revision: int = CURRENT_REVISION, jav_config_path
 def main():
     parser = argparse.ArgumentParser(description="RSProx-Py: OSRS Game Server")
     parser.add_argument("--cache", type=str, default=None,
-                        help="Path to OSRS cache directory")
+                        help="Path to OSRS cache directory (default: project cache/)")
     parser.add_argument("--revision", type=int, choices=(CURRENT_REVISION,), default=CURRENT_REVISION,
                         help="Game revision")
     parser.add_argument("--jav-config", type=Path,
                         help="Serve a local jav_config and world list for the RSProx target")
     args = parser.parse_args()
 
-    run_server(args.cache, args.revision, args.jav_config)
+    try:
+        run_server(args.cache, args.revision, args.jav_config)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

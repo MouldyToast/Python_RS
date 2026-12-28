@@ -1,16 +1,3 @@
-"""
-toa_scaling.py — ToA foundation layer: static data + pure formulas.
-
-Zero-dependency layer (no imports from our server codebase).
-Everything above (lifecycle, death, barriers) imports from here.
-
-Source: NR TOANPC.java, TOARaidParty.java, TOARaidArea.java,
-        EncounterType.java, TOAPathType.java,
-        toa_foundation_map_v1.md §§ 1-21.
-
-Verified against NR rev-239 source on 2026-07-23.
-"""
-
 import math
 import random
 
@@ -36,7 +23,6 @@ class EncounterStage:
 # ======================================================================
 #
 # Rectangular regions defining the active fight zone per encounter.
-# Coords are source-region static (same space as ROOMS enter coords).
 # insideChallengeArea() checks player coords against these.
 #
 # Source: EncounterType.java enum args (minChallengeLocation,
@@ -68,7 +54,6 @@ def inside_challenge_area(room_key, x, z, level=0):
     respecting exclusion zones (Zebak corridors).
 
     Returns False for rooms without defined bounds (nexus, tomb).
-    Coords must be in source-region static space (pre-instance-offset).
 
     Source: EncounterType.insideChallengeArea() +
             CRONDIS_BOSS override.
@@ -98,19 +83,6 @@ def inside_challenge_area(room_key, x, z, level=0):
     return True
 
 
-# ======================================================================
-# 3. Challenge spawn locations + randomization
-# ======================================================================
-#
-# challengeSpawnLocation: where the teleport crystal places the
-# player, and the base coord for death-respawn teleportation.
-#
-# NOT the same as ROOMS.enter (which is the build-area anchor for
-# the instance system).  These are gameplay spawn coords.
-#
-# Source: EncounterType.java constructor args (challengeSpawnLocation,
-#         xRandomize, yRandomize).
-
 CHALLENGE_SPAWNS = {
     "crondis":  (3943, 5280, 0),
     "zebak":    (3941, 5408, 0),
@@ -125,87 +97,25 @@ CHALLENGE_SPAWNS = {
     "tomb":     (3680, 5170, 0),
 }
 
-# Spawn tile randomization — death respawn adds random offset.
-# (max_dx, max_dz): actual offset is random(0, max_d*).
-# Source: EncounterType constructor (xRandomize, yRandomize).
-SPAWN_RANDOMIZATION = {
-    "crondis":  (0, 2),
-    "zebak":    (0, 2),
-    "scabaras": (0, 2),
-    "kephri":   (0, 2),
-    "het":      (0, 2),
-    "akkha":    (0, 2),
-    "apmeken":  (0, 2),
-    "baba":     (0, 2),
-    "wardens1": (2, 0),
-    "wardens2": (2, 0),
-    "nexus":    (2, 0),
-}
-
-# General entry spawn randomization — where the nexus door drops you.
-# Uses the same EncounterType (xRandomize, yRandomize) but off the
-# entry spawnTile, not challengeSpawnLocation.
-# Source: EncounterType.getRandomizedSpawnTile().
 ENTRY_SPAWNS = {
-    "nexus":    (3550, 5161, 0),
-    "crondis":  (3954, 5279, 0),
-    "zebak":    (3958, 5407, 0),
-    "scabaras": (3522, 5279, 0),
-    "kephri":   (3535, 5408, 0),
-    "het":      (3698, 5279, 0),
-    "akkha":    (3698, 5406, 1),
-    "apmeken":  (3792, 5279, 0),
-    "baba":     (3790, 5407, 0),
-    "wardens1": (3807, 5176, 1),
-    "wardens2": (3935, 5168, 1),
-    "tomb":     (3680, 5170, 0),
+    "nexus":    (3550, 5161, 0, 2, 0),
+    "crondis":  (3954, 5279, 0, 0, 2),
+    "zebak":    (3958, 5407, 0, 0, 2),
+    "scabaras": (3522, 5279, 0, 0, 2),
+    "kephri":   (3535, 5408, 0, 0, 2),
+    "het":      (3698, 5279, 0, 0, 2),
+    "akkha":    (3696, 5407, 1, 0, 0),
+    "apmeken":  (3792, 5279, 0, 0, 2),
+    "baba":     (3792, 5408, 0, 0, 0),
+    "wardens1": (3807, 5176, 1, 2, 0),
+    "wardens2": (3935, 5168, 1, 2, 0),
+    "tomb":     (3680, 5170, 0, 0, 0),
 }
-
-ENTRY_RANDOMIZATION = {
-    "nexus":    (2, 0),
-    "crondis":  (0, 2),
-    "zebak":    (0, 2),
-    "scabaras": (0, 2),
-    "kephri":   (0, 2),
-    "het":      (0, 2),
-    "akkha":    (0, 2),
-    "apmeken":  (0, 2),
-    "baba":     (0, 2),
-    "wardens1": (2, 0),
-    "wardens2": (2, 0),
-    "tomb":     (0, 0),
-}
-
-
-def randomized_spawn(room_key):
-    """Death-respawn location: challengeSpawn + random offset.
-
-    Returns (x, z, level).
-    Source: TOARaidArea.sendDeath() → getRandomizedSpawnTile().
-    """
-    base = CHALLENGE_SPAWNS.get(room_key)
-    if base is None:
-        return None
-    dx_max, dz_max = SPAWN_RANDOMIZATION.get(room_key, (0, 0))
-    dx = random.randint(0, dx_max) if dx_max > 0 else 0
-    dz = random.randint(0, dz_max) if dz_max > 0 else 0
-    return (base[0] + dx, base[1] + dz, base[2])
 
 
 def randomized_entry(room_key):
-    """Room-entry location: entrySpawn + random offset.
-
-    Where the nexus door / room transition places the player.
-    Returns (x, z, level).
-    Source: EncounterType.getRandomizedSpawnTile().
-    """
-    base = ENTRY_SPAWNS.get(room_key)
-    if base is None:
-        return None
-    dx_max, dz_max = ENTRY_RANDOMIZATION.get(room_key, (0, 0))
-    dx = random.randint(0, dx_max) if dx_max > 0 else 0
-    dz = random.randint(0, dz_max) if dz_max > 0 else 0
-    return (base[0] + dx, base[1] + dz, base[2])
+    x, z, level, spread_x, spread_z = ENTRY_SPAWNS[room_key]
+    return x + random.randint(0, spread_x), z + random.randint(0, spread_z), level
 
 
 # Outside location — where the player goes on logout/failure/leave.
@@ -217,42 +127,6 @@ def randomized_outside():
     Source: TOAManager.getRandomizedOutsideLocation().
     """
     return (3358 + random.randint(0, 2), 9113 + random.randint(0, 1), 0)
-
-
-# ======================================================================
-# 4. Osmumten teleport NPC
-# ======================================================================
-#
-# Spawned by spawnTeleportNPC() after boss death.  Players use this
-# NPC to leave the boss room and return to the nexus.
-#
-# Source: EncounterType.npcLocation, TOARaidArea.spawnTeleportNPC().
-
-OSMUMTEN_NPC_ID = 11689
-
-OSMUMTEN_LOCATIONS = {
-    "zebak":    (3928, 5408),
-    "kephri":   (3558, 5408),
-    "akkha":    (3673, 5407),
-    "baba":     (3817, 5408),
-    "wardens1": (3808, 5158),
-    # wardens2 has no Osmumten — goes to reward room.
-    # Reward room npcLocation = (3680, 5143) but that's the
-    # chest, not Osmumten.
-}
-
-
-def osmumten_facing(room_key):
-    """Facing direction for the Osmumten NPC.
-
-    EAST if challengeSpawn.x > npcLocation.x, else WEST.
-    Source: TOARaidArea.spawnTeleportNPC().
-    """
-    spawn = CHALLENGE_SPAWNS.get(room_key)
-    npc_loc = OSMUMTEN_LOCATIONS.get(room_key)
-    if spawn is None or npc_loc is None:
-        return 1  # EAST fallback
-    return 1 if spawn[0] > npc_loc[0] else 3   # 1=EAST, 3=WEST
 
 
 # ======================================================================
@@ -318,15 +192,6 @@ PATH_NAMES = {
     TOAPath.SCABARAS: "Scabaras",
     TOAPath.HET:      "Het",
     TOAPath.CRONDIS:  "Crondis",
-}
-
-# Nexus door entrances — where each path door stands in the nexus.
-# Source: TOAPathType.entranceLocation.
-PATH_ENTRANCES = {
-    TOAPath.APMEKEN:  (3562, 5146),
-    TOAPath.SCABARAS: (3559, 5155),
-    TOAPath.HET:      (3539, 5146),
-    TOAPath.CRONDIS:  (3541, 5155),
 }
 
 # Nexus return spawns — where you land in the nexus after completing
@@ -824,37 +689,12 @@ TOA_UNTRADEABLE_INVISIBLE_TICKS = 300
 TOA_TRADEABLE_VISIBLE_TICKS     = -1
 TOA_TRADEABLE_INVISIBLE_TICKS   = -1
 
-# Chunk coordinates — source region chunks for instance copying.
-# Keep these regions in sync with ROOMS in content/bosses/toa/instance.py.
-# Source: EncounterType.java constructor (chunkX, chunkY).
-ENCOUNTER_CHUNKS = {
-    "nexus":    (440, 640),
-    "crondis":  (488, 656),
-    "zebak":    (488, 672),
-    "scabaras": (440, 656),
-    "kephri":   (440, 672),
-    "het":      (456, 656),
-    "akkha":    (456, 672),
-    "apmeken":  (472, 656),
-    "baba":     (472, 672),
-    "wardens1": (472, 640),
-    "wardens2": (488, 640),
-    "tomb":     (456, 640),
-}
-
 # Block incoming hits grace periods (ticks).
 GRACE_ROOM_COMPLETE = 3
 GRACE_ROOM_LEAVE    = 5
 
-# View distance — set on room entry, reset on leave.
-# Boss arenas are large (Zebak is size 9 + 20-tile arena).
-# Extended view ensures the whole fight is visible.
-# Source: TOARaidArea.enter() + leave().
-VIEW_DISTANCE_ARENA  = 104   # Player.SCENE_DIAMETER — extended view
-VIEW_DISTANCE_NORMAL = 52    # Player.SMALL_VIEWPORT_RADIUS — default
+HONEY_LOCUST = 27351
 
-# Honey locust consolation on room reset (if not on_a_diet and
-# not raid failure).
-CONSOLATION_ITEM    = 27288     # Honey locust
-CONSOLATION_MIN     = 4
-CONSOLATION_MAX     = 6
+
+def honey_locusts(room_key):
+    return 8 if room_key == "crondis" else random.randint(4, 6)

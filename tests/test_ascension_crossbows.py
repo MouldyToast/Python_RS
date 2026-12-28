@@ -1,23 +1,16 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons.types import CombatState
 from api.combat.combat_manager.ranged_ammo import check_ammo
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, swing_ranged
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_QUIVER, WEARPOS_RIGHTHAND
 from api.combat.weapon_profile import bolt_effect_chance_multiplier
-from api.parsers.entity_defs import _parse_config_dump
 from content.combat.enchanted_bolts import BoltHit, roll_bolt_effect
+from tests.fixtures import WeaponTestCase
 
 
-class AscensionCrossbowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class AscensionCrossbowTests(WeaponTestCase):
     def test_range_and_ammunition_compatibility(self):
         session = SimpleNamespace(worn=[None] * 14, varps=Mock())
         session.worn[WEARPOS_RIGHTHAND] = (34681, 1)
@@ -67,7 +60,7 @@ class AscensionCrossbowTests(unittest.TestCase):
             patch("api.combat.combat_manager.ranged_ammo.random.randrange", return_value=1),
         ):
             self.assertTrue(swing_ranged(self.equipment, combat_defs, session, state, first, 100))
-            self.assertEqual(state.action_delay, 102)
+            self.assertEqual(session.action_delay, 102)
             self.assertIsNone(session.worn[WEARPOS_QUIVER])
             self.assertFalse(swing_ranged(self.equipment, combat_defs, session, state, second, 102))
             session.worn[WEARPOS_QUIVER] = (34684, 1)
@@ -92,7 +85,7 @@ class AscensionCrossbowTests(unittest.TestCase):
             patch(f"{module}.random.randint", side_effect=lambda low, high: high),
             patch(f"{module}._send_npc_spotanim") as graphic,
             patch(f"{module}._synth_sound"),
-            patch(f"{module}._heal") as heal,
+            patch(f"{module}.heal_hitpoints") as heal,
         ):
             self.assertEqual(roll(34696), BoltHit(23))
             graphic.assert_called_once_with(session, 1, 758)

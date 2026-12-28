@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from api.sailing.boat_scene import send_we_zone_block
-from content.interfaces.logout_tab import LogoutTabPlugin
+from engine.process.player_logout_process import PlayerLogoutProcess
 from net.player_info import build_tick_packets
 from net.protocol_defs_r243 import ServerProt
 
@@ -30,29 +30,14 @@ class SessionPackets(unittest.TestCase):
     def tick(self, **options):
         return build_tick_packets(self.writer, self.state, 3200, 3201, level=2, **options)
 
-    def test_logout_buttons_combat_boundary_and_delivery(self):
-        bus = Mock()
-        server = Mock(tick=25)
-        LogoutTabPlugin().startup(bus, server)
-        handlers = {call.args[1]: call.args[2] for call in bus.subscribe.call_args_list}
-        for key in (182 << 16 | 8, 69 << 16 | 25):
-            handler = handlers[key]
-            server.tick = 25
-            with patch("content.interfaces.logout_tab.mes") as blocked:
-                handler(self.session, 1)
-                blocked.assert_called_once()
-            server.tick = 26
-            handler(self.session, 2)
-            handler(self.session, 1, sub=0)
-            self.assertFalse(self.sent)
-            server.logout_process.queue_logout.assert_not_called()
-            handler(self.session, 1)
-            self.assertEqual(self.sent, [(85, b"")])
-            self.session.writer.write.assert_called_once_with(b"\x55")
-            server.logout_process.queue_logout.assert_called_once_with(self.session, reason="logout")
-            self.sent.clear()
-            self.session.writer.reset_mock()
-            server.reset_mock()
+    def test_manual_logout_delivery_before_transport_close(self):
+        self.session.logged_in = True
+        process = PlayerLogoutProcess({}, Mock())
+        process.request_logout(self.session, 26)
+        process.request_logout(self.session, 26)
+        self.assertEqual(self.sent, [(85, b"")])
+        self.session.writer.write.assert_called_once_with(b"\x55")
+        self.session.writer.close.assert_not_called()
 
     def test_immediate_block_restores_root_and_queues_observer_copy(self):
         boat = SimpleNamespace(events_pending=[])

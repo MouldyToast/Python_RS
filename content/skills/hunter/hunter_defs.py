@@ -150,7 +150,7 @@ class TrapKind:
 class PreyKind:
     """One catchable species for portable + deadfall traps.
 
-    key:           internal key; also the skilling-pet source string.
+    key:           internal key.
     npc_sym:       npc.sym of the roaming creature.
     trap:          "bird_snare" / "box_trap" / "deadfall".
     level:         Hunter level required (gates prey approach AND the
@@ -189,7 +189,7 @@ class PreyKind:
 class NetSpecies:
     """One net-trap species — tree family and prey unified (1:1).
 
-    key:          internal key; also the skilling-pet source string.
+    key:          internal key.
     npc_sym:      npc.sym of the roaming salamander.
     level:        Hunter level required (lay gate AND prey gate).
     never_fail:   level at which the catch chance hits 1.0.
@@ -221,7 +221,7 @@ class PitPrey:
     """One pitfall species — the big cats (Zenyte TrapPrey PITFALL
     rows + FlyingCreatureProjectile pairs).
 
-    key:           internal key; also the skilling-pet source string.
+    key:           internal key.
     npc_sym:       npc.sym of the roaming beast (op1=Tease, size 2).
     level:         Hunter level gating the CATCH roll only — teasing
                    works at any level, and an under-levelled roll

@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import config
+import main
 from tools import browser_test_config
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
@@ -21,21 +23,67 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
     def test_cache_discovery_requires_dat2_and_honours_explicit_path(self):
         with TemporaryDirectory() as directory, patch.dict("os.environ", PYTHON_RS_TEST_CACHE=""):
             root = Path(directory)
-            cache = root / ".runelite-offline" / "cache"
+            cache = root / "cache"
             cache.mkdir(parents=True)
-            with patch.multiple(browser_test_config, __file__=str(root / "tools" / "test.py"),
-                                RUNELITE_HOME=root, DATA_DIR=root):
+            fallback = root / "data" / "cache"
+            fallback.mkdir(parents=True)
+            with patch.multiple(config, CACHE_DIR=cache, DATA_DIR=fallback.parent):
+                self.assertEqual(config.default_cache_dir(), cache)
                 self.assertIsNone(browser_test_config.find_test_cache())
+                (fallback / "main_file_cache.dat2").touch()
+                self.assertEqual(browser_test_config.find_test_cache(), fallback)
                 (cache / "main_file_cache.dat2").touch()
                 self.assertEqual(browser_test_config.find_test_cache(), cache)
                 override = root / "explicit"
                 with patch.dict("os.environ", PYTHON_RS_TEST_CACHE=str(override)):
                     self.assertEqual(browser_test_config.find_test_cache(), override)
 
+    def test_web_default_and_override_from_another_directory(self):
+        from contextlib import chdir
+        from web import export_scene
+
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(config.CACHE_DIR, root / "cache")
+        with TemporaryDirectory() as directory, chdir(directory), patch.object(config, "DATA_DIR", Path(directory)):
+            for args, expected in (([], root / "cache"), (["--cache", "explicit"], Path("explicit"))):
+                with (
+                    self.subTest(args=args), patch("sys.argv", ["web", *args]),
+                    patch.object(launcher, "run", new_callable=AsyncMock) as run,
+                    patch.object(launcher, "setup_logging"),
+                ):
+                    launcher.main()
+                    self.assertEqual(run.await_args.args[0], expected if args else None)
+                with (
+                    patch("sys.argv", ["export", "--output", "out", *args]),
+                    patch.object(export_scene, "export", return_value=0) as export,
+                    patch("builtins.print"),
+                ):
+                    export_scene.main()
+                    self.assertEqual(export.call_args.args[0], expected)
+
+    def test_native_default_and_override(self):
+        with (
+            patch.object(main, "create_directories"), patch.object(main, "setup_logging"),
+            patch.object(main, "prepare_cache", return_value=Path("ready")) as prepare,
+            patch.object(main, "start_server", new_callable=AsyncMock, return_value=False) as start,
+        ):
+            for path in (None, "explicit"):
+                with self.subTest(path=path), patch("asyncio.set_event_loop"):
+                    main.run_server(path)
+                    prepare.assert_called_with(path)
+                    start.assert_awaited_with("ready", config.CURRENT_REVISION)
+
+    async def test_placeholder_does_not_start_native_services(self):
+        with TemporaryDirectory() as directory, patch.object(main, "load_or_generate_rsa_key") as key:
+            with self.assertLogs("rsprox.main", "ERROR") as errors:
+                self.assertFalse(await main.start_server(directory))
+            self.assertIn("main_file_cache.dat2", errors.output[0])
+            key.assert_not_called()
+
     async def test_invalid_cache_never_starts_native_listener(self):
         with (
             patch.object(launcher, "create_directories"),
-            patch.object(launcher, "validate_cache_directory", side_effect=ValueError("wrong cache")),
+            patch.object(launcher, "prepare_cache", side_effect=ValueError("wrong cache")),
             patch.object(launcher, "start_server", new_callable=AsyncMock) as start_server,
         ):
             with self.assertRaisesRegex(ValueError, "wrong cache"):
@@ -46,11 +94,12 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
         stages = []
         server = SimpleNamespace(
             port=43594, rsa_key=object(), stop=AsyncMock(),
-            game=SimpleNamespace(_players={}, account_saving_service=Mock()),
+            game=Mock(),
         )
 
         def prepare(cache):
             stages.append("cache")
+            return cache
 
         async def start(cache):
             stages.append("native")
@@ -64,7 +113,7 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(launcher, "create_directories"),
-            patch.object(launcher, "validate_cache_directory", side_effect=prepare),
+            patch.object(launcher, "prepare_cache", side_effect=prepare),
             patch.object(launcher, "start_server", side_effect=start),
             patch.object(launcher, "serve_browser", browser),
             patch.object(launcher, "get_modulus_hex", return_value="1234"),
@@ -153,6 +202,10 @@ class BrowserCacheStartupTests(unittest.IsolatedAsyncioTestCase):
         ]
         for agent, isolated in (("Chrome/158.0", True), ("Version/17 Safari/605.1", False)):
             with urlopen(Request(origin + "/", headers={"User-Agent": agent}), timeout=5) as response:
+                policy = response.headers["Content-Security-Policy"]
+                self.assertIn("img-src 'self' blob: data:;", policy)
+                self.assertEqual(policy.count("blob:"), 1)
+                self.assertIn("object-src 'none';", policy)
                 self.assertEqual(response.headers.get("Cross-Origin-Opener-Policy"), "same-origin")
                 self.assertEqual(response.headers.get("Cross-Origin-Embedder-Policy") == "require-corp", isolated)
         loaded = set()

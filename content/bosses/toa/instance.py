@@ -1,96 +1,63 @@
-"""
-content/bosses/toa/instance.py — Tombs of Amascut raid controller.
-
-The controller owns room transitions, raid state, interactions, and puzzles.
-Each boss spec defines how that boss fights.
-
-Sitting 1: skeleton — lobby entry, Nexus doors, room transitions.
-Sitting 2: Crondis puzzle — palm tree spawning, watering interaction,
-           puzzle completion gate, continue to Zebak.
-
-Architecture (non-negotiable):
-  instance_manager.py, instance_settings.py, instance_session.py are
-  NEVER modified for content. This file is self-contained. The controller
-  patches session.spec fields directly before/after calling swap_region().
-"""
-from api.player_output.output import _flush_varps, _send
 import logging
+import random
 
+from engine.game.npc_display import face_entity, show_sequence
+from api.account.character.persistence_registry import PersistenceSegment
+from api.bank.bank_storage import MAX_STACK_SIZE
+from api.combat.combat_commons.combat_effects import replace_active_prayers
+from api.combat.hit.player_hit_processor import apply_typeless_hit
 from api.config import refs
+from api.grand_exchange.ge_price_manager import get_guide_price
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from content.bosses.toa import toa_party
-from content.bosses.toa import toa_scaling
-from content.bosses.toa import toa_mechanics
+from api.inv_plugin.inventory_api import inv_add_or_drop
+from api.inv_plugin.combat_equipment_ops import after_equipment_change
+from api.mechanics.service_payment import pay_split_fee
+from api.mechanics.toxins.player_poison import HITMARK_POISON, cure_poison, try_poison
+from api.player.worn.equipment_checks import held_item
+from api.player_output.dialogs import choice_dialog, mesbox
+from api.player_output.interfaces import IfEvent
+from api.player_output.map_effects import spotanim_map_for
+from api.player_output.output import _flush_varps, _send
+from api.script.script_dsl import on_inventory_button, on_modal_button, on_op_loc
+from api.stats.player_regen import SPEC_REGEN_INTERVAL, reset_stat_timers
+from api.stats.stats import STAT_HITPOINTS, base_level, heal_hitpoints, set_current_level
+from api.player_output.ui_api import (
+    OVERLAY_ATMOSPHERE, if_close_overlay, if_close_modals, if_close_sub, if_open_main_modal, if_open_overlay, if_set_events,
+    mes, run_client_script, translate_target,
+)
+from content.bosses.toa import (
+    crondis_container, crondis_palm, crondis_waterfalls, het_seal,
+    toa_mechanics, toa_party, toa_scaling, wardens,
+)
+from content.bosses.toa.crondis_acid import CrondisAcid
+from content.bosses.toa.crondis_crocodiles import CROCODILE, CrondisCrocodiles
+from content.bosses.toa.crondis_hazards import CrondisHazards
+from content.bosses.toa.crondis_palm import CrondisPalm
+from content.bosses.toa.crondis_spears import CrondisSpears
+from content.bosses.toa.encounter import Encounter
+from content.bosses.toa.nexus import build_nexus
+from content.bosses.toa.toa_travel import FADE, RaidTravel, fade_move
+from content.consumables.consumable_defs import POTIONS
+from engine.game.inv import (
+    INV_GRAVESTONE, Inv, InventoryTargets, _get_inv, get_inv, inv_add, inv_count,
+    inv_remove, inv_send,
+)
+from engine.game.item import item_meta
+from engine.game.teleport import register_teleport_validator
+from net.interface_codecs import pack_combined
 
 logger = logging.getLogger("rsprox.content.bosses.toa")
 
 
-# ======================================================================
-# Room definitions (static data, not in the settings registry)
-# ======================================================================
+def inside_tombs(x, z, level):
+    return 3520 <= x <= 3967 and 5120 <= z <= 5439 and 0 <= level <= 3
 
-class Room:
-    __slots__ = ("region", "enter", "bosses", "exit_locs", "continue_locs",
-                 "src_levels")
-    def __init__(self, region, enter, bosses=None,
-                 exit_locs=None, continue_locs=None, src_levels=None):
-        self.region = region        # mapsquare region ID
-        self.enter = enter          # STATIC (x, z) inside the source block
-        self.bosses = bosses or []  # npc type_ids that count as boss kills
-        self.exit_locs = exit_locs or []      # loc IDs: Leave → Nexus
-        self.continue_locs = continue_locs or []  # loc IDs: puzzle → boss
-        self.src_levels = src_levels or [0, 1]  # ToA rooms need both levels
 
-ROOMS = {
-    # --- Nexus (hub) ---
-    "nexus":    Room(14160, (3552, 5152), src_levels=[0, 1]),
-
-    # --- Crondis path ---
-    "crondis":  Room(15698, (3955, 5280),
-                     exit_locs=[45453],          # toa_crondis_exit
-                     continue_locs=[45397]),     # toa_path_crondis_continue
-    "zebak":    Room([15444, 15700], (3960, 5408), bosses=[11730, 11732],
-                     exit_locs=[45543]),          # toa_zebak_exit
-
-    # --- Scabaras path ---
-    "scabaras": Room(14162, (3522, 5280),
-                     continue_locs=[45337]),     # toa_scabaras_continue
-    "kephri":   Room(14164, (3534, 5408), bosses=[11719, 11720, 11721]),
-
-    # --- Apmeken path ---
-    "apmeken":  Room(15186, (3792, 5280),
-                     continue_locs=[45500]),     # toa_path_apmeken_continue
-    "baba":     Room(15188, (3808, 5408), bosses=[11778]),
-
-    # --- Het path ---
-    "het":      Room(14674, (3698, 5280)),
-    "akkha":    Room(14676, (3680, 5408), bosses=[11789, 11790, 11791, 11792]),
-
-    # --- Wardens ---
-    "wardens1": Room(15184, (3808, 5152), bosses=[11751, 11752],
-                     exit_locs=[45129]),          # toa_door_exit_wardens
-    "wardens2": Room(15696, (3936, 5152)),
-
-    # --- Tomb (vault / loot room) ---
-    "tomb":     Room(14672, (3680, 5152)),
-}
-
-# Puzzle → boss room mapping (puzzle complete → swap to boss)
-PUZZLE_TO_BOSS = {
-    "crondis": "zebak",
-    "scabaras": "kephri",
-    "apmeken": "baba",
-    "het": "akkha",
-}
-
-# Path key → which puzzle room starts it
-PATH_ROOMS = {
-    "crondis": "crondis",
-    "scabaras": "scabaras",
-    "apmeken": "apmeken",
-    "het": "het",
-}
+def scene_base(x, z):
+    if (x >> 6, z >> 6) == (55, 82):
+        return 3504, 5232
+    return None
 
 
 # ======================================================================
@@ -103,218 +70,11 @@ LOC_LOBBY_ENTRY = 46089             # toa_lobby_raid_entry
 # Grouping Obelisk — opens the party finder (46069 is the no-op variant)
 LOC_GROUPING_OBELISK = 46068        # toa_grouping_board
 
-# Nexus path doors — each path has 3 variants (open / unselected / closed)
-LOC_SCABARAS_DOOR       = 46155     # toa_nexus_scabaras_door
-LOC_SCABARAS_UNSELECTED = 46156     # toa_nexus_scabaras_door_unselected
-LOC_APMEKEN_DOOR        = 46158     # toa_nexus_apmeken_door
-LOC_APMEKEN_UNSELECTED  = 46159     # toa_nexus_apmeken_door_unselected
-LOC_CRONDIS_DOOR        = 46161     # toa_nexus_crondis_door
-LOC_CRONDIS_UNSELECTED  = 46162     # toa_nexus_crondis_door_unselected
-LOC_HET_DOOR            = 46164     # toa_nexus_het_door
-LOC_HET_UNSELECTED      = 46165     # toa_nexus_het_door_unselected
-LOC_WARDENS_DOOR        = 46167     # toa_nexus_wardens_door
-LOC_WARDENS_OPEN        = 46168     # toa_nexus_wardens_door_open
-
-# Door loc → path key
-DOOR_TO_PATH = {
-    LOC_CRONDIS_DOOR: "crondis",
-    LOC_CRONDIS_UNSELECTED: "crondis",
-    LOC_SCABARAS_DOOR: "scabaras",
-    LOC_SCABARAS_UNSELECTED: "scabaras",
-    LOC_APMEKEN_DOOR: "apmeken",
-    LOC_APMEKEN_UNSELECTED: "apmeken",
-    LOC_HET_DOOR: "het",
-    LOC_HET_UNSELECTED: "het",
-}
-
-# Generic in-room transition locs (used by rooms without their own)
-LOC_ROOM_EXIT     = 45128           # toa_door_exit
-LOC_ROOM_CONTINUE = 45131           # toa_door_continue
-
-# Zebak entrance corridor → boss arena transition
-LOC_ZEBAK_TELEPORT = 45506          # zebak_teleport ("Teleport crystal", op1=Use)
-ZEBAK_ARENA = (3936, 5408)          # boss arena center (crystal destination)
-
-# Boss teleport crystals — one in each boss room's entrance corridor
-LOC_KEPHRI_CRYSTAL   = 45505        # kephri_teleport
-LOC_BABA_CRYSTAL     = 45754        # baba_teleport
-LOC_AKKHA_CRYSTAL    = 45866        # akkha_teleport
-LOC_WARDENS_CRYSTAL  = 45579        # wardens_teleport
-LOC_CONTINUE_CRYSTAL = 45137        # toa_teleport_crystal_continue (generic)
-LOC_WARDENS_CONTINUE = 45138        # toa_teleport_crystal_continue_wardens
-
-# Crystal loc → boss room key mapping
-CRYSTAL_TO_ROOM = {
-    LOC_ZEBAK_TELEPORT:  "zebak",
-    LOC_KEPHRI_CRYSTAL:  "kephri",
-    LOC_BABA_CRYSTAL:    "baba",
-    LOC_AKKHA_CRYSTAL:   "akkha",
-    LOC_WARDENS_CRYSTAL: "wardens1",
-    LOC_WARDENS_CONTINUE: "wardens1",
-}
-
-# All exit loc IDs across all rooms (generic + per-room)
-ALL_EXIT_LOCS = {
-    45128,  # toa_door_exit (generic)
-    45130,  # toa_door_exit_small
-    45453,  # toa_crondis_exit
-    45543,  # toa_zebak_exit
-    45129,  # toa_door_exit_wardens
-}
-
-# All continue loc IDs (generic + per-room)
-ALL_CONTINUE_LOCS = {
-    45131,  # toa_door_continue (generic)
-    45397,  # toa_path_crondis_continue
-    45337,  # toa_scabaras_continue
-    45500,  # toa_path_apmeken_continue
-}
-
-# Barrier — blockwalk=yes 1x1 loc, op1=Pass. Divides rooms into sections.
-LOC_BARRIER = 45135                 # toa_path_barrier
-
-
 # ======================================================================
 # Coordinates
 # ======================================================================
 
-NEXUS_ENTER = (3552, 5152)          # Nexus center tile
 LOBBY_EXIT  = (3359, 9113, 0)       # overworld, near lobby entry loc
-
-
-# ======================================================================
-# Varp IDs for minimum HUD stability
-# ======================================================================
-
-# HUD CS2 scripts redraw on vartransmit of varps 3588-3592.
-# Sending zeroes prevents client errors. Full wiring is sitting 8.
-TOA_TRANSMIT_VARPS = [
-    refs.varps.toa_temp_transmit_1,
-    refs.varps.toa_temp_transmit_2,
-    refs.varps.toa_temp_transmit_3,
-    refs.varps.toa_temp_transmit_4,
-    refs.varps.toa_temp_transmit_5,
-]
-
-
-# ======================================================================
-# Crondis puzzle constants (CrondisPuzzleDetector.java + dump.npc)
-# ======================================================================
-
-# Palm tree NPC IDs — 5 visual stages of the same tree.
-# 11700-11703 have op1=Water.  11704 has no ops (fully watered).
-PALM_STAGES = [11700, 11701, 11702, 11703, 11704]
-PALM_WATERED = 11704                # final stage = puzzle complete
-PALM_WATERABLE = set(PALM_STAGES[:4])
-
-# Spawn coord: size-5 NPC at region-local (30, 30).
-# Region 15698 base = (3904, 5248) → static (3934, 5278).
-PALM_SPAWN = (3934, 5278)
-
-# --- Water loop (CrondisPuzzleDetector.java + dump.obj/dump.loc) ---
-CRONDIS_CONTAINER = 27295           # toa_crondis_water_container
-                                    # (op3=Take, iop1=Check, iop2=Empty)
-CRONDIS_WATERFALLS = (45398, 45399) # toa_crondis_water_source (+dry),
-                                    # both op1=Fill
-CRONDIS_FILL_AMOUNT = 100           # one container holds 100 units
-CRONDIS_WATER_BASE = 175            # tree needs 175 + 125/extra player
-CRONDIS_WATER_PER_EXTRA = 125
-ANIM_WATER_PALM = 827               # player watering animation
-HITMARK_WATER_UP = 11               # water absorbed (green splat)
-HITMARK_WATER_DOWN = 15             # water lost (croc eating)
-
-# Container ground spawns — live positions (verified in-game):
-# one north and one south of the palm.
-CRONDIS_CONTAINER_SPAWNS = [
-    (3938, 5287), (3934, 5273),
-]
-
-# --- Crocodiles (11705: HP=30, size=2, op2=Attack) ---
-CRONDIS_CROC = 11705
-CROC_SPAWN_TILES = [(3923, 5272), (3048, 5272)]  # corridor mouths;
-                                                 # adjust after testing
-CROC_SPAWN_INTERVAL = 27            # ticks between spawn attempts
-CROC_MAX_ALIVE = 2
-CROC_EAT_INTERVAL = 3               # ticks between bites when adjacent
-CROC_EAT_AMOUNT = 8                 # water drained per bite
-
-# --- Spear traps (dump.loc + seq.sym) ---
-LOC_ROW_TRAP        = 45415         # statue, width=2, blockwalk
-LOC_ROW_TRAP_FIRE   = 45416         # spear hit strip, width=3, walkable
-LOC_COLUMN_TRAP     = 45414         # column statue, length=2
-ANIM_TRAP_ACTIVATE  = 9563          # crondis_spear_trap_activate
-ANIM_TRAP_SPEAR     = 9565          # crondis_spear_trap_spear02 —
-                                    # 12 frames: fluid glide out +
-                                    # rapid 8-frame retract (9564 is
-                                    # the 3-frame teleport version)
-ANIM_TRAP_IDLE      = 9562          # crondis_spear_trap_idle (mouth
-                                    # shut) — used to snap-close the
-                                    # statue after the retract
-ANIM_COLUMN_TRAP    = 9547          # crondis_column_trap_anim
-# ── Trap firing patterns (transcribed from live video) ─────────────
-# Per corridor: a repeating timeline anchored to room entry.
-#   cycle: pattern length in ticks (1 tick = 0.6s of video)
-#   steps: (tick_offset, [statue indices]) — the offset is when the
-#          statue BEGINS its fire animation (wind-up start).  Same
-#          offset = simultaneous; the spear/damage choreography
-#          follows automatically.
-# Statue indices come from the "trap map" log lines printed on room
-# entry (ordered entrance→waterfall).  Corridors without an entry use
-# "default".  All four corridors evaluate concurrently.
-# Indices 0-4 = left wall entrance→waterfall,
-# 5-9 = right wall entrance→waterfall (side-major ordering).
-
-# NE/NW: pairs ripple entrance→waterfall together.
-_RIPPLE = {"cycle": 9, "steps": [
-    (0, [0, 5]),        # entrance pair fires together
-    (1, [1, 6]),
-    (2, [2, 7]),
-    (3, [3, 8]),
-    (4, [4, 9]),        # waterfall pair; 4 quiet ticks then repeat
-]}
-
-# SW: burst pattern — 3 groups, thicker middle band.
-_SW_BURST = {"cycle": 9, "steps": [
-    (0, [0, 5, 6]),
-    (1, [1, 2, 7, 8]),
-    (2, [3, 4, 9]),
-]}
-
-# SE: converging — left ripples entrance→waterfall,
-# right ripples waterfall→entrance, meeting in the middle.
-# TODO: confirm from video — adjust if the pairing is off.
-_SE_CONVERGE = {"cycle": 9, "steps": [
-    (0, [0, 9]),        # L entrance + R waterfall
-    (1, [1, 8]),
-    (2, [2, 7]),        # middle pair
-    (3, [3, 6]),
-    (4, [4, 5]),        # L waterfall + R entrance
-]}
-
-CRONDIS_TRAP_PATTERNS = {
-    "default": _RIPPLE,
-    "sw": _SW_BURST,
-    "se": _SE_CONVERGE,
-    "nw": _RIPPLE,
-    "ne": _RIPPLE,
-}
-
-# Phase offset per corridor (ticks ahead of the global clock).
-# All four run the same _RIPPLE pattern but start at different
-# points in the cycle.  Offset 0 = no shift; higher = fires earlier.
-# ── Fill these in from video.  NW looks ~2 ticks ahead of NE. ──
-CRONDIS_TRAP_PHASES = {
-    "ne": 0,            # reference corner
-    "nw": 2,            # fires 2 ticks earlier than NE
-    "se": 0,            # TODO: measure from video
-    "sw": 2,            # TODO: measure from video
-}
-TRAP_WINDUP_TICKS   = 3             # anim 9563 frames 1-12 = 90 cs of
-                                    # wind-up before the strike pose
-TRAP_HIT_DELAY      = 1             # spear thrust → damage
-SPEAR_VISIBLE_TICKS = 3             # anim 9564 = 90 client-ticks (1.8s)
-TRAP_DAMAGE_MIN     = 4             # tune — detector has no numbers
-TRAP_DAMAGE_MAX     = 9
 
 
 # ======================================================================
@@ -327,12 +87,8 @@ ZEBAK_ENRAGED  = 11732              # toa_zebak_enraged
 ZEBAK_DEAD     = 11733              # toa_zebak_dead
 ZEBAK_BOSS_IDS = {ZEBAK_NORMAL, ZEBAK_ENRAGED}
 
-# Spawn coord: size-9 NPC, region 15700 base = (3904, 5376).
-# Region-local (28, 28) → static (3932, 5404).
-# Centered in the arena — adjust after in-game testing.
 ZEBAK_SPAWN = (3918, 5404)
 
-# In the constants block, after ZEBAK_SPAWN
 ZEBAK_TAIL_SPAWN = (3909, 5404)   # ~8 tiles west of body
 
 # Path that Zebak's death clears
@@ -350,7 +106,7 @@ ZEBAK_WAVE         = 11738      # tidal wave NPC, size=1
 
 # --- Acid pool locs (dynamic LOC_ADD during vomit phase) ---
 ZEBAK_VOMIT_LOCS = [45570, 45571, 45572, 45573, 45574, 45575, 45576]
-VOMIT_SHAPE = 10                # ground_decor
+VOMIT_SHAPE = 10
 VOMIT_ANGLE = 0
 
 # --- Anims (toa_seq_symbols.txt) ---
@@ -391,12 +147,9 @@ ROAR_REACTION_TICKS = 8        # ticks between landing and roar shockwave
 ROAR_ACID_COUNT     = 12       # acid tiles per vomit volley
 ROAR_BOULDER_COUNT  = 3        # boulders spawned per volley
 ROAR_JUG_COUNT      = 2        # jugs spawned per volley
-ROAR_DAMAGE         = 60       # typeless if not behind boulder when roar hits
-ROAR_SAFE_DIST      = 3        # tiles from boulder center = safe
-
-# --- Acid pool tuning ---
-ACID_DAMAGE        = 6         # per acid tick
-ACID_TICK_INTERVAL = 2         # every N zebak ticks
+ROAR_SAFE_DIST = 3
+ACID_TICK_INTERVAL = 2
+ACID_POISON_SEVERITY = 10
 
 # --- Jug tuning ---
 JUG_CLEAR_RADIUS   = 2         # 5×5 = center ± 2
@@ -442,81 +195,255 @@ JUG_POSITIONS = [
 
 register_settings(InstanceSettings(
     key="toa",
-    region_ids=[14160],             # initial room = Nexus
-    enter_coord=NEXUS_ENTER,
+    boundary=inside_tombs,
+    pinned_base=scene_base,
+    enter_coord=toa_scaling.ENTRY_SPAWNS["nexus"][:2],
     exit_coord=LOBBY_EXIT,
     fee=0,
     max_players=8,
     multiway=True,
     destroy_when_empty=True,
-    boss_npcs=[],                   # patched per room by controller
-    npc_spawns=[],                  # patched per room by controller
-    spawn_on_first_join=False,
     boss_name="Tombs of Amascut",
-    description="An ancient tomb beneath the Jaltevas Pyramid.",
     enter_objects=(LOC_LOBBY_ENTRY,),
     exit_objects=(),                 # exit handled by in-room loc wiring
 ))
 
 
-# ======================================================================
-# Controller
-# ======================================================================
+RAID_RESPAWN_DELAY = 7
+WIPE_CHECK_DELAY = 2
+WIPE_RESTORE_DELAY = 3
+
+
+HET_MIRROR = 27296
+APMEKEN_POTION = 27297
+SUPPLY_BAG = 27314
+SUPPLY_BAG_INV = 810
+RAID_ITEMS = {
+    crondis_container.CONTAINER, HET_MIRROR, APMEKEN_POTION, SUPPLY_BAG, toa_scaling.HONEY_LOCUST,
+    *(item for potion in POTIONS if potion.gate == "toa" for item in potion.ids),
+}
+
+GHOST_TABS = {
+    refs.interfaces.inventory: refs.components.toplevel_osrs_stretch_side3,
+    refs.interfaces.wornitems: refs.components.toplevel_osrs_stretch_side4,
+}
+
+
+PROTECT_ITEM = 4112
+BONDS = {13190, 13192}
+ULTIMATE_IRONMAN = 2
+
+
+class ToaRetrieval(PersistenceSegment):
+    key = "toa_retrieval_locked"
+    INTERFACE = refs.interfaces.gravestone_retrieval
+    ITEMS = (INTERFACE, 3)
+
+    def __init__(self, bus, server):
+        self.server = server
+        server.persistence_registry.register(self)
+        on_op_loc(bus, 1, 46078, self.open)
+        modal = (self.INTERFACE,)
+        on_inventory_button(bus, self.ITEMS, modal, self.displayed_chest, self.item_op, ops=(2, 9, 10))
+        on_modal_button(bus, (self.INTERFACE, 6), modal, self.unlock_or_collect,
+                        guard=self.displayed_chest, with_data=True)
+        on_modal_button(bus, (self.INTERFACE, 10), modal, self.confirm_discard,
+                        guard=self.displayed_chest, with_data=True)
+        bus.subscribe_unbound("player_death_finish", self.on_death)
+
+    def save(self, session):
+        return getattr(session, self.key, False) or None
+
+    def load(self, session, data):
+        session.toa_retrieval_locked = bool(data)
+
+    def price(self, item):
+        return get_guide_price(item[0], self.server.obj_types)
+
+    def fee(self, player, chest):
+        total = 0
+        for item in chest:
+            if not item:
+                continue
+            value = self.price(item) * item[1]
+            if value >= 10_000_000:
+                total += 100_000
+            elif value >= 1_000_000:
+                total += 10_000
+            elif value >= 100_000:
+                total += 1_000
+        total = min(total, 500_000)
+        mode = player.varps.get_varbit(refs.varbits.ironman)
+        return total if mode in (0, ULTIMATE_IRONMAN) else total // 2
+
+    def store(self, player, protect_item, logout):
+        inv = _get_inv(player)
+        worn = player.worn
+        carried = [item for item in inv if item]
+        carried.extend(held_item(item) for item in worn if item)
+        definitions = self.server.obj_types or {}
+        if any(item[0] not in definitions for item in carried):
+            logger.warning("Missing item definition during Tombs retrieval for %s", player.username)
+            return
+        keep = 4 if protect_item else 3
+        if player.varps.get_varbit(refs.varbits.ironman) == ULTIMATE_IRONMAN:
+            keep = 0
+        protected = [item for item in carried if item[0] in BONDS]
+        normal = sorted((item for item in carried if item[0] not in BONDS),
+                        key=self.price, reverse=True)
+        kept = protected + normal[:keep]
+        lost = normal[keep:]
+        lost.sort(key=lambda item: not definitions[item[0]].tradeable)
+        chest = get_inv(player, INV_GRAVESTONE)
+        if len(kept) > len(inv):
+            return
+        pending = Inv(INV_GRAVESTONE, len(chest))
+        for item in lost:
+            obj_id, count = item
+            if inv_count(pending, obj_id) + count > MAX_STACK_SIZE:
+                return
+            if inv_add(pending, self.server, obj_id, count, meta=item_meta(item)) != count:
+                return
+        player.toa_retrieval_locked = self.fee(player, pending) > 0
+        chest[:] = pending
+        inv[:] = kept + [None] * (len(inv) - len(kept))
+        equipped = not worn.is_empty()
+        worn.clear()
+        if logout:
+            return
+        if equipped:
+            after_equipment_change(self.server.combat_system.equip_ctx, player)
+        else:
+            inv_send(player, inv)
+        if lost:
+            mes(player, "A magical chest has retrieved some of your items. You can collect them "
+                "from it in the Tombs of Amascut lobby.")
+
+    def on_death(self, session):
+        if INV_GRAVESTONE in session.invs and session.combat.death_override is None:
+            session.invs[INV_GRAVESTONE].clear()
+            session.toa_retrieval_locked = False
+
+    def displayed_chest(self, session):
+        chest = session.invs.get(INV_GRAVESTONE)
+        if chest is session.main_modal_data:
+            return chest
+
+    def display_fee(self, session, fee):
+        session.toa_retrieval_locked = fee > 0
+        run_client_script(session, 3478, fee, 0)
+        session.varps.set_varp(refs.varps.if1, 39 if fee else 38)
+        session.varps.set_varp(refs.varps.if2, 0)
+        session.varps.set_varp(refs.varps.if3, 0)
+        _flush_varps(session)
+
+    def open(self, session, **_):
+        chest = session.invs.get(INV_GRAVESTONE)
+        if not chest or chest.is_empty():
+            mesbox(session, "There is nothing to collect.", None)
+            return
+        definitions = self.server.obj_types or {}
+        if any(item and item[0] not in definitions for item in chest):
+            mes(session, "The retrieval service is temporarily unavailable.")
+            return
+        fee = self.fee(session, chest) if getattr(session, "toa_retrieval_locked", False) else 0
+        self.display_fee(session, fee)
+        if_open_main_modal(session, self.INTERFACE, inventory=chest)
+        if_set_events(session, self.ITEMS, 0, len(chest) - 1, IfEvent.Op2 | IfEvent.Op9 | IfEvent.Op10)
+
+    def unlock_or_collect(self, session, chest, op):
+        if chest.is_empty():
+            return
+        if not getattr(session, "toa_retrieval_locked", False):
+            self.collect(session, chest)
+            return
+        fee = self.fee(session, chest)
+        carried = pay_split_fee(session, fee)
+        if carried is None:
+            mes(session, f"You need at least {fee:,} coins to unlock your retrieval service.")
+            return
+        if carried:
+            inv_send(session, _get_inv(session))
+        self.display_fee(session, 0)
+        mes(session, "You've unlocked the contents of the retrieval service.")
+
+    def item_op(self, session, op, sub):
+        chest = session.main_modal_data
+        item = chest[sub]
+        obj_id, count = item
+        if op == 2:
+            if getattr(session, "toa_retrieval_locked", False):
+                mes(session, "You need to unlock your retrieval service first.")
+            else:
+                self.collect(session, chest, obj_id)
+        elif op == 9:
+            obj = self.server.obj_types.get(obj_id)
+            if obj and obj.tradeable:
+                mes(session, f"The value of {obj.name} x {count} is {self.price(item) * count:,} coins.")
+            else:
+                mes(session, "This item is untradeable.")
+        elif op == 10:
+            obj = self.server.entity_defs.objs.get(obj_id)
+            mes(session, obj.desc if obj and obj.desc else "It's an item.")
+
+    def collect(self, session, chest, selected=None):
+        inv = _get_inv(session)
+        for slot, item in enumerate(chest):
+            if item is None:
+                continue
+            obj_id, count = item
+            if ((selected is not None and obj_id != selected)
+                    or inv_count(inv, obj_id) + count > MAX_STACK_SIZE):
+                continue
+            moved = inv_add(inv, self.server, obj_id, count, meta=item_meta(item))
+            if moved:
+                inv_remove(chest, obj_id, moved, slot=slot)
+        chest.compact()
+        inv_send(session, inv)
+        if not chest.is_empty():
+            inv_send(session, chest)
+            if selected is None:
+                mes(session, "Not enough space in your inventory to reclaim all of the items.")
+        else:
+            if_close_modals(session)
+            mes(session, "You reclaim all of your items from the retrieval service.")
+
+    def confirm_discard(self, session, chest, op):
+        contents = InventoryTargets(chest)
+        if not contents.slots:
+            return
+        if_close_modals(session)
+
+        def confirm(pick):
+            if not contents.is_current(session):
+                return
+            if pick == 1:
+                chest.clear()
+                session.toa_retrieval_locked = False
+                mes(session, "All the contents of the retrieval service have been discarded.")
+            else:
+                self.open(session)
+
+        choice_dialog(session, "Are you sure you wish to discard all the items?",
+                      ["Yes, discard them all.", "No, keep them."], confirm)
+
 
 class ToaInstanceScript(InstanceScript):
     key = "toa"
 
     def configure(self, bus, server):
-        self._raids = {}            # inst_id -> raid state dict
-
-        # --- Nexus path doors ---
-        for loc_id in DOOR_TO_PATH:
-            bus.subscribe_if_absent("loc_op1", loc_id,
-                                    self._on_nexus_door)
-
-        # Wardens door (after all 4 paths cleared)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_DOOR,
-                                self._on_wardens_door)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_OPEN,
-                                self._on_wardens_door)
-
-        # --- In-room transitions (all known exit + continue locs) ---
-        for loc_id in ALL_EXIT_LOCS:
-            bus.subscribe_if_absent("loc_op1", loc_id,
-                                    self._on_room_exit)
-        for loc_id in ALL_CONTINUE_LOCS:
-            bus.subscribe_if_absent("loc_op1", loc_id,
-                                    self._on_room_continue)
-
-        # --- Barrier (Pass) ---
-        bus.subscribe_if_absent("loc_op1", LOC_BARRIER,
-                                self._on_barrier_pass)
-
-        # --- Per-room transition locs (teleport crystals) ---
-        bus.subscribe_if_absent("loc_op1", LOC_ZEBAK_TELEPORT,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_KEPHRI_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_BABA_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_AKKHA_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_CRYSTAL,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_WARDENS_CONTINUE,
-                                self._on_boss_crystal)
-        bus.subscribe_if_absent("loc_op1", LOC_CONTINUE_CRYSTAL,
-                                self._on_boss_crystal)
+        self.retrieval = ToaRetrieval(bus, server)
+        self.travel = RaidTravel(bus, self.manager, self._go_to_room, self.default_leave_flow,
+                                 self._start_challenge)
+        register_teleport_validator(toa_mechanics.teleport_refusal)
 
         # --- Party system (Grouping Obelisk + 772/774 dispatch) ---
-        toa_party.init(bus, server)
+        self.parties = toa_party.PartyHandlers(bus, server)
         bus.subscribe_if_absent("loc_op1", LOC_GROUPING_OBELISK,
                                 self._on_obelisk_click)
 
-        # --- NPC interactions ---
-        for npc_id in PALM_WATERABLE:
-            bus.subscribe_if_absent("npc_op1", npc_id,
-                                    self._on_water_palm)
+        het_seal.register(bus, self.travel.active_instance)
+        crondis_palm.register(bus, self.travel.active_instance, self._complete_crondis)
 
         # --- Zebak jug interactions (op1=Push, op3=Pull, op4=Hit) ---
         bus.subscribe_if_absent("npc_op1", ZEBAK_JUG,
@@ -532,624 +459,362 @@ class ToaInstanceScript(InstanceScript):
         bus.subscribe_if_absent("npc_op2", ZEBAK_JUG,
                                 self._on_jug_hit)
 
-        # --- Crondis water loop ---
-        for loc_id in CRONDIS_WATERFALLS:
-            bus.subscribe_if_absent("loc_op1", loc_id,
-                                    self._on_fill_container)
-        # Inventory item ops (bus-first hook published by
-        # handle_inventory_click before its equip/drop defaults):
-        # iop1 = Check, iop2 = Empty.
-        bus.subscribe_if_absent("held_op1", CRONDIS_CONTAINER,
-                                self._on_check_container)
-        bus.subscribe_if_absent("held_op2", CRONDIS_CONTAINER,
-                                self._on_empty_container)
+        crondis_waterfalls.register(bus, self.travel.active_instance)
+        crondis_container.register(bus, server, self.travel.active_instance)
 
-        # --- Bus events ---
         bus.subscribe_unbound("instance_started", self._on_started)
         bus.subscribe_unbound("instance_ended", self._on_ended)
         bus.subscribe_unbound("instance_player_leave", self._on_player_leave)
         bus.subscribe_unbound("npc_death", self._on_npc_death)
-        bus.subscribe_unbound("player_death", self._on_player_death)
-        bus.subscribe_unbound("session_logout", self._on_toa_logout)
 
-        # --- Osmumten teleport NPC (click to return to nexus) ---
-        bus.subscribe_if_absent("npc_op1", toa_scaling.OSMUMTEN_NPC_ID,
-                                self._on_osmumten_click)
-
-        # --- Consumable restrictions ---
-        bus.subscribe_unbound("player_eat", self._on_player_eat)
-        bus.subscribe_unbound("player_drink", self._on_player_drink)
-
-    # ------------------------------------------------------------------
-    # Instance entry (overworld lobby → create Nexus)
-    # ------------------------------------------------------------------
     def on_enter_object(self, player):
         mgr = self.manager
         if mgr.session_for_player(player) is not None:
             mgr._mes(player, "You are already inside an instance.")
             return
 
-        party = toa_party.get_party(player.username.lower())
-        if party is None:
-            # --- Solo: unchanged behavior + solo HUD ---
-            owned = mgr.session_owned_by(self.key, mgr._pid(player))
-            if owned is not None:
-                result = mgr.join(player, owned, self._tick(),
-                                  force_access=True)
-            else:
-                result = mgr.create(player, self.key, self._tick())
-            self.complete_instance_entry(player, result)
-            if result[0] != "failed":
-                toa_party.open_raid_hud(
-                    player,
-                    elapsed_ticks=result[1].elapsed_ticks(self._tick()))
-                raid = self._raids.get(result[1].id)
-                if raid is not None:
-                    self.manager._mes(player,
-                        f"You enter the Tombs of Amascut "
-                        f"({raid.mode} Mode)...")
+        name = player.username.lower()
+        party = self.parties.get_party(name)
+        leader = party.leader if party else name
+        owned = mgr.session_owned_by(self.key, leader)
+        if name != leader and owned is None:
+            mgr._mes(player, "Your party leader has not entered yet.")
             return
 
-        if player.username.lower() == party.leader:
-            # --- Leader: create, then pull in all online members ---
-            result = mgr.create(player, self.key, self._tick())
+        def admit():
+            if self.parties.get_party(name) is not party or mgr.session_for_player(player) is not None:
+                return None
+            if party and (party.leader != leader or name not in party.members):
+                return None
+            if owned is None:
+                result = mgr.create(player, self.key, self._tick())
+            else:
+                if (mgr.session_owned_by(self.key, leader) is not owned
+                        or name not in owned.toa_raid.original_players):
+                    return None
+                result = mgr.join(player, owned, force_access=True)
             if result[0] == "failed":
                 mgr._mes(player, result[1])
-                return
-            _, inst_session, _ = result
-            self.complete_instance_entry(player, result)
-            toa_party.set_party_entered(party)      # Step Inside Now!
-            elapsed = inst_session.elapsed_ticks(self._tick())
-            toa_party.open_raid_hud(player, party, elapsed_ticks=elapsed)
-            raid = self._raids.get(inst_session.id)
-            if raid is not None:
-                self.manager._mes(player,
-                    f"You enter the Tombs of Amascut "
-                    f"({raid.mode} Mode)...")
-                if raid.time_limit_minutes != -1:
-                    self.manager._mes(player,
-                        f"Overall time to beat: "
-                        f"<col=ef1020>{raid.time_limit_minutes}:00"
-                        f"</col>. The timer starts upon choosing "
-                        f"your first path.")
-            for member_name in party.members:
-                if member_name == player.username.lower():
-                    continue
-                member = toa_party._resolve(member_name)
-                if member is None:
-                    continue
-                join_result = mgr.join(member, inst_session,
-                                       self._tick(), force_access=True)
-                self.complete_instance_entry(member, join_result)
-                if join_result[0] != "failed":
-                    toa_party.open_raid_hud(member, party,
-                                            elapsed_ticks=elapsed)
-        else:
-            # --- Member: join the leader's instance if it exists ---
-            leader_session = mgr.session_owned_by(self.key, party.leader)
-            if leader_session is None:
-                mgr._mes(player, "Your party leader has not entered yet.")
-                return
-            result = mgr.join(player, leader_session, self._tick(),
-                              force_access=True)
-            self.complete_instance_entry(player, result)
-            if result[0] != "failed":
-                toa_party.open_raid_hud(
-                    player, party,
-                    elapsed_ticks=leader_session.elapsed_ticks(
-                        self._tick()))
+                return None
+            instance = result[1]
+            raid = instance.toa_raid
+            try:
+                self._arrive(instance, player, raid.room, toa_scaling.randomized_entry(raid.current_room))
+            except Exception:
+                if inside_tombs(player.cur_x, player.cur_z, player.cur_level):
+                    mgr.exit(player, instance)
+                else:
+                    mgr.leave(player, instance)
+                raise
+            if party is None:
+                player.varps.set_varp(toa_party.VARP_MYCONTROLLER, -1)
+                player.varps.set_varbit(toa_party.VB_PARTYSTATUS, 0)
+            elif result[0] == "created":
+                party.entered = True
+                self.parties.sync_party(party)
+            mgr._mes(player, f"You enter the Tombs of Amascut ({raid.mode} Mode)...")
+            if raid.time_limit_minutes != -1 and name == leader:
+                mgr._mes(player, f"Overall time to beat: <col=ef1020>{raid.time_limit_minutes}:00"
+                                 "</col>. The timer starts upon choosing your first path.")
+            return instance
+
+        fade_move(player, mgr, admit)
 
     def _on_obelisk_click(self, session, info, **_):
         """Grouping Obelisk (46068): party details if in a party,
         else the party finder list."""
-        toa_party.on_obelisk_click(session)
+        self.parties.on_obelisk_click(session)
 
-    # ------------------------------------------------------------------
-    # Raid state lifecycle
-    # ------------------------------------------------------------------
-    def _on_started(self, instance_id=None, key=None, **_):
+    def _on_started(self, instance_id, key, **_):
         if key != self.key:
             return
-        # Build invocations + raid level from the party (if any)
         session = self.manager.session_for_id(instance_id)
-        invocations = [0, 0, 0]
-        raid_level = 0
-        player_names = []
-        if session is not None:
-            party = toa_party.get_party(session.owner)
-            if party is not None:
-                invocations = list(party.invocations)
-                raid_level = party.raid_level
-                player_names = list(party.members)
-            else:
-                player_names = [session.owner]
-
-        raid = toa_mechanics.RaidState(invocations, raid_level,
-                                        player_names)
-        # game_state holds per-room content state (water levels,
-        # acid tiles, etc.) — separate from lifecycle RoomStates.
-        raid.game_state = {}
-        self._raids[instance_id] = raid
-
-        # Send zeroed HUD varps to prevent client CS2 errors
-        if session is not None:
-            for player in self.manager._players_in(session):
-                self._send_hud_varps(player)
+        party = self.parties.get_party(session.owner)
+        if party is None:
+            raid = toa_mechanics.RaidState([0, 0, 0], 0, [session.owner])
+        else:
+            raid = toa_mechanics.RaidState(party.invocations, party.raid_level, party.members)
+        session.toa_raid = raid
+        session.death_override = self._begin_death
         logger.info(f"toa: raid started, session={instance_id}, "
-                     f"rl={raid_level}, mode={raid.mode}")
-        self._start_hp_sync(instance_id)
+                     f"rl={raid.raid_level}, mode={raid.mode}")
+        build_nexus(session, self.manager)
+        self._start_hp_sync(session)
 
-    def _on_ended(self, instance_id=None, key=None, owner_id=None, **_):
+    def _on_ended(self, instance, instance_id, key, owner_id, **_):
         if key != self.key:
             return
-        self._raids.pop(instance_id, None)
-        # Reset the party's entered flag so members can re-enter
+        puzzle = instance.toa_raid.game_state.get("crondis")
+        if puzzle is not None:
+            self._clear_crondis_supplies_and_hazards(instance, puzzle, notify=False)
         if owner_id is not None:
             try:
-                toa_party.reset_party_entered(owner_id)
+                self.parties.reset_party_entered(owner_id)
             except Exception:
                 logger.exception(f"toa: reset_party_entered failed "
                                  f"owner={owner_id}")
         logger.info(f"toa: raid ended, session={instance_id}")
 
-    def _on_player_leave(self, player=None, key=None,
-                          instance_id=None, **_):
-        """Close the in-raid HUD and clean up raid state when a
-        player exits the ToA instance."""
+    def _on_player_leave(self, player, key, instance, logout=False, **_):
         if key != self.key or player is None:
             return
-        try:
-            toa_party.close_raid_hud(player)
-        except Exception:
-            logger.exception(f"toa: close_raid_hud failed for "
-                             f"{player.username}")
-        # Clean up raid state (remove from original_players etc.)
-        if instance_id is not None:
-            raid = self._raids.get(instance_id)
-            if raid is not None:
-                toa_mechanics.process_leave(
-                    raid, player.username.lower())
+        raid = instance.toa_raid
+        username = player.username.lower()
+        if username not in raid.original_players:
+            return
+        self._set_ghost(raid, player, False)
+        state = raid.player_states[username]
+        self._clear_locust_drops(state)
+        if_close_overlay(player, FADE, OVERLAY_ATMOSPHERE)
+        self._restore_range(player, state)
+        if raid.current_room == "crondis":
+            raid.game_state["crondis"]["hazards"].forget(player)
+        self._remove_raid_items(player, logout)
+        toa_party.close_raid_hud(player)
+        room = raid.room
+        started = room.stage == toa_scaling.EncounterStage.STARTED
+        unsafe = logout and started and toa_mechanics.in_challenge(instance, room, player)
+        if raid.tombs_failure:
+            self.retrieval.store(player, state.protect_item_at_death, logout)
+        elif unsafe and raid.permitted_deaths != -1:
+            self.retrieval.store(player, player.varps.get_varbit(PROTECT_ITEM), logout)
+        if self.manager.session_for_id(instance.id) is None:
+            return
+        toa_mechanics.process_leave(raid, username, challenge_logout=unsafe)
+        self._release_exit(instance, state.room)
+        toa_party.sync_raid_hud(instance, self.manager, roster_changed=True)
+        if unsafe:
+            self.manager._message_occupants(
+                instance, f"<col=ff0000>{player.username}</col> has logged out. "
+                f"Total deaths: <col=ff0000>{raid.total_deaths}</col>.")
+        if started and instance.occupants:
+            self._check_wipe(instance, raid, room)
 
-    # ------------------------------------------------------------------
-    # HP orb sync (updates HUD orbs with real HP every 2 ticks)
-    # ------------------------------------------------------------------
-    _HP_SYNC_INTERVAL = 2               # ~1.2 seconds
+    @staticmethod
+    def _remove_raid_items(player, logout):
+        inv = _get_inv(player)
+        removed = False
+        for slot, item in enumerate(inv):
+            if item and item[0] in RAID_ITEMS:
+                inv[slot] = None
+                removed = True
+        if removed and not logout:
+            inv_send(player, inv)
+        bag = player.invs.get(SUPPLY_BAG_INV)
+        if bag is not None:
+            bag.clear()
 
-    def _start_hp_sync(self, instance_id):
-        """Self-rescheduling tick: reads each party member's live HP,
-        updates the p0-p7 varbits.  Stops when the raid dict is gone
-        (instance destroyed or ended)."""
+    _HP_SYNC_INTERVAL = 2
+
+    def _start_hp_sync(self, session):
         def _tick():
-            if instance_id not in self._raids:
-                return                  # raid ended — stop
-            session = self.manager.session_for_id(instance_id)
-            if session is None:
-                return                  # instance gone — stop
             try:
-                toa_party.sync_hp_orbs(session, self.manager)
+                toa_party.sync_raid_hud(session, self.manager)
             except Exception:
                 logger.exception("toa: hp sync tick failed")
-            self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)
+            self.manager.schedule(self._HP_SYNC_INTERVAL, _tick, session=session)
 
-        self.manager.schedule(self._HP_SYNC_INTERVAL, _tick)
+        self.manager.schedule(self._HP_SYNC_INTERVAL, _tick, session=session)
 
-    # ------------------------------------------------------------------
-    # Room navigation
-    # ------------------------------------------------------------------
-    def _go_to_room(self, session, room_key):
-        """Swap the session to a different room. Core primitive."""
-        room = ROOMS[room_key]
-        session.spec.boss_npcs = list(room.bosses)
-        session.spec.npc_spawns = []
-        regions = room.region if isinstance(room.region, list) else [room.region]
-        self.manager.swap_region(session, regions, room.enter,
-                                 src_levels=room.src_levels)
-        raid = self._raids.get(session.id)
-        if raid is not None:
-            raid.current_room = room_key
-        logger.info(f"toa: session={session.id} -> {room_key} "
-                     f"(region {room.region})")
-        # Room-enter hooks
-        self._on_room_entered(session, room_key)
+    def _go_to_room(self, session, room_key, player, *, destination=None):
+        def member():
+            return self.travel.instance_for(player, wardens_handover=room_key == "wardens2") is session
 
-    def _on_room_entered(self, session, room_key):
-        """Dispatch to per-room setup after swap_region completes.
-        Creates a lifecycle RoomState (if missing) so barrier/crystal
-        checks have a stage to read."""
-        raid = self._raids.get(session.id)
-        if raid is not None:
-            raid.get_or_create_room(room_key)
+        if room_key not in toa_scaling.ENTRY_SPAWNS or not member():
+            return False
+        raid = session.toa_raid
+        origin = raid.member_room(player)
+        active = raid.room
+        attempt = raid.team_deaths
 
-        if room_key == "crondis":
+        def arrive():
+            if (not member() or session.toa_raid is not raid
+                    or raid.member_room(player) is not origin or raid.team_deaths != attempt):
+                return None
+            # Another entrant can finish the same transition during our fade.
+            build = raid.room is active and origin is active and room_key != active.room_key
+            target = room_key if build else raid.current_room
+            tile = destination if target == room_key else None
+            if (target == "wardens2" and origin.room_key == "wardens1" and player.hp > 0
+                    and not raid.player_states[player.username.lower()].is_ghost):
+                tile = (3937, 5164, 1)
+            tile = tile or toa_scaling.randomized_entry(target)
+            before = player.cur_x, player.cur_z, player.cur_level
+            try:
+                self.manager._telejump(player, *tile)
+            except Exception:
+                logger.exception("ToA transfer failed for %s", player.username)
+                if (player.cur_x, player.cur_z, player.cur_level) != before:
+                    self.manager.destroy(session)
+                else:
+                    self.manager._mes(player, "The Tombs of Amascut are unavailable at the moment. Please try again shortly.")
+                return None
+            try:
+                if build:
+                    self._build_room(session, target)
+                self._arrive(session, player, raid.room)
+            except Exception:
+                logger.exception("ToA room change failed for %s", target)
+                self.manager.destroy(session)
+                return None
+            return session
+
+        fade_move(player, self.manager, arrive)
+        return True
+
+    @staticmethod
+    def _restore_range(player, state):
+        if state.prior_range is not None:
+            player.npc_info_state.render_distance = state.prior_range
+            state.prior_range = None
+
+    def _arrive(self, session, player, room, tile=None):
+        if tile is not None:
+            self.manager._telejump(player, *tile)
+        raid = session.toa_raid
+        state = raid.player_states[player.username.lower()]
+        previous, state.room = state.room, room
+        if state.prior_range is None:
+            state.prior_range = player.npc_info_state.render_distance
+        # The seal, palm and guides are beyond the default 15 tiles at entry.
+        distance = state.prior_range
+        if room.room_key == "zebak":
+            distance = 124
+        elif room.room_key in ("crondis", "het", "wardens1", "tomb"):
+            distance = max(32, distance)
+        player.npc_info_state.render_distance = distance
+        self._release_exit(session, previous)
+        if room.room_key == "crondis":
+            raid.game_state["crondis"]["spears"].hide(player)
+
+    def _release_exit(self, session, room):
+        raid = session.toa_raid
+        if room is None or room is raid.room or any(s.room is room for s in raid.player_states.values()):
+            return
+        if room.exit_npc is not None:
+            self.manager.npcs.remove(session, room.exit_npc)
+            room.exit_npc = None
+        if room.room_key != raid.current_room:
+            x, z = toa_scaling.ENTRY_SPAWNS[room.room_key][:2]
+            x, z = x & ~63, z & ~63
+            # The west half of Zebak extends into the neighbouring square.
+            west = x - 64 if room.room_key == "zebak" else x
+            session.loc_world.clear_rect(west, z, x + 64, z + 64)
+
+    def _build_room(self, session, room_key):
+        raid = session.toa_raid
+        if raid.current_room == "crondis":
+            self._clear_crondis_supplies_and_hazards(session, raid.game_state["crondis"], notify=True)
+        if "zebak" in raid.game_state:
+            self._clear_zebak_hazards(session, raid.game_state["zebak"])
+        for state in raid.player_states.values():
+            self._clear_locust_drops(state)
+        for npc in self.manager.npcs.members(session.id):
+            if not any(s.room and s.room.exit_npc is npc for s in raid.player_states.values()):
+                self.manager.npcs.remove(session, npc)
+        raid.game_state.clear()
+        raid.current_room = room_key
+        raid.room_states[room_key] = toa_mechanics.RoomState(room_key)
+        session.spec.src_level = toa_scaling.ENTRY_SPAWNS[room_key][2]
+        if raid.start_tick == 0 and room_key in toa_scaling.PUZZLE_ROOMS:
+            raid.start_tick = self._tick()
+            if raid.time_limit_minutes != -1:
+                self.manager._message_occupants(
+                    session, f"Overall time to beat: <col=ef1020>{raid.time_limit_minutes}:00</col>. "
+                             "The timer has started!")
+        if room_key == "nexus":
+            build_nexus(session, self.manager)
+        elif room_key == "het":
+            het_seal.build(session, self.manager.npcs)
+        elif room_key == "crondis":
             self._enter_crondis(session)
-        # Zebak: spawned when player uses the teleport crystal, not on entry.
-
-    def _on_nexus_door(self, session, info, **_):
-        """Click a path door in the Nexus → enter the puzzle room.
-        Also tracks current_path and starts the raid timer."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        loc_id = info.get("id") if isinstance(info, dict) else \
-                 getattr(info, "id", None)
-        if loc_id is None:
-            return
-        path_key = DOOR_TO_PATH.get(loc_id)
-        if path_key is None:
-            return
-        room_key = PATH_ROOMS[path_key]
-
-        # Track which path we're on
-        raid = self._raids.get(inst_session.id)
-        if raid is not None:
-            path_index = toa_scaling.ROOM_TO_PATH.get(room_key)
-            raid.current_path = path_index
-
-            # Start the raid timer on first path entry
-            # Source: TOAManager.enter() lines 260-265
-            if raid.start_tick == 0:
-                raid.start_tick = self._tick()
-                if raid.time_limit_minutes != -1:
-                    for p in self.manager._players_in(inst_session):
-                        self.manager._mes(p,
-                            f"Overall time to beat: "
-                            f"<col=ef1020>"
-                            f"{raid.time_limit_minutes}:00</col>. "
-                            f"The timer has started!")
-
-        self._go_to_room(inst_session, room_key)
-
-    def _on_wardens_door(self, session, info, **_):
-        """Click the Wardens door — requires all 4 paths cleared."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-        if not raid.all_paths_cleared():
-            self.manager._mes(
-                session,
-                "You must complete all four paths before "
-                "entering the Wardens' chamber.")
-            return
-        self._go_to_room(inst_session, "wardens1")
-
-    def _on_room_exit(self, session, info, **_):
-        """Click exit door → back to Nexus, or leave-raid dialog if
-        already in the Nexus.  Marks the path as cleared if leaving
-        a completed boss room."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-        if raid.current_room == "nexus":
-            self._confirm_leave(session)
-            return
-        # Mark path cleared if leaving a boss room
-        toa_mechanics.mark_path_cleared(raid, raid.current_room)
-        self._go_to_room(inst_session, "nexus")
-
-    def _confirm_leave(self, session):
-        """Show 'leave raid?' dialog. On confirm, proper leave flow."""
-        from api.player_output.dialogs import choice_dialog
-
-        def _on_pick(pick):
-            if pick == 1:
-                self.default_leave_flow(session)
-                logger.info(f"toa: player {session.username} left raid "
-                            f"via exit dialog")
-
-        choice_dialog(session,
-                      "Are you sure you want to leave the raid?",
-                      ["Yes, leave the raid.", "No, stay."],
-                      _on_pick)
-
-    def _on_room_continue(self, session, info, **_):
-        """Click the continue door (puzzle done → boss room).
-        Gated: only works when the puzzle is complete."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-        current = raid.current_room
-        boss_room = PUZZLE_TO_BOSS.get(current)
-        if boss_room is None:
-            return
-        # Gate: puzzle must be complete
-        gs = raid.game_state.get(current)
-        if gs and not gs.get("complete", False):
-            self.manager._mes(session,
-                              "You must complete the puzzle first.")
-            return
-        self._go_to_room(inst_session, boss_room)
-
-    # ------------------------------------------------------------------
-    # Barrier (Pass)
-    # ------------------------------------------------------------------
-    def _walk_barrier(self, session, bx, bz):
-        """Walk 2 tiles through a barrier (same as old pass-through).
-        Source: TOARaidArea.walkBarrier()."""
-        px, pz = session.cur_x, session.cur_z
-        dx, dz = px - bx, pz - bz
-        if abs(dx) >= abs(dz):
-            dest_x = bx - 1 if dx > 0 else bx + 1
-            dest_z = bz
-        else:
-            dest_x = bx
-            dest_z = bz - 1 if dz > 0 else bz + 1
-        run_dx = dest_x - px
-        run_dz = dest_z - pz
-        session.player_info_state.set_run(run_dx, run_dz)
-        session.cur_x = dest_x
-        session.cur_z = dest_z
-
-    def _on_barrier_pass(self, session, info, **_):
-        """Barrier interaction with full room lifecycle.
-        Source: TOARaidArea.handleBarrier()."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-
-        bx = info.get("x") if isinstance(info, dict) else \
-             getattr(info, "x", None)
-        bz = info.get("z") if isinstance(info, dict) else \
-             getattr(info, "z", None)
-        if bx is None or bz is None:
-            return
-
-        room_key = raid.current_room
-        room = raid.get_or_create_room(room_key)
-        ps = raid.get_player(session.username.lower())
-        is_ghost = ps.is_ghost if ps else False
-
-        # Convert instance coords to source coords for the check
-        region = self.manager.regions.get(inst_session.id)
-        if region is not None:
-            src_x, src_z = region.to_source(session.cur_x, session.cur_z)
-        else:
-            src_x, src_z = session.cur_x, session.cur_z
-        is_inside = toa_scaling.inside_challenge_area(
-            room_key, src_x, src_z, session.cur_level)
-
-        action = toa_mechanics.barrier_check(room, is_ghost, is_inside)
-
-        if action == toa_mechanics.BARRIER_BLOCK_GHOST:
-            self.manager._mes(session,
-                "A mysterious force prevents you from doing that.")
-        elif action == toa_mechanics.BARRIER_BLOCK_EXIT:
-            self.manager._mes(session,
-                "You can't leave until the challenge is over.")
-        elif action == toa_mechanics.BARRIER_WALK_THROUGH:
-            self._walk_barrier(session, bx, bz)
-        elif action == toa_mechanics.BARRIER_ENTER_DIRECT:
-            # Already STARTED — just walk through
-            self._walk_barrier(session, bx, bz)
-        elif action == toa_mechanics.BARRIER_CONFIRM:
-            # NOT_STARTED — confirm then start
-            from api.player_output.dialogs import choice_dialog
-            def _on_confirm(pick):
-                if pick != 1:
-                    return
-                name = toa_mechanics.challenge_name_barrier(room_key)
-                toa_mechanics.start_room(room, raid, self._tick(), name)
-                for p in self.manager._players_in(inst_session):
-                    self.manager._mes(p,
-                        f"Challenge started: {name}")
-                self._walk_barrier(session, bx, bz)
-            choice_dialog(session, "Begin the challenge?",
-                          ["Yes.", "No."], _on_confirm)
+        elif room_key == "wardens1":
+            wardens.build(self.manager, session)
+        elif room_key == "tomb":
+            self.travel.spawn_osmumten(session)
 
     # ------------------------------------------------------------------
     # Crondis puzzle
     # ------------------------------------------------------------------
-    # Mechanics (CrondisPuzzleDetector.java + dump.npc):
-    #   One palm tree (size=5) at room center, visual stages 11700-11704.
-    #   11700-11703 have op1=Water.  11704 (fully watered) has no ops.
-    #   On live: player fills jug at waterfall tiles, waters tree,
-    #   hitsplat shows amount absorbed (max 100), crocodiles attack.
-    #   Simplified for sitting 2: each Water click advances one stage.
-    #   Full jug/waterfall/crocodile mechanics are additive future work.
-
     def _enter_crondis(self, session):
-        """Spawn the palm + ground water containers, start the croc
-        spawner.  Water target scales with party size at room entry:
-        175 + 125 per additional occupant (wiki)."""
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
-        occupants = max(1, len(session.occupants))
-        raid.game_state["crondis"] = {
-            "stage": 0,
-            "complete": False,
-            "palm_npc_index": None,
-            "water": 0,
-            "water_needed": (CRONDIS_WATER_BASE
-                             + CRONDIS_WATER_PER_EXTRA * (occupants - 1)),
-            "fills": {},                # username -> container fill 0-100
-            "crocs": set(),             # live croc npc indexes
-            "trap_statues": [],         # (x, z, shape, angle, anim)
-            "trap_strips": [],          # (x, z, shape, angle, [tiles])
+        raid = session.toa_raid
+        hazards = CrondisHazards(raid.raid_level)
+        rs = raid.game_state["crondis"] = {
+            "palm": CrondisPalm(session, self.manager.npcs, self.server.npc_world,
+                                raid.present, self._mark_npc_collision),
+            "hazards": hazards,
+            "acid": CrondisAcid(self.manager, session, session.loc_world, hazards),
+            "crocs": CrondisCrocodiles(session, self.manager, session.loc_world,
+                                          self.server.combat_system.engage_npc, hazards),
+            "containers": [],
         }
-        self._discover_crondis_traps(session,
-                                     raid.game_state["crondis"])
-        npc = self.manager.spawn_in_instance(
-            session, PALM_STAGES[0], *PALM_SPAWN)
-        if npc is not None:
-            npc.wander_radius = 0
-            npc.movement_locked = True
-            raid.game_state["crondis"]["palm_npc_index"] = npc.index
-            self._mark_npc_collision(npc)
-            logger.info(f"toa: crondis palm spawned, npc_index={npc.index}")
-        else:
-            logger.warning("toa: failed to spawn crondis palm tree")
+        rs["encounter"] = Encounter(self.manager, session, rs)
+        rs["spears"] = CrondisSpears(rs["encounter"], session.loc_world)
+        rs["palm"].ensure()
 
-        # Ground water containers: DEFERRED 2 ticks.  OBJ_ADD is a
-        # one-shot packet with no rebuild/zone-entry resend, and the
-        # players' REBUILD from the swap_region telejump lands this
-        # same tick — anything sent now is wiped client-side.
-        self.manager.schedule(
-            2, lambda: self._spawn_crondis_containers(session))
+        rs["encounter"].schedule(2, self._spawn_crondis_containers, session, rs, cleanup=True)
 
-        # Croc spawner — self-rescheduling tick poll (Jad pattern).
-        self.manager.schedule(3,
-                              lambda: self._croc_tick(session, 0))
+    def _start_challenge(self, instance, room, enter=None):
+        raid = instance.toa_raid
+        if not toa_mechanics.can_start_room(room, raid):
+            return False
+        if room.room_key == "crondis":
+            state = raid.game_state["crondis"]
+            if not state["palm"].ensure():
+                return False
+        elif room.room_key == "het":
+            if not raid.game_state["het"]["seal"].ensure():
+                return False
+        elif room.room_key == "zebak":
+            actors = self.manager.npcs.spawn_group(instance, (
+                (ZEBAK_NORMAL, *ZEBAK_SPAWN), (ZEBAK_TAIL, *ZEBAK_TAIL_SPAWN),
+            ), movement_locked=True)
+            if actors is None:
+                return False
 
-    def _spawn_crondis_containers(self, session):
-        """Post-rebuild container spawn (obj 27295, op3=Take rides the
-        generic ground-item take path)."""
-        if session.id not in self.manager.sessions:
+        toa_mechanics.start_room(room, raid, self._tick())
+        self.manager._message_occupants(instance, f"Challenge started: {room.name}")
+        if enter is not None:
+            enter()
+        if room.room_key == "crondis":
+            state["encounter"].schedule(1, self._crondis_tick, state, 0)
+        elif room.room_key == "zebak":
+            self._enter_zebak(instance, *actors)
+        elif room.room_key == "wardens1":
+            wardens.activate(self.manager, instance, self.server.npc_world)
+        return True
+
+    def _clear_crondis_supplies_and_hazards(self, instance, state, *, notify):
+        players = self.manager._players_in(instance) if self.manager.session_for_id(instance.id) is instance else ()
+        for obj in state["containers"]:
+            self.server.ground_objs.delete(obj, notify=notify)
+        state["containers"].clear()
+        for player in players:
+            crondis_container.remove_all(player)
+        state["hazards"].clear()
+        if notify:
+            state["acid"].clear()
+
+    def _spawn_crondis_containers(self, session, rs):
+        encounter = rs["encounter"]
+        if not encounter.current() or encounter.room.stage == toa_scaling.EncounterStage.COMPLETED:
             return
-        raid = self._raids.get(session.id)
-        rs = raid.game_state.get("crondis") if raid else None
-        if rs is None or raid.current_room != "crondis":
-            return
-        from engine.game.ground_obj import get_ground_objs
-        region = self.manager.regions.get(session.id)
-        if region is None:
-            return
-        players = self.manager._players_in(session)
-        for sx, sz in CRONDIS_CONTAINER_SPAWNS:
-            ix, iz = region.to_instance(sx, sz)
-            get_ground_objs().spawn_and_send(
-                players, CRONDIS_CONTAINER, 1, ix, iz,
-                despawn_ticks=-1, tick=self._tick())
-        # Retract the spears: 45416's model is the EXTENDED spear and
-        # it's a static map loc — DEL them here, ADD+anim per volley.
-        self._hide_trap_spears(session, rs)
-        logger.info(f"toa: crondis containers spawned "
-                    f"({len(CRONDIS_CONTAINER_SPAWNS)}), "
-                    f"{len(rs['trap_strips'])} spears retracted, "
-                    f"session={session.id}")
-
-    def _hide_trap_spears(self, session, rs):
-        """LOC_DEL every spear strip loc for every occupant."""
-        from engine.game.loc_world import _send_loc_del_to
-        players = self.manager._players_in(session)
-        for x, z, shape, angle, _tiles in rs["trap_strips"]:
-            for p in players:
-                _send_loc_del_to(p, x, z, 0, shape, angle)
-
-    def _crondis_state(self, session):
-        """(inst_session, raid, rs) for a player in Crondis, else
-        (None, None, None)."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return None, None, None
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return None, None, None
-        return inst_session, raid, raid.game_state.get("crondis")
-
-    def _on_fill_container(self, session, info, **_):
-        """Waterfall op1=Fill — needs a container in the inventory."""
-        from engine.game.inv import _get_inv, inv_has
-        inst_session, raid, rs = self._crondis_state(session)
-        if rs is None or rs["complete"]:
-            return
-        if not inv_has(_get_inv(session), CRONDIS_CONTAINER):
-            self.manager._mes(session,
-                              "You need a water container to fill.")
-            return
-        rs["fills"][session.username.lower()] = CRONDIS_FILL_AMOUNT
-        session.player_info_state.set_sequence(ANIM_WATER_PALM)
-        self.manager._mes(session, "You fill the water container.")
-
-    def _on_check_container(self, session=None, **_):
-        """Container iop1=Check."""
-        _, _, rs = self._crondis_state(session)
-        fill = 0 if rs is None else \
-            rs["fills"].get(session.username.lower(), 0)
-        self.manager._mes(
-            session, f"The container holds {fill}/{CRONDIS_FILL_AMOUNT} "
-                     f"units of water.")
-
-    def _on_empty_container(self, session=None, **_):
-        """Container iop2=Empty."""
-        _, _, rs = self._crondis_state(session)
-        if rs is not None:
-            rs["fills"][session.username.lower()] = 0
-        self.manager._mes(session, "You empty the water container.")
-
-    def _on_water_palm(self, session, npc, info, **_):
-        """Water the palm: dump the container's fill into the tree.
-        Visual stage = progress fraction across the 5 palm NPCs."""
-        inst_session, raid, rs = self._crondis_state(session)
-        if rs is None or rs["complete"]:
-            return
-        if npc.index != rs.get("palm_npc_index"):
-            return
-        uname = session.username.lower()
-        fill = rs["fills"].get(uname, 0)
-        if fill <= 0:
-            self.manager._mes(
-                session, "Your container is empty — fill it at one of "
-                         "the waterfalls.")
-            return
-
-        amount = min(fill, rs["water_needed"] - rs["water"])
-        rs["fills"][uname] = 0
-        rs["water"] += amount
-        session.player_info_state.set_sequence(ANIM_WATER_PALM)
-        npc.hitsplats.append((HITMARK_WATER_UP, amount, 0))
-        self._sync_palm_stage(inst_session, rs)
-
-        if rs["water"] >= rs["water_needed"]:
-            self._complete_crondis(inst_session, rs)
-        else:
-            self.manager._mes(
-                session,
-                f"The palm absorbs the water. "
-                f"({rs['water']}/{rs['water_needed']})")
-
-    def _sync_palm_stage(self, inst_session, rs):
-        """Transmog the palm to the stage matching water progress
-        (stage = floor(progress * 4), stage 4 = fully watered)."""
-        target = min(len(PALM_STAGES) - 1,
-                     rs["water"] * (len(PALM_STAGES) - 1)
-                     // max(1, rs["water_needed"]))
-        if target == rs["stage"]:
-            return
-        npc = next((n for n in self.manager.npcs_for_instance(
-                        inst_session.id)
-                    if n.index == rs["palm_npc_index"]), None)
-        if npc is None:
-            return
-        palm_x, palm_z = npc.cur_x, npc.cur_z
-        self._clear_npc_collision(npc)
-        self._despawn_one(inst_session, npc)
-        next_npc = self.manager.spawn_npc_raw(
-            inst_session, PALM_STAGES[target], palm_x, palm_z)
-        rs["stage"] = target
-        if next_npc is not None:
-            next_npc.wander_radius = 0
-            next_npc.movement_locked = True
-            rs["palm_npc_index"] = next_npc.index
-            self._mark_npc_collision(next_npc)
+        for x, z in crondis_container.SUPPLIES:
+            obj = self.server.ground_objs.add(
+                crondis_container.CONTAINER, 1, x, z, tick=self._tick(), area=session)
+            rs["containers"].append(obj)
+        rs["spears"].hide()
 
     def _complete_crondis(self, inst_session, rs):
-        rs["complete"] = True
-        self._sync_palm_stage(inst_session, rs)   # ensure stage 4
-        # Transition lifecycle: STARTED → COMPLETED
-        raid = self._raids.get(inst_session.id)
-        if raid is not None:
-            room = raid.get_or_create_room("crondis")
-            if room.stage == toa_scaling.EncounterStage.STARTED:
-                self._do_complete_room(inst_session, raid, room)
-        # Despawn remaining crocs; spawner self-terminates on complete.
-        for idx in list(rs["crocs"]):
-            croc = next((n for n in self.manager.npcs_for_instance(
-                             inst_session.id) if n.index == idx), None)
-            if croc is not None:
-                self._despawn_one(inst_session, croc)
+        raid = inst_session.toa_raid
+        if not rs["encounter"].active():
+            return
+        if not self._do_complete_room(inst_session, raid, raid.room_states["crondis"]):
+            return
+        self.travel.open_crondis_exit(inst_session)
         rs["crocs"].clear()
+        crondis_waterfalls.restore(inst_session)
+        self._clear_crondis_supplies_and_hazards(inst_session, rs, notify=True)
         self.manager._message_occupants(
             inst_session,
             "<col=00ff00>The palm tree is fully restored. "
@@ -1157,451 +822,27 @@ class ToaInstanceScript(InstanceScript):
         logger.info(f"toa: crondis puzzle complete, "
                      f"session={inst_session.id}")
 
-    # ------------------------------------------------------------------
-    # Crondis crocodiles — walk to the palm and drain its water
-    # ------------------------------------------------------------------
-    def _discover_crondis_traps(self, session, rs):
-        """Scan the instance's loc_angles copy for trap locs.
-        allocate() rewrote the keys into instance coords, so the
-        region rect filter is the whole job.  45416 is width=3 x
-        length=1 — rotation 1/3 swaps the axis for the hit strip."""
-        region = self.manager.regions.get(session.id)
-        loader = getattr(self.manager._regions_backend, "_map_loader",
-                         None)
-        if region is None or loader is None:
-            return
-        for (x, z, level, loc_id), (shape, angle) in \
-                loader.loc_angles.items():
-            if level != 0 or not region.contains(x, z):
-                continue
-            if loc_id in (LOC_ROW_TRAP, LOC_COLUMN_TRAP):
-                anim = (ANIM_TRAP_ACTIVATE if loc_id == LOC_ROW_TRAP
-                        else ANIM_COLUMN_TRAP)
-                rs["trap_statues"].append((x, z, shape, angle, anim))
-            elif loc_id == LOC_ROW_TRAP_FIRE:
-                if angle in (1, 3):     # rotated: strip runs north-south
-                    tiles = [(x, z + i) for i in range(3)]
-                else:                   # strip runs east-west
-                    tiles = [(x + i, z) for i in range(3)]
-                rs["trap_strips"].append((x, z, shape, angle, tiles))
-        # Pair each strip with its nearest statue (1:1 in the map).
-        unpaired_strips = list(rs["trap_strips"])
-        pairs = []                          # (statue, strip-or-None)
-        for statue in rs["trap_statues"]:
-            strip = min(
-                unpaired_strips,
-                key=lambda s: max(abs(s[0] - statue[0]),
-                                  abs(s[1] - statue[1])),
-                default=None)
-            if strip is not None:
-                unpaired_strips.remove(strip)
-            pairs.append((statue, strip))
-
-        # Classify into the 4 corridors by region-local quadrant and
-        # order each list entrance→waterfall (waterfalls sit at local
-        # z=7 south / z=57 north; the room centre is ~local 32,32).
-        region = self.manager.regions.get(session.id)
-        bx, bz = region.base_x, region.base_z
-
-        def _local(p):
-            return p[0] - bx, p[1] - bz
-
-        corridors = {"sw": [], "se": [], "nw": [], "ne": []}
-        for statue, strip in pairs:
-            lx, lz = _local(statue)
-            key = (("s" if lz < 32 else "n")
-                   + ("w" if lx < 32 else "e"))
-            corridors[key].append((statue, strip))
-        for key, lst in corridors.items():
-            # Side-major ordering: indices 0-4 = LEFT wall
-            # entrance→waterfall, 5-9 = RIGHT wall.  The corridor's
-            # two walls DON'T straddle local x=32 (measured: west
-            # corridors x=21/28, east x=35/42), so side is judged
-            # against this corridor's own x midpoint.  "Left/right" =
-            # facing the waterfall: south corridors face south
-            # (left = higher x), north face north (left = lower x).
-            if not lst:
-                continue
-            xs = [_local(st)[0] for st, _sp in lst]
-            mid = (min(xs) + max(xs)) / 2.0
-            south = key.startswith("s")
-
-            def _side_left(pair, _mid=mid, _south=south):
-                lx = _local(pair[0])[0]
-                return (lx > _mid) if _south else (lx < _mid)
-
-            def _along(pair, _south=south):
-                lz = _local(pair[0])[1]
-                return -lz if _south else lz    # entrance→waterfall
-
-            lst.sort(key=lambda pair: (not _side_left(pair),
-                                       _along(pair)))
-            # Stash the side flags so the log matches the sort exactly.
-            corridors[key] = [(st, sp, _side_left((st, sp)))
-                              for st, sp in lst]
-
-        rs["trap_corridors"] = {
-            k: [(st, sp) for st, sp, _l in v]
-            for k, v in corridors.items()}
-        for key, lst in corridors.items():
-            lines = ", ".join(
-                f"{key}[{i}] {'L' if left else 'R'} local={_local(st)}"
-                for i, (st, _sp, left) in enumerate(lst))
-            logger.info(f"toa: trap map — corridor {key} "
-                        f"({len(lst)} statues, L=0-4 R=5-9, "
-                        f"entrance→waterfall): {lines}")
-        logger.info(f"toa: crondis traps discovered — "
-                    f"{len(rs['trap_statues'])} statues, "
-                    f"{len(rs['trap_strips'])} strips, "
-                    f"session={session.id}")
-
-    def _trap_tick(self, session, rs, tick_no):
-        """Pattern evaluator: every corridor's timeline runs
-        concurrently against ticks-since-room-entry.  A firing step
-        starts each listed statue's wind-up; the spear strike follows
-        TRAP_WINDUP_TICKS later via the normal choreography."""
-        corridors = rs.get("trap_corridors")
-        if not corridors:
-            return
-        from engine.game.loc_world import _send_loc_anim_to
-        players = None
-        for key, lst in corridors.items():
-            pattern = CRONDIS_TRAP_PATTERNS.get(
-                key, CRONDIS_TRAP_PATTERNS["default"])
-            phase = CRONDIS_TRAP_PHASES.get(key, 0)
-            pos = (tick_no + phase) % max(1, pattern["cycle"])
-            for offset, indices in pattern["steps"]:
-                if pos != offset:
-                    continue
-                if indices == "all":
-                    indices = range(len(lst))
-                for i in indices:
-                    if not (0 <= i < len(lst)):
-                        continue
-                    statue, strip = lst[i]
-                    if players is None:
-                        players = self.manager._players_in(session)
-                    x, z, shape, angle, anim = statue
-                    for p in players:
-                        _send_loc_anim_to(p, x, z, 0, shape, angle,
-                                          anim)
-                    if strip is not None:
-                        self.manager.schedule(
-                            TRAP_WINDUP_TICKS,
-                            lambda st=statue, s=strip:
-                                self._trap_strike(session, rs, st, s))
-
-    def _trap_strike(self, session, rs, statue, strip):
-        """Stage 2 for ONE trap: spear appears + thrusts; damage
-        TRAP_HIT_DELAY later.  Strip DEL via call_later (sends the
-        packet between ticks so it arrives before the looping anim
-        restarts); statue snap on the regular tick schedule."""
-        if session.id not in self.manager.sessions:
-            return
-        import asyncio
-        from engine.game.loc_world import (_send_loc_anim_to,
-                                           _send_loc_add_to)
-        players = self.manager._players_in(session)
-        x, z, shape, angle, _tiles = strip
-        for p in players:
-            _send_loc_add_to(p, LOC_ROW_TRAP_FIRE, x, z, 0,
-                             shape, angle)
-            _send_loc_anim_to(p, x, z, 0, shape, angle,
-                              ANIM_TRAP_SPEAR)
-        self.manager.schedule(
-            TRAP_HIT_DELAY,
-            lambda: self._trap_damage(session, strip))
-        # Strip DEL: call_later sends the packet between ticks,
-        # arriving before the 90ct looping animation restarts.
-        # inst_mgr.schedule batches with tick data — too late.
-        asyncio.get_event_loop().call_later(
-            SPEAR_VISIBLE_TICKS * 0.6 - 0.12,
-            lambda: self._strip_del(session, strip))
-        self.manager.schedule(
-            SPEAR_VISIBLE_TICKS,
-            lambda: self._trap_reset(session, statue, strip))
-
-    def _strip_del(self, session, strip):
-        """DEL the spear strip — called via asyncio.call_later so the
-        packet is sent between ticks, arriving at the client before
-        the looping animation (9565, no loops field) restarts."""
-        if session.id not in self.manager.sessions:
-            return
-        from engine.game.loc_world import _send_loc_del_to
-        x, z, shape, angle, _tiles = strip
-        for p in self.manager._players_in(session):
-            _send_loc_del_to(p, x, z, 0, shape, angle)
-
-    def _trap_reset(self, session, statue, strip):
-        """Snap the statue shut.  Strip was already DEL'd by
-        _strip_del (via call_later, between ticks)."""
-        if session.id not in self.manager.sessions:
-            return
-        if statue is None:
-            return
-        from engine.game.loc_world import _send_loc_anim_to
-        sx, sz, sshape, sangle, _anim = statue
-        for p in self.manager._players_in(session):
-            _send_loc_anim_to(p, sx, sz, 0, sshape, sangle,
-                              ANIM_TRAP_IDLE)
-
-    def _trap_damage(self, session, strip):
-        """Damage occupants standing on THIS strip's 3 tiles."""
-        import random
-        if session.id not in self.manager.sessions:
-            return
-        strip_tiles = set(strip[4])
-        for p in self.manager._players_in(session):
-            if (p.cur_x, p.cur_z) in strip_tiles:
-                self._trap_hit(
-                    p, random.randint(TRAP_DAMAGE_MIN, TRAP_DAMAGE_MAX))
-
-    def _trap_hit(self, session, damage):
-        """Typeless environmental hit — the _poison_hit landing block
-        with the standard red hitmark."""
-        from api.combat.combat_commons import (
-            HITMARK_REGULAR_DAMAGE, HEADBAR_HEALTH_30, HEADBAR_SEGMENTS)
-        from api.stats.stats import STAT_HITPOINTS, _send_stat
-        damage = min(damage, session.hp)
-        if damage <= 0:
-            return
-        session.hp -= damage
-        pis = session.player_info_state
-        pis.pending_hitsplats.append((HITMARK_REGULAR_DAMAGE, damage, 0))
-        fill = session.hp * HEADBAR_SEGMENTS // session.max_hp
-        pis.pending_headbar = (HEADBAR_HEALTH_30, fill)
-        _, centi = session.stats[STAT_HITPOINTS]
-        _send_stat(session, STAT_HITPOINTS, session.hp, centi // 100)
-        if session.hp <= 0:
-            from api.combat.death.player_death import player_death
-            player_death(session, session.combat)
-
-    def _croc_tick(self, session, tick_no):
-        """Self-rescheduling per-tick croc AI (Jad healer pattern):
-        spawn up to CROC_MAX_ALIVE, step each croc one tile toward the
-        palm, bite (drain water) when adjacent to the palm's 5x5."""
-        if session.id not in self.manager.sessions:
-            return                              # instance gone
-        raid = self._raids.get(session.id)
-        rs = raid.game_state.get("crondis") if raid else None
-        if (rs is None or rs["complete"]
-                or raid.current_room != "crondis"):
-            return                              # spawner terminates
-        alive = {}
-        for n in self.manager.npcs_for_instance(session.id):
-            if n.index in rs["crocs"] and n.hp != 0:
-                alive[n.index] = n
-        rs["crocs"] = set(alive)
-
-        # Spawn
-        if (len(alive) < CROC_MAX_ALIVE
-                and tick_no >= CROC_SPAWN_INTERVAL
-                and tick_no % CROC_SPAWN_INTERVAL == 0):
-            region = self.manager.regions.get(session.id)
-            if region is not None:
-                sx, sz = CROC_SPAWN_TILES[tick_no // CROC_SPAWN_INTERVAL
-                                          % len(CROC_SPAWN_TILES)]
-                croc = self.manager.spawn_in_instance(
-                    session, CRONDIS_CROC, sx, sz)
-                if croc is not None:
-                    croc.max_hp = croc.max_hp or 30
-                    croc.hp = croc.hp or croc.max_hp
-                    rs["crocs"].add(croc.index)
-
-        # Walk / eat + trap volley — one bad actor must not kill the
-        # poll (the reschedule below is the room's heartbeat).
+    def _crondis_tick(self, rs, tick_no):
         try:
-            palm = next((n for n in self.manager.npcs_for_instance(
-                             session.id)
-                         if n.index == rs.get("palm_npc_index")), None)
-            if palm is not None:
-                for croc in alive.values():
-                    self._croc_step_or_eat(session, rs, croc, palm,
-                                           tick_no)
-            self._trap_tick(session, rs, tick_no)
-        except Exception:
-            logger.exception("toa: crondis tick actor failed")
+            rs["palm"].tick(tick_no + 1)
+            rs["acid"].tick(tick_no)
+            rs["spears"].tick(tick_no)
+            rs["crocs"].tick(rs["palm"], tick_no + 1)
+        finally:
+            rs["encounter"].schedule(1, self._crondis_tick, rs, tick_no + 1)
 
-        self.manager.schedule(1, lambda: self._croc_tick(session,
-                                                         tick_no + 1))
-
-    def _croc_step_or_eat(self, session, rs, croc, palm, tick_no):
-        """One croc tick: adjacent to the palm footprint → bite every
-        CROC_EAT_INTERVAL ticks; else one unvalidated step toward it
-        (the arena floor is open; collision-blind is acceptable v1)."""
-        # Palm is size 5: footprint palm.cur .. palm.cur+4.
-        px0, pz0 = palm.cur_x, palm.cur_z
-        px1, pz1 = px0 + 4, pz0 + 4
-        # croc is size 2 — use its own footprint edge
-        cx0, cz0 = croc.cur_x, croc.cur_z
-        cx1, cz1 = cx0 + 1, cz0 + 1
-        gap_x = max(px0 - cx1, cx0 - px1, 0)
-        gap_z = max(pz0 - cz1, cz0 - pz1, 0)
-        if gap_x <= 1 and gap_z <= 1 and (gap_x + gap_z) > 0 \
-                or (gap_x == 0 and gap_z == 0):
-            if tick_no % CROC_EAT_INTERVAL == 0 and rs["water"] > 0:
-                bite = min(CROC_EAT_AMOUNT, rs["water"])
-                rs["water"] -= bite
-                palm.hitsplats.append((HITMARK_WATER_DOWN, bite, 0))
-                inst_id = self.manager.instance_for_npc(palm)
-                inst_session = self.manager.session_for_id(inst_id)
-                if inst_session is not None:
-                    self._sync_palm_stage(inst_session, rs)
-            return
-        # Step toward the palm centre, axis-priority on the larger gap
-        tx, tz = px0 + 2, pz0 + 2
-        dx = (tx > croc.cur_x) - (tx < croc.cur_x)
-        dz = (tz > croc.cur_z) - (tz < croc.cur_z)
-        if croc.target_index is not None:
-            return                              # swinging at a player —
-                                                # combat.py owns movement
-        self.manager._server.npc_world.step_npc(croc, dx, dz)
-
-    # ------------------------------------------------------------------
-    # Boss teleport crystal (generic for all boss rooms)
-    # ------------------------------------------------------------------
-    def _on_boss_crystal(self, session, info, **_):
-        """Teleport crystal in any boss room's entrance corridor.
-        Resolves which room from the loc ID, runs lifecycle check,
-        teleports to CHALLENGE_SPAWNS, and dispatches to the
-        per-room boss spawner.
-        Source: TOARaidArea.handleTeleportCrystal()."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-
-        # Resolve which boss room this crystal belongs to
-        loc_id = info.get("id") if isinstance(info, dict) else \
-                 getattr(info, "id", None)
-        room_key = CRYSTAL_TO_ROOM.get(loc_id)
-
-        # LOC_CONTINUE_CRYSTAL (45137) is the generic puzzle→boss
-        # crystal — resolve from the current room's path instead
-        if loc_id == LOC_CONTINUE_CRYSTAL and room_key is None:
-            raid = self._raids.get(inst_session.id)
-            if raid is not None:
-                path_idx = toa_scaling.ROOM_TO_PATH.get(
-                    raid.current_room)
-                if path_idx is not None:
-                    room_key = toa_scaling.PATH_TO_BOSS.get(path_idx)
-
-        if room_key is None:
-            return
-
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-
-        room = raid.get_or_create_room(room_key)
-        ps = raid.get_player(session.username.lower())
-        is_ghost = ps.is_ghost if ps else False
-        action = toa_mechanics.crystal_check(room, is_ghost)
-
-        if action == toa_mechanics.CRYSTAL_BLOCK_GHOST:
-            self.manager._mes(session,
-                "A mysterious force prevents you from doing that.")
-            return
-
-        region = self.manager.regions.get(inst_session.id)
-        if region is None:
-            return
-
-        def _do_enter():
-            # Start the room lifecycle if not yet started
-            if room.stage == toa_scaling.EncounterStage.NOT_STARTED:
-                name = toa_mechanics.challenge_name_crystal(room_key)
-                toa_mechanics.start_room(room, raid, self._tick(),
-                                          name)
-                for p in self.manager._players_in(inst_session):
-                    self.manager._mes(p,
-                        f"Challenge started: {name}")
-
-            # Teleport to the boss arena
-            spawn = toa_scaling.CHALLENGE_SPAWNS.get(room_key)
-            if spawn is not None:
-                from engine.game.movement import telejump
-                ix, iz = region.to_instance(spawn[0], spawn[1])
-                telejump(session, ix, iz, spawn[2] if len(spawn) > 2 else 0)
-
-            # Dispatch to per-room boss spawner
-            self._on_boss_room_entered(inst_session, raid, room_key)
-
-        if action == toa_mechanics.CRYSTAL_CONFIRM:
-            from api.player_output.dialogs import choice_dialog
-            def _on_confirm(pick):
-                if pick == 1:
-                    _do_enter()
-            choice_dialog(session, "Begin the challenge?",
-                          ["Yes.", "No."], _on_confirm)
-        else:
-            _do_enter()
-
-    def _on_boss_room_entered(self, session, raid, room_key):
-        """Per-room boss spawn dispatch.  Called after the crystal
-        teleports the player into the arena.  Each boss adds its
-        own case here."""
-        if room_key == "zebak":
-            gs = raid.game_state.get("zebak")
-            if gs is None or not gs.get("boss_spawned"):
-                self._enter_zebak(session)
-        # Future bosses:
-        # elif room_key == "kephri":
-        #     self._enter_kephri(session)
-        # elif room_key == "baba":
-        #     self._enter_baba(session)
-        # elif room_key == "akkha":
-        #     self._enter_akkha(session)
-        # elif room_key == "wardens1":
-        #     self._enter_wardens(session)
-
-    # ==================================================================
-    # Zebak boss room — controller-driven mechanics
-    # ==================================================================
-    # Auto-attacks (melee/ranged/magic) → zebak.py boss spec.
-    # Everything else (tail sync, HP-threshold specials, acid pools,
-    # boulders, jugs, tidal waves) → this controller.
-    #
-    # Great Roar sequence (verified against gameplay):
-    #   1. Vomit: 9632 anim + projectiles (2194) to ground tiles
-    #   2. Landing: acid locs + boulders + jugs appear simultaneously
-    #   3. Reaction window: players push jugs, get behind boulders
-    #   4. Roar: 9628 anim + earthquake dust (2184) + damage check
-    #   5. Cleanup: boulders despawn, auto-attacks resume
-
-    def _enter_zebak(self, session):
-        """Spawn Zebak + tail at arena center.  Initialize fight state
-        and start the per-tick controller loop."""
-        region = self.manager.regions.get(session.id)
-        if region is None:
-            logger.warning("toa: no region for zebak spawn")
-            return
-
-        # Main body
-        npc = self.manager.spawn_in_instance(
-            session, ZEBAK_NORMAL, *ZEBAK_SPAWN)
-        if npc is None:
-            logger.warning("toa: failed to spawn zebak")
-            return
-        npc.wander_radius = 0
-        npc.movement_locked = True
+    def _enter_zebak(self, session, npc, tail):
+        for actor in (npc, tail):
+            actor.last_direction = 4
         npc.no_face_target = True
-        npc.last_direction = 4
 
-        # Tail (purely visual, same position + size)
-        tail = self.manager.spawn_in_instance(
-            session, ZEBAK_TAIL, *ZEBAK_TAIL_SPAWN)
-        if tail is not None:
-            tail.wander_radius = 0
-            tail.movement_locked = True
-            tail.last_direction = 4
-
-        # Room state
-        raid = self._raids.get(session.id)
-        rs = raid.game_state.setdefault("zebak", {})
-        rs.update({
-            "boss_spawned": True,
-            "zebak_index": npc.index,
-            "tail_index": tail.index if tail else None,
+        raid = session.toa_raid
+        path_level = raid.boss_levels[toa_scaling.TOAPath.CRONDIS]
+        _, _, damage_factor, _ = toa_scaling.compute_scaling_factors(raid.raid_level, min(6, path_level))
+        rs = raid.game_state["zebak"] = {
+            "zebak": npc.life_id,
+            "damage_factor": damage_factor,
+            "tail": tail.life_id,
             "last_anim": None,
             # Special-attack tracking
             "threshold_idx": 0,
@@ -1612,27 +853,20 @@ class ToaInstanceScript(InstanceScript):
             "special_cooldown": 0,
             # Vomit targets (stored between fire and landing)
             "pending_acid": [],
-            # Acid pools: [(instance_x, instance_z), ...]
-            "acid_tiles": [],
-            # Active sub-NPC indices
-            "boulder_indices": [],
-            "jug_indices": [],
-            "jug_pushes": {},
-            "wave_indices": [],
+            "acid_tiles": {},
+            "boulders": set(),
+            "jugs": set(),
+            "waves": set(),
             "wave_direction": 1,
-            "wave_start_z": 0,
-        })
+        }
 
-        for player in self.manager._players_in(session):
-            player.npc_info_state.render_distance = 124
-        for player in self.manager._players_in(session):
-            if self.manager.npc_force_aggro is not None:
-                self.manager.npc_force_aggro(player, npc)
+        rs["encounter"] = Encounter(self.manager, session, rs)
+        for player in raid.present(session):
+            self.server.combat_system.engage_npc(npc, player)
 
         logger.info(f"toa: zebak spawned idx={npc.index}, "
-                     f"tail idx={tail.index if tail else None}")
-        self.manager.schedule(
-            2, lambda: self._zebak_tick(session, 0))
+                     f"tail idx={tail.index}")
+        rs["encounter"].schedule(2, self._zebak_tick, session, rs, 0)
 
     # ------------------------------------------------------------------
     # Visual FX helpers
@@ -1651,8 +885,11 @@ class ToaInstanceScript(InstanceScript):
         dist = max(abs(dst_x - (npc.cur_x + npc.size // 2)),
                    abs(dst_z - (npc.cur_z + npc.size // 2)))
         end_time = proj_end_time(cfg, dist)
+        viewers = session.toa_raid.present(session)
+        if not viewers:
+            return end_time
         _send_proj_anim(
-            session, spot_id, cfg, end_time,
+            viewers[0], spot_id, cfg, end_time,
             npc.index + 1,
             npc.cur_x + npc.size // 2,
             npc.cur_z + npc.size // 2,
@@ -1661,67 +898,27 @@ class ToaInstanceScript(InstanceScript):
             npc.level)
         return end_time
 
-    def _send_ground_spotanim(self, session, spot_id, x, z,
-                              height=0, delay=0):
-        """MAP_ANIM_SPECIFIC to all players.  Coords are absolute
-        world/instance, converted to build-area-relative per player."""
-        from net.effect_codecs import map_anim
-        for player in self.manager._players_in(session):
-            ba_x = ((player.build_center_x >> 3) - 6) << 3
-            ba_z = ((player.build_center_z >> 3) - 6) << 3
-            rel_x = x - ba_x
-            rel_z = z - ba_z
-            if not (0 <= rel_x < 104 and 0 <= rel_z < 104):
-                continue
-            _send(player, *map_anim(spot_id, rel_x, rel_z, height, delay),
-                  f"MAP_ANIM({spot_id} @{x},{z})")
-
-    def _send_npc_spotanim_all(self, session, npc, spot_id,
-                               height=0, delay=0):
-        """NPC_SPOTANIM_SPECIFIC to all instance occupants.
-
-        _send_npc_spotanim now broadcasts in visual range itself; one
-        call anchored on any occupant covers the party."""
-        from api.player_output.output import _send_npc_spotanim
-        _send_npc_spotanim(session, npc.index, spot_id, height, delay)
-
     # ------------------------------------------------------------------
     # Zebak NPC lookup + per-tick controller
     # ------------------------------------------------------------------
 
     def _zebak_npc(self, session, rs):
-        """Return (zebak, tail) NPC objects or (None, None)."""
-        zebak = tail = None
-        for n in self.manager.npcs_for_instance(session.id):
-            if n.index == rs.get("zebak_index"):
-                zebak = n
-            elif n.index == rs.get("tail_index"):
-                tail = n
-        return zebak, tail
+        npcs = self.manager.npcs
+        return npcs.find(session.id, rs["zebak"]), npcs.find(session.id, rs["tail"])
 
-    def _zebak_tick(self, session, tick_no):
-        """Per-tick loop: tail anim sync, HP-threshold specials,
-        acid damage, wave NPC movement."""
-        raid = self._raids.get(session.id)
-        if raid is None or raid.current_room != "zebak":
-            return
-        rs = raid.game_state.get("zebak")
-        if rs is None or not rs.get("boss_spawned"):
-            return
-
+    def _zebak_tick(self, session, rs, tick_no):
         zebak, tail = self._zebak_npc(session, rs)
 
         if zebak is None or getattr(zebak, "hp", 0) <= 0:
             if zebak is not None and zebak.hp <= 0:
-                self._zebak_death_cleanup(session, rs, tail)
+                self._zebak_death_cleanup(session, rs)
             return
 
         try:
             # 1) Tail anim sync (tail anim = main body anim + 1)
             if tail is not None and zebak.anim_id is not None:
                 if zebak.anim_id != rs.get("last_anim"):
-                    tail.anim_id = zebak.anim_id + 1
-                    tail.anim_delay = zebak.anim_delay
+                    show_sequence(tail, zebak.anim_id + 1, zebak.anim_delay)
             rs["last_anim"] = zebak.anim_id
 
             # 2) Lock facing — Zebak never turns to track players.
@@ -1729,7 +926,7 @@ class ToaInstanceScript(InstanceScript):
             #    each tick), but the client-side lock persists.  Sending
             #    FACE_RESET every tick is the safety net in case anything
             #    (retaliates, re-engage) slipped past no_face_target.
-            zebak.face_index = -1
+            face_entity(zebak, -1)
 
             # 2) HP-threshold specials
             if not rs["special_active"]:
@@ -1744,14 +941,13 @@ class ToaInstanceScript(InstanceScript):
                 self._acid_damage(session, rs)
 
             # 4) Wave NPC movement
-            if rs["wave_indices"]:
-                self._wave_step(session, rs, tick_no)
+            if rs["waves"]:
+                self._wave_step(session, rs)
 
         except Exception:
             logger.exception("toa: zebak tick error")
 
-        self.manager.schedule(
-            1, lambda: self._zebak_tick(session, tick_no + 1))
+        rs["encounter"].schedule(1, self._zebak_tick, session, rs, tick_no + 1)
 
     # ------------------------------------------------------------------
     # HP-threshold special attack cycle
@@ -1826,11 +1022,9 @@ class ToaInstanceScript(InstanceScript):
         projectiles (2194) to ground tiles."""
         # Vomit attack animation (same body motion as magic,
         # projectile is vomit instead of magic orb)
-        zebak.anim_id = VOMIT_ANIM
-        zebak.anim_delay = 0
+        show_sequence(zebak, VOMIT_ANIM, 0)
         if tail is not None:
-            tail.anim_id = VOMIT_TAIL_ANIM
-            tail.anim_delay = 0
+            show_sequence(tail, VOMIT_TAIL_ANIM, 0)
 
         # Fire visual projectiles + store targets for landing
         self._fire_vomit_projectiles(session, rs, zebak)
@@ -1839,9 +1033,7 @@ class ToaInstanceScript(InstanceScript):
         """Pick ROAR_ACID_COUNT target tiles, fire vomit projectiles
         to each.  Store targets in rs['pending_acid'] — LOC_ADD
         happens in _vomit_landing when projectiles arrive."""
-        import random as _rng
-        region = self.manager.regions.get(session.id)
-        if region is None:
+        if self.manager.session_for_id(session.id) is not session:
             return
 
         boss_tiles = set()
@@ -1850,17 +1042,16 @@ class ToaInstanceScript(InstanceScript):
                 boss_tiles.add((zebak.cur_x + dx, zebak.cur_z + dz))
 
         targets = []
-        existing = set(rs["acid_tiles"])
+        existing = {tile for tile, pool in rs["acid_tiles"].items() if pool.active}
         attempts = 0
         while len(targets) < ROAR_ACID_COUNT and attempts < 80:
             attempts += 1
-            sx = _rng.randint(ARENA_X_MIN, ARENA_X_MAX)
-            sz = _rng.randint(ARENA_Z_MIN, ARENA_Z_MAX)
-            ix, iz = region.to_instance(sx, sz)
+            ix = random.randint(ARENA_X_MIN, ARENA_X_MAX)
+            iz = random.randint(ARENA_Z_MIN, ARENA_Z_MAX)
             if (ix, iz) in boss_tiles or (ix, iz) in existing:
                 continue
             existing.add((ix, iz))
-            targets.append((ix, iz, _rng.choice(ZEBAK_VOMIT_LOCS)))
+            targets.append((ix, iz, random.choice(ZEBAK_VOMIT_LOCS)))
 
         # Fire visual projectiles
         for ix, iz, _ in targets:
@@ -1882,29 +1073,10 @@ class ToaInstanceScript(InstanceScript):
             self._end_special(rs, zebak)
 
     def _vomit_landing(self, session, rs):
-        """Everything lands simultaneously: acid locs appear, boulders
-        drop, jugs spawn."""
-        from engine.game.loc_world import _zone_queue
-
-        loc_world = getattr(self.manager._server, 'loc_world', None)
-
-        # Place acid tiles
-        for ix, iz, loc_id in rs.pop("pending_acid", []):
-            _zone_queue.queue_loc_add(
-                loc_id=loc_id, x=ix, z=iz, level=0,
-                shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-            # Persist so acid survives zone re-entry
-            if loc_world is not None:
-                loc_world._changes[(ix, iz, 0, 3)] = {
-                    "id": loc_id, "shape": VOMIT_SHAPE,
-                    "angle": VOMIT_ANGLE,
-                }
-            rs["acid_tiles"].append((ix, iz))
-
-        # Boulders
+        for x, z, loc_id in rs.pop("pending_acid", ()):
+            rs["acid_tiles"][x, z] = session.loc_world.place_loc(
+                x, z, 0, loc_id, VOMIT_SHAPE, VOMIT_ANGLE)
         self._spawn_boulders(session, rs)
-
-        # Jugs
         self._spawn_jugs(session, rs)
 
         self.manager._message_occupants(
@@ -1919,37 +1091,20 @@ class ToaInstanceScript(InstanceScript):
             return
 
         # Roar animation on body + tail
-        zebak.anim_id = ZEBAK_ANIM_ROAR
-        zebak.anim_delay = 0
+        show_sequence(zebak, ZEBAK_ANIM_ROAR, 0)
         if tail is not None:
-            tail.anim_id = ZEBAK_ANIM_ROAR + 1
-            tail.anim_delay = 0
+            show_sequence(tail, ZEBAK_ANIM_ROAR + 1, 0)
 
-        # Earthquake dust — every walkable tile in the arena.
-        # Anchor on Zebak's SW corner (already instance coords) and
-        # offset by the arena dimensions.  No to_instance() needed.
-        #
-        # Arena is offset east of Zebak:
-        #   static Zebak = (3918, 5404), arena X = 3927..3942
-        #   → X offset from zebak.cur_x = +9 .. +24
-        #   static arena Z = 5399..5417
-        #   → Z offset from zebak.cur_z = -5 .. +13
-        arena_w = ARENA_X_MAX - ARENA_X_MIN + 1   # 16
-        arena_h = ARENA_Z_MAX - ARENA_Z_MIN + 1   # 19
-        x_off = ARENA_X_MIN - ZEBAK_SPAWN[0]       # 9
-        z_off = ARENA_Z_MIN - ZEBAK_SPAWN[1]       # -5
-        for dx in range(arena_w):
-            for dz in range(arena_h):
-                ix = zebak.cur_x + x_off + dx
-                iz = zebak.cur_z + z_off + dz
-                self._send_ground_spotanim(
-                    session, SPOT_ROAR_DUST, ix, iz)
+        viewers = session.toa_raid.present(session)
+        for x in range(ARENA_X_MIN, ARENA_X_MAX + 1):
+            for z in range(ARENA_Z_MIN, ARENA_Z_MAX + 1):
+                spotanim_map_for(viewers, SPOT_ROAR_DUST, x, z, zebak.level)
 
         self.manager._message_occupants(
             session,
             "<col=ff0000>The shockwave hits!</col>")
 
-        self._roar_damage_check(session, rs, zebak)
+        self._roar_damage_check(session, rs)
 
     def _spawn_boulders(self, session, rs):
         """Spawn ROAR_BOULDER_COUNT boulder NPCs (11737, HP=150).
@@ -1957,12 +1112,10 @@ class ToaInstanceScript(InstanceScript):
         NPC appears with a rock-fall spotanim (2195) on landing."""
         zebak, _ = self._zebak_npc(session, rs)
         for sx, sz in BOULDER_POSITIONS[:ROAR_BOULDER_COUNT]:
-            npc = self.manager.spawn_in_instance(
-                session, ZEBAK_BOULDER, sx, sz)
+            npc = self.manager.npcs.spawn_at(
+                session, ZEBAK_BOULDER, sx, sz, movement_locked=True)
             if npc is not None:
-                npc.wander_radius = 0
-                npc.movement_locked = True
-                rs["boulder_indices"].append(npc.index)
+                rs["boulders"].add(npc.life_id)
                 self._mark_npc_collision(npc)
                 # Travel projectile: boulder flies from Zebak to
                 # landing site (2172 zebak_safespot_travel)
@@ -1971,10 +1124,9 @@ class ToaInstanceScript(InstanceScript):
                         session, zebak, SPOT_BOULDER_TRAVEL,
                         PROJ_VOMIT, npc.cur_x, npc.cur_z)
                 # Dust cloud at landing site
-                self._send_ground_spotanim(
-                    session, SPOT_DUST_FALL,
-                    npc.cur_x, npc.cur_z)
-        logger.info(f"toa: {len(rs['boulder_indices'])} boulders "
+                spotanim_map_for(session.toa_raid.present(session), SPOT_DUST_FALL,
+                                 npc.cur_x, npc.cur_z, npc.level)
+        logger.info(f"toa: {len(rs['boulders'])} boulders "
                      f"spawned")
 
     def _spawn_jugs(self, session, rs):
@@ -1982,102 +1134,62 @@ class ToaInstanceScript(InstanceScript):
         op4=Hit).  Zebak spits each jug (2173 travel projectile)."""
         zebak, _ = self._zebak_npc(session, rs)
         for sx, sz in JUG_POSITIONS[:ROAR_JUG_COUNT]:
-            npc = self.manager.spawn_in_instance(
-                session, ZEBAK_JUG, sx, sz)
+            npc = self.manager.npcs.spawn_at(
+                session, ZEBAK_JUG, sx, sz, movement_locked=True)
             if npc is not None:
-                npc.wander_radius = 0
-                npc.movement_locked = True
-                rs["jug_indices"].append(npc.index)
-                rs["jug_pushes"][npc.index] = 0
+                rs["jugs"].add(npc.life_id)
                 # Travel projectile: jug flies from Zebak to
                 # landing site (2173 zebak_waterjug_travel)
                 if zebak is not None:
                     self._send_ground_proj(
                         session, zebak, SPOT_JUG_TRAVEL,
                         PROJ_VOMIT, npc.cur_x, npc.cur_z)
-        logger.info(f"toa: {len(rs['jug_indices'])} jugs spawned")
+        logger.info(f"toa: {len(rs['jugs'])} jugs spawned")
 
-    def _roar_damage_check(self, session, rs, zebak):
-        """Players NOT within ROAR_SAFE_DIST of a boulder (with the
-        boulder between them and Zebak) take ROAR_DAMAGE typeless."""
-        from api.combat.combat_commons import HitType
-        boulders = []
-        for n in self.manager.npcs_for_instance(session.id):
-            if n.index in rs["boulder_indices"]:
-                boulders.append(n)
+    def _queue_zebak_hit(self, session, player, damage, *, acid=False):
+        fight = session.toa_raid.game_state["zebak"]
 
-        bx = zebak.cur_x + zebak.size // 2
-        bz = zebak.cur_z + zebak.size // 2
+        def land():
+            if player not in toa_mechanics.challenge_targets(self.manager, session):
+                return
+            if acid:
+                try_poison(player, tick=self._tick(), severity=ACID_POISON_SEVERITY)
+                apply_typeless_hit(player, damage, HITMARK_POISON)
+            else:
+                apply_typeless_hit(player, damage)
 
-        for player in self.manager._players_in(session):
-            px, pz = player.cur_x, player.cur_z
-            safe = False
-            for boulder in boulders:
-                dist = max(abs(px - boulder.cur_x),
-                           abs(pz - boulder.cur_z))
-                if dist > ROAR_SAFE_DIST:
-                    continue
-                # Boulder must be between player and Zebak
-                bd = abs(boulder.cur_x - bx) + abs(boulder.cur_z - bz)
-                pd = abs(px - bx) + abs(pz - bz)
-                if bd < pd:
-                    safe = True
-                    break
-            if not safe:
-                player.hp_current = max(0,
-                    player.hp_current - ROAR_DAMAGE)
-                player.player_info_state.add_hit(
-                    ROAR_DAMAGE, HitType.TYPELESS)
-                self.manager._mes(player,
-                    "<col=ff0000>The shockwave slams into "
-                    "you!</col>")
+        fight["encounter"].schedule(1, land)
+
+    def _roar_damage_check(self, session, rs):
+        boulders = self.manager.npcs.members(session.id, lives=rs["boulders"])
+        for player in toa_mechanics.challenge_targets(self.manager, session):
+            if any(player.cur_z == rock.cur_z and 0 <= player.cur_x - rock.cur_x <= ROAR_SAFE_DIST
+                   for rock in boulders):
+                continue
+            damage = toa_mechanics.push_damage(rs["damage_factor"])
+            self._queue_zebak_hit(session, player, damage)
+            self.manager._mes(player, "<col=ff0000>The shockwave slams into you!</col>")
 
     def _cleanup_boulders(self, session, rs):
         """Despawn all active boulders after roar resolves."""
-        for n in list(self.manager.npcs_for_instance(session.id)):
-            if n.index in rs["boulder_indices"]:
-                self._clear_npc_collision(n)
-                self._despawn_one(session, n)
-        rs["boulder_indices"].clear()
-
-    # ------------------------------------------------------------------
-    # Acid pool damage
-    # ------------------------------------------------------------------
+        for boulder in self.manager.npcs.members(session.id, lives=rs["boulders"]):
+            self._clear_npc_collision(boulder)
+            self.manager.npcs.remove(session, boulder)
+        rs["boulders"].clear()
 
     def _acid_damage(self, session, rs):
-        """Damage any player standing on an acid tile."""
-        if not rs["acid_tiles"]:
-            return
-        acid_set = set(rs["acid_tiles"])
-        from api.combat.combat_commons import HitType
-        for player in self.manager._players_in(session):
-            if (player.cur_x, player.cur_z) in acid_set:
-                player.hp_current = max(0,
-                    player.hp_current - ACID_DAMAGE)
-                player.player_info_state.add_hit(
-                    ACID_DAMAGE, HitType.TYPELESS)
+        for player in toa_mechanics.challenge_targets(self.manager, session):
+            pool = rs["acid_tiles"].get((player.cur_x, player.cur_z))
+            if pool is not None and pool.active:
+                damage = toa_scaling.get_max_hit(random.randint(6, 10), rs["damage_factor"])
+                self._queue_zebak_hit(session, player, damage, acid=True)
 
-    def _clear_acid_area(self, session, rs, center_x, center_z):
-        """Remove acid tiles within JUG_CLEAR_RADIUS of center (5×5)."""
-        from engine.game.loc_world import _zone_queue
-        loc_world = getattr(self.manager._server, 'loc_world', None)
-        to_remove = []
-        for ax, az in rs["acid_tiles"]:
-            if (abs(ax - center_x) <= JUG_CLEAR_RADIUS
-                    and abs(az - center_z) <= JUG_CLEAR_RADIUS):
-                _zone_queue.queue_loc_del(
-                    x=ax, z=az, level=0,
-                    shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-                if loc_world is not None:
-                    loc_world._changes.pop((ax, az, 0, 3), None)
-                to_remove.append((ax, az))
-        for pos in to_remove:
-            rs["acid_tiles"].remove(pos)
-        return len(to_remove)
-
-    # ------------------------------------------------------------------
-    # Jug push / pull / hit (break)
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _clear_acid_area(rs, center_x, center_z):
+        pools = rs["acid_tiles"]
+        nearby = [(x, z) for x, z in pools
+                  if max(abs(x - center_x), abs(z - center_z)) <= JUG_CLEAR_RADIUS]
+        return sum(pools.pop(tile).remove() for tile in nearby)
 
     def _zebak_state_for_player(self, session):
         """(inst_session, raid, rs) if the player is in the Zebak
@@ -2085,15 +1197,15 @@ class ToaInstanceScript(InstanceScript):
         inst_session = self.manager.session_for_player(session)
         if inst_session is None or inst_session.key != self.key:
             return None, None, None
-        raid = self._raids.get(inst_session.id)
-        if raid is None or raid.current_room != "zebak":
+        raid = inst_session.toa_raid
+        if raid.current_room != "zebak":
             return None, None, None
         return inst_session, raid, raid.game_state.get("zebak")
 
     def _on_jug_push(self, session, npc, info, **_):
         """op1=Push — move jug 1 tile away from the player."""
         inst_session, raid, rs = self._zebak_state_for_player(session)
-        if rs is None or npc.index not in rs.get("jug_indices", []):
+        if rs is None or npc.life_id not in rs["jugs"]:
             return
         dx = (npc.cur_x > session.cur_x) - (npc.cur_x < session.cur_x)
         dz = (npc.cur_z > session.cur_z) - (npc.cur_z < session.cur_z)
@@ -2104,7 +1216,7 @@ class ToaInstanceScript(InstanceScript):
     def _on_jug_pull(self, session, npc, info, **_):
         """op3=Pull — move jug 1 tile toward the player."""
         inst_session, raid, rs = self._zebak_state_for_player(session)
-        if rs is None or npc.index not in rs.get("jug_indices", []):
+        if rs is None or npc.life_id not in rs["jugs"]:
             return
         dx = (session.cur_x > npc.cur_x) - (session.cur_x < npc.cur_x)
         dz = (session.cur_z > npc.cur_z) - (session.cur_z < npc.cur_z)
@@ -2114,33 +1226,28 @@ class ToaInstanceScript(InstanceScript):
         """op2=Attack or op4=Hit — break jug immediately.
         Post-Sep 2022: jugs only need to be attacked once to break."""
         inst_session, raid, rs = self._zebak_state_for_player(session)
-        if rs is None or npc.index not in rs.get("jug_indices", []):
+        if rs is None or npc.life_id not in rs["jugs"]:
             return
         self._jug_break(inst_session, rs, npc)
 
     def _jug_move(self, session, rs, npc, dx, dz):
         """Move a jug 1 tile.  If it lands on acid, break + clear."""
-        pushes = rs["jug_pushes"].get(npc.index, 0) + 1
-        rs["jug_pushes"][npc.index] = pushes
         new_x = npc.cur_x + dx
         new_z = npc.cur_z + dz
         self.manager._server.npc_world.step_npc(npc, dx, dz)
-        if (new_x, new_z) in set(rs["acid_tiles"]):
+        pool = rs["acid_tiles"].get((new_x, new_z))
+        if pool is not None and pool.active:
             self._jug_break(session, rs, npc)
 
     def _jug_break(self, session, rs, npc):
         """Break a jug: water splash spotanim (2192 break + 2193
         splash travel), clear acid in a 5×5 area, despawn the jug."""
-        self._send_ground_spotanim(
-            session, SPOT_JUG_BREAK, npc.cur_x, npc.cur_z)
-        self._send_ground_spotanim(
-            session, SPOT_JUG_SPLASH, npc.cur_x, npc.cur_z)
-        cleared = self._clear_acid_area(
-            session, rs, npc.cur_x, npc.cur_z)
-        self._despawn_one(session, npc)
-        if npc.index in rs["jug_indices"]:
-            rs["jug_indices"].remove(npc.index)
-        rs["jug_pushes"].pop(npc.index, None)
+        viewers = session.toa_raid.present(session)
+        for spot in (SPOT_JUG_BREAK, SPOT_JUG_SPLASH):
+            spotanim_map_for(viewers, spot, npc.cur_x, npc.cur_z, npc.level)
+        cleared = self._clear_acid_area(rs, npc.cur_x, npc.cur_z)
+        self.manager.npcs.remove(session, npc)
+        rs["jugs"].discard(npc.life_id)
         logger.info(f"toa: jug broke at ({npc.cur_x},{npc.cur_z}), "
                      f"cleared {cleared} acid tiles")
         if cleared > 0:
@@ -2157,34 +1264,24 @@ class ToaInstanceScript(InstanceScript):
         """Tail slam anim → line of wave NPCs from one side."""
         rs["special_kind"] = SPECIAL_TIDAL_WAVE
 
-        zebak.anim_id = ZEBAK_ANIM_TAIL_SLAM
-        zebak.anim_delay = 0
+        show_sequence(zebak, ZEBAK_ANIM_TAIL_SLAM, 0)
         if tail is not None:
-            tail.anim_id = ZEBAK_ANIM_TAIL_SLAM + 1
-            tail.anim_delay = 0
+            show_sequence(tail, ZEBAK_ANIM_TAIL_SLAM + 1, 0)
 
         self.manager._message_occupants(
             session,
             "<col=3399ff>A tidal wave surges across the "
             "arena!</col>")
-        self.manager.schedule(
-            2, lambda: self._spawn_waves(session, rs))
+        rs["encounter"].schedule(2, self._spawn_waves, session, rs)
 
     def _spawn_waves(self, session, rs):
-        """Spawn a line of wave NPCs across the arena (X axis),
-        moving along Z (south → north first, then alternating)."""
-        import random as _rng
-        region = self.manager.regions.get(session.id)
-        if region is None:
-            return
-
         direction = rs["wave_direction"]
         rs["wave_direction"] = -direction
 
         # One NPC per X tile across the full arena width, with
         # WAVE_GAP_COUNT random 1-tile gaps as safe lanes.
         positions = list(range(WAVE_LINE_LENGTH))
-        gaps = set(_rng.sample(
+        gaps = set(random.sample(
             positions, min(WAVE_GAP_COUNT, len(positions))))
 
         # Spawn from the water beyond the arena edge
@@ -2194,15 +1291,13 @@ class ToaInstanceScript(InstanceScript):
             if i in gaps:
                 continue
             sx = WAVE_X_MIN + i
-            npc = self.manager.spawn_in_instance(
-                session, ZEBAK_WAVE, sx, spawn_z)
+            npc = self.manager.npcs.spawn_at(
+                session, ZEBAK_WAVE, sx, spawn_z, movement_locked=True)
             if npc is not None:
-                npc.wander_radius = 0
-                npc.movement_locked = True
-                rs["wave_indices"].append(npc.index)
+                rs["waves"].add(npc.life_id)
 
         logger.info(f"toa: tidal wave — "
-                     f"{len(rs['wave_indices'])} wave NPCs, "
+                     f"{len(rs['waves'])} wave NPCs, "
                      f"dir={'N' if direction > 0 else 'S'}")
 
     def _process_tidal_wave(self, session, rs, zebak, elapsed):
@@ -2211,109 +1306,64 @@ class ToaInstanceScript(InstanceScript):
             self._cleanup_waves(session, rs)
             self._end_special(rs, zebak)
 
-    def _wave_step(self, session, rs, tick_no):
-        """Move all wave NPCs 1 tile per tick along Z, damage on
-        contact."""
-        import random as _rng
-        from api.combat.combat_commons import HitType
-
-        # direction was flipped when spawning; un-flip to get
-        # the actual movement direction
+    def _wave_step(self, session, rs):
         direction = -rs["wave_direction"]
-
-        alive = []
-        for n in self.manager.npcs_for_instance(session.id):
-            if n.index in rs["wave_indices"]:
-                alive.append(n)
-
-        player_positions = {}
-        for player in self.manager._players_in(session):
-            player_positions[(player.cur_x, player.cur_z)] = player
-
-        for wave in alive:
-            new_z = wave.cur_z + direction
-            hit_player = player_positions.get((wave.cur_x, new_z))
-            if hit_player is not None:
-                dmg = _rng.randint(WAVE_DAMAGE_MIN, WAVE_DAMAGE_MAX)
-                hit_player.hp_current = max(0,
-                    hit_player.hp_current - dmg)
-                hit_player.player_info_state.add_hit(
-                    dmg, HitType.TYPELESS)
-
-            dz = 1 if direction > 0 else -1
-            self.manager._server.npc_world.step_npc(wave, 0, dz)
-
-            if ((direction > 0 and wave.cur_z > WAVE_Z_NORTH + 2) or
-                    (direction < 0 and wave.cur_z < WAVE_Z_SOUTH - 2)):
-                self._despawn_one(session, wave)
-                if wave.index in rs["wave_indices"]:
-                    rs["wave_indices"].remove(wave.index)
+        targets = list(toa_mechanics.challenge_targets(self.manager, session))
+        minimum = toa_scaling.get_max_hit(WAVE_DAMAGE_MIN, rs["damage_factor"])
+        maximum = toa_scaling.get_max_hit(WAVE_DAMAGE_MAX, rs["damage_factor"])
+        for wave in self.manager.npcs.members(session.id, lives=rs["waves"]):
+            for player in targets:
+                if (player.cur_x, player.cur_z) == (wave.cur_x, wave.cur_z):
+                    self._queue_zebak_hit(session, player, random.randint(minimum, maximum))
+            self.server.npc_world.step_npc(wave, 0, direction)
+            z = wave.cur_z
+            if z > WAVE_Z_NORTH + 2 or z < WAVE_Z_SOUTH - 2:
+                self.manager.npcs.remove(session, wave)
+                rs["waves"].remove(wave.life_id)
 
     def _cleanup_waves(self, session, rs):
         """Despawn all remaining wave NPCs."""
-        for n in list(self.manager.npcs_for_instance(session.id)):
-            if n.index in rs["wave_indices"]:
-                self._despawn_one(session, n)
-        rs["wave_indices"].clear()
+        for npc in self.manager.npcs.members(session.id, lives=rs["waves"]):
+            self.manager.npcs.remove(session, npc)
+        rs["waves"].clear()
 
     # ------------------------------------------------------------------
     # Zebak death cleanup
     # ------------------------------------------------------------------
 
-    def _zebak_death_cleanup(self, session, rs, tail):
-        """On Zebak death: body + tail death anims, despawn all
-        sub-NPCs, clear acid pools."""
-        # Body death anim (9634) → dead pose (9636) after 4 ticks
-        zebak, _ = self._zebak_npc(session, rs)
-        if zebak is not None:
-            zebak.anim_id = ZEBAK_ANIM_DEATH
-            zebak.anim_delay = 0
-            def _body_dead():
-                if zebak is not None:
-                    zebak.anim_id = ZEBAK_ANIM_DEAD
-                    zebak.anim_delay = 0
-            self.manager.schedule(4, _body_dead)
+    def _zebak_death_cleanup(self, session, rs):
+        if rs.get("death_started"):
+            return
+        rs["death_started"] = True
 
-        if tail is not None:
-            tail.anim_id = ZEBAK_TAIL_ANIM_DEATH
-            tail.anim_delay = 0
-            def _tail_dead():
-                if tail is not None:
-                    tail.anim_id = ZEBAK_TAIL_ANIM_DEAD
-                    tail.anim_delay = 0
-            self.manager.schedule(4, _tail_dead)
+        def animate(body_anim, tail_anim):
+            body, tail = self._zebak_npc(session, rs)
+            for npc, animation in ((body, body_anim), (tail, tail_anim)):
+                if npc is not None:
+                    show_sequence(npc, animation, 0)
 
-        from engine.game.loc_world import _zone_queue
-        loc_world = getattr(self.manager._server, 'loc_world', None)
-        for ax, az in rs.get("acid_tiles", []):
-            _zone_queue.queue_loc_del(
-                x=ax, z=az, level=0,
-                shape=VOMIT_SHAPE, angle=VOMIT_ANGLE)
-            if loc_world is not None:
-                loc_world._changes.pop((ax, az, 0, 3), None)
-        rs["acid_tiles"] = []
+        animate(ZEBAK_ANIM_DEATH, ZEBAK_TAIL_ANIM_DEATH)
+        rs["encounter"].schedule(4, animate, ZEBAK_ANIM_DEAD, ZEBAK_TAIL_ANIM_DEAD, cleanup=True)
+        self._clear_zebak_hazards(session, rs)
+
+    def _clear_zebak_hazards(self, session, rs):
+        for pool in rs["acid_tiles"].values():
+            pool.remove()
+        rs["acid_tiles"].clear()
         rs["pending_acid"] = []
 
         self._cleanup_boulders(session, rs)
 
-        for n in list(self.manager.npcs_for_instance(session.id)):
-            if n.index in rs.get("jug_indices", []):
-                self._despawn_one(session, n)
-        rs["jug_indices"] = []
-        rs["jug_pushes"] = {}
+        for npc in self.manager.npcs.members(session.id, lives=rs["jugs"]):
+            self.manager.npcs.remove(session, npc)
+        rs["jugs"].clear()
 
         self._cleanup_waves(session, rs)
 
-        logger.info("toa: zebak death — all sub-NPCs + acid "
-                     "cleaned up")
-
-    # ------------------------------------------------------------------
-    # NPC helpers
-    # ------------------------------------------------------------------
     def _mark_npc_collision(self, npc):
         """Add LOC collision to a stationary NPC's footprint so
         players path around it instead of walking through."""
-        cmap = self.manager._server.map_loader.collision
+        cmap = npc.private_area.loc_world.collision
         from engine.routefinder.collision_flags import LOC
         for dx in range(npc.size):
             for dz in range(npc.size):
@@ -2321,263 +1371,71 @@ class ToaInstanceScript(InstanceScript):
 
     def _clear_npc_collision(self, npc):
         """Remove LOC collision from a stationary NPC's footprint."""
-        cmap = self.manager._server.map_loader.collision
+        cmap = npc.private_area.loc_world.collision
         from engine.routefinder.collision_flags import LOC
         for dx in range(npc.size):
             for dz in range(npc.size):
                 cmap.remove(npc.cur_x + dx, npc.cur_z + dz, npc.level, LOC)
 
-    def _despawn_one(self, session, npc):
-        """Remove a single NPC from the session and the world."""
-        mgr = self.manager
-        # Remove from session tracking
-        spawned = mgr.spawned_npcs.get(session.id, [])
-        try:
-            spawned.remove(npc)
-        except ValueError:
-            pass
-        mgr.npc_instance_index.pop(npc.index, None)
-        # Remove from world
-        if mgr.npc_despawner is not None:
-            mgr.npc_despawner(npc)
-
-    # ------------------------------------------------------------------
-    # NPC death (stub — sitting 3+ wires boss kill gates)
-    # ------------------------------------------------------------------
     def _on_npc_death(self, npc=None, **_):
         if npc is None:
             return
-        inst_id = self.manager.instance_for_npc(npc)
-        raid = self._raids.get(inst_id)
-        if raid is None:
-            return
+        inst_id = self.manager.npcs.instance_id(npc)
         session = self.manager.session_for_id(inst_id)
-        if session is None:
+        if session is None or session.key != self.key:
             return
+        raid = session.toa_raid
         logger.info(f"toa: npc death type={npc.type_id} "
                      f"session={inst_id} room={raid.current_room}")
 
-        # Crondis croc kill → drop it from the room's tracking set
-        if npc.type_id == CRONDIS_CROC:
+        if npc.type_id == CROCODILE:
             rs = raid.game_state.get("crondis")
             if rs is not None:
-                rs["crocs"].discard(npc.index)
+                rs["crocs"].forget(npc)
             return
 
         # Zebak kill → lifecycle completion + death cleanup
         if npc.type_id in ZEBAK_BOSS_IDS:
-            toa_mechanics.mark_path_cleared(raid, "zebak")
             rs = raid.game_state.get("zebak")
-            if rs is not None:
-                _, tail = self._zebak_npc(session, rs)
-                self._zebak_death_cleanup(session, rs, tail)
-            # Room lifecycle completion
-            room = raid.get_or_create_room("zebak")
-            if room.stage == toa_scaling.EncounterStage.STARTED:
-                self._do_complete_room(session, raid, room)
-            else:
-                self.manager._message_occupants(
-                    session,
-                    "<col=00ff00>Zebak has been defeated! "
-                    "The Path of Crondis is complete.</col>")
-            logger.info(f"toa: path 'crondis' cleared, "
-                         f"session={inst_id} "
-                         f"total={len(raid.paths_cleared)}/4")
+            if rs is None or npc.life_id != rs["zebak"] or not rs["encounter"].active():
+                return
+            self._zebak_death_cleanup(session, rs)
+            self._do_complete_room(session, raid, raid.room_states["zebak"])
             return
 
         # Zebak jug death → clear acid around it
         if npc.type_id == ZEBAK_JUG:
             rs = raid.game_state.get("zebak")
-            if rs is not None:
+            if rs is not None and npc.life_id in rs["jugs"]:
                 self._jug_break(session, rs, npc)
             return
 
         # Zebak boulder death (shouldn't happen, handle gracefully)
         if npc.type_id == ZEBAK_BOULDER:
             rs = raid.game_state.get("zebak")
-            if rs is not None and npc.index in rs.get(
-                    "boulder_indices", []):
+            if rs is not None and npc.life_id in rs["boulders"]:
                 self._clear_npc_collision(npc)
-                rs["boulder_indices"].remove(npc.index)
+                rs["boulders"].remove(npc.life_id)
             return
 
-    # ------------------------------------------------------------------
-    # Osmumten teleport NPC (spawned after boss death)
-    # ------------------------------------------------------------------
-    def _on_osmumten_click(self, session, npc, info, **_):
-        """op1 on Osmumten (11689) → return to Nexus.
-        Source: TOARaidArea.spawnTeleportNPC() usage."""
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-        # Mark path as cleared (idempotent if already cleared)
-        toa_mechanics.mark_path_cleared(raid, raid.current_room)
-        # Return to nexus
-        self._go_to_room(inst_session, "nexus")
-        logger.info(f"toa: osmumten click, returning to nexus "
-                     f"from {raid.current_room}")
-
-    # ------------------------------------------------------------------
-    # Logout handling
-    # ------------------------------------------------------------------
-    def _on_toa_logout(self, session=None, **_):
-        """Bus: session_logout — if this player is in a ToA raid,
-        process their logout (may count as a death if in-challenge).
-        Source: TOARaidArea.onLogout()."""
-        if session is None:
-            return
-        inst_session = self.manager.session_for_player(session)
-        if inst_session is None or inst_session.key != self.key:
-            return
-        raid = self._raids.get(inst_session.id)
-        if raid is None:
-            return
-        room = raid.get_or_create_room(raid.current_room)
-
-        # Check if player is inside the challenge area
-        region = self.manager.regions.get(inst_session.id)
-        if region is not None:
-            src_x, src_z = region.to_source(
-                session.cur_x, session.cur_z)
-        else:
-            src_x, src_z = session.cur_x, session.cur_z
-        is_inside = toa_scaling.inside_challenge_area(
-            room.room_key, src_x, src_z, session.cur_level)
-
-        li = toa_mechanics.process_logout(
-            raid, room, session.username.lower(), is_inside)
-
-        # Announce to remaining players
-        if li.announce_msg is not None:
-            for p in self.manager._players_in(inst_session):
-                if p.username.lower() != session.username.lower():
-                    self.manager._mes(p, li.announce_msg)
-
-        # Remove from raid state
-        toa_mechanics.process_leave(raid, session.username.lower())
-
-        # Wipe check (logout death may be the last player alive)
-        if li.should_die and room.stage == \
-                toa_scaling.EncounterStage.STARTED:
-            alive = self._count_alive_in_challenge(
-                inst_session, raid, room)
-            wipe = toa_mechanics.check_wipe(raid, room, alive)
-            if wipe is not None:
-                if wipe.can_retry:
-                    self._do_room_reset(inst_session, raid, room, wipe)
-                else:
-                    self._do_raid_failure(inst_session, raid)
-
-    # ------------------------------------------------------------------
-    # Consumable restrictions
-    # ------------------------------------------------------------------
-    def _on_player_eat(self, player=None, **_):
-        """Bus: player_eat — block food if ON_A_DIET is active.
-        Source: TOARaidArea.eat()."""
-        if player is None:
-            return
-        session = self.manager.session_for_player(player)
-        if session is None or session.key != self.key:
-            return
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
-        allowed, msg = toa_mechanics.can_eat(raid)
-        if not allowed:
-            self.manager._mes(player, msg)
-            # Return value convention: if the bus supports cancellation,
-            # the caller checks for False.  Otherwise this is advisory.
-            return False
-
-    def _on_player_drink(self, player=None, potion_boosts_hp=False,
-                          **_):
-        """Bus: player_drink — block HP potions if DEHYDRATION active.
-        Source: TOARaidArea.drink().
-        The caller must pass potion_boosts_hp=True if the potion
-        has a non-debuff HP boost."""
-        if player is None:
-            return
-        if not potion_boosts_hp:
-            return  # non-HP potions are always allowed
-        session = self.manager.session_for_player(player)
-        if session is None or session.key != self.key:
-            return
-        raid = self._raids.get(session.id)
-        if raid is None:
-            return
-        allowed, msg = toa_mechanics.can_drink_hp_potion(raid)
-        if not allowed:
-            self.manager._mes(player, msg)
-            return False
-
-    # ------------------------------------------------------------------
-    # Player death in ToA
-    # ------------------------------------------------------------------
-    def _on_player_death(self, player=None, key=None, **_):
-        """Bus: player_death — if this player is in a ToA instance,
-        run the ToA death sequence instead of the default."""
-        if player is None:
-            return
-        session = self.manager.session_for_player(player)
-        if session is None or session.key != self.key:
-            return
-        self._handle_player_death(session, player)
-
-    # ------------------------------------------------------------------
-    # Room completion (called from _on_npc_death on boss kill)
-    # ------------------------------------------------------------------
     def _do_complete_room(self, session, raid, room):
-        """Drive the complete_room lifecycle + all per-player effects.
-        Source: TOARaidArea.completeRoom()."""
         info = toa_mechanics.complete_room(room, raid, self._tick())
+        if info is None:
+            return False
+        if room.room_key in toa_scaling.PATH_TO_BOSS.values():
+            self.travel.spawn_osmumten(session)
 
-        # Spawn Osmumten teleport NPC (boss rooms only)
-        spawn_data = toa_mechanics.osmumten_spawn_data(room.room_key)
-        if spawn_data is not None:
-            npc_id, ox, oz, facing = spawn_data
-            osm = self.manager.spawn_in_instance(
-                session, npc_id, ox, oz)
-            if osm is not None:
-                osm.wander_radius = 0
-                osm.movement_locked = True
-                osm.last_direction = facing
+        spawn = toa_scaling.CHALLENGE_SPAWNS.get(room.room_key)
+        for player in raid.present(session):
+            if not info.is_puzzle:
+                heal_hitpoints(player, player.max_hp)
+            player.invulnerable_ticks = toa_scaling.GRACE_ROOM_COMPLETE
+            self._set_ghost(raid, player, False)
+            if spawn and not toa_mechanics.in_challenge(session, room, player):
+                x, z, level = spawn
+                self.manager._telejump(player, x, z, level)
 
-        # Per-player effects
-        region = self.manager.regions.get(session.id)
-        for player in self.manager._players_in(session):
-            ps = raid.get_player(player.username.lower())
-            is_ghost = ps.is_ghost if ps else False
-            if region is not None:
-                src_x, src_z = region.to_source(
-                    player.cur_x, player.cur_z)
-            else:
-                src_x, src_z = player.cur_x, player.cur_z
-            is_inside = toa_scaling.inside_challenge_area(
-                room.room_key, src_x, src_z, player.cur_level)
-
-            effects = toa_mechanics.complete_room_player_effects(
-                info, is_ghost, is_inside)
-
-            if effects["reset_player"]:
-                player.hp_current = player.hp_max
-            if effects["block_hits"]:
-                player.invulnerable_ticks = effects["block_hits"]
-            if effects["unghost"]:
-                toa_mechanics.unghost_player(raid, player.username.lower())
-            if effects["play_jingle"] is not None:
-                for p2 in self.manager._players_in(session):
-                    pass  # jingle wiring: future sitting
-            if effects["teleport_to_spawn"] and effects["spawn_coord"]:
-                coord = effects["spawn_coord"]
-                if region is not None:
-                    ix, iz = region.to_instance(coord[0], coord[1])
-                    from engine.game.movement import telejump
-                    telejump(player, ix, iz, coord[2] if len(coord) > 2 else 0)
-
-        # Messages
+        toa_party.sync_raid_hud(session, self.manager)
         msgs = toa_mechanics.complete_messages(info)
         for target, text in msgs:
             if target == "all":
@@ -2585,121 +1443,180 @@ class ToaInstanceScript(InstanceScript):
 
         logger.info(f"toa: room complete '{room.room_key}' "
                      f"duration={info.duration_str}")
+        return True
 
-    # ------------------------------------------------------------------
-    # Player death sequence (called by the combat system)
-    # ------------------------------------------------------------------
-    def _handle_player_death(self, session, player):
-        """5-tick death sequence for a ToA player.
-        Source: TOARaidArea.sendDeath()."""
-        raid = self._raids.get(session.id)
-        if raid is None:
+    @staticmethod
+    def _restore_after_death(player):
+        replace_active_prayers(player)
+        cure_poison(player)
+        reset_stat_timers(player)
+        player.spec_regen_clock = SPEC_REGEN_INTERVAL
+        player.varps.set_varp(refs.varps.sa_attack, 0)
+        for stat in player.stats:
+            level = player.max_hp if stat == STAT_HITPOINTS else base_level(player.stats, stat)
+            set_current_level(player, stat, level)
+
+    def _begin_death(self, session, player):
+        if not toa_mechanics.is_raid_member(session, player):
+            return None
+        state = session.toa_raid.player_states[player.username.lower()]
+        state.protect_item_at_death = player.varps.get_varbit(PROTECT_ITEM)
+        deaths = refs.varps.tracking_deaths
+        player.varps.set_varp(deaths, player.varps.get_varp(deaths) + 1)
+        raid = session.toa_raid
+        room = state.room
+        attempt = raid.team_deaths
+
+        def respawn():
+            if not player.logged_in:
+                return
+            self._restore_after_death(player)
+            if (self.manager.session_for_player(player) is not session or session.toa_raid is not raid
+                    or raid.team_deaths != attempt or state.room is not room or raid.room is not room
+                    or not toa_mechanics.is_raid_member(session, player)):
+                return
+            self._resolve_death(session, room, player)
+
+        return RAID_RESPAWN_DELAY, respawn
+
+    def _set_ghost(self, raid, player, active):
+        state = raid.player_states.get(player.username.lower())
+        if state is None or state.is_ghost == active:
             return
-        room = raid.get_or_create_room(raid.current_room)
+        state.is_ghost = active
+        info = player.player_info_state
+        ui = player.ui
+        if active:
+            if info.npc_transformation is None:
+                state.ghost_type = self.server.npc_world.npc_types.get(toa_scaling.GHOST_PLAYER_NPC_ID)
+                if state.ghost_type is not None:
+                    info.set_npc_transformation(state.ghost_type)
+            for tab, target in GHOST_TABS.items():
+                if ui.close_overlay(tab) is not None:
+                    state.hidden_tabs[tab] = target
+                    if_close_sub(player, target)
+            return
 
-        # tick 0: immediate
-        # (lock + stop handled by the combat system's death flow)
+        if state.ghost_type is not None and info.npc_transformation is state.ghost_type:
+            info.set_npc_transformation(None)
+        state.ghost_type = None
+        for tab, target in state.hidden_tabs.items():
+            destination = translate_target(player, *target)
+            slot = pack_combined(*destination)
+            if slot not in ui.overlays and slot not in ui.modals and not ui.contains_overlay(tab):
+                if_open_overlay(player, tab, destination)
+        state.hidden_tabs.clear()
 
-        # tick DEATH_RESOLVE (5): state mutation + respawn
-        def _resolve():
-            di = toa_mechanics.process_death(
-                raid, room, player.username.lower())
-            self.manager._mes(player, di.death_msg)
-            if di.respawn_msg is not None:
-                # Only show if other players are alive in challenge
-                alive = self._count_alive_in_challenge(session, raid, room)
-                if alive > 0:
-                    self.manager._mes(player, di.respawn_msg)
-            # Heal + unblock
-            player.hp_current = player.hp_max
-            # Teleport to spawn
-            if di.spawn is not None:
-                region = self.manager.regions.get(session.id)
-                if region is not None:
-                    ix, iz = region.to_instance(di.spawn[0], di.spawn[1])
-                    player.cur_x, player.cur_z = ix, iz
-                    player.cur_level = di.spawn[2] if len(di.spawn) > 2 else 0
-                    player.player_info_state.teleported = True
-            # Announce to other players
-            for p in self.manager._players_in(session):
-                if p.username.lower() != player.username.lower():
-                    self.manager._mes(p, di.announce_msg)
+    def _resolve_death(self, session, room, player):
+        raid = session.toa_raid
+        x, z, level = toa_mechanics.process_death(raid, room, player.username.lower())
+        if room.room_key != "nexus" and room.stage == toa_scaling.EncounterStage.STARTED:
+            self._set_ghost(raid, player, True)
+        total = f"Total deaths: <col=ff0000>{raid.total_deaths}</col>."
+        self.manager._mes(player, f"You have died. {total}")
+        others = [p for p in self.manager._players_in(session) if p is not player]
+        if any(other is not player for other in toa_mechanics.challenge_targets(self.manager, session)):
+            outcome = "completes or fails" if raid.can_retry(extra_wipes=1) else "completes"
+            self.manager._mes(player, f"You will respawn when your party {outcome} the challenge.")
+        self.manager._telejump(player, x, z, level)
+        toa_party.sync_raid_hud(session, self.manager)
+        for other in others:
+            self.manager._mes(other, f"<col=ff0000>{player.username}</col> has died. {total}")
 
-        self.manager.schedule(toa_mechanics.DEATH_RESOLVE_TICK, _resolve)
+        if room.stage == toa_scaling.EncounterStage.STARTED:
+            started = room.challenge_start_tick
 
-        # tick DEATH_WIPE (7): wipe check
-        def _wipe_check():
-            alive = self._count_alive_in_challenge(session, raid, room)
-            wipe = toa_mechanics.check_wipe(raid, room, alive)
-            if wipe is None:
-                return  # fight continues
-            if wipe.can_retry:
-                self._do_room_reset(session, raid, room, wipe)
-            else:
-                self._do_raid_failure(session, raid)
+            attempt = raid.team_deaths
 
-        self.manager.schedule(toa_mechanics.DEATH_WIPE_TICK, _wipe_check)
+            def check_wipe():
+                if (session.toa_raid is raid and raid.room is room
+                        and raid.team_deaths == attempt and room.challenge_start_tick == started):
+                    self._check_wipe(session, raid, room)
 
-    def _count_alive_in_challenge(self, session, raid, room):
-        """Count players who are alive + (inside challenge OR not ghost).
-        Source: TOARaidArea.checkRoomReset() predicate."""
-        count = 0
-        region = self.manager.regions.get(session.id)
-        for p in self.manager._players_in(session):
-            ps = raid.player_states.get(p.username.lower())
-            if ps is None:
+            self.manager.schedule(WIPE_CHECK_DELAY, check_wipe, session=session)
+
+    def _check_wipe(self, session, raid, room):
+        if room.stage != toa_scaling.EncounterStage.STARTED:
+            return
+        players = []
+        for player in raid.present(session):
+            if not toa_mechanics.is_raid_member(session, player):
                 continue
-            if region is not None:
-                src_x, src_z = region.to_source(p.cur_x, p.cur_z)
+            state = raid.player_states[player.username.lower()]
+            if not state.is_ghost or toa_mechanics.in_challenge(session, room, player):
+                return
+            players.append((player, state))
+        if not players:
+            return
+
+        room.stage = toa_scaling.EncounterStage.NOT_STARTED
+        message = raid.record_wipe()
+        attempt = raid.team_deaths
+
+        def retry_arrival(player):
+            if (self.manager.session_for_player(player) is session and session.toa_raid is raid
+                    and raid.room is room and raid.team_deaths == attempt and raid.member_room(player) is room):
+                return session
+            return None
+
+        for player, _ in players:
+            self.manager._mes(player, message)
+            if not raid.tombs_failure:
+                # Python has already moved the ghost. Keep its restore and reward
+                # deadlines independent of the five-tick visual transition.
+                fade_move(player, self.manager, lambda p=player: retry_arrival(p), ticks=5)
+
+        if room.room_key == "crondis":
+            state = raid.game_state["crondis"]
+            state["crocs"].reset()
+            state["acid"].clear()
+            state["hazards"].clear()
+            state["spears"].reset()
+            state["palm"].reset()
+            crondis_waterfalls.restore(session)
+            for player, _ in players:
+                crondis_container.remove_all(player)
+        elif room.room_key == "het" and not raid.tombs_failure:
+            raid.game_state["het"]["seal"].ensure(replace=True)
+        elif room.room_key == "wardens1" and not raid.tombs_failure:
+            wardens.build(self.manager, session)
+        elif room.room_key == "zebak":
+            hazards = raid.game_state.pop("zebak", None)
+            if hazards is not None:
+                self._clear_zebak_hazards(session, hazards)
+                for npc in self._zebak_npc(session, hazards):
+                    if npc is not None:
+                        self.manager.npcs.remove(session, npc)
+        started = room.challenge_start_tick
+
+        def finish_wipe():
+            if (session.toa_raid is not raid or raid.room is not room or room.challenge_start_tick != started
+                    or raid.team_deaths != attempt or room.stage != toa_scaling.EncounterStage.NOT_STARTED):
+                return
+            for player, state in players:
+                if (not player.logged_in or state.room is not room or raid.player_states.get(state.username) is not state
+                        or not toa_mechanics.is_raid_member(session, player)):
+                    continue
+                self._set_ghost(raid, player, False)
+                self._restore_after_death(player)
+                if not raid.tombs_failure and not raid.on_a_diet:
+                    self._give_locusts(player, state, room.room_key)
+            if raid.tombs_failure:
+                self.manager.destroy(session)
             else:
-                src_x, src_z = p.cur_x, p.cur_z
-            in_area = toa_scaling.inside_challenge_area(
-                room.room_key, src_x, src_z, p.cur_level)
-            if in_area or not ps.is_ghost:
-                count += 1
-        return count
+                toa_party.sync_raid_hud(session, self.manager)
 
-    # ------------------------------------------------------------------
-    # Room reset (wipe with retry)
-    # ------------------------------------------------------------------
-    def _do_room_reset(self, session, raid, room, wipe):
-        """Fade to black, reset room, un-ghost, give consolation.
-        Source: TOARaidArea.checkRoomReset() + resetRoom()."""
-        reset_info = toa_mechanics.reset_room(room, raid)
-        for p in self.manager._players_in(session):
-            ps = raid.get_player(p.username.lower())
-            p.hp_current = p.hp_max
-            if ps is not None:
-                ps.is_ghost = False
-            self.manager._mes(p, wipe.wipe_msg)
-            if reset_info.give_consolation:
-                pass  # give_item(p, consolation) — future sitting
-        logger.info(f"toa: room reset '{room.room_key}', "
-                     f"team_deaths={raid.team_deaths}")
+        self.manager.schedule(WIPE_RESTORE_DELAY, finish_wipe, session=session)
 
-    # ------------------------------------------------------------------
-    # Raid failure (no retries left)
-    # ------------------------------------------------------------------
-    def _do_raid_failure(self, session, raid):
-        """Raid over — teleport everyone out, clean up.
-        Source: TOAManager.triggerTOAFailure()."""
-        for p in self.manager._players_in(session):
-            self.manager._mes(p,
-                "You failed to survive the Tombs of Amascut.")
-        # Leave triggers instance_player_leave → close_raid_hud
-        self.manager.destroy(session)
-        logger.info(f"toa: raid failure, session={session.id}")
+    def _give_locusts(self, player, state, room_key):
+        count = toa_scaling.honey_locusts(room_key)
+        drops = inv_add_or_drop(player, self.server, [(toa_scaling.HONEY_LOCUST, count)])
+        if drops:
+            tick = self._tick()
+            state.locust_drops = [item for item in state.locust_drops if item.despawn_tick > tick]
+            state.locust_drops.extend(drops)
 
-    # ------------------------------------------------------------------
-    # Varps
-    # ------------------------------------------------------------------
-    def _send_hud_varps(self, player):
-        """Send zeroed HUD transmit varps to prevent CS2 errors.
-
-        The HUD scripts fire on vartransmit of varps 3588-3592.
-        Sending explicit zeroes ensures the client has values to
-        read even though the full HUD wiring isn't done yet.
-        """
-        for varp_id in TOA_TRANSMIT_VARPS:
-            player.varps.set_varp(varp_id, 0)
-        _flush_varps(player)
+    def _clear_locust_drops(self, state):
+        for drop in state.locust_drops:
+            self.server.ground_objs.delete(drop, notify=False)
+        state.locust_drops.clear()

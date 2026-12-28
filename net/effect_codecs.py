@@ -3,8 +3,7 @@ from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
 
 
-def _coord_packed(level, x, z):
-    """rsprot internal CoordGrid.packed: (level << 28) | (x << 14) | z."""
+def coord_packed(level, x, z):
     return ((level & 0x3) << 28) | ((x & 0x3FFF) << 14) | (z & 0x3FFF)
 
 
@@ -18,8 +17,8 @@ def synth_sound(synth_id, loops=1, delay=0):
 
 def projectile(projectile):
     buf = JagBuf(capacity=27)
-    buf.p4_alt1(_coord_packed(*projectile.end_coord))
-    buf.p4(_coord_packed(*projectile.start_coord))
+    buf.p4_alt1(coord_packed(*projectile.end_coord))
+    buf.p4(coord_packed(*projectile.start_coord))
     buf.p1_alt1(projectile.angle & 0xFF)
     buf.p3_alt2(projectile.target_index & 0xFFFFFF)
     buf.p2(projectile.start_time & 0xFFFF)

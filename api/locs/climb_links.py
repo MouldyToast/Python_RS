@@ -5,12 +5,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 from api.instances.instance_region import in_instance_area
+from engine.map.zone_loc_map import instance_items
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
-from engine.routefinder.reach_strategy import reached
+from engine.routefinder.reach_strategy import footprint_distance, reached
 
 UP, DOWN = 1, -1
 UP_OPTIONS = frozenset(("climb-up", "climb up", "walk-up", "ascend", "top-floor"))
 DOWN_OPTIONS = frozenset(("climb-down", "climb down", "walk-down", "descend", "bottom-floor"))
+STANDARD_OPTIONS = UP_OPTIONS | DOWN_OPTIONS | {"climb"}
+LEGACY_UP = frozenset(("go-up", "crawl-up"))
+LEGACY_DOWN = frozenset(("go-down", "crawl-down", "jump-down"))
+CLIMB_OPTIONS = STANDARD_OPTIONS | LEGACY_UP | LEGACY_DOWN
 UNDERGROUND_OFFSET = 6400
 SEARCH_RADIUS = 4
 MAX_PLANE = 3
@@ -61,11 +66,6 @@ def _read_links():
 DECLARED_LINKS, CLIMB_MESSAGES = _read_links()
 
 
-def _distance_to_footprint(x, z, area):
-    ax, az, width, length = area
-    return max(ax - x, 0, x - (ax + width - 1), az - z, z - (az + length - 1))
-
-
 class ClimbLinks:
     def __init__(self, world, map_loader):
         self.world = world
@@ -97,10 +97,10 @@ class ClimbLinks:
             return ()
         if in_instance_area(x):
             # Template copies share the placement lookup but have no base-cache square.
-            keys = ((lx, lz, level, id_) for lx, lz, level, id_ in self.world.loc_angles
-                    if level == plane and abs(lx - x) <= radius and abs(lz - z) <= radius)
+            items = instance_items(self.world.loc_angles, x - radius, z - radius,
+                                   x + radius + 1, z + radius + 1, plane)
+            keys = (key for key, _ in items)
         else:
-            self.map_loader.load_area(x, z, radius)
             keys = self.map_loader.nearby_loc_keys(x, z, plane, radius)
         found = {}
         for lx, lz, level, id_ in keys:
@@ -141,7 +141,7 @@ class ClimbLinks:
 
         def nearest(candidates, x, z):
             return min((candidate for candidate in candidates if self._climbs(candidate, -direction)),
-                       key=lambda end: _distance_to_footprint(x, z, self._footprint(end)), default=None)
+                       key=lambda end: footprint_distance(x, z, *self._footprint(end)), default=None)
 
         if not in_instance_area(loc.x):
             if direction == UP and loc.z >= UNDERGROUND_OFFSET:
@@ -168,12 +168,10 @@ class ClimbLinks:
         x, z, width, length = area
         plane = loc.plane
         collision = self.world.collision
-        if not in_instance_area(x):
-            self.map_loader.load_area(x, z, max(width, length))
         candidates = []
         for lx in range(x - 1, x + width + 1):
             for lz in range(z - 1, z + length + 1):
-                if _distance_to_footprint(lx, lz, area) != 1:
+                if footprint_distance(lx, lz, *area) != 1:
                     continue
                 if collision.get(lx, lz, plane) & (BLOCK_WALK | GROUND_DECOR | LOC):
                     continue
@@ -189,6 +187,8 @@ class ClimbLinks:
         return None
 
     def destination(self, loc, direction, start, *, to_end=False):
+        if not loc or not self._climbs(loc, direction):
+            return None
         px, pz, _ = start
         declared = DECLARED_LINKS.get(loc[:4])
         if declared and declared.direction == direction and declared.landing:

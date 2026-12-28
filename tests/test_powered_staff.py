@@ -1,17 +1,14 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
+from api.combat.attack_manager import SpellAttackManager, WeaponAttackManager
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
-from api.parsers.entity_defs import _parse_config_dump
-from api.stats.stats import STAT_MAGIC
+from api.stats.stats import STAT_MAGIC, xp_for_level
 from api.npc.combat_npc_defs import magic_defence_bonus
 from content.combat.spec_attacks import try_spec_attack
-from content.items import eye_of_ayak as eye
+from content.items import accursed_sceptre, eye_of_ayak as eye
 from content.items.sanguinesti_staff import SanguinestiStaffPlugin
 from content.items.trident import TridentPlugin
 from content.items.warped_sceptre import CHARGED, UNCHARGED, WarpedSceptrePlugin
@@ -19,14 +16,10 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import _get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.npc_world import Npc, NpcWorld
+from tests.fixtures import WeaponTestCase
 
 
-class PoweredStaffTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class PoweredStaffTests(WeaponTestCase):
     def setUp(self):
         self.registry = WeaponRegistry()
         self.manager = Mock(roll_staff_accuracy=Mock(return_value=True),
@@ -55,6 +48,31 @@ class PoweredStaffTests(unittest.TestCase):
     def swing(self):
         player = self.player
         return magic_attack(self.server, self.equipment, player, player.combat, self.target, 100)
+
+    def test_staff_hits_and_splashes_capture_the_original_spawn_in_the_shared_queue(self):
+        spells = SpellAttackManager(None, self.equipment, {})
+        weapons = WeaponAttackManager(self.equipment, {}, spells)
+        npc = Npc(7, 2005, None, 3211, 3200, 0, spawn_generation=4)
+        for splash in (False, True):
+            weapons.queue_magic_hit(self.player, self.player.combat, npc, 0, 56, 2, tick=100,
+                                    splash=splash, defend_on_impact=True)
+            hit = self.player.combat.pending_hits[-1]
+            self.assertEqual(hit.target_life, (npc, 4))
+            self.assertEqual(hit.splash, splash)
+
+    def test_equip_checks_earned_magic_at_each_staff_threshold(self):
+        accursed_sceptre.AccursedSceptrePlugin().startup(self.bus, self.server)
+        self.player.packet_writer = Mock()
+        self.player.writer = Mock()
+        for item, level in ((accursed_sceptre.THAMMARONS, 60), (CHARGED, 62),
+                            (accursed_sceptre.ACCURSED, 70), (eye.CHARGED, 83)):
+            xp = xp_for_level(level) * 100
+            for current, earned, allowed in ((99, xp - 1, False), (1, xp, True)):
+                with self.subTest(item=item, current=current):
+                    self.player.stats[STAT_MAGIC] = (current, earned)
+                    result = {"allow": True}
+                    self.bus.publish("can_equip", item, session=self.player, item=(item, 1), result=result)
+                    self.assertEqual(result["allow"], allowed)
 
     def test_dummy_previews_registered_cast_without_spending_charges(self):
         from content.generic.locs.training_dummy import TrainingDummyScript
@@ -112,7 +130,7 @@ class PoweredStaffTests(unittest.TestCase):
               patch(module + "_send_npc_spotanim") as impact,
               patch(module + "add_magic_defensive_xp"),
               patch(sang + "random", return_value=0.1),
-              patch(sang + "_heal") as heal):
+              patch(sang + "heal_hitpoints") as heal):
             self.assertTrue(self.swing())
             heal.assert_not_called()
             queued = self.manager.queue_magic_hit.call_args
@@ -146,7 +164,7 @@ class PoweredStaffTests(unittest.TestCase):
             player.varps.set_varbit.assert_called_once_with(16155, 0)
             self.manager.calculate_staff_max_hit.assert_called_once_with(player, self.target, 24)
             roll.assert_called_once_with(0, 24)
-            self.manager.set_next_attack_delay.assert_called_once_with(player.combat, 100, 4)
+            self.manager.set_next_attack_delay.assert_called_once_with(player, 100, 4)
             self.assertEqual(animate.call_args.args[2], 10500)
             start.assert_called_once_with(player, 2567, height=100)
             shot = flight.call_args.args[1]
@@ -159,7 +177,6 @@ class PoweredStaffTests(unittest.TestCase):
             synth.assert_not_called()
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (1, 116, 3))
-            self.assertEqual(queued.kwargs["target_life"], (self.target, 4))
             queued.kwargs["on_land"](player, player.combat, self.target, 1, 103)
             impact.assert_called_once_with(player, 7, 2568, height=0)
             self.assertFalse(self.swing())
@@ -232,7 +249,11 @@ class PoweredStaffTests(unittest.TestCase):
         player = self.player
         player.worn[3] = item_stack(eye.CHARGED, 1, {"eye-of-ayak-charges": 1})
         player.varps.get_varp = lambda key: {43: 3, 300: 1000, 301: 1}.get(key, 0)
-        target = Npc(7, 17, None, 3201, 3200, 0, hp=15, max_hp=15, spawn_generation=4)
+        world = NpcWorld()
+        world._next_index = 7
+        target = world.spawn(17, 3201, 3200, 0)
+        target.hp = target.max_hp = 15
+        target.spawn_generation = 4
         target.defence_bonus_overrides = {"slash": 9, "magic": 5}
         defs = SimpleNamespace(def_magic=20)
         npc_combat = Mock(get=Mock(return_value=defs))
@@ -254,7 +275,6 @@ class PoweredStaffTests(unittest.TestCase):
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (10, 0, 6))
             self.assertTrue(queued.kwargs["defend_on_impact"])
-            self.assertEqual(queued.kwargs["target_life"], (target, 4))
             queued.kwargs["on_land"](player, player.combat, target, 2, 106)
             self.assertEqual(magic_defence_bonus(defs, target), 3)
             queued.kwargs["on_land"](player, player.combat, target, 7, 106)
@@ -267,7 +287,6 @@ class PoweredStaffTests(unittest.TestCase):
         impact.assert_called_once_with(player, 7, 3365)
         self.assertEqual(player.worn[3], (eye.UNCHARGED, 1))
 
-        world = NpcWorld()
         world.despawn(target, 1)
         world.tick = 1
         world._process_respawns()
@@ -282,8 +301,8 @@ class PoweredStaffTests(unittest.TestCase):
         inv = _get_inv(player)
         inv[:4] = [(eye.UNCHARGED, 1), (eye.DEMON_TEAR, 5), (560, 10), (562, 5)]
         module = "content.items.eye_of_ayak."
-        with (patch(module + "count_dialog") as prompt,
-              patch(module + "choice_dialog") as choice,
+        with (patch("api.player_output.ui_api.count_dialog") as prompt,
+              patch("api.player_output.dialogs.choice_dialog") as choice,
               patch(module + "mes") as message,
               patch(module + "inv_send"),
               patch("engine.game.inv._stackable_ids", return_value={eye.DEMON_TEAR, 560, 562})):
@@ -323,7 +342,7 @@ class PoweredStaffTests(unittest.TestCase):
         staff = (22481, 1)
         inv[:2] = [staff, (565, 8)]
         module = "content.items.sanguinesti_staff."
-        with (patch(module + "count_dialog") as prompt,
+        with (patch("api.player_output.ui_api.count_dialog") as prompt,
               patch(module + "inv_send"), patch(module + "mes")):
             self.assertTrue(self.bus.publish("held_op3", 22481, session=player, slot=0))
             apply_charges = prompt.call_args.args[2]
@@ -337,3 +356,40 @@ class PoweredStaffTests(unittest.TestCase):
         self.assertEqual(inv[0][0], 22323)
         self.assertEqual(item_meta(inv[0]), {"sanguinesti-staff-charges": 2})
         self.assertEqual(inv[1], (565, 1))
+
+    def test_eye_reply_cannot_spend_more_than_offered_or_charge_a_replacement(self):
+        from api.player_output.ui_api import resume_input
+
+        inv = _get_inv(self.player)
+        restricted = item_stack(560, 20, {"unbankable": True})
+        inv[:4] = [item_stack(eye.UNCHARGED, 1, {"custom": 7}), restricted, (560, 2), (562, 5)]
+        with (patch("api.player_output.ui_api._runclientscript") as prompt,
+              patch("content.items.eye_of_ayak.inv_send") as send,
+              patch("content.items.eye_of_ayak.mes")):
+            self.bus.publish("held_op3", eye.UNCHARGED, session=self.player, slot=0)
+            self.assertIn("(0 - 1)", prompt.call_args.args[-1])
+            inv[0] = item_stack(eye.UNCHARGED, 1, {"custom": 7})
+            resume_input(self.player, "count", 1)
+            send.assert_not_called()
+            self.bus.publish("held_op3", eye.UNCHARGED, session=self.player, slot=0)
+            inv[2] = (560, 10)
+            resume_input(self.player, "count", 5)
+            resume_input(self.player, "count", 5)
+            send.assert_called_once()
+        self.assertIsNone(self.player.pending_input)
+        self.assertEqual(inv[1:4], [restricted, (560, 8), (562, 4)])
+        self.assertEqual(item_meta(inv[0]), {"custom": 7, "eye-of-ayak-charges": 1, eye.MATERIAL_KEY: "runes"})
+
+    def test_warped_top_up_respects_capacity_and_live_eligible_stacks(self):
+        inv = _get_inv(self.player)
+        inv[:3] = [item_stack(CHARGED, 1, {"warped-sceptre": 19998}), (562, 6), (557, 15)]
+        with (patch("api.player_output.ui_api.count_dialog") as prompt,
+              patch("content.items.warped_sceptre.inv_send"),
+              patch("content.items.warped_sceptre.item_statement")):
+            self.bus.publish("held_op4", CHARGED, session=self.player, slot=0)
+            self.assertIn("(0 - 2)", prompt.call_args.args[1])
+            inv[2] = item_stack(557, 15, {"preset": True})
+            inv[3] = (557, 6)
+            prompt.call_args.args[2](10)
+        self.assertEqual(item_meta(inv[0])["warped-sceptre"], 19999)
+        self.assertEqual(inv[1:4], [(562, 4), item_stack(557, 15, {"preset": True}), (557, 1)])

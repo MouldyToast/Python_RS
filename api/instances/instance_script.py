@@ -1,38 +1,3 @@
-"""
-api/instances/instance_script.py — base class for per-boss instance
-content scripts (Wave 3, Layer 5).
-
-Port of OpenRune's InstanceScript.kt, minus the dialog-driven
-create/join menu (defaultInstanceEntry's choice dialog) — rsprox-py has
-no chatbox choice-dialog system yet, so the menu-driven flows land in
-Wave 5 alongside the rest of the multiplayer UX.  What ships now:
-
-  - enter_public_room():   join (create-on-first-use) the server-owned
-                           public room — OpenRune enterPublicRoom.
-                           This is KBD's op1 lever path, dialog-free
-                           in OpenRune too.
-  - default_instance_entry(): dialog-free reduction of OpenRune's
-                           flow — rejoin your owned instance if you
-                           have one, otherwise create a private one.
-  - default_leave_flow():  leave + telejump to the exit coord.
-  - complete_instance_entry(): apply a create/join result — run the
-                           enter transition hook, telejump, then
-                           finalize_entry (AFTER the jump, supporting
-                           enter cinematics — design decision #3).
-  - peek_public_room():    occupant-count message (KBD op2 lever).
-
-Their InstanceObjectHookRegistry is DI plumbing for routing dialog
-actions per-key; with the bus's keyed subscription doing that job
-already, it's folded away — enter/exit locs from the settings row are
-subscribed directly in startup().
-
-Subclass contract:
-    class KbdInstanceScript(InstanceScript):
-        key = "kbd"
-        def on_enter_object(self, player):   # default: public room
-        def on_exit_object(self, player):    # default: leave flow
-        def enter_transition(self, player, done):  # default: done()
-"""
 import logging
 
 from abc import abstractmethod
@@ -87,76 +52,47 @@ class InstanceScript(PluginScript):
         self.on_exit_object(session)
 
     # Overridable defaults ------------------------------------------------
+    @abstractmethod
     def on_enter_object(self, player):
-        self.enter_public_room(player)
+        """Content owns the admission rules and any transition."""
 
     def on_exit_object(self, player):
         self.default_leave_flow(player)
 
     def enter_transition(self, player, done):
-        """Enter cinematic hook — call done() when ready to jump.
-        Default: immediate.  (Fade-to-black support arrives with the
-        cs2 transition work.)"""
+        """Call done when the player is ready to jump."""
         done()
 
     # ------------------------------------------------------------------
     # Flows (OpenRune ProtectedAccess extensions)
     # ------------------------------------------------------------------
-    def enter_public_room(self, player):
-        """Join the server-owned public room, creating it on first use."""
-        mgr = self.manager
-        if mgr.session_for_player(player) is not None:
-            mgr._mes(player, "You are already inside an instance.")
-            return
-        session = next((s for s in mgr.sessions_for_key(self.key)
-                        if s.is_server_owned), None)
-        if session is None:
-            session = mgr.create_server_owned(self.key)
-            if session is None:
-                mgr._mes(player, "No instance available.")
-                return
-        result = mgr.join(player, session, self._tick(), force_access=True)
-        self.complete_instance_entry(player, result)
-
-    def default_instance_entry(self, player):
-        """Dialog-driven create/join/edit menu (Wave 5) — OpenRune
-        defaultInstanceEntry via InstanceCreateScript flows."""
+    def default_instance_entry(self, session, interaction=None, **_):
         from api.instances.instance_menus import instance_entry
-        instance_entry(self, player)
+
+        instance_entry(self, session, interaction)
 
     def default_leave_flow(self, player):
         mgr = self.manager
         session = mgr.session_for_player(player)
         if session is None:
             return
-        x, z, level = mgr.leave(player, session, self._tick())
-        mgr._telejump(player, x, z, level)
+        mgr.exit(player, session)
 
     def complete_instance_entry(self, player, result):
-        """Apply a create/join result: transition → telejump → finalize.
-        finalize_entry runs AFTER the jump (design decision #3)."""
         mgr = self.manager
         if result[0] == "failed":
             mgr._mes(player, result[1])
             return
         _, session, (x, z, level) = result
 
-        def _enter():
+        if player.private_area is session and not session.destroyed:
             mgr._telejump(player, x, z, level)
-            mgr.finalize_entry(player, session)
-
-        # Rejoining your own instance skips the cinematic (OpenRune
-        # runPreludeWhen default).
-        if result[0] == "joined" and session.owner == mgr._pid(player):
-            _enter()
-        else:
-            self.enter_transition(player, _enter)
 
     def peek_public_room(self, player):
         mgr = self.manager
-        session = next((s for s in mgr.sessions_for_key(self.key)
-                        if s.is_server_owned), None)
-        count = len(session.occupants) if session else 0
+        boundary = get_settings(self.key).boundary
+        count = sum(p.logged_in and p.private_area is None and boundary(p.cur_x, p.cur_z, p.cur_level)
+                    for p in self.server._players.values())
         if count == 0:
             mgr._mes(player, "The lair is currently empty.")
         else:

@@ -1,26 +1,9 @@
-"""
-api/locs/loc_pairs.py — loc pair discovery library.
-
-Compatibility pair discovery for two loc plugins:
-
-  doors.py        door bucket      → fallback after the TSPS door catalog
-  transitions.py  transition bucket → keyed Enter/Exit/Pull handlers
-
-get_pairs(server) is memoized, so consumer plugin load order is
-irrelevant — first caller builds, the rest read.
-
-Discovery methods (ported unchanged from paired_transitions.py):
-  1. Internal name matching — suffix pairs like foo_bottom ↔ foo_top.
-  2. Consecutive ID matching — adjacent loc IDs with complementary ops.
-  3. Model fingerprint matching — gates sharing model sets.
-"""
-
 import logging
 from collections import namedtuple
 
-logger = logging.getLogger("rsprox.content.loc_pairs")
+from engine.map.zone_loc_map import LocIndex
 
-# ── Pairing rules (from transition_scanner_v1.py, validated) ─────
+logger = logging.getLogger("rsprox.content.loc_pairs")
 
 NAME_SUFFIX_PAIRS = [
     # ── Level transitions (vertical) ────────────────────────
@@ -45,7 +28,6 @@ NAME_SUFFIX_PAIRS = [
     ("_in", "_out"),
     ("_inside", "_outside"),
     ("_outside", "_inside"),
-    ("inlever", "outlever"),
     ("_start", "_end"),
     ("_front", "_back"),
     ("_crack", ""),
@@ -67,9 +49,6 @@ NAME_SUFFIX_PAIRS = [
 UP_OPS = {"Climb-up", "Go-up", "Crawl-up"}
 DOWN_OPS = {"Climb-down", "Go-down", "Descend", "Jump-down", "Crawl-down"}
 
-# Ops handled by transitions.py keyed handlers — everything that is a
-# transition but NOT a climb (ladders.py) and NOT Open/Close (doors.py
-# via door_mechanics).
 TRANSITION_ONLY_OPS = {
     "Climb", "Enter", "Exit", "Pull",
     "Crawl-through", "Squeeze-through",
@@ -82,11 +61,6 @@ TRANSITION_ONLY_OPS = {
 _TRANSITION_OPS = UP_OPS | DOWN_OPS | TRANSITION_ONLY_OPS | {
     "Open", "Close",
 }
-
-# Dungeon surface↔underground offset (verified by transition scanner:
-# entrance at Z=2703 maps to exit at Z=9103, delta = 6400 exactly).
-_DUNGEON_Z_OFFSET = 6400
-
 
 # ── Pair discovery ───────────────────────────────────────────────
 
@@ -314,39 +288,15 @@ def _classify_doors(loc_defs, pairs):
     return door_pairs
 
 
-# ── Public entry point ───────────────────────────────────────────
-
-PairSets = namedtuple("PairSets",
-                      ["door_pairs", "transition_pairs"])
-
-_cache = None
+PairSets = namedtuple("PairSets", ["door_pairs", "transition_pairs"])
 
 
-def get_pairs(server):
-    """Build (once) and return the classified pair sets.
-
-    door_pairs:       {closed_id: open_id} — door compatibility fallback
-    transition_pairs: {loc_id: partner_id} for locs with a
-                      TRANSITION_ONLY_OPS op — transitions.py registers
-                      keyed handlers
-
-    Generic climbs resolve live map placements through ClimbLinks.
-    """
-    global _cache
-    if _cache is None:
-        _cache = _build(server)
-    return _cache
-
-
-def _build(server):
-    loc_defs = server.entity_defs.locs
-
+def build_loc_pairs(loc_defs):
     raw = {}
     _build_name_pairs(loc_defs, raw)
     _build_consecutive_pairs(loc_defs, raw)
     _build_model_pairs(loc_defs, raw)
 
-    # Classify into buckets.
     door_pairs = _classify_doors(loc_defs, raw)
     transition_pairs = {}
     for loc_id, partner_id in raw.items():
@@ -368,31 +318,14 @@ def _build(server):
 
 # ── Partner world-position lookup ────────────────────────────────
 
-def find_partner_pos(loc_angles, partner_id, source_x, source_z,
-                     map_loader):
-    """Find the closest world placement of partner_id in loaded data.
-    Falls back to force-loading dungeon-offset map squares."""
-    best = _scan_closest(loc_angles, partner_id, source_x, source_z)
-    if best is not None:
-        return best
-
-    # Partner not in loaded data — likely a dungeon transition.
-    # Force-load the map square(s) at Z ± 6400 from the source.
-    for dz in (_DUNGEON_Z_OFFSET, -_DUNGEON_Z_OFFSET):
-        target_z = source_z + dz
-        if 0 <= target_z <= 12800:
-            map_loader.load_area(source_x, target_z, radius=16)
-
-    return _scan_closest(loc_angles, partner_id, source_x, source_z)
-
-
-def _scan_closest(loc_angles, partner_id, source_x, source_z):
+def find_partner_pos(loc_angles, partner_id, source_x, source_z):
     """Return (x, z, level) of the closest placement of partner_id,
     or None.  Distance = Manhattan on x,z (ignores level — partner
     is on a different floor by definition)."""
     best = None
     best_dist = float("inf")
-    for (x, z, level, lid) in loc_angles:
+    keys = loc_angles.keys_for_id(partner_id) if isinstance(loc_angles, LocIndex) else loc_angles
+    for (x, z, level, lid) in keys:
         if lid != partner_id:
             continue
         dist = abs(x - source_x) + abs(z - source_z)

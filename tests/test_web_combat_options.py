@@ -9,7 +9,7 @@ from unittest.mock import patch
 from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 from net import interface_output, interface_codecs
-from net.player_codecs import update_stat
+from net.player_codecs import run_energy, update_stat
 from net.script_codecs import run_client_script
 from api.player_output.output import _send_inv, _send_inv_partial
 from api.stats.stats import xp_for_level
@@ -105,7 +105,18 @@ class CombatOptionsTests(TestCase):
                     await clickTab();
                     tabs.push(active());
                     const states = [read()];
-                    const transmit = () => client.widgetTransmitProcessor.processWidgetTransmits();
+                    const transmit = () => {
+                        client.widgetTransmitProcessor.processWidgetTransmits();
+                        return client.processScriptEvents();
+                    };
+                    await send("orbs");
+                    client.stopClientTickLoop();
+                    const orb = child => manager.getWidgetByUid((160 << 16) | child);
+                    const initialEnergy = orb(29).text;
+                    await send("runEnergy");
+                    await transmit();
+                    manager.ensureLayout(orb(31));
+                    const energy = [initialEnergy, client.cs2Vm.context.getRunEnergy(), orb(29).text, orb(31).height];
                     await Promise.all([send("scimitar"), send("swordCategory")]);
                     await transmit();
                     states.push(read());
@@ -126,6 +137,7 @@ class CombatOptionsTests(TestCase):
                     const retaliate = widget(32);
                     await client.executeScriptListener(retaliate, retaliate.onMouseRepeat);
                     await client.widgetTransmitProcessor.processWidgetTimers();
+                    await client.processScriptEvents();
                     await Promise.all([send("hitpoints"), send("magic"), send("dagger"), send("specialEnergy")]);
                     await transmit();
                     const combatLevel = widget(4).text;
@@ -155,9 +167,94 @@ class CombatOptionsTests(TestCase):
                     await transmit();
                     const shieldBar = [manager.isEffectivelyHidden(widget(67).uid), widget(72).text];
                     await router.handleWidgetAction(widget(67), 1);
+                    await send("raft");
+                    await send("showSwitch");
+                    await send("panel");
+                    await send("switchFlags");
+                    const panel = child => manager.getWidgetByUid((937 << 16) | child);
+                    await router.handleWidgetAction(panel(35), 1);
+                    await router.handleWidgetAction(panel(1).children[11], 1);
+                    await send("mount");
+                    await router.handleWidgetAction(widget(48), 1);
                     await send("close");
+
+                    await send("buffBar");
+                    client.stopClientTickLoop();
+                    let clock = 100;
+                    client.cs2Vm.context.getClientClock = () => clock;
+                    for (const key of ["initBuffs", "veilActive", "veilCooldown", "mapClock", "duration", "cooldown"]) {
+                        await send(key);
+                    }
+                    const timers = () => manager.getWidgetByUid(651 << 16 | 4).children
+                        ?.map(child => child.text).filter(Boolean) ?? [];
+                    const buffs = [timers()];
+                    for (const deadline of [160, 1610, 1910]) {
+                        while (clock < deadline) {
+                            clock += 10;
+                            await client.widgetTransmitProcessor.processWidgetTimers();
+                            await client.processScriptEvents();
+                        }
+                        buffs.push(timers());
+                    }
+                    await send("clearVeil");
+                    await send("endVeil");
+                    await send("clearCooldown");
+                    await send("energyActive");
+                    await send("adrenaline");
+                    const raidBuff = (varc, item) => [
+                        client.cs2Vm.varManager.getVarcInt(varc),
+                        manager.getWidgetByUid(651 << 16 | 4).children?.some(child => child.itemId === item) ?? false,
+                        timers(),
+                    ];
+                    const adrenaline = [raidBuff(1097, 27339)];
+                    await send("endAdrenaline");
+                    await send("energyInactive");
+                    adrenaline.push(raidBuff(1097, 27339));
+                    await send("silk");
+                    const silk = [raidBuff(1095, 27323)];
+                    await send("endSilk");
+                    silk.push(raidBuff(1095, 27323));
+                    await send("scarab");
+                    const scarab = [raidBuff(1096, 27335)];
+                    await send("endScarab");
+                    scarab.push(raidBuff(1096, 27335));
+                    await send("spellbook");
+                    await router.handleWidgetAction(manager.getWidgetByUid(161 << 16 | 65), 1);
+                    await transmit();
+                    const teleports = [26, 37, 50].map(child => manager.getWidgetByUid(218 << 16 | child));
+                    const menu = () => teleports.map(spell => [1, 2, 3, 10].map(op => spell.actions[op - 1] || ""));
+                    const towns = menu();
+                    for (const spell of teleports) await router.handleWidgetAction(spell, 2);
+                    await send("alternateTowns");
+                    await send("yanille");
+                    await transmit();
+                    const alternates = menu();
+                    for (const spell of teleports) await router.handleWidgetAction(spell, 3);
+                    await send("arceuus");
+                    await transmit();
+                    await router.handleWidgetAction(manager.getWidgetByUid(218 << 16 | 175), 1);
+                    await send("prayerbook");
+                    await send("filterFlags");
+                    await router.handleWidgetAction(manager.getWidgetByUid(161 << 16 | 64), 1);
+                    await router.handleWidgetAction(manager.getWidgetByUid(541 << 16 | 9), 1);
+                    const filter = manager.getWidgetByUid(541 << 16 | 6);
+                    await client.executeScriptListener(filter, filter.onClick);
+                    await router.handleWidgetAction(manager.getWidgetByUid(541 << 16 | 42).children[0], 1);
+                    await router.handleWidgetAction(orb(20), 2);
+                    await send("quickPrayers");
+                    await send("quickFlags");
+                    await router.handleWidgetAction(manager.getWidgetByUid(77 << 16 | 4).children[0], 1);
+                    await router.handleWidgetAction(manager.getWidgetByUid(77 << 16 | 5), 1);
+                    await send("closeQuick");
+                    await send("prayerbook");
+                    await router.handleWidgetAction(orb(20), 1);
+                    await send("mark");
+                    const mark = timers();
+                    await send("markHidden");
+                    await send("mark");
+                    const hiddenMark = timers();
                     return {
-                        states,
+                        states, energy, buffs, adrenaline, silk, scarab, mark, hiddenMark, towns, alternates,
                         tabs,
                         hiddenState,
                         stat: client.widgetStats.get(0),
@@ -167,8 +264,43 @@ class CombatOptionsTests(TestCase):
                     };
                 }""", {
                     "loginSetup": packet("run_client_script", run_client_script(876, 0, 0, "Test", "REGULAR")[1]),
+                    "buffBar": packet("if_open_sub", interface_codecs.open_sub(651, 161, 6, 1)),
+                    "initBuffs": packet("run_client_script", run_client_script(5929)[1]),
+                    "endVeil": packet("run_client_script", run_client_script(5931, 3122, 0)[1]),
+                    "clearVeil": varp(1042, 0),
+                    "clearCooldown": varp(2972, 0),
+                    "veilActive": varp(1042, 1 << 22),
+                    "veilCooldown": varp(2972, 1 << 8),
+                    "mapClock": varp(3079, 150),
+                    "silk": packet("run_client_script", run_client_script(5931, 4373, 245)[1]),
+                    "endSilk": packet("run_client_script", run_client_script(5931, 4373, 0)[1]),
+                    "scarab": packet("run_client_script", run_client_script(5931, 4374, 182)[1]),
+                    "endScarab": packet("run_client_script", run_client_script(5931, 4374, 0)[1]),
+                    "energyActive": varp(3590, 6),
+                    "energyInactive": varp(3590, 4),
+                    "adrenaline": packet("run_client_script", run_client_script(5931, 4375, 400)[1]),
+                    "endAdrenaline": packet("run_client_script", run_client_script(5931, 4375, 0)[1]),
+                    "alternateTowns": varp(318, (1 << 29) | (1 << 18)),
+                    "yanille": varp(635, 1 << 21),
+                    "arceuus": varp(439, 3),
+                    "prayerbook": packet("if_open_sub", interface_codecs.open_sub(541, 161, 81, 1)),
+                    "filterFlags": packet("if_set_events_v2", interface_codecs.set_events(541, 42, 0, 4, 1 << 32)),
+                    "quickPrayers": packet("if_open_sub", interface_codecs.open_sub(77, 161, 81, 1)),
+                    "quickFlags": packet("if_set_events_v2", interface_codecs.set_events(77, 4, 0, 28, 1 << 32)),
+                    "closeQuick": packet("if_close_sub", interface_output.close_sub(161, 81)[1]),
+                    "spellbook": packet("if_open_sub", interface_codecs.open_sub(218, 161, 82, 1)),
+                    "mark": packet("run_client_script", run_client_script(5931, 3120, 180)[1]),
+                    "markHidden": varp(3075, 1 << 3),
+                    "duration": packet("run_client_script", run_client_script(5931, 3122, 150)[1]),
+                    "cooldown": packet("run_client_script", run_client_script(5931, 3121, 150)[1]),
+                    "orbs": packet("if_open_sub", interface_codecs.open_sub(160, 161, 33, 1)),
+                    "runEnergy": packet("run_energy", run_energy(4575)[1]),
                     "root": packet("if_open_top", interface_output.open_top(161)[1]),
                     "mount": packet("if_open_sub", interface_codecs.open_sub(593, 161, 76, 1)),
+                    "raft": varp(5117, 8110),
+                    "showSwitch": varp(5111, 8),
+                    "panel": packet("if_open_sub", interface_codecs.open_sub(937, 161, 76, 1)),
+                    "switchFlags": packet("if_set_events_v2", interface_codecs.set_events(937, 1, 11, 11, 1 << 32)),
                     "close": packet("if_close_sub", interface_output.close_sub(161, 76)[1]),
                     "scimitar": scimitar,
                     "shortbow": shortbow,
@@ -194,6 +326,16 @@ class CombatOptionsTests(TestCase):
                 })
             finally:
                 browser.close()
+        self.assertEqual(result["buffs"], [["36s", "30s"], ["35s", "29s"], ["<col=0xff0000>6s</col>"], []])
+        self.assertEqual(result["adrenaline"], [[400, True, ["2m"]], [0, False, []]])
+        self.assertEqual(result["silk"], [[245, True, ["57s"]], [0, False, []]])
+        self.assertEqual(result["scarab"], [[182, True, ["20s"]], [0, False, []]])
+        names = ["Grand Exchange", "Seers'", "Yanille"]
+        self.assertEqual(result["towns"], [["Cast", name, "", "Configure"] for name in names])
+        self.assertEqual(result["alternates"], [["", name, "Cast", "Configure"] for name in names])
+        self.assertEqual(result["mark"], ["1m"])
+        self.assertEqual(result["hiddenMark"], [])
+        self.assertEqual(result["energy"], ["100", 4575, "45", 14])
         self.assertEqual(result["states"], [
             ["Unarmed", ["Punch", "Kick", "Block"], "Auto Retaliate<br>(On)"],
             ["Iron scimitar", ["Chop", "Slash", "Lunge", "Block"], "Auto Retaliate<br>(On)"],
@@ -220,5 +362,17 @@ class CombatOptionsTests(TestCase):
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 1},
             {"type": "widget_action", "uid": (201 << 16) | 1, "op": 1, "slot": 0},
             {"type": "widget_action", "uid": (593 << 16) | 67, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (937 << 16) | 35, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (937 << 16) | 1, "op": 1, "slot": 11},
+            {"type": "widget_action", "uid": (593 << 16) | 48, "op": 1, "slot": -1},
+            *({"type": "widget_action", "uid": (218 << 16) | child, "op": op, "slot": -1}
+              for op in (2, 3) for child in (26, 37, 50)),
+            {"type": "widget_action", "uid": (218 << 16) | 175, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (541 << 16) | 9, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (541 << 16) | 42, "op": 1, "slot": 0},
+            {"type": "widget_action", "uid": (160 << 16) | 20, "op": 2, "slot": -1},
+            {"type": "widget_action", "uid": (77 << 16) | 4, "op": 1, "slot": 0},
+            {"type": "widget_action", "uid": (77 << 16) | 5, "op": 1, "slot": -1},
+            {"type": "widget_action", "uid": (160 << 16) | 20, "op": 1, "slot": -1},
         ])
         self.assertTrue(result["closed"])

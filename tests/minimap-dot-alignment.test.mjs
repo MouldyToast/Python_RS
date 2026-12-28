@@ -1,0 +1,124 @@
+import { instanceHost, instanceProduct } from "./fixtures/instance.mjs";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { MapManager } from "../web/game/MapManager.js";
+import { WebGLOsrsRenderer } from "../web/render/WebGLOsrsRenderer.js";
+import { clearInstance, loadInstanceScene, scheduleInstanceLocUpdate } from "../web/render/render/instance.js";
+import { publishMinimapView } from "../web/render/render/minimap.js";
+import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
+import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
+
+function world() {
+    const client = {clientState: {}, setWorldMenuEntries() {},
+        groundItems: {getAllStacks: () => []}, getMinimapFloor: () => ({layer: {sprites: new Int16Array()}})};
+    client.renderer = Object.assign(Object.create(WebGLOsrsRenderer.prototype), {osrsClient: client, minimapIcons: new Map()});
+    return client.renderer;
+}
+
+test("landmarks use RuneLite rounding while clicks stay fractional across a square boundary", () => {
+    const host = world(), client = host.osrsClient;
+    const calls = [];
+    const renderer = {clip() {}, setMask() {}, drawQuad(...args) { calls.push(args); }};
+    const minimapRenderer = new MinimapRenderer(renderer);
+    const textures = {
+        getWidgetSpriteMaskById: () => ({width: 128, height: 128, contains: () => true}),
+        peekSpriteById: id => ({texture: id, width: 15, height: 15}),
+    };
+    const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => true};
+    const square = {x: 3200, z: 3200};
+    const squares = new Map([["50,50", square]]);
+    host.registerMinimapData(square, {minimapIcons: [[], [{localX: 63, localY: 25, spriteId: 77}]]});
+    const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
+    // Signed 16.16 sine and cosine from the reference's 14-bit yaw table.
+    const turns = [[0, 0, 65536], [0.41, 26120, 60105], [Math.PI / 2, 65536, 0], [-0.93, -52534, 39180]];
+    for (const [angle, sin, cos] of turns) for (let zoom = 2; zoom <= 8; zoom += 0.25) {
+        client.minimapZoom = zoom;
+        for (let step = 0; step <= 128; step++) {
+            calls.length = 0;
+            publishMinimapView(host, squares, {x: 3263 + step / 128, z: 3225 + step / 256},
+                1, angle, new Map(), {actors: new Map()}, 0, undefined, {hidden: true});
+            renderWidgetTreeGL(renderer, {contentType: 1338, spriteId: 1, x: 0, y: 0, width: 128, height: 128},
+                {client, manager, textures, minimapRenderer, hitRects: [], clip: {x0: 0, y0: 0, x1: 128, y1: 128}});
+            const [[id, x, y, w, h, , , rotation]] = calls;
+            assert.deepEqual([id, w, h, rotation], [77, 15, 15, 0]);
+            // The icon is at (3263.5, 3225.5). Odd steps include half a fine unit in Z.
+            const east = Math.trunc(-step * zoom / 128);
+            const north = Math.trunc(-Math.floor(step / 2) * zoom / 128);
+            assert.equal(x, 57 + Math.floor((east * cos + north * sin) / 65536));
+            assert.equal(y, 57 - Math.floor((north * cos - east * sin) / 65536));
+
+            // Clicks retain the continuous projection even between two terrain grid positions.
+            const [px, py] = client.minimapGeometry.worldToMinimap(3263.5, 3225.5);
+            const dx = -step * zoom / 128, dy = step * zoom / 256;
+            close(px, 64 + dx * Math.cos(angle) - dy * Math.sin(angle));
+            close(py, 64 + dx * Math.sin(angle) + dy * Math.cos(angle));
+            assert.deepEqual(minimapRenderer.clickGeometry.tileAt(px, py), {x: 3263, y: 3225});
+        }
+    }
+});
+
+test("landmark distance uses truncated offsets and includes the 80-pixel boundary", () => {
+    const calls = [];
+    const minimap = new MinimapRenderer({setMask() {}, drawQuad(...args) { calls.push(args); }});
+    const sprite = {texture: 15, width: 16, height: 13};
+    const view = {x: 3180.25, z: 3178.5};
+    minimap.begin({x: 7, y: 9, width: 153, height: 151}, 0, 0.5);
+    minimap.drawLandmark(sprite, 3220, 3178, view); // 80.5 truncates to 80
+    minimap.drawLandmark(sprite, 3220, 3179, view);
+    minimap.drawLandmark(sprite, 3140, 3178, view);
+    assert.deepEqual(calls.map(call => call.slice(0, 5)), [[15, 155, 78, 16, 13], [15, -4, 78, 16, 13]]);
+});
+
+test("landmark origins land on physical pixels at every interface scale and zoom", () => {
+    const gl = {setMask() {}, drawQuad(texture, x, y) { this.x = x; this.y = y; }};
+    const minimap = new MinimapRenderer(gl);
+    const sprite = {texture: 12, width: 15, height: 15};
+    const view = {x: 3222.25, z: 3218.625};
+    for (let percent = 100; percent <= 400; percent++) {
+        const scale = percent / 100;
+        gl.scaleX = 677 / (677 / scale);
+        gl.scaleY = 643 / (643 / scale);
+        for (let zoom = 2; zoom <= 8; zoom += 0.25) {
+            minimap.begin({x: 6, y: 11, width: 152, height: 152}, Math.PI / 2, zoom / 4);
+            minimap.drawLandmark(sprite, 3224, 3217, view);
+            const x = 75 - Math.trunc(1.125 * zoom), y = 80 + Math.trunc(2.25 * zoom);
+            assert.equal(gl.x, Math.round(x * percent / 100) / gl.scaleX);
+            assert.equal(gl.y, Math.round(y * percent / 100) / gl.scaleY);
+        }
+    }
+});
+
+test("an omitted floor survives a partial update, an empty one clears and eviction releases the rest", () => {
+    const host = world(), manager = new MapManager(null, {releaseMesh() {}});
+    const square = {x: 3200, z: 3200, bytes: 0};
+    host.setMapManager(manager);
+    manager.addMap("50,50", square);
+    host.registerMinimapData(square, {minimapIcons: [[1], [2], [3], [4]]});
+    host.registerMinimapData(square, {minimapIcons: [[], [5]]});
+    assert.equal(host.getMinimapIcons(50, 50), undefined);
+    assert.deepEqual(host.getMinimapIcons(50, 50, 1), [5]);
+    assert.deepEqual(host.getMinimapIcons(50, 50, 2), [3]);
+    manager.removeSquare("50,50", "expiry");
+    assert.equal(host.minimapIcons.size, 0);
+});
+
+test("instance refresh publishes only combined coordinates and leaving clears them", async () => {
+    const renderer = world();
+    renderer.minimapRequests = new WeakMap();
+    const map = {x: 3176, z: 3176, size: 104, source: {planes: [{colors: [42]}]}, minimapIcons: [[{localX: 25, localY: 26, spriteId: 10}]]};
+    const key = "50,50";
+    const host = renderer.instanceHost = instanceHost(async (_, input) => ({
+        ...instanceProduct(), minimapMap: input.locUpdate ? {
+            source: {planes: [{locPlacements: [[1535, 25, 26, 0, 3]]}]},
+            minimapIcons: [[{localX: 25, localY: 26, spriteId: 12}]],
+        } : map,
+    }), renderer);
+    await loadInstanceScene(host, [], 403, 403);
+    assert.deepEqual(renderer.getMinimapIcons(49, 49), map.minimapIcons[0]);
+    await scheduleInstanceLocUpdate(host, new Map([[key, {group: "loc"}]]));
+    assert.deepEqual(renderer.getMinimapIcons(49, 49), [{localX: 25, localY: 26, spriteId: 12}]);
+    assert.equal(renderer.getMinimapIcons(50, 50), undefined);
+    assert.deepEqual(map.source.planes[0], {colors: [42], locPlacements: [[1535, 25, 26, 0, 3]]});
+    clearInstance(host);
+    assert.equal(renderer.minimapIcons.size, 0);
+});

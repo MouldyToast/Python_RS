@@ -3,44 +3,52 @@
 import random
 from math import floor, hypot
 
-from api.bosses.runtime.boss_fx import (
-    npc_bounds_distance, send_npc_projectile, suppress_attacks,
-)
+from engine.game.npc_display import face_entity, show_sequence
+from api.bosses.runtime.boss_fx import send_npc_projectile, suppress_attacks
+from api.combat.combat_position import tile_distance
+from api.combat.encounter_targeting import EncounterTargeting
 from api.bosses.spec.damage_expr import Fixed
 from api.bosses.spec.effect import Hit, Projectile
-from api.combat.combat_commons import (
-    HitType, IncomingHit, combat_effects, dragonfire_protection,
+from api.combat.combat_commons import HitType, IncomingHit, combat_effects
+from api.combat.combat_commons.dragonfire_protection import (
+    ANTIFIRE_SHIELDS, antifire_level, wearing_any,
 )
 from api.combat.combat_scripts.combat_nvp import _npc_chase_step
 from api.instances.instance_manager import get_instance_manager
 from api.mechanics.toxins.player_poison import try_venom
-from api.npc.combat_npc_defs import _ensure_npc_hp
+from api.combat.combat_formulas.combat_formulas import hit_chance
+from api.combat.combat_formulas.prayer_bonuses import VARBIT_PROTECT_MAGIC
+from api.combat.combat_scripts.combat_nvp import npc_style_rolls
+from engine.routefinder.line_validator import has_line_of_walk
+from api.player_output.map_effects import spotanim_map
 from api.player_output.output import (
-    _send_map_anim, _send_player_spotanim, _send_proj_anim,
+    _send, _send_player_spotanim, _send_proj_anim, _synth_sound,
 )
 from api.player_output.ui_api import mes
-from content.skills.prayer.prayer_defs import VARBIT_QP_ACTIVE, VARP_PRAYER0
-from engine.game.loc_world import _zone_queue
-from engine.game.proj_types import proj_end_time, proj_hit_delay
+from engine.game.proj_types import proj_end_time
+from net.social_codecs import game_message
 
+VORKATH_SHIELDS = ANTIFIRE_SHIELDS | {8282, 11710}
 ACID_POOL = 32000
 ACID_POOL_SHAPE = 10
-ZOMBIFIED_SPAWN = 8062
-ACID_DURATION = 26
-FREEZE_DURATION = 50
-BREATH_TRAVEL = (120, 100, 27, 15, 40, 0, 5)
-VENOM_TRAVEL = (120, 120, 27, 15, 40, 0, 5)
-POOL_TRAVEL = (100, 0, 35, 40, 15, 64, 5)
-BARRAGE_TRAVEL = (100, 100, 0, 15, 0, 0, 3)
-SPAWN_TRAVEL = (240, 100, 35, 35, 85, 0, 0)
-BOMB_TRAVEL = (160, 40, 35, 40, 80, 0, 5)
+ZOMBIFIED_SPAWN = 8063
+FREEZE_DURATION = 100
+BREATH_TRAVEL = (140, 124, 30, 14, 40, 128, 5)
+POOL_TRAVEL = (340, 0, 32, 46, 58, 128, 0)
+BARRAGE_TRAVEL = (140, 32, 0, 22, 30, 128, 0)
+SPAWN_TRAVEL = (340, 0, 32, 46, 88, 128, 0)
+BOMB_TRAVEL = (340, 36, 0, 46, 120, 128, 0)
+
+
+def flight_ticks(cycles):
+    return max(1, cycles // 30)
 
 
 def _tile(player):
     return player.cur_x, player.cur_z
 
 
-def vorkath_mouth_tile(npc, player, radius=3):
+def vorkath_mouth_tile(npc, player, radius=2):
     """Find the launch tile toward the player."""
     centre_x = npc.cur_x + npc.size // 2
     centre_z = npc.cur_z + npc.size // 2
@@ -64,19 +72,26 @@ def _ground_projectile(
         end_time = proj_end_time(travel, distance)
     _send_proj_anim(player, spotanim, travel, end_time,
                     0, src_x, src_z, 0, *tile, npc.level)
-    return proj_hit_delay(end_time)
 
 
 def _hit(player, boss, damage, tick):
     # Controller callbacks already wait for the impact tick.
     player.combat.incoming_hits.append(
-        IncomingHit(boss.index, damage, tick, HitType.TYPELESS))
+        IncomingHit(boss, damage, tick, HitType.TYPELESS))
+
+
+def end_special(area):
+    cleanup = getattr(area, "end_special", None)
+    if cleanup:
+        area.end_special = None
+        cleanup()
 
 
 class VorkathSpecial:
     def __init__(self, effect, manager, instance):
         self.player = effect.session
         self.boss = effect.npc
+        self.boss_life = self.boss.life_id
         self.encounter = effect.encounter
         self.tick = effect.tick
         self.manager = manager
@@ -84,169 +99,210 @@ class VorkathSpecial:
         self.server = self.manager._server
 
     def active(self):
-        return (self.manager.session_for_player(self.player) is self.instance
-                and self.manager.instance_for_npc(self.boss) == self.instance.id
-                and self.player.hp > 0 and not self.boss.dead)
+        return (self.player.logged_in and self.player.hp > 0
+                and self.manager.session_for_player(self.player) is self.instance
+                and self.instance.spec.boundary(*_tile(self.player), self.player.cur_level)
+                and self.boss.life_id == self.boss_life
+                and self.manager.npcs.is_live(self.instance, self.boss))
 
     def candidate_tiles(self):
-        collision = self.server.npc_world.collision
-        region = self.instance.region
+        collision = self.instance.loc_world.collision
         for x in range(2261, 2284):
             for z in range(4054, 4077):
-                tile = region.to_instance(x, z)
-                if (collision.get(*tile, self.boss.level) == 0
-                        and npc_bounds_distance(self.boss, *tile) > 0):
+                tile = x, z
+                if (collision.get_static(*tile, self.boss.level) == 0
+                        and tile_distance(self.boss, *tile) > 0):
                     yield tile
 
+    def acid_tiles(self):
+        available = set(self.candidate_tiles())
+        pools = []
+        for cx in range(7):
+            for cz in range(7):
+                if cx == cz == 3:
+                    continue
+                cell = [(2262 + 3 * cx + dx, 4055 + 3 * cz + dz)
+                        for dx in range(3) for dz in range(3)]
+                choices = [tile for tile in cell if tile in available]
+                if choices:
+                    pools.append(random.choice(choices))
+        for z in (4054, 4076):
+            for offset in (4, 14):
+                pools.append((2262 + offset + random.randrange(3), z))
+        for x in (2261, 2283):
+            for offset in (4, 14):
+                pools.append((x, 4055 + offset + random.randrange(3)))
+        pools.append(_tile(self.player))
+        return [tile for tile in dict.fromkeys(pools) if tile in available]
+
     def acid_barrage(self):
-        self.boss.anim_id = 7957
-        boss_centre = (
-            self.boss.cur_x + self.boss.size // 2,
-            self.boss.cur_z + self.boss.size // 2,
-        )
-        player_tile = _tile(self.player)
-        candidates = [tile for tile in self.candidate_tiles()
-                      if tile != player_tile]
-        pools = set(random.sample(candidates, min(74, len(candidates))))
-        if npc_bounds_distance(self.boss, *player_tile) > 0:
-            pools.add(player_tile)
+        show_sequence(self.boss, 7957)
+        self.encounter.damage_scale = 0.5
+        pools = self.acid_tiles()
+        mouth = vorkath_mouth_tile(self.boss, self.player)
         for tile in pools:
-            _ground_projectile(
-                self.player, self.boss, 1483, POOL_TRAVEL, tile,
-                source_tile=boss_centre, end_time=30 if tile == player_tile else 90,
-            )
+            _ground_projectile(self.player, self.boss, 1483, POOL_TRAVEL, tile,
+                               source_tile=mouth, end_time=90)
+        suppress_attacks(self.boss, self.tick, 33)
+        placements = {}
 
-        suppress_attacks(self.boss, self.tick, 34)
+        def clear():
+            self.encounter.damage_scale = 1.0
+            for pool in placements.values():
+                pool.remove()
+            placements.clear()
 
-        def start():
+        def impact(tile, leech):
             if not self.active():
                 return
-            self.encounter.damage_scale = 0.5
-            level = self.boss.level
-            loc_world = self.server.loc_world
-            for x, z in pools:
-                loc_world._changes[(x, z, level, 2)] = {
-                    "id": ACID_POOL, "shape": ACID_POOL_SHAPE, "angle": 0,
-                }
-                _zone_queue.queue_loc_add(
-                    loc_id=ACID_POOL, x=x, z=z, level=level,
-                    shape=ACID_POOL_SHAPE, angle=0)
+            if leech:
+                self.boss.hp = min(self.boss.max_hp, self.boss.hp + leech)
+            if tile:
+                spotanim_map(self.player, 131, *tile, height=30)
+                if _tile(self.player) == tile:
+                    _hit(self.player, self.boss, random.randint(25, 41), self._tick())
 
-            def step(elapsed, previous_tile=None):
-                if not self.active() or elapsed >= ACID_DURATION:
-                    self.encounter.damage_scale = 1.0
-                    if self.manager.session_for_id(self.instance.id) is self.instance:
-                        for x, z in pools:
-                            loc_world._changes.pop((x, z, level, 2), None)
-                            _zone_queue.queue_loc_del(
-                                x=x, z=z, level=level,
-                                shape=ACID_POOL_SHAPE, angle=0)
-                    return
-                tile = _tile(self.player)
-                if previous_tile is not None:
-                    _send_map_anim(self.player, 131, *previous_tile)
-                    if tile == previous_tile:
-                        _hit(self.player, self.boss, random.randint(30, 40), self._tick())
-                if tile in pools:
-                    damage = random.randint(1, 10)
-                    _hit(self.player, self.boss, damage, self._tick())
-                    if not getattr(self.player, "god_mode", False):
-                        self.boss.hp = min(self.boss.max_hp, self.boss.hp + damage)
-                if elapsed < ACID_DURATION - 1:
-                    _ground_projectile(
-                        self.player, self.boss, 1482, BARRAGE_TRAVEL, tile,
-                        source_tile=boss_centre,
-                    )
-                self.manager.schedule(1, lambda: step(elapsed + 1, tile))
+        def step(shot=0):
+            if self.instance.end_special is not clear:
+                return
+            if not self.active():
+                end_special(self.instance)
+                return
+            if not shot:
+                for tile in pools:
+                    placements[tile] = self.instance.loc_world.place_loc(
+                        *tile, self.boss.level, ACID_POOL, ACID_POOL_SHAPE, random.randrange(4))
+                _synth_sound(self.player, 3308)
+            tile = _tile(self.player)
+            if shot:
+                _ground_projectile(self.player, self.boss, 1482, BARRAGE_TRAVEL, tile,
+                                   source_tile=vorkath_mouth_tile(self.boss, self.player), end_time=30)
+            if shot == 25:
+                end_special(self.instance)
+            pool = placements.get(tile)
+            leech = 0
+            if pool is not None and pool.active:
+                damage = random.randint(1, 10)
+                _hit(self.player, self.boss, damage, self._tick())
+                if not getattr(self.player, "god_mode", False):
+                    leech = damage
+            if shot or leech:
+                self.manager.schedule(1, lambda: impact(tile if shot else None, leech), session=self.instance)
+            if shot < 25:
+                self.manager.schedule(1, lambda: step(shot + 1), session=self.instance)
 
-            step(0)
+        self.instance.end_special = clear
+        self.manager.schedule(3, step, session=self.instance)
 
-        self.manager.schedule(3, start)
+    def spawn_tile(self):
+        px, pz = _tile(self.player)
+        tiles = list(self.candidate_tiles())
+        for distance in (8, 7, 9, 6, 10):
+            choices = [(x, z) for x, z in tiles
+                       if max(abs(x - px), abs(z - pz)) == distance
+                       and has_line_of_walk(self.instance.loc_world.collision, self.boss.level,
+                                           x, z, px, pz)]
+            if choices:
+                return random.choice(choices)
 
     def ice_and_spawn(self):
-        self.boss.anim_id = 7952
+        show_sequence(self.boss, 7952)
         end_time = send_npc_projectile(
             self.player, self.boss, 395, BREATH_TRAVEL,
-            source_tile=vorkath_mouth_tile(self.boss, self.player),
-        )
+            source_tile=vorkath_mouth_tile(self.boss, self.player))
         suppress_attacks(self.boss, self.tick, FREEZE_DURATION + 10)
+        self.encounter.invulnerable = True
+        combat = self.player.combat
+        frozen_until = add = life = None
+
+        def release():
+            if frozen_until and combat.frozen_until == frozen_until:
+                combat_effects.unfreeze(self.player, self._tick())
+                combat_effects.clear_freeze_immunity(self.player)
+
+        def immune(attacker, target, tick):
+            if target is self.boss:
+                mes(attacker, "The dragon is currently immune to your attacks.")
+
+        self.instance.on_attack = immune
+
+        def finish():
+            if self.instance.on_attack is immune:
+                self.instance.on_attack = None
+            if add is not None and add.life_id == life:
+                self.manager.npcs.remove(self.instance, add)
+            release()
+            self.encounter.invulnerable = False
+            if self.active():
+                self.boss.action_delay = self._tick() + 1
+
+        def valid():
+            if self.instance.end_special is not finish:
+                return False
+            if not self.active() or (add is not None and (
+                    add.life_id != life or not self.manager.npcs.is_live(self.instance, add))):
+                end_special(self.instance)
+                return False
+            return True
+
+        def chase(born):
+            if not valid():
+                return
+            if tile_distance(add, *_tile(self.player)) <= 1 or self._tick() - born > 60:
+                show_sequence(add, 7890)
+                spotanim_map(self.player, 1460, *_tile(add), height=30, delay=22)
+                damage = min(38, max(0, add.hp)) * 60 // 38
+                release()
+                mes(self.player, "<col=ff3045>The spawn violently explodes, unfreezing you as it does so.</col>")
+
+                def explode():
+                    if valid():
+                        _hit(self.player, self.boss, damage, self._tick())
+                        end_special(self.instance)
+
+                self.manager.schedule(1, explode, session=self.instance)
+                return
+            face_entity(add, self.player.player_index)
+            _npc_chase_step(self.server, self.player, add, self._tick())
+            self.manager.schedule(1, lambda: chase(born), session=self.instance)
+
+        def summon(tile):
+            nonlocal add, life
+            if not valid():
+                return
+            add = self.manager.npcs.spawn_at(self.instance, ZOMBIFIED_SPAWN, *tile, movement_locked=True)
+            if add is None:
+                end_special(self.instance)
+                return
+            life = add.life_id
+            add.max_hp = add.hp = 38
+            add.walk_through_entities = True
+            add.drops_loot = False
+            add.targeting = EncounterTargeting()
+            face_entity(add, self.player.player_index)
+            born = self._tick()
+            self.manager.schedule(1, lambda: chase(born), session=self.instance)
 
         def freeze_and_launch():
-            if not self.active():
+            nonlocal frozen_until
+            if not valid():
                 return
-            px, pz = _tile(self.player)
-            candidates = [
-                (x, z) for x, z in self.candidate_tiles()
-                if 6 <= max(abs(x - px), abs(z - pz)) <= 9
-            ]
-            if not candidates:
-                self.boss.action_delay = self._tick() + 3
+            tile = self.spawn_tile()
+            if tile is None:
+                end_special(self.instance)
                 return
-            tile = random.choice(candidates)
-            self.boss.anim_id = 7960
+            show_sequence(self.boss, 7960)
             _send_player_spotanim(self.player, 369)
-            combat = self.player.combat
             combat.frozen_until = 0
             combat_effects.clear_freeze_immunity(self.player)
             combat_effects.freeze(self.player, FREEZE_DURATION, self._tick())
-            freeze_until = combat.frozen_until
-            self.encounter.invulnerable = True
+            frozen_until = combat.frozen_until
+            _ground_projectile(self.player, self.boss, 1484, SPAWN_TRAVEL, tile,
+                               source_tile=vorkath_mouth_tile(self.boss, self.player), end_time=120)
+            self.manager.schedule(4, lambda: summon(tile), session=self.instance)
 
-            def finish(add=None, explode=False):
-                if add is not None:
-                    self.manager.remove_instance_npc(self.instance, add)
-                if combat.frozen_until == freeze_until:
-                    combat_effects.unfreeze(self.player, self._tick())
-                self.encounter.invulnerable = False
-                if self.active():
-                    if explode:
-                        _send_map_anim(self.player, 163, add.cur_x, add.cur_z)
-                        _hit(self.player, self.boss, round(add.hp * 1.579), self._tick())
-                    self.boss.action_delay = self._tick() + 3
-
-            def summon():
-                if not self.active():
-                    finish()
-                    return
-                add = self.manager.spawn_npc_raw(self.instance, ZOMBIFIED_SPAWN, *tile)
-                if add is None:
-                    finish()
-                    return
-                npc_world = self.server.npc_world
-                _ensure_npc_hp(self.server.combat_system.npc_combat, add)
-                # Drive this NPC's movement explicitly and suppress its
-                # ordinary retaliation attacks throughout the special.
-                add.drops_loot = False
-                add.movement_locked = True
-                add.target_index = self.player.player_index
-                add.action_delay = freeze_until + 1
-
-                def chase():
-                    if add.dead:
-                        # Let the NPC death animation finish and let the
-                        # instance death listener detach the defeated add.
-                        finish()
-                        return
-                    if not self.active() or npc_world.get(add.index) is not add:
-                        finish(add)
-                        return
-                    if (npc_bounds_distance(add, *_tile(self.player)) <= 1
-                            or self._tick() >= freeze_until):
-                        finish(add, explode=True)
-                        return
-                    add.face_index = self.player.player_index
-                    _npc_chase_step(self.server, self.player, add, self._tick())
-                    self.manager.schedule(1, chase)
-
-                self.manager.schedule(1, chase)
-
-            delay = _ground_projectile(
-                self.player, self.boss, 1484, SPAWN_TRAVEL, tile,
-                source_tile=vorkath_mouth_tile(self.boss, self.player),
-            )
-            self.manager.schedule(delay, summon)
-
-        self.manager.schedule(proj_hit_delay(end_time), freeze_and_launch)
+        self.instance.end_special = finish
+        self.manager.schedule(flight_ticks(end_time), freeze_and_launch, session=self.instance)
 
     def _tick(self):
         return self.manager._tick()
@@ -258,7 +314,7 @@ def _instance_special(effect):
         return
     instance = manager.session_for_player(effect.session)
     if (instance is None or instance.key != "vorkath"
-            or manager.instance_for_npc(effect.npc) != instance.id):
+            or not manager.npcs.is_live(instance, effect.npc)):
         return
     return VorkathSpecial(effect, manager, instance)
 
@@ -279,83 +335,93 @@ def run_special(effect):
 
 
 def corrupt_prayer(player, tick):
-    player.varps.set_varp(VARP_PRAYER0, 0)
-    player.varps.set_varbit(VARBIT_QP_ACTIVE, 0)
-    player.prayer_drain_counter = 0
-    info = player.player_info_state
-    if info.overhead_icon is not None and 0 <= info.overhead_icon <= 5:
-        info.overhead_icon = None
-        info.needs_appearance = True
-    mes(player, "The dragonfire disables your prayers.")
+    combat_effects.replace_active_prayers(player)
+    mes(player, "<col=ff3045>Your prayers have been disabled!</col>")
 
 
-def dragon_breath(
-    effect, spotanim, impact, hit_sound, caps, on_land=None, *, travel=BREATH_TRAVEL,
-):
+def dragon_breath(effect, spotanim, impact, hit_sound, on_land=None):
     player = effect.session
-    protection = dragonfire_protection
-    # Four units per full protection tier: shield 3, antifire 2,
-    # super antifire 4. Strong breath ignores Protect from Magic.
-    tier = 3 if protection._wearing_any(
-        player, protection.ANTIFIRE_SHIELDS | {8282, 11710}) else 0
-    if player.varps.get_varbit(protection.VARBIT_SUPER_ANTIFIRE_POTION):
-        tier += 4
-    elif player.varps.get_varbit(protection.VARBIT_ANTIFIRE_POTION):
-        tier += 2
-    damage = random.randint(0, caps.get(tier, 0))
+    attack, defence, _ = npc_style_rolls(effect.equipment, player, effect.npc, effect.defs, HitType.MAGIC)
+    accurate = random.random() < hit_chance(attack, defence)
+    shield = wearing_any(player, VORKATH_SHIELDS)
+    prayer = player.varps.get_varbit(VARBIT_PROTECT_MAGIC)
+    potion = antifire_level(player)
+    if shield:
+        cap = 20
+    elif prayer:
+        cap = 30
+    else:
+        cap = 80 if accurate else 50
+    # Combat.Vorkath sends dragonfire, venom or prayer. None uses the "normal" exemption.
+    damage = max(0, random.randint(0, cap) - 10 * potion - 5)
     effect.run(Projectile(
-        spotanim=spotanim, travel=travel, impact=impact,
+        spotanim=spotanim, travel=BREATH_TRAVEL, impact=impact,
         hit_sound=hit_sound, hit=Hit(Fixed(damage), "typeless"),
-        source_tile=vorkath_mouth_tile,
+        source_tile=vorkath_mouth_tile, hit_delay=flight_ticks,
     ))
-    if on_land is None:
-        return
     special = _instance_special(effect)
     if special is None:
         return
     src_x, src_z = vorkath_mouth_tile(effect.npc, player)
     distance = max(abs(player.cur_x - src_x), abs(player.cur_z - src_z))
-    delay = proj_hit_delay(proj_end_time(travel, distance))
+    delay = flight_ticks(proj_end_time(BREATH_TRAVEL, distance))
 
     def land():
-        if special.active():
+        if not special.active():
+            return
+        name = {1470: "venomous", 1471: "corrupting"}.get(spotanim, "fiery")
+        breath_messages(player, name, shield, prayer, potion)
+        if on_land is not None:
             on_land(player, special._tick())
 
-    special.manager.schedule(delay, land)
+    special.manager.schedule(delay, land, session=special.instance)
+
+
+def breath_messages(player, name, shield, prayer, potion):
+    # Protection lines use the filtered game channel. The burn warning is unfiltered.
+    def protection(line):
+        _send(player, *game_message(line, msg_type=105), "MESSAGE_GAME")
+
+    if prayer:
+        protection(f"Your prayers resist some of the dragon's {name} breath!")
+    if shield:
+        protection(f"Your shield absorbs most of the dragon's {name} breath!")
+    if not (shield or prayer):
+        mes(player, f"You're horribly burnt by the dragon's {name} breath!")
+    if potion == 2:
+        protection(f"Your super antifire potion helps to protect you from the dragon's {name} breath!")
+    elif potion == 1:
+        protection("Your antifire potion helps to protect you from the dragon's breath!")
 
 
 def dragonfire_bomb(effect):
     special = _instance_special(effect)
     if special is None:
         return
-
     player, boss = effect.session, effect.npc
-    target_x, target_z = _tile(player)
-    delay = _ground_projectile(
-        player, boss, 1481, BOMB_TRAVEL, (target_x, target_z),
-        source_tile=vorkath_mouth_tile(boss, player, radius=2),
-    )
-    suppress_attacks(boss, effect.tick, delay + 3)
 
-    def land():
+    def launch():
         if not special.active():
             return
+        x, z = _tile(player)
+        _ground_projectile(player, boss, 1481, BOMB_TRAVEL, (x, z),
+                           source_tile=vorkath_mouth_tile(boss, player), end_time=120)
 
-        _send_map_anim(player, 157, target_x, target_z)
-        if player.cur_level != boss.level:
-            return
-        distance = max(abs(player.cur_x - target_x), abs(player.cur_z - target_z))
-        if distance == 0:
-            _hit(player, boss, random.randint(110, 121), special._tick())
-        elif distance == 1:
-            _hit(player, boss, random.randint(50, 60), special._tick())
+        def land():
+            if not special.active():
+                return
+            spotanim_map(player, 1466, x, z, height=38)
+            roll = random.randint(80, 120)
+            for viewer in special.instance.players.values():
+                distance = max(abs(viewer.cur_x - x), abs(viewer.cur_z - z))
+                if viewer.cur_level == boss.level and distance <= 1 and viewer.hp > 0:
+                    _hit(viewer, boss, roll if distance == 0 else roll // 2, special._tick())
 
-    special.manager.schedule(delay, land)
+        special.manager.schedule(4, land, session=special.instance)
+
+    special.manager.schedule(1, launch, session=special.instance)
 
 
 def envenom(player, tick):
     if random.randrange(2) == 0:
         try_venom(player, tick)
-
-
-

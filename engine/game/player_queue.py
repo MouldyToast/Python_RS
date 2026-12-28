@@ -1,142 +1,241 @@
-"""engine/game/player_queue.py — Per-player action queue.
-
-Port of rsmod's PlayerQueueList / PlayerQueueProcessor.
-
-rsmod processes player queues BEFORE timers and interactions in each
-tick (PlayerMainProcess.kt: processQueues → processTimers →
-processInteractions).  This guarantees that a queued telejump fires
-before any new interaction runs, matching the OSRS client's expectation
-that the departure anim plays for N ticks at the source tile before the
-jump.
-
-Usage (content code)::
-
-    from engine.game.player_queue import queue_action, clear_queue
-
-    # Schedule callback(session) to fire after ``delay`` ticks:
-    queue_action(session, delay=3, callback=my_fn)
-
-    # Cancel all pending actions for this player:
-    clear_queue(session)
-
-Processing (player_main_process.py)::
-
-    from engine.game.player_queue import process_queues
-    process_queues(session)   # call once per tick, before interactions
-
-Architecture
-~~~~~~~~~~~~
-rsmod uses five queue categories (Weak, Soft, Normal, Strong,
-LongAccelerate/LongDiscard) that control modal-close behaviour and
-launch eligibility (ProtectedAccess gating).  This implementation
-starts with a single FIFO list and no categories.  When combat
-retaliates, logout acceleration, or modal-close semantics require
-priority ordering, the internal list can be upgraded to named entries
-without changing the ``queue_action`` / ``process_queues`` API.
-"""
-
-__all__ = ["queue_action", "clear_queue", "process_queues",
-           "delay", "is_delayed"]
-
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+
+__all__ = ["queue_action", "weak_queue", "clear_weak_actions", "has_action", "cancel_action",
+           "queue_at_tick", "tick_action_deadline", "process_tick_actions",
+           "set_timer", "clear_timer", "clear_timers", "clear_actions",
+           "advance_recurring_timers", "process_queues", "process_delayed_actions", "process_timers", "delay", "is_delayed"]
 
 logger = logging.getLogger("rsprox.player_queue")
 
-_ATTR = "_action_queue"
-_DELAY_ATTR = "_delay_ticks"
+
+@dataclass(slots=True)
+class _Timer:
+    remaining: int
+    callback: Callable
+    interval: int
 
 
 def delay(session, ticks):
-    """Delay the player for `ticks` game ticks (rsmod
-    PathingEntity.delay / Zenyte lock()).
-
-    While delayed, walk clicks and op clicks are dropped at the input
-    layer (player_input_process / interaction_dispatcher) — the rsmod
-    MoveGameClickHandler pattern.  Overwrites any existing delay
-    (rsmod semantics: delay = currentMapClock + cycles).  Expiry is
-    implicit: the counter ticks down in process_queues, so a delay of
-    N expires on the same tick an N-tick queue_action fires — an
-    obstacle that queues its finish at delay=N and delays the player
-    N is unlocked exactly when the finish runs.
-    """
-    setattr(session, _DELAY_ATTR, max(0, int(ticks)))
+    session._delay_ticks = max(0, int(ticks))
 
 
 def is_delayed(session):
-    """True while a delay() is active — gate for input handlers."""
-    return getattr(session, _DELAY_ATTR, 0) > 0
+    walk = getattr(session, "_forced_walk", None)
+    script = getattr(session, "_movement_script", None)
+    return (getattr(session, "_delay_ticks", 0) > 0
+            or (script is not None and script.protected)
+            or (walk is not None and walk.protected))
 
 
-def queue_action(session, delay, callback):
-    """Schedule *callback(session)* to fire after *delay* ticks.
-
-    The callback fires on the tick the counter reaches 0 — i.e. the
-    tick AFTER the one that added it when ``delay=1``.  This matches
-    rsmod's semantics where ``queue(type, 1, args)`` fires next tick.
-
-    Multiple actions can be queued simultaneously; they fire in the
-    order they were added (FIFO).
-    """
-    q = getattr(session, _ATTR, None)
-    if q is None:
-        q = []
-        setattr(session, _ATTR, q)
-    q.append([max(1, int(delay)), callback])
+@dataclass(slots=True)
+class _DelayedAction:
+    remaining: int
+    callback: Callable
 
 
-def clear_queue(session):
-    """Drop all pending queued actions for this player."""
-    q = getattr(session, _ATTR, None)
-    if q:
-        q.clear()
+@dataclass(slots=True, eq=False)
+class _WeakAction:
+    remaining: int
+    callback: Callable
 
 
-def process_queues(session):
-    """Tick down and fire expired queued actions.
+@dataclass(slots=True)
+class _TickAction:
+    due_tick: int
+    callback: Callable
 
-    Called once per player per tick from ``player_main_process.py``,
-    BEFORE timer and interaction processing (matching rsmod's cycle
-    order).
 
-    Entries whose countdown reaches 0 are removed and their callback
-    is invoked with ``(session,)``.  If a callback queues a new
-    action, that action does NOT process this tick — it starts
-    counting down next tick (snapshot-length iteration).
-    """
-    # Tick the delay counter down FIRST — even with an empty queue —
-    # so is_delayed() flips false on the tick the delay expires,
-    # matching rsmod's `delay > processedMapClock` check.
-    d = getattr(session, _DELAY_ATTR, 0)
-    if d > 0:
-        setattr(session, _DELAY_ATTR, d - 1)
+def _enqueue(owner, key, action):
+    if getattr(owner, "_logout_reason", None) is not None:
+        return
+    if not hasattr(owner, "_action_queue"):
+        owner._action_queue = {}
+    # Replacements take their new position in FIFO order.
+    owner._action_queue.pop(key, None)
+    owner._action_queue[key] = action
 
-    q = getattr(session, _ATTR, None)
-    if not q:
+
+def queue_action(owner, delay, callback, *, key=None):
+    """Run on the due pass even during protection. Only named actions replace."""
+    _enqueue(owner, object() if key is None else key, _DelayedAction(max(1, int(delay)), callback))
+
+
+def weak_queue(player, key, cycles, callback):
+    """Interruptible work after ordinary callbacks. Return a delay to repeat."""
+    if type(cycles) is not int or cycles < 1:
+        raise ValueError("Weak queue delay must be positive")
+    _enqueue(player, key, _WeakAction(cycles, callback))
+
+
+def clear_weak_actions(player):
+    # A callback may be interrupted by its own gameplay effects.
+    if getattr(player, "_running_weak", None) is not None:
+        player._running_weak = None
+    if actions := getattr(player, "_action_queue", None):
+        for key, action in tuple(actions.items()):
+            if isinstance(action, _WeakAction):
+                del actions[key]
+
+
+def has_action(owner, key):
+    return key in getattr(owner, "_action_queue", {})
+
+
+def cancel_action(owner, key):
+    return getattr(owner, "_action_queue", {}).pop(key, None) is not None
+
+
+def queue_at_tick(owner, key, due_tick, callback):
+    """Use an absolute deadline at a registered player_tick listener's position."""
+    _enqueue(owner, key, _TickAction(due_tick, callback))
+
+
+def tick_action_deadline(session, key):
+    """Read the deadline before the listener runs, including on the recast tick."""
+    action = getattr(session, "_action_queue", {}).get(key)
+    return action.due_tick if isinstance(action, _TickAction) else 0
+
+
+def process_tick_actions(session, tick=0, *, keys, **_):
+    """Run this listener's absolute deadlines in queue order, consuming before dispatch."""
+    actions = getattr(session, "_action_queue", None)
+    if not actions:
+        return
+    for key, action in tuple(actions.items()):
+        if not isinstance(action, _TickAction) or key not in keys or tick < action.due_tick:
+            continue
+        if getattr(session, "_logout_reason", None) is not None:
+            return
+        if actions.get(key) is action:
+            del actions[key]
+            action.callback(session)
+
+
+def set_timer(player, key, ticks, callback, *, repeat=False):
+    """Fire after player_tick. Repeating intervals count full cycles from registration."""
+    if not isinstance(ticks, int) or ticks < 1:
+        raise ValueError("Timer duration must be a positive number of ticks")
+    if getattr(player, "_logout_reason", None) is not None:
+        return
+    if not hasattr(player, "_timers"):
+        player._timers = {}
+    player._timers.pop(key, None)
+    player._timers[key] = _Timer(ticks, callback, ticks if repeat else 0)
+
+
+def clear_timer(player, key):
+    if timers := getattr(player, "_timers", None):
+        timers.pop(key, None)
+
+
+def clear_actions(player):
+    clear_weak_actions(player)
+    if actions := getattr(player, "_action_queue", None):
+        actions.clear()
+
+
+def clear_timers(player):
+    if timers := getattr(player, "_timers", None):
+        timers.clear()
+
+
+def advance_recurring_timers(player):
+    """Count elapsed cycles before input can start or replace a repeating timer."""
+    if timers := getattr(player, "_timers", None):
+        for timer in timers.values():
+            if timer.interval:
+                timer.remaining -= 1
+
+
+def process_queues(player):
+    if getattr(player, "_delay_ticks", 0) > 0:
+        player._delay_ticks -= 1
+
+    if timers := getattr(player, "_timers", None):
+        for timer in timers.values():
+            if not timer.interval:
+                timer.remaining -= 1
+
+    process_delayed_actions(player)
+    if actions := getattr(player, "_action_queue", None):
+        _process_weak_actions(player, actions)
+
+
+def _process_weak_actions(player, actions):
+    # OpenRune revisits weak continuations in the same pass. Each entry
+    # counts that pass only once, including when access is protected.
+    counted = set()
+    while actions and getattr(player, "_logout_reason", None) is None:
+        ran = False
+        for key, action in tuple(actions.items()):
+            if not isinstance(action, _WeakAction) or actions.get(key) is not action:
+                continue
+            if action not in counted:
+                counted.add(action)
+                action.remaining -= 1
+            if action.remaining > 0 or is_delayed(player):
+                continue
+            ui = getattr(player, "ui", None)
+            if getattr(player, "open_modal_ifaces", None) or getattr(ui, "modals", None):
+                continue
+            del actions[key]
+            player._running_weak = action
+            try:
+                cycles = action.callback(player)
+                if cycles is not None and player._running_weak is action and key not in actions:
+                    weak_queue(player, key, cycles, action.callback)
+            except Exception:
+                logger.exception("Weak action %r failed for %s", key, getattr(player, "username", player))
+            finally:
+                player._running_weak = None
+            ran = True
+            if getattr(player, "_logout_reason", None) is not None:
+                return
+        if not ran:
+            break
+
+
+def process_delayed_actions(owner):
+    """Advance relative callbacks once per world or player pass."""
+    actions = getattr(owner, "_action_queue", None)
+    if not actions:
         return
 
-    # Snapshot current length so newly-queued actions from callbacks
-    # don't get processed this tick.
-    n = len(q)
-    fired_indices = []
-    for i in range(n):
-        entry = q[i]
-        entry[0] -= 1
-        if entry[0] <= 0:
-            fired_indices.append(i)
+    # Snapshot due entries before callbacks can cancel, replace or enqueue work.
+    ready = []
+    for key, action in actions.items():
+        if isinstance(action, _DelayedAction):
+            action.remaining -= 1
+            if action.remaining <= 0:
+                ready.append((key, action))
 
-    if not fired_indices:
+    logout_reason = getattr(owner, "_logout_reason", None)
+    for key, action in ready:
+        if actions.get(key) is not action:
+            continue
+        del actions[key]
+        if getattr(owner, "_logout_reason", None) == logout_reason:
+            _run(owner, action.callback)
+
+
+def process_timers(player):
+    timers = getattr(player, "_timers", None)
+    if not timers:
         return
+    for key in tuple(timers):
+        timer = timers.get(key)
+        if timer is not None and timer.remaining <= 0:
+            if timer.interval:
+                timer.remaining = timer.interval
+            else:
+                del timers[key]
+            _run(player, timer.callback)
 
-    # Remove in reverse order to keep indices stable, then fire FIFO.
-    callbacks = []
-    for i in reversed(fired_indices):
-        callbacks.append(q.pop(i))
-    callbacks.reverse()
 
-    for _, cb in callbacks:
-        try:
-            cb(session)
-        except Exception:
-            logger.exception(
-                f"[{getattr(session, 'username', '?')}] "
-                f"queued action raised")
+def _run(owner, callback):
+    try:
+        callback(owner)
+    except Exception:
+        logger.exception("Scheduled action failed for %s", getattr(owner, "username", type(owner).__name__))

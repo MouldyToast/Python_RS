@@ -80,19 +80,30 @@ def hold_client_config(page, resume_name):
 def renderer_probe(route):
     response = route.fetch()
     source = response.text()
-    marker = "for (const square of mapManager.visibleMaps) {"
+    marker = "for (const square of [...mapManager.visibleMaps, ...deckSquares]) {"
     assert source.count(marker) == 1
     source = source.replace(marker, marker + '\n            const key = `${square.x >> 6},${square.z >> 6}`;')
     marker = "if (square.indexCount) drawTerrain(gl,"
     assert source.count(marker) == 1
     source = source.replace(marker, """
         const omit = window.omit;
+        if (omit?.floorTest && key === omit.key) {
+            const active = opaque?.some(command => command.floorCover?.chunk === omit.chunk &&
+                command.floorCover.tiles.includes(omit.tile));
+            if (!active) throw Error("Expected the covering floor in the opaque pass");
+            setDepthLayer(0);
+            if (omit.backing) gl.depthRange(0.99999, 1);
+            gl.drawElements(gl.TRIANGLES, omit.count, gl.UNSIGNED_INT, omit.indexOffsetBytes);
+            gl.depthRange(0, 1);
+            omit.drawn = true;
+        }
         const terrainGL = omit && !omit.loc && key === omit.key ? {
             TRIANGLES: gl.TRIANGLES, UNSIGNED_INT: gl.UNSIGNED_INT,
             drawElements(mode, count, type, offset) {
                 const start = offset / 4, end = start + count;
                 const before = Math.min(end, omit.first);
                 const after = Math.max(start, omit.first + omit.count);
+                if (start <= omit.first && end >= omit.first + omit.count) omit.suppressed = true;
                 if (before > start) gl.drawElements(mode, before - start, type, offset);
                 if (after < end) gl.drawElements(mode, end - after, type, after * 4);
             }
@@ -120,17 +131,6 @@ def renderer_probe(route):
                 window.traceKey = null;
             }
         """)
-    marker = "renderGeometryPass(gl, drawBackend, layouts.get(square.buffer), opaqueRanges);"
-    assert source.count(marker) == 1
-    source = source.replace(marker, """
-        if (window.omit?.loc && window.omit.key === key) {
-            for (const [start, count] of opaqueRanges) {
-                const before = Math.min(start + count, window.omit.first * 9);
-                const after = Math.max(start, (window.omit.first + window.omit.count) * 9);
-                if (before > start) drawBuffer(square.buffer, before - start, start);
-                if (after < start + count) drawBuffer(square.buffer, start + count - after, after);
-            }
-        } else """ + marker)
     marker = "drawSceneryCommand(layouts.get(buffer), modelInfoTexture, offsetX, offsetZ, commands);"
     assert source.count(marker) == 1
     source = source.replace(marker, """
@@ -139,7 +139,7 @@ def renderer_probe(route):
         }
         const selected = commands.flatMap(command => {
             if (!window.omit?.loc || window.omit.key !== key || command.instanceCount !== 1) return [command];
-            const segment = command.segments.find(segment => segment.span.start === window.omit.first * 9);
+            const segment = command.segments?.find(segment => segment.span.start === window.omit.first * 9);
             if (!segment) return [command];
             window.nativeLocSuppressed = true;
             const end = command.offset + command.elements * 4;
@@ -159,7 +159,7 @@ def renderer_probe(route):
     marker = "const grounding = slot ?? actorGrounding(actor, offset,"
     assert source.count(marker) == 1
     source = source.replace(marker, "if (npcMesh && actor.id === 7 && window.hideNpc) return;\n" + marker)
-    marker = "function animate(now) {"
+    marker = "function draw(now, level) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """
         const probeCamera = {...controls.orbit};
@@ -175,7 +175,7 @@ def renderer_probe(route):
                 const groups = alpha ? square.sceneryDrawRangesAlpha : square.sceneryDrawRanges;
                 const range = groups.lod.find(range =>
                     range.chunk[0] === chunk[0] && range.chunk[1] === chunk[1] &&
-                    range.spans.reduce((sum, span) => sum + (span.lod ?? span).count / 9, 0) === vertices);
+                    range.native.elements * range.native.instanceCount === vertices);
                 if (!range) throw Error("Missing TSPS-sized scenery range: " + JSON.stringify({chunk, vertices, alpha}));
                 const tiles = Array.from({length: end - start + 1}, (_, i) => start + i);
                 const eligible = order => order.filter(y => {
@@ -189,7 +189,7 @@ def renderer_probe(route):
         window.capturePlayer = key => {
             const base = playerRenderer.resolveRenderableAppearance(local);
             if (base?.appearance !== key) return;
-            draw(1000);
+            draw(1000, renderer.getPlayerRawPlane());
             return canvas.toDataURL();
         };
         window.npcOwnerCapture = () => {
@@ -199,7 +199,7 @@ def renderer_probe(route):
             const now = performance.now();
             for (const hide of [false,true,false]) {
                 window.hideNpc = hide;
-                draw(now);
+                draw(now, renderer.getPlayerRawPlane());
                 result.push(canvas.toDataURL());
             }
             return result;
@@ -210,7 +210,7 @@ def renderer_probe(route):
             const t = epoch ?? track.started;
             const capture = (time, hide) => {
                 window.hideFire = hide;
-                draw(time);
+                draw(time, renderer.getPlayerRawPlane());
                 return canvas.toDataURL();
             };
             const times = [t+1, t+141];
@@ -219,8 +219,8 @@ def renderer_probe(route):
             return {started:track.started, key:track.key, frames:track.frames.length, poses};
         };
         window.locRange = ([x,z], rotation) => {
-            const key = [x >> 6,z >> 6].join(",");
-            const square = drawnMeshes().get(key);
+            const square = mapManager.getMapForWorldTile(x, z);
+            const key = [square.x >> 6, square.z >> 6].join(",");
             const loc = square.staticLocRanges.find(r => r.id === 1187 && r.x === x && r.z === z);
             if (!loc || loc.rotation !== rotation || loc.sizeX !== 1 || loc.sizeY !== 1 || loc.count !== 174)
                 throw Error("Unexpected static placement: "+JSON.stringify(loc));
@@ -229,28 +229,37 @@ def renderer_probe(route):
                 nativeUploadBytes:square.nativeScenery?.bytes ?? 0};
         };
         window.tileRange = ([x,y], waterFaces = 0) => {
-            const key = [x >> 6,y >> 6].join(",");
-            const floor = drawnMeshes().get(key).floor;
+            const square = mapManager.getMapForWorldTile(x, y);
+            const key = [square.x >> 6, square.z >> 6].join(",");
+            // Inspect the actual packed GPU buffers before suppressing a tile.
+            function read(buffer) {
+                gl.bindBuffer(gl.COPY_READ_BUFFER, buffer);
+                const words = new Uint32Array(gl.getBufferParameter(gl.COPY_READ_BUFFER, gl.BUFFER_SIZE) / 4);
+                gl.getBufferSubData(gl.COPY_READ_BUFFER, 0, words);
+                gl.bindBuffer(gl.COPY_READ_BUFFER, null);
+                return words;
+            }
+            const vertices = read(square.terrainBuffer), indices = read(square.indexBuffer);
+            const end = square.drawRanges.reduce((n, r) => Math.max(n, r.offset / 4 + r.elements), 0);
+            const coord = (i, axis) => (vertices[indices[i] * 3 + axis] >>> 17) - 16384;
+            const tile = (i, axis) => Math.floor((coord(i,axis)+coord(i+1,axis)+coord(i+2,axis))/384);
             const hits = [];
             let water = 0;
-            for (let i=0; i<floor.length; i+=27) {
-                const cx = Math.floor(32 + (floor[i]+floor[i+9]+floor[i+18])/3);
-                const cy = Math.floor(32 + (floor[i+2]+floor[i+11]+floor[i+20])/3);
-                if (cx !== (x&63) || cy !== (y&63)) continue;
-                if (waterFaces && floor[i+8] >= 0) water++;
-                else hits.push(i/9);
+            for (let i=0; i<end; i+=3) {
+                if (tile(i,0) !== x - square.x || tile(i,2) !== y - square.z) continue;
+                if (waterFaces && vertices[indices[i]*3+1] >>> 31) water++;
+                else hits.push(i);
             }
             const expected = waterFaces ? 3 - waterFaces : 2;
             if (water !== waterFaces || hits.length !== expected || hits.some((start,i)=>start !== hits[0]+i*3))
                 throw Error("Tile faces: "+hits+"; textured: "+water);
             if (waterFaces) Object.assign(controls.orbit, {yaw:0,pitch:1.56,distance:6});
-            const square = drawnMeshes().get(key);
             window.traceKey = key;
             return {key, first:hits[0], count:hits.length*3, indexOffsetBytes:hits[0]*4,
                 batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};
         };
         window.captureInstanceRoofs = () => {
-            const square = drawnMeshes().get("50,50");
+            const square = mapManager.getMapForWorldTile(3212, 3204);
             const floor = square.drawRanges.filter(range => range.planeCullLevel > 0);
             // Expected origins, heights and counts from TSPS SceneBuilder -> getSceneLocs
             // -> getModelFacesFiltered at 066ce66f, using cache 2796 and the same templates.
@@ -260,7 +269,7 @@ def renderer_probe(route):
                 [3007, 3209, 3215, 0, 0, 0, -240, 410816, 411584, 24],
                 [744, 3227, 3205, 1, 10, 0, -1248, 413184, 410304, 1350],
             ]) {
-                const loc = square.instanceLocs.get(`${x & 63},${z & 63},${logical},${id},${packed}`);
+                const loc = square.instanceLocs.get(`${x - square.x},${z - square.z},${logical},${id},${packed}`);
                 const range = square.staticLocRanges.find(r => r.id === id && r.x === x && r.z === z);
                 const [px, pz] = loc?.parts[0] ?? [];
                 if (loc?.planeCullLevel !== plane || -128 * (loc.groundY + 1.5) !== height ||
@@ -282,7 +291,7 @@ def renderer_probe(route):
                 controls.orbit.pitch = 1.25;
                 const frames = [false, true, false].map(hidden => {
                     renderer.osrsClient.setRoofsHidden(hidden);
-                    draw(5000);
+                    draw(5000, renderer.getPlayerRawPlane());
                     return {plane: renderer.roofPlaneLimit, url: canvas.toDataURL()};
                 });
                 return {frames, placements, floorPlanes, fireplacePlanes};
@@ -300,7 +309,7 @@ def renderer_probe(route):
             if (query) gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
             for (let i=0; i<8; i++) {
                 const start = performance.now();
-                draw(5000);
+                draw(5000, renderer.getPlayerRawPlane());
                 samples.push(performance.now()-start);
             }
             if (query) gl.endQuery(ext.TIME_ELAPSED_EXT);
@@ -317,12 +326,43 @@ def renderer_probe(route):
             }
             return {submitMs:samples.sort((a,b)=>a-b)[4], finishMs, gpuMs};
         };
-        window.captureTile = omit => {
+        window.captureTile = (omit, pixelsOnly = false) => {
             window.omit = omit;
-            draw(5000);
+            draw(5000, renderer.getPlayerRawPlane());
             const pixels = new Uint8Array(canvas.width * canvas.height * 4);
             gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-            return {pixels, url: canvas.toDataURL()};
+            return pixelsOnly ? pixels : {pixels, url: canvas.toDataURL()};
+        };
+        // Restore the original terrain at the back of the depth range. Any
+        // visible difference exposes a seam. Drawing it at normal depth must
+        // still reproduce the intersection on the steep control tile.
+        window.checkStrongholdFloor = () => {
+            let views = 0, reproduced = false;
+            for (const [x, z] of [[1860, 5242], [1859, 5243]]) {
+                const range = {...tileRange([x, z]), floorTest: true,
+                    chunk: ((x & 63) >> 3) * 8 + ((z & 63) >> 3), tile: (x & 7) * 8 + (z & 7)};
+                for (const [distance, pitch] of [[6, 0.5], [6, 1], [6, 1.4], [24, 0.33], [48, 0.5]]) {
+                    for (let i = 0; i < 8; i++) {
+                        Object.assign(controls.orbit, {yaw: i * Math.PI / 4, pitch, distance});
+                        const normal = captureTile(null, true);
+                        const control = {...range, backing: true};
+                        const backed = captureTile(control, true);
+                        const restored = captureTile(null, true);
+                        if (!control.drawn || control.suppressed) throw Error("Unexpected ground draw under floor");
+                        for (let j = 0; j < normal.length; j++) {
+                            if (normal[j] !== restored[j]) throw Error("Stronghold floor did not restore");
+                            if (normal[j] !== backed[j]) throw Error("Floor gap at " + [x,z,distance,pitch,i]);
+                        }
+                        if (distance === 6 && pitch === 1.4 && !i) {
+                            const exposed = captureTile(range, true);
+                            reproduced ||= normal.some((value, j) => value !== exposed[j]);
+                        }
+                        views++;
+                    }
+                }
+            }
+            if (!reproduced) throw Error("Missing terrain intersection control");
+            return views;
         };
         """ + marker)
     route.fulfill(response=response, body=source)
@@ -522,6 +562,8 @@ def capture(cache, output, chromium, smooth_terrain=False):
                     client.applyServerPacket(packet, performance.now(), 0);
                     await window.pendingInstall;
                 }""", {"type":kind, "bytes":base64.b64encode(data).decode()})
+                if rotation is None:
+                    page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
             capture_tile(page, output, name, tile)
             if rotation is not None:
                 # The rotated castle wall is between the default camera and the flower.
@@ -620,7 +662,9 @@ def capture(cache, output, chromium, smooth_terrain=False):
                 if (npc.spawn !== npcSpawn) throw Error("Live NPC replaced during ownership change");
                 return npc.ownerMapId ?? null;
             }""")
-            assert owner == (None if stage == "exit" else 12850)
+            # The single owner starts six zones southwest of the packet centre.
+            root_id = (((3212 >> 3) - 6) >> 3) << 8 | (((3204 >> 3) - 6) >> 3)
+            assert owner == (None if stage == "exit" else root_id)
             frames = page.wait_for_function("() => npcOwnerCapture()", timeout=120_000).json_value()
             images = []
             for name, url in zip(("drawn","hidden","restored"), frames):
@@ -647,9 +691,15 @@ def capture(cache, output, chromium, smooth_terrain=False):
             if (client.renderer.instanceActive || client.npcEcs.actors.get(7).ownerMapId != null)
                 throw Error("Cancelled replacement reclaimed the scene");
         }""", [packet, normal_packet])
+        page.wait_for_function("() => !client.renderer.instanceActive && fixtureSquareDrawnAt(3212,3204)")
         capture_tile(page, output, "cancelled-replacement-exit", [3212, 3202])
         page.close()
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
+        page = open_terrain_page(browser, port, smooth_terrain, [1860, 5241])
+        views = page.evaluate("() => checkStrongholdFloor()")
+        assert views == 80
+        print(json.dumps(dict(strongholdFloorViews=views)), flush=True)
+        page.close()
         for tile, water_faces in [([3247, 3165], 2), ([3228, 3272], 1)]:
             page = open_terrain_page(browser, port, smooth_terrain, tile)
             capture_tile(page, output, f"shoreline-{tile[0]}-{tile[1]}", tile, water_faces=water_faces)

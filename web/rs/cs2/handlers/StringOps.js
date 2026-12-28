@@ -6,7 +6,9 @@ const operandText = value => value === null ? "null" : value ?? "";
 
 export function registerStringOps(handlers) {
     handlers.set(Opcodes.SUBSTRING, ctx => {
-        const [start, end] = ctx.takeInts(2);
+        ctx.intStackSize -= 2;
+        const start = ctx.intStack[ctx.intStackSize];
+        const end = ctx.intStack[ctx.intStackSize + 1];
         const text = ctx.popString();
         if (typeof text !== "string" || start < 0 || end > text.length || start > end) throw new Error("Invalid substring bounds");
         ctx.pushString(text.substring(start, end));
@@ -46,12 +48,12 @@ export function registerStringOps(handlers) {
     handlers.set(Opcodes.PARAHEIGHT, ctx => {
         const fontId = ctx.popInt(), width = ctx.popInt();
         const text = ctx.popString();
-        ctx.pushInt(ctx.context.countTextLines?.(text, fontId, width) ?? 0);
+        ctx.pushInt(ctx.countTextLines?.(text, fontId, width) ?? 0);
     });
     handlers.set(Opcodes.PARAWIDTH, ctx => {
         const fontId = ctx.popInt(), width = ctx.popInt();
         const text = ctx.popString();
-        ctx.pushInt(ctx.context.measureParagraphWidth?.(text, fontId, width) ?? 0);
+        ctx.pushInt(ctx.measureParagraphWidth?.(text, fontId, width) ?? 0);
     });
     handlers.set(Opcodes.JOIN_STRING, (ctx, intOp) => {
         const count = intOp;

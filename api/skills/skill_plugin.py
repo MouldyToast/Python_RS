@@ -20,15 +20,51 @@ production, instant_use) supply the behaviour.
 Startup errors propagate so the world cannot serve a partially loaded skill.
 """
 
-__all__ = ["SkillPlugin"]
+__all__ = ["SkillPlugin", "action_due"]
 
 import logging
 import random
 
 from abc import abstractmethod
+from collections.abc import Callable
+from api.parsers.sym_resolve import resolve_sym
 from engine.events.event_bus import PluginScript
+from engine.interact.interaction_state import InteractionDelay, InteractionState
 
 logger = logging.getLogger("rsprox.skills")
+
+
+def action_due(session, interaction: InteractionState, tick: int,
+               start: Callable[[], int | None], *, target=None) -> bool:
+    """Run start once for a delay in ticks, or stop if it refuses the action.
+
+    A fresh click must wait out the shared clock before starting its own cycle.
+    Consume the due pass before gameplay can request another cycle.
+    """
+    if interaction is None or session.interaction is not interaction:
+        return False
+
+    delay = interaction.skill_delay
+    if delay is None:
+        delay = interaction.skill_delay = InteractionDelay(target)
+    elif delay.target is not target:
+        return False
+
+    # Extending the player cooldown postpones payment. Clearing it cannot pay early.
+    due = max(session.action_delay, delay.due_tick or 0)
+    if delay.due_tick is not None and tick == due:
+        interaction.skill_delay = None
+        return True
+
+    # Start a fresh cycle once free, including after a missed deadline.
+    if tick >= due:
+        ticks = start()
+        if ticks is None or session.interaction is not interaction:
+            interaction.skill_delay = None
+            return False
+        delay.due_tick = session.action_delay = tick + ticks
+    interaction.keep_alive()
+    return False
 
 
 class SkillPlugin(PluginScript):
@@ -40,7 +76,6 @@ class SkillPlugin(PluginScript):
 
     TABLE_KIND = None       # required: 'loc' | 'npc' | 'produce' | 'use'
     NODES = ()              # required: the data table
-    TOOLS = ()              # optional: tool table (gathering skills)
     INERT = ()              # optional: extra recognised-but-no-op syms
 
     def __init__(self):
@@ -48,7 +83,6 @@ class SkillPlugin(PluginScript):
         self.rng = random.Random()
         self.registry = None
         self._nodes = {}    # {resolved_type_id: resolved node}
-        self._tools = []    # [(obj_id, level, anim), ...] best first
 
     # ── startup ─────────────────────────────────────────────────
 
@@ -66,7 +100,6 @@ class SkillPlugin(PluginScript):
 
         # Resolve sym names -> ids ONCE, here. Never in the click path.
         self._nodes = self._resolve_nodes(server)
-        self._tools = self._resolve_tools(server)
 
         self.registry.register_table(
             self.STAT, self.TABLE_KIND, self._nodes,
@@ -74,28 +107,20 @@ class SkillPlugin(PluginScript):
         if self.INERT:
             self.registry.register_inert(
                 self.TABLE_KIND,
-                [self.resolve(server, s, self.TABLE_KIND)
+                [resolve_sym(self.TABLE_KIND, s)
                  for s in self.INERT],
                 plugin=self)
 
         self._register_hooks(bus, server)
         self._register_bonuses(server)
 
-        logger.info(f"{name}: {len(self._nodes)} node(s), "
-                    f"{len(self._tools)} tool(s)")
-
-    # ── hooks for drivers / subclasses ──────────────────────────
+        logger.info("%s: %d node(s)", name, len(self._nodes))
 
     def _resolve_nodes(self, server):
         """Return {resolved_type_id: resolved node}. Driver-specific."""
         raise NotImplementedError(
             f"{type(self).__name__}: no driver — subclass one of the "
             f"api.skills drivers, not SkillPlugin directly")
-
-    def _resolve_tools(self, server):
-        """Return the resolved tool list. Skills without tools (most
-        production skills) inherit this no-op."""
-        return []
 
     def _register_hooks(self, bus, server):
         """Bus registration, via registry.bind_verb. Driver-specific."""
@@ -104,8 +129,8 @@ class SkillPlugin(PluginScript):
     def _register_bonuses(self, server):
         """Optional: outfit XP bonuses and invisible level boosts.
 
-            xp_modifiers.register_outfit(self.STAT, {...})
-            invisible_levels.register(self.STAT, fn)
+            current_world().xp_modifiers.register_outfit(self.STAT, {...})
+            current_world().invisible_levels.register(self.STAT, fn)
 
         Default is no bonuses.
         """
@@ -127,23 +152,3 @@ class SkillPlugin(PluginScript):
         """
         if self.registry is not None:
             self.registry.note_unresolved(kind, type_id, verb)
-
-    # ── shared helpers ──────────────────────────────────────────
-
-    @staticmethod
-    def resolve(server, sym, kind):
-        """sym name (or already-numeric id) -> numeric id.
-
-        Uses script_dsl's resolver, which is the codebase's existing
-        sym machinery and raises KeyError on an unknown name. NOTE:
-        entity_defs only builds objs_by_sym — there is no locs_by_sym or
-        npcs_by_sym — so do not try to resolve locs through entity_defs.
-
-        A startup failure naming the sym beats a silently wrong product
-        item, and the table validator relies on this raising rather than
-        returning None.
-        """
-        if isinstance(sym, int):
-            return sym
-        from api.script.script_dsl import resolve_sym
-        return resolve_sym(kind, sym)

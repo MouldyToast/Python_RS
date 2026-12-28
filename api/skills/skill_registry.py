@@ -8,7 +8,7 @@ id is a content bug, and silently resolving it produces the worst kind
 of report ("mining sometimes gives logs").
 
 Attached to server.skill_registry in game_server.__init__, BEFORE
-load_plugins, alongside packet_registry and persistence_registry.
+script startup, alongside packet_registry and persistence_registry.
 
 
 WHY THE REGISTRY OWNS BUS REGISTRATION

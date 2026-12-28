@@ -79,6 +79,7 @@ class PlayerInfoState:
         self.pending_temp_move_speed = -1  # -1 = no override, 1 = walk, 2 = run
         self.pending_chat = None       # (text, colour, effect, pattern|None)
         self.render_sequence = None
+        self.last_sequence = None
         self.pending_seq = None        # (seq_id, delay)
         self.pending_teleport = None   # (large: bool, dx, dz, dlevel)
         self.render_exact_move = None
@@ -238,7 +239,13 @@ class PlayerInfoState:
     def set_sequence(self, seq_id, delay=0):
         """Queue a SEQUENCE extended-info block — plays a player
         animation (emotes, skilling anims, ...). seq_id -1 clears."""
-        self.pending_seq = (seq_id, delay)
+        # Retain the identity of the write across mask flushes. Two identical
+        # casts still belong to different actions.
+        self.last_sequence = self.pending_seq = (seq_id, delay)
+
+    def release_sequence(self, sequence):
+        if sequence is not None and self.last_sequence is sequence:
+            self.set_sequence(-1)
 
     def set_face_entity(self, npc_index):
         """Queue a FACE (FacePathingEntity) extended-info block — the
@@ -533,6 +540,8 @@ class PlayerInfoState:
         sides and _root == _cur, so two players in one instance see
         each other by plain distance and mainland players never see
         instance coords — the pre-SL6b behaviour, preserved."""
+        if getattr(self, "private_area", None) is not getattr(other, "private_area", None):
+            return False
         if other.local_index == self.local_index or getattr(other, "_update_failed", False):
             return False
         ox = getattr(other, '_cur_x', -1)
@@ -559,6 +568,8 @@ class PlayerInfoState:
         # presence.
         rx = getattr(self, '_root_x', mx)
         rz = getattr(self, '_root_z', mz)
+        if source_boat is None and getattr(self, "_cur_level", 0) != getattr(other, "_cur_level", 0):
+            return False
         return max(abs(rx - ox), abs(rz - oz)) <= self._VIEW_DISTANCE
 
     def _build_appearance(self):

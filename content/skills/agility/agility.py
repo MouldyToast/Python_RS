@@ -1,57 +1,16 @@
-"""
-content/skills/agility/agility.py — Agility.
-
-One plugin:
-  AgilityPlugin   loc ops per obstacle table (op1 across the Gnome
-                  course: Walk-across / Climb-over / Climb / Walk-on /
-                  Climb-down / Squeeze-through)
-
-Ported from Zenyte (Near Reality) com.zenyte.game.content.skills.agility
-(agility.zip, 9 Aug 2026): Obstacle/AgilityCourse* framework collapsed
-into one runner + a script registry; gnomecourse/ as the first course.
-Mechanics kept verbatim where the source is internally consistent;
-divergences are marked DELIBERATE at the site.  Systemic divergences:
-
-  DELIBERATE(route-latency)  Zenyte RouteEvents fire inside movement
-      processing; our arrival wait is a per-tick queue check, so
-      exact-tile obstacles start one tick after physical arrival
-      (queues run before movement in the tick — see
-      player_main_process).  rsmod's waitRoute coroutines are the
-      same shape.
-  DELIBERATE(level-gate-early)  Zenyte walks the player to the
-      obstacle before the level check; we check at click time and
-      save the walk.
-  DELIBERATE(useStairs-unlock)  Zenyte useStairs(anim, dest, 1, 2)
-      locks to t2 while Obstacle.finish unlocks at duration t1 — an
-      upstream inconsistency.  We delay exactly `duration` ticks and
-      finish/unlock together at t1, which the delay/queue engine
-      guarantees (see player_queue tests in the A1 patch header).
-  DELIBERATE(no-marks)  MarkOfGrace is not ported in A2: no active
-      course spawns marks (rooftops are excluded), so the roll would
-      be dead code.  Ports with the first rooftop course.
-  Stripped entirely (systems don't exist / out of scope): achievement
-  diary updates, member/donator branches, attached-object pipe
-  visuals (deferred — locked decision A1 review Q4).
-
-Engine prerequisites: Sitting A1 patch (exact_move, force_walk,
-delay/is_delayed, BAS override, EXACT_MOVE block).
-
-Per-course scripts live in sibling modules (gnome_course,
-alkharid_rooftop); this file holds the plugin runner and all generic
-scripts shared by multiple courses and shortcuts.
-"""
+"""Agility courses and shortcuts ported from Zenyte (Near Reality)."""
 
 __all__ = ["AgilityPlugin"]
 
 import logging
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.ui_api import mes
 from api.skills.skill_plugin import SkillPlugin
 from api.skills.skill_xp import stat_advance
 from api.stats.stats import STAT_AGILITY
-from engine.game.movement import exact_move, force_walk, set_route, telejump
-from engine.game.player_queue import delay, is_delayed, queue_action
-from engine.game.loc_world import send_loc_anim
+from engine.game.movement import exact_move, force_walk, run_movement, telejump
+from engine.world import current_world
 
 from content.skills.agility.agility_defs import (
     ANIM_CLIMB, ANIM_CLIMB_ROCKS, ANIM_CLIMB_LOW,
@@ -67,7 +26,6 @@ from content.skills.agility.agility_defs import (
     ANIM_MONKEYBARS_ON, ANIM_MONKEYBARS_OFF,
     ANIM_FALL_CLIMB,
     ANIM_WALL_SQUEEZE_N, ANIM_WALL_SQUEEZE_S,
-    BAS_CLIMBING, BAS_CLIMBING_READY,
     BAS_LOG_BALANCE, BAS_LOG_BALANCE_READY,
     BAS_MONKEYBARS_WALK, BAS_MONKEYBARS_READY,
     BAS_SIDESTEP_WALK, BAS_SIDESTEP_READY,
@@ -76,6 +34,7 @@ from content.skills.agility.agility_defs import (
     SUCCESS_BASE, SUCCESS_FLOOR, SUCCESS_LEVEL_DIVISOR, MARK_OF_GRACE,
     VERB_OVERRIDES,
 )
+from content.skills.agility.agility_helpers import _anim, _face_dir, _face_square
 from content.skills.agility.gnome_course import (
     GNOME_COURSE, GNOME_OBSTACLES,
 )
@@ -96,33 +55,6 @@ COURSES = {
 logger = logging.getLogger("rsprox.agility")
 
 
-def _start_tile(ob, over, session, lx, lz):
-    """Exact start tile for an obstacle, or None (standard approach).
-    Zenyte getRouteEvent: place override > route_abs > route_rel >
-    route_side (player side of the loc picks tile A or B)."""
-    tile = over.get("route_abs") or None
-    if tile is not None:
-        return tile
-    if ob.route_abs:
-        return ob.route_abs
-    if ob.route_rel:
-        return (lx + ob.route_rel[0], lz + ob.route_rel[1])
-    route_side = over.get("route_side", ob.route_side)
-    if route_side:
-        axis, a, b = route_side
-        if axis == "z":
-            return a if session.cur_z < lz else b
-        return a if session.cur_x < lx else b
-    return None
-
-# Ticks an exact-tile arrival wait may pend before aborting (blocked
-# path / player walked away).  20 ticks = 12 s — longer than any legal
-# approach in the active set.
-_ARRIVAL_TRIES = 20
-
-_STAGE_ATTR = "agility_stage"
-
-
 class AgilityPlugin(SkillPlugin):
     STAT = STAT_AGILITY
     TABLE_KIND = "loc"
@@ -131,13 +63,11 @@ class AgilityPlugin(SkillPlugin):
     LEVEL_MSG = ("You need an Agility level of at least {level} to use "
                  "this obstacle.")
 
-    # ── startup ─────────────────────────────────────────────────
-
     def _resolve_nodes(self, server):
         nodes = {}
         for ob in self.NODES:
             for loc in ob.locs:
-                loc_id = self.resolve(server, loc, "loc")
+                loc_id = resolve_sym("loc", loc)
                 if loc_id in nodes:
                     raise ValueError(
                         f"agility: duplicate loc {loc} "
@@ -162,38 +92,29 @@ class AgilityPlugin(SkillPlugin):
         if missing:
             raise ValueError(f"agility: unregistered scripts {missing}")
 
-        # ── Custom approach goals (Zenyte getRouteEvent) ──
-        # Obstacles with a route spec register a goal with the
-        # interaction layer: the click routes the player straight to
-        # the start tile and fires on arrival, replacing the standard
-        # ReachStrategy approach — which cannot reach water-locked
-        # locs like stepping stones at all.
-        from engine.interact.loc_route_goals import \
-            register_loc_route_goal
-        for ob in self.NODES:
-            if not (ob.route_abs or ob.route_rel or ob.route_side):
-                continue
-            for loc in ob.locs:
-                loc_id = self.resolve(server, loc, "loc")
-                register_loc_route_goal(loc_id, self._make_goal(ob))
+        bus.subscribe_unbound("loc_route", self._route)
 
-    @staticmethod
-    def _make_goal(ob):
-        def _goal(session, lx, lz, loc_id, _ob=ob):
-            over = _ob.place.get((lx, lz), {})
-            return _start_tile(_ob, over, session, lx, lz)
-        return _goal
+    def _route(self, session, target, route):
+        ob = self._nodes.get(target["id"])
+        if ob is None or target["op"] != ob.op or route.destination is not None:
+            return
+        x, z = target["x"], target["z"]
+        placement = ob.place.get((x, z), {})
+        absolute = placement.get("route_abs") or ob.route_abs
+        side = placement.get("route_side", ob.route_side)
+        if absolute:
+            route.destination = absolute
+        elif ob.route_rel:
+            dx, dz = ob.route_rel
+            route.destination = x + dx, z + dz
+        elif side:
+            axis, lower, upper = side
+            before = session.cur_z < z if axis == "z" else session.cur_x < x
+            route.destination = lower if before else upper
 
-    # ── click entry (SkillRegistry router) ──────────────────────
-
-    def dispatch(self, session=None, type_id=None, node=None, **kw):
+    def dispatch(self, session=None, type_id=None, node=None, interaction=None, **kw):
         ob = node
         info = kw.get("info") or {}
-        if is_delayed(session):
-            # Belt + braces — the input gate should have dropped the
-            # click before it ever became an interaction.
-            return
-        # Refusal rules (Zenyte preconditions) — before any walk.
         lx, lz = info.get("x", session.cur_x), info.get("z", session.cur_z)
         for rule in ob.deny:
             kind, arg, msg = rule
@@ -203,9 +124,7 @@ class AgilityPlugin(SkillPlugin):
                 mes(session, msg)
                 return
 
-        # Per-placement overrides (Zenyte object.matches patterns).
         over = ob.place.get((lx, lz), {})
-
         req = over.get("level", ob.level)
         xge = ob.p.get("level_xge")
         if xge and lx >= xge[0]:
@@ -215,71 +134,28 @@ class AgilityPlugin(SkillPlugin):
             mes(session, self.LEVEL_MSG.format(level=req))
             return
 
-        # Exact start tile (Zenyte getRouteEvent overrides) — shared
-        # with the loc route-goal registration so the interaction
-        # layer's approach and the dispatch fallback cannot drift.
-        tile = _start_tile(ob, over, session, lx, lz)
-
-        if tile is None or (session.cur_x == tile[0]
-                            and session.cur_z == tile[1]):
-            self._run(session, ob, info)
-        else:
-            self._walk_then(session, tile[0], tile[1],
-                            lambda s: self._run(s, ob, info))
-
-    # ── arrival wait (DELIBERATE(route-latency)) ────────────────
-
-    def _walk_then(self, session, tx, tz, run_fn):
-        set_route(session, tx, tz)
-        state = [_ARRIVAL_TRIES]
-
-        def _check(s):
-            if s.cur_x == tx and s.cur_z == tz:
-                run_fn(s)
-                return
-            state[0] -= 1
-            if state[0] <= 0:
-                return
-            if getattr(s, "target_x", -1) == -1:
-                # Route ended somewhere else — blocked path or the
-                # player clicked away (walk click replaces the route).
-                return
-            queue_action(s, 1, _check)
-
-        queue_action(session, 1, _check)
-
-    # ── the obstacle runner (Zenyte Obstacle.handle/finish) ─────
-
-    def _run(self, session, ob, info):
-        if is_delayed(session):
-            return
-        # Stage capture — Zenyte updateStage + the starter reset in
-        # AgilityCourseObstacle.handleObjectAction.
         if ob.index == 1:
-            setattr(session, _STAGE_ATTR, 0)
-        captured = getattr(session, _STAGE_ATTR, 0)
+            session.agility_stage = 0
+            session.agility_course = ob.course
+        captured = getattr(session, "agility_stage", 0)
 
         success = True
         if ob.failable:
-            level = session.stats[self.STAT][0]
             scale = (SUCCESS_BASE
                      + (level - ob.level) / SUCCESS_LEVEL_DIVISOR
                      + ob.modifier)
             scale = max(SUCCESS_FLOOR, scale)
             success = self.rng.random() < scale
 
-        lx = info.get("x", session.cur_x)
-        lz = info.get("z", session.cur_z)
-        over = ob.place.get((lx, lz), {})
         duration = over.get("duration", ob.duration)
 
-        delay(session, duration)
+        previous_bas = session.player_info_state.bas_override
         msg = ob.start_msg
         if msg:
             mes(session, msg)
-        if ob.bas_full:
-            session.player_info_state.set_bas_override(
-                dict(enumerate(ob.bas_full)))
+        bas = over.get("bas_full", ob.bas_full)
+        if bas:
+            session.player_info_state.set_bas_override(dict(enumerate(bas)))
         elif ob.bas_walk:
             session.player_info_state.set_bas_override(
                 {2: ob.bas_walk, 3: ob.bas_walk,
@@ -287,26 +163,29 @@ class AgilityPlugin(SkillPlugin):
 
         script_key = ob.script if success else (ob.fail_script
                                                 or ob.script)
-        try:
-            self._scripts[script_key](session, ob, info)
-        except Exception:
-            logger.exception(f"agility script {script_key} raised")
-            # Fail open: clear the lock so the player isn't stuck.
-            delay(session, 0)
-            if ob.bas_walk:
-                session.player_info_state.set_bas_override(None)
-            return
+        active_bas = session.player_info_state.bas_override
 
-        queue_action(session, duration,
-                     lambda s: self._finish(s, ob, captured, success,
-                                            over))
+        def start(player):
+            nonlocal active_bas
+            try:
+                return self._scripts[script_key](player, ob, info)
+            finally:
+                active_bas = player.player_info_state.bas_override
 
-    def _finish(self, session, ob, captured, success, over=None):
-        over = over or {}
+        present = interaction.loc_is_present if interaction else None
+
+        def finish(player, arrived):
+            state = player.player_info_state
+            if active_bas is not previous_bas and state.bas_override is active_bas:
+                state.set_bas_override(previous_bas)
+            if arrived and (present is None or present()):
+                self._finish(player, ob, captured, success, over)
+
+        run_movement(session, duration, start, finish, release_animation=True)
+
+    def _finish(self, session, ob, captured, success, over):
         if ob.end_script:
             self._scripts[ob.end_script](session, ob, {})
-        if ob.bas_walk or ob.bas_full:
-            session.player_info_state.set_bas_override(None)
         if ob.end_msg:
             mes(session, ob.end_msg)
 
@@ -314,13 +193,19 @@ class AgilityPlugin(SkillPlugin):
         lap = False
         course = COURSES.get(ob.course)
         if course is not None and success:
-            lap = (ob.index == course.count
-                   and captured == ob.index - 1)
+            # A stage count alone can include repeated steps or a different course.
+            if ob.index != captured + 1 or getattr(session, "agility_course", None) != ob.course:
+                session.agility_course = None
+            session.agility_stage = captured + 1
+            lap = ob.index == course.count and session.agility_course == ob.course
             if lap:
+                session.agility_course = None
                 xp += course.lap_xp
-            setattr(session, _STAGE_ATTR, captured + 1)
         if xp > 0:
             stat_advance(session, self.STAT, xp)
+        if lap:
+            from content.pets.pet import try_skilling_pet
+            try_skilling_pet(session, self.server, self.STAT, ob.course)
         logger.debug(
             f"[{getattr(session, 'username', '?')}] agility {ob.key} "
             f"{'ok' if success else 'FAIL'} +{xp}xp"
@@ -349,27 +234,12 @@ class AgilityPlugin(SkillPlugin):
             from engine.game.ground_obj import get_ground_objs
             reg = get_ground_objs()
             if reg is not None:
-                reg.spawn_and_send(
-                    session, MARK_OF_GRACE, 1,
+                reg.add(
+                    MARK_OF_GRACE, 1,
                     loc[0], loc[1], level=loc[2],
                     receiver=getattr(session, "username", ""),
-                    despawn_ticks=10000,
+                    despawn_ticks=10000, tick=self.server.tick,
                 )
-
-
-# ════════════════════════════════════════════════════════════════════
-# Visual scripts — Zenyte startSuccess bodies.  Each receives
-# (session, obstacle, info) at tick 0 of the obstacle; the runner has
-# already delayed the player, sent the start message, and applied the
-# BAS override.  Tick offsets via queue_action.
-#
-# Only GENERIC / SHORTCUT scripts live here.  Course-specific scripts
-# live in their course modules (gnome_course.py, alkharid_rooftop.py).
-# ════════════════════════════════════════════════════════════════════
-
-from content.skills.agility.agility_helpers import (
-    _anim, _climb_to, _face_dir, _face_square,
-)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -509,13 +379,10 @@ def _s_stone_hops(session, ob, info):
     direction = _face_dir(lx - sx, lz - sz)
     _anim(session, ANIM_JUMP)
     exact_move(session, sx, sz, lx, lz, 15, 35, direction)
-
-    def _second(s):
-        _anim(s, ANIM_JUMP)
-        exact_move(s, s.cur_x, s.cur_z, far[0], far[1], 15, 35,
-                   _face_dir(far[0] - s.cur_x, far[1] - s.cur_z))
-
-    queue_action(session, 2, _second)
+    yield 2
+    _anim(session, ANIM_JUMP)
+    direction = _face_dir(far[0] - session.cur_x, far[1] - session.cur_z)
+    exact_move(session, session.cur_x, session.cur_z, far[0], far[1], 15, 35, direction)
 
 
 def _s_underwall(session, ob, info):
@@ -528,8 +395,10 @@ def _s_underwall(session, ob, info):
     _anim(session, ANIM_DUCK)
     exact_move(session, sx, sz, dest[0], dest[1], 0, p["cc"],
                DIR_N if north else DIR_S)
-    queue_action(session, 1, lambda s: _anim(s, ANIM_HOLD_INVISIBLE))
-    queue_action(session, 4, lambda s: _anim(s, ANIM_EMERGE))
+    yield 1
+    _anim(session, ANIM_HOLD_INVISIBLE)
+    yield 3
+    _anim(session, ANIM_EMERGE)
 
 
 def _s_pipe_x(session, ob, info):
@@ -548,14 +417,11 @@ def _s_pipe_x(session, ob, info):
     cc = p["cc"]
 
     _anim(session, ANIM_PIPE_SQUEEZE)
-    queue_action(session, 1, lambda s: exact_move(
-        s, s.cur_x, s.cur_z, mid[0], mid[1], 0, cc, direction))
-
-    def _second(s):
-        _anim(s, ANIM_PIPE_SQUEEZE)
-        exact_move(s, s.cur_x, s.cur_z, far_x, z, 0, cc, direction)
-
-    queue_action(session, 5, _second)
+    yield 1
+    exact_move(session, session.cur_x, session.cur_z, mid[0], mid[1], 0, cc, direction)
+    yield 4
+    _anim(session, ANIM_PIPE_SQUEEZE)
+    exact_move(session, session.cur_x, session.cur_z, far_x, z, 0, cc, direction)
 
 
 def _s_taverley_jumprock(session, ob, info):
@@ -570,27 +436,19 @@ def _s_taverley_jumprock(session, ob, info):
         sx, sz = session.cur_x, session.cur_z
         _anim(session, ANIM_JUMP)
         exact_move(session, sx, sz, rock[0], rock[1], 15, 35, DIR_E)
-        queue_action(session, 1, lambda s: _anim(s, ANIM_JUMP_UP))
-
-        def _land_top(s):
-            _anim(s, ANIM_LAND)
-            telejump(s, top[0], top[1], top[2])
-
-        queue_action(session, 2, _land_top)
+        yield 1
+        _anim(session, ANIM_JUMP_UP)
+        yield 1
+        _anim(session, ANIM_LAND)
+        telejump(session, top[0], top[1], top[2])
     else:
         _anim(session, ANIM_JUMP_DOWN)
-
-        def _land_rock(s):
-            telejump(s, rock[0], rock[1], rock[2])
-            _anim(s, ANIM_LAND)
-
-        def _jump_off(s):
-            _anim(s, ANIM_JUMP)
-            exact_move(s, s.cur_x, s.cur_z, bottom[0], bottom[1],
-                       15, 35, DIR_W)
-
-        queue_action(session, 1, _land_rock)
-        queue_action(session, 2, _jump_off)
+        yield 1
+        telejump(session, rock[0], rock[1], rock[2])
+        _anim(session, ANIM_LAND)
+        yield 1
+        _anim(session, ANIM_JUMP)
+        exact_move(session, session.cur_x, session.cur_z, bottom[0], bottom[1], 15, 35, DIR_W)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -608,8 +466,8 @@ def _s_rope_swing(session, ob, info):
     _face_square(session, dest[0], dest[1])
     _anim(session, ANIM_ROPESWING)
     # Send rope object animation (shape 10 = wall, angle from loc placement)
-    send_loc_anim(lx, lz, 0, info.get("loc_shape", 10),
-                  info.get("loc_angle", 0), ANIM_ROPESWING_OBJ)
+    current_world().zone_updates.queue_loc_anim(
+        lx, lz, 0, info.get("loc_shape", 10), info.get("loc_angle", 0), ANIM_ROPESWING_OBJ)
     exact_move(session, sx, sz, dest[0], dest[1],
                p.get("cc1", 30), p.get("cc2", 60), direction)
 
@@ -636,16 +494,10 @@ def _s_run_leap(session, ob, info):
     _face_square(session, near[0], near[1])
     _anim(session, ANIM_RUNNING)
     exact_move(session, sx, sz, near[0], near[1], 0, 60, direction)
-
-    def _leap(s):
-        _anim(s, ANIM_LEAP)
-
-    def _jump_fm(s):
-        exact_move(s, s.cur_x, s.cur_z, land[0], land[1],
-                   0, p.get("jump_cc", 15), direction)
-
-    queue_action(session, 1, _leap)
-    queue_action(session, 2, _jump_fm)
+    yield 1
+    _anim(session, ANIM_LEAP)
+    yield 1
+    exact_move(session, session.cur_x, session.cur_z, land[0], land[1], 0, p.get("jump_cc", 15), direction)
 
 
 def _s_crevice(session, ob, info):
@@ -662,17 +514,11 @@ def _s_crevice(session, ob, info):
     _anim(session, ANIM_CRACK_ENTER)
     exact_move(session, sx, sz, enter_to[0], enter_to[1], 0, 150,
                direction)
-
-    def _invisible(s):
-        _anim(s, ANIM_HOLD_INVISIBLE)
-
-    def _emerge(s):
-        _anim(s, ANIM_CRACK_LEAVE)
-        exact_move(s, s.cur_x, s.cur_z, exit_to[0], exit_to[1],
-                   0, 60, direction)
-
-    queue_action(session, 2, _invisible)
-    queue_action(session, 7, _emerge)
+    yield 2
+    _anim(session, ANIM_HOLD_INVISIBLE)
+    yield 5
+    _anim(session, ANIM_CRACK_LEAVE)
+    exact_move(session, session.cur_x, session.cur_z, exit_to[0], exit_to[1], 0, 60, direction)
 
 
 def _s_plane_climb(session, ob, info):
@@ -687,45 +533,29 @@ def _s_plane_climb(session, ob, info):
         return
     _face_square(session, lx, lz)
     _anim(session, ANIM_CLIMB)
-    queue_action(session, 1,
-                 lambda s: telejump(s, s.cur_x, s.cur_z, dest_plane))
+    yield 1
+    telejump(session, session.cur_x, session.cur_z, dest_plane)
+
+
+def _sidestep(session, left):
+    ready, walk = ((BAS_SIDESTEP_L_READY, BAS_SIDESTEP_L_WALK) if left
+                   else (BAS_SIDESTEP_READY, BAS_SIDESTEP_WALK))
+    session.player_info_state.set_bas_override(
+        {0: ready, 1: ready, 2: walk, 3: walk, 4: walk, 5: walk, 6: -1})
 
 
 def _s_bas_walk(session, ob, info):
-    """BAS-override walk — Sinclair log, Yanille ledge, Yanille monkey bars.
-    Sets a BAS render override and walks the player to a destination tile.
-    The runner already applies bas_walk/bas_full from the obstacle def.
-    (Zenyte SinclairMansionLog / YanilleDungeonBalancingLedge).
-
-    Optional ``waypoints_fwd`` / ``waypoints_back``: explicit tile list
-    [(x,z), ...] overriding force_walk's naive diagonal-first line.  Use
-    when the correct path puts the diagonal step somewhere other than the
-    start (e.g. Draynor narrow wall: 3 south then 1 SW)."""
     p = ob.p
-    sx, sz = session.cur_x, session.cur_z
-    if p["axis"] == "z":
-        forward = sz <= p["split"]
-        dest = p["dest_fwd"] if forward else p["dest_back"]
-    else:
-        forward = sx <= p["split"]
-        dest = p["dest_fwd"] if forward else p["dest_back"]
-    # Optional start anim (e.g. sidestep_in_L/R)
-    start_anim = p.get("start_anim_fwd") if forward else p.get("start_anim_back")
+    position = session.cur_z if p["axis"] == "z" else session.cur_x
+    direction = "fwd" if position <= p["split"] else "back"
+    dest = p[f"dest_{direction}"]
+    via = p.get(f"via_{direction}", ())
+    start_anim = p.get(f"start_anim_{direction}")
     if start_anim:
         _anim(session, start_anim)
-    # Explicit waypoints bypass force_walk's diagonal-first naive line.
-    waypoints = p.get("waypoints_fwd") if forward else p.get("waypoints_back")
-    if waypoints:
-        def _walk_waypoints(s):
-            from collections import deque
-            set_route(s, dest[0], dest[1])
-            s._route = deque(waypoints)
-            s.force_walk_only = True
-        queue_action(session, 1 if start_anim else 0, _walk_waypoints)
-    else:
-        # Walk to destination (BAS override makes it look right)
-        queue_action(session, 1 if start_anim else 0,
-                     lambda s: force_walk(s, dest[0], dest[1]))
+        if start_anim in (ANIM_SIDESTEP_IN_L, ANIM_SIDESTEP_IN_R):
+            _sidestep(session, start_anim == ANIM_SIDESTEP_IN_L)
+    return force_walk(session, *dest, via=via)
 
 
 def _s_bas_walk_end(session, ob, info):
@@ -747,7 +577,7 @@ def _s_monkey_bars(session, ob, info):
     dest_x = lx + p.get("dx", 1)
     _face_square(session, dest_x, dest_z)
     _anim(session, ANIM_MONKEYBARS_ON)
-    force_walk(session, dest_x, dest_z)
+    return force_walk(session, dest_x, dest_z)
 
 
 def _s_gnome_stronghold_rocks(session, ob, info):
@@ -765,47 +595,18 @@ def _s_gnome_stronghold_rocks(session, ob, info):
     _anim(session, ANIM_CLIMB_ROCKS)
     sx, sz = session.cur_x, session.cur_z
     exact_move(session, sx, sz, mid[0], mid[1], 0, cc1, DIR_S)
-
-    def _phase2(s):
-        cc2 = p["cc_from_bottom"] if loc_id == p["top_id"] else p["cc_from_top"]
-        _anim(s, ANIM_CLIMB_ROCKS)
-        exact_move(s, s.cur_x, s.cur_z, dest_final[0], dest_final[1],
-                   0, cc2, DIR_S)
-
-    t1 = cc1 // 30  # ticks to arrive at mid
-    queue_action(session, t1, _phase2)
+    yield cc1 // 30
+    cc2 = p["cc_from_bottom"] if loc_id == p["top_id"] else p["cc_from_top"]
+    _anim(session, ANIM_CLIMB_ROCKS)
+    exact_move(session, session.cur_x, session.cur_z, dest_final[0], dest_final[1], 0, cc2, DIR_S)
 
 
 def _s_troll_rock_climb(session, ob, info):
-    """Troll Stronghold rock climb — BAS climb up / FM crawl down.
-    (Zenyte TrollStrongholdRockClimb, loc 16464)."""
     p = ob.p
-    lx, lz = info.get("x", session.cur_x), info.get("z", session.cur_z)
-    going_up = (lx, lz) == tuple(p["bottom_obj"])
-    _face_square(session, p["face"][0], p["face"][1])
-
-    if going_up:
-        # BAS climbing render + walk through waypoints
-        session.player_info_state.set_bas_override(
-            {0: BAS_CLIMBING_READY, 1: BAS_CLIMBING_READY,
-             2: BAS_CLIMBING, 3: BAS_CLIMBING, 4: BAS_CLIMBING,
-             5: BAS_CLIMBING, 6: -1})
-        force_walk(session, p["bottom_obj"][0], p["bottom_obj"][1])
-
-        def _wp1(s):
-            force_walk(s, p["top_rock"][0], p["top_rock"][1])
-
-        def _wp2(s):
-            force_walk(s, p["top"][0], p["top"][1])
-
-        def _finish_bas(s):
-            s.player_info_state.set_bas_override(None)
-
-        queue_action(session, 1, _wp1)
-        queue_action(session, 2, _wp2)
-        queue_action(session, 4, _finish_bas)
+    _face_square(session, *p["face"])
+    if (info["x"], info["z"]) == p["bottom_obj"]:
+        return force_walk(session, *p["top"])
     else:
-        # Crawl down with FM
         _anim(session, ANIM_FALL_CLIMB)
         exact_move(session, session.cur_x, session.cur_z,
                    p["bottom"][0], p["bottom"][1], 0, 120, DIR_W)
@@ -863,12 +664,10 @@ def _s_pillar_hop(session, ob, info):
     exact_move(session, sx, sz, mid_x, mid_z, 15, 35, direction)
 
     # Hop 2: object tile → far side
-    def _hop2(s):
-        _anim(s, ANIM_JUMP)
-        far_x, far_z = s.cur_x + step_dx, s.cur_z + step_dz
-        exact_move(s, s.cur_x, s.cur_z, far_x, far_z, 15, 35, direction)
-
-    queue_action(session, 2, _hop2)
+    yield 2
+    _anim(session, ANIM_JUMP)
+    far_x, far_z = session.cur_x + step_dx, session.cur_z + step_dz
+    exact_move(session, session.cur_x, session.cur_z, far_x, far_z, 15, 35, direction)
 
 
 def _s_simple_teleport(session, ob, info):
@@ -880,50 +679,31 @@ def _s_simple_teleport(session, ob, info):
     if anim:
         _anim(session, anim)
     dest = p["dest"]
-    queue_action(session, 1,
-                 lambda s: telejump(s, dest[0], dest[1],
-                                     dest[2] if len(dest) > 2 else None))
+    yield 1
+    telejump(session, *dest)
 
 
 def _s_bridge_walk(session, ob, info):
-    """Rellekka broken bridge — BAS sidestep walk across.
-    Direction-dependent BAS + enter/exit anims.
-    (Zenyte RellekkaBridge)."""
-    p = ob.p
-    sx, sz = session.cur_x, session.cur_z
-    is_east = (sx, sz) == tuple(p["east_start"])
-    direction_obj = -1 if is_east else 1  # west vs east
-    # Optional start anim (from west side only)
-    if not is_east:
+    east = (session.cur_x, session.cur_z) == ob.p["east_start"]
+    if not east:
         _anim(session, ANIM_SIDESTEP_IN_L)
+    previous_bas = session.player_info_state.bas_override
+    _sidestep(session, not east)
+    crossing_bas = session.player_info_state.bas_override
+    walk = force_walk(session, session.cur_x + (-3 if east else 3), session.cur_z)
 
-    def _start_walk(s):
-        # Set BAS and walk 2 tiles
-        if is_east:
-            s.player_info_state.set_bas_override(
-                {0: BAS_SIDESTEP_READY, 1: BAS_SIDESTEP_READY,
-                 2: BAS_SIDESTEP_WALK, 3: BAS_SIDESTEP_WALK,
-                 4: BAS_SIDESTEP_WALK, 5: BAS_SIDESTEP_WALK, 6: -1})
-        else:
-            s.player_info_state.set_bas_override(
-                {0: BAS_SIDESTEP_L_READY, 1: BAS_SIDESTEP_L_READY,
-                 2: BAS_SIDESTEP_L_WALK, 3: BAS_SIDESTEP_L_WALK,
-                 4: BAS_SIDESTEP_L_WALK, 5: BAS_SIDESTEP_L_WALK, 6: -1})
-        dest_x = sx + (direction_obj * 2)
-        force_walk(s, dest_x, sz)
+    def pause(player):
+        walk.pause_ticks = 2
 
-    def _end_walk(s):
-        if is_east:
-            _anim(s, ANIM_SIDESTEP_OUT_R)
-        s.player_info_state.set_bas_override(None)
+    def dismount(player):
+        if east:
+            _anim(player, ANIM_SIDESTEP_OUT_R)
+        if player.player_info_state.bas_override is crossing_bas:
+            player.player_info_state.set_bas_override(previous_bas)
 
-    def _final_step(s):
-        dest_x = sx + (direction_obj * 3)
-        force_walk(s, dest_x, sz)
-
-    queue_action(session, 1, _start_walk)
-    queue_action(session, 4, _end_walk)
-    queue_action(session, 5, _final_step)
+    walk.after(session, 3, pause)
+    walk.after(session, 4, dismount)
+    return walk
 
 
 def _s_troll_path_rocks(session, ob, info):
@@ -988,10 +768,10 @@ def _s_rooftop_wall(session, ob, info):
     exact_move(session, sx, sz, mid[0], mid[1],
                p.get("cc1", 30), p.get("cc2", 35),
                p.get("dir", DIR_S))
-    queue_action(session, 1,
-                 lambda s: _anim(s, p.get("anim2", ANIM_JUMP_UP2)))
-    queue_action(session, 2,
-                 lambda s: telejump(s, end[0], end[1]))
+    yield 1
+    _anim(session, p.get("anim2", ANIM_JUMP_UP2))
+    yield 1
+    telejump(session, end[0], end[1])
 
 
 def _s_rooftop_leap(session, ob, info):
@@ -1002,40 +782,21 @@ def _s_rooftop_leap(session, ob, info):
     (Zenyte Gap.java — setAnimation(2586) + setLocation + setAnimation(2588).)"""
     end = ob.p["end"]
     _anim(session, ANIM_JUMP_DOWN)
-
-    def _land(s):
-        telejump(s, end[0], end[1], end[2] if len(end) > 2 else None)
-        _anim(s, ANIM_LAND)
-
-    queue_action(session, 1, _land)
+    yield 1
+    telejump(session, *end)
+    _anim(session, ANIM_LAND)
 
 
 def _s_rooftop_descent(session, ob, info):
-    """Multi-phase jump-down through intermediate planes.
-    Handles Draynor crate (plane 3 → 1 → 0), Varrock finish, and
-    similar multi-storey descent obstacles.
-    p-dict: phases = [(x, z [, level]), ...] — landing tiles in order.
-    Tick sequence per phase: jump_down → land+tele → stop → (next phase).
-    (Zenyte Crate.java / FinishCourse.java — chained setAnimation +
-    setLocation in a WorldTask loop.)"""
-    phases = ob.p["phases"]
-    _anim(session, ANIM_JUMP_DOWN)
-    t = 0
-    for i, ph in enumerate(phases):
-        t += 1
-        px, pz = ph[0], ph[1]
-        pl = ph[2] if len(ph) > 2 else None
-
-        def _land(s, _x=px, _z=pz, _l=pl):
-            telejump(s, _x, _z, _l)
-            _anim(s, ANIM_LAND)
-
-        queue_action(session, t, _land)
-        t += 1
-        if i < len(phases) - 1:
-            queue_action(session, t, lambda s: _anim(s, -1))
-            t += 1
-            queue_action(session, t, lambda s: _anim(s, ANIM_JUMP_DOWN))
+    for index, landing in enumerate(ob.p["phases"]):
+        if index:
+            yield 1
+            _anim(session, -1)
+            yield 1
+        _anim(session, ANIM_JUMP_DOWN)
+        yield 1
+        telejump(session, *landing)
+        _anim(session, ANIM_LAND)
 
 
 # ════════════════════════════════════════════════════════════════════

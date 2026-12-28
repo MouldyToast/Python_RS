@@ -15,7 +15,11 @@ export class BuildSteps {
         try {
             for (;;) {
                 this.signal?.throwIfAborted();
-                const step = steps.next();
+                const next = steps.next();
+                // Archive-backed construction yields asynchronously. Keep synchronous
+                // geometry steps free of a microtask per yield.
+                const step = next.then ? await next : next;
+                this.signal?.throwIfAborted();
                 if (step.done) return step.value;
                 if (performance.now() >= deadline) {
                     await new Promise(resolve => {
@@ -31,7 +35,8 @@ export class BuildSteps {
                 }
             }
         } finally {
-            steps.return();
+            const closed = steps.return();
+            if (closed.then) await closed;
         }
     }
 }

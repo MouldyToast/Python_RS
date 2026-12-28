@@ -1,14 +1,7 @@
 """
 content/skills/fishing/fishing.py — Fishing.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
-wiring anywhere. All the data is in fishing_defs.py; the behaviour is
-here, because Fishing is the one NPC-click gathering skill and gets
-its own loop rather than a kind-parameterised gathering_loc (that file
-is half loc machinery — depletion models, loc swaps, node timers —
-that fishing spots, which are permanent NPCs, have no use for). The
-loop below is the same keep_alive shape as gathering_loc's _gather,
-with the loc-specific branches removed and a 5-tick cycle.
+The NPC operation starts the cast. A weak player queue runs each catch.
 
 SkillRegistry routes kind="npc"
 (bind_verb -> on_op_npc_generic -> npc.type_id table lookup), and the
@@ -31,36 +24,33 @@ requirement first, first success wins — proven by the wiki's tuna
 curve going conditional at exactly 50 (swordfish's level); see the
 defs header.
 
-SPOTS ARE PERMANENT. Real spots relocate on a timer; these don't
-(static, infinite — the training-dummy precedent of framework
-correctness over cosmetic completeness). No depletion, no movement:
-the only exits from the loop are the player's (walk away, inventory
-full, out of bait) and the npc vanishing from the world.
+Check the original spot and its live distance only when a catch is due.
 """
 
 __all__ = ["FishingPlugin"]
 
 from dataclasses import dataclass
+from functools import partial
 
-from api.player_output.output import _play_player_anim, _synth_sound
+from api.parsers.sym_resolve import resolve_sym
+from api.player_output.output import _synth_sound
 from api.player_output.ui_api import mes
+from api.skills.gathering_attempt import gathering_anim
+from api.skills.gathering_tools import ResolvedTool, best_tool, resolve_tools
 from api.skills.skill_plugin import SkillPlugin
-from api.skills.skill_xp import invisible_levels, stat_advance
+from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.skills.success_rate import stat_random
 from api.stats.stats import STAT_AGILITY, STAT_FISHING, STAT_STRENGTH
-from engine.game.inv import (_get_inv, inv_add, inv_has, inv_remove,
-                             inv_send)
+from engine.game.inv import _get_inv, inv_has
+from engine.game.player_queue import weak_queue
+from engine.interact.interaction_state import NpcTarget
+from engine.routefinder.reach_strategy import footprint_distance
+from engine.world import current_world
 from content.skills.fishing.fishing_defs import FISH_CYCLE, SPOTS
 
-# Anim replay cadence — same as gathering_loc's ANIM_CYCLE. Runs
-# deliberately offset from the 5-tick roll cycle (realigns every 20).
-ANIM_CYCLE = 4
-
-# pillory_wrong — the same inventory-full synth Woodcutting and Mining
-# play, VERIFIED against rsmod .data/symbols/synth.sym. No catch synth:
-# neither reference implements fishing, and guessing an id is worse
-# than silence (::skillgaps material, like the level-up jingle).
 SYNTH_INV_FULL = 2277
+CATCH_QUEUE = "fishing_catch"
 
 
 @dataclass(frozen=True)
@@ -81,7 +71,7 @@ class _RFish:
 class _RMethod:
     """One method, resolved. fish is DESCENDING by level."""
     fish: tuple
-    tools: tuple            # (obj_id, level, anim) best-first
+    tools: tuple[ResolvedTool, ...]
     bait: tuple             # obj ids, consume-order
     min_level: int          # lowest fish level (the entry gate)
     action: str
@@ -89,12 +79,7 @@ class _RMethod:
     attempt: str
     bait_msg: str
     count_scaling: bool
-
-
-@dataclass
-class _FishingAction:
-    roll_tick: int
-    animation_tick: int
+    fast_bait: int | None = None
 
 
 class _SpotNode:
@@ -130,7 +115,7 @@ class FishingPlugin(SkillPlugin):
             methods = [(m, self._resolve_method(server, m))
                        for m in spot.methods]
             for sym in spot.npcs:
-                npc_id = self.resolve(server, sym, "npc")
+                npc_id = resolve_sym("npc", sym)
                 t = npc_types.get(npc_id)
                 ops = getattr(t, "ops", None) or {}
                 by_op = {}
@@ -157,31 +142,20 @@ class FishingPlugin(SkillPlugin):
             return rm
 
         fish = tuple(sorted(
-            (_RFish(self.resolve(server, f.product, "obj"), f.name,
+            (_RFish(resolve_sym("obj", f.product), f.name,
                     f.level, f.xp, f.low, f.high, f.plural,
                     f.str_agi_level, f.str_agi_xp)
              for f in m.fish),
             key=lambda f: -f.level))
 
-        tools = []
-        for t in m.tools:
-            obj_id = self.resolve(server, t.sym, "obj")
-            # obj param_23 is the cache's level requirement, exactly as
-            # the pickaxes/axes read it (crystal harpoon carries 71).
-            # The defs' explicit level covers tools the cache leaves
-            # bare (dragon/infernal harpoon 61).
-            level = t.level
-            obj_type = (getattr(server, "obj_types", None) or {}).get(obj_id)
-            params = getattr(obj_type, "params", None) or {}
-            level = max(level, params.get(23, 1) or 1)
-            tools.append((obj_id, level, t.anim))
-
+        tools = resolve_tools(m.tools, server.entity_defs.objs, by_level=False)
         rm = _RMethod(
-            fish=fish, tools=tuple(tools),
-            bait=tuple(self.resolve(server, b, "obj") for b in m.bait),
+            fish=fish, tools=tools,
+            bait=tuple(resolve_sym("obj", b) for b in m.bait),
             min_level=min(f.level for f in fish),
             action=m.action, tool_name=m.tool_name, attempt=m.attempt,
-            bait_msg=m.bait_msg, count_scaling=m.count_scaling)
+            bait_msg=m.bait_msg, count_scaling=m.count_scaling,
+            fast_bait=resolve_sym("obj", "diabolic_worms") if "diabolic_worms" in m.bait else None)
         self._method_cache[id(m)] = rm
         return rm
 
@@ -191,12 +165,12 @@ class FishingPlugin(SkillPlugin):
 
     # ── routing ─────────────────────────────────────────────────
 
-    def dispatch(self, session=None, type_id=None, node=None, npc=None,
+    def dispatch(self, session=None, type_id=None, node=None,
                  info=None, interaction=None, tick=None, **_):
         method = node.by_op.get(interaction.op) if interaction else None
         if method is None:
             return
-        self._fish(session, npc, method, interaction, tick)
+        self._fish(session, method, interaction, tick)
 
     def dispatch_unknown(self, session=None, type_id=None, verb=None,
                          kind=None, **_):
@@ -208,129 +182,105 @@ class FishingPlugin(SkillPlugin):
 
     # ── the loop ────────────────────────────────────────────────
 
-    def _fish(self, session, npc, method, interaction, tick):
-        st = session.combat
-
-        # Spot-gone guard — the npc despawned or died out from under
-        # the interaction. Return without keep_alive: the interaction
-        # completes and the processor clears it.
-        if (npc is None
-                or self.server.npc_world.get(npc.index) is not npc
-                or npc.dead):
+    def _fish(self, session, method, interaction, tick):
+        if session.interaction is not interaction:
             return
+        attempt = self._prepare(session, method, verbose=True)
+        if attempt is None:
+            return
+        tool, bait = attempt
+        target = NpcTarget(interaction.pathing_target)
+        gathering_anim(session, tick, tool, start=True)
+        mes(session, method.attempt)
+        if session.interaction is interaction:
+            weak_queue(session, CATCH_QUEUE, self._roll_delay(method, bait),
+                       partial(self._attempt_catch, target, method))
 
+    def _roll_delay(self, method, bait):
+        cycles = FISH_CYCLE
+        if bait is not None and bait == method.fast_bait and self.rng.randrange(2) == 0:
+            cycles -= 1
+        return cycles
+
+    def _attempt_catch(self, target, method, session):
+        if not target.is_present(self.server.npc_world, session.cur_level):
+            session.player_info_state.set_face_entity(-1)
+            return
+        npc = target.npc
+        if footprint_distance(session.cur_x, session.cur_z, npc.cur_x, npc.cur_z, npc.size, npc.size) > 1:
+            session.player_info_state.set_face_entity(-1)
+            return
+        attempt = self._prepare(session, method, verbose=False)
+        if attempt is None:
+            return
+        tool, bait = attempt
+        gathering_anim(session, self.server.tick, tool)
+        self._catch(session, method, bait)
+        return self._roll_delay(method, bait)
+
+    def _prepare(self, session, method, *, verbose):
         level = session.stats[self.STAT][0]
         if level < method.min_level:
-            mes(session, self.LEVEL_MSG.format(
-                level=method.min_level, action=method.action))
+            if verbose:
+                mes(session, self.LEVEL_MSG.format(level=method.min_level, action=method.action))
             return
 
-        # Barbarian gate: the lowest leaping fish also needs Agility
-        # and Strength (15/15 for leaping trout).
-        floor = min(method.fish, key=lambda f: f.level)
-        if floor.str_agi_level:
-            if (session.stats[STAT_AGILITY][0] < floor.str_agi_level
-                    or session.stats[STAT_STRENGTH][0] < floor.str_agi_level):
-                mes(session, self.STR_AGI_MSG.format(
-                    level=floor.str_agi_level))
-                return
+        floor = method.fish[-1]
+        if floor.str_agi_level and (session.stats[STAT_AGILITY][0] < floor.str_agi_level
+                                    or session.stats[STAT_STRENGTH][0] < floor.str_agi_level):
+            if verbose:
+                mes(session, self.STR_AGI_MSG.format(level=floor.str_agi_level))
+            return
 
-        tool = self._best_tool(session, level, method.tools)
+        tool = best_tool(session, level, method.tools)
         if tool is None:
-            mes(session, self.TOOL_MSG.format(
-                tool=method.tool_name, action=method.action))
+            if verbose:
+                mes(session, self.TOOL_MSG.format(tool=method.tool_name, action=method.action))
             return
 
         inv = _get_inv(session)
-        if method.bait and not any(inv_has(inv, b) for b in method.bait):
-            mes(session, method.bait_msg)
+        bait = next((item for item in method.bait if inv_has(inv, item)), None)
+        if method.bait and bait is None:
+            if verbose:
+                mes(session, method.bait_msg)
             return
 
         if inv.free_space() <= 0:
-            mes(session, self.FULL_MSG)
-            _synth_sound(session, SYNTH_INV_FULL)
+            if verbose:
+                mes(session, self.FULL_MSG)
+                _synth_sound(session, SYNTH_INV_FULL)
+            return
+        return tool, bait
+
+    def _catch(self, session, method, bait):
+        level = session.stats[self.STAT][0]
+        boost = current_world().invisible_levels.get(session, self.STAT)
+        for caught in method.fish:  # Descending level, first hit wins.
+            if level < caught.level:
+                continue
+            if caught.str_agi_level and (
+                    session.stats[STAT_AGILITY][0] < caught.str_agi_level
+                    or session.stats[STAT_STRENGTH][0] < caught.str_agi_level):
+                continue
+            if stat_random(session, self.STAT, caught.low, caught.high, self.rng, boost):
+                break
+        else:
             return
 
-        # First click starts the cycle: attempt message, no roll —
-        # the same `attempt` shape as gathering_loc, on a 5-tick
-        # cycle (wiki/Mod Ash: all methods roll every 5 ticks).
-        action = interaction.action_state
-        if action is None:
-            interaction.action_state = _FishingAction(
-                roll_tick=tick + FISH_CYCLE,
-                animation_tick=tick + ANIM_CYCLE,
-            )
-            _play_player_anim(session, st, tool[2], prio=0)
-            mes(session, method.attempt)
-            interaction.keep_alive()
-            return
+        count = 1 + level // 5 if method.count_scaling else 1
+        fast = bait is not None and bait == method.fast_bait
+        xp = caught.xp * 0.66 if fast else caught.xp
+        # Plan bait and the complete catch together. A rejected add spends nothing.
+        costs = [(bait, 1)] if bait is not None else ()
 
-        roll_due = tick >= action.roll_tick
-        if action.animation_tick <= tick:
-            if roll_due:
-                # Roll tick — defer the replay one tick rather than
-                # restarting the cast on the tick the fish lands
-                # (gathering_loc's §3.1 artifact fix; the 4/5 cadences
-                # realign every 20 ticks).
-                action.animation_tick = tick + 1
-            else:
-                action.animation_tick = tick + ANIM_CYCLE
-                _play_player_anim(session, st, tool[2], prio=0)
+        def finish():
+            from content.pets.pet import try_skilling_pet
+            article = "some" if caught.plural or count > 1 else "a"
+            mes(session, f"You catch {article} {caught.name}.")
+            try_skilling_pet(session, self.server, self.STAT, caught.product_id)
+            if caught.str_agi_xp:
+                stat_advance(session, STAT_AGILITY, caught.str_agi_xp)
+                stat_advance(session, STAT_STRENGTH, caught.str_agi_xp)
 
-        if roll_due:
-            action.roll_tick = tick + FISH_CYCLE
-            boost = invisible_levels.get(session, self.STAT)
-            caught = None
-            for f in method.fish:       # descending level, first hit wins
-                if level < f.level:
-                    continue
-                if f.str_agi_level and (
-                        session.stats[STAT_AGILITY][0] < f.str_agi_level
-                        or session.stats[STAT_STRENGTH][0] < f.str_agi_level):
-                    continue
-                if stat_random(session, self.STAT, f.low, f.high,
-                               self.rng, boost):
-                    caught = f
-                    break
-
-            if caught is not None:
-                # Bait is consumed per CATCH, not per attempt (live
-                # behaviour; the Zenyte reference agrees). First held
-                # bait in defs order.
-                for b in method.bait:
-                    if inv_remove(inv, b, 1):
-                        break
-                count = (1 + level // 5) if method.count_scaling else 1
-                added = inv_add(inv, self.server, caught.product_id,
-                                count)
-                if added:
-                    article = "some" if (caught.plural or count > 1) \
-                        else "a"
-                    mes(session, f"You catch {article} {caught.name}.")
-                    stat_advance(session, self.STAT, caught.xp)
-                    from content.pets.pet import try_skilling_pet
-                    try_skilling_pet(session, self.server,
-                                     self.STAT, caught.product_id)
-                    if caught.str_agi_xp:
-                        stat_advance(session, STAT_AGILITY,
-                                     caught.str_agi_xp)
-                        stat_advance(session, STAT_STRENGTH,
-                                     caught.str_agi_xp)
-                    inv_send(session, inv)
-
-        interaction.keep_alive()
-
-    # ── helpers ─────────────────────────────────────────────────
-
-    def _best_tool(self, session, level, tools):
-        """Highest-tier usable tool, worn or carried — the
-        gathering_loc _best_tool idiom against a per-method list."""
-        inv = _get_inv(session)
-        held = {s[0] for s in inv if s is not None}
-        for entry in (getattr(session, "worn", None) or []):
-            if entry is not None:
-                held.add(entry[0])
-        for obj_id, req, anim in tools:
-            if obj_id in held and level >= req:
-                return (obj_id, req, anim)
-        return None
+        award_skilling_product(session, self.server, self.STAT, xp, costs,
+                               [(caught.product_id, count)], on_award=finish)

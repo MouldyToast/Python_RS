@@ -3,6 +3,7 @@
 export async function runWithSparseRetry(workerState, task, signal) {
     signal.throwIfAborted();
     workerState.scenePasses++;
+    globalThis.sceneProbe?.count("scene.pass");
     try {
         const result = await task();
         signal.throwIfAborted();

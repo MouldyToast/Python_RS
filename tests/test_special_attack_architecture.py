@@ -1,31 +1,24 @@
 """Exercise the content dispatcher through the shared special helpers."""
 
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState, HitType
 from api.combat.combat_manager import special_attack_manager as manager
 from api.combat.combat_weapon.combat_equipment import (
-    EquipmentDefs, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
+    WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
 )
 from api.combat.combat_weapon.special_attack_registry import get_spec
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_ATTACK, STAT_STRENGTH, STAT_RANGED
 from api.parsers.special_attack_definitions import load_special_attack_definitions
 from content.combat.spec_attacks import try_spec_attack
 from content.combat.specials import magic_longbow
 from engine.events.event_bus import EventBus
 from engine.game.npc_world import Npc
+from tests.fixtures import WeaponTestCase
 
 
-class SpecialAttackArchitectureTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class SpecialAttackArchitectureTests(WeaponTestCase):
     def setUp(self):
         self.varps = {43: 0, 300: 1000, 301: 1}
         self.player = SimpleNamespace(
@@ -87,7 +80,7 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
         state = self.player.combat
 
         def check_start(*args):
-            self.assertEqual((self.varps[300], self.varps[301], state.action_delay),
+            self.assertEqual((self.varps[300], self.varps[301], self.player.action_delay),
                              (750, 0, 105))
             self.assertEqual(state.pending_hits, [])
 
@@ -105,7 +98,7 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
         self.assertEqual(xp.call_args.args[2], 10)
         hit, = state.pending_hits
         self.assertEqual((hit.damage, hit.delay, hit.hit_type), (10, 1, HitType.MELEE))
-        self.assertEqual(self.npc.retaliate_queue, [(3, 101)])
+        self.assertEqual(self.npc.retaliate_queue, [(state.identity, 101)])
 
     def test_crystal_halberd_sweep_uses_direction_after_item_override(self):
         self.player.worn[WEARPOS_RIGHTHAND] = (23987, 1)
@@ -147,5 +140,5 @@ class SpecialAttackArchitectureTests(unittest.TestCase):
         hit, = state.pending_hits
         consume.assert_called_once_with(self.player, self.npc, WEARPOS_QUIVER, 102)
         self.assertEqual((hit.damage, hit.hit_type, hit.delay), (10, HitType.RANGED, 2))
-        self.assertEqual(self.npc.retaliate_queue, [(3, 100 + hit.delay)])
+        self.assertEqual(self.npc.retaliate_queue, [(state.identity, 100 + hit.delay)])
         self.assertIsNotNone(hit.on_land)

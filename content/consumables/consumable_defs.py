@@ -1,39 +1,9 @@
-"""
-content/consumable_defs.py — food & potion data tables (consumables port).
+"""Food and potion definitions adapted from Near Reality (Zenyte)."""
 
-Ported from Near Reality (Zenyte) core:
-  content/consumables/edibles/Food.java   (1,309 lines, rev ~231 ids)
-  content/consumables/drinks/Potion.java  (629 lines)
-  content/consumables/Consumable.java     (Boost/Restoration/Debuff/CappedBoost)
-The simple/inedible food entries below are machine-extracted from
-Food.java (tools note: balanced-paren enum parser, message-only bodies
-folded into start/end/delay fields); the SPECIALS block and the potion
-table are hand-ported from the enum bodies. Symbolic ids resolved from
-Zenyte cache ItemId.java (grep-verified constants; TOA supplies
-27315-27349, bastion 22461-70, forgotten brew 27629-38, extended
-antivenom 29824-33, guthix rest 4417-23, empty cup 1980, blighted
-24589-24605).
+from dataclasses import dataclass
 
-Data-only module: no engine imports. All behavior lives in
-content/consumables.py (the plugin), which resolves `effect` /
-`heal_fn` / `end_fn` / `gate` keys against its registries.
-
-Boost tuple format (Consumable.java math, applied by the plugin):
-  ("boost",   stat, perc, amt)  min(cur,base)+amt+int(base*perc), skip if lower
-  ("restore", stat, perc, amt)  toward base, capped at base; prayer perc
-                                +0.02 with holy wrench 6714 / RotG(i) 13202
-  ("debuff",  stat, perc, amt)  cur - amt - floor(cur*perc), min 0
-  ("capped",  stat, perc, amt, cap_perc, cap_amt)   ancient brew prayer
-Stat ids mirror api/stats/stats.py (asserted at plugin startup).
-
-Known divergences from NR, both flagged inline:
-  - FORGOTTEN_BREW magic boost: NR has amount=30 (looks like a 10x
-    typo); wiki says 3 + 8%%. Ported as 3.
-  - Potions do NOT push the combat action delay (NR behavior; the wiki
-    says sips do delay the next attack — toggle lives in the plugin).
-"""
-
-from dataclasses import dataclass, field
+from api.stats.stats import STAT_SAILING
+from content.bosses.toa.toa_scaling import HONEY_LOCUST
 
 __all__ = [
     "DEFAULT", "FoodDef", "PotionDef", "FOODS", "INEDIBLE_FOODS",
@@ -43,59 +13,65 @@ __all__ = [
     "SLAY", "FARM", "RC", "HUNT", "CON",
 ]
 
-# Stat ids — MUST match api/stats/stats.py (plugin asserts at startup).
 ATT, DEF, STR, HP, RNG, PRAY, MAG = 0, 1, 2, 3, 4, 5, 6
 COOK, WC, FLE, FISH, FM, CRA, SMI = 7, 8, 9, 10, 11, 12, 13
 MIN, HERB, AGI, THI, SLAY, FARM, RC = 14, 15, 16, 17, 18, 19, 20
 HUNT, CON = 21, 22
 
-# Sentinel: "use the engine default message" (distinct from None =
-# "no message at all" — Zenyte returns null to suppress).
 DEFAULT = "\x00default"
 
 
 @dataclass(frozen=True)
 class FoodDef:
-    """One edible. Zenyte Food enum entry -> data row."""
     heal: int = 0
-    leftover: int = None      # obj id placed back in the SAME slot
-    delay: int = 3            # eat-delay ticks (pizzas/cake halves: 1)
-    start: str = DEFAULT      # default "You eat the %s." (%s = name.lower())
-    end: str = DEFAULT        # default "It heals some health." if healed
-    effect: str = None        # key into consumables.EFFECTS
-    combo: bool = False       # karambwan-class: gates on karambwan clock
-                              # only; sets karambwan(2) + potion(3) delays
+    leftover: int | None = None
+    delay: int = 3
+    start: str | None = DEFAULT
+    end: str | None = DEFAULT
+    effect: str | None = None
+    combo: bool = False
     boosts: tuple = ()
-    heal_range: tuple = None  # (lo, hi) inclusive random heal
-    heal_pct: float = None    # heal = ceil(max_hp * pct)
-    heal_fn: str = None       # key into consumables.HEAL_FNS
-    end_fn: str = None        # key into consumables.END_FNS
-    gate: str = None          # key into consumables.GATES
-    name: str = ""            # Zenyte enum name, for logs only
+    heal_range: tuple | None = None
+    heal_pct: float | None = None
+    end_fn: str | None = None
+    gate: str | None = None
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class TimedRestore:
+    name: str
+    buff: int
+    interval: int
+    delayed_pulses: int
+    boosts: tuple
+
+    @property
+    def duration(self):
+        return self.interval * self.delayed_pulses
 
 
 @dataclass(frozen=True)
 class PotionDef:
-    """One drinkable chain. Zenyte Potion enum entry -> data row.
-    ids ascend by dose: (1-dose, 2-dose, 3-dose, 4-dose) — NR order."""
     key: str
-    ids: tuple
+    ids: tuple[int, ...]  # One dose first, full container last.
     boosts: tuple = ()
-    effect: str = None
-    gate: str = None
-    start: str = DEFAULT      # default "You drink some of your %s."
-    end: str = DEFAULT        # default "You have %d dose%s of potion left."
-    empty: str = DEFAULT      # default "You have finished your potion."
-    vial: int = 229           # leftover after the last dose; None = the
-                              # TOA chain style (last dose leaves nothing)
+    effect: str | None = None
+    gate: str | None = None
+    start: str | None = "You drink some of your %s."
+    end: str | None = DEFAULT
+    empty: str | None = "You have finished your potion."
+    vial: int | None = 229
+    timed_restore: TimedRestore | None = None
+
+    @property
+    def restores_hitpoints(self):
+        return self.effect == "toa_ambrosia" or any(
+            stat == HP and kind != "debuff" for kind, stat, *_ in self.boosts
+        )
 
 
-F = FoodDef  # local shorthand for the tables below
-
-# ---------------------------------------------------------------------------
-# Foods — machine-extracted simple entries (Food.java, no enum body or a
-# message-only body). Key = obj id.
-# ---------------------------------------------------------------------------
+F = FoodDef
 
 FOODS = {
     315: F(3, name="SHRIMP"),
@@ -323,62 +299,41 @@ FOODS = {
     20881: F(20, name="MURNG_BAT"),
     22929: F(10, name="DRAGONFRUIT"),
     23874: F(20, start='You eat the food.', end='It heals some health.', name="PADDLEFISH"),
-    # -----------------------------------------------------------------
-    # SPECIALS — hand-ported from Food.java enum bodies (all 55 read).
-    # -----------------------------------------------------------------
-    # Jangerberries: pure boost berry (att +2, str +1, prayer +1, def -1)
     247: F(0, boosts=(("boost", ATT, 0, 2), ("boost", STR, 0, 1),
                       ("restore", PRAY, 0, 1), ("debuff", DEF, 0, 1)),
            name="JANGERBERRIES"),
-    # Strange fruit: +30 run energy, cures poison
     464: F(0, effect="run_30_cure", name="STRANGE_FRUIT"),
-    # Ugthanki kebabs: heal 19, "Yum!" when it actually healed
     1883: F(19, effect="yum", name="SMELLY_UGTHANKI_KEBAB"),
     1885: F(19, effect="yum", name="FRESH_UGTHANKI_KEBAB"),
-    # Onion family: tearful end message (gender fixed male — appearance
-    # block hardcodes gender 0, player_info.py:1013)
     1957: F(1, end_fn="onion", name="ONION"),
     1871: F(1, leftover=1923, end_fn="onion", name="CHOPPED_ONION"),
     1875: F(3, leftover=1923, end_fn="onion", name="ONION_AND_TOMATO"),
-    # Kebab: random outcome table (Food.java KEBAB body, roll 1-100)
     1971: F(0, effect="kebab", end=None, name="KEBAB"),
-    # Rotten apple: no heal, spit it out
     1984: F(0, start="It's rotten, you spit it out.", end=None,
             effect="yuck", name="ROTTEN_APPLE"),
-    # Rock cake: ForceTalk + ceil(10% of CURRENT hp) self-hit (hp > 1)
     2379: F(0, end=None, effect="rock_cake", name="ROCK_CAKE"),
-    # Cave nightshade: ForceTalk + min(hp-1, 15) self-hit
     2398: F(0, end=None, effect="cave_nightshade", name="CAVE_NIGHTSHADE"),
-    # Cooked karambwan: the combo food (karambwan clock only)
     3144: F(18, combo=True, name="COOKED_KARAMBWAN"),
-    # Poison karambwan: min(hp-1, 5) poison-splat self-hit
     3146: F(0, end=None, effect="poison_karambwan", name="POISON_KARAMBWAN"),
-    # Random-range heals
     3369: F(0, heal_range=(5, 7), name="THIN_SNAIL_MEAT"),
     3373: F(0, heal_range=(7, 9), name="FAT_SNAIL_MEAT"),
     3381: F(0, heal_range=(6, 10), name="COOKED_SLIMY_EEL"),
     5003: F(0, heal_range=(8, 12), name="CAVE_EEL"),
     5004: F(0, heal_range=(3, 6), start="You eat the frogspawn. Yuck!",
             end=None, name="FROG_SPAWN"),
-    6297: F(0, heal_range=(7, 10), effect="spider_stick",
+    6297: F(0, heal_range=(7, 10), leftover=6305,
             name="SPIDER_ON_STICK"),
     6299: F(0, heal_range=(7, 10), name="SPIDER_ON_SHAFT"),
-    # %-of-max heals (ceil)
     5504: F(0, heal_pct=0.06, name="STRAWBERRY"),
     5984: F(0, heal_pct=0.05, name="WATERMELON_SLICE"),
     5988: F(0, heal_pct=0.10, name="COOKED_SWEETCORN"),
-    # Run-energy foods
     5972: F(8, effect="run_5", name="PAPAYA_FRUIT"),
     6311: F(12, effect="run_50", name="GOUT_TUBER"),
     6469: F(3, effect="run_rnd_5_10", name="WHITE_TREE_FRUIT"),
     9475: F(0, effect="run_50", name="MINT_CAKE"),
-    # Stackable purple sweets: heal 1-3 + 10 run energy (Inferno wrapper
-    # gate dropped — no Inferno area exists)
     10476: F(0, heal_range=(1, 3), effect="run_10",
              name="STACKABLE_PURPLE_SWEETS"),
-    # Loach: heal 3, cooking +1
     10970: F(3, boosts=(("boost", COOK, 0, 1),), name="LOACH"),
-    # Skill pies (full -> half -> pie dish 2313)
     7178: F(6, leftover=7180, boosts=(("boost", FARM, 0, 3),),
             name="GARDEN_PIE"),
     7180: F(6, leftover=2313, boosts=(("boost", FARM, 0, 3),),
@@ -413,39 +368,28 @@ FOODS = {
              name="DRAGONFRUIT_PIE"),
     22792: F(20, leftover=2313, boosts=(("boost", FLE, 0, 4),),
              name="HALF_A_DRAGONFRUIT_PIE"),
-    # Anglerfish: tiered overheal (heal_fn owns cap AND amount)
-    13441: F(0, heal_fn="anglerfish", end_fn="anglerfish",
+    13441: F(0, effect="anglerfish", end_fn="anglerfish",
              name="ANGLERFISH"),
-    # Psykk bat: heal 23 (CoX psykk raid effect out of scope — flagged)
     20883: F(23, name="PSYKK_BAT"),
-    # Cooked mystery meat
     24785: F(5, end="It heals some health, and tastes concerningly nice.",
              name="COOKED_MYSTERY_MEAT"),
-    # Gauntlet paddlefish: karambwan-class combo foods
     25958: F(16, combo=True, name="CORRUPTED_PADDLEFISH"),
     25960: F(16, combo=True, name="CRYSTAL_PADDLEFISH"),
-    # Honey locust: heal 20, may overheal to base+20
-    27351: F(20, heal_fn="overheal_flat", name="HONEY_LOCUST"),
-    # Silk dressing: heal-over-time, 100 ticks (Zenyte TickVariable
-    # SILK_DRESSING; implemented as +1 hp/tick while active — flagged
-    # approximation)
-    27323: F(0, leftover=27325, start=None,
-             end="You consume the silk dressing.",
-             heal_fn="silk_dressing", name="SILK_DRESSING_2"),
-    27325: F(0, start=None, end="You consume the silk dressing.",
-             heal_fn="silk_dressing", name="SILK_DRESSING_1"),
-    # Blighted foods: wilderness-only (GATES["wilderness"], default deny)
+    HONEY_LOCUST: F(
+        end=None, name="HONEY_LOCUST",
+        boosts=(
+            ("boost", HP, 0, 20),
+            ("restore", PRAY, 0.25, 7),
+            *(("restore", stat, 0.25, 8) for stat in (ATT, STR, DEF, RNG, MAG)),
+        ),
+    ),
     24589: F(22, gate="wilderness", name="BLIGHTED_MANTA_RAY"),
-    24592: F(0, heal_fn="anglerfish", end_fn="anglerfish",
+    24592: F(0, effect="anglerfish", end_fn="anglerfish",
              gate="wilderness", name="BLIGHTED_ANGLERFISH"),
     24595: F(18, combo=True, gate="wilderness",
              name="BLIGHTED_KARAMBWAN"),
 }
 
-# ---------------------------------------------------------------------------
-# Inedible foods — Food.java canConsume()->false entries. Eat op prints
-# the deny line and consumes nothing. None = generic fallback.
-# ---------------------------------------------------------------------------
 
 INEDIBLE_FOODS = {
     1851: "You can't consume the pineapple whole!",  # TENTI_PINEAPPLE
@@ -480,22 +424,22 @@ INEDIBLE_FOODS = {
     21293: "Removing the eel from the lava has caused it to harden. You don't want to test your teeth against one of these.",  # INFERNAL_EEL
 }
 
-# ---------------------------------------------------------------------------
-# Potions — Potion.java, in-scope set (skipped: DivinePotion.kt,
-# GourdPotion/Ale/KegAle/BarbarianMix/Drink — follow-up wave; EGNIOL —
-# needs the Gauntlet).
-# ---------------------------------------------------------------------------
-
 P, B, R, D = PotionDef, "boost", "restore", "debuff"
-_5CMB = (ATT, STR, DEF, MAG, RNG)      # the 5 overload/salt skills
 _FOUL = "You drink some of the foul liquid."
 _TANGY = "You drink some of your %s. It's a little tangy."
-_NMZ_OVL = "You can only sip an overload while in the Nightmare zone."
-_NMZ_POT = "You can only sip the potion while in the Nightmare zone."
 
-# restore-all helper (Skills.getAllSkillsExcluding ports)
+
 def _restore_all(perc, amt, *exclude):
-    return tuple((R, s, perc, amt) for s in range(23) if s not in exclude)
+    return tuple(
+        ("prayer_restore" if stat == PRAY else R, stat, perc, amt)
+        for stat in range(STAT_SAILING + 1) if stat not in exclude
+    )
+
+
+_PRAYER_POTION = (("prayer_restore", PRAY, 0.25, 7),)
+_SUPER_RESTORE = _restore_all(0.25, 8, HP)
+_BREW_PRAYER = (R, PRAY, 0.10, 2, 0.05)
+
 
 POTIONS = (
     P("strength", (119, 117, 115, 113), ((B, STR, 0.10, 3),)),
@@ -506,14 +450,12 @@ POTIONS = (
     P("super_strength", (161, 159, 157, 2440), ((B, STR, 0.15, 5),)),
     P("super_defence", (167, 165, 163, 2442), ((B, DEF, 0.15, 5),)),
     P("ranging", (173, 171, 169, 2444), ((B, RNG, 0.10, 4),)),
-    # Zamorak brew: boosts + 12%-of-current-hp self hit
     P("zamorak_brew", (193, 191, 189, 2450),
       ((B, ATT, 0.20, 2), (B, STR, 0.12, 2), (D, DEF, 0.10, 2),
        (R, PRAY, 0.10, 0)),
       effect="zamorak_damage", start=_FOUL),
     P("agility", (3038, 3036, 3034, 3032), ((B, AGI, 0, 3),)),
     P("magic", (3046, 3044, 3042, 3040), ((B, MAG, 0, 4),)),
-    # Saradomin brew: hp/def up, everything offensive down
     P("saradomin_brew", (6691, 6689, 6687, 6685),
       ((B, HP, 0.15, 2), (B, DEF, 0.20, 2), (D, STR, 0.10, 2),
        (D, ATT, 0.10, 2), (D, MAG, 0.10, 2), (D, RNG, 0.10, 2)),
@@ -527,16 +469,16 @@ POTIONS = (
     P("super_magic", (11729, 11728, 11727, 11726),
       ((B, MAG, 0.15, 5),), gate="nmz_overload"),
     P("ancient_brew", (26346, 26344, 26342, 26340),
-      ((B, MAG, 0.05, 2), ("capped", PRAY, 0.10, 2, 0.05, 0),
+      ((B, MAG, 0.05, 2), _BREW_PRAYER,
        (D, ATT, 0.10, 2), (D, STR, 0.10, 2), (D, DEF, 0.10, 2))),
     P("super_combat", (12701, 12699, 12697, 12695),
       ((B, ATT, 0.15, 5), (B, STR, 0.15, 5), (B, DEF, 0.15, 5))),
-    P("alt_prayer", (20396, 20395, 20394, 20393), ((R, PRAY, 0.25, 7),)),
+    P("alt_prayer", (20396, 20395, 20394, 20393), _PRAYER_POTION),
     P("battlemage", (22458, 22455, 22452, 22449),
       ((B, MAG, 0, 4), (B, DEF, 0.15, 5)), start=_TANGY),
     P("bastion", (22470, 22467, 22464, 22461),
       ((B, RNG, 0.10, 4), (B, DEF, 0.15, 5)), start=_TANGY),
-    P("prayer", (143, 141, 139, 2434), ((R, PRAY, 0.25, 7),)),
+    P("prayer", (143, 141, 139, 2434), _PRAYER_POTION),
     P("antipoison", (179, 177, 175, 2446), effect="antipoison_150"),
     P("superantipoison", (185, 183, 181, 2448), effect="antipoison_600"),
     P("antifire", (2458, 2456, 2454, 2452), effect="antifire_600"),
@@ -561,25 +503,19 @@ POTIONS = (
       effect="super_antifire_600"),
     P("restore", (131, 129, 127, 2430),
       tuple((R, s, 0.30, 10) for s in (DEF, ATT, STR, MAG, RNG))),
-    P("super_restore", (3030, 3028, 3026, 3024), _restore_all(0.25, 8, HP)),
+    P("super_restore", (3030, 3028, 3026, 3024), _SUPER_RESTORE),
     P("sanfew_serum", (10931, 10929, 10927, 10925),
-      _restore_all(0.25, 8, HP), effect="sanfew",
+      _restore_all(0.30, 4, HP), effect="sanfew",
       start="You drink some of your Sanfew serum."),
     P("overload", (11733, 11732, 11731, 11730), gate="nmz_overload"),
-    # Guthix rest: tea cup chain, +5 hp boost, +5 run, eases toxins
     P("guthix_rest", (4423, 4421, 4419, 4417), ((B, HP, 0, 5),),
       effect="guthix_rest", vial=1980,
       start="You drink the herbal tea.",
-      end="The potion restores some energy.",
-      empty="You have finished your potion."),
+      end="The potion restores some energy."),
     P("absorption", (11737, 11736, 11735, 11734), gate="nmz_potion"),
-    # Forgotten brew — NR Boost(MAGIC, 0.08F, 30): the 30 looks like a
-    # 10x typo (wiki: 3 + 8%). Ported as 3.
     P("forgotten_brew", (27638, 27635, 27632, 27629),
-      ((R, PRAY, 0.25, 8), (B, MAG, 0.08, 3), (D, STR, 0.10, 2),
+      ((B, MAG, 0.08, 3), _BREW_PRAYER, (D, STR, 0.10, 2),
        (D, ATT, 0.10, 2), (D, DEF, 0.10, 2))),
-    # --- TOA supplies: 2-4 dose chains that end with NOTHING (vial=None),
-    #     gated on GATES["toa"] (deny until the ToA module registers it)
     P("toa_nectar", (27321, 27319, 27317, 27315),
       ((B, HP, 0.15, 3), (D, DEF, 0.05, 5), (D, STR, 0.05, 5),
        (D, ATT, 0.05, 5), (D, MAG, 0.05, 5), (D, RNG, 0.05, 5)),
@@ -587,23 +523,24 @@ POTIONS = (
       start="You drink some of the nectar. It hurts! This was not made"
             " for mortals."),
     P("toa_tears", (27333, 27331, 27329, 27327),
-      _restore_all(0.25, 3, HP, PRAY), effect="toa_tears", gate="toa",
-      vial=None),
+      effect="toa_tears", gate="toa", vial=None),
     P("toa_ambrosia", (27349, 27347), effect="toa_ambrosia", gate="toa",
       vial=None, start="You drink the ambrosia. You feel reinvigorated."),
     P("toa_salt", (27345, 27343), effect="toa_salt", gate="toa",
       vial=None, start="You crush the salts. Your heart rate increases.",
       end="You have 1 dose left.",
       empty="You've used all of the remaining salt."),
-    P("blessed_crystal_scarab", (27337, 27335), effect="toa_scarab",
-      gate="toa", vial=None,
+    P("toa_silk_dressing", (27325, 27323), gate="toa", vial=None,
+      timed_restore=TimedRestore("silk dressing", 4373, 5, 19, (("restore", HP, 0, 5),)),
+      start="You consume the silk dressing.", end=None, empty=None),
+    P("blessed_crystal_scarab", (27337, 27335), gate="toa", vial=None,
+      timed_restore=TimedRestore("blessed crystal scarab", 4374, 4, 8, (("restore", PRAY, 0, 8),)),
       start="You consume the blessed crystal scarab.",
       end="You have 1 dose left.", empty="There is nothing left."),
     P("toa_adrenaline", (27341, 27339), effect="toa_adrenaline",
       gate="toa", vial=None,
       start="You drink some of the potion, reducing the energy cost of"
             " your special attacks."),
-    # Blighted super restore: wilderness-gated, prayer-scaled restore
     P("blighted_super_restore", (24605, 24603, 24601, 24598),
-      effect="blighted_super_restore", gate="wilderness"),
+      _SUPER_RESTORE, gate="wilderness_or_ferox"),
 )

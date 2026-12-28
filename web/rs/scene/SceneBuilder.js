@@ -1,10 +1,14 @@
+import { sceneryVisibleOnLevel } from "../../scene_geometry.js";
+import { BuildSteps } from "../../common/utils/BuildSteps.js";
 import { getLocAnimationOverride, isLocSuppressed, locOverridesBySlot } from "./LocOverride.js";
+import { LocModelLoader } from "../config/loctype/LocModelLoader.js";
+import { ModelData } from "../model/ModelData.js";
 import { LocModelType } from "../config/loctype/LocModelType.js";
 import { LocEntity } from "./entity/LocEntity.js";
-import { preparedLocSequence } from "./LocPacketAnimation.js";
-import { GroupCache } from "../cache/CacheIndex.js";
+import { preparedLocSequence, scenerySequence } from "./LocPacketAnimation.js";
 import { HEIGHT_MAP_LAYERS, getTileSurfaceKind } from "../../game/scene/TileSurface.js";
 import { isInSceneLocBorder, scenerySharesNormals } from "./SceneNormals.js";
+import { getMapSquareId } from "../map/MapFileIndex.js";
 import { Scene } from "./Scene.js";
 import { ByteBuffer } from "../io/ByteBuffer.js";
 import { generateHeight } from "../util/HeightCalc.js";
@@ -15,13 +19,26 @@ function locModelShape(type) {
     return type;
 }
 
+export function sceneryOrientations(shape, angle) {
+    const reverse = (angle + 2) & 3;
+    switch (shape) {
+        case 11: return [angle + 4];
+        case 2: return [angle + 4, (angle + 1) & 3];
+        case 6: return [angle + 4];
+        case 7: return [reverse + 4];
+        case 8: return [angle + 4, reverse + 4];
+        default: return [angle];
+    }
+}
+
 const wallShadowCorners = [
     [[0, 0], [0, 1]], [[0, 1], [1, 1]], [[1, 0], [1, 1]], [[0, 0], [1, 0]],
 ];
 const diagonalShadowCorners = [[[0, 1]], [[1, 1]], [[1, 0]], [[0, 0]]];
 
-function* locationRecords(data) {
+function* locationRecords(data, consumer) {
     if (!data?.length) return;
+    globalThis.sceneProbe?.count("loc." + consumer + ".started");
     const buffer = new ByteBuffer(data);
     let id = -1;
     for (let delta; (delta = buffer.readSmart3()) !== 0;) {
@@ -33,6 +50,7 @@ function* locationRecords(data) {
             yield [id, position >> 6 & 63, position & 63, position >> 12, attributes >> 2, attributes & 3];
         }
     }
+    globalThis.sceneProbe?.count("loc." + consumer + ".completed");
 }
 
 export class SceneBuilder {
@@ -40,19 +58,11 @@ export class SceneBuilder {
         this.locModelLoader = locModelLoader;
         this.locTypeLoader = locTypeLoader;
         this.mapFileLoader = mapFileLoader;
-        this.shadowStrengths = new GroupCache(async key => {
-            const rotation = key % 4;
-            const diagonal = (key >> 2) & 1;
-            const loc = this.locTypeLoader.load(Math.floor(key / 8));
-            const model = await this.locModelLoader.getLocModelData(loc, 10, rotation);
-            if (!model) return 0;
-            if (diagonal) model.rotate(256);
-            return Math.min(30, model.getXZRadius() >> 2);
-        }, 2048);
     }
     async *buildInstanceSceneSteps(templateChunks, signal, floorMaterials, locUpdates = {}, baseX = 0, baseY = 0, locUpdate) {
         const archives = await this.loadInstanceRegionArchives(templateChunks, signal);
         const scene = new Scene(PLANE_COUNT, INSTANCE_SIZE, INSTANCE_SIZE);
+        globalThis.sceneProbe?.count("scene.instance");
         const terrainRowOffsets = new Map();
         const overrides = locOverridesBySlot(locUpdates, baseX, baseY);
         for (let plane = 0; plane < PLANE_COUNT; plane++) {
@@ -81,6 +91,7 @@ export class SceneBuilder {
                         rowOffsets = this.indexTerrainRows(scene, archive.terrain);
                         terrainRowOffsets.set(archive.terrain, rowOffsets);
                     }
+                    globalThis.sceneProbe?.count("instance.terrainChunk");
                     this.decodeInstanceTerrainChunk(scene, archive.terrain, plane, cx * CHUNK_SIZE, cy * CHUNK_SIZE, sourcePlane, sourceChunkX, sourceChunkY, rotation, noiseXOffset, noiseYOffset, rowOffsets);
                 }
             }
@@ -105,24 +116,12 @@ export class SceneBuilder {
                         const source = unpackTemplateChunk(packed);
                         const regionId = ((source.chunkX >> 3) << 8) | (source.chunkY >> 3);
                         const loc = archives.get(regionId)?.loc;
+                        if (loc?.length) globalThis.sceneProbe?.count("instance.locChunk");
                         if (loc?.length) await this.decodeInstanceLocs(scene, loc, plane, cx * CHUNK_SIZE,
                             cy * CHUNK_SIZE, source.plane, (source.chunkX & 7) * CHUNK_SIZE,
                             (source.chunkY & 7) * CHUNK_SIZE, source.rotation, signal, overrides, locUpdate);
                     }
                 }
-            }
-        }
-        for (const loc of overrides.added.values()) {
-            const x = loc.x - baseX, y = loc.y - baseY;
-            if (x <= 0 || y <= 0 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1 ||
-                !this.locTypeLoader.load(loc.locId)) continue;
-            const bridge = !!(scene.tileRenderFlags[1][x][y] & 2);
-            const level = loc.level + Number(bridge);
-            if (level < scene.tileHeights.length) {
-                const seqId = getLocAnimationOverride(overrides, loc.locId, x, y, loc.level, loc.shape, loc.rotation);
-                await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level,
-                    seqId, seqId === undefined ? undefined : false, level, locUpdate === "door");
-                scene.locations.at(-1).added = true;
             }
         }
         yield;
@@ -133,6 +132,7 @@ export class SceneBuilder {
         this.setFloorCollision(scene);
         if (locUpdate !== "door") scene.light(-50, -10, -50);
         scene.applyBridgeCollision();
+        await this.addLocsToBuiltScene(scene, overrides, baseX, baseY, locUpdate === "door", signal);
         return scene;
     }
     addTileModels(scene, materials) {
@@ -164,30 +164,78 @@ export class SceneBuilder {
                 }
             }
         } catch (error) {
+            globalThis.sceneProbe?.count("terrain.shortOrFailed");
             // Short world-edge archives leave the rest of the scene at its defaults.
             if (!(error instanceof RangeError) || buffer.offset + 2 < data.byteLength) throw error;
+            scene.shortTerrain = true;
         }
     }
 
-    async loadSquareTerrainScene(mx, my, signal) {
+    loadSquareTerrainScene(mx, my, signal, consumer = "source") {
+        return new BuildSteps(signal).run(this.loadTerrainSteps(mx, my, signal, consumer));
+    }
+
+    async readSceneFile(scene, x, y, file) {
+        const loader = this.mapFileLoader;
+        const name = file === 0 ? "shared.terrain." : "shared.loc.";
+        let data;
+        try {
+            data = file === 0 ? await loader.getTerrainData(x, y) : await loader.getLocData(x, y);
+        } catch (error) {
+            globalThis.sceneProbe?.count(name + "failed");
+            throw error;
+        }
+        if (data?.length) {
+            globalThis.sceneProbe?.count(name + "present");
+            return data;
+        }
+        const groups = loader.mapIndex?.fileIds;
+        const absent = groups && !groups[getMapSquareId(x, y)]?.includes(file);
+        globalThis.sceneProbe?.count(name + (absent ? "absent" : "missing"));
+        // Leave unindexed holes cacheable. An unavailable file must not
+        // turn a temporary fallback into a persistent completed record.
+        if (!absent) scene.missingFile = true;
+    }
+
+    async *loadTerrainSteps(mx, my, signal, consumer) {
         const size = Scene.MAP_SQUARE_SIZE;
         // TSPS builds the core and its six-tile border as one scene.
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
         const span = size + 2 * padding;
         const baseX = mx * size - padding, baseY = my * size - padding;
-        const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        const shared = consumer === "shared";
+        const scene = new Scene(Scene.MAX_LEVELS, span, span, shared ? 1 : 0);
+        globalThis.sceneProbe?.count("scene.allocated");
+        globalThis.sceneProbe?.count("scene." + consumer + ".allocated");
+        if (shared && globalThis.sceneProbe) {
+            // Each fixed-size row owns its storage. Exclude object and model memory.
+            let bytes = 0;
+            for (const grid of [scene.tileHeights, scene.tileRenderFlags, scene.tileOverlays, scene.tileUnderlays,
+                scene.tileShapes, scene.tileRotations, scene.tileLightOcclusions]) {
+                for (const rows of grid) bytes += rows.length * rows[0].byteLength;
+            }
+            for (const map of scene.collisionMaps) bytes += map.flags.byteLength;
+            globalThis.sceneProbe.peak("shared.gridBytes", bytes);
+        }
         const empty = [];
         for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
             for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
+                if (shared) yield;
                 signal?.throwIfAborted();
-                const data = await this.mapFileLoader.getTerrainData(x, y);
+                const data = shared ? await this.readSceneFile(scene, x, y, 0) :
+                    await this.mapFileLoader.getTerrainData(x, y);
                 signal?.throwIfAborted();
-                if (data) this.decodeTerrain(scene, data, x * size - baseX, y * size - baseY, baseX, baseY);
-                else if (x === mx && y === my) throw new Error(`Missing terrain for square ${mx},${my}`);
+                if (data) {
+                    globalThis.sceneProbe?.count("terrain." + consumer + ".started");
+                    const endDecode = globalThis.sceneProbe?.span("terrain." + consumer);
+                    this.decodeTerrain(scene, data, x * size - baseX, y * size - baseY, baseX, baseY);
+                    endDecode?.();
+                } else if (x === mx && y === my) throw new Error(`Missing terrain for square ${mx},${my}`);
                 else empty.push([x, y]);
             }
         }
         for (const [x, y] of empty) {
+            if (shared) yield;
             const startX = Math.max(0, x * size - baseX);
             const startY = Math.max(0, y * size - baseY);
             const endX = Math.min(span, (x + 1) * size - baseX);
@@ -199,16 +247,104 @@ export class SceneBuilder {
         return scene;
     }
 
+    // The ordinary worker owns this grid until all consumers finish.
+    async *buildSceneSteps(square, materials, input, signal) {
+        const endTerrain = globalThis.sceneProbe?.span("terrain");
+        const scene = yield* this.loadTerrainSteps(...square.square, signal, "shared");
+        endTerrain?.();
+        const [mx, my] = square.square;
+        const size = Scene.MAP_SQUARE_SIZE, padding = Scene.MAP_SQUARE_BORDER_SIZE;
+        scene.baseX = mx * size - padding;
+        scene.baseY = my * size - padding;
+        scene.doorOnly = input.locUpdate === "door";
+        scene.noModels = scene.doorOnly || !!input.minimapOnly;
+        scene.locTypeLoader = this.locTypeLoader;
+        const changes = input.sceneLocUpdates ?? input.locUpdates ?? {};
+        const overrides = locOverridesBySlot(changes, scene.baseX, scene.baseY);
+        // A deletion of a transient spawn can leave a suppression that matches
+        // no archive record. Prove absence on the complete core before retiring it.
+        if (changes.locOverrides?.length) {
+            scene.unmatched = new Set(changes.locOverrides.filter(loc =>
+                (loc.x >> 6) === mx && (loc.y >> 6) === my && Number.isInteger(loc.locId)));
+        }
+        await this.locTypeLoader.init(signal);
+        const endLocs = globalThis.sceneProbe?.span("sharedPlacements");
+        for (let x = Math.max(0, mx - 1); x <= Math.min(255, mx + 1); x++) {
+            for (let y = Math.max(0, my - 1); y <= Math.min(255, my + 1); y++) {
+                yield;
+                signal.throwIfAborted();
+                const data = await this.readSceneFile(scene, x, y, 1);
+                signal.throwIfAborted();
+                await this.decodeRegionLocs(data, x - mx, y - my, signal, square, scene, overrides);
+            }
+        }
+        endLocs?.();
+        yield;
+        // Keep original render planes for Scene.light and SceneBuffer.
+        // Only collision links move down.
+        const endProjection = globalThis.sceneProbe?.span("sharedProjection");
+        this.projectSquareTerrain(scene, square, materials, true);
+        if (scene.shortTerrain || scene.missingFile) square.incomplete = true;
+        this.setFloorCollision(scene);
+        endProjection?.();
+        if (!scene.noModels) scene.light(-50, -10, -50);
+        scene.applyBridgeCollision();
+        await this.addLocsToBuiltScene(scene, overrides, scene.baseX, scene.baseY, scene.noModels, signal, input.minimapOnly);
+        globalThis.sceneProbe?.count("shared.placements", scene.locations.length);
+        yield;
+        return scene;
+    }
+
+    async addLocsToBuiltScene(scene, overrides, baseX, baseY, noModels, signal, skipLighting = false) {
+        if (!overrides.added.size) return;
+        for (const loc of overrides.added.values()) {
+            signal?.throwIfAborted();
+            const x = loc.x - baseX, y = loc.y - baseY;
+            if (x <= 0 || y <= 0 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1) continue;
+            await this.addLocToBuiltScene(scene, overrides, loc, x, y, noModels);
+        }
+        if (!skipLighting) scene.light(-50, -10, -50);
+    }
+
+    async addLocToBuiltScene(scene, overrides, loc, x, y, noModels) {
+        // Bridge collision is already linked. Heights and the native render
+        // placement still use the original map plane.
+        const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
+        if (level < 0 || level >= scene.tileHeights.length) return;
+        const seq = getLocAnimationOverride(overrides, loc.locId, x, y, loc.level, loc.shape, loc.rotation);
+        const added = await this.addLoc(scene, level, x, y, loc.locId, loc.shape, loc.rotation, loc.level,
+            seq, seq === undefined ? undefined : false, level, noModels);
+        if (added) {
+            added.serverLevel = loc.level;
+            added.added = true;
+        }
+    }
+
+    *corePlacements(scene) {
+        const padding = Scene.MAP_SQUARE_BORDER_SIZE;
+        for (const loc of scene.locations) {
+            const {id, x, y, level, type, rotation} = loc;
+            if (isInSceneLocBorder(x - padding, y - padding)) continue;
+            yield [id, x - padding, y - padding, level, type, rotation, loc];
+        }
+    }
+
     async buildSquareTerrain(square, materials, signal) {
+        const endTerrain = globalThis.sceneProbe?.span("terrain");
+        const scene = await this.loadSquareTerrainScene(...square.square, signal);
+        this.projectSquareTerrain(scene, square, materials);
+        endTerrain?.();
+    }
+
+    projectSquareTerrain(scene, square, materials, shared = false) {
         const size = Scene.MAP_SQUARE_SIZE;
         const padding = Scene.MAP_SQUARE_BORDER_SIZE;
-        const scene = await this.loadSquareTerrainScene(...square.square, signal);
         const span = scene.sizeX;
         square.terrainBorder = this.packTerrainBorder(scene, materials);
         square.terrainBorderBridges = Uint8Array.from({length: span * span}, (_, index) =>
             Number(!!(scene.tileRenderFlags[1][index % span][Math.floor(index / span)] & 2)));
 
-        square.terrainBorderRenderFlags = scene.tileRenderFlags.map(rows => {
+        if (!shared) square.terrainBorderRenderFlags = scene.tileRenderFlags.map(rows => {
             const flags = new Uint8Array(span * span);
             for (let x = 0; x < span; x++) flags.set(rows[x], x * span);
             return flags;
@@ -247,7 +383,13 @@ export class SceneBuilder {
             }
         });
         square.sourceTextureIds = square.textureIds.filter(id => textures.has(id));
-        this.blendSquareUnderlays(square, materials.components, padding);
+        if (scene.doorOnly) {
+            for (const plane of square.planes) delete plane.underlayRows;
+            return;
+        }
+        // Keep the padded blends for the initial minimap and project the same corners for geometry.
+        if (shared) this.addTileModels(scene, materials);
+        this.blendSquareUnderlays(square, materials.components, padding, scene.tileModels);
     }
 
     loadEmptyTerrain(scene, level, startX, startY, endX, endY) {
@@ -298,13 +440,13 @@ export class SceneBuilder {
         return data;
     }
 
-    blendSquareUnderlays(square, components, offset = 4) {
+    blendSquareUnderlays(square, components, offset = 4, tileModels) {
         const tileUnderlays = square.planes.map(plane => plane.underlayRows);
         const size = square.size;
         const span = tileUnderlays[0].length;
         const scene = {sizeX: span, sizeY: span, tileUnderlays};
         square.planes.forEach((plane, level) => {
-            const colors = this.blendUnderlays(scene, level, components);
+            const colors = tileModels?.[level].blended ?? this.blendUnderlays(scene, level, components);
             plane.underlayCorners = [];
             for (let x = offset; x <= size + offset; x++) {
                 for (let y = offset; y <= size + offset; y++) {
@@ -346,6 +488,21 @@ export class SceneBuilder {
     }
 
     decodeLocs(square, data, modelIndex, locUpdates = {}) {
+        const overrides = locOverridesBySlot(locUpdates, (square.square?.[0] ?? 0) * 64, (square.square?.[1] ?? 0) * 64);
+        const placements = [...locationRecords(data, "core")].filter(([id, x, y, level, shape, rotation]) => {
+            const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
+            return !isLocSuppressed(overrides, id, x, y, level - Number(bridge), shape, rotation);
+        });
+        for (const loc of overrides.added.values()) {
+            const x = loc.x & 63, y = loc.y & 63;
+            const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
+            const level = loc.level + Number(bridge);
+            if (square.planes[level]) placements.push([loc.locId, x, y, level, loc.shape, loc.rotation]);
+        }
+        return this.projectSquareLocs(square, placements, modelIndex);
+    }
+
+    projectSquareLocs(square, placements, modelIndex, projected) {
         const ids = new Set();
         const selections = new Map();
         const select = (loc, shape) => {
@@ -359,24 +516,13 @@ export class SceneBuilder {
             }
             return selections.get(key).models;
         };
-        const overrides = locOverridesBySlot(locUpdates, (square.square?.[0] ?? 0) * 64, (square.square?.[1] ?? 0) * 64);
-        const placements = [...locationRecords(data)].filter(([id, x, y, level, shape, rotation]) => {
-            const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
-            return !isLocSuppressed(overrides, id, x, y, level - Number(bridge), shape, rotation);
-        });
-        for (const loc of overrides.added.values()) {
-            const x = loc.x & 63, y = loc.y & 63;
-            const bridge = !!(square.planes[1]?.renderFlags?.[x * 64 + y] & 2);
-            const level = loc.level + Number(bridge);
-            if (square.planes[level]) placements.push([loc.locId, x, y, level, loc.shape, loc.rotation]);
-        }
-        for (const [id, x, y, level, type, rotation] of placements) {
+        for (const [id, x, y, level, type, rotation, source] of placements) {
             const loc = this.locTypeLoader.load(id);
             if (!loc) continue;
             const shape = locModelShape(type);
             const models = select(loc, shape);
             const placement = [id, x, y, type, rotation, models];
-            if (type <= 3 || type === 9 || type === 22 || loc.mapSceneId >= 0) {
+            if (type <= 3 || type >= 9 && type <= 22) {
                 (square.planes[level].minimapLocs ??= []).push([id, x, y, type, rotation]);
             }
             if (loc.transforms) {
@@ -388,6 +534,7 @@ export class SceneBuilder {
                 placement.push(variants);
             } else if (!models.length) continue;
             square.planes[level].locations.push(placement);
+            projected?.set(placement, source);
         }
         square.modelIds = [...ids];
         return selections;
@@ -425,6 +572,8 @@ export class SceneBuilder {
         const span = size + 2 * border;
         const baseX = mx * size - border, baseY = mz * size - border;
         const scene = new Scene(Scene.MAX_LEVELS, span, span);
+        globalThis.sceneProbe?.count("scene.allocated");
+        globalThis.sceneProbe?.count("scene.collision.allocated");
         for (const [level, flags] of square.terrainBorderRenderFlags.entries()) {
             for (let x = 0; x < span; x++) scene.tileRenderFlags[level][x].set(flags.subarray(x * span, (x + 1) * span));
         }
@@ -436,7 +585,7 @@ export class SceneBuilder {
         const archives = await Promise.all(regions.map(([x, y]) => this.mapFileLoader.getLocData(x, y)));
         signal.throwIfAborted();
         for (const [index, [rx, ry]] of regions.entries()) {
-            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index])) {
+            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index], "collision")) {
                 const x = localX + rx * size - baseX, y = localY + ry * size - baseY;
                 if (x <= 0 || y <= 0 || x >= span - 1 || y >= span - 1) continue;
                 const serverLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
@@ -445,19 +594,15 @@ export class SceneBuilder {
                 }
             }
         }
-        for (const loc of overrides.added.values()) {
-            const x = loc.x - baseX, y = loc.y - baseY;
-            if (x <= 0 || y <= 0 || x >= span - 1 || y >= span - 1) continue;
-            const level = loc.level + Number(!!(scene.tileRenderFlags[1][x][y] & 2));
-            this.addLocCollision(scene.collisionMaps[level], this.locTypeLoader.load(loc.locId), x, y, loc.shape, loc.rotation);
-        }
         this.setFloorCollision(scene);
         scene.applyBridgeCollision();
+        await this.addLocsToBuiltScene(scene, overrides, baseX, baseY, true, signal, true);
         return scene.collisionMaps;
     }
 
     async buildMinimapScene(mapX, mapY, materials, locUpdates, signal) {
-        const scene = await this.loadSquareTerrainScene(mapX, mapY, signal);
+        const endMinimap = globalThis.sceneProbe?.span("minimapScene");
+        const scene = await this.loadSquareTerrainScene(mapX, mapY, signal, "minimap");
         const size = Scene.MAP_SQUARE_SIZE;
         const border = Scene.MAP_SQUARE_BORDER_SIZE;
         const baseX = mapX * size - border, baseY = mapY * size - border;
@@ -476,7 +621,7 @@ export class SceneBuilder {
         const archives = await Promise.all(regions.map(([x, y]) => this.mapFileLoader.getLocData(x, y)));
         signal.throwIfAborted();
         for (const [index, [regionX, regionY]] of regions.entries()) {
-            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index])) {
+            for (const [id, localX, localY, level, type, rotation] of locationRecords(archives[index], "minimap")) {
                 const x = regionX * size + localX - baseX, y = regionY * size + localY - baseY;
                 if (!inside(x, y)) continue;
                 const serverLevel = level - Number(!!(scene.tileRenderFlags[1][x][y] & 2));
@@ -492,7 +637,101 @@ export class SceneBuilder {
             append(loc.locId, x, y, level, loc.shape, loc.rotation);
         }
         this.addTileModels(scene, materials);
+        endMinimap?.();
         return scene;
+    }
+
+    static projectHeightMap(height, plane, grid, size = Scene.MAP_SQUARE_SIZE, pad = Scene.MAP_SQUARE_BORDER_SIZE) {
+        const span = size + pad * 2 + 1;
+        grid ??= Array.from({length: span}, () => new Int32Array(span));
+        for (let u = 0; u < span; u++) for (let v = 0; v < span; v++) {
+            grid[u][v] = Math.round(-128 * height(u - pad, v - pad, plane));
+        }
+        return grid;
+    }
+
+    // Synchronous exported squares already contain resolved mesh IDs. Decode
+    // that input at the boundary and share the cache model transforms and light pass.
+    static buildProjectedScene(square, level, height, onlyPlacement, allPlanes) {
+        const pad = Scene.MAP_SQUARE_BORDER_SIZE, size = Scene.MAP_SQUARE_SIZE + pad * 2;
+        const scene = new Scene(Scene.MAX_LEVELS, size, size);
+        const sources = new Map();
+        const renderModels = new Map();
+        const heights = new Set();
+        function place(source, placement, plane, core) {
+            const [id, x, z, shape, angle, ids, parent = id, mapLevel = plane, override] = placement;
+            if (!ids?.length) return;
+            const def = source.types[id], base = source.types[parent] ?? def;
+            const sizeX = angle & 1 ? base.length : base.width;
+            const sizeY = angle & 1 ? base.width : base.length;
+            const tx = x + pad, ty = z + pad;
+            if (!scene.isWithinBounds(mapLevel, tx, ty)) return;
+            const type = locModelShape(shape);
+            const mergeNormals = onlyPlacement === null && def.mergeNormals && id === parent &&
+                (shape < 4 || shape >= 9) && scenerySequence(parent, shape, def, base, override).seqId < 0;
+            const contourGroundType = def.contourLimit ? 2 : def.contourGround ? 1 : def.groundConforming ? 4 : 0;
+            const loc = {id, models: {[type]: ids}, isRotated: def.mirror, mergeNormals,
+                contourGroundType, contourGroundParam: def.contourLimit,
+                resize: def.resize, offset: def.offset, ambient: def.ambient, contrast: def.contrast,
+                recolor: Object.entries(def.recolor ?? {}).map(pair => pair.map(Number)),
+                retexture: Object.entries(def.retexture ?? {}).map(pair => pair.map(Number))};
+            for (const l of contourGroundType === 4 ? [mapLevel, mapLevel + 1] : [mapLevel]) {
+                if (heights.has(l) || l >= square.planes.length) continue;
+                heights.add(l);
+                SceneBuilder.projectHeightMap(height, l, scene.tileHeights[l]);
+            }
+            const entityX = tx * 128 + sizeX * 64, entityZ = ty * 128 + sizeY * 64;
+            const grid = scene.tileHeights[mapLevel];
+            const left = entityX >> 7, right = (entityX + 127) >> 7;
+            const bottom = entityZ >> 7, top = (entityZ + 127) >> 7;
+            const sceneHeight = (grid[left]?.[bottom] + grid[left]?.[top] + grid[right]?.[bottom] + grid[right]?.[top]) >> 2;
+            const contour = {heightMap: grid, heightMapAbove: scene.tileHeights[mapLevel + 1], entityX, entityZ, entityY: sceneHeight};
+            let loader = sources.get(source);
+            if (!loader) {
+                loader = new LocModelLoader({getModel: id => source.models?.[id] && ModelData.fromMesh(source.models[id])});
+                sources.set(source, loader);
+            }
+            const models = [];
+            for (const rotation of sceneryOrientations(shape, angle)) {
+                const model = loader.getModel(loc, type, rotation, contour);
+                if (!model) continue;
+                const modelKey = scene.staticModels.size;
+                scene.staticModels.set(modelKey, model);
+                models.push({modelKey, rotation, sceneHeight});
+            }
+            scene.locations.push({x: tx, y: ty, level: mapLevel, type: shape, sizeX, sizeY, models});
+            if (core) renderModels.set(placement, {parts: models});
+        }
+        for (const [index, placement] of square.planes[level].locations.entries()) {
+            if (onlyPlacement === null || index === onlyPlacement) place(square, placement, level, true);
+        }
+        if (onlyPlacement === null) {
+            // Single-floor exports still receive light from adjacent floors.
+            // Resolved visible placements are already present on the active floor.
+            if (!allPlanes) {
+                const adjacent = new Set();
+                for (const plane of heights) {
+                    if (plane > 0) adjacent.add(plane - 1);
+                    if (plane + 1 < square.planes.length) adjacent.add(plane + 1);
+                }
+                adjacent.delete(level);
+                for (const plane of adjacent) {
+                    for (const placement of square.planes[plane].locations ?? []) {
+                        const [id, x, z, shape] = placement;
+                        if (!scenerySharesNormals(square.types[id], shape)) continue;
+                        if (!sceneryVisibleOnLevel(square, level, plane, x * 64 + z)) place(square, placement, plane, false);
+                    }
+                }
+            }
+            for (const border of square.normalBorders ?? []) {
+                for (const placement of border.locations) place(border, placement, level, false);
+            }
+            scene.light(-50, -10, -50);
+        }
+        for (const {parts} of renderModels.values()) {
+            for (const part of parts) part.model = scene.staticModels.get(part.modelKey);
+        }
+        return renderModels;
     }
 
     async buildLocBorders(square, locUpdates, modelIndex, signal) {
@@ -527,7 +766,7 @@ export class SceneBuilder {
         const archives = await Promise.all(regions.map(([x, z]) => this.mapFileLoader.getLocData(x, z)));
         signal.throwIfAborted();
         for (const [index, [rx, rz]] of regions.entries()) {
-            for (const [id, tileX, tileZ, level, shape, rotation] of locationRecords(archives[index])) {
+            for (const [id, tileX, tileZ, level, shape, rotation] of locationRecords(archives[index], "borders")) {
                 const x = tileX + (rx - mx) * size;
                 const z = tileZ + (rz - mz) * size;
                 if (!isInSceneLocBorder(x, z)) continue;
@@ -545,48 +784,89 @@ export class SceneBuilder {
     }
 
     async buildSquareShadows(square, signal) {
-        const size = Scene.MAP_SQUARE_SIZE;
         const [mx, my] = square.square;
         for (const plane of square.planes) plane.shadowCorners = [];
-        // Tile lighting reads one extra corner beyond either edge of the square.
-        const span = size + 3;
         for (let dx = -1; dx <= 1; dx++) {
             for (let dy = -1; dy <= 1; dy++) {
                 if (mx + dx < 0 || mx + dx > 255 || my + dy < 0 || my + dy > 255) continue;
                 signal.throwIfAborted();
                 const data = await this.mapFileLoader.getLocData(mx + dx, my + dy);
-                const corners = new Map();
-                const write = (level, x, y, strength) => {
-                    if (!strength || x < -1 || y < -1 || x > size + 1 || y > size + 1) return;
-                    const key = (level * span + x + 1) * span + y + 1;
-                    corners.set(key, Math.max(corners.get(key) ?? 0, strength));
-                };
-                for (const [id, localX, localY, level, type, rotation] of locationRecords(data)) {
-                    if (![0, 1, 3, 10, 11].includes(type)) continue;
-                    const x = localX + dx * size, y = localY + dy * size;
-                    if (x > size + 1 || y > size + 1) continue;
-                    const loc = this.locTypeLoader.load(id);
-                    if (!loc?.clipped || !loc.models?.[locModelShape(type)]?.length) continue;
-                    if (type < 10) {
-                        const offsets = type === 0 ? wallShadowCorners : diagonalShadowCorners;
-                        for (const [u, v] of offsets[rotation]) write(level, x + u, y + v, 50);
-                        continue;
-                    }
-                    const endX = x + (rotation & 1 ? loc.sizeY : loc.sizeX);
-                    const endY = y + (rotation & 1 ? loc.sizeX : loc.sizeY);
-                    if (endX < -1 || endY < -1) continue;
-                    signal.throwIfAborted();
-                    const strength = loc.seqId !== -1 || loc.transforms || loc.mergeNormals ? 15 :
-                        await this.shadowStrengths.get(id * 8 + (type - 10) * 4 + rotation);
-                    for (let u = Math.max(-1, x); u <= Math.min(endX, size + 1); u++) {
-                        for (let v = Math.max(-1, y); v <= Math.min(endY, size + 1); v++) write(level, u, v, strength);
+                await this.decodeRegionLocs(data, dx, dy, signal, square);
+            }
+        }
+    }
+
+    // The archive-only shadow export has no live overrides. The shared
+    // scene casts shadows only for placements admitted before bridge linking.
+    async decodeRegionLocs(data, dx, dy, signal, square, scene, overrides) {
+        const size = Scene.MAP_SQUARE_SIZE;
+        const span = size + 3;
+        const padding = Scene.MAP_SQUARE_BORDER_SIZE;
+        const corners = scene ? undefined : new Map();
+        const write = (level, x, y, strength) => {
+            if (scene) {
+                const row = scene.tileLightOcclusions[level][x + padding];
+                if (row && strength > row[y + padding]) row[y + padding] = strength;
+                return;
+            }
+            if (!strength || x < -1 || y < -1 || x > size + 1 || y > size + 1) return;
+            const key = (level * span + x + 1) * span + y + 1;
+            corners.set(key, Math.max(corners.get(key) ?? 0, strength));
+        };
+        for (const [id, localX, localY, level, type, rotation] of locationRecords(data, scene ? "shared" : "shadows")) {
+            if (level < 0 || level >= Scene.MAX_LEVELS) throw new Error("Invalid location plane");
+            const x = localX + dx * size, y = localY + dy * size;
+            let placed;
+            if (scene && x > -padding && y > -padding && x < size + padding - 1 && y < size + padding - 1) {
+                const sx = x + padding, sy = y + padding;
+                const serverLevel = level - Number(!!(scene.tileRenderFlags[1][sx][sy] & 2));
+                if (!dx && !dy && scene.unmatched?.size) {
+                    for (const loc of overrides.removed.get(`${sx},${sy},${serverLevel},${type}`) ?? []) {
+                        if (loc.locId === id && loc.rotation === rotation) scene.unmatched.delete(loc);
                     }
                 }
-                for (const key of [...corners.keys()].sort((a, b) => a - b)) {
-                    const row = Math.floor(key / span);
-                    square.planes[Math.floor(row / span)].shadowCorners.push([row % span - 1, key % span - 1, corners.get(key)]);
+                if ((!overrides.added.size && !overrides.removed.size) ||
+                    !isLocSuppressed(overrides, id, sx, sy, serverLevel, type, rotation)) {
+                    signal.throwIfAborted();
+                    const seq = getLocAnimationOverride(overrides, id, sx, sy, serverLevel, type, rotation);
+                    placed = await this.addLoc(scene, level, sx, sy, id, type, rotation, level,
+                        seq, seq === undefined ? undefined : false, level, scene.noModels);
+                    if (placed) {
+                        placed.serverLevel = serverLevel;
+                        placed.added = false;
+                    }
+                } else {
+                    continue;
                 }
             }
+            if (scene && (!placed || scene.noModels)) continue;
+            if (type !== 0 && type !== 1 && type !== 3 && type !== 10 && type !== 11) continue;
+            const low = scene ? -padding : -1, high = size - low;
+            if (x > high || y > high) continue;
+            const loc = this.locTypeLoader.load(id);
+            if (!loc?.clipped || !loc.models?.[locModelShape(type)]?.length) continue;
+            if (type < 10) {
+                const offsets = type === 0 ? wallShadowCorners : diagonalShadowCorners;
+                for (const [u, v] of offsets[rotation]) write(level, x + u, y + v, 50);
+                continue;
+            }
+            const endX = x + (rotation & 1 ? loc.sizeY : loc.sizeX);
+            const endY = y + (rotation & 1 ? loc.sizeX : loc.sizeY);
+            if (endX < low || endY < low) continue;
+            signal.throwIfAborted();
+            let model = scene?.staticModels.get(placed.models[0].modelKey);
+            if (!scene && loc.seqId === -1 && !loc.transforms && !loc.mergeNormals) {
+                model = await this.locModelLoader.getModel(loc, 10, rotation + (type === 11 ? 4 : 0));
+            }
+            const strength = model?.faceColors3 ? Math.min(30, model.getXZRadius() >> 2) : 15;
+            for (let u = Math.max(low, x); u <= Math.min(endX, high); u++) {
+                for (let v = Math.max(low, y); v <= Math.min(endY, high); v++) write(level, u, v, strength);
+            }
+        }
+        if (scene) return;
+        for (const key of [...corners.keys()].sort((a, b) => a - b)) {
+            const row = Math.floor(key / span);
+            square.planes[Math.floor(row / span)].shadowCorners.push([row % span - 1, key % span - 1, corners.get(key)]);
         }
     }
 
@@ -625,6 +905,7 @@ export class SceneBuilder {
 
     async addLoc(scene, level, x, y, id, type, rotation, collisionLevel, seqOverride, seqRandomStartOverride, heightLevel = level, entitiesOnly = false) {
         const locType = this.locTypeLoader.load(id);
+        if (!locType) return;
         this.addLocCollision(scene.collisionMaps[collisionLevel], locType, x, y, type, rotation);
         const sizeX = rotation & 1 ? locType.sizeY : locType.sizeX;
         const sizeY = rotation & 1 ? locType.sizeX : locType.sizeY;
@@ -640,28 +921,10 @@ export class SceneBuilder {
 
         // Keep both model requests for paired walls and diagonal decorations in draw order.
         const modelType = locModelShape(type);
-        let rotations = [rotation];
-        switch (type) {
-            case 2:
-                rotations = [rotation + 4, (rotation + 1) & 3];
-                break;
-            case 5:
-            case 6:
-            case 7:
-            case 8: {
-                const insideRotation = ((rotation + 2) & 3) + 4;
-                if (type === 6) rotations = [rotation + 4];
-                if (type === 7) rotations = [insideRotation];
-                if (type === 8) rotations = [rotation + 4, insideRotation];
-                break;
-            }
-            case 11:
-                rotations = [rotation + 4];
-                break;
-        }
+        const rotations = sceneryOrientations(type, rotation);
         const seqId = seqOverride ?? locType.seqId ?? -1;
         const seqRandomStart = seqRandomStartOverride ?? locType.seqRandomStart ?? true;
-        const isEntity = entitiesOnly || seqId !== -1 || (seqOverride === undefined && preparedLocSequence(id, type) !== undefined) ||
+        const isEntity = entitiesOnly || seqId !== -1 || preparedLocSequence(id, type) !== undefined ||
             locType.transforms !== undefined;
         const models = [];
         const entityX = (x << 7) + (sizeX << 6), entityZ = (y << 7) + (sizeY << 6);
@@ -674,10 +937,11 @@ export class SceneBuilder {
             const part = { type: modelType, rotation: modelRotation };
             if (locType.models?.[modelType]?.length) {
                 const key = (id * 64 + modelType) * 8 + modelRotation;
-                const model = await this.locModelLoader.getModel({...locType, id}, modelType, modelRotation, {
+                const model = await this.locModelLoader.getModel(locType.id === id ? locType : {...locType, id}, modelType, modelRotation, {
                     heightMap: heights, heightMapAbove: scene.tileHeights[heightLevel + 1],
                     entityX, entityY: centerHeight, entityZ,
                 });
+                if (!model) scene.missingModel = true;
                 if (model) {
                     part.modelKey = locType.mergeNormals || model.contourVerticesY ? -(scene.staticModels.size + 1) : key;
                     scene.staticModels.set(part.modelKey, model);
@@ -685,11 +949,13 @@ export class SceneBuilder {
             }
             models.push(part);
         }
-        scene.locations.push({
+        const placement = {
             id, level, x, y, type, rotation, collisionLevel, heightLevel, centerHeight, seqOverride,
             entityX, entityZ, sizeX, sizeY,
             models,
-        });
+        };
+        scene.locations.push(placement);
+        return placement;
     }
 
     async loadInstanceRegionArchives(templateChunks, signal) {

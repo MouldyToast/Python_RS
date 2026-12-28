@@ -6,9 +6,8 @@ import json
 import os
 import re
 
-from config import CURRENT_REVISION as REVISION, GAME_CACHE
+from config import CACHE_ID, CURRENT_REVISION as REVISION, GAME_CACHE
 
-CACHE_ID = GAME_CACHE["cache"]
 SCHEMA = 5
 REFERENCE_HASHES = {int(group): digest for group, digest in GAME_CACHE["referenceHashes"].items()}
 

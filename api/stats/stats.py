@@ -1,19 +1,4 @@
-"""
-stats.py — stat ids, the OSRS xp table, xp accrual/level-ups, and the
-UPDATE_STAT_V2 wire helper (S2 stats split).
-
-Joint carve per migration_structure_v2 Appendix A: the STAT_*/xp chunk
-from combat_core.py and the xp_for_level/_send_stat/STAT_NAMES chunk
-from commands.py — one module, both sources. Mirrors OpenRune
-api/stats (PlayerSkillXP) + PlayerAttackManager.giveCombatXp.
-
-SKILL FRAMEWORK CHANGE: this file is now the single source of truth for
-all 24 stat ids. The duplicate literal block that lived in
-engine/process/player_login_process.py has been removed in favour of
-importing from here. The ids were verified against osrs-dumps
-symbols/stat.sym and rsmod .data/symbols/stat.sym — attack=0 ..
-sailing=23, exact order match, so the move carries no renumbering risk.
-"""
+from bisect import bisect_right
 
 __all__ = [
     "NUM_STATS",
@@ -52,17 +37,25 @@ __all__ = [
     "XP_HITPOINTS_CENTI",
     "XP_SHARED_CENTI",
     "_add_xp",
-    "_send_stat",
     "add_combat_xp",
     "add_magic_defensive_xp",
     "add_magic_xp",
     "add_ranged_xp",
+    "add_run_energy",
+    "base_level",
+    "boost_stat",
+    "current_level",
+    "heal_hitpoints",
     "init_stats",
+    "send_run_energy",
+    "send_stat",
+    "set_current_level",
+    "set_debug_level",
+    "set_run_energy",
     "xp_for_level",
 ]
 
 
-# Stat ids — the single source of truth for the whole codebase.
 STAT_ATTACK = 0
 STAT_DEFENCE = 1
 STAT_STRENGTH = 2
@@ -111,84 +104,129 @@ XP_SHARED_CENTI = 200
 
 
 def xp_for_level(level):
-    """Standard OSRS xp table."""
     total = 0
     for lvl in range(1, level):
         total += int(lvl + 300 * 2 ** (lvl / 7.0))
     return total // 4
 
 
+_LEVEL_THRESHOLDS = tuple(xp_for_level(level) * 100 for level in range(2, 100))
+
+
+def _level_from_centi_xp(centi_xp):
+    return 1 + bisect_right(_LEVEL_THRESHOLDS, centi_xp)
+
+
+def base_level(stats, stat_id):
+    _, centi_xp = stats.get(stat_id, (1, 0))
+    return _level_from_centi_xp(centi_xp)
+
+
 def init_stats():
-    """Fresh account stats: everything 1/0xp, hitpoints 10/1154xp."""
-    stats = {}
-    for stat_id in range(NUM_STATS):
-        if stat_id == STAT_HITPOINTS:
-            stats[stat_id] = [10, xp_for_level(10) * 100]
-        else:
-            stats[stat_id] = [1, 0]
+    stats = {stat: [1, 0] for stat in range(NUM_STATS)}
+    stats[STAT_HITPOINTS] = [10, xp_for_level(10) * 100]
     return stats
 
 
-def _send_stat(session, stat_id, level, xp=None):
-    from api.player_output.output import _send
+def current_level(session, stat_id):
+    if stat_id == STAT_HITPOINTS:
+        return session.hp
+    return session.stats[stat_id][0]
+
+
+def send_stat(session, stat_id, *, write=None):
     from net.player_codecs import update_stat
-    debug_level_set = xp is None        # ::lvl / ::master / ::resetstats
-    if xp is None:
-        xp = xp_for_level(level)
-    _send(session, *update_stat(stat_id, level, xp),
-          f"UPDATE_STAT({STAT_NAMES[stat_id]}={level})")
-    # Debug level-sets sync the server-side stat model (combat.py).
-    # Callers passing an EXPLICIT xp (combat._add_xp, ::heal) own
-    # session.stats themselves — overwriting here would truncate
-    # combat's centi-xp precision (1.33x hp xp accrual).
-    stats = getattr(session, "stats", None)
-    if debug_level_set and stats is not None and stat_id in stats:
-        stats[stat_id] = [level, xp * 100]
-        if stat_id == STAT_HITPOINTS:
-            session.max_hp = level
-            session.hp = level
-        try:
-            from api.combat.combat_formulas.combat_formulas import combat_level
-            pis = session.player_info_state
-            pis.combat_level = combat_level(stats)
-            pis.needs_appearance = True
-        except Exception:
-            pass
+    from net.session_output import send
+
+    level = current_level(session, stat_id)
+    xp = session.stats[stat_id][1] // 100
+    send(session, *update_stat(stat_id, level, xp),
+         f"UPDATE_STAT({STAT_NAMES[stat_id]}={level})", write=write)
+
+
+def set_current_level(session, stat_id, level):
+    level = max(0, int(level))
+    if current_level(session, stat_id) == level:
+        return
+    if stat_id == STAT_HITPOINTS:
+        session.hp = level
+    else:
+        session.stats[stat_id] = [level, session.stats[stat_id][1]]
+    send_stat(session, stat_id)
+
+
+def boost_stat(session, stat_id, amount, percent=0):
+    current = current_level(session, stat_id)
+    base = session.max_hp if stat_id == STAT_HITPOINTS else base_level(session.stats, stat_id)
+    boosted = int(min(current, base) + amount + base * percent)
+    if boosted > current:
+        set_current_level(session, stat_id, boosted)
+
+
+def heal_hitpoints(session, amount):
+    if amount > 0 and session.hp < session.max_hp:
+        set_current_level(session, STAT_HITPOINTS, min(session.hp + amount, session.max_hp))
+
+
+def send_run_energy(session, *, write=None):
+    from net.player_codecs import run_energy
+    from net.session_output import send
+
+    units = max(0, min(10000, round(session.run_energy * 100)))
+    send(session, *run_energy(units), f"UPDATE_RUNENERGY({units})", write=write)
+
+
+def set_run_energy(session, percent):
+    percent = round(max(0.0, min(100.0, percent)), 2)
+    if session.run_energy != percent:
+        session.run_energy = percent
+        send_run_energy(session)
+
+
+def add_run_energy(session, percent):
+    if percent > 0:
+        set_run_energy(session, session.run_energy + percent)
+
+
+def _refresh_combat_level(session):
+    from api.combat.combat_formulas.combat_formulas import combat_level
+
+    info = session.player_info_state
+    info.combat_level = combat_level(session.stats)
+    info.needs_appearance = True
+
+
+def set_debug_level(session, stat_id, level):
+    session.stats[stat_id] = [level, xp_for_level(level) * 100]
+    if stat_id == STAT_HITPOINTS:
+        session.hp = session.max_hp = level
+    send_stat(session, stat_id)
+    _refresh_combat_level(session)
 
 
 def _add_xp(session, stat_id, centi):
-    """Accrue centi-xp, handle level-ups, push UPDATE_STAT_V2.
+    from api.player_output.output import _msg
 
-    NOTE: skills should call api.skills.skill_xp.stat_advance() rather
-    than this directly — that is where the XP rate stack, outfit
-    bonuses and (eventually) the level-up presentation live. This
-    remains the low-level accrual primitive.
-    """
-    from api.cheat.commands import _msg
-    from api.combat.combat_formulas.combat_formulas import combat_level
-    level, cx = session.stats[stat_id]
-    cx += centi
-    leveled = False
-    while level < 99 and cx // 100 >= xp_for_level(level + 1):
-        level += 1
-        leveled = True
-    session.stats[stat_id] = [level, cx]
-    if stat_id == STAT_HITPOINTS:
-        if leveled:
-            gained = level - session.max_hp
-            session.max_hp = level
-            session.hp = min(level, session.hp + max(0, gained))
-        _send_stat(session, stat_id, session.hp, cx // 100)
-    else:
-        _send_stat(session, stat_id, level, cx // 100)
-    if leveled:
+    current, previous_xp = session.stats[stat_id]
+    centi_xp = previous_xp + centi
+    previous_level = _level_from_centi_xp(previous_xp)
+    level = _level_from_centi_xp(centi_xp)
+    advanced = level > previous_level
+    if advanced and (current == previous_level or stat_id == STAT_HITPOINTS):
+        current = level
+    session.stats[stat_id] = [current, centi_xp]
+
+    if advanced and stat_id == STAT_HITPOINTS:
+        gained = level - session.max_hp
+        session.max_hp = level
+        session.hp = min(level, session.hp + max(0, gained))
+    send_stat(session, stat_id)
+    if advanced:
         name = STAT_NAMES[stat_id].capitalize()
         _msg(session, f"Congratulations, you've just advanced "
                       f"{'an' if name[0] in 'AEIOU' else 'a'} {name} "
                       f"level. You are now level {level}.")
-        pis = session.player_info_state
-        pis.combat_level = combat_level(session.stats)
-        pis.needs_appearance = True
+        _refresh_combat_level(session)
 
 
 def add_combat_xp(session, style, damage):

@@ -1,25 +1,23 @@
-"""Eye of Ayak casting and charge lifecycle from TSPS EyeOfAyak.plugin.js."""
-
 from random import randint
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _flush_varps, _observers_of
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
     on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
-from api.stats.stats import STAT_MAGIC, xp_for_level
+from api.skills.recipe_definitions import units_available
+from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
-    PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, restricted, take_plain,
+    PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import _send_sound_area_to
+from engine.world import current_world
 from engine.game.proj_types import ProjAnimType
-from engine.game.projectile import tile_distance
 
 CHARGED = 31113
 UNCHARGED = 31115
@@ -55,10 +53,8 @@ class EyeOfAyak(PoweredStaff):
         return max(53, super().projectile_end(distance))
 
     def send_impact_sound(self, session, target, sound, delay):
-        for observer in _observers_of(target.cur_x, target.cur_z, target.level):
-            if tile_distance(observer.cur_x, observer.cur_z, target.cur_x, target.cur_z) <= 15:
-                _send_sound_area_to(observer, sound, target.cur_x, target.cur_z, target.level,
-                                    delay=delay, range_tiles=10, drop_off=0)
+        viewers = _observers_of(target.cur_x, target.cur_z, target.level, source=target)
+        current_world().zone_updates.queue_sound(target.cur_x, target.cur_z, target.level, sound, viewers, 10, delay=delay)
 
     def roll_accurate_hit(self, session, target, maximum, multiplier=1.0):
         maximum = self.manager.calculate_staff_max_hit(session, target, maximum, multiplier)
@@ -83,7 +79,7 @@ class EyeOfAyak(PoweredStaff):
 
     @staticmethod
     def can_equip(session, item, result):
-        if session.stats[STAT_MAGIC][1] < xp_for_level(83) * 100:
+        if base_level(session.stats, STAT_MAGIC) < 83:
             result["allow"] = False
             mes(session, "You need a Magic level of at least 83 to wear this.")
 
@@ -106,10 +102,6 @@ class EyeOfAyak(PoweredStaff):
         mes(session, f"The Eye of Ayak has been charged with {MATERIAL_NAMES[material]}. "
                      f"It currently has {count:,} charges.")
 
-    @staticmethod
-    def affordable(inv, material, count=plain_amount):
-        return min(count(inv, obj) // quantity for obj, quantity in RECIPES[material])
-
     def charge_with_item(self, session, first_slot, second_slot, **_):
         inv = _get_inv(session)
         reagent = inv[second_slot]
@@ -127,29 +119,27 @@ class EyeOfAyak(PoweredStaff):
                          f"be charged with more {MATERIAL_NAMES[held]}. "
                          f"You must fully uncharge it to use {MATERIAL_NAMES[preferred]}.")
             return
-        material = held or preferred or ("tears" if self.affordable(inv, "tears") else "runes")
+        material = held or preferred or ("tears" if plain_amount(inv, DEMON_TEAR) else "runes")
         room = self.max_charges - self.charges_of(item)
         if room <= 0:
             mes(session, "The Eye of Ayak cannot hold any more charges.")
             return
-        most = min(room, self.affordable(inv, material))
+        costs = RECIPES[material]
+        most = min(room, units_available(inv, costs, count=plain_amount))
         if most <= 0:
-            if (self.affordable(inv, material, inv_count) or
-                    (held is None and preferred is None and self.affordable(inv, "tears", inv_count))):
+            if (units_available(inv, costs) or
+                    (held is None and preferred is None and units_available(inv, RECIPES["tears"]))):
                 mes(session, PRESET_TEXT)
             else:
                 mes(session, "You need at least one chaos rune and two death runes or one demon tear "
                              "in order to charge the Eye of Ayak.")
             return
 
-        def submit(amount):
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-            if owned_slot is None:
-                return
-            added = min(amount, room, self.affordable(inv, material))
+        def submit(owned_slot, amount):
+            added = min(amount, most, units_available(inv, costs, count=plain_amount))
             if added <= 0:
                 return
-            for obj, quantity in RECIPES[material]:
+            for obj, quantity in costs:
                 take_plain(inv, obj, added * quantity)
             count = self.charges_of(item) + added
             updated = self.with_charges(item, count)
@@ -159,7 +149,7 @@ class EyeOfAyak(PoweredStaff):
             inv_send(session, inv)
             self.charge_message(session, material, count)
 
-        count_dialog(session, f"How many charges do you wish to add? (0 - {most:,})", submit)
+        held_count_dialog(session, item, f"How many charges do you wish to add? (0 - {most:,})", submit)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)
@@ -170,38 +160,36 @@ class EyeOfAyak(PoweredStaff):
             return
         material = self.material_of(item) or "runes"
 
-        def confirm(option):
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-            if option != 1 or owned_slot is None:
+        def confirm(owned_slot, option):
+            if option != 1:
                 return
             refunds = [(obj, count * quantity) for obj, quantity in RECIPES[material]]
-            if not refund_resources(inv, self.server, refunds):
+            if not inv_add_all(inv, self.server, refunds):
                 mes(session, "You don't have enough inventory space to uncharge the Eye of Ayak.")
                 return
             inv[owned_slot] = self.with_charges(item, 0)
             inv_send(session, inv)
             mes(session, "You uncharge the Eye of Ayak.")
 
-        choice_dialog(session, "Fully uncharge the Eye of Ayak?", ("Yes.", "No."), confirm)
+        held_choice_dialog(session, item, "Fully uncharge the Eye of Ayak?", ("Yes.", "No."), confirm)
 
     def dismantle(self, session, slot, **_):
         inv = _get_inv(session)
         item = inv[slot]
 
-        def confirm(option):
-            owned_slot = next((index for index, held in enumerate(inv) if held is item), None)
-            if option != 1 or owned_slot is None:
+        def confirm(owned_slot, option):
+            if option != 1:
                 return
             inv[owned_slot] = None
-            if not refund_resources(inv, self.server, [(DEMON_TEAR, DISMANTLE_TEARS)]):
+            if not inv_add_all(inv, self.server, [(DEMON_TEAR, DISMANTLE_TEARS)]):
                 inv[owned_slot] = item
                 mes(session, "You don't have enough inventory space to do that.")
                 return
             inv_send(session, inv)
             mes(session, f"You dismantle the Eye of Ayak into {DISMANTLE_TEARS:,} demon tears.")
 
-        choice_dialog(session, f"Dismantle the Eye of Ayak into {DISMANTLE_TEARS:,} demon tears?",
-                      ("Yes.", "No."), confirm)
+        title = f"Dismantle the Eye of Ayak into {DISMANTLE_TEARS:,} demon tears?"
+        held_choice_dialog(session, item, title, ("Yes.", "No."), confirm)
 
 
 class EyeOfAyakPlugin(PluginScript):

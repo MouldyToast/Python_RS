@@ -27,16 +27,29 @@ function readScriptArray(reader, type) {
     return values;
 }
 
-function decodeWidgetOrVarp(type, bytes) {
+function decodeWidgetOrVarp(type, bytes, context) {
     switch (type) {
         case "if_open_top":
             requireLength(bytes, 2);
-            return {type: "widget", payload: {action: "set_root", groupId: (bytes[1] << 8) | unadd(bytes[0])}};
+            return {type: "widget", payload: {action: "set_root", groupId: (bytes[1] << 8) | unadd(bytes[0]),
+                ...(context?.transfers && {transfers: new Map(context.transfers)})}};
         case "if_open_sub": {
             requireLength(bytes, 7);
             const reader = new ByteBuffer(bytes);
-            return {type: "widget", payload: {action: "open_sub", groupId: reader.readUnsignedShort(),
-                targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255}};
+            const payload = {action: "open_sub", groupId: reader.readUnsignedShort(),
+                targetUid: reader.readInt(), mode: (128 - reader.readUnsignedByte()) & 255};
+            for (const key of ["varps", "varbits", "hiddenUids", "mountId"]) {
+                if (context?.[key]) payload[key] = context[key];
+            }
+            for (const key of ["preScripts", "postScripts"]) {
+                if (!context?.[key]) continue;
+                payload[key] = context[key].map(encoded => {
+                    const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+                    const {scriptId, args} = decodeWidgetOrVarp("run_client_script", data).payload;
+                    return {scriptId, args};
+                });
+            }
+            return {type: "widget", payload};
         }
         case "if_close_sub":
             requireLength(bytes, 4);
@@ -71,6 +84,11 @@ function decodeWidgetOrVarp(type, bytes) {
             if (reader.offset !== bytes.length || (full && entries.length !== size)) throw new RangeError("Invalid inventory payload");
             return {type: "inventory", payload: {id, entries, size}};
         }
+        case "run_weight":
+            return {type: "run_weight", payload: {kg: new ByteBuffer(bytes).readShort()}};
+        case "run_energy":
+            requireLength(bytes, 2);
+            return {type: "run_energy", payload: {units: new ByteBuffer(bytes).readUnsignedShort()}};
         case "update_stat": {
             requireLength(bytes, 7);
             const reader = new ByteBuffer(bytes);
@@ -78,6 +96,26 @@ function decodeWidgetOrVarp(type, bytes) {
                 xp: reader.readInt() >>> 0, invisibleBoost: (128 - reader.readUnsignedByte()) & 255,
                 level: (-reader.readUnsignedByte()) & 255}};
         }
+        case "if_set_object": {
+            requireLength(bytes, 10);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            return {type: "widget", payload: {action: "set_item", uid: view.getInt32(4, true),
+                itemId: slotIndex((bytes[8] << 8) | unadd(bytes[9])),
+                quantity: (view.getUint16(0, true) << 16) | view.getUint16(2, true)}};
+        }
+        case "if_set_anim":
+        case "if_set_npc_head": {
+            requireLength(bytes, 6);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const uid = view.getInt32(0);
+            return {type: "widget", payload: type === "if_set_anim"
+                ? {action: "set_animation", uid, animationId: slotIndex(view.getUint16(4, true))}
+                : {action: "set_npc_head", uid, npcId: slotIndex(view.getUint16(4))}};
+        }
+        case "if_set_player_head":
+            requireLength(bytes, 4);
+            return {type: "widget", payload: {action: "set_player_head",
+                uid: (bytes[2] << 24) | (bytes[3] << 16) | (bytes[0] << 8) | bytes[1]}};
         case "if_set_text": {
             const reader = new ByteBuffer(bytes);
             const uid = reader.readInt();
@@ -102,6 +140,9 @@ function decodeWidgetOrVarp(type, bytes) {
                 opMask: view.getInt32(12, true),
             }};
         }
+        case "trigger_ondialogabort":
+            requireLength(bytes, 0);
+            return {type: "widget", payload: {action: type}};
         case "run_client_script": {
             const reader = new ByteBuffer(bytes);
             const descriptor = reader.readString();
@@ -118,7 +159,7 @@ function decodeWidgetOrVarp(type, bytes) {
             }
             const scriptId = reader.readInt();
             if (reader.offset !== bytes.length) throw new RangeError("Trailing RUNCLIENTSCRIPT bytes");
-            return {type: "widget", payload: {action: "run_script", scriptId, args}};
+            return {type: "widget", payload: {action: "run_script", scriptId, args, ...(context?.promptId && {promptId: context.promptId})}};
         }
         case "set_player_op": {
             const reader = new ByteBuffer(bytes);
@@ -144,6 +185,13 @@ function decodeWidgetOrVarp(type, bytes) {
                 varpId: (bytes[4] << 8) | unadd(bytes[5]),
                 value: (bytes[1] << 24) | (bytes[0] << 16) | (bytes[3] << 8) | bytes[2],
             }};
+        case "varp_long": {
+            requireLength(bytes, 10);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const word = i => (view.getUint16(i + 2) << 16) | view.getUint16(i);
+            const value = (BigInt(word(0)) << 32n) | BigInt(word(4) >>> 0);
+            return {type, payload: {varpId: view.getUint16(8, true), value}};
+        }
         case "varp_reset":
             requireLength(bytes, 0);
             return {type, payload: {}};
@@ -336,7 +384,7 @@ export function decodeServerPacket(type, bytes, context) {
     if (type === "message_game") return {type, payload: decodeMessageGame(bytes)};
     const scenery = decodeScenery(type, bytes, context);
     if (scenery) return scenery;
-    const widgetOrVarp = decodeWidgetOrVarp(type, bytes);
+    const widgetOrVarp = decodeWidgetOrVarp(type, bytes, context);
     if (widgetOrVarp) return widgetOrVarp;
     if (type === "projectile") {
         const launch = decodeProjectile(bytes);

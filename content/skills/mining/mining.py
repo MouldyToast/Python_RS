@@ -1,24 +1,13 @@
-"""
-content/skills/mining/mining.py — Mining.
-
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
-wiring anywhere. All the behaviour is in api/skills/gathering_loc.py;
-all the data is in mining_defs.py. This file is the join.
-
-Requires gathering_loc_mining_patch_v1 (deplete_range, SUCCESS_SOUND,
-_cycle_ticks, the never-depletes idiom) — the amethyst and essence
-rows and the class below reference all four.
-
-Reference: OpenRune-Server content/skills/mining/scripts/Mining.kt
-(rsmod has no mining). Messages, sounds and the tick shape are its,
-one-for-one, minus the deferred layers listed in mining_defs.
-"""
+"""Mining registration, pickaxe delays, outfit bonuses and side drops."""
 
 __all__ = ["MiningPlugin"]
 
-from api.skills.gathering_loc import GATHER_CYCLE, GatheringLocPlugin
-from api.skills.skill_xp import invisible_levels, xp_modifiers
+from api.parsers.sym_resolve import resolve_sym
+from api.player_output.ui_api import mes
+from api.skills.gathering_loc import GatheringLocPlugin
 from api.stats.stats import STAT_MINING
+from engine.game.inv import _get_inv, inv_add
+from engine.world import current_world
 from content.skills.mining.mining_defs import PICKAXES, ROCKS
 
 # Synths.
@@ -30,6 +19,7 @@ from content.skills.mining.mining_defs import PICKAXES, ROCKS
 #         does not cover it.
 SYNTH_INV_FULL = 2277
 SYNTH_ORE_OBTAINED = 3600
+TRAHAEARN_REGION = 13250
 
 # Dragon-tier pickaxes: 1-in-6 chance of a 2-tick gather cycle
 # (OpenRune pickaxeActionDelay). The trailblazer (or) variants are
@@ -94,26 +84,37 @@ class MiningPlugin(GatheringLocPlugin):
     def __init__(self):
         super().__init__()
         # Populated in _register_bonuses; empty until then so
-        # _cycle_ticks is safe even if bonus registration fails.
+        # _pick_delay is safe even if bonus registration fails.
         self._fast_roll_6 = frozenset()
         self._fast_roll_4 = frozenset()
 
-    def _cycle_ticks(self, tool):
+    def _pick_delay(self, tool):
         """OpenRune pickaxeActionDelay: dragon-tier rolls 1-in-6 for a
         2-tick cycle, the active crystal pickaxe 1-in-4; everything
         else keeps the fixed 3-tick cycle."""
-        obj_id = tool[0]
+        obj_id = tool.obj_id
         if obj_id in self._fast_roll_4:
-            return 2 if self.rng.randint(1, 4) == 1 else GATHER_CYCLE
+            return 2 if self.rng.randint(1, 4) == 1 else 3
         if obj_id in self._fast_roll_6:
-            return 2 if self.rng.randint(1, 6) == 1 else GATHER_CYCLE
-        return GATHER_CYCLE
+            return 2 if self.rng.randint(1, 6) == 1 else 3
+        return 3
+
+    def _on_gather(self, session, product_id):
+        from content.pets.pet import try_skilling_pet
+        try_skilling_pet(session, self.server, self.STAT, product_id)
+
+        # MiningSideDropsScript rolls only for a primary yield in Trahaearn.
+        region = (session.cur_x >> 6) << 8 | (session.cur_z >> 6)
+        if region == TRAHAEARN_REGION and self.rng.randrange(65) == 0:
+            if inv_add(_get_inv(session), self.server, self._crystal_shard, 1):
+                mes(session, "You have obtained a crystal shard!")
 
     def _register_bonuses(self, server):
+        self._crystal_shard = resolve_sym("obj", "prif_crystal_shard")
         self._fast_roll_6 = frozenset(
-            self.resolve(server, sym, "obj") for sym in _FAST_ROLL_6)
+            resolve_sym("obj", sym) for sym in _FAST_ROLL_6)
         self._fast_roll_4 = frozenset(
-            self.resolve(server, sym, "obj") for sym in _FAST_ROLL_4)
+            resolve_sym("obj", sym) for sym in _FAST_ROLL_4)
 
         # Prospector / golden prospector outfit — additive, matching
         # the live game and OpenRune MiningProspectorXpModifiers
@@ -122,8 +123,8 @@ class MiningPlugin(GatheringLocPlugin):
         # NOT modelled: the +0.5% full-set completion bonus —
         # xp_modifiers has no set-completion hook (Woodcutting's
         # forestry set bonus is missing for the same reason).
-        xp_modifiers.register_outfit(self.STAT, {
-            self.resolve(server, sym, "obj"): pct
+        current_world().xp_modifiers.register_outfit(self.STAT, {
+            resolve_sym("obj", sym): pct
             for sym, pct in (
                 ("motherlode_reward_hat", 0.4),
                 ("motherlode_reward_hat_gold", 0.4),
@@ -139,4 +140,4 @@ class MiningPlugin(GatheringLocPlugin):
         # TODO(mining-boosts) — mirrors TODO(woodcutting-boosts):
         #   * Mining Guild area check -> +7 invisible levels
         #   * celestial ring / signet -> +4 (item itself deferred)
-        invisible_levels.register(self.STAT, lambda session: 0)
+        current_world().invisible_levels.register(self.STAT, lambda session: 0)

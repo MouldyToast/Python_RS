@@ -1,7 +1,7 @@
 # content/ — self-registering plugin scripts.
 #
 # Every PluginScript subclass found under this package is automatically
-# discovered and started by event_bus.load_plugins("content", bus, server).
+# discovered and started by the server’s shared PluginScan.
 #
 # To add a new feature:
 #   1. Create content/my_feature.py

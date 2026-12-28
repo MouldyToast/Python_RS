@@ -398,15 +398,6 @@ SKILLING_PET_TRANSFORMS: dict[int, str] = {
     #     Hook: Guardians of the Rift reward or completion
 }
 
-# Reverse lookup: which metamorph groups have resource transforms?
-_TRANSFORM_GROUPS: set[str] = set()
-for _target_sym in SKILLING_PET_TRANSFORMS.values():
-    for _grp, _variants in METAMORPH_GROUPS.items():
-        if _target_sym in _variants:
-            _TRANSFORM_GROUPS.add(_grp)
-            break
-
-
 # ── Master pet table ───────────────────────────────────────────────────
 # Built at module import time. Lookup dicts populated below.
 #
@@ -1097,6 +1088,12 @@ for _d in PET_DEFS:
     BY_NPC_ID[_d.npc_id]     = _d
     BY_ITEM_SYM[_d.item]     = _d
 del _d
+
+
+# Bind item use for every form that can unlock or switch to another form.
+ITEM_MORPH_GROUPS = {group for group, _ in MORPH_ITEMS.values()} | {
+    BY_ITEM_SYM[item].metamorph_group for item in SKILLING_PET_TRANSFORMS.values()
+}
 
 
 def is_pet_item(item_id: int) -> bool:

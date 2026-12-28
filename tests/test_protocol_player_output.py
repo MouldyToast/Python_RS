@@ -3,8 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from api.stats.stats import _send_stat
-from content.consumables.consumables import send_run_energy
+from api.stats.stats import add_run_energy, send_run_energy, send_stat, set_run_energy
 from content.grand_exchange.grand_exchange import _send_stockmarket_slot
 from api.music.music_system import MusicSystem
 from content.skills.sailing import sailing_helm, sailing_spyglass
@@ -26,7 +25,8 @@ class PlayerOutputTests(unittest.TestCase):
 
     def test_stats_and_energy(self):
         self.session.stats = {3: [10, 115499]}
-        _send_stat(self.session, 3, 10, 1154)
+        self.session.hp = 10
+        send_stat(self.session, 3)
         self.assertEqual(self.session.stats[3], [10, 115499])
         for percent in (-1, 12.5, 101):
             self.session.run_energy = percent
@@ -35,6 +35,15 @@ class PlayerOutputTests(unittest.TestCase):
             ((12, 7), "7d0000048280f6"), ((14, 2), "0000"),
             ((14, 2), "04e2"), ((14, 2), "2710"),
         ])
+
+    def test_energy_clamps_percent_and_only_sends_changes(self):
+        self.session.run_energy = 100
+        for percent in (-1, 12.5, 12.5, 101):
+            set_run_energy(self.session, percent)
+        add_run_energy(self.session, 10)
+        add_run_energy(self.session, -10)
+        self.assertEqual(self.session.run_energy, 100)
+        self.assertEqual(self.packets, [((14, 2), "0000"), ((14, 2), "04e2"), ((14, 2), "2710")])
 
     def test_stockmarket_offer_and_reset(self):
         _send_stockmarket_slot(self.session, 7, 9, 0xabcd, 0x01020304, 0x12345678, 123, 456)
@@ -45,11 +54,13 @@ class PlayerOutputTests(unittest.TestCase):
         ])
 
     def test_music_order_and_repeat_suppression(self):
-        music = MusicSystem(None, None)
-        for midi in (0x1234, 0x1234, 0x5678):
-            track = SimpleNamespace(midi_id=midi, dbrow_id=midi, duration=100, display_name="A")
-            music._send_music(self.session, track)
-        music._stop_music(self.session)
+        tracks = [SimpleNamespace(midi_id=midi, dbrow_id=midi, duration=100, display_name="A")
+                  for midi in (0x1234, 0x5678)]
+        music = MusicSystem(SimpleNamespace(jukebox=tracks), {})
+        self.session.music_mode = 2
+        for slot in (0, 0, 1):
+            music.play_track(self.session, slot)
+        music.stop(self.session)
         self.assertEqual(self.packets[0], ((35, 10), "34128000800080000080"))
         self.assertEqual(self.packets[3], ((35, 10), "7856bc00bc0080000080"))
         self.assertEqual(self.packets[6], ((78, 4), "14008000"))

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { collectBorderScenery } from "../web/rs/scene/SceneNormals.js";
 import { makeGeometry } from "../web/render/loader/SdMapDataLoader.js";
-import { sceneryModelLights } from "../web/rs/model/SceneryLighting.js";
+import { ModelData } from "../web/rs/model/ModelData.js";
 
 function geometry(first, second, { shared, secondLevel = 0, width = 1, height = () => 0 }) {
     const ground = {
@@ -21,7 +21,9 @@ function geometry(first, second, { shared, secondLevel = 0, width = 1, height = 
     const result = makeGeometry({
         planes, types: { 1: { ...type, width }, 2: type }, models: { 1: mesh(first), 2: mesh(second) },
     }, 0, new Map(), height);
-    return result.geometry.slice(result.terrainEnd);
+    const {vertices, indices} = result.nativeScenery ?? {};
+    return result.sceneryDrawRanges.full.flatMap(({native: {offset, elements}}) =>
+        Array.from(indices.subarray(offset / 4, offset / 4 + elements), i => vertices[i * 3 + 1] >>> 15));
 }
 
 test("adjacent shared-normal scenery smooths only exactly matched vertices", () => {
@@ -29,11 +31,10 @@ test("adjacent shared-normal scenery smooths only exactly matched vertices", () 
     const second = [-64, 0, -64, -64, 0, 64, 0, -64, 0];
     const unshared = geometry(first, second, { shared: false });
     const shared = geometry(first, second, { shared: true });
-    const rgb = (vertices, index) => Array.from(vertices.slice(index * 9 + 3, index * 9 + 6));
-    assert.notDeepEqual(rgb(unshared, 0), rgb(unshared, 3));
-    assert.deepEqual(rgb(shared, 0), rgb(shared, 3));
-    assert.deepEqual(rgb(shared, 2), rgb(unshared, 2));
-    assert.deepEqual(rgb(shared, 5), rgb(unshared, 5));
+    assert.notDeepEqual(unshared[0], unshared[3]);
+    assert.deepEqual(shared[0], shared[3]);
+    assert.deepEqual(shared[2], unshared[2]);
+    assert.deepEqual(shared[5], unshared[5]);
     const offset = [-64, 2, -64, -64, 2, 64, 0, -62, 0];
     assert.deepEqual(geometry(first, offset, { shared: true }), geometry(first, offset, { shared: false }));
 });
@@ -41,9 +42,9 @@ test("adjacent shared-normal scenery smooths only exactly matched vertices", () 
 test("matched internal faces are hidden on the same plane and retained across planes", () => {
     const first = [64, 0, -64, 64, 0, 64, 64, -64, 0];
     const second = [-64, 0, -64, -64, 0, 64, -64, -64, 0];
-    assert.equal(geometry(first, second, { shared: false }).length, 54);
+    assert.equal(geometry(first, second, { shared: false }).length, 6);
     assert.equal(geometry(first, second, { shared: true }).length, 0);
-    assert.equal(geometry(first, second, { shared: true, secondLevel: 1 }).length, 27);
+    assert.equal(geometry(first, second, { shared: true, secondLevel: 1 }).length, 3);
 });
 
 test("multi-tile scenery merges using the anchor tile height", () => {
@@ -51,7 +52,7 @@ test("multi-tile scenery merges using the anchor tile height", () => {
     const second = [-64, -64, -64, -64, -64, 64, -64, -128, 0];
     const height = x => Number(x === 1);
     assert.equal(geometry(first, second, { shared: true, width: 2, height }).length, 0);
-    assert.equal(geometry(first, second, { shared: false, width: 2, height }).length, 54);
+    assert.equal(geometry(first, second, { shared: false, width: 2, height }).length, 6);
 });
 
 test("both map squares hide their shared face only when the border placement is loaded", () => {
@@ -73,8 +74,8 @@ test("both map squares hide their shared face only when the border placement is 
         const noNeighbor = makeGeometry(core, 0, new Map(), () => 0);
         const border = collectBorderScenery(neighbor, core.square, 0);
         const joined = makeGeometry({ ...core, normalBorders: [border] }, 0, new Map(), () => 0);
-        assert.equal(noNeighbor.geometry.length - noNeighbor.terrainEnd, 27);
-        assert.equal(joined.geometry.length - joined.terrainEnd, 0);
+        assert.equal(noNeighbor.opaqueEnd, 27);
+        assert.equal(joined.opaqueEnd, 0);
     }
     const outside = square(51, 6, -64);
     assert.equal(collectBorderScenery(outside, west.square, 0), null);
@@ -84,7 +85,7 @@ test("untextured scenery sends packed HSL to the shader", () => {
     const face = [0, 0, 0, 128, 0, 0, 0, 0, 128];
     const vertices = geometry(face, face, { shared: false });
     // Cache HSL 80, native upward light 76, adjusted lightness (80 * 76) >> 7 = 47.
-    assert.deepEqual(Array.from(vertices.slice(3, 6)), [-48, 0, 0]);
+    assert.equal(vertices[0], 47);
 });
 
 test("native scenery shading truncates directional light before adding ambient", () => {
@@ -93,11 +94,14 @@ test("native scenery shading truncates directional light before adding ambient",
         [[0, 1, 2], 76, 72],
         [[0, 2, 1], 52, 56],
     ]) {
+        const vertices = points.map(n => n * 128);
         const faces = [...indices, 127];
-        assert.equal(sceneryModelLights({ faces }, points, false).light(0, 0), smooth);
-        assert.equal(sceneryModelLights({ faces, flatFaces: { 0: true } }, points, false).light(0, 0), flat);
-        const reflected = [0, 0, 0, 1, 0, 0, 0, 0, -1];
-        assert.equal(sceneryModelLights({ faces }, reflected, true).light(0, 0), smooth);
+        const light = data => data.light(64, 768, -50, -10, -50).faceColors1[0] >> 17;
+        assert.equal(light(ModelData.fromMesh({vertices, faces})), smooth);
+        assert.equal(light(ModelData.fromMesh({vertices, faces, flatFaces: {0:true}})), flat);
+        const mirrored = ModelData.fromMesh({vertices, faces});
+        mirrored.mirror();
+        assert.equal(light(mirrored), smooth);
     }
 });
 
@@ -129,7 +133,42 @@ test("cache loc borders include static neighbors before their squares stream and
     assert.deepEqual(staticBorder.locations, [[1, 64, 25, 10, 0, [1], 1, 1]]);
     assert.deepEqual(staticBorder.modelIds, [1]);
     const replaced = await builder.buildLocBorders(square, {
-        extraLocs: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 3, replacedRotations: [0]}],
+        extraLocs: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 3, replacedIds: [1]}],
+        locOverrides: [{x: 3264, y: 3225, level: 0, shape: 10, rotation: 0, locId: 1}],
     }, cache, signal);
     assert.deepEqual(replaced.locations, [[3, 64, 25, 10, 0, [3], 3, 1]]);
+});
+
+test("an adjacent upper floor smooths the exported lower floor without hiding or emitting its neighbour", () => {
+    const left = [64, 0, -64, 64, 0, 64, 0, -64, 0];
+    const right = [-64, 0, -64, -64, 0, 64, 0, -64, 0];
+    const upper = geometry(left, right, {shared:true, secondLevel:1});
+    const sameLevel = geometry(left, right, {shared:true});
+    assert.deepEqual(upper, sameLevel.slice(0,3));
+    assert.notDeepEqual(upper, geometry(left, right, {shared:false, secondLevel:1}));
+});
+
+test("scene lights each tile immediately and a later packet cannot merge against converted models", async () => {
+    const {Scene} = await import("../web/rs/scene/Scene.js");
+    const scene = new Scene(4,8,8);
+    function add(x, edge) {
+        const model = ModelData.fromMesh({vertices:[edge,0,0,edge,-20,0,edge,0,32],faces:[0,1,2,80]});
+        Object.assign(model,{ambient:64,contrast:768});
+        scene.staticModels.set(x,model);
+        scene.locations.push({level:0,x,y:2,type:22,models:[{modelKey:x}]});
+    }
+    add(3,64);
+    add(1,64);
+    const visit = scene.mergeTileGeometryNormals.bind(scene);
+    scene.mergeTileGeometryNormals = (tile, ...args) => {
+        if (tile.x > 1) assert.ok(scene.staticModels.get(1).faceColors3);
+        visit(tile,...args);
+    };
+    scene.light(-50,-10,-50);
+    const first = scene.staticModels.get(1);
+    add(2,-64);
+    scene.light(-50,-10,-50);
+    assert.equal(scene.staticModels.get(1),first);
+    assert.ok(first.faceColors3[0] >= 0);
+    assert.ok(scene.staticModels.get(2).faceColors3[0] >= 0);
 });

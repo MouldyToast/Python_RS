@@ -1,7 +1,7 @@
 """
 content/skills/runecrafting/runecrafting.py — Runecrafting.  (v3)
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
+The entire skill. Auto-discovered by PluginScan — no
 wiring anywhere. All the data is in runecrafting_defs.py; this file is
 the behaviour. Unlike Woodcutting/Mining there is no api/skills driver
 to lean on: runecrafting is not a repeated-roll gather loop but a
@@ -31,26 +31,10 @@ locs, and a second claimant is a content bug worth a boot failure.
 ════════════════════════════════════════════════════════════════════
 THE loc_u CONTRACT (the applied OPLOCT dispatcher)
 ════════════════════════════════════════════════════════════════════
-Item-on-loc (OPLOCT) rides the full loc-click body with op="t"; the
-bus probe runs, in priority order,
-
-    "loc_u_obj"  keyed by the USED obj id   (plugin owns the item)
-    "loc_u"      keyed by the TARGET loc id (plugin owns the loc)
-    "loc_u_default"                          ("Nothing interesting
-                                              happens." after walking)
-
-Runecrafting owns LOCS (ruins, altars), not items, so everything here
-registers through script_dsl's on_op_loc_u — one handler per loc,
-which inspects info["obj"] and routes. Contract consequences:
-
-  * The used obj id is CLIENT-SUPPLIED and there is no component
-    filter in the dispatcher, so a spell cast on the ruins arrives
-    here too. Every handler verifies the obj is one it accepts AND is
-    still actually held (inv_has) before acting — rsmod objectVerify,
-    done plugin-side.
-  * Once a loc id is claimed, the engine default never fires for it —
-    an accepted-loc/unaccepted-item combination must speak for
-    itself (NOTHING_MSG), or the player gets silence.
+After component targeting, inventory use checks the visible loc (loc_u)
+before the used item (loc_u_obj). The engine replies only when neither
+handler exists. Ruins and altars own the loc, so each handler checks which
+item it accepts and supplies its own NOTHING_MSG for unsupported items.
 
 Multiloc note: the dispatcher resolves the ruins BASE to the
 player's current variant BEFORE the bus probe, so the variant ids are
@@ -69,20 +53,8 @@ engine; Edit 3 (the loc_u helpers) is already applied.
 ════════════════════════════════════════════════════════════════════
 THE CRAFT LOOP
 ════════════════════════════════════════════════════════════════════
-Same InteractionState.keep_alive() machinery as gathering_loc, but a
-one-shot: first fire plays anim/spotanim/sound and arms
-st.action_delay = tick + 3 (OpenRune RUNECRAFT_WAIT_CYCLE); the fire
-on that tick consumes every valid essence in one batch, adds
-runes * multiplier, awards xp * essence, and returns WITHOUT
-keep_alive — one batch per click, matching the live altar. Gates
-(level, essence) are checked before arming AND re-checked at the
-fire, so essence dropped mid-delay degrades to the no-essence line
-instead of a phantom craft.
-
-Rune add can never fail for space: every accepted essence is either
-non-stackable (each removal frees a slot) or an existing stack (dark
-fragments — removing it frees one), and runes stack, needing at most
-one slot.
+One batch per click. Check the level and essence before the three-tick
+wait and pay from live inventory on the due tick.
 """
 
 __all__ = ["RunecraftingPlugin"]
@@ -91,20 +63,20 @@ import logging
 import math
 from dataclasses import dataclass
 
+from api.parsers.sym_resolve import resolve_sym
 from api.player_output.output import (_play_player_anim,
                                       _send_player_spotanim,
                                       _synth_sound)
 from api.player_output.ui_api import mes
 from api.script.script_dsl import (on_op_loc_u, on_player_login,
                                    on_wearpos_change)
-from api.skills.skill_plugin import SkillPlugin
-from api.skills.skill_xp import stat_advance
+from api.skills.skill_plugin import SkillPlugin, action_due
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_RUNECRAFT
 from content.skills.runecrafting.runecrafting_defs import (ALTARS,
                                                            PLAIN_TIARA,
                                                            RC_CAPES)
-from engine.game.inv import (_get_inv, inv_add, inv_count, inv_has,
-                             inv_remove, inv_send)
+from engine.game.inv import _get_inv, inv_count, inv_has
 from engine.game.movement import telejump
 
 logger = logging.getLogger("rsprox.skills")
@@ -161,7 +133,7 @@ class RunecraftingPlugin(SkillPlugin):
     def _resolve_nodes(self, server):
         nodes = {}
         for node in self.NODES:
-            altar_id = self.resolve(server, node.altar, "loc")
+            altar_id = resolve_sym("loc", node.altar)
             if altar_id in nodes:
                 raise ValueError(
                     f"RunecraftingPlugin: duplicate altar "
@@ -169,8 +141,8 @@ class RunecraftingPlugin(SkillPlugin):
             nodes[altar_id] = _Resolved(
                 node=node,
                 altar_id=altar_id,
-                product_id=self.resolve(server, node.product, "obj"),
-                essence_ids=tuple(self.resolve(server, e, "obj")
+                product_id=resolve_sym("obj", node.product),
+                essence_ids=tuple(resolve_sym("obj", e)
                                   for e in node.essence),
             )
         return nodes
@@ -184,8 +156,8 @@ class RunecraftingPlugin(SkillPlugin):
             for verb in self.OP_TEXT:
                 self.registry.bind_verb(bus, "loc", op, verb, self)
 
-        plain_tiara_id = self.resolve(server, PLAIN_TIARA, "obj")
-        self._cape_ids = tuple(self.resolve(server, c, "obj")
+        plain_tiara_id = resolve_sym("obj", PLAIN_TIARA)
+        self._cape_ids = tuple(resolve_sym("obj", c)
                                for c in RC_CAPES)
         self._tiara_entries = []    # [(tiara_id, varbit_id)]
 
@@ -194,10 +166,10 @@ class RunecraftingPlugin(SkillPlugin):
 
             # Ruins Enter and portal Use are specific to these loc IDs.
             if node.ruins_enter is not None:
-                self._op1_if_absent(bus, server, node.ruins_enter,
+                self._op1_if_absent(bus, node.ruins_enter,
                                     self._make_enter(node))
             if node.exit_portal is not None:
-                self._op1_if_absent(bus, server, node.exit_portal,
+                self._op1_if_absent(bus, node.exit_portal,
                                     self._make_exit(node))
 
             # Talisman / tiara-in-hand used on the ruins: one
@@ -207,15 +179,15 @@ class RunecraftingPlugin(SkillPlugin):
             # are runecrafting's alone.
             accepted = set()
             if node.talisman is not None:
-                accepted.add(self.resolve(server, node.talisman, "obj"))
+                accepted.add(resolve_sym("obj", node.talisman))
             if node.tiara is not None:
-                tiara_id = self.resolve(server, node.tiara, "obj")
+                tiara_id = resolve_sym("obj", node.tiara)
                 accepted.add(tiara_id)
                 self._tiara_entries.append((tiara_id, node.varbit))
             if node.ruins and accepted:
                 use = self._make_ruins_use(node, frozenset(accepted))
                 for r in node.ruins:
-                    on_op_loc_u(bus, self.resolve(server, r, "loc"),
+                    on_op_loc_u(bus, resolve_sym("loc", r),
                                 use)
 
             # Plain tiara used ON the altar (talisman in inventory)
@@ -225,7 +197,7 @@ class RunecraftingPlugin(SkillPlugin):
             # wired here.
             if node.tiara is not None and node.talisman is not None:
                 on_op_loc_u(bus, entry.altar_id,
-                            self._make_altar_use(server, node,
+                            self._make_altar_use(node,
                                                  plain_tiara_id))
 
         # Tiara-worn varbit sync. The varbit is what flips the ruins
@@ -237,9 +209,9 @@ class RunecraftingPlugin(SkillPlugin):
         on_player_login(bus, self._sync_tiara_varbits)
         on_wearpos_change(bus, self._sync_tiara_varbits)
 
-    def _op1_if_absent(self, bus, server, loc_sym, handler):
+    def _op1_if_absent(self, bus, loc_sym, handler):
         """Register op1 unless another specific loc handler already owns it."""
-        loc_id = self.resolve(server, loc_sym, "loc")
+        loc_id = resolve_sym("loc", loc_sym)
         if not bus.subscribe_if_absent("loc_op1", loc_id, handler):
             logger.debug(f"RunecraftingPlugin: loc_op1 {loc_sym} "
                          f"({loc_id}) already owned")
@@ -262,62 +234,44 @@ class RunecraftingPlugin(SkillPlugin):
 
     def _craft(self, session, entry, interaction=None):
         node = entry.node
-        st = session.combat
-        tick = self.server.tick
-        level = session.stats[self.STAT][0]     # base level: gates
-                                                # AND multiplier, per
-                                                # OpenRune's
-                                                # baseRunecraftingLvl
+        level = session.stats[self.STAT][0]
 
-        if st.action_delay < tick:
-            # Fresh click: gate, then arm the 3-tick cycle with the
-            # FX. No consumption yet.
+        def essence_costs():
             if level < node.level:
-                mes(session, self.LEVEL_MSG.format(
-                    level=node.level, product=node.name))
+                mes(session, self.LEVEL_MSG.format(level=node.level, product=node.name))
+                return []
+            inv = _get_inv(session)
+            costs = [(obj, count) for obj in entry.essence_ids if (count := inv_count(inv, obj))]
+            if not costs:
+                mes(session, self.NO_ESSENCE_MSG.format(essence=self._essence_name(entry)))
+            return costs
+
+        def start():
+            if not essence_costs():
                 return
-            if self._count_essence(session, entry) <= 0:
-                mes(session, self.NO_ESSENCE_MSG.format(
-                    essence=self._essence_name(entry)))
-                return
-            _play_player_anim(session, st, SEQ_RUNECRAFT, prio=0)
-            _send_player_spotanim(session, SPOT_RUNECRAFT,
-                                  height=SPOT_HEIGHT)
+            _play_player_anim(session, session.combat, SEQ_RUNECRAFT, prio=0)
+            _send_player_spotanim(session, SPOT_RUNECRAFT, height=SPOT_HEIGHT)
             _synth_sound(session, SYNTH_RUNECRAFT)
-            st.action_delay = tick + CRAFT_DELAY
-            if interaction is not None:
-                interaction.keep_alive()
-            return
+            return CRAFT_DELAY
 
-        if st.action_delay > tick:
-            # Mid-cycle — hold.
-            if interaction is not None:
-                interaction.keep_alive()
+        if not action_due(session, interaction, self.server.tick, start):
             return
-
-        # action_delay == tick: the batch fires. Recount — the arm
-        # tick's numbers are stale if essence was dropped meanwhile.
-        inv = _get_inv(session)
-        removed = 0
-        for ess_id in entry.essence_ids:
-            n = inv_count(inv, ess_id)
-            if n > 0:
-                removed += inv_remove(inv, ess_id, n)
-        if removed <= 0:
-            mes(session, self.NO_ESSENCE_MSG.format(
-                essence=self._essence_name(entry)))
+        costs = essence_costs()
+        if not costs:
             return
+        essence = sum(count for _, count in costs)
+        mult = 1 if node.mult_div is None else math.floor(level / node.mult_div) + 1
 
-        mult = 1
-        if node.mult_div is not None:
-            mult = int(math.floor(level / node.mult_div)) + 1
-        inv_add(inv, self.server, entry.product_id, removed * mult)
-        inv_send(session, inv)
-        # XP per ESSENCE, never per rune — wiki: bonus multiples give
-        # no extra experience (OpenRune divergence #3).
-        stat_advance(session, self.STAT, removed * node.xp)
+        def finish():
+            from content.pets.pet import try_skilling_pet
+            key = "blood_runes_arceuus" if node.altar == "archeus_altar_blood" else entry.product_id
+            try_skilling_pet(session, self.server, self.STAT, key, rolls=essence)
+
+        if not award_skilling_product(session, self.server, self.STAT, essence * node.xp,
+                                      costs, [(entry.product_id, essence * mult)], on_award=finish,
+                                      full_message="You need some more free inventory space to do this."):
+            return
         mes(session, self.BIND_MSG.format(product=node.name))
-        # No keep_alive: one batch per click, loop ends here.
 
     # ── ruins entry / portal exit / tiara binding ───────────────
 
@@ -340,11 +294,7 @@ class RunecraftingPlugin(SkillPlugin):
         return _exit
 
     def _make_ruins_use(self, node, accepted_ids):
-        """loc_u on the ruins: the used obj must be this altar's
-        talisman or tiara AND still held (the id is client-supplied —
-        rsmod objectVerify, plugin-side per the dispatcher contract).
-        Anything else on a claimed loc must speak for itself: the
-        engine default no longer fires for this key."""
+        """Accept this altar's talisman or tiara and answer other items locally."""
         x, z = node.entrance
 
         def _use(session=None, info=None, **_):
@@ -356,9 +306,9 @@ class RunecraftingPlugin(SkillPlugin):
             mes(session, self.NOTHING_MSG)
         return _use
 
-    def _make_altar_use(self, server, node, plain_tiara_id):
-        tal_id = self.resolve(server, node.talisman, "obj")
-        out_id = self.resolve(server, node.tiara, "obj")
+    def _make_altar_use(self, node, plain_tiara_id):
+        tal_id = resolve_sym("obj", node.talisman)
+        out_id = resolve_sym("obj", node.tiara)
         tiara_xp = node.tiara_xp
 
         def _use(session=None, info=None, **_):
@@ -372,11 +322,10 @@ class RunecraftingPlugin(SkillPlugin):
                 mes(session, "You need a talisman to bind a tiara "
                              "here.")
                 return
-            inv_remove(inv, plain_tiara_id, 1)
-            inv_remove(inv, tal_id, 1)
-            inv_add(inv, self.server, out_id, 1)
-            inv_send(session, inv)
-            stat_advance(session, self.STAT, tiara_xp)
+            costs = [(plain_tiara_id, 1), (tal_id, 1)]
+            if not award_skilling_product(session, self.server, self.STAT, tiara_xp,
+                                          costs, [(out_id, 1)]):
+                return
             mes(session, self.TIARA_MSG)
         return _use
 
@@ -397,10 +346,6 @@ class RunecraftingPlugin(SkillPlugin):
                 varps.set_varbit(varbit_id, want)
 
     # ── helpers ─────────────────────────────────────────────────
-
-    def _count_essence(self, session, entry):
-        inv = _get_inv(session)
-        return sum(inv_count(inv, e) for e in entry.essence_ids)
 
     def _essence_name(self, entry):
         defn = self.server.entity_defs.objs.get(entry.essence_ids[0])

@@ -1,9 +1,8 @@
 """
 content/skills/woodcutting/woodcutting.py — Woodcutting.
 
-The entire skill. Auto-discovered by load_plugins("content", ...) — no
-wiring anywhere. All the behaviour is in api/skills/gathering_loc.py;
-all the data is in woodcutting_defs.py. This file is the join.
+The shared scenery driver handles swings and awards. The plugin owns
+registration, outfit bonuses and the pet roll for a paid log.
 
 rsmod equivalent: content/skills/woodcutting/scripts/Woodcutting.kt
 (306 lines) + WoodcuttingModule.kt + WoodcuttingOutfit.kt.
@@ -11,8 +10,9 @@ rsmod equivalent: content/skills/woodcutting/scripts/Woodcutting.kt
 
 __all__ = ["WoodcuttingPlugin"]
 
+from api.parsers.sym_resolve import resolve_sym
 from api.skills.gathering_loc import GatheringLocPlugin
-from api.skills.skill_xp import invisible_levels, xp_modifiers
+from engine.world import current_world
 from api.stats.stats import STAT_WOODCUTTING
 from content.skills.woodcutting.woodcutting_defs import AXES, TREES
 
@@ -56,14 +56,18 @@ class WoodcuttingPlugin(GatheringLocPlugin):
     FULL_SOUND = SYNTH_INV_FULL
     DEPLETE_SOUND = SYNTH_TREE_FALL
 
+    def _on_gather(self, session, product_id):
+        from content.pets.pet import try_skilling_pet
+        try_skilling_pet(session, self.server, self.STAT, product_id)
+
     def _register_bonuses(self, server):
         # Lumberjack / Forestry outfit — additive, +20% for the full
         # set, matching the live game (not compounding).
         # Cache sym names. rsmod's lumberjack_* / forestry_* do not
         # exist in dump.obj: the Temple Trekking set is ramble_* and
         # the Forestry set is forestry_lumberjack_*.
-        xp_modifiers.register_outfit(self.STAT, {
-            self.resolve(server, sym, "obj"): pct
+        current_world().xp_modifiers.register_outfit(self.STAT, {
+            resolve_sym("obj", sym): pct
             for sym, pct in (
                 ("ramble_lumberjack_hat", 4),
                 ("forestry_lumberjack_hat", 4),
@@ -86,4 +90,4 @@ class WoodcuttingPlugin(GatheringLocPlugin):
         def _wc_cape_boost(session):
             from content.items.skillcapes import is_wearing_cape
             return 1 if is_wearing_cape(session, "woodcutting") else 0
-        invisible_levels.register(self.STAT, _wc_cape_boost)
+        current_world().invisible_levels.register(self.STAT, _wc_cape_boost)

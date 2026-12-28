@@ -45156,14 +45156,17 @@ examine = 'The icy embodiment of a blue moon.'
 
 [[config]]
 npc = 'pmoon_boss_blood_moon'
+freeze_resistance = 100
 examine = 'The terrifying embodiment of a blood moon.'
 
 [[config]]
 npc = 'pmoon_boss_blue_moon'
+freeze_resistance = 100
 examine = 'The icy embodiment of a blue moon.'
 
 [[config]]
 npc = 'pmoon_boss_eclipse_moon'
+freeze_resistance = 100
 examine = 'The blinding embodiment of an eclipse.'
 
 [[config]]
@@ -51120,6 +51123,7 @@ examine = 'She can look after my money.'
 
 [[config]]
 npc = 'gemstone_crab'
+freeze_resistance = 100
 examine = 'The shiniest crustacean this side of the shoreline.'
 
 [[config]]

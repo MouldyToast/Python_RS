@@ -1,16 +1,13 @@
 """Regression coverage through the group-storage interface's original entry points."""
 
-from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
 from api.bank import bank_transactions
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
 from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.script import script_dsl
+from api.player_output.interfaces import InterfaceState
+from api.parsers import sym_resolve
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank, bank_controls, bank_storage_popup
 from content.interfaces.bank import group_storage as banking
@@ -18,23 +15,18 @@ from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_GROUP_STORAGE, INV_PLAYER_TEMP, _get_inv, get_inv
 from engine.game.item import item_meta, item_stack
 from engine.game.varbits import PlayerVarps, VarbitStore
+from tests.bank_fixture import clicked_item
+from tests.fixtures import item_definitions, loaded_dumps
 
 SHARK, NOTE, COINS = 385, 386, 995
 FULL = 0x7fffffff
 
 
 class GroupStorageTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        objs = _parse_config_dump(dump)
-        cls.dumps_loader = DumpsLoader(dump.parents[1]).load()
-        cls.server = SimpleNamespace(combat_system=SimpleNamespace(equip_ctx=object()),
-                                     entity_defs=SimpleNamespace(
-            objs=objs, objs_by_sym={obj.sym_name: obj for obj in objs.values() if obj.sym_name},
-        ))
-
     def setUp(self):
+        self.server = SimpleNamespace(entity_defs=item_definitions())
+        self.server.combat_system = SimpleNamespace(equip_ctx=object())
+        self.dumps_loader = loaded_dumps()
         store = VarbitStore()
         store.defs[bank_transactions.VARBIT_WITHDRAW_NOTES] = (115, 0, 0)
         store.defs[bank_transactions.VARBIT_LEAVE_PLACEHOLDERS] = (1053, 29, 29)
@@ -59,7 +51,8 @@ class GroupStorageTests(unittest.TestCase):
         banking._group_withdraw(self.player, self.server, slot, count)
 
     def refresh_calls(self):
-        return [call.send(self.player, self.storage), call.send(self.player, self.staged)]
+        return [call.send(self.player, self.storage, force_full=False),
+                call.send(self.player, self.staged, force_full=False)]
 
     def assert_refreshed(self, *messages):
         self.assertEqual(self.effects.mock_calls,
@@ -83,12 +76,12 @@ class GroupStorageTests(unittest.TestCase):
     def test_clicked_slot_drains_first_and_count_spans_slots(self):
         for slot in (0, 2, 5):
             self.backpack[slot] = (SHARK, 1)
-        banking._on_group_side_op(self.player, self.server, 2, 5)
+        banking._group_item_op(self.player, self.server, 2, 5, withdraw=False)
         self.assertIsNone(self.backpack[5])
         self.assertEqual(self.backpack[0], (SHARK, 1))
         self.assertEqual(self.storage[0], (SHARK, 1))
         self.effects.reset_mock()
-        banking._on_group_side_op(self.player, self.server, 3, 2)
+        banking._group_item_op(self.player, self.server, 3, 2, withdraw=False)
         self.assertEqual(self.storage[0], (SHARK, 3))
         self.assertTrue(self.backpack.is_empty())
         self.assert_refreshed()
@@ -139,7 +132,7 @@ class GroupStorageTests(unittest.TestCase):
         self.storage[3], self.storage[6] = (SHARK, 4), (SHARK, 6)
         self.player.varps.set_varbit(bank_transactions.VARBIT_WITHDRAW_NOTES, 1)
         self.player.varps.set_varbit(bank_transactions.VARBIT_LEAVE_PLACEHOLDERS, 1)
-        banking._on_group_grid_op(self.player, self.server, banking.GROUP_OP_ALL, 3)
+        banking._group_item_op(self.player, self.server, banking.GROUP_OP_ALL, 3, withdraw=True)
         self.assertIsNone(self.storage[3])
         self.assertEqual(self.storage[6], (SHARK, 6))
         self.assertEqual(self.backpack[0], (NOTE, 4))
@@ -197,44 +190,61 @@ class GroupStorageTests(unittest.TestCase):
         self.assertIsNone(self.backpack[4])
         self.assertEqual(list(self.staged), list(self.backpack))
 
+    def drag(self, bus, component, source, target, source_obj, target_obj):
+        packed = component[0] << 16 | component[1]
+        self.assertTrue(bus.publish("if_drag", EventBus.compose_key(packed, packed), session=self.player,
+                                    sel_sub=source, tgt_sub=target, sel_obj=source_obj, tgt_obj=target_obj))
+
     def test_move_and_compress_keep_slots_metadata_and_dirty_tracking(self):
+        bus = self.start_bus()
+        self.player.open_modal_ifaces = [724, 725]
         charged = item_stack(1323, 1, {"charges": 5})
         self.storage[:5] = [(SHARK, 1), None, charged, (COINS, 3), (379, 2)]
         self.player.varps.set_varbit(bank_controls.VARBIT_INSERT_MODE, 1)
-        banking._on_group_drag_grid(self.player, self.server, 0, 3, 0)
+        self.drag(bus, banking.COMP_GROUP_ITEMS, 0, 3, SHARK, COINS)
         self.assertEqual(list(self.storage)[:5], [None, charged, (COINS, 3), (SHARK, 1), (379, 2)])
         self.assertIs(self.storage[1], charged)
         self.effects.reset_mock()
         # In insert mode an empty target is still a swap.
-        banking._on_group_drag_grid(self.player, self.server, 4, 0, 0)
+        self.drag(bus, banking.COMP_GROUP_ITEMS, 4, 0, 379, 6512)
         self.assertEqual(list(self.storage)[:5], [(379, 2), charged, (COINS, 3), (SHARK, 1), None])
         self.assert_refreshed()
         self.effects.reset_mock()
         # The side panel always swaps, even in insert mode.
         self.backpack[0], self.backpack[3] = (SHARK, 1), (COINS, 3)
-        banking._on_group_drag_side(self.player, self.server, 0, 3, 0)
+        self.drag(bus, banking.COMP_GROUP_SIDE_ITEMS, 0, 3, SHARK, COINS)
         self.assertEqual((self.backpack[0], self.backpack[3]), ((COINS, 3), (SHARK, 1)))
         self.assert_refreshed()
         self.effects.reset_mock()
         self.storage[5], self.storage[2] = self.storage[2], None
         self.storage.modified.clear()
-        banking._on_group_compress(self.player, self.server, 1)
+        self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_COMPRESS, op=1)
         self.assertEqual(list(self.storage)[:6], [(379, 2), charged, (SHARK, 1), (COINS, 3), None, None])
         self.assertEqual(self.storage.modified, {2, 3, 5})
         self.assert_refreshed()
         self.effects.reset_mock()
-        banking._on_group_compress(self.player, self.server, 1)
+        self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_COMPRESS, op=1)
         self.assertEqual(self.effects.mock_calls, [])
 
     def start_bus(self):
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.dumps_loader, None)
+        self.enterContext(patch.object(sym_resolve, "_loader", None))
+        sym_resolve.init_resolver(self.dumps_loader)
+        self.player.ui = InterfaceState()
+        self.player.ui.set_events(*bank_item_ops.COMP_BANK_ITEMS, 0, self.bank.size - 1, bank_item_ops._MASK_BANK_ITEMS)
+        self.player.ui.set_events(*banking.COMP_GROUP_ITEMS, 0, self.storage.size - 1, banking._MASK_GROUP_ITEMS)
+        self.player.ui.set_events(*banking.COMP_GROUP_SIDE_ITEMS, 0, self.backpack.size - 1, banking._MASK_GROUP_SIDE_ITEMS)
         bus = EventBus()
         bank.BankOpenScript().startup(bus, self.server)
         return bus
 
     def click(self, bus, iface, child, **kwargs):
+        self.player.open_modal_ifaces = [12, 15] if iface == 12 else [724, 725]
+        packed = (iface << 16) | child
+        if bus.contains("if_buttonx", packed):
+            source = {12: self.bank, 724: self.storage, 725: self.backpack}[iface]
+            self.assertTrue(bus.publish_claimable("if_buttonx", packed, session=self.player,
+                            obj=clicked_item(source, kwargs["sub"]), **kwargs))
+            return
         self.assertTrue(bus.publish("if_button", (iface << 16) | child,
                                     session=self.player, **kwargs))
 
@@ -255,6 +265,7 @@ class GroupStorageTests(unittest.TestCase):
         with patch.multiple(banking, close_modals=self.effects.close,
                             _flush_varps=self.effects.flush,
                             if_open_main_side_pair=self.effects.open,
+                            display_modal_inventories=self.effects.display,
                             if_set_events=self.effects.grant):
             # Non-group accounts, and non-Op1, do not open storage.
             self.click(bus, banking.IFACE_BANKMAIN, banking.COMP_GIM_STORAGE, op=1)
@@ -266,14 +277,14 @@ class GroupStorageTests(unittest.TestCase):
             call.close(self.player),
             call.flush(self.player),
             call.open(self.player, banking.IFACE_SHARED_BANK, banking.IFACE_SHARED_BANK_SIDE,
-                      colour=-1, transparency=-2),
+                      colour=-1, transparency=-2, on_close=bank_controls.close_search),
             call.grant(self.player, banking.COMP_GROUP_ITEMS, 0, 199, banking._MASK_GROUP_ITEMS),
             call.grant(self.player, banking.COMP_GROUP_SIDE_ITEMS, 0, 27, banking._MASK_GROUP_SIDE_ITEMS),
-            *self.refresh_calls(),
+            call.display(self.player, self.storage, self.staged),
         ])
         self.assertEqual(list(self.staged), list(self.backpack))
 
-    def test_registered_transfer_save_and_close(self):
+    def test_registered_transfer_and_save(self):
         bus = self.start_bus()
         self.backpack[2] = (NOTE, 4)
         self.click(bus, banking.IFACE_SHARED_BANK_SIDE, banking.COMP_GROUP_SIDE_ITEMS[1], op=3, sub=2)
@@ -290,12 +301,6 @@ class GroupStorageTests(unittest.TestCase):
         self.click(bus, banking.IFACE_SHARED_BANK, banking.COMP_GROUP_SAVE, op=1)
         self.assertEqual(self.player.varps.get_varbit(banking.VARBIT_GROUP_HASEDITED), 0)
         self.assert_refreshed()
-        self.effects.reset_mock()
-        with patch.object(banking, "run_client_script", self.effects.script):
-            self.assertTrue(bus.publish("if_close", banking.IFACE_SHARED_BANK, session=self.player))
-        self.assertEqual(self.effects.mock_calls, [
-            call.script(self.player, bank_controls.CS2_MESLAYER_CLOSE, bank_controls.MESLAYER_MODE_OBJSEARCH),
-        ])
 
     def test_registered_back_to_bank_closes_then_opens_then_flushes(self):
         with (patch.multiple(banking, close_modals=self.effects.close,
@@ -333,9 +338,7 @@ class GroupStorageTests(unittest.TestCase):
         self.assertEqual(self.storage[0], (SHARK, 4))
         self.assertEqual(self.backpack[0], (NOTE, 1))
         self.effects.reset_mock()
-        comp = (banking.COMP_GROUP_SIDE_ITEMS[0] << 16) | banking.COMP_GROUP_SIDE_ITEMS[1]
-        self.assertTrue(bus.publish("if_drag", EventBus.compose_key(comp, comp),
-                                    session=self.player, sel_sub=0, tgt_sub=3, sel_obj=NOTE))
+        self.drag(bus, banking.COMP_GROUP_SIDE_ITEMS, 0, 3, NOTE, 6512)
         self.assertIsNone(self.backpack[0])
         self.assertEqual(self.backpack[3], (NOTE, 1))
         self.assert_refreshed()

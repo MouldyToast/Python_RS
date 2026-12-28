@@ -1,3 +1,4 @@
+from engine.world import current_world
 import json
 from collections import deque
 from pathlib import Path
@@ -32,6 +33,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
     def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
         from api.sailing.boat_manager import BoatRecord
         from net.worldentity_info import WorldEntityTracker
+        self.addCleanup(current_world().zone_updates.clear_pending)
         registry = GroundObjRegistry()
         game = SimpleNamespace(ground_objs=registry, entity_defs=SimpleNamespace(objs={}))
         item = registry.add(995, 17, 6435, 35, 1)
@@ -39,7 +41,7 @@ class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
         observer = SimpleNamespace(cur_level=0, username="observer", visible_zone_keys=set(), we_tracker=tracker)
         region = SimpleNamespace(contains=lambda x, z: (x, z) == (6435, 35))
         deck = BoatRecord(1024, None, None, region, 1, 1, 1, b"", None, lambda _: ())
-        with patch("api.sailing.boat_manager._live_boats", {1024: deck}):
+        with patch.object(current_world(), "live_boats", {1024: deck}):
             self.assertEqual(list(visible_ground_items(game, observer)), [])
             tracker.allocations[1024] = deck.allocation
             self.assertEqual(next(visible_ground_items(game, observer))["worldViewId"], 1024)
@@ -139,6 +141,75 @@ assert.deepEqual(decoded, [
 ]);
 """
         subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(tick)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
+    async def test_native_moves_and_dialogue_updates_reach_widget_lifecycle(self):
+        from net.browser_widget_actions import BrowserWidgetActions
+        actions = BrowserWidgetActions()
+        actions.record("if_open_top", interface_output.open_top(161)[1])
+        actions.record("if_open_sub", interface_codecs.open_sub(162, 161, 96, 1))
+        packets = [
+            interface_output.open_top(164),
+            interface_output.move_sub(161, 96, 164, 93),
+            interface_output.set_npc_head(231, 2, 1401),
+            interface_output.set_player_head(217, 4),
+            interface_output.set_anim(217, 4, 567),
+            interface_output.set_object(193, 2, 1337, 0x12345678),
+        ]
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            *((packet[0], body) for packet, body in packets),
+            (ServerProt.SERVER_TICK_END[0], b""), (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native, widget_actions=actions)
+        self.assertEqual(actions.overlays, {(164 << 16) | 93: 162})
+        script = """
+import assert from "node:assert/strict";
+import { decodeServerPacket } from "./web/network/packet/ServerBinaryDecoder.js";
+const packets = JSON.parse(process.argv[1]).serverPackets;
+const data = packets.map(p => decodeServerPacket(p.type, Buffer.from(p.bytes, "base64"), p).payload);
+assert.deepEqual(data, [
+    {action: "set_root", groupId: 164, transfers: new Map([[(161 << 16) | 96, (164 << 16) | 93]])},
+    {action: "set_npc_head", uid: (231 << 16) | 2, npcId: 1401},
+    {action: "set_player_head", uid: (217 << 16) | 4},
+    {action: "set_animation", uid: (217 << 16) | 4, animationId: 567},
+    {action: "set_item", uid: (193 << 16) | 2, itemId: 1337, quantity: 0x12345678},
+]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, socket.send.await_args.args[0]],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
+
+    async def test_only_adjacent_fade_scripts_are_attached_to_the_browser_mount(self):
+        fade = (ServerProt.IF_OPENSUB[0], interface_codecs.open_sub(174, 161, 1, 1))
+        out = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(948, 0, 255, 0, 0, 15)[1])
+        reveal = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(948, 0, 0, 0, 255, 15)[1])
+        tab = (ServerProt.RUNCLIENTSCRIPT[0], run_client_script(915, 0)[1])
+        tick = (ServerProt.SERVER_TICK_END[0], b"")
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(receive=AsyncMock(side_effect=[
+            fade, out, tab, fade, reveal, fade, tab, out, fade, tick, reveal, tick, (ServerProt.LOGOUT[0], b""),
+        ]))
+        await relay_ticks(socket, native)
+        ticks = [json.loads(call.args[0])["serverPackets"] for call in socket.send.await_args_list]
+        script = """
+import assert from "node:assert/strict";
+import { OsrsClient } from "./web/game/OsrsClient.js";
+const events = [];
+const client = Object.assign(Object.create(OsrsClient.prototype), {
+    worldViewManager: {getWorldView() {}}, enqueueWidgetWork: work => Promise.resolve(work()),
+    handleWidgetPayload: payload => events.push(payload),
+});
+for (const tick of JSON.parse(process.argv[1])) {
+    for (const packet of tick) await client.applyServerPacket(packet, 0, 1);
+}
+const open = {action: "open_sub", groupId: 174, targetUid: (161 << 16) | 1, mode: 1};
+const out = {scriptId: 948, args: [0, 255, 0, 0, 15]};
+const reveal = {scriptId: 948, args: [0, 0, 0, 255, 15]};
+const tab = {action: "run_script", scriptId: 915, args: [0]};
+assert.deepEqual(events, [{...open, postScripts: [out]}, tab, {...open, postScripts: [reveal]},
+    open, tab, {action: "run_script", ...out}, open, {action: "run_script", ...reveal}]);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(ticks)],
                        cwd=Path(__file__).resolve().parents[1], check=True)
 
     async def test_bolt_graphic_and_sound_packets_keep_slots_and_client_cycle_delays(self):
@@ -481,6 +552,69 @@ assert.equal(client.clientState.instanceTemplateChunks, null);
             self.assertNotIn("equipment", position)
         cmd_pnpc(session, game, ["-1"])
         self.assertEqual(info._build_appearance(), original)
+
+    async def test_same_type_replacement_clears_effects_but_teleport_keeps_them(self):
+        from api.npc.npc_info import NpcInfoState, encode_npc_info_for
+        from engine.game.npc_world import NpcWorld
+
+        world = NpcWorld(npc_types={2790: NpcTypeData(2790)})
+        game = SimpleNamespace(npc_world=world, ground_objs=SimpleNamespace(_by_uid={}))
+        state = NpcInfoState()
+        state.browser_replacements = {}
+        player = SimpleNamespace(cur_x=3200, cur_z=3200, cur_level=0, player_index=1,
+                                 player_info_state=PlayerInfoState(1), npc_info_state=state, invs={}, varps=None)
+        player.player_info_state.browser_chat_updates = {}
+        old = world.spawn(2790, 3200, 3200, 0)
+        old.say_text = "Old"
+        packets = []
+
+        def stage():
+            pending = []
+            snapshot = world.prepare_updates([(3200, 3200, 0, state.render_distance)])
+            payload, prot = encode_npc_info_for(player, snapshot, pending=pending)
+            return pending, (prot[0], payload)
+
+        def send():
+            pending, packet = stage()
+            for commit in pending:
+                commit()
+            player.player_info_state.tick_count += 1
+            packets.extend([(ServerProt.PLAYER_INFO_V2[0], b""), packet, (ServerProt.SERVER_TICK_END[0], b"")])
+            world.post_tick()
+
+        send()
+        world.telejump(old, 3201, 3200)
+        send()
+        world.delete(old)
+        world._next_index = old.index
+        world.spawn(2790, 3201, 3200, 0)
+        stage()
+        self.assertEqual(state.browser_replacements, {})
+        send()
+        packets.append((ServerProt.LOGOUT[0], b""))
+        socket = SimpleNamespace(send=AsyncMock())
+        native = SimpleNamespace(npc_build_base=(3200, 3200), receive=AsyncMock(side_effect=packets))
+        await relay_ticks(socket, native, player, game)
+        frames = [next(p for p in json.loads(call.args[0])["serverPackets"] if "large" in p)
+                  for call in socket.send.await_args_list]
+        self.assertEqual(state.browser_replacements, {})
+        script = """
+import assert from 'node:assert/strict';
+import {OsrsClient} from './web/game/OsrsClient.js';
+const client = new OsrsClient();
+const [first, teleport, replacement] = JSON.parse(process.argv[1]);
+client.applyServerPacket(first, 0, 1);
+const actor = () => client.npcEcs.actors.get(1);
+const initial = actor().spawn;
+client.applyServerPacket(teleport, 20, 2);
+assert.equal(actor().spawn, initial);
+assert.equal(actor().overheadText.text, 'Old');
+client.applyServerPacket(replacement, 40, 3);
+assert.notEqual(actor().spawn, initial);
+assert.equal(actor().overheadText, undefined);
+"""
+        subprocess.run(["node", "--input-type=module", "-e", script, json.dumps(frames)],
+                       cwd=Path(__file__).resolve().parents[1], check=True)
 
     async def test_npc_morph_changes_with_observer_state(self):
         socket = SimpleNamespace(send=AsyncMock())

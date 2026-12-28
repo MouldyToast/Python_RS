@@ -4,6 +4,7 @@ export class VarManager {
         this.varBitTypeLoader = varBitTypeLoader;
         this.varcIntTypeLoader = varcIntTypeLoader;
         this.values = new Map();
+        this.varpLongs = new Map();
         this.varcInts = new Map();
         this.varcStrings = new Map();
     }
@@ -21,6 +22,15 @@ export class VarManager {
 
     resetVarps() {
         this.values.clear();
+        this.varpLongs.clear();
+    }
+
+    setVarpLong(id, value) {
+        const old = this.varpLongs.get(id) ?? 0n;
+        if (old === value) return false;
+        this.varpLongs.set(id, value);
+        this.onVarpChange?.(id, Number(BigInt.asIntN(32, old)), Number(BigInt.asIntN(32, value)));
+        return true;
     }
 
     setVarp(id, value) {

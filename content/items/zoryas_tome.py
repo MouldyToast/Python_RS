@@ -14,11 +14,13 @@ from api.player_output.output import (
     _send_npc_spotanim, _send_player_spotanim,
 )
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import add_magic_defensive_xp, add_magic_xp
+from content.items.powered_staff import PRESET_TEXT, plain_amount, restricted, take_plain
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_send
 from engine.game.item import item_meta, item_stack
-from engine.game.loc_world import _send_sound_area_to
+from engine.world import current_world
 from engine.game.proj_types import PROJ_MAGIC_SPELL, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
 from engine.game.projectile import create_projectile
 
@@ -27,7 +29,6 @@ UNCHARGED = 34727
 TOME_IDS = frozenset({CHARGED, UNCHARGED})
 RUNES = ((9075, 3), (561, 2))
 CHARGES_KEY = "zoryas-tome-charges"
-PRESET_TEXT = "Preset items cannot be used for this."
 MAX_CHARGES = 20_000
 ATTACK_RANGE = 7
 ATTACK_SPEED = 3
@@ -54,11 +55,6 @@ def with_charges(item, count):
 def refresh_worn(session, server):
     from api.inv_plugin.combat_equipment_ops import after_equipment_change
     after_equipment_change(server.combat_system.equip_ctx, session, preserve_special=True)
-
-
-def restricted(item):
-    meta = item_meta(item) or {}
-    return any(meta.get(key) for key in ("preset", "untradeable", "unbankable"))
 
 
 @dataclass
@@ -109,7 +105,7 @@ class ZoryasTome(MagicWeapon):
             session.varps.set_varp(refs.varps.sa_attack, 0)
             _flush_varps(session)
 
-        state.action_delay = tick + (2 if buffed else ATTACK_SPEED)
+        session.action_delay = tick + (2 if buffed else ATTACK_SPEED)
         anim, female_anim, start, female_start, travel, impact = SPECIAL if special else STANDARD
         female = session.player_info_state.gender == 1
         _play_player_anim(session, state, female_anim if female else anim, ANIM_PRIO_ATTACK)
@@ -140,16 +136,16 @@ class ZoryasTome(MagicWeapon):
                     _send_npc_spotanim(caster, npc.index, impact)
                 else:
                     _send_npc_spotanim(caster, npc.index, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
-                    for observer in _observers_of(npc.cur_x, npc.cur_z, npc.level):
-                        _send_sound_area_to(observer, SYNTH_SPELLFAIL, npc.cur_x, npc.cur_z,
-                                            npc.level, range_tiles=10)
+                    viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level, source=npc)
+                    current_world().zone_updates.queue_sound(npc.cur_x, npc.cur_z, npc.level, SYNTH_SPELLFAIL,
+                                            viewers, 10, drop_off=5, limit_range=False)
             if special and accurate:
                 now = monotonic()
                 combat.zoryas_flow = Flow(5 if active_flow(combat, now) else 3, now + 30)
 
         self.manager.queue_magic_hit(
             session, state, target, damage, projectile.end_time, delay, tick=tick,
-            on_land=resolve, target_life=(target, target.spawn_generation), splash=not accurate,
+            on_land=resolve, splash=not accurate,
         )
         return True
 
@@ -188,26 +184,15 @@ class ZoryasTomePlugin(PluginScript):
         if not room:
             _msg(session, "Your Zorya's tome is already fully charged.")
             return
-        counts = {rune: sum(item[1] for item in inv if item and item[0] == rune and not restricted(item))
-                  for rune, _ in RUNES}
-        applied = min(room, *(counts[rune] // quantity for rune, quantity in RUNES))
+        applied = min(room, units_available(inv, RUNES, count=plain_amount))
         if not applied:
-            if all(inv_count(inv, rune) >= quantity for rune, quantity in RUNES):
+            if units_available(inv, RUNES):
                 _msg(session, PRESET_TEXT)
             else:
                 _msg(session, "You need three astral runes and two nature runes for each charge.")
             return
         for rune, quantity in RUNES:
-            remaining = applied * quantity
-            for slot, item in enumerate(inv):
-                if not remaining:
-                    break
-                if item is None or item[0] != rune or restricted(item):
-                    continue
-                taken = min(remaining, item[1])
-                left = item[1] - taken
-                inv[slot] = item_stack(rune, left, item_meta(item)) if left else None
-                remaining -= taken
+            take_plain(inv, rune, applied * quantity)
         inv[first_slot] = with_charges(tome, charges(tome) + applied)
         inv_send(session, inv)
         _msg(session, f"You apply {applied:,} charge{'' if applied == 1 else 's'} to your Zorya's tome.")
@@ -219,16 +204,10 @@ class ZoryasTomePlugin(PluginScript):
         if not count:
             _msg(session, "Your Zorya's tome has no charges to remove.")
             return
-        free = inv.free_space()
-        for rune, quantity in RUNES:
-            stack = next((item for item in inv if item and item[0] == rune and not item_meta(item)), None)
-            if stack is None:
-                free -= 1
-            if free < 0 or (stack is not None and stack[1] + quantity * count > 0x7fffffff):
-                _msg(session, "Your inventory is too full to hold the runes.")
-                return
-        for rune, quantity in RUNES:
-            inv_add(inv, self.server, rune, quantity * count)
+        refunds = [(rune, quantity * count) for rune, quantity in RUNES]
+        if not inv_add_all(inv, self.server, refunds):
+            _msg(session, "Your inventory is too full to hold the runes.")
+            return
         inv[slot] = with_charges(tome, 0)
         inv_send(session, inv)
         _msg(session, f"You uncharge your Zorya's tome, regaining {count * 3:,} astral and {count * 2:,} nature runes.")

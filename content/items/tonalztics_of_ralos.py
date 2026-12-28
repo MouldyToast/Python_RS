@@ -1,12 +1,10 @@
-"""Item operations and charge ownership from TSPS TonalzticsOfRalos.plugin.js."""
-
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import held_choice_dialog
 from api.player_output.output import _msg
-from api.player_output.ui_api import count_dialog
+from api.player_output.ui_api import held_count_dialog
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_add, inv_count, inv_remove, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_count, inv_remove, inv_send
 from engine.game.item import item_meta, item_stack
 
 UNCHARGED = 28919
@@ -93,9 +91,7 @@ class TonalzticsOfRalosPlugin(PluginScript):
             _msg(session, "You don't appear to have any Sunfire splinter which you can use to charge your Tonalztics of Ralos.")
             return
 
-        def submit(amount):
-            if inv[slot] is not item or amount <= 0:
-                return
+        def submit(slot, amount):
             applied = min(amount, room, inv_count(inv, SPLINTERS))
             if applied <= 0:
                 return
@@ -105,7 +101,8 @@ class TonalzticsOfRalosPlugin(PluginScript):
             suffix = "" if applied == 1 else "s"
             _msg(session, f"You apply {applied:,} charge{suffix} to your Tonalztics of Ralos.")
 
-        count_dialog(session, f"How many charges do you want to apply? (Up to {min(room, available)})", submit)
+        held_count_dialog(session, item,
+                          f"How many charges do you want to apply? (Up to {min(room, available)})", submit, slot=slot)
 
     def _uncharge(self, session, slot, **_):
         inv = _get_inv(session)
@@ -118,21 +115,18 @@ class TonalzticsOfRalosPlugin(PluginScript):
             return
         suffix = "" if amount == 1 else "s"
 
-        def confirm(choice):
-            if choice != 1 or inv[slot] is not item:
+        def confirm(slot, choice):
+            if choice != 1:
                 return
-            stack = next((entry for entry in inv if entry and entry[0] == SPLINTERS and not item_meta(entry)), None)
-            if ((stack is not None and stack[1] + amount > 0x7fffffff)
-                    or (stack is None and not inv.has_free_space())
-                    or inv_add(inv, self.server, SPLINTERS, amount) != amount):
+            if not inv_add_all(inv, self.server, [(SPLINTERS, amount)]):
                 _msg(session, "You don't have enough inventory space to uncharge your Tonalztics of Ralos.")
                 return
             inv[slot] = with_charges(item, 0)
             inv_send(session, inv)
             _msg(session, f"You uncharge your Tonalztics of Ralos, regaining {amount:,} sunfire splinter{suffix} in the process.")
 
-        choice_dialog(session, f"Uncharge your tonalztics? You'll regain {amount:,} sunfire splinter{suffix}.",
-                      ["Proceed.", "Cancel."], confirm)
+        title = f"Uncharge your tonalztics? You'll regain {amount:,} sunfire splinter{suffix}."
+        held_choice_dialog(session, item, title, ("Proceed.", "Cancel."), confirm, slot=slot)
 
 
 

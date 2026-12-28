@@ -68,7 +68,7 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, 
     variant = "Descent of Dragons" if dragon else SPECIAL_NAME
     style = equipment.ranged_fight_style(weapon_id, session.varps.get_varp(refs.varps.com_mode))
     rstyle = style.name
-    st.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (rstyle == "rapid")) + 1
+    session.action_delay = tick + max(1, equipment.weapon_fx(weapon_id).speed - (rstyle == "rapid")) + 1
 
     play_target_doublefire(session, npc)
     session.varps.set_varp(refs.varps.sa_energy, energy_after)
@@ -141,13 +141,9 @@ def attack(server, equipment, npc_combat, session, st, npc, spec, weapon, tick, 
     for damage, delay in zip(rolled, delays, strict=True):
         add_ranged_xp(session, rstyle, min(damage, npc.hp))
         st.pending_hits.append(PendingHit(
-            target_index=npc.index, damage=damage, delay=delay,
-            hit_type=HitType.RANGED, source_index=session.player_index,
-            target_life=(npc, getattr(npc, "spawn_generation", 0))))
-    npc.retaliate_queue.append((session.player_index, tick + delays[0]))
-    st.engaged_npcs.add(npc.index)
-    npc.aggressive_player = session.player_index
-    npc.last_combat = max(npc.last_combat, tick)
+            npc, damage=damage, delay=delay,
+            hit_type=HitType.RANGED))
+    st.queue_npc_retaliation(npc, session.player_index, tick, delays[0])
     _play_npc_anim(st, npc, defs.block_anim, ANIM_PRIO_DEFEND,
                    delay=first_end)
 

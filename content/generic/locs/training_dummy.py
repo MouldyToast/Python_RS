@@ -233,8 +233,7 @@ class TrainingDummyScript(PluginScript):
                 VARBIT_AUTOCAST_SET, VARBIT_AUTOCAST_SPELL)
             from api.combat.combat_scripts.spells_fx_data import (
                 SPELLBOOK_INTERFACE)
-            from api.combat.combat_scripts.combat_attack_resolver import (
-                spellbook)
+            from api.spells_autocast.autocast_weapons import active_spellbook
             from api.combat.combat_weapon.combat_equipment import (
                 WEARPOS_RIGHTHAND)
             from api.stats.stats import STAT_MAGIC
@@ -255,7 +254,7 @@ class TrainingDummyScript(PluginScript):
                 if spell is not None:
                     lo, hi = svc.get_spell_max_hit(
                         session, self._ref_target(), spell.obj,
-                        spellbook(session), spell.max_hit,
+                        active_spellbook(session), spell.max_hit,
                         5, False)
                     return hi, "magic/spell"
             # Powered staff: Tumeken's shadow has a known level base.

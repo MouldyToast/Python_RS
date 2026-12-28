@@ -21,7 +21,9 @@ the init_session defaults (+ the quest_completion_varps template,
 wired in Sitting S-C) stand.
 """
 
-from engine.game.inv import get_inv
+from api.config.refs import NON_PERSISTENT_VARPS
+from api.player.worn.equipment_checks import worn_item
+from engine.game.inv import INV_WORN, get_inv
 from engine.game.item import item_stack
 from api.account.character.character_data import (
     CharacterAutocastData,
@@ -118,18 +120,12 @@ class CharacterApplier:
             pis.combat_level = combat_level(session.stats)
 
     def _apply_invs(self, session, seg):
-        """[rsmod CharacterInventoryApplier.apply] — getOrPut the
-        container, write the stored slots.
-
-        clear() first because we apply onto init_session's defaults,
-        where rsmod applies onto a fresh map. Without it, a container
-        that had items at login keeps any slot the save doesn't
-        mention."""
         for data in seg.invs:
             inv = get_inv(session, data.inv_id)
             inv.clear()
             for row in data.rows:
-                inv[row.slot] = item_stack(row.obj, row.count, row.meta)
+                item = item_stack(row.obj, row.count, row.meta)
+                inv[row.slot] = worn_item(item) if data.inv_id == INV_WORN else item
 
     def _apply_autocast(self, session, seg):
         if seg.saved is not None:
@@ -140,9 +136,6 @@ class CharacterApplier:
             session._autocast_defensive = seg.defensive
 
     def _apply_varps(self, session, seg):
-        """Push loaded varp values into the LIVE PlayerVarps via
-        set_varp — values land in the map AND the dirty set, so the
-        normal flush machinery sends them after VARP_RESET at login."""
-        varps = session.varps
         for varp_id, value in seg.varps.items():
-            varps.set_varp(varp_id, value)
+            if varp_id not in NON_PERSISTENT_VARPS:
+                session.varps.set_varp(varp_id, value)

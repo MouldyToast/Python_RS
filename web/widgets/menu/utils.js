@@ -1,4 +1,9 @@
-// Inventory entries from TSPS deriveMenuEntriesForWidget.
+import { shouldTransmitAction } from "../WidgetFlags.js";
+
+export function isPauseButtonWidget(manager, widget) {
+    return !!widget && (manager.getWidgetFlags(widget) & 1) !== 0;
+}
+
 export function getWidgetTargetLabel(widget) {
     return (widget.opBase || widget.dataText || "").replace(/<[^>]*>/g, "").trim();
 }
@@ -18,14 +23,15 @@ function getWidgetSubOptions(widget, index) {
 }
 
 export function deriveMenuEntriesForWidget(manager, widget, selection, shiftClickObjType) {
+    if (isPauseButtonWidget(manager, widget)) return [{option: "Continue", target: "", op: 0}];
     if (selection) {
         const target = getWidgetTargetLabel(widget);
         return target ? [{option: "Use", op: 0, target: `${selection.name} -> ${target}`}] : [];
     }
     const flags = manager.getWidgetFlags(widget);
-    const mask = manager.getWidgetOpMask(widget) | (flags >>> 1);
+    const mask = manager.getWidgetOpMask(widget);
     const priority = widget.targetPriority ?? 4;
-    const entries = (widget.actions ?? []).flatMap((option, index) => option && (widget.onOp || (mask & (1 << index)))
+    const entries = (widget.actions ?? []).flatMap((option, index) => option && (widget.onOp || shouldTransmitAction(flags, index, mask))
         ? [{option, op: index + 1, lowPriority: index > priority, subOptions: getWidgetSubOptions(widget, index)}]
         : []);
     const verb = widget.targetVerb?.trim();

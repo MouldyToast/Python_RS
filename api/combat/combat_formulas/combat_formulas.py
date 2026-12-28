@@ -1,12 +1,3 @@
-"""
-combat_formulas.py — accuracy, max-hit, and hit-chance formulas (melee,
-ranged, magic, NvP), projectile timing, and combat level.
-
-Extracted from combat.py Phase 2a — zero dependencies on other combat
-modules; pure math. (Melee reach geometry moved to
-engine/routefinder/reach_strategy.py — audit v4 move #22.)
-"""
-
 __all__ = [
     "NPC_STYLE_BONUS",
     "STYLE_ATT",
@@ -27,10 +18,18 @@ __all__ = [
     "player_magic_defence_roll",
     "player_ranged_attack_roll",
     "player_ranged_max_hit",
+    "roll_npc_damage",
 ]
 
 
 import math
+import random
+
+from api.combat.combat_formulas.combat_attributes import PARAM_DEMON
+from api.stats.stats import (
+    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER,
+    STAT_RANGED, STAT_STRENGTH, base_level,
+)
 
 # --- style bonus tables (used by formula functions) ---
 # Melee style bonuses — every stance includes the +8 base.
@@ -44,15 +43,6 @@ STYLE_RANGED = {"accurate": 11, "rapid": 8, "longrange": 8}
 
 # Magic spell style bonus (non-Accurate casts get +9):
 STYLE_MAGIC_SPELL = 9
-
-# Stat ids (canonical home api/stats/stats.py — S2/G4 dedup;
-# stats.py has no module-level internal imports, so this is cycle-safe).
-# Internal dependency (combat_level reads the stat array) — not a
-# re-export; external consumers import these from api.stats.stats:
-from api.stats.stats import (
-    STAT_ATTACK, STAT_DEFENCE, STAT_HITPOINTS, STAT_MAGIC, STAT_PRAYER,
-    STAT_RANGED, STAT_STRENGTH,
-)
 
 
 # ===========================================================================
@@ -95,17 +85,17 @@ def npc_attack_roll(npc_attack_level, attack_bonus):
 
 
 def npc_max_hit(npc_strength_level, strength_bonus):
-    """rsmod NpcMeleeMaxHit: effective = level + 9; base damage exactly
-    like the player formula. NvPMeleeMaxHit then applies damage
-    reductions (elysian/dinh's/justiciar) which pass through unchanged
-    with none of that gear — so this base IS the NvP max hit here."""
     effective = npc_strength_level + NPC_STYLE_BONUS
     return (effective * (strength_bonus + 64) + 320) // 640
 
 
-# ===========================================================================
-# Player defence formulas (used by NvP swings)
-# ===========================================================================
+def roll_npc_damage(npc, combat, tick, chance, max_hit):
+    if random.random() >= chance:
+        return 0
+    if tick < combat.ward_of_arceuus_until and npc.defn is not None and npc.defn.param_int(PARAM_DEMON):
+        max_hit -= max_hit // 10
+    return random.randint(0, max_hit)
+
 
 def player_defence_roll(visible_defence, style, defence_bonus,
                         prayer_pct=100):
@@ -212,21 +202,12 @@ def hit_chance(attack_roll, defence_roll):
     return atk / (2 * (dfc + 1))
 
 
-# ===========================================================================
-# Combat level
-# ===========================================================================
-
 def combat_level(stats):
-    """OSRS combat level (wiki formula). stats = {stat_id: [level, xp]}."""
-    att = stats[STAT_ATTACK][0]
-    dfc = stats[STAT_DEFENCE][0]
-    stg = stats[STAT_STRENGTH][0]
-    hp = stats[STAT_HITPOINTS][0]
-    pray = stats[STAT_PRAYER][0]
-    rng = stats[STAT_RANGED][0]
-    mag = stats[STAT_MAGIC][0]
-    base = 0.25 * (dfc + hp + pray // 2)
-    melee = 0.325 * (att + stg)
-    ranged = 0.325 * (rng // 2 + rng)
-    magic = 0.325 * (mag // 2 + mag)
-    return int(base + max(melee, ranged, magic))
+    defence = base_level(stats, STAT_DEFENCE)
+    hitpoints = base_level(stats, STAT_HITPOINTS)
+    prayer = base_level(stats, STAT_PRAYER)
+    base = 0.25 * (defence + hitpoints + prayer // 2)
+    melee = base_level(stats, STAT_ATTACK) + base_level(stats, STAT_STRENGTH)
+    ranged = base_level(stats, STAT_RANGED) * 3 // 2
+    magic = base_level(stats, STAT_MAGIC) * 3 // 2
+    return int(base + 0.325 * max(melee, ranged, magic))

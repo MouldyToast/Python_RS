@@ -1,28 +1,25 @@
-"""Warped sceptre built-in casting and charge actions from TSPS."""
-
 from random import randint
 
 from api.config import refs
 from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
-from api.player_output.dialogs import choice_dialog, item_statement
-from api.player_output.output import _flush_varps, _send
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.dialogs import held_choice_dialog, item_statement
+from api.player_output.output import _flush_varps
+from api.player_output.ui_api import held_count_dialog, mes
 from api.script.script_dsl import (
-    on_op_held, on_op_held_u, on_op_worn, on_player_login, on_player_logout, on_wearpos_change,
+    on_op_held, on_op_held_u, on_op_worn, on_player_login, on_wearpos_change,
 )
-from api.stats.stats import STAT_MAGIC, xp_for_level
+from api.skills.recipe_definitions import units_available
+from api.stats.stats import STAT_MAGIC, base_level
 from content.items.powered_staff import (
-    PRESET_TEXT, PoweredStaff, plain_amount, refund_resources, refunds_fit, restricted, take_plain,
+    PRESET_TEXT, PoweredStaff, plain_amount, restricted, take_plain,
 )
 from engine.events.event_bus import PluginScript
-from engine.game.inv import _get_inv, inv_count, inv_send
+from engine.game.inv import _get_inv, inv_add_all, inv_plan_exchange, inv_send
 from engine.game.proj_types import PROJ_MAGIC_SPELL
-from net.interface_output import trigger_on_dialog_abort
 
 CHARGED = 28585
 UNCHARGED = 28583
 CHARGES_VARBIT = refs.varbits.charges_warped_sceptre_quantity
-BUSY_VARBIT = refs.varbits.busy
 LEVEL_REQUIRED = 62
 RUNES = ((562, 2), (557, 5))
 
@@ -65,7 +62,7 @@ class WarpedSceptre(PoweredStaff):
 
     @staticmethod
     def can_equip(session, item, result):
-        if session.stats[STAT_MAGIC][1] < xp_for_level(LEVEL_REQUIRED) * 100:
+        if base_level(session.stats, STAT_MAGIC) < LEVEL_REQUIRED:
             result["allow"] = False
             mes(session, f"You need a Magic level of at least {LEVEL_REQUIRED} to wear this.")
         elif item[0] == UNCHARGED:
@@ -79,10 +76,6 @@ class WarpedSceptre(PoweredStaff):
         noun = "charge" if count == 1 else "charges"
         mes(session, f"Your warped sceptre has {count:,} {noun} remaining.")
 
-    def affordable_charges(self, inv, staff, count=plain_amount):
-        return min(self.max_charges - self.charges_of(staff),
-                   *(count(inv, obj_id) // quantity for obj_id, quantity in RUNES))
-
     def charge_with_runes(self, session, first_slot, second_slot, **_):
         if restricted(_get_inv(session)[second_slot]):
             mes(session, PRESET_TEXT)
@@ -92,25 +85,21 @@ class WarpedSceptre(PoweredStaff):
     def charge(self, session, slot, **_):
         inv = _get_inv(session)
         staff = inv[slot]
-        if self.charges_of(staff) >= self.max_charges:
+        current = self.charges_of(staff)
+        if current >= self.max_charges:
             mes(session, "Your warped sceptre is already fully charged.")
             return
-        most = self.affordable_charges(inv, staff)
+        most = min(self.max_charges - current, units_available(inv, RUNES, count=plain_amount))
         if most <= 0:
-            if self.affordable_charges(inv, staff, inv_count) > 0:
+            if units_available(inv, RUNES):
                 mes(session, PRESET_TEXT)
             else:
                 mes(session, "You don't have enough runes to charge your warped sceptre. "
                              "You need 2 chaos runes and 5 earth runes per charge.")
             return
 
-        def submit(amount):
-            self.close_charging_interface(session)
-            owned_slot = self.find_staff(inv, staff)
-            if owned_slot is None:
-                return
-            current = self.charges_of(staff)
-            added = min(amount, self.affordable_charges(inv, staff))
+        def submit(owned_slot, amount):
+            added = min(amount, most, units_available(inv, RUNES, count=plain_amount))
             if added <= 0:
                 return
             for obj_id, quantity in RUNES:
@@ -123,11 +112,10 @@ class WarpedSceptre(PoweredStaff):
             if current:
                 text = (f"You add an additional {added:,} {noun} to your warped sceptre. "
                         f"It now has {current + added:,} charges in total.")
-            self.item_statement(session, updated, text)
+            item_statement(session, updated[0], text, announce=False, busy=True)
 
-        self.close_charging_interface(session)
-        count_dialog(session, f"How many charges do you want to add? (0 - {most:,})", submit)
-        self.mark_interface_busy(session, "pending_count_input")
+        held_count_dialog(session, staff,
+                          f"How many charges do you want to add? (0 - {most:,})", submit, busy=True)
 
     def uncharge(self, session, slot, **_):
         inv = _get_inv(session)
@@ -136,31 +124,24 @@ class WarpedSceptre(PoweredStaff):
         if amount <= 0:
             return
         refunds = [(obj_id, amount * quantity) for obj_id, quantity in RUNES]
-        if not refunds_fit(inv, refunds):
+        if inv_plan_exchange(inv, self.server, (), refunds).inventory is None:
             self.refund_space_message(session)
             return
 
-        def confirm(option):
-            self.close_charging_interface(session)
-            owned_slot = self.find_staff(inv, staff)
-            if option != 1 or owned_slot is None:
+        def confirm(owned_slot, option):
+            if option != 1:
                 return
-            if not refund_resources(inv, self.server, refunds):
+            if not inv_add_all(inv, self.server, refunds):
                 self.refund_space_message(session)
                 return
             updated = self.with_charges(staff, 0)
             inv[owned_slot] = updated
             self.refresh(session, inv)
-            self.item_statement(session, updated, "You uncharge your warped sceptre, regaining "
-                                f"{amount * 2:,} chaos runes and {amount * 5:,} earth runes in the process.")
+            text = (f"You uncharge your warped sceptre, regaining {amount * 2:,} chaos runes "
+                    f"and {amount * 5:,} earth runes in the process.")
+            item_statement(session, updated[0], text, announce=False, busy=True)
 
-        self.close_charging_interface(session)
-        choice_dialog(session, "Fully uncharge your warped sceptre?", ("Yes.", "No."), confirm)
-        self.mark_interface_busy(session, "pending_choice_input")
-
-    @staticmethod
-    def find_staff(inv, staff):
-        return next((slot for slot, item in enumerate(inv) if item is staff), None)
+        held_choice_dialog(session, staff, "Fully uncharge your warped sceptre?", ("Yes.", "No."), confirm, busy=True)
 
     @staticmethod
     def refund_space_message(session):
@@ -170,30 +151,6 @@ class WarpedSceptre(PoweredStaff):
         inv_send(session, inv)
         inv_send(session, session.worn)
         self.sync_worn_charges(session)
-
-    def item_statement(self, session, item, text):
-        item_statement(session, item[0], text, lambda: self.close_charging_interface(session), announce=False)
-        self.mark_interface_busy(session, "pending_item_statement")
-
-    @staticmethod
-    def mark_interface_busy(session, pending_attr):
-        session.warped_sceptre_interface = (pending_attr, getattr(session, pending_attr))
-        session.varps.set_varbit(BUSY_VARBIT, 1)
-        _flush_varps(session)
-
-    @staticmethod
-    def close_charging_interface(session, **_):
-        interface = getattr(session, "warped_sceptre_interface", None)
-        if interface is None:
-            return
-        session.warped_sceptre_interface = None
-        pending_attr, pending = interface
-        if getattr(session, pending_attr) is pending:
-            setattr(session, pending_attr, None)
-            if pending_attr == "pending_count_input":
-                _send(session, *trigger_on_dialog_abort(), "abort warped sceptre prompt")
-        session.varps.set_varbit(BUSY_VARBIT, 0)
-        _flush_varps(session)
 
 
 class WarpedSceptrePlugin(PluginScript):
@@ -210,5 +167,3 @@ class WarpedSceptrePlugin(PluginScript):
         on_op_held(bus, 5, CHARGED, sceptre.uncharge)
         on_wearpos_change(bus, sceptre.sync_worn_charges)
         on_player_login(bus, sceptre.sync_worn_charges)
-        on_player_logout(bus, sceptre.close_charging_interface)
-        bus.subscribe_unbound("dialog_close", sceptre.close_charging_interface)

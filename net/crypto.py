@@ -4,82 +4,16 @@ Cryptographic primitives for the offline game server.
 - ISAAC stream cipher
 - XTEA block cipher decrypt
 """
-import os
-import struct
-from pathlib import Path
-from cryptography.hazmat.primitives.asymmetric import rsa, padding
-from cryptography.hazmat.primitives.asymmetric.rsa import (
-    RSAPrivateKey,
-    generate_private_key,
-)
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.backends import default_backend
 import logging
+import struct
+
+from net.rsa import (
+    CLIENT_KEY_LENGTH, PUBLIC_EXPONENT, RSAPrivateKey, generate_rsa_keypair,
+    get_modulus_hex, load_or_generate_rsa_key, load_rsa_key, rsa_decrypt_raw,
+    save_rsa_key,
+)
 
 logger = logging.getLogger("rsprox.crypto")
-
-# RS uses 0x10001 as the public exponent
-PUBLIC_EXPONENT = 0x10001
-# The RS client uses 1008-bit keys, but the `cryptography` library requires
-# minimum 1024 bits. We generate 1024 and truncate the modulus hex when patching
-# the binary (the patcher handles length matching).
-CLIENT_KEY_LENGTH = 1024
-
-
-def generate_rsa_keypair(bits: int = CLIENT_KEY_LENGTH) -> RSAPrivateKey:
-    """Generate an RSA keypair of the given bit length."""
-    return generate_private_key(
-        public_exponent=PUBLIC_EXPONENT,
-        key_size=bits,
-        backend=default_backend(),
-    )
-
-
-def save_rsa_key(key: RSAPrivateKey, path: Path):
-    """Save RSA private key in PEM format."""
-    pem = key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    )
-    path.write_bytes(pem)
-
-
-def load_rsa_key(path: Path) -> RSAPrivateKey:
-    """Load RSA private key from PEM file."""
-    pem = path.read_bytes()
-    return serialization.load_pem_private_key(pem, password=None, backend=default_backend())
-
-
-def load_or_generate_rsa_key(path: Path) -> RSAPrivateKey:
-    """Load existing RSA key or generate and save a new one."""
-    if path.exists():
-        return load_rsa_key(path)
-    key = generate_rsa_keypair()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    save_rsa_key(key, path)
-    return key
-
-
-def get_modulus_hex(key: RSAPrivateKey) -> str:
-    """Get the RSA modulus as a lowercase hex string."""
-    pub = key.public_key().public_numbers()
-    return format(pub.n, "x")
-
-
-def rsa_decrypt_raw(ciphertext: bytes, key: RSAPrivateKey) -> bytes:
-    """
-    Raw RSA decryption (no padding) — the way RS does it.
-    ciphertext is treated as a big-endian integer, raised to d mod n.
-    """
-    priv = key.private_numbers()
-    c = int.from_bytes(ciphertext, "big")
-    n = priv.public_numbers.n
-    d = priv.d
-    m = pow(c, d, n)
-    # Convert back to bytes, sized to key length
-    byte_len = (n.bit_length() + 7) // 8
-    return m.to_bytes(byte_len, "big").lstrip(b"\x00")
 
 
 # ---------------------------------------------------------------------------

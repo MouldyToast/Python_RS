@@ -1,27 +1,19 @@
 """Revision-243 incinerator grants and confirmation, through real input dispatch."""
-from pathlib import Path
-from types import SimpleNamespace
-import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from api.bank import bank_storage
-from api.parsers.dumps_loader import DumpsLoader
-from api.parsers.entity_defs import _parse_config_dump
-from api.player.player import Player
-from api.player_output.dialogs import PAUSEBUTTON_HANDLERS
-from api.player_output.interfaces import IfEvent, InterfaceState
+from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
-from api.script import script_dsl
 from content.interfaces.bank import bank_item_ops
 from content.interfaces.bank import bank_worn
-from content.interfaces.bank import bank
 from engine.events.event_bus import EventBus
-from engine.game.inv import INV_BANK, INV_WORN, _get_inv, get_inv
+from engine.game.inv import INV_BANK
 from engine.game.item import item_stack, item_meta
-from engine.game.varbits import PlayerVarps, VarbitStore
 from engine.process.player_input_process import PlayerInputProcess
+from net import interface_output
 from net.protocol import encode_if_set_events, encode_inv_partial, encode_varp
 from net.state_codecs import encode_inv_full
+from tests.bank_fixture import BankGridTestCase
 
 FILLER = (20594, 1)
 COINS = (995, 17)
@@ -34,69 +26,16 @@ TOGGLE = (12, 130)
 SHOW_VARBIT = 5102
 
 
-class BankIncineratorTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(__file__).resolve().parents[1] / "data/osrs-dumps"
-        cls.loader = DumpsLoader(root).load()
-        objs = _parse_config_dump(root / "config/dump.obj")
-        cls.server = SimpleNamespace(
-            entity_defs=SimpleNamespace(objs=objs, objs_by_sym={
-                obj.sym_name: obj for obj in objs.values() if obj.sym_name}),
-            combat_system=None,
-        )
-        cls.store = VarbitStore()
-        cls.store.load_names(root)
-        by_name = {name: id for id, name in cls.store.varp_names.items()}
-        for id, definition in _parse_config_dump(root / "config/dump.varbit").items():
-            raw = definition.raw
-            if raw.get("basevar") in by_name and "startbit" in raw and "endbit" in raw:
-                cls.store.defs[id] = (by_name[raw["basevar"]], int(raw["startbit"]),
-                                      int(raw["endbit"]))
-
+class BankIncineratorTests(BankGridTestCase):
     def setUp(self):
-        self.enterContext(patch.object(script_dsl, "_resolver", None))
-        self.enterContext(patch.dict(PAUSEBUTTON_HANDLERS))
-        script_dsl.init_resolver(self.loader, None)
-        self.bus = EventBus()
-        self.server = SimpleNamespace(**vars(self.__class__.server), bus=self.bus)
-        bank.BankOpenScript().startup(self.bus, self.server)
-        self.input = SimpleNamespace(bus=self.bus, dumps_loader=self.loader)
-        self.player = Player(username="IncineratorTester", varps=PlayerVarps(self.store))
-        self.player.bank_capacity = 62
-        self.player.ui = InterfaceState()
-        self.player.current_toplevel = 161
-        self.output = []
-        self.player.packet_writer = Mock()
-        self.player.packet_writer.send_raw.side_effect = (
-            lambda prot, payload, context: self.output.append((prot, bytes(payload))) or b""
-        )
-        self.player.writer = Mock()
-        self.bank = get_inv(self.player, INV_BANK)
-        self.backpack = _get_inv(self.player)
-        self.worn = get_inv(self.player, INV_WORN)
+        super().setUp()
         self.seed([COINS], [])
 
-    def seed(self, entries, sizes, selected=0, capacity=62):
-        self.bank[:] = entries + [None] * (self.bank.size - len(entries))
-        for tab in range(1, 10):
-            bank_storage.set_tab_size(self.player, tab, sizes[tab - 1] if tab <= len(sizes) else 0)
-        self.player.bank_capacity = capacity
-        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, selected)
-        bank.open_bank(self.player, self.server)
-        _flush_varps(self.player)
-        self.open_output = list(self.output)
-        self.output.clear()
-
-    def click(self, comp, op=1, sub=-1):
-        self.assertTrue(self.bus.contains("if_button", (comp[0] << 16) | comp[1]))
-        PlayerInputProcess._handle_if_button(self.input, self.player, *comp, op, sub)
-
     def drag(self, slot):
-        PlayerInputProcess._handle_if_buttond(self.input, self.player, dict(
+        PlayerInputProcess._handle_component_pair(self.input, self.player, dict(
             sel_interface=GRID[0], sel_component=GRID[1], sel_sub=slot,
             sel_obj=self.bank[slot][0], tgt_interface=TARGET[0],
-            tgt_component=TARGET[1], tgt_sub=-1, tgt_obj=-1))
+            tgt_component=TARGET[1], tgt_sub=-1, tgt_obj=-1), "if_drag")
 
     def assert_contents(self, entries, sizes=()):
         self.assertEqual(list(self.bank)[:len(entries)], entries)
@@ -118,16 +57,15 @@ class BankIncineratorTests(unittest.TestCase):
         self.drag(0)
         self.assert_contents([COINS])
         self.assertEqual(self.output, [])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
 
     def test_confirmation_removes_whole_stack_at_offset_and_preserves_metadata(self):
         charged = item_stack(1323, 1, {"charges": 7})
         self.seed([charged, COINS, SHARK], [])
         self.backpack[0] = (379, 1)
         self.worn[3] = (1277, 1)
-        pending = Mock()
-        self.player.pending_count_input = pending
-        # IF_BUTTONX's obj is not used by the existing normal button route.
+        callback = Mock()
+        self.start_count(callback)
         PlayerInputProcess._handle_if_button(
             self.input, self.player, *CONFIRM, 1, 2, obj=COINS[0])
         self.assert_contents([charged, SHARK])
@@ -135,9 +73,10 @@ class BankIncineratorTests(unittest.TestCase):
         self.assertEqual(item_meta(self.bank[0]), {"charges": 7})
         self.assertEqual(self.backpack[0], (379, 1))
         self.assertEqual(self.worn[3], (1277, 1))
-        self.assertEqual(self.output, [encode_inv_partial(INV_BANK, self.bank, [1, 2])[:2]])
-        self.assertIs(self.player.pending_count_input, pending)
-        pending.assert_not_called()
+        self.assertEqual(self.output, [encode_inv_partial(INV_BANK, self.bank, [1, 2])[:2],
+                                       interface_output.trigger_on_dialog_abort()])
+        self.assertIsNone(self.player.pending_input)
+        callback.assert_not_called()
 
     def test_empty_numbered_tab_compacts_and_resets_selection(self):
         self.seed([COINS, SHARK, (379, 1)], [1, 1], selected=2)
@@ -159,15 +98,15 @@ class BankIncineratorTests(unittest.TestCase):
         self.click(CONFIRM, sub=1)
         self.assert_contents([PLACEHOLDER, COINS], [1])
         self.assertEqual(self.output, [])
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
 
-    def test_missing_slot_resends_bank_without_mutation(self):
-        for sub in (-1, 0, 2, self.bank.size + 1):
-            with self.subTest(sub=sub):
-                self.click(CONFIRM, sub=sub)
-                self.assert_contents([COINS])
-                self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
-                self.output.clear()
+    def test_only_granted_empty_slots_resend_the_bank(self):
+        for sub in (-1, 0, self.bank.size + 1):
+            self.click(CONFIRM, sub=sub)
+            self.assertEqual(self.output, [])
+        self.click(CONFIRM, sub=2)
+        self.assert_contents([COINS])
+        self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
 
     def test_final_confirm_subcomponent_maps_to_final_bank_slot(self):
         self.seed([FILLER] * (self.bank.size - 1) + [COINS], [], capacity=self.bank.size)

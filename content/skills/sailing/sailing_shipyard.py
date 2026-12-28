@@ -1,65 +1,43 @@
-"""
-content/skills/sailing/sailing_shipyard.py — Shipyard (boat customise) handler.
-
-Entry: OPNPC4 on a shipwright NPC → boat selection modal (IF 934) →
-teleport to the shipyard area where the boat is displayed as a static
-world entity for inspection/upgrades.
-
-This is a separate path from gangplank boarding.  Key differences:
-  - No boarding varbits (19136, 19104) — the player is NOT "aboard"
-  - No BoatState / kinematics — the boat is a static display
-  - Sidepanel opens in shipyard mode (varbit 19173=1)
-  - Deck locs use reduced opflags (helm/cargo = op5 only, sails = none)
-  - Ambient sound locs differ (dock environment, not open ocean)
-
-Capture source: boat_customise_teleport.txt (rev-239, Port Sarim)
-
-Install: content/skills/sailing/sailing_shipyard.py
-
-Schematic unlock gates are the packed CS2 9078 rows; learned through Read.
-"""
-
 import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import partial
 
-from net.protocol import encode_if_open_sub
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import (
-    on_op_npc, on_op_held, on_if_button_id, on_if_buttonx_id, on_if_close_id, on_player_logout,
+    modal_open, on_if_script_trigger, on_inventory_button, on_modal_button,
+    on_npc_dialogue, on_op_held, on_op_loc, on_op_npc, on_player_logout,
 )
 from api.player_output.ui_api import (
-    run_client_script, if_open_main_modal,
-    if_open_main_side_pair, mes,
+    has_chat_dialog, run_client_script, if_open_main_modal, interface_inv_init, shop_main_init,
+    if_open_main_side_pair, if_set_events, mes,
 )
 from api.player_output.interfaces import IfEvent
-from engine.game.player_queue import queue_action, delay
-from engine.game.movement import telejump
+from engine.game.player_queue import cancel_action, clear_timer, has_action, is_delayed, queue_action, set_timer
+from engine.game.movement import action_position, run_movement, telejump
 from engine.game.inv import get_inv, inv_send, inv_count, inv_remove, INV_INVENTORY
-from api.instances.instance_region import get_region_manager
+from api.instances.instance_region import InstanceRegion, get_region_manager
 from api.instances.placement_edit import PlacementEdit
 from api.mechanics.owned_slots import SlotRefusal, plan_owned_slot
 from api.mechanics.service_payment import pay_service_fee
 from api.skills.build_requirements import BuildRefusal
 from api.skills.recipe_unlocks import LearnResult, learn_from_item
-from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME
+from api.sailing.boat_lifecycle import open_boat_selection
+from api.sailing.boat_shop import BOAT_SHOP_ROW, SHIPYARD_SUPPLY_NAME, BoatStock
 from api.sailing.workbench_definitions import has_build_tools
-from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID
+from api.sailing.dock_definitions import DOCK_BY_SHIPWRIGHT_ID, DockDef
 from api.sailing.sailing_state import (
     BOAT_SLOT_COUNT, _SLOT_FACILITIES_UNALT, _SLOT_OWNED, _SLOT_TYPE,
     BoatLocation, boat_slot_varbit, boat_type_for_slot, current_boat_hp, get_sailing_state,
     hotspot_varbit, owns_slot, previous_boat_slot,
     saved_boat_name, set_saved_boat_name, store_boat_hp, sync_boarded_boat_name, sync_boat_hp,
 )
-from api.stats.stats import STAT_SAILING, xp_for_level
-from content.skills.sailing.sailing_sidepanel import set_sidepanel_events
+from api.stats.stats import STAT_SAILING, base_level
+from content.skills.sailing.sailing_sidepanel import open_sidepanel, restore_combat_tab, set_sidepanel_events
 
 from content.skills.sailing.sailing_defs import (
-    # Struct lookups
-    resolve_boat_type,
-    # Interfaces / components (shared with gangplank)
-    IF_SIDEPANEL, IF_FADE_OVERLAY,
-    COMP_FADE_MESSAGE, COMP_HPBAR_HP, COMP_HPBAR_CONTAINER,
-    SLOT_SIDE0, SLOT_STONE0, SLOT_OVERLAY_ATMO,
+    BoatTypeDef, resolve_boat_type,
     # Varbits — sidepanel stats (shared)
     VB_SIDEPANEL_VISIBLE, VB_SIDEPANEL_TABS,
     VB_SIDEPANEL_HP_MAX, VB_SIDEPANEL_HP,
@@ -81,11 +59,10 @@ from content.skills.sailing.sailing_defs import (
     VP_SIDEPANEL_HEAVY_RANGE, VP_SIDEPANEL_STD_RANGE,
     VP_SIDEPANEL_LIGHT_RANGE,
     # Clientscripts
-    CS2_FADE_OVERLAY, CS2_CC_DELETEALL, CS2_SCRIPT8776,
+    CS2_SCRIPT8776,
     CS2_SIDEBUTTON_SWITCH, CS2_PVP_COMBAT_RANGE,
     CS2_MUSIC_TAB_INIT, CS2_CAMERA_ZOOM,
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
-    IF_COMBAT_INTERFACE,
     # Deck loc struct
     DeckLoc,
 )
@@ -94,15 +71,16 @@ from api.player_output.output import _flush_varps
 from api.sailing.cargo import INV_CARGO_HOLD, cargo_capacity_of, fit_cargo_into
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_part_definitions import (
-    clear_cosmetic_sidepanel, part_varbit, sync_cosmetic_sidepanel,
+    SailingBoatParts, clear_cosmetic_sidepanel, part_varbit, sync_cosmetic_sidepanel,
 )
 from api.sailing.facility_definitions import initialize_facilities, sync_facility_sidepanel
 from api.sailing.sailing_ui_helpers import (
-    _pkt, _set_varbit, _set_varp, _if_sethide, _if_settext,
-    _minimap_toggle, _play_music, _if_setevents, supplemental_defence_varps,
+    _pkt, _set_varbit, _set_varp, work_fade,
+    _play_music, supplemental_defence_varps, travel_fade,
 )
 
 logger = logging.getLogger("rsprox.sailing.shipyard")
+_FACILITY_EDIT = "shipyard_facility_edit"
 
 # ═══════════════════════════════════════════════════════════════════
 # CONSTANTS — from capture (boat_customise_teleport.txt)
@@ -161,32 +139,24 @@ SHIPYARD_BOAT_FINE_Z        = 2724 * 128         # 348672
 SHIPYARD_BOAT_LEVEL         = 0
 SHIPYARD_BOAT_ANGLE         = 1536               # East
 
-# -- Schematics table (customisation interface trigger) --
-LOC_SHIPYARD_SCHEMATICS     = 59718
-
-# -- Customisation interface (IF 939) --
-IF_CUSTOMISATION            = refs.interfaces.sailing_customisation
-COMP_CUST_FACILITY_CLICKS   = refs.components.sailing_customisation_facility_click_layer    # facility_click_layer
-CS2_CUSTOMISATION_INIT      = refs.client_scripts.sailing_customisation_init
-
-# -- Customisation varps --
-VP_CUST_BOAT                = refs.varps.sailing_boat_customisation_boat         # boat type dbrow or -1
-VB_CUST_BOAT_SLOT           = refs.varbits.sailing_boat_customisation_boat_slot        # boat slot (1-5) or 0
-VB_CUST_TYPE                = refs.varbits.sailing_boat_customisation_type        # 0=schematics, 1=hotspot
-VB_CUST_HOTSPOT_ID          = refs.varbits.sailing_boat_customisation_hotspot_id        # hotspot index (0-12) or 0
+LOC_SHIPYARD_SCHEMATICS = 59718
+IF_CUSTOMISATION = refs.interfaces.sailing_customisation
+COMP_CUST_FACILITY_CLICKS = refs.components.sailing_customisation_facility_click_layer
+CS2_CUSTOMISATION_INIT = refs.client_scripts.sailing_customisation_init
+VP_CUST_BOAT = refs.varps.sailing_boat_customisation_boat
+VB_CUST_BOAT_SLOT = refs.varbits.sailing_boat_customisation_boat_slot
+VB_CUST_TYPE = refs.varbits.sailing_boat_customisation_type
+VB_CUST_HOTSPOT_ID = refs.varbits.sailing_boat_customisation_hotspot_id
 
 # -- Shipyard manager (shop + repair) --
 NPC_SHIPYARD_MANAGER        = 15351
 NPC_SHIPYARD_MANAGER_VIS    = 15352        # multinpc variant
 
 # Shop
-IF_SHOPMAIN = refs.interfaces.shopmain
-IF_SHOPSIDE = refs.interfaces.shopside
+SUPPLY_SHOP = (refs.interfaces.shopmain, refs.interfaces.shopside)
+SUPPLY_REFRESH = "shipyard_supply_refresh"
 COMP_SHOP_ITEMS = refs.components.shopmain_items
 COMP_SHOPSIDE_ITEMS = refs.components.shopside_items
-CS2_SHOP_MAIN_INIT = refs.client_scripts.shop_main_init
-CS2_INV_INIT = refs.client_scripts.interface_inv_init
-# TSPS ShopManager quantity mode; component/varbit names verified in rev243 symbols.
 VB_SHOP_QUANTITY = refs.varbits.shop_quantity
 SHOP_QUANTITY_BUTTONS = (
     refs.components.shopmain_value, refs.components.shopmain_quantity1,
@@ -204,33 +174,15 @@ SYNTH_REPAIR_1              = 2104
 SYNTH_REPAIR_2              = 2103
 SYNTH_REPAIR_2_DELAY        = 15
 
-# -- Omnishop (boat purchase — OPNPC3 on shipwright) --
-IF_OMNISHOP_MAIN            = refs.interfaces.omnishop_main           # omnishop_main
-IF_OMNISHOP_SIDE            = refs.interfaces.omnishop_side           # omnishop_side
+BOAT_SHOP = (refs.interfaces.omnishop_main, refs.interfaces.omnishop_side)
+BOAT_LIST = refs.components.omnishop_main_list
+BOAT_ROW_STRIDE = 12
+BOAT_BUY_BUTTONS = (
+    refs.components.omnishop_main_button_1, refs.components.omnishop_main_button_2,
+    refs.components.omnishop_main_button_3, refs.components.omnishop_main_button_4,
+)
+SHOP_EVENTS = IfEvent.Op1 | IfEvent.Op2 | IfEvent.Op3 | IfEvent.Op4 | IfEvent.Op5 | IfEvent.Op10
 
-# Rev-239 component IDs (osrs-dumps/symbols/component.sym)
-COMP_OMNISHOP_LIST          = 34            # omnishop_main:list
-COMP_OMNISHOP_BUTTON_1      = 22            # omnishop_main:button_1
-COMP_OMNISHOP_BUTTON_2      = 23            # omnishop_main:button_2
-COMP_OMNISHOP_BUTTON_3      = 24            # omnishop_main:button_3
-COMP_OMNISHOP_BUTTON_4      = 25            # omnishop_main:button_4
-COMP_OMNISHOP_DROPDOWN      = 37            # omnishop_main:dropdown_content
-COMP_SIDE_ITEMS             = refs.components.omnishop_side_items.child             # omnishop_side:items
-COMP_SIDE_INFO_LAYER        = refs.components.omnishop_side_info_layer.child             # omnishop_side:info_layer
-
-# Omnishop clientscripts (rev-239)
-CS2_OMNISHOP_MAIN_INIT      = refs.client_scripts.omnishop_main_init          # omnishop_main_init(dbrow, inv, dbrow)
-CS2_OMNISHOP_SIDE_INIT      = refs.client_scripts.omnishop_side_init          # omnishop_side_init(dbrow)
-CS2_OMNISHOP_INFO_SETUP     = refs.client_scripts.omnishop_main_info_setup          # omnishop_main_info_setup
-                                            # (dbrow, inv, stock, 0, 0, -1, desc, bool)
-
-# Omnishop varps
-VP_OMNISHOP_SELECTED_ID     = refs.varps.omnishop_selected_id          # omnishop_selected_id
-VP_OMNISHOP_SELECTED_SIDE   = refs.varps.omnishop_selected_side_id          # omnishop_selected_side_id
-VP_OMNISHOP_FILTER          = refs.varps.omnishop_filter          # omnishop_filter
-VP_OMNISHOP_LASTSHOP        = refs.varps.omnishop_lastshop          # omnishop_lastshop
-
-# Descriptive notes are authored separately from the packed stock values.
 _BOAT_SHOP_NOTES = {
     0: "A basic raft. It's not much, but it floats.",
     1: "Comes with a pre-built basic cargo hold.",
@@ -252,10 +204,6 @@ def _boat_stock_description(entry):
     return "<br>".join(fields)
 
 
-def _boat_stock(session):
-    return getattr(session, "_boat_shop_stock", ())
-
-
 OBJ_COINS                   = 995
 SYNTH_READ_SCHEMATIC         = 2655
 
@@ -264,92 +212,48 @@ SEQ_BUILD                   = 3676         # human_poh_build
 SEQ_REMOVE                  = 3685         # human_throw_away
 SYNTH_REMOVE                = 10753
 
-# Supplemental ownership limits, not part of the packed stock price.
-# TSPS 62775a1694d0 BoatShop.Sailing.js slotsFor checks base levels.
 _BOAT_SLOT_LEVELS = (1, 15, 50, 78, 91)
 
 
-def _max_boats(sailing_xp):
-    return sum(sailing_xp >= xp_for_level(level) * 100 for level in _BOAT_SLOT_LEVELS)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 1: OPNPC4 — open boat selection
-# ═══════════════════════════════════════════════════════════════════
-
 def _handle_shipwright_customise(session, info, server, npc=None):
-    """OPNPC4 on a shipwright NPC.  Opens the boat selection modal via
-    api.sailing.boat_lifecycle (IF 934 single owner);
-    _shipyard_boat_selected continues when the player picks a slot."""
-    npc_id = getattr(npc, "type_id", 0) if npc else 0
-    dock = DOCK_BY_SHIPWRIGHT_ID.get(npc_id)
-    if dock is None:
-        logger.warning(f"[{session.username}] Shipwright customise: "
-                       f"unknown NPC {npc_id}")
+    dock = DOCK_BY_SHIPWRIGHT_ID.get(getattr(npc, "type_id", None))
+    if dock is None or getattr(session, "_shipyard_active", False):
         return
-
-    # Already in shipyard? Ignore.
-    if getattr(session, "_shipyard_active", False):
-        return
-
-    from api.sailing.boat_lifecycle import open_boat_selection
-    open_boat_selection(session, dock, server, purpose="shipyard")
-
-    logger.info(f"[{session.username}] SHIPYARD: boat selection opened, "
-                f"dock={dock.name}")
+    open_boat_selection(session, dock, server, _shipyard_boat_selected, purpose="shipyard")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 2: boat selected — purpose callback from api.sailing.boat_lifecycle
-# ═══════════════════════════════════════════════════════════════════
+def _shipyard_boat_selected(session, dock, data_slot, server, *, restore_minimap=None):
+    def eligible():
+        boat = get_sailing_state(session).boats.get(data_slot)
+        return (not getattr(session, "_shipyard_active", False)
+                and getattr(session, "worldentity_ride", None) is None
+                and owns_slot(session, data_slot)
+                and (boat is None or boat.location.docked_at(dock)))
 
-def _shipyard_boat_selected(session, dock, data_slot, server):
-    """Shipyard purpose callback (the IF 934 single owner is
-    api.sailing.boat_lifecycle). The api has already done the common
-    selection teardown — inv stops, selection varbits zeroed, minimap
-    2, input restored, modal closed — so continue with the shipyard
-    part: fade out and queue the teleport tick.
+    def visit(player):
+        with travel_fade(player, busy=True, restore_minimap=restore_minimap):
+            yield 1
+            if not eligible():
+                mes(player, "You can't choose that boat at the moment.")
+                return
+            player._shipyard_boat_type = boat_type_for_slot(player, data_slot, dock)
+            player._shipyard_boat_slot = data_slot
+            player._shipyard_dock = dock
+            player._shipyard_return_coords = player.cur_x, player.cur_z, player.cur_level
+            try:
+                _shipyard_teleport(player, server)
+                yield 1
+            finally:
+                if not getattr(player, "_shipyard_active", False):
+                    _forget_shipyard_visit(player)
+        _play_music(player, MIDI_SHIPYARD)
+        run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    Shipyard session state is set HERE, on an actual selection — never
-    at OPNPC4 time — so an abandoned modal leaves nothing behind (the
-    old `_shipyard_selection_pending` gate and its stale-attr hijack
-    of gangplank selections are gone)."""
-    boat = get_sailing_state(session).boats.get(data_slot)
-    if (getattr(session, "worldentity_ride", None) is not None
-            or not owns_slot(session, data_slot)
-            or (boat is not None and not boat.location.docked_at(dock))):
+    if eligible():
+        run_movement(session, 3, visit)
+    else:
         mes(session, "You can't choose that boat at the moment.")
-        return
 
-    logger.info(f"[{session.username}] SHIPYARD: boat {data_slot} "
-                f"selected")
-
-    session._shipyard_dock = dock
-    # TSPS 62775a1694d0 Shipyard.Sailing.js enterShipyard/beginVisit stores
-    # the player's standing tile for the lifetime of the visit.
-    session._shipyard_return_coords = (session.cur_x, session.cur_z, session.cur_level)
-    session._shipyard_boat_slot = data_slot
-    session._shipyard_boat_type = boat_type_for_slot(session, data_slot, dock)
-
-    # Fade to black — shared sailing UI helper (api layer)
-    from api.sailing.sailing_ui_helpers import _fade_to_black
-    _fade_to_black(session)
-
-    # Busy
-    _set_varbit(session, VB_BUSY, 1)
-    _flush_varps(session)
-
-    # Block input and schedule teleport
-    delay(session, 3)
-
-    def _do_teleport(s):
-        _shipyard_teleport(s, server)
-    queue_action(session, 1, _do_teleport)
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 3: SHIPYARD TELEPORT — the main tick
-# ═══════════════════════════════════════════════════════════════════
 
 def _shipyard_teleport(session, server):
     """Main shipyard tick: set varbits, teleport, spawn WE, open UI."""
@@ -419,28 +323,9 @@ def _shipyard_teleport(session, server):
     session.build_center_x = SHIPYARD_PLAYER_X
     session.build_center_z = SHIPYARD_PLAYER_Z
     session.pending_root_rebuild = (SHIPYARD_PLAYER_X, SHIPYARD_PLAYER_Z)
-    # The bypass also skips the SERVER-side map/collision load the
-    # processor would have done (load_area in
-    # player_build_area_processor). Without it the shipyard area's
-    # collision zones stay unallocated (-1 = fully blocked) on a
-    # fresh server boot and every loc here is unreachable — masked
-    # until now by zones left loaded from logins inside the area.
-    # Idempotent: already-loaded mapsquares are skipped.
-    _ml = getattr(server, "map_loader", None)
-    if _ml is not None:
-        _ml.load_area(SHIPYARD_PLAYER_X, SHIPYARD_PLAYER_Z, radius=80)
-
-    # ── C. Schedule arrival FIRST — must fire even if WE prep fails
     session._shipyard_active = True
-    queue_action(session, 1, _shipyard_arrive)
+    session.we_exit_cleanup = _leave_preview
 
-    # ── D1. Despawn moored boat + reset tracker ──
-    # The moored boat from a previous sailing session must be fully
-    # cleaned up: unregistered from the live-boat registry AND removed
-    # from the player's we_tracker. Without the tracker reset, the
-    # stale index stays in tracker.order; next tick's select_boats
-    # queues a pending_removal whose count-trim kills the shipyard
-    # entity along with the stale entry.
     from api.sailing.boarding import despawn_moored_boat
     despawn_moored_boat(session)
     from net.worldentity_info import reset_tracker
@@ -451,85 +336,45 @@ def _shipyard_teleport(session, server):
         _prepare_shipyard_entity(session, boat_type, server.sailing_content.facilities,
                                  world_entity_types=getattr(server, "world_entity_types", None))
     except Exception:
-        logger.exception(f"[{session.username}] SHIPYARD: WE prep failed")
+        _release_shipyard_region(session)
+        session.worldentity_ride = None
+        session._shipyard_we_index = None
+        session._shipyard_scene = None
+        logger.exception("Shipyard preview failed for %s", session.username)
 
     # ── E. Script8776 + sidepanel ────────────────────────────────
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-    _open_sidepanel(session)
+    open_sidepanel(session, preview=True)
     logger.info(f"[{session.username}] SHIPYARD: teleported to "
                 f"({SHIPYARD_PLAYER_X},{SHIPYARD_PLAYER_Z}), "
                 f"WE prepared")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# WORLD ENTITY — static display boat at shipyard
-# ═══════════════════════════════════════════════════════════════════
-
 def _prepare_shipyard_entity(session, boat_type, facility_definitions, *, world_entity_types=None):
-    """Prepare the world entity for the shipyard display.
-    Same template zone as boarding but NO BoatState / kinematics."""
-    from api.sailing.boat_scene import (
-        next_we_index as _next_we_index,
-        alloc_boat_instance as _alloc_boat_instance,
-    )
-    from api.sailing.boat_scene import make_zone_lookup
+    from api.sailing.boat_scene import make_zone_lookup, next_we_index, pending_deck
     from api.instances.world_entity_scene import WorldEntityScene
     from net.npc_codecs import encode_npc_info_we_add
 
     scene = WorldEntityScene.resolve(boat_type.we_type_id, boat_type.subscene_size, world_entity_types)
-    region = _alloc_boat_instance(boat_type)
-    session._shipyard_region = region
-    session._shipyard_scene = scene
-    we_index = _next_we_index()
-    session._shipyard_we_index = we_index
-
-    # Per-boat-type fine position: the boat faces East (angle 1536)
-    # so its length axis runs along Z; bigger boats take a southward
-    # offset so the bow doesn't clip dock structures (handoff 2d).
     dx, dz = boat_type.shipyard_fine_offset
     fine_x = SHIPYARD_BOAT_FINE_X + dx
     fine_z = SHIPYARD_BOAT_FINE_Z + dz
+    slot = getattr(session, "_shipyard_boat_slot", 1)
+    with pending_deck(boat_type) as region:
+        index = next_we_index()
+        info = scene.local_add(index, fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
+                               session.build_center_x, session.build_center_z)
+        rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
+        hp_x, hp_z, _ = boat_type.hp_npc_pos
+        npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
+        zones = _build_shipyard_deck_locs(region, boat_type, session, slot, facility_definitions)
+        session.player_info_state._we_pending = info, rebuild, index, npc, zones
 
-    # Set worldentity_ride so the tick builder emits the entity
-    session.worldentity_ride = (we_index,
-                                fine_x >> 7,
-                                fine_z >> 7,
-                                SHIPYARD_BOAT_LEVEL)
-
-    # WE INFO ADD payload
-    we_info = scene.local_add(
-        we_index,
-        fine_x, fine_z, SHIPYARD_BOAT_LEVEL, SHIPYARD_BOAT_ANGLE,
-        session.build_center_x, session.build_center_z)
-
-    # REBUILD_WORLDENTITY payload
-    we_rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
-
-    # Boat HP NPC
-    hp_x, hp_z, _hp_lvl = boat_type.hp_npc_pos
-    we_npc = encode_npc_info_we_add(boat_type.hp_npc_index,
-                                    boat_type.hp_npc_id, hp_x, hp_z)
-
-    # Deck locs with SHIPYARD opflags + sound replacements
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    we_zone_packets = _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions)
-
-    # Store on player_info_state for the tick builder
-    session.player_info_state._we_pending = (we_info, we_rebuild,
-                                             we_index, we_npc,
-                                             we_zone_packets)
-
-    # Fire-and-forget WE (capture-proven, boat_customise_teleport.txt):
-    # the one-shot _we_pending places the entity and the client keeps
-    # it alive with no per-tick WE INFO. No seed_tracker / BoatState /
-    # register_live_boat — the shipyard display never enters the live
-    # sailing lifecycle.
-
-    logger.info(f"[{session.username}] SHIPYARD: WE index={we_index}, "
-                f"region base=({region.base_x},{region.base_z})")
+    session._shipyard_region = region
+    session._shipyard_scene = scene
+    session._shipyard_we_index = index
+    session.worldentity_ride = index, fine_x >> 7, fine_z >> 7, SHIPYARD_BOAT_LEVEL
 
 
 def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions):
@@ -557,99 +402,67 @@ def _build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_de
     return encode_zone_snapshot(region, locations, include_level_in_context=False)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# SIDEPANEL (identical to gangplank — reuses the same shape)
-# ═══════════════════════════════════════════════════════════════════
+@dataclass(frozen=True)
+class BoatCustomisation:
+    region: InstanceRegion
+    model: BoatTypeDef
+    slot: int
+    edit: PlacementEdit | None
 
-def _open_sidepanel(session):
-    """Open sailing_sidepanel (937) at side0 with all events."""
-    from api.player_output.ui_api import translate_target, _open_sub, SUB_OVERLAY
-
-    # Switch side tab indicator to tab 0
-    run_client_script(session, CS2_SIDEBUTTON_SWITCH, 0)
-
-    # Open sidepanel
-    dest_if, dest_child = translate_target(session, *SLOT_SIDE0)
-    _pkt(session, *encode_if_open_sub(IF_SIDEPANEL, dest_if, dest_child, SUB_OVERLAY),
-         f"IF_OPENSUB(sailing_sidepanel -> {dest_if}:{dest_child})")
-
-    # Tab button event on stone0
-    _if_setevents(session, *SLOT_STONE0, -1, -1, IfEvent.Op1)
-
-    # Sidepanel interactive events (same set as boarding capture)
-    set_sidepanel_events(session, getattr(session, "_shipyard_boat_type", None), preview=True)
+    def current(self, session, server):
+        if self.edit is not None:
+            return _facility_edit_current(session, self.edit, server)
+        return (getattr(session, "_shipyard_active", False)
+                and session._shipyard_region is self.region
+                and session._shipyard_boat_type is self.model
+                and session._shipyard_boat_slot == self.slot
+                and owns_slot(session, self.slot))
 
 
-# ═══════════════════════════════════════════════════════════════════
-# PHASE 4: ARRIVAL — fade back, music, minimap
-# ═══════════════════════════════════════════════════════════════════
+def _open_customisation(session, server, edit=None, *, busy=False):
+    model = getattr(session, "_shipyard_boat_type", None)
+    slot = getattr(session, "_shipyard_boat_slot", None)
+    region = getattr(session, "_shipyard_region", None)
+    if (model is None or region is None or has_action(session, _FACILITY_EDIT)
+            or not getattr(session, "logged_in", True) or is_delayed(session)):
+        return
+    view = BoatCustomisation(region, model, slot, edit)
 
-def _shipyard_arrive(session):
-    """Tick after teleport: minimap restore, busy clear, fade from
-    black, shipyard music."""
-    # Minimap + busy
-    _set_varbit(session, VB_MINIMAP_STATE, 0)
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
+    def current(player):
+        return view.current(player, server)
 
-    # Fade from black — shared sailing UI helper (api layer)
-    from api.sailing.sailing_ui_helpers import _fade_from_black
-    _fade_from_black(session)
-
-    # Shipyard music
-    _play_music(session, MIDI_SHIPYARD)
-    run_client_script(session, CS2_MUSIC_TAB_INIT)
-
-    _minimap_toggle(session, 0)
-
-    logger.info(f"[{session.username}] SHIPYARD: arrived, fade cleared")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# CUSTOMISATION INTERFACE — schematics table (loc 59718)
-# ═══════════════════════════════════════════════════════════════════
-
-def _open_customisation(session, boat_type, boat_slot, hotspot, cust_type, server):
-    """Open IF 939 with context varbits, events, and double CS2 init.
-
-    cust_type: 0 = schematics (full boat), 1 = hotspot (single slot).
-    All three open paths (placeholder click, schematics, replace)
-    route through here.
-    """
-    from api.player_output.interfaces import IfEvent
-
-    session._shipyard_pending_build = None
-    _set_varbit(session, VB_CUST_HOTSPOT_ID, hotspot)
-    _set_varp(session, VP_CUST_BOAT,
-              server.sailing_content.boats[BOAT_TYPE_IDS[boat_type.key]].row_id)
-    _set_varbit(session, VB_CUST_TYPE, cust_type)
-    _set_varbit(session, VB_CUST_BOAT_SLOT, boat_slot)
-    _flush_varps(session)
-
-    if_open_main_modal(session, IF_CUSTOMISATION)
-    run_client_script(session, CS2_CUSTOMISATION_INIT)
-
-    trigger = getattr(IfEvent, "IfScriptTrigger", 1 << 23)
-    options = tuple(h.options for h in server.sailing_content.facilities.hotspots_for(boat_type.key))
-    if cust_type == 1 and hotspot < len(options):
-        end = len(options[hotspot]) - 1
-    elif options:
-        end = max(len(hs) for hs in options) - 1
+    if not current(session):
+        return
+    content = server.sailing_content
+    type_id = BOAT_TYPE_IDS[model.key]
+    if edit is None:
+        slots = max(map(len, content.boat_parts[type_id].upgrades.values()))
     else:
-        end = 25
-    _if_setevents(session, *COMP_CUST_FACILITY_CLICKS, 0, end,
-                  IfEvent.Op1, trigger)
+        slots = len(content.facilities.get_hotspot(model.key, edit.index).options)
 
+    if_open_main_modal(session, IF_CUSTOMISATION, data=view, on_close=_clear_customisation,
+                       busy=busy, deferred_busy_if=current)
+    _set_varbit(session, VB_CUST_HOTSPOT_ID, edit.index if edit else 0)
+    _set_varp(session, VP_CUST_BOAT, content.boats[type_id].row_id)
+    _set_varbit(session, VB_CUST_TYPE, int(edit is not None))
+    _set_varbit(session, VB_CUST_BOAT_SLOT, slot)
+    _flush_varps(session)
     run_client_script(session, CS2_CUSTOMISATION_INIT)
+    if slots:
+        if_set_events(session, COMP_CUST_FACILITY_CLICKS, 0, slots - 1, IfEvent.Op1 | IfEvent.IfScriptTrigger)
+    run_client_script(session, CS2_CUSTOMISATION_INIT)
+
+
+def _clear_customisation(session):
+    _set_varbit(session, VB_CUST_TYPE, 0)
+    _set_varbit(session, VB_CUST_HOTSPOT_ID, 0)
+    _set_varbit(session, VB_CUST_BOAT_SLOT, 0)
+    _set_varp(session, VP_CUST_BOAT, -1)
+    if getattr(session, "logged_in", True):
+        _flush_varps(session)
 
 
 def _clicked_hotspot(session, info, server, op):
-    """Resolve a deck click against the owner's current preview and option.
-
-    TSPS ShipyardFacilities.Sailing.js clickedHotspot / BoatFacilities.Sailing.js
-    hotspotAt (62775a1694d0) use coordinates, not the first matching loc ID.
-    Revision 243 OPLOC supplies instance x/z; the player's plane supplies level.
-    """
     from api.sailing.boat_scene import hotspot_loc, instance_coord
 
     boat_type = getattr(session, "_shipyard_boat_type", None)
@@ -683,49 +496,9 @@ def _clicked_hotspot(session, info, server, op):
 
 
 def _handle_placeholder_click(session, info, server):
-    """OPLOC1 on the current empty hotspot opens its customisation modal."""
     edit = _clicked_hotspot(session, info, server, 1)
-    if edit is None:
-        return
-
-    _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
-
-    def _set_busy(s):
-        if (_facility_edit_current(s, edit, server)
-                and IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
-                and s.varps.get_varbit(VB_CUST_TYPE) == 1
-                and s.varps.get_varbit(VB_CUST_HOTSPOT_ID) == edit.index):
-            _set_varbit(s, VB_BUSY, 1)
-            _flush_varps(s)
-    queue_action(session, 1, _set_busy)
-
-    logger.info(f"[{session.username}] SHIPYARD: placeholder click "
-                f"hotspot={edit.index} (boat slot {edit.slot})")
-
-
-def _handle_schematics_open(session, info, server):
-    """OPLOC1 on sailing_shipyard_schematics (59718).
-    Opens the customisation interface (IF 939) as a modal."""
-    if not getattr(session, "_shipyard_active", False):
-        return
-
-    boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", 1)
-    if boat_type is None or not owns_slot(session, boat_slot):
-        return
-
-    _open_customisation(session, boat_type, boat_slot, 0, 0, server)
-
-    def _set_busy(s):
-        if (IF_CUSTOMISATION in getattr(s, "open_modal_ifaces", ())
-                and s.varps.get_varbit(VB_CUST_TYPE) == 0
-                and s.varps.get_varbit(VB_CUST_BOAT_SLOT) == boat_slot):
-            _set_varbit(s, VB_BUSY, 1)
-            _flush_varps(s)
-    queue_action(session, 1, _set_busy)
-
-    logger.info(f"[{session.username}] SHIPYARD: customisation "
-                f"interface opened (boat slot {boat_slot})")
+    if edit is not None:
+        _open_customisation(session, server, edit)
 
 
 def _read_schematic(session, slot, *, schematic, **_):
@@ -733,8 +506,7 @@ def _read_schematic(session, slot, *, schematic, **_):
     from api.player_output.output import _synth_sound
 
     if (session.varps.get_varbit(VB_BUSY) or getattr(session, "open_modal_ifaces", ())
-            or any(getattr(session, attr, None) is not None for attr in
-                   ("pending_head_dialogue", "pending_item_statement", "pending_choice_input", "pending_mesbox_callback"))):
+            or has_chat_dialog(session)):
         return
     backpack = get_inv(session, INV_INVENTORY)
     result = learn_from_item(backpack, slot, schematic.item_id, schematic.learned_varbit,
@@ -753,32 +525,15 @@ def _read_schematic(session, slot, *, schematic, **_):
                    "the schematic covers and then discard it.", announce=False)
 
 
-def _handle_customisation_close(session):
-    """IF_CLOSE handler for sailing_customisation (939).
-    Clears all four context varbits + busy.
-    Capture: open_hook_customising.txt tick 260."""
-    _set_varbit(session, VB_CUST_TYPE, 0)
-    _set_varbit(session, VB_CUST_HOTSPOT_ID, 0)
-    _set_varbit(session, VB_CUST_BOAT_SLOT, 0)
-    _set_varp(session, VP_CUST_BOAT, -1)
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
-
-    logger.info(f"[{session.username}] SHIPYARD: customisation "
-                f"interface closed")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# FACILITY BUILD — IF_SCRIPT_TRIGGER from 939:17
-# ═══════════════════════════════════════════════════════════════════
-
 def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
     region = getattr(session, "_shipyard_region", None)
     if (not getattr(session, "_shipyard_active", False) or region is None
             or getattr(session, "_shipyard_boat_type", None) is not boat_type
             or getattr(session, "_shipyard_boat_slot", None) != boat_slot
-            or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12
-            or server.sailing_content.facilities.get_hotspot(boat_type.key, hotspot) is None):
+            or not owns_slot(session, boat_slot) or not 0 <= hotspot <= 12):
+        return None
+    definition = server.sailing_content.facilities.get_hotspot(boat_type.key, hotspot)
+    if definition is None or definition.level != session.cur_level:
         return None
     return PlacementEdit(region, boat_type, boat_slot, hotspot,
                          session.varps.get_varbit(hotspot_varbit(boat_slot, hotspot)))
@@ -786,19 +541,14 @@ def _capture_facility_edit(session, boat_type, boat_slot, hotspot, server):
 
 def _facility_edit_current(session, edit, server):
     current = _capture_facility_edit(session, edit.model, edit.slot, edit.index, server)
-    return current is not None and edit.matches(current.region, current.model, current.slot,
-                                                current.original_value)
+    return (current is not None
+            and edit.matches(current.region, current.model, current.slot, current.original_value)
+            and edit.region.contains(session.cur_x, session.cur_z))
 
 
 def _build_requirement_refusal(session, requirements, inventory, material_message, *, already_fitted=False):
-    # TSPS Shipyard.refusal uses getMaxLevel, not temporary boosts/drains.
-    stats = getattr(session, "stats", {}) or {}
-
-    def base_level(skill):
-        xp = stats.get(skill, (0, 0))[1] // 100
-        return next((level for level in range(99, 0, -1) if xp >= xp_for_level(level)), 0)
-
-    refusal = requirements.refusal(base_level,
+    stats = getattr(session, "stats", None) or {}
+    refusal = requirements.refusal(lambda skill: base_level(stats, skill),
                                   session.varps.get_varbit,
                                   lambda item_id: inv_count(inventory, item_id))
     if refusal is BuildRefusal.LOCKED:
@@ -814,8 +564,7 @@ def _build_requirement_refusal(session, requirements, inventory, material_messag
 
 
 def _cancel_pending_facility_build(session, **_):
-    if getattr(session, "_shipyard_pending_build", None) is not None:
-        session._shipyard_pending_build = None
+    if cancel_action(session, _FACILITY_EDIT):
         _set_varbit(session, VB_BUSY, 0)
         _flush_varps(session)
 
@@ -838,58 +587,38 @@ def _facility_tools_box(session, edit, server):
     from api.player_output.ui_api import close_modals
 
     close_modals(session)
-    session.open_modal_ifaces = []
-    _handle_customisation_close(session)
 
     def reopen():
-        position = (session.cur_x, session.cur_z, session.cur_level)
+        position = action_position(session)
+        closed = session.open_modal_ifaces
 
         def next_tick(s):
-            if (_facility_edit_current(s, edit, server)
-                    and edit.region.contains(s.cur_x, s.cur_z)
-                    and (s.cur_x, s.cur_z, s.cur_level) == position
-                    and not getattr(s, "open_modal_ifaces", ())):
-                _open_customisation(s, edit.model, edit.slot, edit.index, 1, server)
+            if (s.open_modal_ifaces is closed and not has_chat_dialog(s)
+                    and action_position(s) == position):
+                _open_customisation(s, server, edit)
         queue_action(session, 1, next_tick)
 
-    # These tool IDs are members of the packed workbench tool sets.
     double_item_statement(session, 8794, 2347,
                           "You need a saw and a hammer in order to build a<br>facility.", reopen)
 
 
-def _handle_facility_build_trigger(session, info, server):
-    """Route revision-243 939:17 Build only for the currently open selection."""
-    if (info["interface_id"], info["component_id"]) != (IF_CUSTOMISATION, 17):
+def _handle_facility_build_trigger(session, row, server):
+    if not modal_open(session, (IF_CUSTOMISATION,)):
         return
-    if (not getattr(session, "_shipyard_active", False)
-            or IF_CUSTOMISATION not in getattr(session, "open_modal_ifaces", ())
-            or getattr(session, "_shipyard_pending_build", None) is not None):
+    view = session.main_modal_data
+    if not isinstance(view, BoatCustomisation):
         return
-
-    boat_type = getattr(session, "_shipyard_boat_type", None)
-    boat_slot = getattr(session, "_shipyard_boat_slot", None)
-    if (boat_type is None or not owns_slot(session, boat_slot)
-            or session.varps.get_varbit(VB_CUST_BOAT_SLOT) != boat_slot):
-        return
-    trigger_args = info.get("trigger_args", [])
-    if not trigger_args:
+    if is_delayed(session) or not view.current(session, server):
         run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
-    row = trigger_args[0]
-    mode = session.varps.get_varbit(VB_CUST_TYPE)
-    if mode == 0:
-        if not _try_build_part(session, boat_type, boat_slot, row, server):
+    edit = view.edit
+    if edit is None:
+        if not _try_build_part(session, view.model, view.slot, row, server):
             run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
-    if mode != 1:
-        return
 
-    hotspot = session.varps.get_varbit(VB_CUST_HOTSPOT_ID)
-    edit = _capture_facility_edit(session, boat_type, boat_slot, hotspot, server)
-    if edit is None or not edit.region.contains(session.cur_x, session.cur_z):
-        return
     facility, option_index = server.sailing_content.facilities.get_facility_by_dbrow(
-        boat_type.key, hotspot, row)
+        edit.model.key, edit.index, row)
     if facility is None:
         run_client_script(session, CS2_CUSTOMISATION_INIT)
         return
@@ -903,18 +632,22 @@ def _handle_facility_build_trigger(session, info, server):
         return
 
     _facility_build_close(session)
-    token = session._shipyard_pending_build = object()
+    _queue_facility_edit(session, lambda player: _facility_build_commit(
+        player, edit, option_index, facility, server))
 
-    def commit(s):
-        if getattr(s, "_shipyard_pending_build", None) is not token:
+
+def _queue_facility_edit(session, apply):
+    _set_varbit(session, VB_BUSY, 1)
+    _flush_varps(session)
+
+    def commit(player):
+        _set_varbit(player, VB_BUSY, 0)
+        if not getattr(player, "logged_in", True):
             return
-        s._shipyard_pending_build = None
-        if edit.region.contains(s.cur_x, s.cur_z) and _facility_edit_current(s, edit, server):
-            _facility_build_commit(s, edit, option_index, facility, server)
-        else:
-            _set_varbit(s, VB_BUSY, 0)
-            _flush_varps(s)
-    queue_action(session, 1, commit)
+        apply(player)
+        _flush_varps(player)
+
+    queue_action(session, 1, commit, key=_FACILITY_EDIT)
 
 
 _PART_NAMES = {
@@ -940,7 +673,6 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
     from api.player_output.dialogs import mesbox
     from api.player_output.output import _synth_sound
     from api.player_output.ui_api import close_modals
-    from api.sailing.sailing_ui_helpers import _fade_from_black, _fade_to_black
     from api.skills.skill_xp import stat_advance
     from api.stats.stats import STAT_CONSTRUCTION
 
@@ -971,51 +703,46 @@ def _build_part(session, boat_type, boat_slot, part, tier, option, parts, server
             run_client_script(session, CS2_CUSTOMISATION_INIT)
             return
 
-    for obj_id, count in requirements.material_totals():
-        if obj_id not in option.kept_materials:
-            inv_remove(backpack, obj_id, count)
-    _set_varbit(session, tier_varbit, tier)
-    if part == "hull" and parts.unpainted_trim_count:
-        trim_varbit = part_varbit(boat_slot, "trim")
-        if session.varps.get_varbit(trim_varbit) < parts.unpainted_trim_count:
-            _set_varbit(session, trim_varbit, tier)
-    session._shipyard_boat_type = fitted
-    inv_send(session, backpack)
-    if option.construction_xp:
-        stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
-    close_modals(session)
-    session.open_modal_ifaces = []
-    _handle_customisation_close(session)
-    _fade_to_black(session)
-    if hull_preview is not None:
-        region = _replace_hull_preview(session, region, hull_preview)
+    def swap(rider):
+        with travel_fade(rider):
+            preview = _replace_hull_preview(rider, region, hull_preview) if hull_preview else region
+            yield 1
+            if (rider._shipyard_region is not preview or rider._shipyard_boat_type is not fitted):
+                return
+            if part in ("sails", "sail_pattern"):
+                _refresh_mast_preview(rider, preview, fitted, fitted_parts)
+            else:
+                if part != "hull":
+                    _send_fitted_deck_changes(rider, preview, boat_type, fitted)
+                _refresh_hull_keel_steering(rider, boat_slot, parts.fitted(rider.varps, boat_slot))
+            _synth_sound(rider, SYNTH_PART_SWAP)
+            _synth_sound(rider, SYNTH_PART_SWAP_AFTER, delay=SYNTH_PART_SWAP_AFTER_DELAY)
+            yield 3
+        if rider._shipyard_region is preview and rider._shipyard_boat_type is fitted:
+            mesbox(rider, f"With the help of some workers, you swap out the {_PART_NAMES[part]} your boat.", None)
 
-    def update_preview(rider):
-        if (getattr(rider, "_shipyard_region", None) is not region
-                or getattr(rider, "_shipyard_boat_type", None) is not fitted):
-            return
-        if part in ("sails", "sail_pattern"):
-            _refresh_mast_preview(rider, region, fitted, fitted_parts)
-        else:
-            if part != "hull":
-                _send_fitted_deck_changes(rider, region, boat_type, fitted)
-            _refresh_hull_keel_steering(rider, boat_slot, parts.fitted(rider.varps, boat_slot))
-        _synth_sound(rider, SYNTH_PART_SWAP)
-        _synth_sound(rider, SYNTH_PART_SWAP_AFTER, delay=SYNTH_PART_SWAP_AFTER_DELAY)
-
-    def reveal(rider):
-        if getattr(rider, "_shipyard_region", None) is not region:
-            return
-        _fade_from_black(rider)
-        mesbox(rider, f"With the help of some workers, you swap out the {_PART_NAMES[part]} your boat.", None)
-
-    queue_action(session, 1, update_preview)
-    queue_action(session, 4, reveal)
+    try:
+        for obj_id, count in requirements.material_totals():
+            if obj_id not in option.kept_materials:
+                inv_remove(backpack, obj_id, count)
+        _set_varbit(session, tier_varbit, tier)
+        if part == "hull" and parts.unpainted_trim_count:
+            trim_varbit = part_varbit(boat_slot, "trim")
+            if session.varps.get_varbit(trim_varbit) < parts.unpainted_trim_count:
+                _set_varbit(session, trim_varbit, tier)
+        session._shipyard_boat_type = fitted
+        inv_send(session, backpack)
+        if option.construction_xp:
+            stat_advance(session, STAT_CONSTRUCTION, option.construction_xp)
+        close_modals(session)
+        run_movement(session, 4, swap, protected=False)
+    finally:
+        if hull_preview and session._shipyard_region is not hull_preview[0]:
+            get_region_manager().free(hull_preview[0])
 
 
 def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
-    from api.instances.instance_region import get_region_manager
-    from api.sailing.boat_scene import alloc_boat_instance, make_zone_lookup
+    from api.sailing.boat_scene import DeckSpaceExhausted, make_zone_lookup, pending_deck
     from net.npc_codecs import encode_npc_info_we_add
     from net.rebuild import rebuild_world_entity_scene
 
@@ -1032,27 +759,19 @@ def _stage_hull_preview(session, boat_type, boat_slot, facility_definitions):
         return None
 
     try:
-        region = alloc_boat_instance(boat_type)
-    except RuntimeError as error:
-        if str(error) != "Instance working area exhausted":
-            raise
+        with pending_deck(boat_type) as region:
+            rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
+            hp_x, hp_z, _ = boat_type.hp_npc_pos
+            npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
+            packets = rebuild_world_entity_scene(rebuild, npc)
+            packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
+            return region, packets
+    except DeckSpaceExhausted:
         mes(session, "There isn't room to rebuild your boat right now.")
         return None
 
-    try:
-        rebuild = scene.rebuild(region, make_zone_lookup(boat_type, region))
-        hp_x, hp_z, _ = boat_type.hp_npc_pos
-        npc = encode_npc_info_we_add(boat_type.hp_npc_index, boat_type.hp_npc_id, hp_x, hp_z)
-        packets = rebuild_world_entity_scene(rebuild, npc)
-        packets.extend(_build_shipyard_deck_locs(region, boat_type, session, boat_slot, facility_definitions))
-        return region, packets
-    except Exception:
-        get_region_manager().free(region)
-        raise
-
 
 def _replace_hull_preview(session, previous, preview):
-    from api.instances.instance_region import get_region_manager
     from api.sailing.boat_scene import send_we_zone_block
 
     region, packets = preview
@@ -1127,20 +846,11 @@ def _refresh_mast_preview(session, region, boat_type, fitted_parts):
 
 
 def _facility_build_close(session):
-    """T+0: close the 939 modal, play build anim + sound.
-    Capture: build_hook_location.txt tick 490."""
     from api.player_output.ui_api import close_modals
     from api.player_output.output import _synth_sound
 
-    _set_varbit(session, VB_CUST_TYPE, 0)
-    _set_varbit(session, VB_CUST_HOTSPOT_ID, 0)
-    _set_varbit(session, VB_CUST_BOAT_SLOT, 0)
-    _set_varp(session, VP_CUST_BOAT, -1)
-    _flush_varps(session)
-
     session.player_info_state.set_sequence(SEQ_BUILD)
     close_modals(session)
-    session.open_modal_ifaces = []
     _synth_sound(session, SYNTH_BUILD)
 
 
@@ -1155,15 +865,15 @@ def _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hots
     if fit_cargo_into(cargo, after):
         return True
     mes(session, "You'll need to empty your cargo hold first.")
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
     return False
 
 
+def _refresh_facility_panel(session, boat_type):
+    run_client_script(session, CS2_SCRIPT8776, session.username or "", 1, "", 1)
+    set_sidepanel_events(session, boat_type, preview=not session.varps.get_varbit(VB_BOARDED_BOAT))
+
+
 def _facility_build_commit(session, edit, option_index, facility, server):
-    """T+1: consume materials, set facility state, WE zone update,
-    sidepanel refresh, clear busy.
-    Capture: build_hook_location.txt tick 491."""
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         hotspot_loc, toggle_facility_collision,
@@ -1175,8 +885,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     boat_type, boat_slot, hotspot, region = edit.model, edit.slot, edit.index, edit.region
     if (edit.original_value == option_index + 1
             or server.sailing_content.facilities.get_facility(boat_type.key, hotspot, option_index) != facility):
-        _set_varbit(session, VB_BUSY, 0)
-        _flush_varps(session)
         return
 
     inv = get_inv(session, INV_INVENTORY)
@@ -1187,8 +895,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
         refusal = "You need a saw and a hammer in order to build a facility."
     if refusal:
         mes(session, refusal)
-        _set_varbit(session, VB_BUSY, 0)
-        _flush_varps(session)
         return
     if not _fit_cargo_after_facility_change(session, server, boat_type, boat_slot, hotspot, facility_value):
         return
@@ -1215,7 +921,6 @@ def _facility_build_commit(session, edit, option_index, facility, server):
     if sp_vb is not None:
         _set_varbit(session, sp_vb, facility_value)
 
-    _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
 
     new_loc = hotspot_loc(region, boat_type, hs_def, facility, shipyard=True)
@@ -1246,10 +951,7 @@ def _facility_build_commit(session, edit, option_index, facility, server):
 
     toggle_facility_collision(session, new_loc)
 
-    from api.player_output.ui_api import run_client_script
-    run_client_script(session, CS2_SCRIPT8776)
-
-    set_sidepanel_events(session, boat_type)
+    _refresh_facility_panel(session, boat_type)
 
     if facility.construction_xp:
         from api.skills.skill_xp import stat_advance
@@ -1265,82 +967,39 @@ def _sidepanel_hotspot_varbit(hotspot):
     return VB_SIDEPANEL_HOTSPOTS_ALL[hotspot] if 0 <= hotspot < len(VB_SIDEPANEL_HOTSPOTS_ALL) else None
 
 
-# ═══════════════════════════════════════════════════════════════════
-# FACILITY OP5 — Modify / Remove / Replace
-# ═══════════════════════════════════════════════════════════════════
+def _handle_facility_op5(session, info, server, interaction=None):
+    from api.player_output.dialogs import Dialogue
 
-def _handle_facility_op5(session, info, server):
-    """OPLOC5 on a built facility loc.  Opens the modify chatmenu:
-    'Completely remove it | Replace it | Do nothing.'
-    Capture: options_replace_it.txt tick 621, options_remove_it.txt tick 691."""
     edit = _clicked_hotspot(session, info, server, 5)
     if edit is None:
         return
 
-    from api.player_output.dialogs import choice_dialog
+    def current():
+        return _facility_edit_current(session, edit, server)
 
-    def _on_modify_choice(pick):
-        if not _facility_edit_current(session, edit, server):
-            return
+    def modify(dialogue):
+        pick = yield dialogue.choice("How would you like to modify this facility?",
+                                     ("Completely remove it.", "Replace it.", "Do nothing."),
+                                     defer_busy=True)
         if pick == 1:
-            # "Completely remove it" — confirmation dialog
-            _confirm_remove(session, edit, server)
+            confirm = yield dialogue.choice("Really remove it?", ("Yes.", "No."), busy=True)
+            if confirm == 1:
+                _do_remove(session, edit, server)
         elif pick == 2:
-            # "Replace it" — open IF 939 focused on this hotspot
-            _open_customisation(session, edit.model, edit.slot, edit.index, 1, server)
-        # pick == 3 "Do nothing" — just dismiss
+            _open_customisation(session, server, edit, busy=True)
 
-    choice_dialog(session,
-                  "How would you like to modify this facility?",
-                  ["Completely remove it.", "Replace it.", "Do nothing."],
-                  _on_modify_choice)
-
-    def _set_busy(s):
-        if _facility_edit_current(s, edit, server):
-            _set_varbit(s, VB_BUSY, 1)
-            _flush_varps(s)
-    queue_action(session, 1, _set_busy)
-
-
-def _confirm_remove(session, edit, server):
-    """'Completely remove it' — second confirmation dialog.
-    Capture: options_remove_it.txt tick 695."""
-    from api.player_output.dialogs import choice_dialog
-
-    def _on_confirm(pick):
-        if pick == 1:
-            # "Yes" — perform removal
-            _do_remove(session, edit, server)
-        # pick == 2 "No" — dismiss
-
-    choice_dialog(session,
-                  "Really remove it?",
-                  ["Yes.", "No."],
-                  _on_confirm)
+    Dialogue.for_loc(session, interaction, valid=current).start(modify)
 
 
 def _do_remove(session, edit, server):
-    """Execute facility removal.  Capture: options_remove_it.txt ticks 698–699.
-    T+0: anim + synth + close chat.  T+1: varbits + zone update."""
     from api.player_output.output import _synth_sound
 
-    if not _facility_edit_current(session, edit, server):
-        return
-
-    # T+0: anim + sound (chatmenu already closed by dialog system's
-    # handle_resume_pausebutton before this callback fires)
     session.player_info_state.set_sequence(SEQ_REMOVE)
     _synth_sound(session, SYNTH_REMOVE)
-
-    # T+1: commit the removal
-    queue_action(session, 1,
-                 lambda s: _facility_remove_commit(
-                     s, edit, server))
+    _queue_facility_edit(session, lambda player: _facility_remove_commit(player, edit, server))
 
 
 def _facility_remove_commit(session, edit, server):
-    """T+1: clear varbit, zone update to restore placeholder, sidepanel
-    refresh, busy clear.  Capture: options_remove_it.txt tick 699."""
     from api.sailing.boat_scene import (
         send_we_zone_block as _send_we_zone_block,
         hotspot_loc, toggle_facility_collision,
@@ -1371,7 +1030,6 @@ def _facility_remove_commit(session, edit, server):
     if sp_vb is not None:
         _set_varbit(session, sp_vb, 0)
 
-    _set_varbit(session, VB_BUSY, 0)
     _flush_varps(session)
 
     # Restore placeholder loc — capture shows TWO loc_adds:
@@ -1397,12 +1055,7 @@ def _facility_remove_commit(session, edit, server):
 
     toggle_facility_collision(session, new_loc)
 
-    # Sidepanel refresh (capture tick 699)
-    from api.player_output.ui_api import run_client_script
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-
-    set_sidepanel_events(session, boat_type)
+    _refresh_facility_panel(session, boat_type)
 
     combat_level = getattr(session, "combat_level", 3)
     run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
@@ -1413,170 +1066,75 @@ def _facility_remove_commit(session, edit, server):
                 f"hotspot {hotspot} (slot={boat_slot})")
 
 
-# ═══════════════════════════════════════════════════════════════════
-# OMNISHOP — boat purchase (OPNPC3 on shipwright)
-# ═══════════════════════════════════════════════════════════════════
+@dataclass
+class BoatShop:
+    dock: DockDef
+    stock: tuple[BoatStock, ...]
+    parts: Mapping[int, SailingBoatParts]
+    selected: BoatStock | None = None
 
-def _handle_shipwright_buy(session, info, server, npc=None):
-    """OPNPC3 on a shipwright NPC — open the omnishop boat purchase UI.
 
-    Rev-239 flow (verified against osrs-dumps CS2 scripts):
-      1. CS2 917 background + IF_OPENSUB 819 (main) + 806 (side)
-      2. CS2 7140 omnishop_main_init(dbrow, inv, dbrow)
-      3. CS2 7246 omnishop_side_init(dbrow)
-      4. IF_SETEVENTS on rev-239 component IDs (NOT live-capture IDs)
-      5. No IF_SCRIPT_TRIGGER — trigger components don't exist in rev-239
+def _reset_boat_selection(session):
+    _set_varp(session, refs.varps.omnishop_selected_id, -1)
+    _set_varp(session, refs.varps.omnishop_selected_side_id, -1)
+    if session.logged_in:
+        _flush_varps(session)
 
-    Script 9772 does NOT exist in rev-239 (max CS2 ID = 9714).
-    Info text is delivered via RUNCLIENTSCRIPT 7146 instead.
-    """
+
+def _open_boat_shop(session, content, npc=None, **_):
     dock = DOCK_BY_SHIPWRIGHT_ID.get(getattr(npc, "type_id", None))
     if dock is None:
         return
-    db = BOAT_SHOP_ROW
-
-    # Reset the previous selection before the client runs the init scripts.
-    _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
-    _flush_varps(session)
-
-    # Open omnishop modal pair (CS2 917 background + both subs)
-    if_open_main_side_pair(session, IF_OMNISHOP_MAIN, IF_OMNISHOP_SIDE,
-                           colour=-1, transparency=-3)
-    session._boat_shop_stock = server.sailing_content.shops.boat_stock
-    session._boat_shop_parts = server.sailing_content.boat_parts
-    session._boat_shop_dock = dock
-    session._boat_shop_open = True
-
-    # Init scripts
-    run_client_script(session, CS2_OMNISHOP_MAIN_INIT, db, -1, db)
-    run_client_script(session, CS2_OMNISHOP_SIDE_INIT, db)
-
-    # IF_SETEVENTS — rev-239 component IDs
-    # List: ops 1-6 + 10 (Select, Buy-1/5/10/50, Examine), end=36 (3 items × 12 children)
-    _if_setevents(session, IF_OMNISHOP_MAIN, COMP_OMNISHOP_LIST, 0, len(_boat_stock(session)) * 12,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op6,
-                  IfEvent.Op10)
-
-    # Side items
-    _if_setevents(session, IF_OMNISHOP_SIDE, COMP_SIDE_ITEMS, 0, 28,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op6,
-                  IfEvent.Op10, IfEvent.Depth1, IfEvent.DragTarget)
-
-    # Side info layer
-    _if_setevents(session, IF_OMNISHOP_SIDE, COMP_SIDE_INFO_LAYER, 0, 0,
-                  IfEvent.Op1)
-
-    # Dropdown filter
-    _if_setevents(session, IF_OMNISHOP_MAIN, COMP_OMNISHOP_DROPDOWN, 0, 8,
-                  IfEvent.Op1)
-
-    _flush_varps(session)
-    logger.info(f"[{session.username}] Omnishop opened (shipwright buy)")
+    view = BoatShop(dock, content.shops.boat_stock, content.boat_parts)
+    _set_varp(session, refs.varps.omnishop_lastshop, BOAT_SHOP_ROW)
+    _reset_boat_selection(session)
+    if_open_main_side_pair(session, *BOAT_SHOP, transparency=-3, data=view, on_close=_reset_boat_selection)
+    run_client_script(session, refs.client_scripts.omnishop_main_init, BOAT_SHOP_ROW, -1, -1)
+    run_client_script(session, refs.client_scripts.omnishop_side_init, BOAT_SHOP_ROW)
+    for index in range(len(view.stock)):
+        sub = index * BOAT_ROW_STRIDE
+        if_set_events(session, BOAT_LIST, sub, sub, SHOP_EVENTS)
+    if_set_events(session, refs.components.omnishop_side_items, 0, 27,
+                  SHOP_EVENTS | IfEvent.Op6 | IfEvent.Depth1 | IfEvent.DragTarget)
+    if_set_events(session, refs.components.omnishop_side_info_layer, 0, 0, IfEvent.Op1)
+    if_set_events(session, refs.components.omnishop_main_dropdown_content, 0, 8, IfEvent.Op1)
 
 
-def _omnishop_send_info(session, stock_index):
-    """Send item info text via RUNCLIENTSCRIPT 7146.
-
-    Script 7146 = [clientscript,omnishop_main_info_setup]:
-      params: dbrow, inv, stock_count, int, int, int, string, boolean
-    The proc uses stock_count for "N in stock" and button visibility.
-    Pass -1 for unlimited stock.
-    """
-    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
+def _boat_list_click(session, view, op, sub):
+    index, child = divmod(sub, BOAT_ROW_STRIDE)
+    if child or index >= len(view.stock):
         return
-    desc = _boat_stock_description(_boat_stock(session)[stock_index])
-    run_client_script(session, CS2_OMNISHOP_INFO_SETUP,
-                      BOAT_SHOP_ROW,  # dbrow
-                      -1,                        # inv (null)
-                      1,                         # stock count (1 → only Buy button)
-                      0, 0, -1,                  # int3, int4, int5 (unused)
-                      desc,                      # description text
-                      0)                         # boolean (don't reset scroll)
-
-
-def _boat_shop_is_open(session):
-    interfaces = getattr(session, "open_modal_ifaces", ()) or ()
-    return (getattr(session, "_boat_shop_open", False)
-            and getattr(session, "_boat_shop_dock", None) is not None
-            and IF_OMNISHOP_MAIN in interfaces and IF_OMNISHOP_SIDE in interfaces)
-
-
-def _handle_omnishop_list_click(session, op=1, sub=-1, **kw):
-    """IF_BUTTONX on omnishop_main:list (819:34).
-
-    Each stock item uses 12 child components (from CS2 list_item_setup:
-    $int5 = calc($int0 * 12)).  sub // 12 = stock index.
-
-    Ops (from cc_setop in list_item_setup):
-      1 = Select   → set varp + send info
-      2 = Buy-1    → attempt purchase of 1
-      3 = Buy-5    → attempt purchase of 5
-      4 = Buy-10   → attempt purchase of 10
-      5 = Buy-50   → attempt purchase of 50
-      10 = Examine → game message with description
-    """
-    if not _boat_shop_is_open(session):
-        return
-    stock_index = sub // 12 if sub >= 0 else -1
-    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
-        return
-
+    entry = view.stock[index]
     if op == 1:
-        # Select: update varp and send info text
-        _set_varp(session, VP_OMNISHOP_SELECTED_ID, stock_index)
+        view.selected = None if view.selected is entry else entry
+        selected = index if view.selected else -1
+        _set_varp(session, refs.varps.omnishop_selected_id, selected)
         _flush_varps(session)
-        _omnishop_send_info(session, stock_index)
+        if view.selected:
+            run_client_script(session, refs.client_scripts.omnishop_main_info_update,
+                              BOAT_SHOP_ROW, -1, index, _boat_stock_description(entry), 1, 0, 1)
     elif op == 10:
-        # Examine
-        desc = _boat_stock_description(_boat_stock(session)[stock_index])
-        plain = desc.replace("<br>", " ").replace("<br><br>", " ")
-        mes(session, plain)
-    elif 2 <= op <= 5:
-        # Direct buy from list (Buy-1/5/10/50)
-        # Boats are one-at-a-time, but handle the op correctly
-        _omnishop_try_buy(session, stock_index)
+        mes(session, _boat_stock_description(entry).replace("<br>", " "))
+    else:
+        _buy_boat(session, view, entry)
 
 
-def _handle_omnishop_buy_button(session, button_child, op=1, sub=-1, **kw):
-    """IF_BUTTONX on omnishop_main:button_1..4 (819:22..25).
-
-    All buy buttons fire Op1. The selected stock item is in VP 3869.
-    button_child identifies the quantity:
-      22 (button_1) = Buy-1
-      23 (button_2) = Buy-5
-      24 (button_3) = Buy-10
-      25 (button_4) = Buy-50
-    Boats are single-purchase items, so quantity doesn't matter —
-    we just process one purchase.
-    """
-    if op != 1 or not _boat_shop_is_open(session):
-        return
-    stock_index = session.varps.get_varp(VP_OMNISHOP_SELECTED_ID)
-    if stock_index < 0 or stock_index >= len(_boat_stock(session)):
+def _buy_selected_boat(session, view, op):
+    if view.selected is None:
         mes(session, "Please select an item first.")
         return
-    _omnishop_try_buy(session, stock_index)
+    _buy_boat(session, view, view.selected)
 
 
-def _omnishop_try_buy(session, stock_index):
-    """Validate and process a boat purchase."""
-    if not _boat_shop_is_open(session) or not 0 <= stock_index < len(_boat_stock(session)):
-        return
-
-    entry = _boat_stock(session)[stock_index]
+def _buy_boat(session, view, entry):
     type_id, level_req, cost = entry.type_id, entry.level_required, entry.cost
 
-    # The reference checks base levels, not temporarily boosted/drained levels.
-    _, sailing_xp = session.stats.get(STAT_SAILING, (1, 0))
-    if sailing_xp < xp_for_level(level_req) * 100:
+    sailing_level = base_level(session.stats, STAT_SAILING)
+    if sailing_level < level_req:
         mes(session, f"You need a Sailing level of {level_req} to purchase this boat.")
         return
 
-    # Count every occupied slot, including sparse/restored ownership, then
-    # fill the first gap without overwriting an existing boat.
-    max_allowed = _max_boats(sailing_xp)
+    max_allowed = sum(sailing_level >= level for level in _BOAT_SLOT_LEVELS)
     free_slot = plan_owned_slot(
         (owns_slot(session, slot) for slot in range(1, BOAT_SLOT_COUNT + 1)), max_allowed)
     if free_slot is SlotRefusal.LIMIT:
@@ -1589,12 +1147,9 @@ def _omnishop_try_buy(session, stock_index):
         return
     data_slot = free_slot + 1  # 1-indexed for boat_slot_varbit
     name = next(key for key, value in BOAT_TYPE_IDS.items() if value == type_id)
-    dock = session._boat_shop_dock
     state = get_sailing_state(session)
-    # Preserve the previous selection, including legacy varp-only saves.
     previous = previous_boat_slot(session)
 
-    # Check cost (coins)
     if cost > 0:
         backpack = get_inv(session, INV_INVENTORY)
         if inv_count(backpack, OBJ_COINS) < cost:
@@ -1602,19 +1157,16 @@ def _omnishop_try_buy(session, stock_index):
             return
         inv_remove(backpack, OBJ_COINS, cost)
 
-    # CS2 sailing_boat_get_type looks up the saved type ID in sailing_boat:type_id.
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_OWNED), 1)
     _set_varbit(session, boat_slot_varbit(data_slot, _SLOT_TYPE), type_id)
 
     set_saved_boat_name(session.varps, data_slot, resolve_boat_type(name).initial_name)
     initialize_facilities(session.varps, type_id, data_slot)
-    parts = session._boat_shop_parts[type_id]
+    parts = view.parts[type_id]
     maximum = parts.fitted(session.varps, data_slot).stats().hitpoints
     sync_boat_hp(session.varps, data_slot, maximum, new_boat=True)
-    # TSPS BoatShop.Sailing.js deliver -> Sailing.giveBoat: record delivery
-    # at the selling shipwright's dock without selecting a different owned boat.
     state.active_boat_slot = previous
-    state.record(data_slot, name, BoatLocation("docked", dock.name), activate=False)
+    state.record(data_slot, name, BoatLocation("docked", view.dock.name), activate=False)
 
     if cost > 0:
         inv_send(session, backpack, force_full=False)
@@ -1627,130 +1179,51 @@ def _omnishop_try_buy(session, stock_index):
                 f"type_id {type_id})")
 
 
-def _handle_omnishop_close(session, **kw):
-    """IF_CLOSE for omnishop (IF 819).
-
-    Clean up omnishop varps so the next open starts fresh.
-    The init script (7140) checks omnishop_lastshop != current shop
-    to decide whether to reset selection — but we clean up anyway
-    to be safe.
-    """
-    session._boat_shop_open = False
-    session._boat_shop_stock = ()
-    session._boat_shop_parts = None
-    session._boat_shop_dock = None
-    _set_varp(session, VP_OMNISHOP_SELECTED_ID, -1)
-    _set_varp(session, VP_OMNISHOP_SELECTED_SIDE, -1)
-    _flush_varps(session)
-    logger.debug(f"[{session.username}] Omnishop closed")
-
-
 def _num_word(n):
-    """Small integer → English word for game messages."""
     return {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}.get(n, str(n))
 
 
-# ═══════════════════════════════════════════════════════════════════
-# SHIPYARD MANAGER — shop (OPNPC3) + repair (OPNPC4)
-# ═══════════════════════════════════════════════════════════════════
-
-def _handle_manager_shop(session, info, server):
-    """OPNPC3 on shipyard_manager — open Seb's Shipyard Supplies.
-
-    Capture (repair_boat.txt tick 336): standard shop interface
-    (IF 300 main + IF 301 side) with shipyard_shop (inv 969).
-    """
+def _open_supply_shop(session, server, **_):
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
-    _send_supply_stock(session, stock)
-    # Send backpack, using the existing player-owned inventory.
+    if_open_main_side_pair(session, *SUPPLY_SHOP, inventory=stock.display(),
+                           on_close=partial(clear_timer, key=SUPPLY_REFRESH))
+    set_timer(session, SUPPLY_REFRESH, 1, partial(_refresh_supply_shop, server=server), repeat=True)
     inv_send(session, get_inv(session, INV_INVENTORY), force_full=True)
-    if_open_main_side_pair(session, IF_SHOPMAIN, IF_SHOPSIDE)
     _set_varbit(session, VB_SHOP_QUANTITY, 0)
     _flush_varps(session)
-
-    # Shop init: shop_main_init(inv, name, obj, tab, offers_buy_fifty)
-    run_client_script(session, CS2_SHOP_MAIN_INIT,
-                      stock.inv_id, SHIPYARD_SUPPLY_NAME, -1, 0, 1)
-
-    # The first child is reserved by the existing shop-main script.
-    _if_setevents(session, *COMP_SHOP_ITEMS, 1, stock.capacity,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
-
-    # Shopside (player inventory) init
-    # interface_inv_init(comp, inv, cols, rows, pad, dragTarget,
-    #                    op1..op5 labels)
-    run_client_script(session, CS2_INV_INIT,
-                      (COMP_SHOPSIDE_ITEMS[0] << 16)
-                      | COMP_SHOPSIDE_ITEMS[1],
-                      INV_INVENTORY, 4, 7, 0,
-                      0xFFFFFFFF,  # -1:-1 packed = no drag target
-                      "Value<col=ff9040>",
-                      "Sell 1<col=ff9040>",
-                      "Sell 5<col=ff9040>",
-                      "Sell 10<col=ff9040>",
-                      "Sell 50<col=ff9040>")
-
-    # Shopside item events: start=0, end=27, OP1-OP5 + OP10
-    _if_setevents(session, *COMP_SHOPSIDE_ITEMS, 0, 27,
-                  IfEvent.Op1, IfEvent.Op2, IfEvent.Op3,
-                  IfEvent.Op4, IfEvent.Op5, IfEvent.Op10)
-
-    logger.info(f"[{session.username}] SHIPYARD: shop opened")
-
-
-def _supply_shop_open(session):
-    return getattr(session, "open_modal_ifaces", None) == [IF_SHOPMAIN, IF_SHOPSIDE]
-
-
-def _send_supply_stock(session, stock):
-    inv_send(session, stock.display(), force_full=True)
-    session._supply_stock_view = tuple(stock.counts.items())
+    shop_main_init(session, stock.inv_id, SHIPYARD_SUPPLY_NAME)
+    if_set_events(session, COMP_SHOP_ITEMS, 1, stock.capacity, SHOP_EVENTS)
+    interface_inv_init(session, COMP_SHOPSIDE_ITEMS, INV_INVENTORY, columns=4, rows=7,
+                       options=("Value<col=ff9040>", "Sell 1<col=ff9040>", "Sell 5<col=ff9040>",
+                                "Sell 10<col=ff9040>", "Sell 50<col=ff9040>"))
+    if_set_events(session, COMP_SHOPSIDE_ITEMS, 0, 27, SHOP_EVENTS)
 
 
 def _refresh_supply_shop(session, server):
-    if not _supply_shop_open(session):
+    if not modal_open(session, SUPPLY_SHOP) or session.main_modal_data is None:
         return
+    display = session.main_modal_data
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
-    if getattr(session, "_supply_stock_view", None) != tuple(stock.counts.items()):
-        _send_supply_stock(session, stock)
+    if stock.refresh(display):
+        inv_send(session, display, force_full=True)
 
 
-def _supply_quantity(session, mode):
-    if _supply_shop_open(session):
-        _set_varbit(session, VB_SHOP_QUANTITY, mode)
-
-
-def _supply_slot_op(session, server, *, buying, op, sub, obj):
-    # This modal pair owns the item-aware event only while actually open.
-    # Otherwise 300:16 belongs to the pre-existing item picker.
-    if not _supply_shop_open(session):
-        return False
+def _supply_slot_op(session, server, *, buying, op, sub):
     stock = server.sailing_content.shops.supplies
     stock.restock(server.tick)
     backpack = get_inv(session, INV_INVENTORY)
-    if buying:
-        slot = sub - 1
-        ids = tuple(stock.original)
-        current = ids[slot] if 0 <= slot < len(ids) else None
-    else:
-        slot = sub
-        held = backpack[slot] if 0 <= slot < len(backpack) else None
-        current = held[0] if held else None
-    if current is None or obj != current:
-        _refresh_supply_shop(session, server)
-        return True
+    obj = (session.main_modal_data if buying else backpack)[sub][0]
     typ = server.obj_types.get(obj)
     if typ is None:
-        return True
+        return
     if op == 10:
         entity = server.entity_defs.objs.get(obj)
         mes(session, (entity.raw.get("desc") if entity else None)
             or typ.desc or typ.name)
-        return True
-    amount = {2: 1, 3: 5, 4: 10, 5: 50}.get(op, 0)
+        return
+    amount = SHOP_QUANTITIES[op - 1]
     if buying and op == 1:
         mode = session.varps.get_varbit(VB_SHOP_QUANTITY)
         if 0 <= mode < len(SHOP_QUANTITIES):
@@ -1759,43 +1232,37 @@ def _supply_slot_op(session, server, *, buying, op, sub, obj):
     price = stock.price(server.obj_types, stock_id, buying=buying)
     if price is None:
         mes(session, "This shop does not trade that item.")
-        return True
-    if op == 1 and not amount:
-        mes(session, f"{typ.name}: {price:,} coins each.")
-        return True
+        return
     if not amount:
-        return True
+        mes(session, f"{typ.name}: {price:,} coins each.")
+        return
     moved = (stock.buy(backpack, server, obj, amount) if buying
-             else stock.sell(backpack, server, slot, obj, amount))
+             else stock.sell(backpack, server, sub, obj, amount))
     if moved:
         inv_send(session, backpack)
-        _send_supply_stock(session, stock)
-        # Broadcast the same shared stock to other currently open viewers.
+        _refresh_supply_shop(session, server)
         for viewer in server._players.values():
-            if viewer is not session and _supply_shop_open(viewer):
+            if viewer is not session:
                 _refresh_supply_shop(viewer, server)
     else:
         mes(session, "The transaction could not be completed.")
         _refresh_supply_shop(session, server)
-    return True
 
 
 def _register_supply_shop(bus, server):
-    # The placed NPC is the visible variant, while both packed types
-    # expose the same service options.
     for npc_id in (NPC_SHIPYARD_MANAGER, NPC_SHIPYARD_MANAGER_VIS):
-        on_op_npc(bus, 3, npc_id,
-            lambda session, info=None, **kw:
-                _handle_manager_shop(session, info or kw, server))
-    for buying, component in ((True, COMP_SHOP_ITEMS), (False, COMP_SHOPSIDE_ITEMS)):
-        on_if_buttonx_id(bus, *component,
-            lambda session, op, sub, obj, _buy=buying:
-                _supply_slot_op(session, server, buying=_buy, op=op, sub=sub, obj=obj))
+        on_op_npc(bus, 3, npc_id, partial(_open_supply_shop, server=server))
+
+    def resync(session, source, op, sub):
+        _refresh_supply_shop(session, server)
+
+    on_inventory_button(bus, COMP_SHOP_ITEMS, SUPPLY_SHOP, lambda session: session.main_modal_data,
+                        partial(_supply_slot_op, server=server, buying=True), slot_offset=1, resync=resync)
+    on_inventory_button(bus, COMP_SHOPSIDE_ITEMS, SUPPLY_SHOP, lambda session: get_inv(session, INV_INVENTORY),
+                        partial(_supply_slot_op, server=server, buying=False), resync=resync)
     for mode, component in enumerate(SHOP_QUANTITY_BUTTONS):
-        on_if_button_id(bus, *component,
-            lambda session, _mode=mode, **_: _supply_quantity(session, _mode))
-    bus.subscribe_unbound("player_tick",
-        lambda session, **_: _refresh_supply_shop(session, server))
+        on_modal_button(bus, component, SUPPLY_SHOP,
+                        lambda session, op, mode=mode: _set_varbit(session, VB_SHOP_QUANTITY, mode))
 
 
 def _repair_selection_current(session, region, boat_type, boat_slot):
@@ -1807,19 +1274,9 @@ def _repair_selection_current(session, region, boat_type, boat_slot):
             and owns_slot(session, boat_slot))
 
 
-def _repair_npc_current(session, npc, server):
-    # NPC interaction processing already validates reach on the first click.
-    # Confirm the same live target remains nearby when the quote commits.
-    return (npc is None or
-            (server.npc_world.get(npc.index) is npc and not npc.dead
-             and npc.level == session.cur_level
-             and max(abs(npc.cur_x - session.cur_x), abs(npc.cur_z - session.cur_z)) <= 5))
-
-
-def _repair_eligible(session, region, boat_type, boat_slot, npc, server):
+def _repair_eligible(session, region, boat_type, boat_slot):
     if (not _repair_selection_current(session, region, boat_type, boat_slot)
-            or session.varps.get_varbit(VB_BUSY)
-            or not _repair_npc_current(session, npc, server)):
+            or session.varps.get_varbit(VB_BUSY)):
         return False
     boat = get_sailing_state(session).boats.get(boat_slot)
     dock = getattr(session, "_shipyard_dock", None)
@@ -1828,13 +1285,13 @@ def _repair_eligible(session, region, boat_type, boat_slot, npc, server):
     return boat is None or (dock is not None and boat.location.docked_at(dock))
 
 
-def _handle_manager_repair(session, info, server, npc=None):
+def _repair(chat, server):
     """Quote a repair for the selected owned boat's actual missing HP."""
-    session._repair_quote = None
+    session = chat.session
     boat_type = getattr(session, "_shipyard_boat_type", None)
     boat_slot = getattr(session, "_shipyard_boat_slot", None)
     region = getattr(session, "_shipyard_region", None)
-    if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
+    if not _repair_eligible(session, region, boat_type, boat_slot):
         return
 
     parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
@@ -1847,41 +1304,19 @@ def _handle_manager_repair(session, info, server, npc=None):
         mes(session, "This boat must be recovered before it can be repaired.")
         return
     fee = (max_hp - current_hp) * REPAIR_COST_PER_HP
-    quote = object()
-    session._repair_quote = quote
+    choice = 1
+    if not session.varps.get_varbit(VB_REPAIR_WARNING_DISMISSED):
+        choice = yield chat.choice(f"Repair your boat for {fee:,} coins?",
+                                   ["Yes.", "Yes, and don't ask again.", "No."])
+        if choice not in (1, 2) or not _repair_eligible(session, region, boat_type, boat_slot):
+            return
+        fitted_max = parts.fitted(session.varps, boat_slot).stats().hitpoints
+        if fitted_max != max_hp or current_boat_hp(session.varps, boat_slot, fitted_max) != current_hp:
+            mes(session, "Your repair quote has changed. Ask for a new quote.")
+            return
 
-    def confirm(choice):
-        _repair_callback(session, choice, region, boat_type, boat_slot, server,
-                         npc, quote, current_hp, max_hp, fee)
-
-    if session.varps.get_varbit(VB_REPAIR_WARNING_DISMISSED):
-        confirm(1)
-        return
-    from api.player_output.dialogs import choice_dialog
-    choice_dialog(session, f"Repair your boat for {fee:,} coins?",
-                  ["Yes.", "Yes, and don't ask again.", "No."], confirm)
-
-
-def _repair_callback(session, choice, region, boat_type, boat_slot, server,
-                     npc, quote, current_hp, max_hp, fee):
-    """Consume the quote once, revalidate HP and charge inventory first."""
-    if getattr(session, "_repair_quote", None) is not quote:
-        return
-    session._repair_quote = None
-    if choice not in (1, 2):
-        return
-
-    from api.player_output.ui_api import mes, _open_sub, SUB_OVERLAY
     from api.player_output.output import _synth_sound
     from engine.game.inv import INV_BANK
-
-    if not _repair_eligible(session, region, boat_type, boat_slot, npc, server):
-        return
-    parts = server.sailing_content.boat_parts[BOAT_TYPE_IDS[boat_type.key]]
-    fitted_max = parts.fitted(session.varps, boat_slot).stats().hitpoints
-    if fitted_max != max_hp or current_boat_hp(session.varps, boat_slot, fitted_max) != current_hp:
-        mes(session, "Your repair quote has changed. Ask for a new quote.")
-        return
 
     funds = pay_service_fee(session, fee)
     if funds is None:
@@ -1902,58 +1337,31 @@ def _repair_callback(session, choice, region, boat_type, boat_slot, server,
         mes(session, "Payment taken from your bank.")
     _flush_varps(session)
 
-    # Message + fade to black
-    mes(session, "Some workers make repairs to your boat.")
-    _if_settext(session, *COMP_FADE_MESSAGE, "")
-    _open_sub(session, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,
-              SUB_OVERLAY, "fade_overlay")
-    run_client_script(session, CS2_FADE_OVERLAY, 0, 255, 0, 0, 15)
-    _if_sethide(session, *COMP_HPBAR_HP, True)
-    run_client_script(session, CS2_CC_DELETEALL,
-                      (COMP_HPBAR_CONTAINER[0] << 16)
-                      | COMP_HPBAR_CONTAINER[1])
+    message = "Some workers make repairs to your boat."
+    mes(session, message)
 
-    # Repair sounds
-    _synth_sound(session, SYNTH_REPAIR_1)
-    _synth_sound(session, SYNTH_REPAIR_2, delay=SYNTH_REPAIR_2_DELAY)
+    def repair(player):
+        with work_fade(player, 15):
+            _synth_sound(player, SYNTH_REPAIR_1)
+            _synth_sound(player, SYNTH_REPAIR_2, delay=SYNTH_REPAIR_2_DELAY)
+            yield 3
+        if _repair_selection_current(player, region, boat_type, boat_slot):
+            mes(player, message)
 
-    # Fade back + second message after 3 ticks
-    def _repair_reveal(s):
-        if not _repair_selection_current(s, region, boat_type, boat_slot):
-            return
-        from api.player_output.ui_api import mes as _mes, _open_sub as _os
-        _if_settext(s, *COMP_FADE_MESSAGE, "")
-        _os(s, IF_FADE_OVERLAY, *SLOT_OVERLAY_ATMO,
-            SUB_OVERLAY, "fade_overlay")
-        run_client_script(s, CS2_FADE_OVERLAY, 0, 0, 0, 255, 15)
-        _if_sethide(s, *COMP_HPBAR_HP, True)
-        run_client_script(s, CS2_CC_DELETEALL,
-                          (COMP_HPBAR_CONTAINER[0] << 16)
-                          | COMP_HPBAR_CONTAINER[1])
-        _mes(s, "Some workers make repairs to your boat.")
-
-    queue_action(session, 3, _repair_reveal)
-
-    logger.info(f"[{session.username}] SHIPYARD: boat repaired, "
-                f"HP→{max_hp}, cost {fee}gp")
+    run_movement(session, 3, repair, protected=False)
 
 
+def _queue_preview_update(session, update):
+    # Walking within the yard must not interrupt sidepanel updates.
+    region = session._shipyard_region
 
-# ═══════════════════════════════════════════════════════════════════
-# GANGPLANK — OPLOC1 on sailing_gangplank_shipyard (59719)
-#
-# Bidirectional (captures: board_boat_for_customising.txt tick 162,
-# leave_boat.txt ticks 590-592). The SAME loc boards and disembarks;
-# direction = the boarded_boat varbit.
-#
-# Board (dock -> deck): boarding varbits + teleport into the Phase-1
-#   instance + wide sidepanel events + sailing camera. NO new WE, no
-#   REBUILD, no entity section, no fade — the WE placed at shipyard
-#   entry already carries the built scene.
-# Disembark (deck -> dock): instant teleport back (no fade), varbit
-#   teardown next tick with the helm inactive anim in a one-shot
-#   entity context, sidepanel narrowed to preview mode, camera reset.
-# ═══════════════════════════════════════════════════════════════════
+    def apply(player):
+        if (region is not None and player._shipyard_region is region
+                and player._shipyard_active and getattr(player, "logged_in", True)):
+            update(player)
+
+    queue_action(session, 1, apply)
+
 
 def _handle_shipyard_gangplank(session, info, server):
     """OPLOC1 on the shipyard gangplank — board or disembark the
@@ -1961,12 +1369,12 @@ def _handle_shipyard_gangplank(session, info, server):
     if not getattr(session, "_shipyard_active", False):
         return
     if session.varps.get_varbit(VB_BOARDED_BOAT):
-        _shipyard_disembark_tick0(session, info)
+        _disembark_preview(session, info)
     else:
-        _shipyard_board_tick0(session, server)
+        _board_preview(session, server)
 
 
-def _shipyard_board_tick0(session, server):
+def _board_preview(session, server):
     """Board tick — capture tick 162: varbits, teleport, CS2, wide
     events, camera. Everything on ONE tick."""
     boat_type = getattr(session, "_shipyard_boat_type", None)
@@ -2017,20 +1425,20 @@ def _shipyard_board_tick0(session, server):
     run_client_script(session, CS2_CAMERA_ZOOM, *CAMERA_ZOOM_SAILING)
 
     # 5. Next tick: needs-update flags -> 0 (capture tick 163)
-    queue_action(session, 1, _shipyard_board_tick1)
+    _queue_preview_update(session, _clear_board_updates)
 
     logger.info(f"[{session.username}] SHIPYARD GANGPLANK: boarded "
                 f"-> instance ({ix},{iz},{dest_level})")
 
 
-def _shipyard_board_tick1(session):
+def _clear_board_updates(session):
     """Capture tick 163: ammo/stats needs-update flags clear."""
     _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 0)
     _set_varbit(session, VB_SIDEPANEL_STATS_UPDATE, 0)
     _flush_varps(session)
 
 
-def _shipyard_disembark_tick0(session, info):
+def _disembark_preview(session, info):
     """Disembark tick — capture tick 590: instant teleport back to
     the dock (no fade), face the gangplank."""
     telejump(session, SHIPYARD_DISEMBARK_X, SHIPYARD_DISEMBARK_Z,
@@ -2038,12 +1446,12 @@ def _shipyard_disembark_tick0(session, info):
     # Face the clicked gangplank (capture: facing (2087,2723))
     session.player_info_state.set_face_square(
         info.get("x", 2087), info.get("z", 2723), 1, 1)
-    queue_action(session, 1, _shipyard_disembark_tick1)
+    _queue_preview_update(session, _restore_preview_panel)
     logger.info(f"[{session.username}] SHIPYARD GANGPLANK: disembark "
                 f"-> dock ({SHIPYARD_DISEMBARK_X},{SHIPYARD_DISEMBARK_Z})")
 
 
-def _shipyard_disembark_tick1(session):
+def _restore_preview_panel(session):
     """Capture tick 591: boarding varbits cleared, sequence -1, helm
     inactive anim in a one-shot entity context, sidepanel narrowed
     back to preview mode, camera reset, hint reset."""
@@ -2097,11 +1505,12 @@ def _shipyard_disembark_tick1(session):
     _hint_arrow_reset(session)
 
     # 6. Next tick: players_total -> 0 (capture tick 592)
-    queue_action(session, 1, _shipyard_disembark_tick2)
+    _queue_preview_update(session, _clear_preview_count)
 
 
-def _shipyard_disembark_tick2(session):
-    """Capture tick 592: players-on-board counter clears."""
+def _clear_preview_count(session):
+    if session.varps.get_varbit(VB_BOARDED_BOAT):
+        return
     _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
     _flush_varps(session)
 
@@ -2123,19 +1532,22 @@ def _handle_exit_portal(session, info, server):
             or getattr(session, "_shipyard_return_coords", None) is None):
         return
 
-    # ── Tick 0: fade to black ──
-    _set_varbit(session, VB_BUSY, 1)
-    from api.sailing.sailing_ui_helpers import _fade_to_black
-    _fade_to_black(session)
-    _flush_varps(session)
+    from api.player_output.ui_api import MAINMODAL, if_close_sub
 
-    delay(session, 3)
+    if modal_open(session, (IF_CUSTOMISATION,)):
+        if_close_sub(session, MAINMODAL)
+    _cancel_pending_facility_build(session)
 
-    def _do_exit(s):
-        _exit_shipyard_tick1(s, server)
-    queue_action(session, 1, _do_exit)
+    def leave(player):
+        with travel_fade(player, busy=True):
+            yield 1
+            if not getattr(player, "_shipyard_active", False):
+                return
+            _leave_shipyard(player, server)
+            yield 1
+        run_client_script(player, CS2_MUSIC_TAB_INIT)
 
-    logger.info(f"[{session.username}] SHIPYARD EXIT: fade started")
+    run_movement(session, 3, leave)
 
 
 def _clear_shipyard_projection(session):
@@ -2176,7 +1588,9 @@ def _clear_shipyard_projection(session):
         _set_varbit(session, VB_BOARDED_BOAT_TYPE, 0)
         _set_varbit(session, VB_BOARDED_BOAT_WORLD, 0)
         _set_varbit(session, VB_PLAYER_IS_ON_PLAYER_BOAT, 0)
-        _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
+    _set_varbit(session, VB_SIDEPANEL_PLAYERS_TOTAL, 0)
+    _set_varbit(session, VB_SIDEPANEL_AMMO_UPDATE, 0)
+
 
 def _release_shipyard_region(session):
     region = getattr(session, "_shipyard_region", None)
@@ -2188,7 +1602,9 @@ def _release_shipyard_region(session):
 
 
 def _forget_shipyard_visit(session):
-    session._shipyard_pending_build = None
+    if getattr(session, "we_exit_cleanup", None) is _leave_preview:
+        session.we_exit_cleanup = None
+    cancel_action(session, _FACILITY_EDIT)
     session._shipyard_active = False
     session._shipyard_dock = None
     session._shipyard_return_coords = None
@@ -2208,10 +1624,7 @@ def normalize_shipyard_save(session):
         # A separate teleport may have already taken the player elsewhere.
         # Like TSPS inShipyard, identify the root map square or preview deck;
         # never replace a later, unrelated saved position with the visit origin.
-        region = getattr(session, "_shipyard_region", None)
-        x, z = session.cur_x, session.cur_z
-        in_yard = (x >> 6, z >> 6) == (SHIPYARD_PLAYER_X >> 6, SHIPYARD_PLAYER_Z >> 6)
-        if not in_yard and not (region is not None and region.contains(x, z)):
+        if not _in_shipyard(session, session.cur_x, session.cur_z):
             return
         _clear_shipyard_projection(session)
         session.cur_x, session.cur_z, session.cur_level = origin
@@ -2254,13 +1667,42 @@ def _shipyard_exit_tile(server, origin):
     return origin
 
 
-def _exit_shipyard_tick1(session, server):
+def _leave_shipyard(session, server):
     """Tick 1: clear all shipyard state, teleport to entry point, restore
     combat tab. Wire shape per capture tick 662."""
     origin = getattr(session, "_shipyard_return_coords", None)
     if not getattr(session, "_shipyard_active", False) or origin is None:
         return
 
+    _close_preview(session)
+    destination = _shipyard_exit_tile(server, origin)
+    telejump(session, *destination)
+
+    combat_level = getattr(session, "combat_level", 3)
+    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
+    restore_combat_tab(session)
+
+    # Combat tab CS2 scripts (capture tick 662)
+    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
+    run_client_script(session, CS2_SCRIPT8776,
+                      session.username or "", 1, "", 1)
+    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
+
+
+def _in_shipyard(session, x, z):
+    region = getattr(session, "_shipyard_region", None)
+    return ((x >> 6, z >> 6) == (SHIPYARD_PLAYER_X >> 6, SHIPYARD_PLAYER_Z >> 6)
+            or (region is not None and region.contains(x, z)))
+
+
+def _leave_preview(session, x, z):
+    if not _in_shipyard(session, x, z):
+        _close_preview(session)
+        restore_combat_tab(session)
+
+
+def _close_preview(session):
+    _cancel_pending_facility_build(session)
     _clear_shipyard_projection(session)
     _flush_varps(session)
 
@@ -2274,55 +1716,8 @@ def _exit_shipyard_tick1(session, server):
     _release_shipyard_region(session)
     session.worldentity_ride = None
 
-    destination = _shipyard_exit_tile(server, origin)
-    telejump(session, *destination)
-
-    # ── F. Restore combat tab + sidepanel events ──
-    from api.player_output.ui_api import _open_sub, SUB_OVERLAY
-    combat_level = getattr(session, "combat_level", 3)
-    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    _open_sub(session, IF_COMBAT_INTERFACE, *SLOT_SIDE0,
-              SUB_OVERLAY, "combat_interface")
-
-    # Sidepanel events — capture shows these re-sent on exit tick
-    set_sidepanel_events(session, last_slot=40)
-
-    # Combat tab CS2 scripts (capture tick 662)
-    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-    run_client_script(session, CS2_SCRIPT8776,
-                      session.username or "", 1, "", 1)
-    run_client_script(session, CS2_PVP_COMBAT_RANGE, combat_level)
-
-    # ── G. Clean up session attrs ──
     _forget_shipyard_visit(session)
 
-    # ── H. Schedule arrival tick ──
-    queue_action(session, 1, _exit_shipyard_tick2)
-
-    logger.info(f"[{session.username}] SHIPYARD EXIT: teleported to {destination}")
-
-
-def _exit_shipyard_tick2(session):
-    """Tick 2: fade back, minimap restore, busy clear, music.
-    Wire shape per capture tick 663."""
-    _set_varbit(session, VB_MINIMAP_STATE, 0)
-    _set_varbit(session, VB_BUSY, 0)
-    _flush_varps(session)
-
-    from api.sailing.sailing_ui_helpers import _fade_from_black
-    _fade_from_black(session)
-
-    # Area music (capture: midi 35 = sea_shanty2, Port Sarim)
-    run_client_script(session, CS2_MUSIC_TAB_INIT)
-
-    _minimap_toggle(session, 0)
-
-    logger.info(f"[{session.username}] SHIPYARD EXIT: complete")
-
-
-# ═══════════════════════════════════════════════════════════════════
-# PLUGIN — auto-discovered by load_plugins
-# ═══════════════════════════════════════════════════════════════════
 
 class SailingShipyardScript(PluginScript):
     """Shipwright OPNPC4 → boat selection → shipyard teleport."""
@@ -2344,16 +1739,8 @@ class SailingShipyardScript(PluginScript):
                     _handle_shipwright_customise(session, info or kw, _s,
                                                  npc=npc))
 
-        # Boat selection (IF 934) — single owner is
-        # api.sailing.boat_lifecycle; register the shipyard purpose.
-        from api.sailing.boat_lifecycle import register_selection_purpose
-        register_selection_purpose("shipyard", _shipyard_boat_selected)
-
-        # Register OPLOC1 on schematics table (customisation interface)
-        from api.script.script_dsl import on_op_loc, on_if_close_id
         on_op_loc(bus, 1, LOC_SHIPYARD_SCHEMATICS,
-            lambda session, dispatcher=None, info=None, _s=server, **kw:
-                _handle_schematics_open(session, info or kw, _s))
+            lambda session, **_: _open_customisation(session, server))
 
         placeholder_locs = {h.loc_id for hotspots in server.sailing_content.facilities.hotspots_by_type.values()
                             for h in hotspots}
@@ -2367,7 +1754,7 @@ class SailingShipyardScript(PluginScript):
         for _fac_loc in sorted(facility_locs):
             on_op_loc(bus, 5, _fac_loc,
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
-                    _handle_facility_op5(session, info or kw, _s))
+                    _handle_facility_op5(session, info or kw, _s, kw.get("interaction")))
 
         # Register OPLOC1 on exit portal (leave shipyard)
         on_op_loc(bus, 1, LOC_SHIPYARD_PORTAL_EXIT,
@@ -2388,52 +1775,23 @@ class SailingShipyardScript(PluginScript):
                 lambda session, dispatcher=None, info=None, _s=server, **kw:
                     _handle_shipyard_gangplank(session, info or kw, _s))
 
-        # Register IF_CLOSE for customisation interface (IF 939)
-        on_if_close_id(bus, IF_CUSTOMISATION,
-            lambda session, **kw: _handle_customisation_close(session))
+        def build(session, slot, row, action):
+            if action == 0:
+                _handle_facility_build_trigger(session, row, server)
 
-        # IF_SCRIPT_TRIGGER — facility build from 939:17
-        from net.protocol import register_interface_handler
-        register_interface_handler(
-            server.packet_registry, "IF_SCRIPT_TRIGGER",
-            lambda session, info, _players: _handle_facility_build_trigger(session, info, server),
-        )
+        on_if_script_trigger(bus, COMP_CUST_FACILITY_CLICKS, 3442404753, build, arguments=2, modal=True)
 
         # Shipyard manager — OPNPC3 (shop) + OPNPC4 (repair)
         _register_supply_shop(bus, server)
         for npc_id in (NPC_SHIPYARD_MANAGER, NPC_SHIPYARD_MANAGER_VIS):
-            on_op_npc(bus, 4, npc_id,
-                lambda session, dispatcher=None, info=None,
-                       npc=None, _s=server, **kw:
-                    _handle_manager_repair(session, info or kw, _s, npc=npc))
+            on_npc_dialogue(bus, 4, npc_id, server.npc_world, _repair, server, max_distance=5)
 
-        # ── Omnishop (boat purchase — OPNPC3 on shipwright) ──
         for npc_id in DOCK_BY_SHIPWRIGHT_ID:
-            on_op_npc(bus, 3, npc_id,
-                lambda session, dispatcher=None, info=None,
-                       npc=None, _s=server, **kw:
-                    _handle_shipwright_buy(session, info or kw, _s,
-                                           npc=npc))
-
-        # List item click (819:34)
-        on_if_button_id(bus, IF_OMNISHOP_MAIN, COMP_OMNISHOP_LIST,
-            lambda session, **kw:
-                _handle_omnishop_list_click(session, **kw))
-
-        # Buy buttons (819:22..25)
-        for _child in (COMP_OMNISHOP_BUTTON_1, COMP_OMNISHOP_BUTTON_2,
-                        COMP_OMNISHOP_BUTTON_3, COMP_OMNISHOP_BUTTON_4):
-            on_if_button_id(bus, IF_OMNISHOP_MAIN, _child,
-                lambda session, _c=_child, **kw:
-                    _handle_omnishop_buy_button(session, _c, **kw))
-
-        # Dropdown filter (819:37) — acknowledge but no server action needed
-        on_if_button_id(bus, IF_OMNISHOP_MAIN, COMP_OMNISHOP_DROPDOWN,
-            lambda session, **kw: None)
-
-        # Close cleanup
-        on_if_close_id(bus, IF_OMNISHOP_MAIN,
-            lambda session, **kw: _handle_omnishop_close(session, **kw))
+            on_op_npc(bus, 3, npc_id, partial(_open_boat_shop, content=server.sailing_content))
+        on_modal_button(bus, BOAT_LIST, BOAT_SHOP, _boat_list_click,
+                        ops=(1, 2, 3, 4, 5, 10), dynamic=True, with_data=True)
+        for button in BOAT_BUY_BUTTONS:
+            on_modal_button(bus, button, BOAT_SHOP, _buy_selected_boat, with_data=True)
 
         logger.info("Sailing shipyard: shipwright OPNPC3 (omnishop) + "
                      "OPNPC4 + boat selection (IF 934) + schematics "

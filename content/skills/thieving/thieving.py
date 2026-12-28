@@ -1,65 +1,27 @@
-"""
-content/skills/thieving/thieving.py — Thieving.
-
-Two plugins in one module (load_plugins instantiates both):
-
-  ThievingStallsPlugin      loc  op2  "Steal-from" (3 verb spellings)
-  ThievingPickpocketPlugin  npc  ops 1/3/4  "Pickpocket"
-                            + held ops 1/2 on the 19 coin pouches
-
-Ported from offline_play_skills_v4 skill_archive/thieving/
-(StallThieving.java + Pickpocket.java + CoinPouch.java, Zenyte-based).
-Mechanics kept verbatim where the archive is internally consistent;
-divergences are marked DELIBERATE at the site. The one systemic
-divergence: the archive's Action delay(n) loop is re-expressed as the
-framework's action_delay tick shape (same one gathering_loc uses), so
-stalls pay out 2 ticks after the anim starts and pickpockets resolve 1
-tick after the attempt line — the archive's own timings.
-
-Verb coverage (rev-239 dump.loc / dump.npc, machine-verified):
-  * Stalls: op2 with THREE spellings — "Steal-from" (most),
-    "Steal from" (Ape Atoll + seed stall), "Steal-From"
-    (rag_market_stall). All three are claimed; a miss on any spelling
-    would silently kill a whole town's stalls.
-  * Pickpocket: 475 NPC defs carry the op — op3 on 463, op1 on 11,
-    op4 on 1 — so ops (1, 3, 4) are all bound.
-
-DEFERRED (each tagged where it bites):
-  TODO(thieving-stun-gate)  st.thief_stun_until only gates THIS
-      plugin's dispatches. There is no engine-level player stun
-      (movement/other actions continue) — same gap as frozen_until.
-  TODO(thieving-dodgy)      Dodgy necklace 25% stun-save — needs
-      obj_charges wiring + worn-slot removal on crumble.
-  TODO(thieving-clues)      H.A.M. 1/50 easy clue — no clue system.
-  TODO(thieving-overflow)   Archive addOrDrop drops overflow loot to
-      the floor; we skip the item (ground-drop API follow-up).
-  TODO(thieving-formula)    Success uses the archive's linear formula;
-      migrating to wiki low/high pairs on success_rate.py is the
-      flagged fidelity upgrade for the whole framework.
-  Stripped entirely (systems don't exist): diary/perk/boon modifiers,
-  shadow veil, Ape Atoll greegree check, under-combat gate.
-"""
-
 __all__ = ["ThievingPickpocketPlugin", "ThievingStallsPlugin"]
 
 import logging
 from dataclasses import dataclass
 
+from engine.game.npc_display import face_entity, say
+from api.parsers.sym_resolve import resolve_sym
 from api.combat.combat_commons import (ANIM_PRIO_ATTACK, HitType,
                                        IncomingHit)
+from api.config import refs
+from api.inv_plugin.inventory_api import inv_exchange
 from api.player_output.output import (_play_npc_anim, _play_player_anim,
                                       _send_player_spotanim,
                                       _synth_sound)
 from api.player_output.ui_api import mes
-from api.skills.skill_plugin import SkillPlugin
+from api.skills.skill_plugin import SkillPlugin, action_due
 from api.skills.skill_xp import stat_advance
+from api.skills.skilling_products import award_skilling_product
 from api.stats.stats import STAT_THIEVING
-from engine.game.inv import (_get_inv, inv_add, inv_count,
-                             inv_has_space, inv_remove, inv_send)
+from engine.game.inv import ExchangeResult, _get_inv, inv_add, inv_count, inv_has_space
 from engine.routefinder.line_validator import has_line_of_sight
 
 from content.skills.thieving.thieving_defs import (
-    COIN_POUCHES, MAX_POUCHES_PER_STACK, PICKPOCKETS,
+    COIN_POUCHES, MAX_POUCHES_PER_STACK, PICKPOCKETS, PocketNode,
     ROGUE_FIND_DENOM, ROGUE_PIECES, STALLS)
 
 logger = logging.getLogger("rsprox.skills")
@@ -72,7 +34,8 @@ SPOT_STUNNED_HEIGHT = 60    # archive Graphics(80, 5, 60)
 SYNTH_INV_FULL = 2277       # pillory_wrong — same cue as WC/Mining
 
 STALL_CYCLE = 2             # StallThieving delay(2)
-PICKPOCKET_CYCLE = 1        # Pickpocket delay(1)
+PICKPOCKET_CYCLE = 1
+SHADOW_VEIL_CHANCE = 15
 
 GUARD_RANGE = 5             # StallThieving.checkGuards radius
 GUARD_SHOUT = "Hey! Get your hands off there!"
@@ -80,8 +43,6 @@ GUARD_SHOUT_DOG = "Woof! Woof! Woof!"
 
 
 def _stunned(st, tick):
-    """The pickpocket-failure stun. Plugin-local gate — see
-    TODO(thieving-stun-gate) in the header."""
     return getattr(st, "thief_stun_until", 0) > tick
 
 
@@ -102,7 +63,6 @@ class ThievingStallsPlugin(SkillPlugin):
     STAT = STAT_THIEVING
     TABLE_KIND = "loc"
     OPS = (2,)
-    # All three cache spellings — see the module header.
     OP_TEXT = ("Steal-from", "Steal from", "Steal-From")
     NODES = STALLS
 
@@ -119,15 +79,15 @@ class ThievingStallsPlugin(SkillPlugin):
         items_by_kind = {}      # id(StallKind) -> resolved items
         empties = set()
         for node in self.NODES:
-            loc_id = self.resolve(server, node.loc, "loc")
+            loc_id = resolve_sym("loc", node.loc)
             if loc_id in nodes:
                 raise ValueError(
                     f"thieving stalls: duplicate loc {node.loc}")
-            empty_id = self.resolve(server, node.empty, "loc")
+            empty_id = resolve_sym("loc", node.empty)
             items = items_by_kind.get(id(node.kind))
             if items is None:
                 items = tuple(
-                    (self.resolve(server, obj, "obj"), lo, hi, w)
+                    (resolve_sym("obj", obj), lo, hi, w)
                     for obj, lo, hi, w in node.kind.items)
                 items_by_kind[id(node.kind)] = items
             nodes[loc_id] = _ResolvedStall(
@@ -171,10 +131,8 @@ class ThievingStallsPlugin(SkillPlugin):
         st = session.combat
         tick = self.server.tick
 
-        # Stale-node guard — someone emptied this stall under us (or
-        # the click raced the revert). Same idiom as gathering_loc.
-        shape, _angle = self._placed(
-            info["x"], info["z"], session.cur_level, entry)
+        world = self.server.loc_world
+        shape, _ = world.live_loc_is(info["x"], info["z"], session.cur_level, entry.loc_id)
         if shape is None:
             mes(session, self.EMPTY_MSG)
             return
@@ -193,36 +151,30 @@ class ThievingStallsPlugin(SkillPlugin):
             _synth_sound(session, SYNTH_INV_FULL)
             return
 
-        # First click starts the cycle: anim now, payout in 2 ticks.
-        if st.action_delay < tick:
-            st.action_delay = tick + STALL_CYCLE
+        def start():
             _play_player_anim(session, st, ANIM_PICKPOCKET, prio=0)
-            if interaction is not None:
-                interaction.keep_alive()
+            return STALL_CYCLE
+
+        if not action_due(session, interaction, tick, start):
             return
 
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-
-        # Payout tick. Archive order: xp, loot, guards, empty stall.
-        stat_advance(session, self.STAT, kind.xp)
-        from content.pets.pet import try_skilling_pet
-        try_skilling_pet(session, self.server, self.STAT,
-                         kind.name.replace("'", "") + "_stall")
         picked = self._roll_loot(entry)
-        if picked is not None:
-            obj_id, amount = picked
-            if inv_add(inv, self.server, obj_id, amount) > 0:
-                mes(session, f"You steal "
-                             f"{self._obj_name(obj_id)}.")
-                inv_send(session, inv)
-        self._check_guards(session, st, tick)
-        self._deplete(session, info, entry)
-        # No keep_alive: the stall is now empty; the interaction ends.
 
-    # ── mechanics ───────────────────────────────────────────────
+        def finish():
+            from content.pets.pet import try_skilling_pet
+            try_skilling_pet(session, self.server, self.STAT, kind.name.replace("'", "") + "_stall")
+            if picked:
+                mes(session, f"You steal {self._obj_name(picked[0])}.")
+            self._check_guards(session, st, tick)
+            world.swap_if_live(info["x"], info["z"], session.cur_level,
+                               entry.loc_id, entry.empty_id, duration=entry.respawn)
+
+        if picked:
+            award_skilling_product(session, self.server, self.STAT, kind.xp, (), [picked],
+                                   full_message=self.FULL_MSG, on_award=finish)
+        else:
+            stat_advance(session, self.STAT, kind.xp)
+            finish()
 
     def _roll_loot(self, entry):
         """One (obj_id, amount), or None for an empty table.
@@ -246,18 +198,11 @@ class ThievingStallsPlugin(SkillPlugin):
         return None
 
     def _check_guards(self, session, st, tick):
-        """StallThieving.checkGuards: the nearest guard within 5 tiles
-        with an Attack op and line of sight shouts and engages.
-
-        Engagement is the retaliate idiom (the exact triple the hit
-        path uses — see attack_manager.queue_magic_hit): queue entry +
-        engaged_npcs + aggressive_player, and process_retaliates does
-        the rest next tick."""
         world = self.server.npc_world
         collision = world.collision
         for npc in world.npcs_in_range(session.cur_x, session.cur_z,
                                        session.cur_level,
-                                       distance=GUARD_RANGE):
+                                       distance=GUARD_RANGE, area=getattr(session, "private_area", None)):
             if npc.dead:
                 continue
             name = (npc.name or "").lower()
@@ -272,50 +217,9 @@ class ThievingStallsPlugin(SkillPlugin):
                     session.cur_x, session.cur_z,
                     npc.size, npc.size, 1, 1):
                 continue
-            npc.aggressive_player = session.player_index
-            npc.retaliate_queue.append(
-                (session.player_index, tick + 1))
-            st.engaged_npcs.add(npc.index)
-            npc.say_text = (GUARD_SHOUT_DOG if "dog" in name
-                            else GUARD_SHOUT)
+            st.queue_npc_retaliation(npc, session.player_index, tick, combat=False)
+            say(npc, GUARD_SHOUT_DOG if "dog" in name else GUARD_SHOUT)
             return
-
-    def _deplete(self, session, info, entry):
-        """Swap to the empty stall, world-visible, timed revert.
-        Verbatim gathering_loc._deplete minus the tuple-respawn case.
-        IDEMPOTENT: a same-tick second thief finds the loc already
-        swapped and no-ops."""
-        x, z = info["x"], info["z"]
-        level = session.cur_level
-        lworld = self.server.loc_world
-
-        shape, angle = self._placed(x, z, level, entry)
-        if shape is None:
-            return
-
-        lworld.swap_loc(x, z, level, entry.loc_id, shape, angle,
-                        entry.empty_id)
-        layer = lworld._shape_to_layer(shape)
-        key = (x, z, level, layer, entry.empty_id, angle)
-
-        def _revert(_all_sessions):
-            e = lworld._changes.get((x, z, level, layer))
-            if (e is None or e.get("deleted")
-                    or e.get("id") != entry.empty_id):
-                return              # changed since — validator no-op
-            lworld.swap_loc(x, z, level, entry.empty_id, shape,
-                            angle, entry.loc_id)
-
-        lworld.schedule_revert(key, _revert, ticks=entry.respawn)
-
-    # ── helpers ─────────────────────────────────────────────────
-
-    def _placed(self, x, z, level, entry):
-        """(shape, angle) if the LIVE loc here is still our stall,
-        else (None, None). live_loc_is, never _lookup_loc — see the
-        gathering_loc docstring for the trap."""
-        return self.server.loc_world.live_loc_is(
-            x, z, level, entry.loc_id)
 
     def _obj_name(self, obj_id):
         d = self.server.entity_defs.objs.get(obj_id)
@@ -323,14 +227,10 @@ class ThievingStallsPlugin(SkillPlugin):
         return name.lower()
 
 
-# ══════════════════════════════════════════════════════════════════
-# Pickpocketing
-# ══════════════════════════════════════════════════════════════════
-
 @dataclass(frozen=True)
 class _ResolvedPocket:
-    node: object            # the PocketNode
-    pouch_id: int           # or None
+    pocket: PocketNode
+    pouch_id: int | None
     loot: tuple             # ((obj_id, lo, hi, weight), ...)
     total_weight: int       # weighted tables only
     pre_rolls: tuple        # ((denominator, obj_id, amount), ...)
@@ -339,7 +239,7 @@ class _ResolvedPocket:
 class ThievingPickpocketPlugin(SkillPlugin):
     STAT = STAT_THIEVING
     TABLE_KIND = "npc"
-    OPS = (1, 3, 4)         # 11 / 463 / 1 defs — see module header
+    OPS = (1, 3, 4)
     OP_TEXT = ("Pickpocket",)
     NODES = PICKPOCKETS
 
@@ -353,17 +253,13 @@ class ThievingPickpocketPlugin(SkillPlugin):
     POCKETS_FULL_MSG = ("You should empty your pockets before trying "
                         "to thieve any more loot.")
 
-    # ── startup ─────────────────────────────────────────────────
-
     def _resolve_nodes(self, server):
-        # Shared plumbing first — the loot roller and the pouch-open
-        # handlers all need these.
-        self._coins_id = self.resolve(server, "coins", "obj")
+        self._coins_id = resolve_sym("obj", "coins")
         self._pouches = {
-            self.resolve(server, sym, "obj"): rng
+            resolve_sym("obj", sym): rng
             for sym, rng in COIN_POUCHES.items()}
         self._rogue_pieces = tuple(
-            (self.resolve(server, sym, "obj"), label)
+            (resolve_sym("obj", sym), label)
             for sym, label in ROGUE_PIECES)
         self._rogue_worn = frozenset(
             pid for pid, _label in self._rogue_pieces)
@@ -371,37 +267,30 @@ class ThievingPickpocketPlugin(SkillPlugin):
         resolved = []
         for node in self.NODES:
             loot = tuple(
-                (self.resolve(server, obj, "obj"), lo, hi, w)
+                (resolve_sym("obj", obj), lo, hi, w)
                 for obj, lo, hi, w in node.loot)
             resolved.append(_ResolvedPocket(
-                node=node,
-                pouch_id=(self.resolve(server, node.pouch, "obj")
+                pocket=node,
+                pouch_id=(resolve_sym("obj", node.pouch)
                           if node.pouch else None),
                 loot=loot,
                 total_weight=int(sum(e[3] for e in loot)),
                 pre_rolls=tuple(
-                    (denom, self.resolve(server, obj, "obj"), amt)
+                    (denom, resolve_sym("obj", obj), amt)
                     for denom, obj, amt in node.pre_rolls)))
 
-        # Pass 1 — explicit npc ids pin their archetype (the four
-        # bandit families all display "Bandit"; ids disambiguate).
         nodes = {}
-        claimed_by = {}
         for rp in resolved:
-            for nid in rp.node.npc_ids:
+            for nid in rp.pocket.npc_ids:
                 if nid in nodes:
                     raise ValueError(
                         f"thieving: npc id {nid} claimed by both "
-                        f"{claimed_by[nid]} and {rp.node.key}")
+                        f"{nodes[nid].pocket.key} and {rp.pocket.key}")
                 nodes[nid] = rp
-                claimed_by[nid] = rp.node.key
 
-        # Pass 2 — every rev-239 def carrying a Pickpocket op joins by
-        # exact display-name match. Cache-driven: the 92 Guard and 19
-        # Man variants route with no id lists to maintain.
         by_name = {}
         for rp in resolved:
-            for nm in rp.node.names:
+            for nm in rp.pocket.names:
                 k = nm.casefold()
                 if k in by_name:
                     raise ValueError(
@@ -412,22 +301,19 @@ class ThievingPickpocketPlugin(SkillPlugin):
             if type_id in nodes:
                 continue
             ops = getattr(d, "ops", None) or {}
-            if not any(v == "Pickpocket" for v in ops.values()):
+            if "Pickpocket" not in ops.values():
                 continue
             k = (d.name or "").casefold()
             rp = by_name.get(k)
             if rp is None:
-                continue        # unmapped def -> dispatch_unknown
+                continue
             nodes[type_id] = rp
             matched.add(k)
-        # A table name that matched nothing is a stale row — warn, do
-        # not brick the skill over it (the scan is best-effort by
-        # design; wrong SYMS above still raise).
         unmatched = set(by_name) - matched
         if unmatched:
             logger.warning(
                 f"thieving: {len(unmatched)} pickpocket name(s) "
-                f"matched no rev-239 def: "
+                f"matched no NPC definition: "
                 f"{', '.join(sorted(unmatched))}")
         return nodes
 
@@ -444,122 +330,95 @@ class ThievingPickpocketPlugin(SkillPlugin):
             on_op_held(bus, 1, pid, self._held_open_all)
             on_op_held(bus, 2, pid, self._held_open_one)
 
-    # ── routing ─────────────────────────────────────────────────
-
-    def dispatch(self, session=None, type_id=None, node=None,
-                 npc=None, info=None, interaction=None, **_):
-        self._pickpocket(session, npc, node, interaction)
-
     def dispatch_unknown(self, session=None, type_id=None, verb=None,
                          kind=None, **_):
         self.registry.note_unresolved(kind, type_id, verb)
         mes(session, self.UNKNOWN_MSG)
 
-    # ── the loop ────────────────────────────────────────────────
-
-    def _pickpocket(self, session, npc, rp, interaction=None):
+    def dispatch(self, session, node, npc, interaction=None, **_):
         if npc is None or npc.dead:
             return
-        pocket = rp.node
-        st = session.combat
+        combat = session.combat
         tick = self.server.tick
-
-        if _stunned(st, tick):
+        if _stunned(combat, tick):
             return
 
+        pocket = node.pocket
         name = (npc.name or "someone").lower()
         level = session.stats[self.STAT][0]
         if level < pocket.level:
-            mes(session, self.LEVEL_MSG.format(
-                level=pocket.level, name=name))
+            mes(session, self.LEVEL_MSG.format(level=pocket.level, name=name))
             return
 
         inv = _get_inv(session)
-        # CoinPouch.MAX_POUCHES_PER_STACK: at 28 pouches the game
-        # forces you to open them before thieving on.
-        if (rp.pouch_id is not None
-                and inv_count(inv, rp.pouch_id)
-                >= MAX_POUCHES_PER_STACK):
+        if node.pouch_id is not None and inv_count(inv, node.pouch_id) >= MAX_POUCHES_PER_STACK:
             mes(session, self.POUCH_CAP_MSG)
             return
-        if inv.free_space() <= 0 and not self._stack_fits(inv, rp):
+        if inv.free_space() <= 0 and not self._stack_fits(inv, node):
             mes(session, self.FULL_MSG.format(name=name))
             _synth_sound(session, SYNTH_INV_FULL)
             return
 
-        # One click = one attempt (the archive repeats only with a
-        # Sleight of Hand boon we don't port).
-        if st.action_delay < tick:
-            st.action_delay = tick + PICKPOCKET_CYCLE
-            _play_player_anim(session, st, ANIM_PICKPOCKET, prio=0)
+        def start():
+            _play_player_anim(session, combat, ANIM_PICKPOCKET, prio=0)
             mes(session, f"You attempt to pick the {name}'s pocket.")
-            if interaction is not None:
-                interaction.keep_alive()
-            return
-        if st.action_delay > tick:
-            if interaction is not None:
-                interaction.keep_alive()
+            return PICKPOCKET_CYCLE
+
+        if not action_due(session, interaction, tick, start):
             return
 
-        # Resolve tick.
         if self._success(level, pocket.success_level, session):
-            self._succeed(session, st, inv, npc, rp, name)
+            self._succeed(session, inv, node, name)
         else:
-            self._fail(session, st, tick, npc, rp, name)
-        # No keep_alive either way — the attempt is over.
+            self._fail(session, tick, npc, pocket, name)
 
-    # ── mechanics ───────────────────────────────────────────────
+    def _success(self, level, success_level, session):
+        from content.items.skillcapes import is_wearing_cape
 
-    def _success(self, level, success_level, session=None):
-        """Thieving.success() verbatim (perk terms stripped):
-        chance = 5/833*level + 0.49 - success_level*0.0032 - 0.02.
-        Negative success_level (Man: -40) RAISES the floor.
-        TODO(thieving-formula) — see the module header."""
-        chance = ((5.0 / 833.0) * level + 0.49
-                  - success_level * 0.0032 - 0.02)
-        # Thieving cape: +10% additive success chance.
-        if session is not None:
-            from content.items.skillcapes import is_wearing_cape
-            if is_wearing_cape(session, "thieving"):
-                chance += 0.10
+        chance = (5.0 / 833.0) * level + 0.49 - success_level * 0.0032 - 0.02
+        if is_wearing_cape(session, "thieving"):
+            chance += 0.10
         return self.rng.random() < chance
 
-    def _succeed(self, session, st, inv, npc, rp, name):
-        pocket = rp.node
-        mes(session, f"You pick the {name}'s pocket.")
-        stat_advance(session, self.STAT, pocket.xp)
-        if self.rng.randint(1, ROGUE_FIND_DENOM) == 1:
-            self._rogue_find(session, inv)
-        double = self._double_loot(session)
-        for obj_id, amount in self._roll_loot(rp, double):
-            if inv_add(inv, self.server, obj_id, amount) <= 0:
-                # TODO(thieving-overflow): archive drops to the floor.
-                break
-        inv_send(session, inv)
+    def _succeed(self, session, inv, rp, name):
+        pocket = rp.pocket
+        rogue_find = self.rng.randint(1, ROGUE_FIND_DENOM) == 1
+        loot = self._roll_loot(rp, self._double_loot(session))
+
+        def finish():
+            mes(session, f"You pick the {name}'s pocket.")
+            if rogue_find:
+                self._rogue_find(session, inv)
+            from content.pets.pet import try_skilling_pet
+            try_skilling_pet(session, self.server, self.STAT, pocket.key)
+
+        if not award_skilling_product(session, self.server, self.STAT, pocket.xp, (), loot,
+                                      full_message=self.FULL_MSG.format(name=name), on_award=finish):
+            return
         if ((rp.pouch_id is not None
                 and inv_count(inv, rp.pouch_id)
                 >= MAX_POUCHES_PER_STACK)
                 or inv.free_space() <= 0):
             mes(session, self.POCKETS_FULL_MSG)
 
-    def _fail(self, session, st, tick, npc, rp, name):
-        """Pickpocket.java failure: the mark clobbers you.
-        TODO(thieving-dodgy): the 25% necklace save slots in here."""
-        pocket = rp.node
+    def _fail(self, session, tick, npc, pocket, name):
         mes(session, f"You fail to pick the {name}'s pocket.")
-        _play_npc_anim(st, npc, ANIM_NPC_PUNCH, ANIM_PRIO_ATTACK)
-        npc.face_index = session.player_index
-        npc.say_text = self.rng.choice(pocket.say)
-        _play_player_anim(session, st, ANIM_PLAYER_BLOCK, prio=0)
+        veil_active = session.varps.get_varbit(refs.varbits.arceuus_shadow_veil_active)
+        if veil_active and self.rng.randrange(100) < SHADOW_VEIL_CHANCE:
+            mes(session, "Your attempt to steal goes unnoticed.")
+            return
+
+        combat = session.combat
+        _play_npc_anim(combat, npc, ANIM_NPC_PUNCH, ANIM_PRIO_ATTACK)
+        face_entity(npc, session.player_index)
+        say(npc, self.rng.choice(pocket.say))
+        _play_player_anim(session, combat, ANIM_PLAYER_BLOCK, prio=0)
         _send_player_spotanim(session, SPOT_STUNNED,
                               height=SPOT_STUNNED_HEIGHT)
         mes(session, "You have been stunned.")
-        st.thief_stun_until = tick + pocket.stun_ticks
-        # Typeless: bypasses protection prayers, lands next apply pass
-        # with the npc as the hitsplat source — Zenyte Hit(npc, dmg,
-        # REGULAR) close enough for a self-inflicted penalty.
-        st.incoming_hits.append(IncomingHit(
-            source_index=npc.index,
+        combat.thief_stun_until = tick + pocket.stun_ticks
+        combat.incoming_hits.append(IncomingHit(
+            npc,
             damage=self.rng.randint(*pocket.dmg),
             land_tick=tick + 1, hit_type=HitType.TYPELESS))
 
@@ -578,7 +437,7 @@ class ThievingPickpocketPlugin(SkillPlugin):
                 return [(obj_id, amount * (2 if double else 1))]
         if not rp.loot:
             return []
-        if rp.node.randomize:
+        if rp.pocket.randomize:
             entry = self.rng.choice(rp.loot)
         else:
             roll = self.rng.randint(0, rp.total_weight)
@@ -638,42 +497,33 @@ class ThievingPickpocketPlugin(SkillPlugin):
             return False
         if rp.loot[0][0] != rp.pouch_id:
             return False
-        return inv_count(inv, rp.pouch_id) > 0
+        return inv_has_space(inv, self.server, rp.pouch_id)
 
     # ── coin pouches (held ops) ─────────────────────────────────
 
-    def _held_open_all(self, session=None, obj_id=None, **_):
-        return self._open_pouches(session, obj_id, open_all=True)
+    def _held_open_all(self, session, obj_id, **_):
+        return self._open_pouches(session, obj_id)
 
-    def _held_open_one(self, session=None, obj_id=None, **_):
-        return self._open_pouches(session, obj_id, open_all=False)
+    def _held_open_one(self, session, obj_id, slot=None, **_):
+        return self._open_pouches(session, obj_id, slot=slot, single=True)
 
-    def _open_pouches(self, session, obj_id, open_all):
-        """CoinPouch.open: each pouch rolls its own coin amount.
-        Opening the whole stack frees its slot for the coins; a
-        partial open must fit the coins beforehand."""
+    def _open_pouches(self, session, obj_id, *, slot=None, single=False):
         inv = _get_inv(session)
         have = inv_count(inv, obj_id)
         if have <= 0:
             return True
-        n = have if open_all else 1
+        n = 1 if single else have
         lo, hi = self._pouches[obj_id]
         coins = sum(self.rng.randint(lo, hi) for _ in range(n))
-        if n < have and not inv_has_space(inv, self.server,
-                                          self._coins_id):
-            mes(session, "You don't have enough inventory space to "
-                         "do that.")
+        result = inv_exchange(session, self.server, [(obj_id, n)], [(self._coins_id, coins)], slot=slot)
+        if not result:
+            if result is ExchangeResult.NO_SPACE:
+                mes(session, "You don't have enough inventory space to do that.")
             return True
-        inv_remove(inv, obj_id, n)
-        if inv_add(inv, self.server, self._coins_id, coins) <= 0:
-            inv_add(inv, self.server, obj_id, n)    # restore
-            mes(session, "You don't have enough inventory space to "
-                         "do that.")
-        elif n > 1:
+        if n > 1:
             mes(session, f"You open {n} coin pouches and take out "
                          f"{coins} coins.")
         else:
             mes(session, "You open the coin pouch and take out the "
                          "coins.")
-        inv_send(session, inv)
         return True

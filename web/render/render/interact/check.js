@@ -225,9 +225,10 @@ export async function checkInteractions(host) {
 
     const raycaster = host.sceneRaycaster;
     const maps = host.mapManager?.renderMeshes;
+    const area = raycaster.mapAreaProvider?.();
     const {client, socket} = click;
     const isCurrent = () => input.interaction === click && host.sceneRaycaster === raycaster &&
-        host.mapManager?.renderMeshes === maps &&
+        host.mapManager?.renderMeshes === maps && raycaster.mapAreaProvider?.() === area &&
         socket.readyState === WebSocket.OPEN && client.clientState.selectedItem === click.selectedItem &&
         client.clientState.selectedSpell === click.selectedSpell;
     if (!isCurrent()) return;
@@ -291,18 +292,19 @@ async function checkHover(host, input) {
     const plane = host.getPlayerRawPlane();
     const {selectedItem, selectedSpell} = client.clientState;
     const projection = [...ray.eye, ...ray.direction, ray.focalPx, ray.near, ray.far];
+    const area = raycaster.mapAreaProvider?.();
     const last = lastPassInputs.get(host);
-    if (last?.pointer === pointer && last.cycle === cycle && last.maps === maps &&
+    if (last?.pointer === pointer && last.cycle === cycle && last.maps === maps && last.area === area &&
         last.plane === plane && last.selectedItem === selectedItem && last.selectedSpell === selectedSpell &&
         projection.every((value, axis) => value === last.projection[axis])) return;
-    const pass = {pointer, cycle, maps, plane, selectedItem, selectedSpell, projection};
+    const pass = {pointer, cycle, maps, area, plane, selectedItem, selectedSpell, projection};
     lastPassInputs.set(host, pass);
     host.pendingHover = pass;
     try {
         const hits = await raycaster.raycast(ray, {maxHits: 1000, basePlane: plane, focalPx: ray.focalPx, waitForLocMeshes: false});
         if (host.pendingHover !== pass || lastPassInputs.get(host) !== pass ||
             host.sceneRaycaster !== raycaster || host.mapManager?.renderMeshes !== maps ||
-            host.getPlayerRawPlane() !== plane || input.getWorldPointer() !== pointer ||
+            raycaster.mapAreaProvider?.() !== area || host.getPlayerRawPlane() !== plane || input.getWorldPointer() !== pointer ||
             client.getOpenMenu?.() || client.clientState.selectedItem !== selectedItem ||
             client.clientState.selectedSpell !== selectedSpell) return;
         // The display-only Walk here row counts even when the ray has no destination tile.

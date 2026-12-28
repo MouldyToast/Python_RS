@@ -1,27 +1,20 @@
 from contextlib import ExitStack
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatState
 from api.combat.combat_weapon.combat_equipment import (
-    EquipmentDefs, PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
+    PARAM_RANGED_STRENGTH, WEARPOS_QUIVER, WEARPOS_RIGHTHAND,
 )
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_RANGED
 from content.combat import enchanted_bolts
 from content.combat.spec_attacks import try_spec_attack
 from content.combat.specials import crossbow
 from engine.game.proj_types import ProjAnim
+from tests.fixtures import WeaponTestCase
 
 
-class CrossbowSpecialTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class CrossbowSpecialTests(WeaponTestCase):
     def setUp(self):
         self.values = {43: 1, 300: 1000, 301: 1}
         self.session = SimpleNamespace(
@@ -82,9 +75,9 @@ class CrossbowSpecialTests(unittest.TestCase):
         self.assertEqual(self.values[300], energy)
         self.assertEqual(self.values[301], 0)
         self.assertEqual(self.state.pending_hits[0].delay, 3)
-        self.assertEqual(self.state.action_delay, 105)
+        self.assertEqual(self.session.action_delay, 105)
         self.assertEqual(self.accuracy.call_args.kwargs["special_multiplier"], 2.0)
-        self.assertEqual(self.npc.retaliate_queue, [(0, 103)])
+        self.assertEqual(self.npc.retaliate_queue, [(self.state.identity, 103)])
 
     def test_armadyl_eye_doubles_opal_chance_on_the_last_bolt(self):
         self.equip(23611, 27192)  # LMS copies of the weapon and Opal dragon bolts (e).
@@ -113,7 +106,7 @@ class CrossbowSpecialTests(unittest.TestCase):
         self.proc.assert_called_once_with(self.session, 1, 754)
         hit = self.state.pending_hits[0]
         self.assertEqual(hit.damage, 22)
-        with patch.object(enchanted_bolts, "_self_hit") as cost:
+        with patch.object(enchanted_bolts, "apply_typeless_hit") as cost:
             cost.assert_not_called()
             hit.on_land(self.session, self.state, self.npc, 22, 103)
             cost.assert_called_once_with(self.session, 5)

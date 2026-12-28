@@ -11,8 +11,8 @@ from api.sailing.boat import BoatState
 from api.sailing.boat_manager import BoatRecord, integrate_boats, is_sailable
 from api.sailing.boat_movement import angle_to_fine_delta, tick_boat
 from api.cache.world_entity_repository import WorldEntityType
-from engine.map.map_loader import GameMapLoader
 from engine.routefinder.collision_flags import LOC
+from tests.test_static_world import fixture_loader
 
 
 def terrain_group(mx, mz, tiles):
@@ -27,16 +27,12 @@ def terrain_group(mx, mz, tiles):
                 if blocked:
                     data.extend(pack(">H", 50))
                 data.extend(b"\x00\x00")
-    return b"\x00" + pack(">I", len(data)) + data
+    return bytes(data)
 
 
 def load_map(tiles, *squares):
-    groups = {(mx << 8) | mz: terrain_group(mx, mz, tiles) for mx, mz in squares}
-    cache = Mock()
-    cache.read_group.side_effect = lambda _archive, group: groups.get(group)
-    with patch("engine.map.map_loader.ArchiveIndex.parse",
-               return_value=SimpleNamespace(group_file_ids={}, name_to_group={})):
-        loader = GameMapLoader(cache)
+    groups = {(mx << 8) | mz: (terrain_group(mx, mz, tiles), b"\0") for mx, mz in squares}
+    loader = fixture_loader(groups)
     for mx, mz in squares:
         loader.load_square(mx, mz)
     return loader
@@ -133,6 +129,11 @@ class SailingMovementTests(TestCase):
 
 class SailingCycleTests(IsolatedAsyncioTestCase):
     async def test_boat_update_runs_between_player_main_and_logout(self):
+        for guest_first in (False, True):
+            with self.subTest(guest_first=guest_first):
+                await self.check_boat_update(guest_first)
+
+    async def check_boat_update(self, guest_first):
         from game_server import GameServer
 
         boat = boat_at(3039, 3200, 1536, speed=128)
@@ -167,6 +168,7 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         map_loader = Mock(is_water=Mock(return_value=True))
         map_loader.collision.get.return_value = 0
         server = SimpleNamespace(
+            instance_manager=None, ground_objs=None, live_boats={1: record},
             game_cycle=None, map_loader=map_loader, npc_world=Mock(), loc_world=Mock(),
             logout_process=Mock(process=logout), input_process=Mock(),
             main_process=Mock(process=player_main), post_tick_process=Mock(process=AsyncMock()),
@@ -174,19 +176,21 @@ class SailingCycleTests(IsolatedAsyncioTestCase):
         )
 
         with (patch("engine.game_cycle.GameCycle.start", new_callable=AsyncMock),
-              patch("api.sailing.boat_manager._live_boats", {1: record}),
               patch("api.sailing.boat_manager._flush_varps") as flush,
               patch("content.skills.sailing.sailing_helm._helm_keepalive",
                     side_effect=lambda _: record.events_pending.append("helm animation")),
               patch("content.skills.sailing.sailing_trim.trim_tick") as trim):
             await GameServer.start_tick_loop(server)
-            await server.game_cycle.run_cycle()
+            with patch.object(server.game_cycle.player_shuffle._random, "shuffle",
+                              side_effect=list.reverse if guest_first else None):
+                await server.game_cycle.run_cycle()
 
         self.assertEqual(rider.pending_root_rebuild, (3040, 3200))
         self.assertEqual(guest.pending_root_rebuild, rider.pending_root_rebuild)
-        self.assertEqual(map_loader.load_area.call_count, 2)
+        map_loader.load_area.assert_not_called()
         self.assertEqual(boat.helm_ticks, 0)
         flush.assert_called_once_with(rider)
         trim.assert_called_once_with(rider)
         server.post_tick_process.process.assert_awaited_once_with(
-            [rider, guest], 1, server.npc_world.prepare_updates.return_value)
+            [guest, rider] if guest_first else [rider, guest], 1,
+            server.npc_world.prepare_updates.return_value)

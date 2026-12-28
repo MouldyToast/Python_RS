@@ -6,6 +6,8 @@ export function isSupported() {
 }
 
 export function resolveEffectiveLodThresholdTiles(host, renderDistance) {
+    const detail = host.osrsClient.clientPlugins?.scenerySettings?.()?.detailDistance;
+    if (Number.isFinite(detail)) return Math.min(renderDistance, detail);
     const policy = getPerformancePolicy();
     if (policy.explicitDrawDistance !== null) {
         return Math.max(0, Math.min(renderDistance, policy.explicitDrawDistance - 2)) | 0;

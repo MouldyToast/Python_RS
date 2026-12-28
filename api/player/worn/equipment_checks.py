@@ -1,19 +1,8 @@
-"""
-equipment_checks.py — worn-equipment set/type predicates (Phase 6 of
-magic port).
-
-Mirrors the magic-relevant subset of OpenRune
-api/player/worn/EquipmentChecks.kt. Melee/ranged checks (Dharok,
-Torag, Justiciar, crystal/twisted bows...) land with their layers.
-
-Functions take a worn-slot value as used by session.worn: an
-(obj_id, count) tuple or None. Membership is defined in the shared
-revision-243 equipment groups, independently of the combat formulas.
-"""
-
 from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW, load_equipment_groups
+from engine.game.item import item_meta, item_stack
 
 __all__ = [
+    "MAX_CAPE", "MAX_CAPE_WORN", "PRAYER_CAPES", "WORN_FORMS", "held_item", "worn_item",
     "is_ahrim_set",
     "is_crystal_body",
     "is_crystal_bow",
@@ -59,6 +48,26 @@ _AHRIM_STAFFS = _GROUPS["ahrim_staffs"]
 _VIRTUS_MASKS = _GROUPS["virtus_masks"]
 _VIRTUS_TOPS = _GROUPS["virtus_tops"]
 _VIRTUS_LEGS = _GROUPS["virtus_legs"]
+
+
+PRAYER_CAPES = (9759, 9760)
+MAX_CAPE = 13280
+MAX_CAPE_WORN = 13342
+
+WORN_FORMS = {9771: 13340, 9772: 13341, MAX_CAPE: MAX_CAPE_WORN}
+_HELD_FORMS = {worn: held for held, worn in WORN_FORMS.items()}
+
+
+def worn_item(item):
+    if item[0] in WORN_FORMS:
+        return item_stack(WORN_FORMS[item[0]], item[1], item_meta(item))
+    return item
+
+
+def held_item(item):
+    if item[0] in _HELD_FORMS:
+        return item_stack(_HELD_FORMS[item[0]], item[1], item_meta(item))
+    return item
 
 
 def _obj_id(item):

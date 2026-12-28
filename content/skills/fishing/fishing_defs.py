@@ -5,10 +5,6 @@ PURE DATA. No logic, no engine imports. Same contract as
 woodcutting_defs.py / mining_defs.py: reviewable against the sources
 without reading any code.
 
-Neither rsmod nor OpenRune implements Fishing, so unlike Woodcutting
-and Mining there is no Kotlin source table — the sources here are the
-rev-239 cache dumps and the wiki's Mod Ash-derived success charts.
-
 RATES. Every (low, high) pair below was fitted this session against
 the wiki's rendered "Fishing chance" chart data (the exact per-level
 curves, not the prose), verified point-for-point through the formula
@@ -32,12 +28,9 @@ conditional at exactly 50 (swordfish's level) — each fish is rolled
 separately, highest requirement first, first success wins. The plugin
 sorts each method's fish descending by level for this reason.
 
-CYCLE. A catch roll every 5 ticks, ALL methods — wiki (Raw pike page,
-Mod Ash 28 Oct 2022; Tick manipulation page: "Barbarian fishing and
-fly fishing are both normally a 5-tick action"). The famous "3-tick
-barb" is manual tick manipulation, not the natural cycle. Skipped
-detail: the 1/5 chance of a 6-tick interval with a doubled cast anim
-(pike page) — cosmetic jitter.
+CYCLE. OpenRune Fishing.rollDelay uses five weak queue cycles. A repeat
+counts the queue pass that scheduled it. Diabolic worms can shorten the
+delay by one cycle.
 
 XP. Verified per-fish from wiki item-page infoboxes this session.
 Corrections vs the Zenyte reference implementation: anglerfish 120
@@ -100,9 +93,10 @@ blessed-axe precedent).
 
 from dataclasses import dataclass
 
-__all__ = ["Fish", "FishTool", "Method", "Spot", "SPOTS", "FISH_CYCLE"]
+from api.skills.gathering_tools import GatherTool
 
-# A catch roll every 5 ticks, all methods (see header).
+__all__ = ["Fish", "Method", "Spot", "SPOTS", "FISH_CYCLE"]
+
 FISH_CYCLE = 5
 
 
@@ -120,19 +114,11 @@ class Fish:
 
 
 @dataclass(frozen=True)
-class FishTool:
-    sym: str                # obj sym
-    anim: int               # rev-239 seq id (rsmod seq.sym names above)
-    level: int = 1          # explicit Fishing req; raised by obj
-                            # param_23 at registration when present
-
-
-@dataclass(frozen=True)
 class Method:
     verbs: tuple            # op texts that select this method
     action: str             # verb word for the level-gate message
     tool_name: str          # basic tool's display name (tool message)
-    tools: tuple            # FishTool, best-first
+    tools: tuple            # GatherTool, best-first
     fish: tuple             # Fish (plugin re-sorts descending by level)
     attempt: str            # first-cast filtered message
     bait: tuple = ()        # obj syms; ONE consumed per catch, first
@@ -187,25 +173,25 @@ DARK_CRAB = Fish("raw_dark_crab", "dark crab", 85, 130, 2, 40)
 SACRED_EEL = Fish("snakeboss_eel", "sacred eel", 87, 105, 0, 60)
 
 # ── tools (best-first within each family) ──────────────────────────
-SMALL_NET = (FishTool("net", 621),)
-BIG_NET = (FishTool("big_net", 620),)
-ROD = (FishTool("fishingrod_pearl", 8188),
-       FishTool("fishing_rod", 622))
-FLY_ROD = (FishTool("fishingrod_pearl_fly", 8189),
-           FishTool("fly_fishing_rod", 623))
-OILY_ROD = (FishTool("fishingrod_pearl_oily", 622),
-            FishTool("oily_fishing_rod", 622))
-HARPOONS = (FishTool("crystal_harpoon", 8336),        # param_23=71
-            FishTool("infernal_harpoon", 7402, level=61),
-            FishTool("infernal_harpoon_empty", 7402, level=61),
-            FishTool("dragon_harpoon", 7401, level=61),
-            FishTool("hunting_barbed_harpoon", 5108),
-            FishTool("harpoon", 618))
-BARB_ROD = (FishTool("fishingrod_pearl_brut", 8190),
-            FishTool("brut_fishing_rod", 9349))
-LOBSTER_POT = (FishTool("lobster_pot", 619),)
-VESSEL = (FishTool("tbwt_karambwan_vessel_loaded_with_karambwanji", 1193),
-          FishTool("tbwt_karambwan_vessel", 1193))
+SMALL_NET = (GatherTool("net", 621),)
+BIG_NET = (GatherTool("big_net", 620),)
+ROD = (GatherTool("fishingrod_pearl", 8188),
+       GatherTool("fishing_rod", 622))
+FLY_ROD = (GatherTool("fishingrod_pearl_fly", 8189),
+           GatherTool("fly_fishing_rod", 623))
+OILY_ROD = (GatherTool("fishingrod_pearl_oily", 622),
+            GatherTool("oily_fishing_rod", 622))
+HARPOONS = (GatherTool("crystal_harpoon", 8336),        # param_23=71
+            GatherTool("infernal_harpoon", 7402, level=61),
+            GatherTool("infernal_harpoon_empty", 7402, level=61),
+            GatherTool("dragon_harpoon", 7401, level=61),
+            GatherTool("hunting_barbed_harpoon", 5108),
+            GatherTool("harpoon", 618))
+BARB_ROD = (GatherTool("fishingrod_pearl_brut", 8190),
+            GatherTool("brut_fishing_rod", 9349))
+LOBSTER_POT = (GatherTool("lobster_pot", 619),)
+VESSEL = (GatherTool("tbwt_karambwan_vessel_loaded_with_karambwanji", 1193),
+          GatherTool("tbwt_karambwan_vessel", 1193))
 
 # ── methods ────────────────────────────────────────────────────────
 SALT_NET = Method(
@@ -326,7 +312,7 @@ ANGLER_BAIT = Method(
     tool_name="fishing rod", tools=ROD,
     fish=(ANGLERFISH,),
     attempt="You cast out your line...",
-    bait=("piscarilius_sandworms",),
+    bait=("diabolic_worms", "piscarilius_sandworms"),
     bait_msg="You don't have any sandworms.")
 CRAB_CAGE = Method(
     verbs=("Cage",), action="cage",

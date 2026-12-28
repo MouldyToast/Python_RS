@@ -1,61 +1,33 @@
-"""
-content/items/skillcapes.py — Skillcape perk plugin.
-
-Auto-discovered by load_plugins("content", ...).
-
-Each skillcape perk is an inventory item op (iop3/iop4 in dump.obj).
-This plugin owns all of them in one place — capes are items, not
-skills, so they belong here rather than scattered across each skill's
-plugin.
-
-Perks are data-driven: CAPE_PERKS maps (cape_id, op) → handler.
-Both untrimmed and trimmed variants are registered.  Adding a new
-perk: add one entry to CAPE_PERKS and write the handler.
-
-Reference: OpenRune-Server _shared/plugins/items/*Cape.java
-All IDs verified against rev-239 osrs-dumps.
-
-Daily caps (e.g. fletching cape 3/day) are NOT implemented yet —
-they need a daily-reset infrastructure that applies to all capes
-equally.  When that exists, each handler gets a counter check.
-
-Passive perks (cooking cape burn immunity, crafting cape bank access,
-etc.) are NOT handled here — those are inline checks in the relevant
-skill plugins. This file handles ACTIVE perks: item ops that do
-something when clicked.
-"""
-
 __all__ = ["SkillcapePlugin"]
 
-import logging
+from functools import partial
 
-from api.config import refs
-from api.player_output.dialogs import choice_dialog
-from api.player_output.output import (_flush_varps, _play_player_anim,
-                                      _send, _send_player_spotanim)
+from api.areas import KOUREND_VISITED
+from api.combat.combat_weapon.combat_equipment import WEARPOS_BACK
+from api.inv_plugin.inventory_api import inv_grant
+from api.player.worn.equipment_checks import MAX_CAPE, MAX_CAPE_WORN, PRAYER_CAPES, WORN_FORMS
+from api.player_output.dialogs import held_choice_dialog
+from api.player_output.output import _flush_varps, _play_player_anim
 from api.player_output.ui_api import mes
-from api.script.script_dsl import on_if_subop, on_op_held
+from api.script.script_dsl import on_op_held, on_op_held_subop, on_op_worn, on_op_worn_subop
+from api.spells_autocast.autocast_weapons import active_spellbook, set_spellbook
+from api.stats.stats import (
+    STAT_CRAFTING, STAT_FARMING, STAT_HITPOINTS, STAT_IDS, STAT_PRAYER,
+    base_level, boost_stat, set_run_energy,
+)
+from content.consumables.consumables import apply_stamina
 from engine.events.event_bus import PluginScript
-from engine.game.inv import (_get_inv, inv_add, inv_has,
-                             inv_has_space, inv_send)
-from engine.game.teleport import standard_teleport
-from net.player_codecs import run_energy
-
-logger = logging.getLogger("rsprox.skillcapes")
-
-# ────────────────────────────────────────────────────────────────
-# Cape IDs — (untrimmed, trimmed) pairs.
-# rev-239 osrs-dumps symbols/obj.sym.
-# ────────────────────────────────────────────────────────────────
+from engine.game.inv import _get_inv, inv_has
+from engine.game.teleport import TELE_DELAY, standard_teleport
 
 CAPES = {
     "attack":       (9747, 9748),
     "strength":     (9750, 9751),
     "defence":      (9753, 9754),
-    "ranging":      (9756, 9757),
-    "prayer":       (9759, 9760),
+    "ranged":       (9756, 9757),
+    "prayer":       PRAYER_CAPES,
     "magic":        (9762, 9763),
-    "runecrafting":  (9765, 9766),
+    "runecraft":    (9765, 9766),
     "hitpoints":    (9768, 9769),
     "agility":      (9771, 9772),
     "herblore":     (9774, 9775),
@@ -72,374 +44,257 @@ CAPES = {
     "woodcutting":  (9807, 9808),
     "farming":      (9810, 9811),
     "hunter":       (9948, 9949),
+    "sailing":      (31288, 31290),
 }
 
-SEARCH_ANIM = 1376   # shared search/teleport emote
-
-# Teleport visuals — OpenRune SpellTeleportScript.kt constants.
-# Instant jump for now; TODO: 4-tick delay via player queue when
-# player_timer is wired.
-TELE_START_ANIM = 714      # seq: teleport start
-TELE_END_ANIM   = 715      # seq: teleport end (not used until delayed)
-TELE_GFX        = 111      # spotanim: teleport graphic
-TELE_GFX_HEIGHT = 92       # spotanim height (OpenRune constant)
-
-# Stamina / spellbook varbits — defined locally to avoid cross-plugin
-# imports.  Values from rev-239 osrs-dumps varbit.sym.
-VARBIT_STAMINA   = refs.varbits.stamina_active      # stamina orb indicator
-VARBIT_SPELLBOOK = refs.varbits.spellbook    # spellbook (0=std, 1=ancient, 2=lunar, 3=arceuus)
-STAMINA_DURATION = 200     # ticks (same as stamina potion)
-
-# ────────────────────────────────────────────────────────────────
-# Max cape variant IDs — rev-239 osrs-dumps obj.sym.
-# ────────────────────────────────────────────────────────────────
-
-MAX_CAPE_IDS = frozenset((
-    13280,   # skillcape_max
-    13329,   # skillcape_max_firecape
-    13331,   # skillcape_max_saradomin
-    13333,   # skillcape_max_zamorak
-    13335,   # skillcape_max_guthix
-    13337,   # skillcape_max_anma
-    20760,   # skillcape_max_ardy
-    21285,   # skillcape_max_infernalcape
-))
-
-# ────────────────────────────────────────────────────────────────
-# Teleport destinations — coords from OpenRune / OSRS wiki.
-# Fine-tune on live testing if landing tile is off.
-# ────────────────────────────────────────────────────────────────
-
-TELE_DESTINATIONS = {
-    "warriors_guild":  (2846, 3541, 0),   # strength cape
-    "crafting_guild":  (2933, 3285, 0),   # crafting cape
-    "farming_guild":   (1248, 3718, 0),   # farming cape
-    "fishing_guild":   (2611, 3393, 0),   # fishing cape iop3
-    "ottos_grotto":    (2501, 3488, 0),   # fishing cape iop4
-    "feldip_hills":    (2525, 2916, 0),   # hunter cape — chinchompas
-    "wilderness_chin": (3138, 3783, 0),   # hunter cape — black chins
+WORN_CAPE_STATS = {
+    WORN_FORMS.get(cape, cape): STAT_IDS[skill]
+    for skill, capes in CAPES.items()
+    for cape in capes
 }
+
+SEARCH_ANIM = 1376
+
+MAX_CAPE_IDS = frozenset((MAX_CAPE, MAX_CAPE_WORN, 13329, 13331, 13333, 13335, 13337, 20760, 21285))
+
+CAPE_ACTION_DELAY = 5
+
+WARRIORS_GUILD = (2846, 3541, 0)
+FISHING_GUILD = (2611, 3393, 0)
+CRAFTING_GUILD = (2933, 3285, 0)
+FARMING_GUILD = (1248, 3718, 0)
+OTTOS_GROTTO = (2501, 3488, 0)
+FELDIP_HILLS = (2525, 2916, 0)
+WILDERNESS_CHIN = (3138, 3783, 0)
+HUNTER_GUILD = (1558, 3046, 0)
+PANDEMONIUM = (3048, 2972, 0)
 
 CONSTRUCTION_PORTALS = {
-    "Rimmington":   (2953, 3224, 0),
-    "Taverley":     (2893, 3465, 0),
-    "Pollnivneach": (3340, 3003, 0),
-    "Hosidius":     (1743, 3517, 0),
-    "Rellekka":     (2670, 3631, 0),
+    "Rimmington": (2954, 3224, 0),
+    "Taverley": (2894, 3465, 0),
+    "Pollnivneach": (3340, 3004, 0),
+    "Hosidius": (1744, 3517, 0),
+    "Aldarin": (1422, 2965, 0),
+    "Rellekka": (2670, 3632, 0),
+    "Brimhaven": (2758, 3178, 0),
+    "Yanille": (2544, 3095, 0),
+    "Prifddinas": (3239, 6076, 0),
+}
+
+HUNTING_GROUNDS = {
+    "Carnivorous chinchompas": FELDIP_HILLS,
+    "Black chinchompas": WILDERNESS_CHIN,
 }
 
 SPELLBOOK_NAMES = ["Standard", "Ancient", "Lunar", "Arceuus"]
 
-# Cape slot in session.worn — WEARPOS_BACK from combat_equipment.py.
-_WEARPOS_BACK = 1
-
-
 def is_wearing_cape(session, skill_name):
-    """True if the player is wearing this skill's cape (or any max cape).
-
-    Public API for passive perk checks in other skill plugins — e.g.
-    cooking.py can call ``is_wearing_cape(session, "cooking")`` to
-    check burn immunity without hardcoding cape IDs.
-    """
-    pair = CAPES.get(skill_name)
-    if pair is None:
-        return False
     worn = getattr(session, "worn", None)
-    if not worn:
+    if not worn or skill_name not in CAPES:
         return False
-    slot = worn[_WEARPOS_BACK]
-    if slot is None:
-        return False
-    obj_id = slot[0]
-    return obj_id in (pair[0], pair[1]) or obj_id in MAX_CAPE_IDS
+    cape = worn[WEARPOS_BACK]
+    return cape is not None and (
+        cape[0] in MAX_CAPE_IDS or WORN_CAPE_STATS.get(cape[0]) == STAT_IDS[skill_name]
+    )
 
 
 class SkillcapePlugin(PluginScript):
-
     def startup(self, bus, server):
         self.server = server
 
-        # ── Active perks: (skill_name, op, handler) ─────────
-        # op numbers match iop numbering in dump.obj.
-        #   iop3 → op 3
-        #   iop4 → op 4
-        perks = [
-            # Phase 1 — search / give-item
-            ("fletching",    3, self._fletching_search),
-            ("herblore",     3, self._herblore_search),
-            # Phase 2 — stamina boost
-            ("agility",      3, self._agility_stamina),
-            # Phase 3 — teleports
-            ("strength",     3, self._strength_teleport),
-            ("crafting",     3, self._crafting_teleport),
-            ("construction", 3, self._construction_teleport),
-            ("farming",      3, self._farming_teleport),
-            ("fishing",      3, self._fishing_teleport),
-            ("fishing",      4, self._fishing_ottos),
-            ("hunter",       3, self._hunter_teleport),
-            # Phase 4 — spellbook swap
-            ("magic",        3, self._magic_spellbook),
-            ("magic",        4, self._magic_check),
-            # Blocked — needs ring-of-life passive:
-            # ("defence",    3, self._defence_toggle_effect),
-            # Blocked — needs respawn point system:
-            # ("defence",    4, self._defence_toggle_respawn),
-            # Blocked — needs Ava's device passive:
-            # ("ranging",    3, self._ranging_commune),
-            # Blocked — needs POH system:
-            # ("construction", 4, self._construction_poh),
-        ]
+        for cape, stat in WORN_CAPE_STATS.items():
+            if stat not in (STAT_HITPOINTS, STAT_PRAYER):
+                on_op_worn(bus, 2, cape, self._boost)
 
-        count = 0
-        for skill_name, op, handler in perks:
-            pair = CAPES.get(skill_name)
-            if not pair:
-                continue
-            untrimmed, trimmed = pair
-            on_op_held(bus, op, untrimmed, handler)
-            on_op_held(bus, op, trimmed, handler)
-            count += 1
+        for skill, op, handler in (
+            ("fletching", 3, self._fletching_search),
+            ("herblore", 3, self._herblore_search),
+            ("magic", 4, self._magic_check),
+            ("strength", 3, partial(self._cape_teleport, WARRIORS_GUILD)),
+            ("fishing", 3, partial(self._cape_teleport, FISHING_GUILD)),
+            ("fishing", 4, partial(self._cape_teleport, OTTOS_GROTTO)),
+            ("crafting", 3, partial(self._cape_teleport, CRAFTING_GUILD)),
+            ("farming", 3, partial(self._cape_teleport, FARMING_GUILD)),
+        ):
+            for cape_id in CAPES[skill]:
+                on_op_held(bus, op, cape_id, handler)
+                on_op_worn(bus, op, cape_id, handler)
 
-        # ── Max cape: uses IF_SUBOP (client-side submenus) ────
-        # The client never sends OPHELD for the max cape — it sends
-        # IF_SUBOP with op (iop number) and subop (submenu index)
-        # from the isubop definitions in dump.obj.
-        for cape_id in MAX_CAPE_IDS:
-            on_if_subop(bus, cape_id, 2, self._max_cape_subop)
-            on_if_subop(bus, cape_id, 3, self._max_cape_subop)
-            on_if_subop(bus, cape_id, 4, self._max_cape_subop)
+        for cape_id in CAPES["agility"]:
+            on_op_held(bus, 3, cape_id, self._agility_stamina)
 
-        logger.info(f"SkillcapePlugin: {count} active perk(s) + "
-                    f"{len(MAX_CAPE_IDS)} max cape variants registered")
+        for cape_id in CAPES["magic"]:
+            on_op_held(bus, 3, cape_id, self._magic_spellbook)
+            on_op_held_subop(bus, 3, cape_id, self._spellbook_subop)
+            on_op_worn_subop(bus, 3, cape_id, self._spellbook_subop)
 
-    # ════════════════════════════════════════════════════════════
-    # Perk handlers
-    # ════════════════════════════════════════════════════════════
+        hunting = partial(self._teleport_menu, "Where would you like to hunt?", HUNTING_GROUNDS)
+        for cape_id in CAPES["hunter"]:
+            on_op_held(bus, 3, cape_id, hunting)
+            on_op_held_subop(bus, 3, cape_id, partial(self._teleport_subop, self._HUNTER_SUBOPS))
+            for row, destination in self._HUNTER_SUBOPS.items():
+                on_op_worn(bus, row + 2, cape_id, partial(self._cape_teleport, destination))
 
-    def _fletching_search(self, session=None, **kw):
-        """Search → bronze crossbow (9174) + mithril grapple (9419).
-        OpenRune: FletchingCape.java. No daily cap yet."""
-        CROSSBOW = 9174   # xbows_crossbow_bronze
-        GRAPPLE  = 9419   # xbows_grapple_tip_bolt_mithril_rope
+        portal_choices = {name: CONSTRUCTION_PORTALS[name] for name in
+                          ("Rimmington", "Taverley", "Pollnivneach", "Hosidius", "Rellekka")}
+        choose_portal = partial(self._teleport_menu, "Teleport to which portal?", portal_choices)
+        portal = partial(self._teleport_subop, self._PORTAL_SUBOPS)
+        for cape_id in CAPES["construction"]:
+            on_op_held(bus, 3, cape_id, choose_portal)
+            on_op_held_subop(bus, 3, cape_id, portal)
+            on_op_worn_subop(bus, 3, cape_id, portal)
+        on_op_worn(bus, 3, MAX_CAPE_WORN, partial(self._cape_teleport, CRAFTING_GUILD))
+        on_op_worn_subop(bus, 4, MAX_CAPE_WORN, partial(self._teleport_subop, self._MAX_GUILDS))
+        on_op_worn_subop(bus, 5, MAX_CAPE_WORN, partial(self._teleport_subop, self._MAX_SKILLING))
+        on_op_worn_subop(bus, 6, MAX_CAPE_WORN, portal)
+        on_op_held_subop(bus, 2, MAX_CAPE, partial(self._teleport_subop, self._MAX_TELE_SUBOPS))
+        for held_op, worn_op, handler in (
+            (3, 7, self._spellbook_subop),
+            (4, 8, self._feature_subop),
+        ):
+            on_op_held_subop(bus, held_op, MAX_CAPE, handler)
+            on_op_worn_subop(bus, worn_op, MAX_CAPE_WORN, handler)
+
+    @staticmethod
+    def _has_level(session, stat):
+        if stat is None or base_level(session.stats, stat) >= 99:
+            return True
+        mes(session, "You need to have a level of 99 in that skill.")
+        return False
+
+    def _boost(self, session, obj_id, **_):
+        stat = WORN_CAPE_STATS[obj_id]
+        if self._has_level(session, stat):
+            boost_stat(session, stat, 1)
+
+    def _fletching_search(self, session, **_):
+        CROSSBOW = 9174
+        GRAPPLE = 9419
         inv = _get_inv(session)
         if inv_has(inv, CROSSBOW) and inv_has(inv, GRAPPLE):
             mes(session, "You already have a crossbow and a mith "
                          "grapple with you.")
             return
-        if not inv_has_space(inv, self.server, CROSSBOW, 1) \
-           or not inv_has_space(inv, self.server, GRAPPLE, 1):
+        if not inv_grant(session, self.server, [(CROSSBOW, 1), (GRAPPLE, 1)]):
             mes(session, "You need some more free inventory space.")
             return
-        inv_add(inv, self.server, CROSSBOW, 1)
-        inv_add(inv, self.server, GRAPPLE, 1)
-        inv_send(session, inv)
-        _play_player_anim(session, session.combat, SEARCH_ANIM,
-                          prio=0)
+        _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
         mes(session, "You search the cape and find a bronze crossbow "
                      "and mithril grapple.")
 
-    def _herblore_search(self, session=None, **kw):
-        """Search → vial of water. OpenRune: HerbloreCape.java.
-        No daily cap yet."""
-        VIAL_OF_WATER = 227   # vial_of_water
-        inv = _get_inv(session)
-        if not inv_has_space(inv, self.server, VIAL_OF_WATER, 1):
+    def _herblore_search(self, session, **_):
+        VIAL_OF_WATER = 227
+        if not inv_grant(session, self.server, [(VIAL_OF_WATER, 1)]):
             mes(session, "You need some more free inventory space.")
             return
-        inv_add(inv, self.server, VIAL_OF_WATER, 1)
-        inv_send(session, inv)
-        _play_player_anim(session, session.combat, SEARCH_ANIM,
-                          prio=0)
+        _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
         mes(session, "You search the cape and find a vial of water.")
 
-    # ════════════════════════════════════════════════════════════
-    # Phase 2 — Stamina boost (agility cape)
-    # ════════════════════════════════════════════════════════════
-
-    def _agility_stamina(self, session=None, **kw):
-        """Stamina Boost: restore run energy to 100%, apply stamina
-        potion effect (varbit 25, 200-tick window).  The existing
-        ConsumablesPlugin._tick already checks session.stamina_until
-        and clears the varbit on expiry — no new timer needed."""
-        session.run_energy = 100.0
-        units = 10000   # 100.0 * 100
-        _send(session, *run_energy(units), "UPDATE_RUNENERGY(10000)")
-        session.stamina_until = self.server.tick + STAMINA_DURATION
-        session.varps.set_varbit(VARBIT_STAMINA, 1)
-        _play_player_anim(session, session.combat, SEARCH_ANIM,
-                          prio=0)
+    def _agility_stamina(self, session, **_):
+        set_run_energy(session, 100)
+        apply_stamina(session, self.server.tick)
+        _play_player_anim(session, session.combat, SEARCH_ANIM, prio=0)
         mes(session, "Your run energy has been fully restored and "
                      "you feel invigorated.")
 
-    # ════════════════════════════════════════════════════════════
-    # Phase 3 — Teleport perks
-    # ════════════════════════════════════════════════════════════
-
-    def _cape_teleport(self, session, dest_key):
-        """Shared cape teleport via the standard teleport system.
-
-        Plays departure anim + spotanim at the source tile, queues
-        the telejump 3 ticks later.  Validation (wilderness level,
-        teleblock) runs before the anim plays.
-        """
-        dest = TELE_DESTINATIONS.get(dest_key)
-        if dest is None:
-            mes(session, "That teleport destination is not available.")
+    def _cape_teleport(self, destination, session, obj_id, slot=None, wearpos=None, container=None, **_):
+        if session.action_delay > self.server.tick:
             return
-        x, z, level = dest
-        standard_teleport(session, x, z, level)
 
-    def _strength_teleport(self, session=None, **kw):
-        """Teleport → Warriors' Guild."""
-        self._cape_teleport(session, "warriors_guild")
+        if wearpos is not None:
+            container, slot = session.worn, wearpos
+        elif container is None:
+            container = _get_inv(session)
+        selected = container[slot]
+        if selected is None or selected[0] != obj_id:
+            return
+        stat = WORN_CAPE_STATS.get(obj_id)
+        if not self._has_level(session, stat):
+            return
 
-    def _crafting_teleport(self, session=None, **kw):
-        """Teleport → Crafting Guild."""
-        self._cape_teleport(session, "crafting_guild")
+        def still_valid():
+            if container[slot] is not selected:
+                return False
+            if stat == STAT_FARMING and not session.varps.get_varbit(KOUREND_VISITED):
+                mes(session, "You must travel to Great Kourend before you can use this teleport.")
+                return False
+            return True
 
-    def _farming_teleport(self, session=None, **kw):
-        """Teleport → Farming Guild."""
-        self._cape_teleport(session, "farming_guild")
+        delay = 4 if stat == STAT_CRAFTING else TELE_DELAY
+        if standard_teleport(session, *destination, delay=delay, still_valid=still_valid):
+            session.action_delay = self.server.tick + CAPE_ACTION_DELAY
 
-    def _fishing_teleport(self, session=None, **kw):
-        """iop3: Teleport → Fishing Guild."""
-        self._cape_teleport(session, "fishing_guild")
+    def _teleport_menu(self, title, destinations, session, slot, obj_id, **_):
+        options = list(destinations)
 
-    def _fishing_ottos(self, session=None, **kw):
-        """iop4: Teleport → Otto's Grotto."""
-        self._cape_teleport(session, "ottos_grotto")
+        def choose(slot, pick):
+            self._cape_teleport(destinations[options[pick - 1]], session, obj_id, slot=slot)
 
-    def _construction_teleport(self, session=None, **kw):
-        """iop3: Teleport → nearest POH portal (dialogue)."""
-        portals = list(CONSTRUCTION_PORTALS.keys())
-        def _pick(pick):
-            name = portals[pick - 1]
-            x, z, level = CONSTRUCTION_PORTALS[name]
-            standard_teleport(session, x, z, level)
-        choice_dialog(session, "Teleport to which portal?",
-                      portals, _pick)
+        held_choice_dialog(session, _get_inv(session)[slot], title, options, choose, slot=slot)
 
-    def _hunter_teleport(self, session=None, **kw):
-        """Teleport → chinchompa hunting grounds (2-option dialogue)."""
-        def _pick(pick):
-            if pick == 1:
-                self._cape_teleport(session, "feldip_hills")
-            elif pick == 2:
-                self._cape_teleport(session, "wilderness_chin")
-        choice_dialog(session, "Where would you like to hunt?",
-                      ["Carnivorous chinchompas", "Black chinchompas"],
-                      _pick)
+    def _magic_spellbook(self, session, slot, **_):
+        current = active_spellbook(session)
+        books = [index for index in range(len(SPELLBOOK_NAMES)) if index != current]
+        options = [SPELLBOOK_NAMES[index] for index in books]
 
-    # ════════════════════════════════════════════════════════════
-    # Phase 4 — Magic cape (spellbook swap)
-    # ════════════════════════════════════════════════════════════
+        def choose(_slot, pick):
+            self._switch_spellbook(session, books[pick - 1])
 
-    def _magic_spellbook(self, session=None, **kw):
-        """iop3: Spellbook — swap between the four spellbooks.
+        held_choice_dialog(session, _get_inv(session)[slot], "Switch to which spellbook?", options, choose, slot=slot)
 
-        Varbit 4070 controls the active spellbook.  The client
-        auto-redraws interface 218 via setonvartransmit on the
-        alternate_spells varp (confirmed in cs2 script5743).
-        Daily cap skipped for now.
-        """
-        current = session.varps.get_varbit(VARBIT_SPELLBOOK)
-        # Build option list excluding the currently active book.
-        options = []
-        indices = []
-        for i, name in enumerate(SPELLBOOK_NAMES):
-            if i != current:
-                options.append(name)
-                indices.append(i)
-        def _pick(pick):
-            new_book = indices[pick - 1]
-            session.varps.set_varbit(VARBIT_SPELLBOOK, new_book)
-            _flush_varps(session)
-            mes(session, f"You switch to the "
-                         f"{SPELLBOOK_NAMES[new_book]} spellbook.")
-        choice_dialog(session, "Switch to which spellbook?",
-                      options, _pick)
+    def _switch_spellbook(self, session, book):
+        if not set_spellbook(session, book, getattr(self.server, "autocast_weapons", None)):
+            mes(session, "You are already on that spellbook.")
+            return
+        _flush_varps(session)
+        mes(session, f"You switch to the {SPELLBOOK_NAMES[book]} spellbook.")
 
-    def _magic_check(self, session=None, **kw):
-        """iop4: Check — show current spellbook.  Daily swap count
-        is not tracked yet."""
-        current = session.varps.get_varbit(VARBIT_SPELLBOOK)
-        name = SPELLBOOK_NAMES[current] if current < 4 else "Unknown"
-        mes(session, f"Your spellbook is currently set to "
-                     f"{name}.")
+    def _magic_check(self, session, **_):
+        current = active_spellbook(session)
+        name = SPELLBOOK_NAMES[current]
+        mes(session, f"Your spellbook is currently set to {name}.")
 
-    # ════════════════════════════════════════════════════════════
-    # Max cape — IF_SUBOP dispatcher
-    # ════════════════════════════════════════════════════════════
-    #
-    # The max cape uses isubop (client-side submenus) defined in
-    # dump.obj.  The client sends IF_SUBOP with op (base iop) and
-    # subop (1-based submenu index).  No chat dialogues needed.
-
-    # isubop2 — Teleports
-    _TELE_SUBOPS = {
-        1:  "warriors_guild",   # Warrior's Guild
-        2:  "fishing_guild",    # Fishing Guild
-        3:  "crafting_guild",   # Crafting Guild
-        4:  "farming_guild",    # Farming Guild
-        5:  "ottos_grotto",     # Otto's Grotto
-        6:  "feldip_hills",     # Feldip Hills
-        7:  "wilderness_chin",  # Black chinchompas
-        # 8: Hunter Guild — not implemented
-        # 9: The Pandemonium — not implemented
-        # 10: Home — not implemented
+    _HUNTER_SUBOPS = {1: HUNTER_GUILD, 2: FELDIP_HILLS, 3: WILDERNESS_CHIN}
+    _PORTAL_SUBOPS = dict(enumerate(CONSTRUCTION_PORTALS.values(), start=2))
+    _MAX_TELE_SUBOPS = {
+        1: WARRIORS_GUILD,
+        2: FISHING_GUILD,
+        3: CRAFTING_GUILD,
+        4: FARMING_GUILD,
+        5: OTTOS_GROTTO,
+        6: FELDIP_HILLS,
+        7: WILDERNESS_CHIN,
+        8: HUNTER_GUILD,
+        9: PANDEMONIUM,
+        **dict(enumerate(CONSTRUCTION_PORTALS.values(), start=11)),
     }
-    _PORTAL_SUBOPS = {
-        11: "Rimmington",
-        12: "Taverley",
-        13: "Pollnivneach",
-        14: "Hosidius",
-        # 15: Aldarin — not implemented
-        16: "Rellekka",
-        # 17: Brimhaven — not implemented
-        # 18: Yanille — not implemented
-        # 19: Prifddinas — not implemented
+    _MAX_GUILDS = {
+        1: CRAFTING_GUILD,
+        2: FARMING_GUILD,
+        3: FISHING_GUILD,
+        4: HUNTER_GUILD,
+        5: WARRIORS_GUILD,
+    }
+    _MAX_SKILLING = {
+        1: OTTOS_GROTTO,
+        2: FELDIP_HILLS,
+        3: WILDERNESS_CHIN,
+        4: PANDEMONIUM,
     }
 
-    # isubop3 — Spellbook
-    _SPELLBOOK_SUBOPS = {1: 0, 2: 1, 3: 2, 4: 3}  # subop → varbit value
-    # subop 5 = Check
+    def _teleport_subop(self, destinations, subop, **event):
+        destination = destinations.get(subop)
+        if destination is not None:
+            self._cape_teleport(destination, **event)
 
-    def _max_cape_subop(self, session=None, op=-1, subop=-1, **kw):
-        """Dispatch max cape IF_SUBOP by op + subop."""
-        if op == 2:
-            # Teleports
-            dest = self._TELE_SUBOPS.get(subop)
-            if dest is not None:
-                self._cape_teleport(session, dest)
-                return
-            portal = self._PORTAL_SUBOPS.get(subop)
-            if portal is not None:
-                x, z, level = CONSTRUCTION_PORTALS[portal]
-                standard_teleport(session, x, z, level)
-                return
-        elif op == 3:
-            # Spellbook
-            book_val = self._SPELLBOOK_SUBOPS.get(subop)
-            if book_val is not None:
-                current = session.varps.get_varbit(VARBIT_SPELLBOOK)
-                if book_val == current:
-                    mes(session, "You are already on that spellbook.")
-                    return
-                session.varps.set_varbit(VARBIT_SPELLBOOK, book_val)
-                _flush_varps(session)
-                mes(session, f"You switch to the "
-                             f"{SPELLBOOK_NAMES[book_val]} spellbook.")
-                return
-            if subop == 5:
-                self._magic_check(session=session)
-                return
-        elif op == 4:
-            # Features
-            if subop == 1:
-                self._fletching_search(session=session)
-                return
-            if subop == 4:
-                self._agility_stamina(session=session)
-                return
-            # 2 = Ring of Life — blocked (needs ROL passive)
-            # 3 = Commune — blocked (needs Ava's passive)
+    def _spellbook_subop(self, session, subop, obj_id, **_):
+        if subop == 5 and obj_id in (MAX_CAPE, MAX_CAPE_WORN):
+            self._magic_check(session)
+        elif 1 <= subop <= len(SPELLBOOK_NAMES):
+            self._switch_spellbook(session, subop - 1)
+
+    def _feature_subop(self, session, subop, **_):
+        if subop == 1:
+            self._fletching_search(session)
+        elif subop == 4:
+            self._agility_stamina(session)

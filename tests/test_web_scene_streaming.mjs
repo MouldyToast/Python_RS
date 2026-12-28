@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { receiveUpdate } from "../web/game/movement/PlayerMovementSync.js";
+import { WebGLOsrsRenderer } from "../web/render/WebGLOsrsRenderer.js";
+import { render } from "../web/render/render/frame/render.js";
 import { sceneUploadQueue } from "../web/scene.js";
 import { RenderDataWorkerPool } from "../web/game/worker/RenderDataWorkerPool.js";
 
@@ -24,7 +27,9 @@ test("aborting one square sends its cancellation without stopping the worker", a
     assert.deepEqual(messages[1], { id: messages[0].id, operation: "cancelLoad" });
 
     const next = pool.queueLoad("square", { url: "/next" });
+    assert.equal(messages.length, 2, "worker remains reserved during cancellation");
     worker.onmessage({ data: { id: messages[0].id, error: "late reply" } });
+    await new Promise(resolve => setImmediate(resolve));
     worker.onmessage({ data: { id: messages[2].id, result: "ready" } });
     assert.equal(await next, "ready");
     pool.terminate();
@@ -155,7 +160,7 @@ test("cancelling a queued map never dispatches it to a busy worker", async () =>
     pool.terminate();
 });
 
-test("full maps and loc updates share a worker by square while instances use the pool", async () => {
+for (const loader of ["terrain", "map"]) test(`${loader} and loc updates share a worker while instances use the pool`, async () => {
     const jobs = [];
     const pool = new RenderDataWorkerPool(2, new AbortController().signal, () => {
         const worker = {};
@@ -168,7 +173,7 @@ test("full maps and loc updates share a worker by square while instances use the
         return worker;
     });
     const scene = {square: [50, 51]};
-    const busy = pool.queueLoad("terrain", {scene});
+    const busy = pool.queueLoad(loader, loader === "map" ? {square: scene.square} : {scene});
     const refresh = pool.queueLoad("terrain", {scene, locUpdate: "loc"});
     assert.equal(jobs.length, 1);
     const instance = pool.queueLoad("terrain", {scene, locUpdate: "loc", instance: true});
@@ -184,4 +189,71 @@ test("full maps and loc updates share a worker by square while instances use the
     jobs[3].resolve();
     await adjacent;
     pool.terminate();
+});
+
+test("a resident frame reads the synchronized player floor even with no valid picking view", () => {
+    const scene = {};
+    const renderer = Object.create(WebGLOsrsRenderer.prototype);
+    renderer.osrsClient = {renderer: scene, setWorldMenuEntries() {}};
+    renderer.forceResize = () => {};
+    const endFrame = {endFrame() {}};
+    const host = {renderer, uploadHost: {mapsToLoad: [], pendingStreamMapsByGeneration: new Map()}, spotAnimCache: endFrame,
+        playerRenderer: endFrame, groundItems: endFrame, draw: (_, level) => level};
+    let previous;
+    for (const level of [1, 0, 1, 2, 0]) {
+        scene.localPlayer = receiveUpdate(previous, {x: 3165, z: 3307, level}, 0, {});
+        assert.notEqual(scene.localPlayer.path, previous?.path);
+        renderer.interactionView = {rawPlane: previous?.level};
+        assert.equal(renderer.getPlayerRawPlane(), level);
+        renderer.clearSceneInteractions();
+        assert.equal(render(host, 0), level);
+        previous = scene.localPlayer;
+    }
+    scene.localPlayer = {...previous, level: 1, onWorldEntity: true};
+    assert.equal(render(host, 0), 0);
+});
+
+test("invalidating a floor drops stale world input without clearing streamed maps", () => {
+    const renderer = Object.create(WebGLOsrsRenderer.prototype);
+    const maps = new Map([["49,51", {}]]);
+    renderer.mapManager = {renderMeshes: maps};
+    const pending = {};
+    renderer.inputManager = {interaction: pending, clearInteraction() { this.interaction = undefined; }};
+    renderer.osrsClient = {sceneGeometry: {}, setWorldMenuEntries(entries) { this.entries = entries; }};
+    renderer.pendingInteractionClick = renderer.pendingHover = pending;
+    renderer.interactionView = {rawPlane: 1};
+    let closed = false;
+    renderer.closeWorldMenu = () => { closed = true; };
+    renderer.clearSceneInteractions();
+    assert.ok(closed);
+    assert.deepEqual(renderer.osrsClient.entries, []);
+    assert.equal(renderer.pendingInteractionClick, undefined);
+    assert.equal(renderer.pendingHover, undefined);
+    assert.equal(renderer.inputManager.interaction, undefined);
+    assert.equal(renderer.interactionView, undefined);
+    assert.equal(renderer.osrsClient.sceneGeometry, undefined);
+    assert.equal(renderer.mapManager.renderMeshes, maps);
+    assert.equal(maps.size, 1);
+});
+
+test("pool startup releases earlier workers if a later worker fails to start", t => {
+    const controller = new AbortController();
+    const error = new Error("worker unavailable");
+    let created = 0, disposed = 0;
+    const originalWorker = globalThis.Worker;
+    globalThis.Worker = class {
+        constructor() {
+            if (++created === 2) throw error;
+        }
+        terminate() { disposed++; }
+    };
+    t.after(() => {
+        if (originalWorker === undefined) delete globalThis.Worker;
+        else globalThis.Worker = originalWorker;
+    });
+    assert.throws(() => new RenderDataWorkerPool(3, controller.signal), cause => cause === error);
+    assert.equal(created, 2);
+    assert.equal(disposed, 1);
+    controller.abort();
+    assert.equal(disposed, 1);
 });

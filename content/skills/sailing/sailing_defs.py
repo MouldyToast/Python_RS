@@ -37,8 +37,8 @@ COMP_HPBAR_HP        = refs.components.hpbar_hud_hp
 COMP_HPBAR_CONTAINER = refs.components.hpbar_hud_container
 
 # Toplevel slots
-SLOT_SIDE0            = (161, 76)
-SLOT_STONE0           = (161, 59)
+SLOT_SIDE0            = refs.components.toplevel_osrs_stretch_side0
+SLOT_STONE0           = refs.components.toplevel_osrs_stretch_stone0
 SLOT_OVERLAY_ATMO     = (161,  1)
 
 # ═══════════════════════════════════════════════════════════════════
@@ -251,20 +251,6 @@ CAMERA_ZOOM_SAILING = (-100, 896, -100, 896)
 CAMERA_ZOOM_DEFAULT = (128, 896, 128, 896)
 
 CS2_SCRIPT8778         = refs.client_scripts.sailing_sidepanel_update_and_redraw_captain_and_navigator
-
-# ═══════════════════════════════════════════════════════════════════
-# BOAT SELECTION INTERFACE (934) — shown when player owns 2+ boats
-# ═══════════════════════════════════════════════════════════════════
-IF_BOAT_SELECTION           = refs.interfaces.sailing_boat_selection
-COMP_BOAT_SEL_CLICK_LAYER   = refs.components.sailing_boat_selection_boats_click_layer
-VB_BOAT_SELECTION_TYPE      = refs.varbits.sailing_boat_selection_type   # 3 = player boats
-VP_BOAT_SELECTION_DOCK      = refs.varps.sailing_boat_selection_current_dock    # dbrow of the dock
-CS2_MAINMODAL_OPEN          = refs.client_scripts.toplevel_mainmodal_open    # toplevel_mainmodal_open
-CS2_BOAT_SELECTION_INIT     = refs.client_scripts.sailing_boat_selection_init    # sailing_boat_selection_init
-CS2_CHAT_RESTORE_INPUT      = refs.client_scripts.chatdefault_restoreinput    # chatdefault_restoreinput
-SLOT_MAINMODAL              = (161, 16)
-
-INV_BANK_ID = 95
 
 # Animations to preload (from capture — 20 sea creature anims)
 PRELOAD_ANIMS = (

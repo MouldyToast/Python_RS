@@ -6,26 +6,16 @@ import gc
 import logging
 from pathlib import Path
 
+from api.cache.cache_installer import prepare_cache
 from config import create_directories
 from main import setup_logging, start_server
 from net.browser_server import serve_browser
 from net.crypto import get_modulus_hex
 
 
-def validate_cache_directory(path):
-    from api.cache.cache_store import CacheStore
-    from web.cache_transport import validate_cache
-
-    cache = CacheStore(path)
-    try:
-        validate_cache(cache)
-    finally:
-        cache.close()
-
-
-async def run(cache, port, scene_dir, asset_workers=2):
+async def run(cache, port, scene_dir, asset_workers=2, *, probe=None):
     create_directories()
-    await asyncio.to_thread(validate_cache_directory, cache)
+    cache = await asyncio.to_thread(prepare_cache, cache)
     server = await start_server(str(cache))
     if not server:
         return
@@ -37,25 +27,26 @@ async def run(cache, port, scene_dir, asset_workers=2):
         gc.set_threshold(max(gc_thresholds[0], 100_000), *gc_thresholds[1:])
         async with serve_browser(
             port, server.port, int(get_modulus_hex(server.rsa_key), 16),
-            scene_dir, server.game, cache_dir=cache, asset_workers=asset_workers,
+            scene_dir, server.game, cache_dir=cache, asset_workers=asset_workers, probe=probe,
         ) as browser:
-            await browser.wait_closed()
+            if probe:
+                probe.ready(port, server.game, asset_workers)
+            try:
+                await browser.wait_closed()
+            finally:
+                if probe:
+                    await probe.drain()
     finally:
         try:
-            session_saver = server.game.account_saving_service
-            for session in list(server.game._players.values()):
-                if session.fully_ready:
-                    session_saver.save(session)
+            await server.stop()
         finally:
-            try:
-                await server.stop()
-            finally:
-                gc.set_threshold(*gc_thresholds)
+            gc.set_threshold(*gc_thresholds)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Start Python_RS with WebGL")
-    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--cache", type=Path,
+                        help="Path to OSRS cache directory (default: project cache/)")
     parser.add_argument("--browser-port", type=int, default=8080)
     parser.add_argument("--scene-dir", type=Path)
     parser.add_argument("--asset-workers", type=int, default=2,
@@ -70,6 +61,8 @@ def main():
         logging.getLogger("net.browser_server.assets").setLevel(logging.DEBUG)
     try:
         asyncio.run(run(args.cache, args.browser_port, args.scene_dir, args.asset_workers))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     except KeyboardInterrupt:
         pass
 

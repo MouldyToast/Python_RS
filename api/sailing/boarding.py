@@ -2,8 +2,8 @@
 
 from api.sailing.boat_definitions import BOAT_TYPE_IDS
 from api.sailing.boat_manager import dispose_boat, get_live_boat
-from api.stats.stats import STAT_SAILING, xp_for_level
-from net.worldentity_info import adopt_tracked_boat
+from api.stats.stats import STAT_SAILING, base_level
+from net.worldentity_info import adopt_tracked_boat, release_tracked_boat
 
 MOORED_RANGE = 15
 
@@ -20,16 +20,12 @@ def pose_at_dock(dock, fine_x, fine_z, level):
 
 
 def unmet_dock_level(session, dock, definitions):
-    """Return the unmet packed requirement, or None.
-
-    TSPS 62775a1694d0 Gangplank.Sailing.js levelRefusal distinguishes
-    mooring points (base level from XP) from ports (current level).
-    The caller decides whether this transition requires a level check.
-    """
     requirement = definitions[dock.dbrow].level_required
-    current, xp = session.stats.get(STAT_SAILING, (1, 0))
-    allowed = xp >= xp_for_level(requirement) * 100 if dock.is_mooring_point else current >= requirement
-    return None if allowed else requirement
+    if dock.is_mooring_point:
+        level = base_level(session.stats, STAT_SAILING)
+    else:
+        level = session.stats.get(STAT_SAILING, (1, 0))[0]
+    return None if level >= requirement else requirement
 
 
 def guest_refusal(guest, owner, dock, boat_definitions):
@@ -73,6 +69,10 @@ def detach_deck(session):
 
 def moor_boat(session, record):
     """Leave an idle hull available for reboarding by its owner."""
+    # The same deck becomes the owner's moored boat. Keep its tracked
+    # pose so this tick sends an idle update instead of dropping the scene.
+    release_tracked_boat(session, record)
+    record.visibility_owner = session
     record.rider_session = None
     state = record.state
     state.speed = 0
@@ -94,6 +94,7 @@ def reattach_moored_boat(session, dock):
             or not boat_at_dock(record, dock)
             or not adopt_tracked_boat(session, record.we_index)):
         return None
+    record.visibility_owner = None
     record.rider_session = session
     attach_deck(session, record, steering=record.state)
     session.sailing_moored_boat = session.sailing_moored_slot = None

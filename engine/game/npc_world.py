@@ -1,42 +1,16 @@
-"""
-npc_world.py - world NPC registry: spawn loading, wander movement,
-per-tick state used by npc_info.py and interaction_dispatcher.py.
-
-Spawn source: cache maps archive (5), mapsquare group (mx<<8)|mz, FILE 2.
-Binary format (verified against rsmod MapNpcListDecoder.kt +
-MapNpcDefinition.kt):
-
-    g2(count)                - number of spawns in the square
-    count × g4(packed)       - big-endian packed int32 per spawn
-
-    packed bits  0-15 : npc type id      (dump.npc id)
-                16-21 : local Z (0-63)
-                22-27 : local X (0-63)
-                28-29 : level (0-3)
-
-World slot indices: every live NPC occupies a slot 1..65534. NPC_INFO and
-the OPNPC packets reference this slot index, NOT the type id. 0xFFFF is
-the protocol terminator so it's never assigned.
-
-Movement (rsmod NpcMovementProcessor / wander mode, simplified): each
-tick, an idle NPC has a small chance to take one walk step to a random
-adjacent tile, constrained to its spawn wander radius and validated
-against the shared CollisionFlagMap via step_validator.can_travel - the
-same collision the player pathfinder uses. The step is recorded as
-(moved_dir, WALK) for npc_info to encode that tick.
-
-Direction encoding (verified against rsprot NpcCellOpcodes.kt):
-    NW=0  N=1  NE=2  W=3  E=4  SW=5  S=6  SE=7
-"""
-
 import math
 import logging
 import random
-import struct
 from time import monotonic
 from dataclasses import dataclass, field
 
-from engine.game.step_validator import can_travel
+from engine.game.npc_activity import active_indices, has_pending_work, mark_pending, mark_update
+from engine.game.npc_display import clear_combat_display
+from engine.game.player_queue import process_delayed_actions
+from engine.game.step_factory import validated_step
+from engine.game.step_validator import MoveRestrict, can_travel
+from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
+from engine.routefinder.collision_map import collision_for
 
 logger = logging.getLogger("rsprox.npcworld")
 
@@ -60,34 +34,8 @@ _ANGLE_TO_DIR = {
 MOVE_NONE = 0
 MOVE_WALK = 1
 
-# rsmod NpcTypeBuilder.DEFAULT_REGEN_RATE = 100 ticks (line 246) - every
-# NPC uses the default; no npcs.toml overrides exist for regen_rate.
 NPC_REGEN_RATE = 100
-
-
-def decode_npc_spawn_file(data, mx, mz):
-    """Decode mapsquare FILE 2 → [(npc_type_id, world_x, world_z, level)].
-
-    Format per rsmod MapNpcListDecoder: g2 count + count × g4 packed.
-    """
-    if not data or len(data) < 2:
-        return []
-    (count,) = struct.unpack_from(">H", data, 0)
-    spawns = []
-    off = 2
-    for _ in range(count):
-        if off + 4 > len(data):
-            logger.warning(
-                f"npc spawn file truncated in square ({mx},{mz})")
-            break
-        (packed,) = struct.unpack_from(">i", data, off)
-        off += 4
-        npc_id = packed & 0xFFFF
-        local_z = (packed >> 16) & 0x3F
-        local_x = (packed >> 22) & 0x3F
-        level = (packed >> 28) & 0x3
-        spawns.append((npc_id, mx * 64 + local_x, mz * 64 + local_z, level))
-    return spawns
+MAX_NPC_INDEX = 0xfffe
 
 
 @dataclass
@@ -98,12 +46,16 @@ class Npc:
     spawn_x: int
     spawn_z: int
     level: int
+    walk_through_entities: bool = field(default=False, kw_only=True)
+    private_area: object = field(default=None, kw_only=True, repr=False)
     wander_radius: int = 5
     movement_locked: bool = False   # stationary boss - no chase, no step-away
     no_face_target: bool = False    # True = combat never face-locks this NPC
                                     # onto a player (stationary bosses like
                                     # Zebak that must face a fixed direction)
 
+    crawling: bool = field(default=False, init=False)
+    last_step_tick: int = field(default=-2, init=False)
     cur_x: int = 0
     cur_z: int = 0
     # per-tick outputs consumed by npc_info
@@ -130,13 +82,19 @@ class Npc:
     # combat (combat.py) - hp lazily initialized on first engagement
     hp: int = 0                 # current hitpoints (0 = uninitialized)
     max_hp: int = 0             # NpcCombatDef.hitpoints once engaged
-    dead: bool = False          # playing death anim / awaiting respawn
-    spawn_generation: int = 0   # distinguishes lives of a reused NPC object
+    dead: bool = False
+    death_ticks: int = 0
+    killer_ref: object = None
+    spawn_generation: int = 0
+    respawn_tick: int | None = field(default=None, init=False)
+    _identity: object = field(default_factory=object, init=False, repr=False, compare=False)
+    _world: "NpcWorld | None" = field(default=None, init=False, repr=False, compare=False)
+    _regen_turn: int = field(default=0, init=False, repr=False, compare=False)
     drops_loot: bool = True
     hitsplats: list = field(default_factory=list)
         # one-shot [(hitmark_type, value, delay), ...] - encoded by the
         # npc_info HITMARKS block, cleared by clear_tick_state
-    headbar: object = None      # one-shot (headbar_type, fill 0..30)
+    headbar: tuple[int, int] | None = None
     last_targeted_tick: int = -1000
         # world tick when a player last targeted this NPC - freezes
         # wander while in combat (combat.py re-marks it every tick)
@@ -149,36 +107,25 @@ class Npc:
     escape_target_index: int | None = None
     blocked_ticks: int = 0      # consecutive escape ticks without a
                                 # step (rsmod cyclesWithoutMovement)
-    regen_clock: int = 0        # rsmod Npc.regenClock - counts DOWN to 0;
-                                # starts at 0 so the first regen fires on
-                                # the first process (NpcRegenProcessor.kt)
+    regen_clock: int = 0
     under_player: bool = False  # True on the tick the NPC first detects
                                 # overlap; step away on the NEXT tick.
-    # R3 - combat tracking vars (OpenRune NpcProperties.kt varn delegates)
-    last_combat: int = 0            # varn.lastcombat - tick when player last
-                                    # hit this NPC (queueCombatRetaliate)
-    aggressive_player: int = -1     # varn.aggressive_player - player index
-                                    # who last hit this NPC
-    attacking_player: int = -1      # varn.attacking_player - player index
-                                    # this NPC is currently swinging at
-    last_attack: int = 0            # varn.lastattack - tick when this NPC
-                                    # last swung at a player
-    # R4 - retaliate queue (moved from CombatState to NPC entity)
-    # Each entry: (player_index, fire_tick). OpenRune: Npc.queue("queue.com_retaliate_player", delay)
+    last_combat: int = 0
+    aggressive_player: int = -1
+    attacking_player: int = -1
+    attacking_combat: object = None
+    targeting: object = field(default=None, init=False)
+    attack_effect: object = field(default=None, init=False)
+    target_combat: object = None
+    aggressive_combat: object = None
+    last_attack: int = 0
     retaliate_queue: list = field(default_factory=list)
-    # Per-instance mutable stat levels - lazily initialized on first
-    # drain from the immutable NpcCombatDefs base values. None means
-    # "use base stats". Reset to None on respawn.
-    # Keys: "attack", "strength", "defence", "magic", "ranged"
-    levels: dict = None
+    levels: dict[str, int] | None = None
     defence_bonus_overrides: dict = field(default_factory=dict)
     soul_rend_base_magic_defence: int | None = None
     soul_rend_damage: int = 0
-    # NPC freeze state (Ancient Magicks ice spells, bind/snare/
-    # entangle, ZGS Ice Cleave). Absolute tick values; 0 = clear.
-    # Post-freeze immunity is IMPLICIT (frozen_until +
-    # NPC_FREEZE_IMMUNITY_TICKS); freeze_immune_until is the explicit
-    # channel for early unfreeze and scripted boss immunity.
+    dark_lure_until: int = 0
+    route_destination: tuple[int, int] | None = None
     frozen_until: int = 0
     freeze_immune_until: int = 0
     last_direction: int = DEFAULT_ADD_DIRECTION
@@ -194,6 +141,10 @@ class Npc:
         self.cur_z = self.spawn_z
 
     @property
+    def life_id(self):
+        return self._identity, self.spawn_generation
+
+    @property
     def name(self):
         return self.defn.name if self.defn is not None else f"npc_{self.type_id}"
 
@@ -201,10 +152,31 @@ class Npc:
     def size(self):
         return self.defn.size if self.defn is not None else 1
 
+    def route_to_player(self, player):
+        mark_pending(self)
+        x, z = player.cur_x, player.cur_z
+        dx, dz = self.cur_x - x, self.cur_z - z
+        size = self.size
+        diagonal, anti_diagonal = dx + dz, dx - dz
+        edge = 1 - size
+        if anti_diagonal < 0 and diagonal < edge:
+            offset = min(0, -size - anti_diagonal) if diagonal < -size else 0
+            self.route_destination = x - size, z + offset
+        elif anti_diagonal <= 0 and diagonal >= edge:
+            offset = max(edge, min(0, diagonal - 1)) if anti_diagonal < -1 else 0
+            self.route_destination = x + offset, z + 1
+        elif anti_diagonal > 0 and diagonal > edge:
+            offset = max(edge, min(0, diagonal - 1)) if anti_diagonal > 1 else 0
+            self.route_destination = x + 1, z + offset
+        else:
+            offset = max(edge, min(0, anti_diagonal - size)) if diagonal <= -size else 0
+            self.route_destination = x + offset, z - size
+
     def face_tile(self, x, z):
         """Turn once towards an absolute world tile."""
         if not (0 <= x <= 16383 and 0 <= z <= 16383):
             raise ValueError("NPC face-tile coordinates must be in 0..16383")
+        mark_update(self)
         self.pending_face_tile = (x, z)
 
     def set_face_angle(self, angle, instant=True):
@@ -221,6 +193,39 @@ class Npc:
                 or self.pending_face_tile is not None or self.pending_exact_move is not None
                 or self.visible_ops is not None)
 
+    def respawn(self):
+        self.cur_x = self.spawn_x
+        self.cur_z = self.spawn_z
+        self.dead = False
+        self.spawn_generation += 1
+        if self.max_hp > 0:
+            self.hp = self.max_hp
+        self.levels = None
+        self.defence_bonus_overrides.clear()
+        self.soul_rend_base_magic_defence = None
+        self.soul_rend_damage = 0
+        self.dark_lure_until = 0
+        self.route_destination = None
+        self.frozen_until = 0
+        self.freeze_immune_until = 0
+        self.target_index = None
+        _clear_encounter(self)
+        self.target_combat = self.aggressive_combat = self.attacking_combat = None
+        self.attacking_player = self.aggressive_player = -1
+        self.last_attack = self.last_combat = self.action_delay = 0
+        self.retaliate_queue.clear()
+        self.killer_ref = None
+        self.death_ticks = 0
+        self.last_targeted_tick = -1000
+        self.under_player = False
+        self.regen_clock = 0
+        self.escaping = False
+        self.escape_target_index = None
+        self.blocked_ticks = 0
+        self.clear_tick_state()
+        self.render_sequence = None
+        self.last_direction = DEFAULT_ADD_DIRECTION
+
     def clear_tick_state(self):
         self.moved = MOVE_NONE
         self.move_dir = 0
@@ -231,174 +236,87 @@ class Npc:
         self.anim_id = None
         self.anim_delay = 0
         self.anim_priority = 0
-        self.hitsplats = []
-        self.headbar = None
+        clear_combat_display(self)
         self.face_index = None
         self.pending_face_tile = None
         self.teleport_jump = None
         self.pending_exact_move = None
 
 
-# ── Per-NPC mutable stat helpers ───────────────────────────────────────
-# OpenRune NPCs carry mutable stat fields that shadow the type-level
-# base stats. These helpers provide the same pattern: lazy-init on
-# first drain, read effective (drained or base), reset on death.
-
 _STAT_FIELDS = ("attack", "strength", "defence", "magic", "ranged")
 
 
+def _clear_encounter(npc):
+    npc.targeting = None
+    npc.attack_effect = None
+    npc.crawling = False
+    npc.last_step_tick = -2
+
+
 def npc_effective_level(npc, defs, stat):
-    """Return the NPC's current effective level for `stat`.
-    If the NPC has been drained, returns the drained value;
-    otherwise returns the immutable base from NpcCombatDefs."""
     if npc.levels is not None and stat in npc.levels:
         return npc.levels[stat]
     return getattr(defs, stat)
 
 
 def drain_npc_level(npc, defs, stat, amount):
-    """Drain `amount` from the NPC's `stat`, flooring at 0.
-    Lazily initializes the mutable levels dict on first drain.
-    Returns the amount actually drained (may be less if near 0).
-
-    A stat outside _STAT_FIELDS is a no-op returning 0. NPCs carry no
-    prayer level here (dump.npc exposes attack/strength/defence/
-    hitpoints/magic/ranged only), so the BGS drain order can list
-    "prayer" in its real OSRS position - correctly contributing
-    nothing against an NPC, and already literally right when the PvP
-    path lands. Without this guard the "prayer" step would raise
-    AttributeError on getattr(defs, "prayer")."""
-    if stat not in _STAT_FIELDS:
+    if stat not in _STAT_FIELDS or amount <= 0:
         return 0
-    if npc.levels is None:
-        npc.levels = {s: getattr(defs, s) for s in _STAT_FIELDS}
-    current = npc.levels.get(stat, getattr(defs, stat))
+    current = npc_effective_level(npc, defs, stat)
     actual = min(current, amount)
+    if npc.levels is None:
+        npc.levels = {}
+    mark_pending(npc)
     npc.levels[stat] = current - actual
     return actual
 
 
-# ── Per-NPC freeze helpers ─────────────────────────────────────────────
-# Mirrors the player-side pattern in combat_effects.py (frozen_until /
-# freeze_immune_until / FREEZE_IMMUNITY_TICKS) for NPC targets of
-# Ancient Magicks ice spells, bind/snare/entangle, and the ZGS
-# "Ice Cleave" special.
-
-NPC_FREEZE_IMMUNITY_TICKS = 5   # == combat_effects.FREEZE_IMMUNITY_TICKS
-                                # (OSRS: 5 ticks / 3s after a hold ends)
+NPC_FREEZE_IMMUNITY_TICKS = 5
 
 
 def is_npc_frozen(npc, tick):
-    """True while a freeze is active."""
     return npc.frozen_until > tick
 
 
 def is_npc_freeze_immune(npc, tick):
-    """True during the implicit post-freeze window (frozen_until +
-    NPC_FREEZE_IMMUNITY_TICKS) or under explicit scripted immunity
-    (freeze_immune_until - set by unfreeze_npc or boss scripts;
-    e.g. an instance script can pin it high to make a boss
-    unfreezable)."""
-    if npc.frozen_until > 0 and \
-            tick < npc.frozen_until + NPC_FREEZE_IMMUNITY_TICKS:
+    if npc.freeze_immune_until > tick:
         return True
-    return npc.freeze_immune_until > tick
+    return npc.frozen_until > 0 and tick < npc.frozen_until + NPC_FREEZE_IMMUNITY_TICKS
 
 
 def freeze_npc(npc, ticks, tick):
-    """Freeze the NPC for `ticks`. Returns False (no-op) if already
-    frozen or immune - the OSRS re-hold rule: a held target can't be
-    held again until the current hold expires AND the immunity window
-    passes. Movement is blocked by the guards in _process_wander and
-    combat_nvp (_npc_chase_step / _npc_escape_step / _npc_step_away);
-    scripted movement via step_npc is deliberately NOT blocked, so
-    instance scripts (ToA croc push, wave lines) keep working."""
-    if is_npc_frozen(npc, tick) or is_npc_freeze_immune(npc, tick):
+    if is_npc_freeze_immune(npc, tick):
         return False
+    mark_pending(npc)
     npc.frozen_until = tick + ticks
+    npc.route_destination = None
     return True
 
 
 def unfreeze_npc(npc, tick):
-    """Release a freeze early and start the immunity window."""
     npc.frozen_until = 0
     npc.freeze_immune_until = tick + NPC_FREEZE_IMMUNITY_TICKS
 
 
-def _npcs_in_range(npcs, zone_index, x, z, level, distance):
+def _zones_in_range(x, z, level, distance):
+    for zx in range((x - distance) >> 3, ((x + distance) >> 3) + 1):
+        for zz in range((z - distance) >> 3, ((z + distance) >> 3) + 1):
+            yield zx, zz, level
+
+
+def npcs_in_range(npcs, zone_index, x, z, level, distance, area=None):
     out = []
-    zmin_x, zmax_x = (x - distance) >> 3, (x + distance) >> 3
-    zmin_z, zmax_z = (z - distance) >> 3, (z + distance) >> 3
-    for zx in range(zmin_x, zmax_x + 1):
-        for zz in range(zmin_z, zmax_z + 1):
-            for idx in zone_index.get((zx, zz, level), ()):
-                npc = npcs.get(idx)
-                if npc is None:
-                    continue
-                if (abs(npc.cur_x - x) <= distance
-                        and abs(npc.cur_z - z) <= distance):
-                    out.append(npc)
+    for key in _zones_in_range(x, z, level, distance):
+        for idx in zone_index.get(key, ()):
+            npc = npcs.get(idx)
+            if npc is not None and npc.private_area is area and abs(npc.cur_x - x) <= distance and abs(npc.cur_z - z) <= distance:
+                out.append(npc)
     out.sort(key=lambda n: n.index)
     return out
 
 
-@dataclass(frozen=True, slots=True)
-class NpcUpdate:
-    index: int
-    type_id: int
-    cur_x: int
-    cur_z: int
-    last_direction: int
-    moved: int
-    move_dir: int
-    visible_ops: int | None
-    say_text: str | None
-    face_index: int | None
-    combat_face_target: int | None
-    face_angle: tuple[int, bool] | None
-    pending_face_tile: tuple[int, int] | None
-    teleport_jump: bool | None
-    pending_exact_move: tuple[int, int, int, int, int] | None
-    anim_id: int | None
-    anim_delay: int
-    hitsplats: tuple
-    headbar: tuple | None
-    extended: bool
-
-    def has_extended_info(self):
-        return self.extended
-
-
-class NpcUpdateSnapshot:
-    """NPC positions, membership, and one-shot updates for observer encoding."""
-
-    def __init__(self, npcs, zone_index):
-        self._npcs = {
-            idx: NpcUpdate(
-                index=npc.index, type_id=npc.type_id, cur_x=npc.cur_x, cur_z=npc.cur_z,
-                last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
-                visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
-                combat_face_target=npc.combat_face_target,
-                face_angle=npc.face_angle, pending_face_tile=npc.pending_face_tile,
-                pending_exact_move=npc.pending_exact_move, teleport_jump=npc.teleport_jump,
-                anim_id=npc.anim_id, anim_delay=npc.anim_delay, hitsplats=tuple(npc.hitsplats),
-                headbar=tuple(npc.headbar) if npc.headbar is not None else None,
-                extended=npc.has_extended_info(),
-            )
-            for idx, npc in npcs.items()
-        }
-        self._zone_index = {key: frozenset(indices) for key, indices in zone_index.items()
-                            if indices}
-
-    def get(self, index):
-        return self._npcs.get(index)
-
-    def npcs_in_range(self, x, z, level, distance):
-        return _npcs_in_range(self._npcs, self._zone_index, x, z, level, distance)
-
-
 class NpcWorld:
-    """All live NPCs, indexed by world slot and by zone for range queries."""
+    """Live slots, simulation regions and independent observer/query zones."""
 
     # Wander tuning (rsmod defaults are similar: infrequent single steps)
     WANDER_CHANCE = 0.08        # per NPC per tick
@@ -406,181 +324,191 @@ class NpcWorld:
     def __init__(self, collision=None, entity_defs=None, npc_types=None):
         # npc_types: dict[int, NpcTypeData] from npc_type_decoder.decode_all_npcs()
         self.npc_types = npc_types or {}
+        self.npc_combat = None
         self.entity_defs = entity_defs      # EntityDefs or None
-        self.collision = collision          # CollisionFlagMap (shared)
+        self._collision = collision          # CollisionFlagMap (shared)
         self.npcs = {}                      # {index: Npc}
         self._next_index = 1
-        self._spawned_squares = set()       # dedupe map squares
         self._zone_index = {}               # {(zx, zz, level): set(index)}
+        self._region_index = {}             # 64-tile simulation buckets
+        self._active_npcs = {}              # slot -> life_id, in mechanics order
+        self._pending_npcs = {}             # work initiated outside the collection
+        self._changed_npcs = {}             # offscreen updates and late additions
+        self._turn = 0                      # NPC turns, independent of map clock
         self.tick = 0                       # map clock for the current cycle
-        self._respawn_queue = []            # [(npc, due_tick), ...]
+        self._respawn_queue: dict[int, tuple[Npc, int]] = {}
 
-    # ------------------------------------------------------------------
-    # Spawning
-    # ------------------------------------------------------------------
-    def sync_spawns(self, map_loader):
-        """Consume newly decoded spawns from map_loader.npc_spawns.
+    @property
+    def collision(self):
+        return self._collision
 
-        map_loader (patched) appends [(square_key, npc_id, x, z, level)]
-        as squares load; this is idempotent per square.
-        """
-        pending = getattr(map_loader, "npc_spawns", None)
-        if not pending:
-            return 0
-        added = 0
-        for square_key, npc_id, x, z, level in pending:
-            if square_key in self._spawned_squares:
-                continue
-            added += self._spawn(npc_id, x, z, level)
-        for square_key, *_ in pending:
-            self._spawned_squares.add(square_key)
-        pending.clear()
-        if added:
-            logger.info(f"NpcWorld: spawned {added} NPCs "
-                        f"({len(self.npcs)} total)")
-        return added
+    @collision.setter
+    def collision(self, collision):
+        for npc in self.npcs.values():
+            self._occupy(npc, (npc.cur_x, npc.cur_z, npc.level), -1)
+        self._collision = collision
+        for npc in self.npcs.values():
+            self._occupy(npc, (npc.cur_x, npc.cur_z, npc.level), 1)
 
-    def _spawn(self, npc_id, x, z, level, *,
-               stationary=None, face_direction=None):
-        if self._next_index >= 0xFFFF:
+    def collision_for(self, npc):
+        return collision_for(npc, self.collision)
+
+    def _occupy(self, npc, position, delta):
+        if self.collision is None:
+            return
+        block = getattr(self.npc_types.get(npc.type_id), "block_walk", -1)
+        if block != 0:
+            # Server-only fields are absent from the client cache.
+            flags = BLOCK_NPCS | BLOCK_PLAYERS if block == 2 else BLOCK_NPCS
+            self.collision_for(npc).change_occupancy(*position, npc.size, flags, delta)
+
+    def _free_slot(self):
+        if len(self.npcs) + len(self._respawn_queue) >= MAX_NPC_INDEX:
+            return None
+        for _ in range(MAX_NPC_INDEX):
+            index = self._next_index
+            self._next_index = index % MAX_NPC_INDEX + 1
+            if index not in self.npcs and index not in self._respawn_queue:
+                return index
+        return None
+
+    def spawn(self, npc_id, x, z, level, *,
+              stationary=None, face_direction=None, private_area=None) -> Npc | None:
+        index = self._free_slot()
+        if index is None:
             logger.warning("NPC index space exhausted")
-            return 0
+            return None
         defn = self.entity_defs.npcs.get(npc_id) if self.entity_defs else None
-        npc = Npc(index=self._next_index, type_id=npc_id, defn=defn,
-                  spawn_x=x, spawn_z=z, level=level)
-        # Apply binary-cache-derived movement data
+        npc = Npc(index=index, type_id=npc_id, defn=defn,
+                  spawn_x=x, spawn_z=z, level=level, private_area=private_area)
         npc_type = self.npc_types.get(npc_id)
-        if npc_type is not None and npc_type.stationary:
-            npc.wander_radius = 0
-        # JSON-captured overrides (from npc_spawns plugin)
-        if stationary is True:
+        if stationary is True or (npc_type is not None and npc_type.stationary):
             npc.wander_radius = 0
         if face_direction is not None:
             npc.last_direction = _ANGLE_TO_DIR.get(face_direction,
                                                    DEFAULT_ADD_DIRECTION)
             if npc_type is not None and npc_type.turn_speed == 0 and npc.wander_radius == 0:
                 npc.set_face_angle(face_direction)
-        self._next_index += 1
+        self._register(npc)
+        return npc
+
+    def _register(self, npc):
+        if npc._world is not None or npc.index in self.npcs or npc.index in self._respawn_queue:
+            raise ValueError("NPC or slot is already registered")
+        npc._world = self
+        npc._regen_turn = self._turn
         self.npcs[npc.index] = npc
-        self._zone_add(npc)
-        return 1
+        self._change_position(npc, None, (npc.cur_x, npc.cur_z, npc.level))
+        # A new actor can be configured immediately after spawn. The live
+        # zone already includes late additions for this cycle's snapshot.
+        mark_pending(npc)
+        mark_update(npc)
 
-    def load_spawn_json(self, path):
-        """Load spawns from extract_rsmod_spawns.py output.
+    def _change_position(self, npc, previous, current):
+        """Registration and removal are moves from or to no position."""
+        index = npc.index
+        if previous:
+            self._occupy(npc, previous, -1)
+        if current:
+            self._occupy(npc, current, 1)
+        for buckets, shift in ((self._zone_index, 3), (self._region_index, 6)):
+            old = (previous[0] >> shift, previous[1] >> shift, previous[2]) if previous else None
+            new = (current[0] >> shift, current[1] >> shift, current[2]) if current else None
+            if old == new:
+                continue
+            if shift == 6 and getattr(npc, "private_area", None) is not None:
+                if old:
+                    old = (*old, npc.private_area)
+                if new:
+                    new = (*new, npc.private_area)
+            if old in buckets:
+                buckets[old].discard(index)
+                if not buckets[old]:
+                    del buckets[old]
+            if new is not None:
+                buckets.setdefault(new, set()).add(index)
 
-        Format: [{"npc_id": int, "x": int, "z": int, "level": int,
-                  "name": str (optional, informational)}, ...]
-        """
-        import json
-        from pathlib import Path as _Path
-        p = _Path(path)
-        if not p.exists():
-            logger.warning(f"spawn file not found: {p}")
-            return 0
-        entries = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-        added = 0
-        for e in entries:
-            added += self._spawn(e["npc_id"], e["x"], e["z"],
-                                 e.get("level", 0),
-                                 stationary=e.get("stationary"),
-                                 face_direction=e.get("face_direction"))
-        logger.info(f"NpcWorld: loaded {added} spawns from {p.name} "
-                    f"({len(self.npcs)} total)")
-        return added
-
-    # ------------------------------------------------------------------
-    # Zone index for range queries
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _zone_key(x, z, level):
-        return (x >> 3, z >> 3, level)
-
-    def _zone_add(self, npc):
-        self._zone_index.setdefault(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).add(npc.index)
-
-    def _zone_move(self, npc, old_x, old_z):
-        old_key = self._zone_key(old_x, old_z, npc.level)
-        new_key = self._zone_key(npc.cur_x, npc.cur_z, npc.level)
-        if old_key != new_key:
-            self._zone_index.get(old_key, set()).discard(npc.index)
-            self._zone_index.setdefault(new_key, set()).add(npc.index)
-
-    def npcs_in_range(self, x, z, level, distance=15):
+    def npcs_in_range(self, x, z, level, distance=15, *, area=None):
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
-        return _npcs_in_range(self.npcs, self._zone_index, x, z, level, distance)
+        return npcs_in_range(self.npcs, self._zone_index, x, z, level, distance, area)
 
-    def prepare_updates(self):
+    def prepare_updates(self, views):
         """Capture one protocol view shared by all NPC observers this cycle."""
-        return NpcUpdateSnapshot(self.npcs, self._zone_index)
+        from engine.game.npc_updates import NpcUpdateSnapshot
+
+        # Freeze each occupied zone once, before post-tick cleanup.
+        # Each observer still applies its own exact distance and tracking rules.
+        keys = {key for view in views for key in _zones_in_range(*view)}
+        zones = {key: indices for key in keys if (indices := self._zone_index.get(key))}
+        npcs = {idx: self.npcs[idx] for indices in zones.values() for idx in indices
+                if idx in self.npcs}
+        # An observer can enter a new area after NPC main.
+        for idx, npc in npcs.items():
+            if idx not in self._active_npcs:
+                mark_update(npc)
+        return NpcUpdateSnapshot(npcs, zones)
 
     def get(self, index):
         return self.npcs.get(index)
 
-    # ------------------------------------------------------------------
-    # Death / respawn (combat.py) - the Npc object and its world index
-    # persist across the cycle. While absent from self.npcs, NPC_INFO
-    # naturally encodes a removal for observers; on respawn the NPC
-    # re-enters as a fresh low-res add at its spawn tile.
-    # ------------------------------------------------------------------
+    def transfer_area(self, npc, area):
+        """A follower changes audience and occupancy without changing slot or life."""
+        if npc.private_area is area or self.get(npc.index) is not npc:
+            return
+        position = npc.cur_x, npc.cur_z, npc.level
+        self._change_position(npc, position, None)
+        npc.private_area = area
+        self._change_position(npc, None, position)
+
+    def change_type(self, npc, type_id):
+        if self.get(npc.index) is not npc:
+            return False
+        defn = self.entity_defs.npcs.get(type_id) if self.entity_defs else None
+        position = npc.cur_x, npc.cur_z, npc.level
+        self._occupy(npc, position, -1)
+        npc.type_id = type_id
+        npc.defn = defn
+        self._occupy(npc, position, 1)
+        return True
+
+    def _unregister(self, npc, respawn_ticks=None):
+        from engine.world import current_world
+
+        if self.get(npc.index) is not npc:
+            return
+        self._change_position(npc, (npc.cur_x, npc.cur_z, npc.level), None)
+        self._active_npcs.pop(npc.index, None)
+        self._pending_npcs.pop(npc.index, None)
+        self._changed_npcs.pop(npc.index, None)
+        npc._world = None
+        _clear_encounter(npc)
+        del self.npcs[npc.index]
+        # Close handlers can cancel a return or reuse a released slot.
+        if respawn_ticks is not None:
+            self._respawn_queue[npc.index] = npc, self.tick + respawn_ticks
+        current_world().encounters.end(npc)
+
     def despawn(self, npc, respawn_ticks):
-        self._zone_index.get(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.index)
-        self.npcs.pop(npc.index, None)
-        self._respawn_queue.append((npc, self.tick + respawn_ticks))
+        self._unregister(npc, respawn_ticks)
 
     def delete(self, npc):
-        """Permanently remove an NPC - no respawn.  Also purges any
-        pending respawn-queue entry (an instance NPC that died is
-        sitting in the queue; deleting the instance must not let it
-        respawn into freed coordinate space).  Used by instance
-        teardown (Wave 3+)."""
-        from api.bosses.runtime.encounter_registry import encounter_registry
-        encounter_registry.remove(npc.index)
-        self._zone_index.get(
-            self._zone_key(npc.cur_x, npc.cur_z, npc.level), set()
-        ).discard(npc.index)
-        self.npcs.pop(npc.index, None)
-        self._respawn_queue = [e for e in self._respawn_queue
-                               if e[0].index != npc.index]
+        pending = self._respawn_queue.get(npc.index)
+        if pending and pending[0] is npc:
+            del self._respawn_queue[npc.index]
+        self._unregister(npc)
 
     def _process_respawns(self):
-        if not self._respawn_queue:
-            return
-        due = [e for e in self._respawn_queue if e[1] <= self.tick]
-        if not due:
-            return
-        self._respawn_queue = [e for e in self._respawn_queue
-                               if e[1] > self.tick]
-        for npc, _ in due:
-            npc.cur_x = npc.spawn_x
-            npc.cur_z = npc.spawn_z
-            npc.dead = False
-            npc.spawn_generation += 1
-            if npc.max_hp > 0:
-                npc.hp = npc.max_hp
-            npc.levels = None           # reset drained stats to base
-            npc.defence_bonus_overrides.clear()
-            npc.soul_rend_base_magic_defence = None
-            npc.soul_rend_damage = 0
-            npc.frozen_until = 0        # clear freeze + immunity
-            npc.freeze_immune_until = 0
-            npc.target_index = None     # respawn with a clean combat slate
-            npc.escaping = False
-            npc.escape_target_index = None
-            npc.blocked_ticks = 0
-            npc.clear_tick_state()
-            npc.render_sequence = None
-            npc.last_direction = DEFAULT_ADD_DIRECTION
-                                        # respawn facing south (no per-type
-                                        # respawnDir from the cache yet)
-            self.npcs[npc.index] = npc
-            self._zone_add(npc)
+        due = [npc for npc, tick in self._respawn_queue.values() if tick <= self.tick]
+        for npc in due:
+            del self._respawn_queue[npc.index]
+            npc.respawn()
+            npc.respawn_tick = self.tick
+            self._register(npc)
 
     def exact_move(self, npc, x, z, *, start_cycles=0, end_cycles=30, angle=None):
         """Relocate the NPC and send its glide relative to the new tile."""
+        if self.get(npc.index) is not npc:
+            return
         old_x, old_z = npc.cur_x, npc.cur_z
         dx, dz = old_x - x, old_z - z
         if not (-128 <= dx <= 127 and -128 <= dz <= 127):
@@ -592,147 +520,173 @@ class NpcWorld:
         self.telejump(npc, x, z)
         npc.pending_exact_move = (dx, dz, start_cycles, end_cycles, angle & 2047)
 
-    def telejump(self, npc, x, z):
-        self._relocate(npc, x, z, jump=True)
+    def telejump(self, npc, x, z, *, level=None):
+        self._relocate(npc, x, z, jump=True, level=level)
 
     def teleport_in_view(self, npc, x, z):
         self._relocate(npc, x, z, jump=False)
 
-    def _relocate(self, npc, x, z, *, jump):
-        old_x, old_z = npc.cur_x, npc.cur_z
+    def _relocate(self, npc, x, z, *, jump, level=None):
+        if self.get(npc.index) is not npc:
+            return
+        previous = npc.cur_x, npc.cur_z, npc.level
+        if level is not None:
+            npc.level = level
+        npc.route_destination = None
         npc.teleport_jump = jump
         npc.pending_exact_move = None
         npc.cur_x, npc.cur_z = x, z
         npc.moved = MOVE_NONE
-        self._zone_move(npc, old_x, old_z)
+        self._change_position(npc, previous, (npc.cur_x, npc.cur_z, npc.level))
+        mark_update(npc)
+
+    def _step_rules(self, npc):
+        restrict = getattr(self.npc_types.get(npc.type_id), "move_restrict", -1)
+        if restrict < 0:
+            restrict = MoveRestrict.NORMAL
+        ignore = npc.walk_through_entities or restrict in (MoveRestrict.BLOCKED, MoveRestrict.PASS_THRU, MoveRestrict.NO_CLIP)
+        return restrict, 0 if ignore else BLOCK_NPCS
+
+    def can_step(self, npc, dx, dz):
+        """Check one exact direction without sliding along an obstacle."""
+        restrict, flags = self._step_rules(npc)
+        if self.collision is None:
+            return restrict != MoveRestrict.NO_MOVE
+        return can_travel(self.collision_for(npc), npc.level, npc.cur_x, npc.cur_z, dx, dz,
+                          size=npc.size, extra_flag=flags, restrict=restrict)
+
+    def step_toward(self, npc, x, z, *, avoid=None):
+        """Return whether a route step was available, even on a crawl delay."""
+        if self.collision is None or self.get(npc.index) is not npc:
+            return False
+        restrict, flags = self._step_rules(npc)
+        step = validated_step(self.collision_for(npc), npc.level, npc.cur_x, npc.cur_z, x, z,
+                              size=npc.size, extra_flag=flags, restrict=restrict, avoid=avoid)
+        if step is None:
+            return False
+        self.step_npc(npc, step[0] - npc.cur_x, step[1] - npc.cur_z)
+        return True
 
     def step_npc(self, npc, dx, dz):
-        """Take one already-VALIDATED walk step (combat.py chase/escape).
-        Same bookkeeping as the wander step: position, moved/move_dir for
-        the NPC_INFO encode, and the zone index. dx/dz each in {-1,0,1}."""
-        if npc.teleport_jump is not None:
+        """Commit a previously validated or explicitly forced step."""
+        if self.get(npc.index) is not npc or npc.teleport_jump is not None:
             return
-        old_x, old_z = npc.cur_x, npc.cur_z
+        if npc.crawling and self.tick <= npc.last_step_tick + 1:
+            return
+        direction = DIR_OPCODE[(dx, dz)]
+        previous = npc.cur_x, npc.cur_z, npc.level
+        npc.last_step_tick = self.tick
         npc.cur_x += dx
         npc.cur_z += dz
         npc.moved = MOVE_WALK
-        npc.move_dir = DIR_OPCODE[(dx, dz)]
+        npc.move_dir = direction
         npc.last_direction = npc.move_dir
-        self._zone_move(npc, old_x, old_z)
+        self._change_position(npc, previous, (npc.cur_x, npc.cur_z, npc.level))
+        mark_update(npc)
 
-    # ------------------------------------------------------------------
-    # Tick processing - call ONCE per global tick, before any player
-    # encodes NPC_INFO.
-    #
-    # OpenRune separates NPC simulation from one-shot state cleanup.
-    # Python prepares the shared observer snapshot before cleanup.
-    # ------------------------------------------------------------------
-    def pre_tick(self, tick):
-        """Refresh the NPC clock before input handlers can schedule work."""
+    def process_world_main(self, tick):
+        """Publish the current clock before world callbacks can request NPC routes."""
         self.tick = tick
+        process_delayed_actions(self)
 
-    def process_tick(self):
-        """Advance NPC world state while retaining pending updates for post-tick."""
+    def _collect_active_npcs(self, players, combat_work):
+        indices = active_indices(self, players)
+        for npc, generation in combat_work:
+            if self.get(npc.index) is npc and npc.spawn_generation == generation:
+                indices.add(npc.index)
+        for candidates in (self._active_npcs, self._pending_npcs):
+            for idx, life in candidates.items():
+                if idx in indices:
+                    continue
+                npc = self.get(idx)
+                if npc is not None and npc.life_id == life and has_pending_work(npc, self.tick):
+                    indices.add(idx)
+        self._pending_npcs.clear()
+        self._active_npcs = {idx: self.npcs[idx].life_id for idx in sorted(indices)}
+
+    def process_tick(self, players=(), combat_work=()):
+        """Publish the turn before mechanics. Combat can run again without a sync."""
         self._process_respawns()
-        for npc in self.npcs.values():
+        self._collect_active_npcs(players, combat_work)
+        finished_deaths = []
+        for idx, life in self._active_npcs.items():
+            npc = self.get(idx)
+            if npc is None or npc.life_id != life:
+                continue
+            if npc.dead:
+                npc.death_ticks -= 1
+                if npc.death_ticks == 0:
+                    finished_deaths.append(npc)
+                continue
+            # Only healthy, undrained lives can sleep. Zero resets to 100
+            # on its own turn, so the cycle has 101 states. Never replay AI.
+            missed = self._turn - npc._regen_turn
+            if missed:
+                npc.regen_clock = (npc.regen_clock - missed) % (NPC_REGEN_RATE + 1)
+            npc._regen_turn = self._turn + 1
             self._process_regen(npc)
             if npc.teleport_jump is None:
-                self._process_wander(npc)
+                if npc.route_destination is not None:
+                    self._process_route(npc)
+                else:
+                    self._process_wander(npc)
+        self._turn += 1
+        return finished_deaths
 
     def post_tick(self):
         """NpcPostTickProcess - clear per-tick encode state (moved,
         move_dir, say/anim/hitsplats/headbar/face) after preparing
         the shared NPC update snapshot."""
-        for npc in self.npcs.values():
-            npc.clear_tick_state()
+        self._changed_npcs.update(self._active_npcs)
+        for idx, life in self._changed_npcs.items():
+            npc = self.get(idx)
+            if npc is not None and npc.life_id == life:
+                npc.clear_tick_state()
+        self._changed_npcs.clear()
 
-    @staticmethod
-    def _process_regen(npc):
-        """Exact port of rsmod NpcRegenProcessor.processStatsRegen():
-        when the per-NPC clock hits 0 it resets to the regen rate and
-        every combat stat steps 1 toward base (stepToward = +/- sign);
-        otherwise the clock decrements. The clock starts at 0, so the
-        first regen fires on the FIRST process - and because the fire
-        tick resets-then-returns (no decrement), the effective period
-        between regens is regenRate + 1 = 101 ticks, replicated exactly.
-        Only hp is tracked here (attack/strength/defence/ranged/magic
-        have no boost or drain sources in this server yet); hp below 0
-        never occurs (death caps damage at remaining hp)."""
-        if npc.dead:
+    def _process_regen(self, npc):
+        if npc.regen_clock:
+            npc.regen_clock -= 1
             return
-        if npc.regen_clock == 0:
-            npc.regen_clock = NPC_REGEN_RATE
-            if 0 < npc.hp < npc.max_hp:     # stepToward(base) for hp
-                npc.hp += 1
+        npc.regen_clock = NPC_REGEN_RATE
+        if 0 < npc.hp < npc.max_hp:
+            npc.hp += 1
+        if not npc.levels or self.npc_combat is None:
             return
-        npc.regen_clock -= 1
+        defs = self.npc_combat.get(npc.type_id)
+        for stat, current in tuple(npc.levels.items()):
+            base = getattr(defs, stat)
+            if abs(base - current) <= 1:
+                del npc.levels[stat]
+            else:
+                npc.levels[stat] += 1 if current < base else -1
+        if not npc.levels:
+            npc.levels = None
+
+    def _process_route(self, npc):
+        if (npc.movement_locked or is_npc_frozen(npc, self.tick) or self.collision is None
+                or npc.target_index is not None or npc.escaping
+                or (npc.cur_x, npc.cur_z) == npc.route_destination):
+            npc.route_destination = None
+            return
+        if not self.step_toward(npc, *npc.route_destination):
+            self._process_wander(npc)
+            return
+        if (npc.cur_x, npc.cur_z) == npc.route_destination:
+            npc.route_destination = None
 
     def _process_wander(self, npc):
-        if npc.dead:
-            return
-        # Follower NPCs (pets) don't wander - they follow their owner
-        # via the pet tick processor instead. The follower flag is
-        # decoded from cache opcode 122 (npc_type_decoder.py:343-344).
         npc_type = self.npc_types.get(npc.type_id)
         if npc_type is not None and npc_type.follower:
             return
-        if is_npc_frozen(npc, self.tick):
-            return              # held by magic - no wander steps
-        # Wander freeze while a player is fighting this NPC. combat.py
-        # re-marks last_targeted_tick every tick the NPC stays targeted,
-        # so the freeze self-heals 2 ticks after combat ends.
-        if self.tick - npc.last_targeted_tick <= 2:
+        if npc.movement_locked or is_npc_frozen(npc, self.tick) or self.tick - npc.last_targeted_tick <= 2:
             return
-        if random.random() >= self.WANDER_CHANCE:
+        if npc.wander_radius <= 0 or random.random() >= self.WANDER_CHANCE:
             return
-        if npc.wander_radius <= 0:
+        dx, dz = random.choice(list(DIR_OPCODE))
+        if (abs(npc.cur_x + dx - npc.spawn_x) > npc.wander_radius
+                or abs(npc.cur_z + dz - npc.spawn_z) > npc.wander_radius):
             return
-        dx, dz = random.choice(list(DIR_OPCODE.keys()))
-        nx, nz = npc.cur_x + dx, npc.cur_z + dz
-        if (abs(nx - npc.spawn_x) > npc.wander_radius
-                or abs(nz - npc.spawn_z) > npc.wander_radius):
-            return
-        if self.collision is not None:
-            # Session C rev3: the size parameter (rsmod StepValidator's
-            # swept-perimeter checks) unlocks multi-tile wander - the
-            # old size != 1 stationary guard is gone.
-            if not can_travel(self.collision, npc.level,
-                              npc.cur_x, npc.cur_z, dx, dz,
-                              size=npc.size):
-                return
-        old_x, old_z = npc.cur_x, npc.cur_z
-        npc.cur_x, npc.cur_z = nx, nz
-        npc.moved = MOVE_WALK
-        npc.move_dir = DIR_OPCODE[(dx, dz)]
-        npc.last_direction = npc.move_dir
-        self._zone_move(npc, old_x, old_z)
-
-
-if __name__ == "__main__":
-    # Spawn-decode round trip using rsmod's exact packing
-    def pack(npc_id, lx, lz, level):
-        return ((npc_id & 0xFFFF)
-                | ((lz & 0x3F) << 16)
-                | ((lx & 0x3F) << 22)
-                | ((level & 0x3) << 28))
-
-    payload = struct.pack(">H", 3)
-    payload += struct.pack(">i", pack(3105, 20, 30, 0))    # Hans
-    payload += struct.pack(">i", pack(0, 63, 63, 3))
-    payload += struct.pack(">i", pack(16291, 0, 0, 1))
-    spawns = decode_npc_spawn_file(payload, mx=50, mz=50)
-    assert spawns == [(3105, 3220, 3230, 0), (0, 3263, 3263, 3),
-                      (16291, 3200, 3200, 1)], spawns
-    print("spawn decode round-trip OK:", spawns)
-
-    # Wander stays in radius + directions encode correctly
-    w = NpcWorld()
-    w._spawn(3105, 3222, 3218, 0)
-    npc = w.get(1)
-    for _ in range(2000):
-        w.process_tick()
-    assert abs(npc.cur_x - 3222) <= 5 and abs(npc.cur_z - 3218) <= 5
-    print(f"wander OK: ended at ({npc.cur_x},{npc.cur_z}), "
-          f"dir sample={npc.move_dir}")
-    assert DIR_OPCODE[(0, 1)] == 1 and DIR_OPCODE[(1, -1)] == 7
-    print("all npc_world self-tests passed")
+        if self.can_step(npc, dx, dz):
+            npc.route_destination = None
+            self.step_npc(npc, dx, dz)

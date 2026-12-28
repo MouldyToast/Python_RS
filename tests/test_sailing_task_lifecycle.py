@@ -1,27 +1,40 @@
-"""Synthetic slot, board and delayed-delivery regression tests."""
-
 from contextlib import ExitStack
 from dataclasses import replace
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from api.account.character.character_repository import CharacterRepository
+from api.account.saver.account_saving_service import AccountSavingService
 from api.account.loader.account_loader import AccountLoader
 from api.mechanics.task_slots import TaskSlot
 from api.player.player import Player
+from api.player_output import dialogs
+from api.player_output.interfaces import InterfaceState, pack_combined
+from api.player_output.ui_api import close_modals, if_open_main_modal
 from api.sailing.cargo import INV_CARGO_HOLD
 from api.stats.stats import STAT_SAILING
 from api.sailing.port_task_tables import BountyDescriptor, PortTaskDescriptor, PortTaskRewards
 from content.skills.sailing import sailing_tasks as tasks
 from engine.game.inv import INV_INVENTORY, get_inv
 from engine.events.event_bus import EventBus
+from engine.game.player_queue import delay, process_queues
 from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.packet_handler_registry import PacketHandlerRegistry
+from engine.process.player_logout_process import PlayerLogoutProcess
+from net import client_encoders
+from net.messages import MoveGameClick
+from net.protocol import encode_game_click
+from tests.bank_fixture import BankPacketTestCase
 
 
 class TaskLifecycleTests(unittest.TestCase):
     def setUp(self):
+        self.bus = EventBus()
+        dialogs.register_dialog_packets(self.bus, PacketHandlerRegistry())
         self.dock = SimpleNamespace(dbrow=30, name="Fixture dock")
         no_bounty = BountyDescriptor(None, None, None, None, None)
         self.task = PortTaskDescriptor(101, 10, "Fixture task", 0, 2, 30, 30, 30,
@@ -29,8 +42,9 @@ class TaskLifecycleTests(unittest.TestCase):
         self.other = PortTaskDescriptor(102, 11, "Other fixture", 0, 2, 30, 30, 30,
                                         ((701, 1),), no_bounty)
         self.bits, self.varps = {}, {}
-        self.session = SimpleNamespace(username="Fixture", invs={}, open_modal_ifaces=[],
-            player_info_state=Mock(), varps=SimpleNamespace(
+        self.session = SimpleNamespace(username="Fixture", invs={}, ui=InterfaceState(), open_modal_ifaces=[],
+            pending_input=None,
+            player_info_state=Mock(combat_level=3), varps=SimpleNamespace(
                 get_varbit=lambda key: self.bits.get(key, 0),
                 set_varbit=self.bits.__setitem__,
                 get_varp=lambda key: self.varps.get(key, 0),
@@ -51,7 +65,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.backpack = get_inv(self.session, INV_INVENTORY)
         self.fields = tasks.TASK_SLOTS[0]
         stack = self.enterContext(ExitStack())
-        for name in ("_open_sub", "_close_sub", "run_client_script", "if_set_events", "if_set_text", "mes"):
+        for name in ("_send_now", "mes"):
             stack.enter_context(patch("api.player_output.ui_api." + name))
         for name in ("_flush_varps", "_synth_sound"):
             stack.enter_context(patch("api.player_output.output." + name))
@@ -59,12 +73,14 @@ class TaskLifecycleTests(unittest.TestCase):
         stack.enter_context(patch("engine.game.inv._STACKABLE", {995, *self.reward_catalog.coin_bags}))
         stack.enter_context(patch.object(tasks.random, "random", return_value=0.9))
         self.queue = stack.enter_context(patch("engine.game.player_queue.queue_action"))
+        self.real_choice = dialogs.choice_dialog
         self.choice = stack.enter_context(patch("api.player_output.dialogs.choice_dialog"))
+        self.pet = stack.enter_context(patch("content.pets.pet.try_skilling_pet"))
         self.xp = stack.enter_context(patch("api.skills.skill_xp.stat_advance"))
         stack.enter_context(patch.object(tasks, "_refresh_appearance"))
         stack.enter_context(patch.object(tasks, "active_cargo_capacity", return_value=20))
         stack.enter_context(patch.object(tasks, "_obj_display_name", return_value="Fixture cargo"))
-        stack.enter_context(patch.object(tasks, "_show_objectbox"))
+        stack.enter_context(patch.object(tasks, "item_statement"))
         stack.enter_context(patch.object(tasks, "_DOCK_BY_LEDGER", {99: self.dock}))
 
     def slot(self, index=0):
@@ -81,11 +97,12 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertIn(tasks.IF_NOTICEBOARD, self.session.open_modal_ifaces)
 
     def select(self, dbrow=101):
-        index = self.session._task_board_dbrows.index(dbrow)
-        tasks._on_task_board_click(
-            self.session, op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE, server=self.server,
-        )
-        return self.session.pending_count_input
+        index = self.session.main_modal_data.rows.index(dbrow)
+        bus = EventBus()
+        tasks.register_tasks(bus, self.server)
+        bus.publish("if_button", pack_combined(*tasks.COMP_NOTICEBOARD_LIST), session=self.session,
+                    op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE)
+        return self.session.pending_input
 
     def carry(self, obj=700):
         self.worn[tasks.CARGO_WORN_SLOT] = (obj, 1)
@@ -104,13 +121,75 @@ class TaskLifecycleTests(unittest.TestCase):
             tasks.register_tasks(EventBus(), other_server)
             self.assertTrue(bus.publish("loc_op1", 77, session=self.session,
                                         dispatcher=None, info={"id": 77}))
-            self.assertEqual(set(self.session._task_board_dbrows) - {0}, {101, 102})
-            index = self.session._task_board_dbrows.index(101)
+            self.assertEqual(set(self.session.main_modal_data.rows) - {0}, {101, 102})
+            index = self.session.main_modal_data.rows.index(101)
             key = (tasks.IF_NOTICEBOARD << 16) | tasks.COMP_NOTICEBOARD_LIST[1]
+            for op, sub in ((2, 0), (1, 1), (1, 5), (1, 48)):
+                with self.subTest(op=op, sub=sub):
+                    bus.publish("if_button", key, session=self.session, op=op, sub=sub)
+                    self.assertIsNone(self.session.pending_input)
+            delay(self.session, 2)
+            bus.publish("if_button", key, session=self.session,
+                        op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE)
+            self.assertIsNone(self.session.pending_input)
+            process_queues(self.session)
+            process_queues(self.session)
             self.assertTrue(bus.publish("if_button", key, session=self.session,
                                         op=1, sub=index * tasks.TASK_BOARD_WIDGET_STRIDE))
-            self.session.pending_count_input(1)
+            self.session.pending_input(1)
             self.assertEqual(self.slot().task_id, 10)
+
+    def test_replacement_releases_displayed_rows_and_popup(self):
+        self.board()
+        reply = self.select()
+        if_open_main_modal(self.session, 212)
+        self.assertIsNone(self.session.main_modal_data)
+        self.assertIsNone(self.session.pending_input)
+        self.assertFalse(self.session.ui.contains_overlay(tasks.IF_TASK_INFO))
+        reply(1)
+        self.assertEqual(self.slot().task_id, 0)
+        self.assertEqual(self.session.open_modal_ifaces, [212])
+
+    def test_replacing_dock_invalidates_old_popup(self):
+        self.board()
+        old = self.select()
+        other = SimpleNamespace(dbrow=31)
+        self.catalog.rows_by_starting_port[31] = (102,)
+        self.catalog.by_id[11] = self.catalog.by_row[102] = replace(self.other, starting_port=31)
+        tasks.open_task_board(self.session, other, self.catalog)
+        current = self.select(102)
+        old(1)
+        self.assertIs(self.session.pending_input, current)
+        current(1)
+        self.assertEqual(self.slot().task_id, 11)
+        self.assertIs(self.session.main_modal_data.dock, other)
+
+    def test_revoked_rows_cannot_be_selected_accepted_or_cancelled(self):
+        self.board()
+        reply = self.select()
+        with patch.dict(self.catalog.rows_by_starting_port, {30: (102,)}):
+            reply(1)
+            self.assertEqual(self.slot().task_id, 0)
+            self.assertIsNone(self.select())
+        self.session.ui.clear_events(tasks.IF_NOTICEBOARD)
+        self.assertIsNone(self.select())
+        self.start(taken=1)
+        self.carry()
+        self.board()
+        self.select()(1)
+        del self.catalog.by_row[101]
+        self.choice.call_args.args[3](2)
+        self.assertEqual(self.slot(), TaskSlot(10, 1, 0, 0))
+        self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
+        self.assertFalse(self.session.varps.get_varbit(tasks.refs.varbits.sailing_port_task_cancel_warning_disabled))
+
+    def test_accept_cannot_turn_into_cancel_while_popup_is_open(self):
+        self.board()
+        accept = self.select()
+        self.start()
+        accept(1)
+        self.choice.assert_not_called()
+        self.assertEqual(self.slot().task_id, 10)
 
     def test_missing_or_bounty_cargo_cannot_enter_courier_path(self):
         for task in (
@@ -133,8 +212,8 @@ class TaskLifecycleTests(unittest.TestCase):
         replacement = self.select(102)
         old(1)
         self.assertEqual(self.slot().task_id, 0)
-        tasks._forget_task_board(self.session)
-        self.assertIsNone(self.session.pending_count_input)
+        close_modals(self.session)
+        self.assertIsNone(self.session.pending_input)
         replacement(1)
         self.assertEqual(self.slot().task_id, 0)
         self.board()
@@ -152,6 +231,22 @@ class TaskLifecycleTests(unittest.TestCase):
         accept(1)
         self.assertEqual(self.slot(), TaskSlot(10, 0, 0, 0))
         self.assertEqual(self.slot(1).task_id, 0)
+
+    def test_reopening_board_discards_cancel_prompt_and_late_answer(self):
+        self.session.varps.flush_changed = lambda: ()
+        self.session.packet_writer = Mock()
+        self.session.writer = Mock()
+        self.start()
+        self.board()
+        self.choice.side_effect = self.real_choice
+        self.select()(1)
+        self.assertTrue(self.session.ui.contains_modal(219))
+        self.board()
+        self.assertFalse(self.session.ui.contains_modal(219))
+        close_modals(self.session)
+        dialogs.handle_resume_pausebutton(self.bus, self.session, (219, 1, 1), {})
+        self.assertEqual(self.slot().task_id, 10)
+        self.assertFalse(self.session.open_modal_ifaces)
 
     def test_cancel_cannot_clear_a_reallocated_slot(self):
         self.start()
@@ -241,6 +336,7 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
         self.assertTrue(self.backpack.is_empty())
         self.xp.assert_not_called()
+        self.pet.assert_not_called()
 
     def test_interrupted_delivery_can_retry_from_saved_progress(self):
         self.start(taken=1)
@@ -255,8 +351,10 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertEqual(self.worn[tasks.CARGO_WORN_SLOT], (700, 1))
         self.assertEqual(self.bits[tasks.VB_BUSY], 0)
         self.xp.assert_not_called()
+        self.pet.assert_not_called()
         self.deliver()
         self.queue.call_args.args[2](self.session)
+        self.pet.assert_called_once_with(self.session, self.server, STAT_SAILING, "port_task")
         self.assertEqual(self.slot(), TaskSlot(0, 0, 0, 0))
         self.assertEqual(self.backpack[0], (34377, 1))
 
@@ -308,7 +406,7 @@ class TaskLifecycleTests(unittest.TestCase):
                 self.assertEqual(self.slot(), TaskSlot(10, taken, 0, 0))
                 self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 1)
                 self.queue.call_args.args[2](self.session)
-                tasks._show_objectbox.call_args.kwargs["callback"]()
+                tasks.item_statement.call_args.kwargs["on_close"](self.session)
                 if taken < 3:
                     tasks.deposit_carried_cargo(self.session, self.server)
                     self.assertEqual(self.bits[tasks.VB_LAST_CARGO_TAKEN], 0)
@@ -325,9 +423,9 @@ class TaskLifecycleTests(unittest.TestCase):
                 self.assertFalse(self.bits.get(tasks.VB_TASKS_COMPLETED_TODAY))
                 self.assertIsNone(self.worn[tasks.CARGO_WORN_SLOT])
                 self.assertEqual(self.bits[tasks.VB_CARRYING_CARGO], 0)
-                self.assertIn("more crate", tasks._show_objectbox.call_args.args[2])
+                self.assertIn("more crate", tasks.item_statement.call_args.args[2])
                 self.xp.assert_not_called()
-                tasks._show_objectbox.call_args.kwargs["callback"]()
+                tasks.item_statement.call_args.kwargs["on_close"](self.session)
                 self.queue.reset_mock()
                 ledger(99)
                 self.queue.assert_not_called()
@@ -377,7 +475,7 @@ class TaskLifecycleTests(unittest.TestCase):
 
         def stow():
             self.queue.call_args.args[2](self.session)
-            tasks._show_objectbox.call_args.kwargs["callback"]()
+            tasks.item_statement.call_args.kwargs["on_close"](self.session)
             tasks.deposit_carried_cargo(self.session, self.server)
 
         ledger(2)  # no previous pickup -> regular menu
@@ -539,6 +637,127 @@ class TaskLifecycleTests(unittest.TestCase):
         self.assertTrue(cargo.is_empty())
         self.assertEqual(TaskSlot.read(session.varps, self.fields), TaskSlot(0, 0, 0, 0))
         self.xp.assert_called_once_with(session, STAT_SAILING, task.reward_xp)
+
+
+@unittest.skipUnless(os.environ.get("OSRS_CACHE_2796"), "Set OSRS_CACHE_2796 to extracted cache")
+class NoticeboardPackets(BankPacketTestCase):
+    @classmethod
+    def setUpClass(cls):
+        from api.cache.cache_store import CacheStore
+        from api.cache.db_repository import DbRepository
+        from api.sailing.port_task_tables import load_sailing_port_task_tables
+
+        cache = CacheStore(Path(os.environ["OSRS_CACHE_2796"]))
+        cls.addClassCleanup(cache.close)
+        cls.catalog = load_sailing_port_task_tables(DbRepository(cache))
+        cls.bits = VarbitStore(cache)
+
+    def setUp(self):
+        super().setUp()
+        self.server.packet_registry = self.inputs.packet_registry = PacketHandlerRegistry()
+        dialogs.register_dialog_packets(self.bus, self.server.packet_registry)
+        self.server.sailing_content = SimpleNamespace(port_tasks=self.catalog, ledger_loc_ids=())
+        tasks.register_tasks(self.bus, self.server)
+        self.player.logged_in = True
+        self.player.varps = PlayerVarps(self.bits)
+        self.player.player_info_state = Mock()
+        self.loc = next(loc for loc, dock in tasks._DOCK_BY_NOTICEBOARD.items()
+                   if dock.dbrow in self.catalog.rows_by_starting_port)
+        self.open_board()
+
+    def open_board(self):
+        self.bus.publish("loc_op1", self.loc, session=self.player, dispatcher=None, info={"id": self.loc})
+        self.task = self.catalog.by_row[self.player.main_modal_data.rows[0]]
+
+    def select(self):
+        self.button(tasks.COMP_NOTICEBOARD_LIST, 1, 0)
+        self.assertTrue(self.player.ui.contains_overlay(tasks.IF_TASK_INFO))
+
+    def cancel_prompt(self):
+        TaskSlot.reset(self.player.varps, tasks.TASK_SLOTS[0], self.task.task_id)
+        self.select()
+        self.reply(1)
+        self.assertTrue(self.player.ui.contains_modal(219))
+
+    def answer(self, pick):
+        self.packet(client_encoders.resume_pause_button(219 << 16 | 1, pick))
+
+    def test_decline_delay_and_retry(self):
+        original = self.player.main_modal_data
+        self.select()
+        self.reply(0)
+        self.assertIsNot(self.player.main_modal_data, original)
+        self.assertIs(self.player.main_modal_data.dock, original.dock)
+        self.select()
+        delay(self.player, 1)
+        self.reply(1)
+        self.assertFalse(self.player.ui.contains_overlay(tasks.IF_TASK_INFO))
+        process_queues(self.player)
+        self.reply(1)
+        self.assertFalse(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id)
+        row = self.player.main_modal_data.rows[0]
+        self.select()
+        self.reply(1)
+        self.assertEqual(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id,
+                         self.catalog.by_row[row].task_id)
+
+    def test_replacement_then_close_revokes_cancel_choice(self):
+        self.cancel_prompt()
+        if_open_main_modal(self.player, 212)
+        self.assertFalse(self.player.ui.contains_modal(219))
+        close_modals(self.player)
+        self.answer(1)
+        self.assertEqual(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id, self.task.task_id)
+        self.assertFalse(self.player.open_modal_ifaces)
+
+    def test_walk_revokes_popup(self):
+        self.select()
+        self.packet(encode_game_click(MoveGameClick(3223, 3218, 0)))
+        self.assertIsNone(self.player.main_modal_data)
+        self.assertIsNone(self.player.pending_input)
+        self.reply(1)
+        self.assertFalse(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id)
+
+    def test_logout_revokes_popup(self):
+        self.select()
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        self.assertIsNone(self.player.main_modal_data)
+        self.assertIsNone(self.player.pending_input)
+        self.reply(1)
+        self.assertFalse(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id)
+
+    def test_declining_cancellation_keeps_progress_and_redraws(self):
+        self.cancel_prompt()
+        self.answer(3)
+        self.answer(1)
+        self.assertEqual(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id, self.task.task_id)
+        self.assertEqual(self.player.main_modal_data.dock.dbrow, self.task.starting_port)
+        self.assertFalse(self.player.varps.get_varbit(18130))
+
+    def test_logout_revokes_choice(self):
+        self.cancel_prompt()
+        PlayerLogoutProcess({}, Mock(), bus=self.bus).queue_logout(self.player)
+        self.answer(1)
+        self.assertFalse(self.player.ui.contains_modal(219))
+        self.assertEqual(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id, self.task.task_id)
+
+    def test_cancel_preference_survives_json_and_skips_only_the_confirmation(self):
+        self.cancel_prompt()
+        self.answer(2)
+        self.assertFalse(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id)
+        repository = CharacterRepository(self.enterContext(TemporaryDirectory()))
+        self.assertTrue(AccountSavingService(repository).save(self.player))
+        self.player, self.output = self.new_player(self.player.username)
+        self.player.logged_in = True
+        self.player.varps = PlayerVarps(self.bits)
+        AccountLoader(repository).apply_varps(self.player, repository.load(self.player.username))
+        self.assertEqual(self.player.varps.get_varbit(18130), 1)
+        self.open_board()
+        TaskSlot.reset(self.player.varps, tasks.TASK_SLOTS[0], self.task.task_id)
+        self.select()
+        self.reply(1)
+        self.assertFalse(self.player.ui.contains_modal(219))
+        self.assertFalse(TaskSlot.read(self.player.varps, tasks.TASK_SLOTS[0]).task_id)
 
 
 if __name__ == "__main__":

@@ -137,13 +137,17 @@ _PLACEHOLDER_LOCS = {
 _STARTER_FACILITY = {0: (0, 15), 1: (6, 1), 2: (10, 1)}
 
 
+def starter_facility(type_id, index):
+    starter, value = _STARTER_FACILITY[type_id]
+    return value if index == starter else 0
+
+
 def initialize_facilities(varps, type_id, slot):
     """Set facility state only for a newly acquired slot, never a restore."""
     from api.sailing.sailing_state import _SLOT_FACILITIES_UNALT, boat_slot_varbit, hotspot_varbit
     from content.skills.sailing.sailing_defs import VB_SIDEPANEL_HOTSPOTS_ALL
-    starter, value = _STARTER_FACILITY[type_id]
     for index in range(len(VB_SIDEPANEL_HOTSPOTS_ALL)):
-        varps.set_varbit(hotspot_varbit(slot, index), value if index == starter else 0)
+        varps.set_varbit(hotspot_varbit(slot, index), starter_facility(type_id, index))
     varps.set_varbit(boat_slot_varbit(slot, _SLOT_FACILITIES_UNALT), 1)
 
 

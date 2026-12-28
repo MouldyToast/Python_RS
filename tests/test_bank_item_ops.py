@@ -6,7 +6,7 @@ from api.bank import bank_storage, bank_transactions
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import if_close
 from content.interfaces.bank import bank_item_ops
-from content.interfaces.bank import bank, bank_controls, deposit_box
+from content.interfaces.bank import bank_controls, deposit_box
 from content.items import venator_bow
 from engine.events.event_bus import EventBus
 from engine.game.inv import INV_BANK, INV_INVENTORY
@@ -15,7 +15,7 @@ from engine.process.player_input_process import PlayerInputProcess
 from net import script_codecs
 from net.state_codecs import encode_inv_full, encode_inv_partial
 from net.social_codecs import game_message
-from test_bank_worn import BankEquipmentFixture
+from tests.bank_fixture import BankEquipmentFixture
 
 GRID = (12, 12)
 SIDE = (15, 3)
@@ -30,7 +30,7 @@ QTY = bank_controls.VARBIT_QUANTITY_TYPE
 REQUESTED = bank_controls.VARBIT_REQUESTED_QUANTITY
 
 
-class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
+class BankItemOpsTests(BankEquipmentFixture):
     def setUp(self):
         super().setUp()
         self.server.dumps_loader = self.loader
@@ -57,7 +57,7 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
                 self.click(SIDE, op, 0)
                 self.assertEqual(self.bank[0], (995, amount))
                 self.assertEqual(self.backpack[0], (995, 20 - amount) if amount < 20 else None)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
 
     def test_withdraw_fixed_default_remembered_and_all_but_one(self):
         self.open()
@@ -77,7 +77,7 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
                 self.click(GRID, op, 0)
                 self.assertEqual(self.backpack[0], (995, amount))
                 self.assertEqual(self.bank[0], (995, 20 - amount) if amount < 20 else None)
-                self.assertIsNone(self.player.pending_count_input)
+                self.assertIsNone(self.player.pending_input)
         self.bank[0] = (995, 1)
         self.output.clear()
         self.click(GRID, 8, 0)
@@ -105,7 +105,7 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.assertEqual(self.backpack[0], (995, 16))
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 3)
         self.assertEqual(self.player.varps.get_varbit(QTY), 2)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.click(GRID, 6, 0)
         self.resume(0)
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
@@ -123,7 +123,7 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.click((12, 29))
         self.click(QTY_X, 1)
         self.assertEqual(self.player.varps.get_varbit(QTY), 3)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.click(QTY_X, 2)
         self.resume(0)
         self.assertEqual(self.player.varps.get_varbit(QTY), 0)
@@ -134,34 +134,50 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.click((12, 23))
         self.assertEqual(self.player.varps.get_varbit(bank_controls.VARBIT_INSERT_MODE), 1)
 
-    def test_pending_prompt_rereads_slot_and_close_cancels_prompt(self):
+    def test_deposit_x_rejects_a_different_copy_with_the_same_id(self):
+        self.backpack[0] = item_stack(4151, 1, {"serial": 1})
+        self.open()
+        self.click(SIDE, 7, 0)
+        self.assertIsNotNone(self.player.pending_input)
+        self.backpack[0] = replacement = item_stack(4151, 1, {"serial": 2})
+        self.output.clear()
+        self.resume(1)
+        self.assertIsNone(self.player.pending_input)
+        self.assertIs(self.backpack[0], replacement)
+        self.assertTrue(self.bank.is_empty())
+        self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
+        self.assertEqual(self.output, [])
+
+    def test_pending_prompt_rejects_slot_changes_and_close(self):
         self.backpack[0] = COINS
         self.open()
         self.click(SIDE, 7, 0)
-        # Existing semantics: prompt captures the slot, not the item ID.
         self.backpack[0] = SHARK
         self.resume(1)
-        self.assertEqual(self.bank[0], SHARK)
-        self.assertIsNone(self.backpack[0])
+        self.assertIsNone(self.bank[0])
+        self.assertEqual(self.backpack[0], SHARK)
+        self.bank[0] = SHARK
         self.click(GRID, 6, 0)
         self.bank[0] = COINS
         self.resume(2)
-        self.assertEqual(self.backpack[0], (995, 2))
-        self.assertEqual(self.bank[0], (995, 18))
+        self.assertEqual(self.backpack[0], SHARK)
+        self.assertEqual(self.bank[0], COINS)
+        self.assertEqual(self.player.varps.get_varbit(REQUESTED), 0)
         self.click(GRID, 6, 0)
         if_close(self.player, self.bus)
-        self.assertIsNone(self.player.pending_count_input)
+        self.assertIsNone(self.player.pending_input)
         self.resume(3)
-        self.assertEqual(self.bank[0], (995, 18))
+        self.assertEqual(self.bank[0], COINS)
 
     def test_box_custom_amount_remains_independent_and_uses_shared_deposit(self):
         self.backpack[0] = COINS
         self.open()
         self.player.varps.set_varbit(REQUESTED, 9)
-        deposit_box.open_deposit_box(self.player, self.server, bank._deposit_box_actions())
+        deposit_box.open_deposit_box(self.player, self.server)
         self.click(BOX_GRID, 5, 0)
         self.resume(6)
         self.assertEqual(self.bank[0], (995, 6))
+        self.assertNotIn(INV_BANK, self.player.inv_transmitted)
         self.assertEqual(self.player.varps.get_varp(deposit_box.VARP_BOX_REQUESTED), 6)
         self.assertEqual(self.player.varps.get_varbit(REQUESTED), 9)
 
@@ -172,6 +188,8 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         for obj, op in ((PLACEHOLDER[0], 9), (SHARK[0], 11), (SHARK[0], 2)):
             self.bus.subscribe(bank_item_ops.BANK_ITEM_OP_EVENT, EventBus.compose_key(obj, op), handler)
         self.click(GRID, 9, 0)
+        self.assertEqual(self.bank[0], PLACEHOLDER)
+        self.click(GRID, 8, 0)
         self.assertEqual(self.bank[0], SHARK)
         self.assertIsNone(self.bank[1])
         handler.assert_not_called()
@@ -186,20 +204,94 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.assertEqual(self.output, [])
         self.assertTrue(self.backpack.is_empty())
 
-    def test_venator_configure_charges_through_registered_item_op(self):
+    def start_venator(self):
         self.server.weapon_repo = Mock()
         venator_bow.VenatorBowPlugin().startup(self.bus, self.server)
+
+    def test_venator_configure_charges_through_registered_item_op(self):
+        self.start_venator()
         bow = item_stack(venator_bow.ECHO_VENATOR_BOW, 1, {venator_bow.CHARGES_KEY: 2, "copy": 3})
-        self.bank[:2] = [(venator_bow.ESSENCE, 4), bow]
+        self.bank[:3] = [(venator_bow.ESSENCE, 4), (venator_bow.ESSENCE, 6), bow]
+        bank_storage.set_tab_size(self.player, 1, 2)
         self.open()
-        self.click(GRID, 9, 1)
-        self.assertIsNotNone(self.player.pending_count_input)
-        self.resume(6)
-        charged = next(e for e in self.bank if e is not None)
-        self.assertEqual(venator_bow.charges(charged), 6)
+        self.click(GRID, 9, 2)
+        self.assertIsNotNone(self.player.pending_input)
+        self.bank[1] = (venator_bow.ESSENCE, 1)
+        self.resume(12)
+        charged = self.bank[0]
+        self.assertEqual(bank_storage.tab_size(self.player, 1), 0)
+        self.assertEqual(venator_bow.charges(charged), 7)
         self.assertEqual(item_meta(charged)["copy"], 3)
         self.assertTrue(self.backpack.is_empty())
         self.assertEqual(self.bank.occupied_space(), 1)
+
+    def test_venator_requires_successful_debit_before_changing_the_bow(self):
+        self.start_venator()
+        bow = (venator_bow.VENATOR_BOW_UNCHARGED, 1)
+        self.bank[:2] = [bow, (venator_bow.ESSENCE, 4)]
+        self.open()
+        self.click(GRID, 9, 0)
+        self.output.clear()
+        with patch.object(bank_storage, "remove_banked_item", return_value=False) as debit:
+            self.resume(4)
+        debit.assert_called_once_with(self.player, self.bank, venator_bow.ESSENCE, 4)
+        self.assertIs(self.bank[0], bow)
+        self.assertFalse(self.output)
+
+    def test_venator_refund_rejects_overflow_then_reuses_placeholder_at_capacity(self):
+        self.start_venator()
+        bow = item_stack(venator_bow.VENATOR_BOW, 1, {venator_bow.CHARGES_KEY: 7, "copy": 3})
+        stack = (venator_bow.ESSENCE, bank_storage.MAX_STACK_SIZE - 1)
+        self.bank[:2] = [stack, bow]
+        self.player.bank_capacity = 2
+        bank_storage.set_tab_size(self.player, 1, 1)
+        self.open()
+        self.click(GRID, 9, 1)
+        self.output.clear()
+        self.resume(0)
+        self.assertEqual(self.output, [game_message("You don't have enough space in your bank account.")])
+        self.assertIs(self.bank[0], stack)
+        self.assertIs(self.bank[1], bow)
+        self.assertFalse(self.bank.modified)
+        self.bank[0] = (27617, 0)
+        self.click(GRID, 9, 1)
+        self.resume(0)
+        self.assertEqual(self.bank[:2], [(venator_bow.ESSENCE, 7), (venator_bow.VENATOR_BOW_UNCHARGED, 1)])
+        self.assertEqual(item_meta(self.bank[1]), {"copy": 3})
+        self.assertEqual(bank_storage.tab_size(self.player, 1), 1)
+
+    def test_venator_refund_follows_bow_shifted_by_selected_tab_insertion(self):
+        self.start_venator()
+        bow = item_stack(venator_bow.ECHO_VENATOR_BOW, 1, {venator_bow.CHARGES_KEY: 8, "copy": 2})
+        self.bank[:2] = [SHARK, bow]
+        bank_storage.set_tab_size(self.player, 1, 1)
+        self.open()
+        self.player.varps.set_varbit(bank_storage.VARBIT_CURRENT_TAB, 1)
+        self.click(GRID, 9, 1)
+        self.resume(3)
+        self.assertEqual(self.bank[:2], [SHARK, (venator_bow.ESSENCE, 5)])
+        self.assertEqual(item_meta(self.bank[2]), {venator_bow.CHARGES_KEY: 3, "copy": 2})
+        self.assertEqual(bank_storage.tab_size(self.player, 1), 2)
+
+    def test_venator_configuration_rejects_changed_charges_and_new_stacks(self):
+        self.start_venator()
+        self.open()
+        for change in ("metadata", "stack"):
+            with self.subTest(change=change):
+                bow = (venator_bow.VENATOR_BOW_UNCHARGED, 1) if change == "stack" else item_stack(
+                    venator_bow.VENATOR_BOW, 1, {venator_bow.CHARGES_KEY: 2})
+                self.bank[:2] = [bow, (venator_bow.ESSENCE, 4)]
+                self.click(GRID, 9, 0)
+                self.assertIsNotNone(self.player.pending_input)
+                if change == "stack":
+                    self.bank[0] = (bow[0], 2)
+                else:
+                    item_meta(bow)[venator_bow.CHARGES_KEY] = 1
+                selected = self.bank[0]
+                self.resume(4)
+                self.assertIsNone(self.player.pending_input)
+                self.assertIs(self.bank[0], selected)
+                self.assertEqual(self.bank[1], (venator_bow.ESSENCE, 4))
 
     def test_bulk_deposit_respects_locks_and_preserves_feedback(self):
         self.backpack[:3] = [SHARK, NOTE, COINS]
@@ -226,7 +318,16 @@ class BankItemOpsTests(BankEquipmentFixture, unittest.TestCase):
         self.click(SIDE, 2, -1)
         self.assertEqual(self.output, [])
         self.click(GRID, 2, -1)
-        self.assertEqual(self.output, [encode_inv_full(INV_BANK, self.bank)[:2]])
+        self.assertEqual(self.output, [])
+
+    def test_empty_grid_slots_cannot_open_quantity_prompt(self):
+        self.open()
+        self.output.clear()
+        for component, op in ((SIDE, 7), (GRID, 6)):
+            for slot in (-1, 1):
+                with self.subTest(component=component, slot=slot):
+                    self.click(component, op, slot)
+                    self.assertIsNone(self.player.pending_input)
 
 
 if __name__ == "__main__":

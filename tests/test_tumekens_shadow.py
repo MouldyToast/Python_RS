@@ -1,25 +1,18 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.attack_registry import WeaponRegistry, WeaponRepository
 from api.combat.combat_commons import CombatState, MagicAttackStyle
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs, WEARPOS_RIGHTHAND
+from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
 from api.obj_charges.obj_charges import CombatChargeManager, ObjChargeManager
-from api.parsers.entity_defs import _parse_config_dump
 from api.stats.stats import STAT_MAGIC
 from content.items import tumekens_shadow as shadow
 from engine.events.event_bus import EventBus
+from tests.fixtures import WeaponTestCase
 
 
-class TumekensShadowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class TumekensShadowTests(WeaponTestCase):
     def setUp(self):
         self.charges = ObjChargeManager()
         self.manager = Mock(roll_staff_accuracy=Mock(return_value=True), roll_staff_max_hit=Mock(return_value=20))
@@ -64,13 +57,12 @@ class TumekensShadowTests(unittest.TestCase):
                 (2126, 56, 142, 248, 124, 32, 40, 0, 8),
             )
             self.assertEqual((shot.start_coord, shot.end_coord), ((0, 3210, 3200), (0, 3202, 3201)))
-            self.manager.set_next_attack_delay.assert_called_once_with(player.combat, 100, 5)
+            self.manager.set_next_attack_delay.assert_called_once_with(player, 100, 5)
             self.manager.roll_staff_accuracy.assert_called_once_with(player, npc, MagicAttackStyle.Longrange)
             self.manager.roll_staff_max_hit.assert_called_once_with(player, npc, 34)
             xp.assert_called_once_with(player, 20)
             queued = self.manager.queue_magic_hit.call_args
             self.assertEqual(queued.args[-3:], (20, 142, 5))
-            self.assertEqual(queued.kwargs["target_life"], (npc, 4))
             impact.assert_not_called()
             queued.kwargs["on_land"](player, player.combat, npc, 20, 105)
             impact.assert_called_once_with(player, 7, 2127, height=100)

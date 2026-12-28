@@ -1,24 +1,16 @@
-from pathlib import Path
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 from api.combat.combat_commons import CombatAttack, CombatState, MagicAttackStyle, PendingHit
 from api.combat.combat_scripts.combat_pvn import _player_attack_mode, magic_attack
-from api.combat.combat_weapon.combat_equipment import EquipmentDefs
 from api.combat.hit.npc_hit_processor import apply_pending_hits
-from api.parsers.entity_defs import _parse_config_dump
 from content.items import zoryas_tome as tome
 from engine.game.inv import INV_INVENTORY, Inv, inv_count
 from engine.game.item import item_stack
+from tests.fixtures import WeaponTestCase
 
 
-class ZoryasTomeTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        dump = Path(__file__).resolve().parents[1] / "data/osrs-dumps/config/dump.obj"
-        cls.equipment = EquipmentDefs(SimpleNamespace(objs=_parse_config_dump(dump)))
-
+class ZoryasTomeTest(WeaponTestCase):
     def setUp(self):
         varps = {43: 3, 300: 1000, 301: 1}
         self.player = SimpleNamespace(
@@ -51,7 +43,7 @@ class ZoryasTomeTest(unittest.TestCase):
             patch(module + "monotonic", return_value=100) as clock,
         ):
             self.assertTrue(self.weapon.attack(self.player, self.npc, attack, 10))
-            self.assertEqual(state.action_delay, 13)
+            self.assertEqual(self.player.action_delay, 13)
             self.assertEqual(self.player.varps.get_varp(300), 500)
             self.assertIsNone(state.zoryas_flow)
             self.assertEqual(anim.call_args.args[2], 15147)
@@ -75,7 +67,7 @@ class ZoryasTomeTest(unittest.TestCase):
             self.assertEqual(state.zoryas_flow, tome.Flow(3, 130))
             clock.return_value = 101
             self.assertTrue(self.weapon.attack(self.player, self.npc, attack, 13))
-            self.assertEqual(state.action_delay, 15)
+            self.assertEqual(self.player.action_delay, 15)
             self.assertEqual(self.player.worn[3][0], tome.UNCHARGED)
             self.assertEqual(self.player.worn[3].meta, {"copy": 7})
             self.assertEqual(anim.call_args.args[2], 15146)
@@ -112,8 +104,7 @@ class ZoryasTomeTest(unittest.TestCase):
         self.server.npc_world = Mock(get=Mock(return_value=self.npc))
         effect = Mock()
         state = self.player.combat
-        state.pending_hits.append(PendingHit(self.npc.index, 0, 1, on_land=effect,
-                                             target_life=(self.npc, 1), splash=True))
+        state.pending_hits.append(PendingHit(self.npc, 0, 1, on_land=effect, splash=True))
         with patch("api.combat.hit.npc_hit_processor.land_hit") as land:
             apply_pending_hits(self.server, Mock(), {}, self.player, state, 10)
         land.assert_not_called()
@@ -155,3 +146,18 @@ class ZoryasTomeTest(unittest.TestCase):
             self.assertFalse(magic_attack(self.server, self.equipment, self.player, self.player.combat, self.npc, 11))
             registry.get_by_component.assert_called_once()
             staff.assert_called_once()
+
+    def test_charge_counts_and_spends_only_eligible_split_stacks(self):
+        inv = Inv(INV_INVENTORY, 5, stack="always")
+        self.player.invs = {INV_INVENTORY: inv}
+        reserved = item_stack(9075, 30, {"untradeable": True})
+        inv[:] = [(tome.UNCHARGED, 1), reserved, (9075, 1), (9075, 3), (561, 4)]
+        plugin = tome.ZoryasTomePlugin()
+        with patch.object(tome, "inv_send") as send, patch.object(tome, "_msg") as message:
+            plugin._charge(self.player, 0, 4)
+            self.assertEqual(tome.charges(inv[0]), 1)
+            self.assertIs(inv[1], reserved)
+            self.assertEqual(inv[2:], [None, (9075, 1), (561, 2)])
+            plugin._charge(self.player, 0, 4)
+            self.assertEqual(message.call_args.args[1], tome.PRESET_TEXT)
+            send.assert_called_once()

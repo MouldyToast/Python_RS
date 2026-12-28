@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.social.social import get_social
-from engine.events.event_bus import EventBus, load_plugins
+from engine.events.event_bus import EventBus
+from engine.events.plugin_scan import PluginScan
 from engine.packet_handler_registry import PacketHandlerRegistry
 from net.protocol_defs_r243 import ClientProt
 
@@ -15,7 +16,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
     def test_shared_plugins_start_and_dispatch_existing_handlers(self):
         bus = EventBus()
         combat = SimpleNamespace(
-            equip_ctx=object(), inv_comp=(149, 0), worn_slot_comps={3: (387, 19)},
+            equip_ctx=object(), inv_comp=(149, 0), worn_slot_comps={3: (387, 18)},
             npc_combat=object(), equipment=object(), autocast_slot_to_child={},
             seq_durations=object(),
         )
@@ -23,7 +24,7 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
         server = SimpleNamespace(
             bus=bus, combat_system=combat, tick=17, npc_world=object(),
             dumps_loader=SimpleNamespace(path=Path(__file__).resolve().parents[1] / "data/osrs-dumps"),
-            magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
+            magic_rune_manager=object(), magic_spell_registry=SimpleNamespace(combat_spells=lambda: [spell]),
             packet_registry=PacketHandlerRegistry(),
             persistence_registry=PersistenceRegistry(),
         )
@@ -32,20 +33,21 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             patch("api.inv_plugin.combat_equipment_ops.handle_worn_click") as worn,
             patch("api.combat.combat_scripts.combat_pvn.handle_attack_click") as attack,
             patch("api.combat.combat_scripts.combat_pvn.handle_cast_click") as cast,
-            patch("api.combat.combat_scripts.combat_nvp.disengage_on_logout") as disengage,
+            patch("api.combat.npc_targeting.disengage_on_logout") as disengage,
             patch("api.obj_plugin.obj_take.ObjTakePlugin._on_take") as take,
             self.assertNoLogs("rsprox.events", level="ERROR"),
         ):
-            self.assertEqual(load_plugins("api", bus, server), 7)
+            self.assertEqual(PluginScan("api").start(bus, server), 9)
 
-            session = SimpleNamespace(username="test")
+            session = SimpleNamespace(username="test",
+                                      ui=SimpleNamespace(modals={}, contains_overlay=lambda group: group == 387))
             npc, info, interaction = object(), {}, object()
-            self.assertTrue(bus.publish("if_button", 149 << 16,
-                                        session=session, op=2, sub=5))
-            held.assert_called_once_with(combat.equip_ctx, session, 2, 5)
-            self.assertTrue(bus.publish("if_button", (387 << 16) | 19,
+            self.assertTrue(bus.publish_claimable("if_buttonx", 149 << 16,
+                                                  session=session, op=2, sub=5, obj=385))
+            held.assert_called_once_with(combat.equip_ctx, session=session, op=2, sub=5, obj=385)
+            self.assertTrue(bus.publish("if_button", (387 << 16) | 18,
                                         session=session, op=1))
-            worn.assert_called_once_with(combat.equip_ctx, session, 3, 1)
+            worn.assert_called_once_with(combat.equip_ctx, session, 3, 1, from_overlay=True)
 
             for op in range(1, 6):
                 self.assertTrue(bus.publish(f"npc_op{op}_text", hash("attack"),
@@ -60,8 +62,8 @@ class ApiPluginDiscoveryTest(unittest.TestCase):
             self.assertEqual(take.call_count, 5)
             self.assertTrue(bus.publish("npc_t", spell.component, session=session,
                                         npc=npc, info=info))
-            cast.assert_called_once_with(combat.npc_combat, session, info,
-                                         tick=17, bus=bus, spell=spell)
+            cast.assert_called_once_with(combat.npc_combat, session, npc, spell, server.magic_rune_manager,
+                                         server.npc_world, bus, 17)
             # The social logout handler has its own real packet/presence path;
             # an empty player registry leaves it with no recipients.
             bus.publish_unbound("session_logout", session=session, players={})

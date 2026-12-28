@@ -1,72 +1,97 @@
-"""
-sym_resolve.py — name/id resolution over osrs-dumps symbols + config
-dumps.
-"""
-
-__all__ = ["_display_names", "_load_seq_ids", "_resolve_id", "_sym",
-           "load_sym_names"]
-
 import logging
+import re
+from functools import cache
 from pathlib import Path
+
+from net.interface_codecs import pack_combined
 
 logger = logging.getLogger("rsprox.parsers")
 
+_loader = None
 
-_SYM_CACHE = {}
 
-def _sym(server, filename):
-    """Return name-to-ID and ID-to-name maps from the active dumps."""
-    loader = getattr(server, "dumps_loader", None)
-    if loader is None:
-        return {}, {}
+def init_resolver(loader):
+    global _loader
+    _loader = loader
 
-    root = Path(loader.path)
-    cache_key = (root.resolve(), filename)
-    if cache_key in _SYM_CACHE:
-        return _SYM_CACHE[cache_key]
 
+def resolve_sym(kind, name):
+    if isinstance(name, int):
+        return name
+    if _loader is None:
+        raise RuntimeError("Call init_resolver() before registering named handlers")
+
+    if kind in ("obj", "loc", "npc"):
+        names = load_sym_names(_loader.path, f"{kind}.sym")
+        if name not in names:
+            raise KeyError(f"Unknown {kind} sym: {name!r}")
+        return names[name]
+    if kind in ("component", "component_tuple"):
+        pair = _loader.component_ids.get(name)
+        if pair is None:
+            raise KeyError(f"Unknown component: {name!r}")
+        return pair if kind == "component_tuple" else pack_combined(*pair)
+    if kind == "interface":
+        interface = _loader.interface_names.get(name)
+        if interface is None:
+            raise KeyError(f"Unknown interface: {name!r}")
+        return interface[0] if isinstance(interface, tuple) else interface
+    raise ValueError(f"resolve_sym: unknown kind {kind!r}")
+
+
+def symbol_rows(root, filename):
+    path = root / "symbols" / filename
+    if not path.is_file():
+        logger.warning("Missing %s", path)
+        return
+    with path.open(encoding="utf-8", errors="replace") as source:
+        for line in source:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 2:
+                yield parts
+
+
+@cache
+def _symbol_maps(root, filename):
     by_name, by_id = {}, {}
-    spot_dump = root / "config" / "dump.spot"
-    if filename == "spotanim.sym" and spot_dump.is_file():
-        import re
-
-        text = spot_dump.read_text(encoding="utf-8", errors="replace")
-        for match in re.finditer(
-            r"^//[ \t]+(\d+)[ \t]*\n\[([^\]\n]+)\][ \t]*$",
-            text,
-            re.MULTILINE,
-        ):
-            spot_id = int(match[1])
-            name = match[2]
-            by_name[name] = spot_id
-            by_id[spot_id] = name
-    else:
-        path = root / "symbols" / filename
-        if path.is_file():
-            for line in path.read_text(
-                encoding="utf-8", errors="replace"
-            ).splitlines():
-                parts = line.strip().split("\t")
-                if len(parts) >= 2 and parts[0].isdigit():
-                    symbol_id = int(parts[0])
-                    name = parts[1]
-                    by_name[name] = symbol_id
-                    by_id[symbol_id] = name
-
-    _SYM_CACHE[cache_key] = (by_name, by_id)
+    for key, name, *_ in symbol_rows(root, filename):
+        if key.isdigit():
+            symbol_id = int(key)
+            by_name[name] = symbol_id
+            by_id[symbol_id] = name
     return by_name, by_id
 
 
-def _resolve_id(server, filename, token, what, dump=None):
-    """Resolve 'token' to an id.
+def load_sym_names(dumps_path, filename):
+    if dumps_path is None:
+        return {}
+    return _symbol_maps(Path(dumps_path).absolute(), filename)[0]
 
-    Search order: numeric passthrough → exact internal name (sym file)
-    → exact display name (the `name=` field in config/<dump>, when a
-    dump filename is given — internal names like godwars_bandos_avatar
-    often differ completely from display names like 'General Graardor')
-    → substring search across BOTH namespaces. Underscores in the token
-    match spaces in display names. A unique hit resolves; multiple hits
-    list candidates with their internal names for disambiguation."""
+
+@cache
+def _spot_names(path):
+    by_name, by_id = {}, {}
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for match in re.finditer(r"^//[ \t]+(\d+)[ \t]*\n\[([^\]\n]+)\][ \t]*$", text, re.MULTILINE):
+        spot_id, name = int(match[1]), match[2]
+        by_name[name] = spot_id
+        by_id[spot_id] = name
+    return by_name, by_id
+
+
+def _sym(server, filename):
+    loader = getattr(server, "dumps_loader", None)
+    if loader is None:
+        return {}, {}
+    root = Path(loader.path).absolute()
+    if filename == "spotanim.sym":
+        spot_dump = root / "config" / "dump.spot"
+        if spot_dump.is_file():
+            return _spot_names(spot_dump)
+    return _symbol_maps(root, filename)
+
+
+def _resolve_id(server, filename, token, what, dump=None):
     from api.cheat.commands import CommandError
     if token.lstrip("-").isdigit():
         return int(token)
@@ -77,7 +102,6 @@ def _resolve_id(server, filename, token, what, dump=None):
     norm = token.replace("_", " ").lower()
     display = _display_names(server, dump) if dump else {}
 
-    # Exact display-name match (e.g. ::npc General_Graardor).
     exact = [i for i, n in display.items() if n.lower() == norm]
     if len(exact) == 1:
         return exact[0]
@@ -88,7 +112,6 @@ def _resolve_id(server, filename, token, what, dump=None):
             f"{len(exact)} {what}s named '{token}': {sample}"
             f"{' ...' if len(exact) > 8 else ''} - use the id")
 
-    # Substring search across internal + display names.
     hits = {i: n for n, i in by_name.items() if token.lower() in n.lower()}
     for i, n in display.items():
         if norm in n.lower() and i not in hits:
@@ -103,61 +126,23 @@ def _resolve_id(server, filename, token, what, dump=None):
         f"{' ...' if len(hits) > 8 else ''}")
 
 
-_DISPLAY_CACHE = {}
-
 def _display_names(server, dumpfile):
-    """{id: display name} from a config dump (dump.npc / dump.obj).
-    Format: '// <id>' comment precedes each block; 'name=<display>'
-    inside it. Blocks without a name= line are skipped (unnamed defs).
-    Lazily parsed once per dump file and cached."""
-    if dumpfile in _DISPLAY_CACHE:
-        return _DISPLAY_CACHE[dumpfile]
-    out = {}
     loader = getattr(server, "dumps_loader", None)
-    if loader is not None:
-        path = Path(loader.path) / "config" / dumpfile
-        if path.exists():
-            cur_id = None
-            with open(path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("// ") and line[3:].isdigit():
-                        cur_id = int(line[3:])
-                    elif line.startswith("name=") and cur_id is not None:
-                        out[cur_id] = line[5:]
-            logger.info(f"parsers: {len(out)} display names from {dumpfile}")
-    _DISPLAY_CACHE[dumpfile] = out
-    return out
+    if loader is None:
+        return {}
+    return _read_display_names(Path(loader.path).absolute() / "config" / dumpfile)
 
 
-def load_sym_names(dumps_path, filename):
-    """{name: id} from <dumps_path>/symbols/<filename>.
-
-    dumps_path may be None (returns {}). Uncached, unlike _sym —
-    callers load once at boot. Consolidates combat.py._load_sym and
-    tab_content._load_seq_ids (batch 1, move #8)."""
-    out = {}
-    if dumps_path is None:
-        return out
-    path = Path(dumps_path) / "symbols" / filename
-    if not path.exists():
-        logger.warning(f"parsers: {path} missing")
-        return out
-    for line in path.read_text(encoding="utf-8",
-                               errors="replace").splitlines():
-        parts = line.strip().split("\t")
-        if len(parts) >= 2 and parts[0].isdigit():
-            out[parts[1]] = int(parts[0])
-    return out
-
-
-def _load_seq_ids(loader):
-    """Parse symbols/seq.sym -> {name: id} (DumpsLoader doesn't load it).
-
-    Convenience over load_sym_names for a DumpsLoader instance; kept
-    under its tab_content name for content/interfaces/emotes.py and api/cheat/bot.py
-    (batch 1, move #8)."""
-    out = load_sym_names(Path(loader.path), "seq.sym")
-    if not out:
-        logger.warning("parsers: seq.sym empty/missing — emote anims disabled")
-    return out
+@cache
+def _read_display_names(path):
+    names = {}
+    if path.is_file():
+        current = None
+        with path.open(encoding="utf-8", errors="replace") as source:
+            for line in source:
+                line = line.strip()
+                if line.startswith("// ") and line[3:].isdigit():
+                    current = int(line[3:])
+                elif line.startswith("name=") and current is not None:
+                    names[current] = line[5:]
+    return names

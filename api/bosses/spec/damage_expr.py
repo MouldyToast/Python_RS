@@ -7,6 +7,7 @@ Kotlin `Roll(range: IntRange)` becomes `Roll(low, high)` — an inclusive
 two-int range, matching the doc's `Roll(0, 25)` spec-authoring form.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -14,6 +15,13 @@ class DamageExpr:
     """Sealed-interface analog. All damage expressions subclass this."""
 
     __slots__ = ()
+
+
+@dataclass(frozen=True)
+class Custom(DamageExpr):
+    """Evaluate live actor and room state when the attack rolls."""
+
+    roll: Callable[[object, object, int], int]
 
 
 @dataclass(frozen=True)

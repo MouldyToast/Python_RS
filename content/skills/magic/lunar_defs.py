@@ -1,52 +1,8 @@
-"""
-content/skills/magic/lunar_defs.py — Lunar spellbook data.
-
-Sitting M1: teleports.
-Sitting M4: production spells — Bake Pie, Cure Plant, Humidify, Hunter
-Kit, Superglass Make, Tan Leather, String Jewellery, Magic Imbue,
-Fertile Soil, Plank Make, Recharge Dragonstone, Spin Flax, Geomancy,
-Dream.
-
-PURE DATA. Spell obj syms from rev-239 osrs-dumps (enum_1984 walk).
-
-Destination tiles: RuneLite Skretzo/shortest-path
-teleportation_spells.tsv (live-game-verified). Note the Lunar Home
-Teleport lands in the Moonclan village (2113,3915 — same square block
-as the Moonclan Teleport), not at Zenyte's 2086,3913 dock tile; the
-tsv wins.
-
-Cast fx (Zenyte LunarStructure, ids verified rev-239):
-    seq 1816 (the lunar teleport cast — the dump labels it
-    human_teleport_other_impact; every reference server uses 1816
-    here and it is the live cast), spotanim 747 lunar_teleport_spotanim
-    @ height 110.
-
-The Defence-40 lunar gate (MagicSpell.hasDefenceRequirement) applies
-to the M4/M5 spells, NOT to teleports — live-game teleports cast fine
-at any Defence, so M1 does not carry the gate.
-
-M4 fx verified against rev-239 osrs-dumps seq.sym / spotanim.sym /
-synth.sym. Zenyte names (left) → dump names (right):
-  4413 = lunar_human_magic_summon2     746 = quest_lunar_bakepie_spotanim
-  4432 = quest_lunar_cure_plant        748 = quest_lunar_cure_plant_spot
-  6294 = dream_player_humidify_spell  1061 = dream_humidify_spell_spotanim
-  6303 = dream_player_hunter_box_spell 1074 = dream_hunter_spell_spotanim
-  4412 = lunar_human_magic_summon1     729 = quest_lunar_magic_superglass
-  722  = human_castbonestobananas      141 = bonestobananas_casting
-  712  = human_castlowlvlalchemy       322 = lunar_tan_leather
-  6298 = dream_player_make_plank_spell 1063 = dream_plank_make_spell_spotanim
-  7118 = lunar_human_magic_geomancy   1285 = quest_lunar_spellbook_geomancy
-  7627 = dream_spell_start             277 = troll_zeds (dream repeat gfx)
-  7628 = dream_spell_end               730 = quest_lunar_spellbook_string_jewelery_spot_anim
-  282  = lunar_enchant_dragonstone      724 = quest_lunar_spellbook_fertile_soil_spot_anim
-"""
-
 from api.config import refs
 from content.skills.magic.magic_defs import BookFx, SpellTeleport
 
 __all__ = [
     "FX", "HOME", "STUBS", "TELEPORTS",
-    # M4 production fx
     "BAKE_PIE_ANIM", "BAKE_PIE_GFX", "BAKE_PIE_GFX_HEIGHT",
     "BAKE_PIE_CYCLE",
     "CURE_PLANT_ANIM", "CURE_PLANT_GFX", "CURE_PLANT_GFX_HEIGHT",
@@ -61,7 +17,7 @@ __all__ = [
     "STRING_JEWEL_ANIM", "STRING_JEWEL_GFX", "STRING_JEWEL_GFX_HEIGHT",
     "STRING_JEWEL_CYCLE", "STRING_JEWEL_TABLE",
     "MAGIC_IMBUE_ANIM", "MAGIC_IMBUE_GFX", "MAGIC_IMBUE_GFX_HEIGHT",
-    "MAGIC_IMBUE_SOUND", "MAGIC_IMBUE_VARBIT", "MAGIC_IMBUE_TICKS",
+    "MAGIC_IMBUE_SOUND", "MAGIC_IMBUE_TICKS",
     "FERTILE_SOIL_ANIM", "FERTILE_SOIL_GFX", "FERTILE_SOIL_GFX_HEIGHT",
     "PLANK_MAKE_ANIM", "PLANK_MAKE_GFX", "PLANK_MAKE_GFX_HEIGHT",
     "PLANK_MAKE_SOUND", "PLANK_MAKE_TABLE",
@@ -73,33 +29,23 @@ __all__ = [
     "GEOMANCY_SOUND",
     "DREAM_SLEEP_ANIM", "DREAM_WAKE_ANIM", "DREAM_RENDER",
     "DREAM_GFX", "DREAM_GFX_CYCLE", "DREAM_HEAL_INTERVAL",
-    # obj syms for registry lookups
-    "LUNAR_PRODUCTION_SYMS",
 ]
-
-# ══════════════════════════════════════════════════════════════════
-# M1 — Teleports (unchanged from v1)
-# ══════════════════════════════════════════════════════════════════
 
 FX = BookFx(anim=1816, spotanim=747, spotanim_height=110, jump_delay=4)
 
-# Lunar Home Teleport — no runes, 0 xp, 5-stage choreography.
-HOME = SpellTeleport("01_lunar_home_tele", 2113, 3915)
+HOME = SpellTeleport("01_lunar_home_tele", 2113, 3915, landing_radius=0)
 
 TELEPORTS = (
-    SpellTeleport("69_tele_moonclan", 2113, 3915),
-    SpellTeleport("71_tele_zmialtar", 2468, 3246),        # Ourania
-    SpellTeleport("72_tele_waterbirth", 2546, 3755),
-    SpellTeleport("75_tele_barb_outpost", 2543, 3569),
-    SpellTeleport("78_tele_port_khazard", 2636, 3167),
-    SpellTeleport("85_tele_fish_guild", 2613, 3391),
-    SpellTeleport("87_tele_catherby", 2801, 3449),
-    SpellTeleport("89_tele_ghorrock", 2975, 3938),        # Ice Plateau
-                                                          # (deep wildy)
+    SpellTeleport("69_tele_moonclan", 2113, 3915, landing_radius=0),
+    SpellTeleport("71_tele_zmialtar", 2468, 3246, landing_radius=0),
+    SpellTeleport("72_tele_waterbirth", 2546, 3755, landing_radius=0),
+    SpellTeleport("75_tele_barb_outpost", 2543, 3569, landing_radius=0),
+    SpellTeleport("78_tele_port_khazard", 2636, 3167, landing_radius=0),
+    SpellTeleport("85_tele_fish_guild", 2613, 3391, landing_radius=0),
+    SpellTeleport("87_tele_catherby", 2801, 3449, landing_radius=0),
+    SpellTeleport("89_tele_ghorrock", 2975, 3938, landing_radius=0),
 )
 
-# Tele Group casts need the target-accept prompt (OPPLAYERT sitting) —
-# stubbed with a clean message until then.
 _GROUP_MSG = ("Group teleports need the target-accept prompt before "
               "they can be cast.")
 
@@ -114,34 +60,7 @@ STUBS = (
     ("lunar_minigame_teleport",
      "Minigame teleports aren't implemented on this server yet."),
 )
-# Teleport to Target (placeholder_caveorb4dot) is the SAME obj in all
-# four book enums — its stub is registered once, from standard_defs.
 
-
-# ══════════════════════════════════════════════════════════════════
-# M4 — Lunar production spells
-# ══════════════════════════════════════════════════════════════════
-
-# Obj sym names for the 14 M4 spells — used by magic.py to resolve
-# MagicSpell from the cache registry.  The enum_1984 walk maps some of
-# these to reused obj entries (leather=1741, caveorb4dot=2529,
-# watering_can_dummy=6797, 79_dream=11148).
-LUNAR_PRODUCTION_SYMS = (
-    "65_bake_pie",
-    "66_cure_plant",
-    "68_humidify",
-    "71_hunter_kit",
-    "77_superglass",
-    "leather",               # Tan Leather — obj 1741
-    "80_string_jewelry",
-    "82_magic_imbue",
-    "83_treat_soil",         # Fertile Soil — obj 9125
-    "86_plank_make",
-    "caveorb4dot",           # Recharge Dragonstone — obj 2529
-    "76_spin_flax",
-    "watering_can_dummy",    # Geomancy — obj 6797
-    "79_dream",
-)
 
 # ── Bake Pie ──────────────────────────────────────────────────────
 # Zenyte BakePie.java: anim 4413, gfx 746@h100, 4-tick cycle.
@@ -292,16 +211,11 @@ STRING_JEWEL_TABLE = {
     1720: 1722,     # unholy symbol (nostringsnake → stringsnake)
 }
 
-# ── Magic Imbue ───────────────────────────────────────────────────
-# Zenyte MagicImbue.java: anim 722, gfx 141@h92, sound 2888.
-# Sets varbit 5438 (magic_imbue_active) for 20 ticks (12 seconds).
-# While active, combination runes craft without a talisman.
-MAGIC_IMBUE_ANIM = 722          # human_castbonestobananas
-MAGIC_IMBUE_GFX = 141           # bonestobananas_casting
+MAGIC_IMBUE_ANIM = 722
+MAGIC_IMBUE_GFX = 141
 MAGIC_IMBUE_GFX_HEIGHT = 92
-MAGIC_IMBUE_SOUND = 2888        # synth_2888
-MAGIC_IMBUE_VARBIT = refs.varbits.magic_imbue_active       # magic_imbue_active
-MAGIC_IMBUE_TICKS = 20          # Zenyte: schedule(20, MAGIC_IMBUE)
+MAGIC_IMBUE_SOUND = 2888
+MAGIC_IMBUE_TICKS = 20
 
 # ── Fertile Soil ──────────────────────────────────────────────────
 # Zenyte FertileSoil.java: anim 4413, gfx 724@h80. Spell-on-loc
@@ -381,76 +295,33 @@ DREAM_GFX = 277                 # troll_zeds (zzz bubbles)
 DREAM_GFX_CYCLE = 4             # ticks between gfx plays
 DREAM_HEAL_INTERVAL = 34        # ticks between 1-HP heals
 
-# ══════════════════════════════════════════════════════════════════
-# M5 — Lunar targeted + utility spells
-# ══════════════════════════════════════════════════════════════════
+VENGEANCE_COOLDOWN_TICKS = 50
+VENGEANCE_GFX_HEIGHT = 92
+VENGEANCE_ANIM = 8316
+VENGEANCE_GFX = 725
+VENGEANCE_SOUND = 2907
+VENGEANCE_OTHER_ANIM = 4411
+VENGEANCE_OTHER_GFX = 726
+VENGEANCE_OTHER_SOUND = 2908
 
-LUNAR_M5_SYMS = (
-    "94_vengeance",
-    "93_vengeance_other",
-    "71_cure_me",
-    "68_cure_other",
-    "74_cure_group",
-    "92_heal_other",
-    "95_heal_group",
-    "91_energy_transfer",
-    "84_statboost_pot_share",
-    "81_res_pot_share",
-    "67_npc_contact",
-    "66_monster_examine",
-    "75_stat_spy",
-    "96_spellbook_swap",
-)
-
-# ── Vengeance ─────────────────────────────────────────────────────
-VENG_ANIM = 8316            # vengeance_spell_anim_nostalling
-VENG_GFX = 725              # quest_lunar_spellbook_vengeance_spot_anim
-VENG_GFX_HEIGHT = 92
-VENG_SOUND = 2907
-VENG_COOLDOWN_VARBIT = refs.varbits.vengeance_timelimit # vengeance_timelimit
-VENG_COOLDOWN_TICKS = 50    # 30 seconds
-
-# ── Vengeance Other ───────────────────────────────────────────────
-VENG_OTHER_ANIM = 4411      # quest_lunar_pushing_magic_animation
-VENG_OTHER_GFX = 726        # quest_lunar_spellbook_vengeance_other
-VENG_OTHER_GFX_HEIGHT = 92
-VENG_OTHER_SOUND = 2908
-
-# ── Cure Me ───────────────────────────────────────────────────────
-CURE_ME_ANIM = 4411
-CURE_ME_GFX = 742           # quest_lunar_cure_me_spot
-CURE_ME_GFX_HEIGHT = 92
+CURE_ANIM = 4411
+CURE_GFX_HEIGHT = 92
+CURE_ME_GFX = 742
 CURE_ME_SOUND = 2884
+CURE_TARGET_GFX = 736
+CURE_CAST_SOUND = 2886
+CURE_TARGET_SOUND = 2889
 
-# ── Cure Other ────────────────────────────────────────────────────
-CURE_OTHER_ANIM = 4411
-CURE_OTHER_GFX = 736        # quest_lunar_spellbook_energy_cure_spot_anim
-CURE_OTHER_GFX_HEIGHT = 92
-CURE_OTHER_CAST_SOUND = 2886
-CURE_OTHER_AREA_SOUND = 2889
-
-# ── Cure Group ────────────────────────────────────────────────────
-CURE_GROUP_ANIM = 4411
-CURE_GROUP_GFX = 736
-CURE_GROUP_GFX_HEIGHT = 92
-CURE_GROUP_CAST_SOUND = 2886
-CURE_GROUP_AREA_SOUND = 2889
-
-# ── Heal Other ────────────────────────────────────────────────────
+HEAL_TARGET_SOUND = 2892
 HEAL_OTHER_ANIM = 4411
 HEAL_OTHER_GFX = 736
 HEAL_OTHER_GFX_HEIGHT = 92
-HEAL_OTHER_PLAYER_SOUND = 2895
-HEAL_OTHER_TARGET_SOUND = 2892
-
-# ── Heal Group ────────────────────────────────────────────────────
-HEAL_GROUP_ANIM = 4409      # quest_lunar_spell_cast_spell_on_group
-HEAL_GROUP_GFX = 745        # quest_lunar_spellbook_heal_group
+HEAL_OTHER_CAST_SOUND = 2895
+HEAL_GROUP_ANIM = 4409
+HEAL_GROUP_GFX = 745
 HEAL_GROUP_GFX_HEIGHT = 90
 HEAL_GROUP_CAST_SOUND = 2894
-HEAL_GROUP_TARGET_SOUND = 2892
 
-# ── Energy Transfer ───────────────────────────────────────────────
 ENERGY_TRANS_ANIM = 4411
 ENERGY_TRANS_GFX = 734      # quest_lunar_spellbook_energy_exchange
 ENERGY_TRANS_GFX_HEIGHT = 100
@@ -495,5 +366,4 @@ STAT_SPY_TARGET_SOUND = 3620
 SPELLBOOK_SWAP_ANIM = 6299  # dream_player_spellbook_swap
 SPELLBOOK_SWAP_GFX = 1062   # dream_spellbook_spotanim
 SPELLBOOK_SWAP_GFX_HEIGHT = 10
-SPELLBOOK_SWAP_VARBIT = refs.varbits.spellbook
 SPELLBOOK_SWAP_DURATION = 200 # ticks (2 minutes)

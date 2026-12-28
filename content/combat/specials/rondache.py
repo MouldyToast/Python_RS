@@ -4,10 +4,12 @@ from random import randint
 
 from api.config import refs
 from api.areas.multiway import in_multiway
-from api.combat.combat_commons import ANIM_PRIO_ATTACK, COMBAT_ACTIVECOMBAT_DELAY, PendingHit
+from api.combat.npc_targeting import single_combat_conflict
+from api.combat.combat_commons import ANIM_PRIO_ATTACK, PendingHit
 from api.combat.combat_formulas.combat_formulas import melee_attack_roll, npc_defence_roll
 from api.combat.combat_formulas.prayer_bonuses import melee_attack_prayer_pct
 from api.combat.combat_weapon.combat_equipment import PARAM_ATTACK_CRUSH, WEARPOS_RIGHTHAND, worn_bonuses
+from api.player.actions import current_npc_target
 from api.player_output.output import _msg, _play_player_anim, _send_player_spotanim
 from api.stats.stats import STAT_ATTACK, add_combat_xp
 from api.combat.combat_weapon.special_attack_registry import WeaponEffectPlugin, WeaponEffects
@@ -31,20 +33,15 @@ def activate(server, session):
         return
     state = session.combat
     world = server.npc_world
-    target = world.get(state.target_index) if state.target_index is not None else None
+    target = current_npc_target(session)
     if target is None:
         _msg(session, "You need a target to use Shield Slam.")
         return
     if state.dying_ticks >= 0 or target.dead or target.hp <= 0 or session.cur_level != target.level:
         return
     tick = server.tick
-    if not in_multiway(session):
-        if (state.aggressive_npc_index not in (-1, target.index)
-                and state.last_combat + COMBAT_ACTIVECOMBAT_DELAY >= tick):
-            return
-        if (target.aggressive_player not in (-1, session.player_index)
-                and target.last_combat + COMBAT_ACTIVECOMBAT_DELAY > tick):
-            return
+    if not in_multiway(session) and single_combat_conflict(session, target, tick):
+        return
     if not melee_reached(world.collision, session.cur_level, session.cur_x, session.cur_z, 1,
                          target.cur_x, target.cur_z, target.size):
         return
@@ -65,10 +62,7 @@ def activate(server, session):
     _send_player_spotanim(session, SHIELD_SLAM_SPOTANIM)
     add_combat_xp(session, style, min(damage, target.hp))
     # Input runs before NPC main, which decrements pending delays this tick.
-    state.pending_hits.append(PendingHit(
-        target_index=target.index, damage=damage, delay=2, source_index=session.player_index,
-        target_life=(target, target.spawn_generation),
-    ))
+    state.pending_hits.append(PendingHit(target, damage, delay=2))
 
 
 class RondacheEffects(WeaponEffectPlugin):

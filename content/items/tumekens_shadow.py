@@ -8,19 +8,21 @@ from api.combat.attack_registry import MagicWeapon
 from api.combat.combat_commons import ANIM_PRIO_ATTACK, MagicAttackStyle, SYNTH_SPELLFAIL, cancel
 from api.combat.combat_position import edge_distance
 from api.parsers.equipment_group_definitions import TUMEKENS_SHADOW
+from api.obj_charges.obj_charges import Charge
+from api.skills.recipe_definitions import units_available
 from api.stats.stats import STAT_MAGIC, add_magic_defensive_xp, add_magic_xp
-from engine.game.loc_world import _send_sound_area_to
+from engine.world import current_world
 from engine.game.proj_types import ProjAnimType, SPOT_FAILEDSPELL_IMPACT, SPOT_IMPACT_HEIGHT, proj_end_time
-from engine.game.projectile import create_projectile, tile_distance
+from engine.game.projectile import create_projectile
 
-from engine.game.inv import INV_INVENTORY, _get_inv
+from engine.game.inv import INV_INVENTORY, _get_inv, inv_add_all, inv_count, inv_remove
 from api.player_output.output import (
     _broadcast_proj_anim, _observers_of, _play_player_anim, _send_inv,
     _send_npc_spotanim, _send_player_spotanim, _synth_sound,
 )
 from engine.events.event_bus import PluginScript
 from api.script.script_dsl import on_op_held, on_op_held_u, on_op_worn
-from api.player_output.ui_api import count_dialog, mes
+from api.player_output.ui_api import held_count_dialog, mes
 
 logger = logging.getLogger("rsprox.magic")
 
@@ -49,6 +51,7 @@ VAROBJ = "tumeken_charges"
 MAX_CHARGES = 20_000
 CHAOS_PER_CHARGE = 5
 SOUL_PER_CHARGE = 2
+RUNES = ((CHAOSRUNE, CHAOS_PER_CHARGE), (SOULRUNE, SOUL_PER_CHARGE))
 
 _MSG_NO_CHARGES = ("Tumeken's Shadow has no charges! You need to "
                    "charge it with soul runes and chaos runes.")
@@ -61,41 +64,6 @@ _MSG_NO_SPACE = ("You don't have enough inventory space for the runes "
                  "gained from uncharging Tumeken's Shadow.")
 
 
-def _inv_total(inv, obj_id):
-    return sum(c for o, c in filter(None, inv) if o == obj_id)
-
-
-def _inv_del(inv, obj_id, count):
-    """Strict aggregate delete across stacks (invDel). Caller verifies
-    totals first; returns False (mutating nothing) when short."""
-    if _inv_total(inv, obj_id) < count:
-        return False
-    remaining = count
-    for i, slot in enumerate(inv):
-        if remaining == 0:
-            break
-        if slot is None or slot[0] != obj_id:
-            continue
-        take = min(slot[1], remaining)
-        inv[i] = (obj_id, slot[1] - take) if slot[1] > take else None
-        remaining -= take
-    return True
-
-
-def _inv_add_stackable(inv, obj_id, count):
-    """Merge into an existing stack or take the first free slot
-    (invAddOrDrop with pre-checked space; runes are stackable)."""
-    for i, slot in enumerate(inv):
-        if slot is not None and slot[0] == obj_id:
-            inv[i] = (obj_id, slot[1] + count)
-            return True
-    for i, slot in enumerate(inv):
-        if slot is None:
-            inv[i] = (obj_id, count)
-            return True
-    return False
-
-
 class TumekensShadowChargingPlugin(PluginScript):
     def __init__(self):
         self.charges = None
@@ -106,6 +74,7 @@ class TumekensShadowChargingPlugin(PluginScript):
             logger.warning("tumekens_charging: obj_charges service "
                            "unavailable — skipping")
             return
+        self.server = server
         self.charges = charges
         charges.register_varobj(VAROBJ, 0, 14)
         charges.register_variants(charged=TUMEKENS_SHADOW, uncharged=TUMEKENS_SHADOW_UNCHARGED)
@@ -123,7 +92,6 @@ class TumekensShadowChargingPlugin(PluginScript):
 
         logger.info("tumekens_charging: held/worn/held-u ops registered")
 
-    # ── op entries ───────────────────────────────────────────────────
 
     def _wield_uncharged(self, session, **_):
         mes(session, _MSG_NO_CHARGES)
@@ -132,7 +100,6 @@ class TumekensShadowChargingPlugin(PluginScript):
         self._charge(session, slot)
 
     def _op_charge_u(self, session, first_slot=-1, **_):
-        # onOpHeldU(staff, rune): first = the staff.
         self._charge(session, first_slot)
 
     def _op_check_held(self, session, slot=-1, **_):
@@ -144,80 +111,51 @@ class TumekensShadowChargingPlugin(PluginScript):
         from api.combat.combat_weapon.combat_equipment import WEARPOS_RIGHTHAND
         self._check_charges(session, session.worn[WEARPOS_RIGHTHAND])
 
-    # ── charge (TumekensShadowCharging.charge) ───────────────────────
 
     def _charge(self, session, slot):
         inv = _get_inv(session)
         if not (0 <= slot < len(inv)) or inv[slot] is None:
             return
-        if _inv_total(inv, SOULRUNE) == 0:
+        if inv_count(inv, SOULRUNE) == 0:
             mes(session, _MSG_NO_SOUL)
             return
-        if _inv_total(inv, CHAOSRUNE) == 0:
+        if inv_count(inv, CHAOSRUNE) == 0:
             mes(session, _MSG_NO_CHAOS)
             return
 
-        # Official behavior: the count dialog shows as long as the
-        # player has at least one of each rune, even if the total is
-        # not enough to apply a single charge.
         curr = self.charges.get_charges(session, inv[slot], VAROBJ)
         if curr >= MAX_CHARGES:
             mes(session, _MSG_FULL)
             return
 
-        max_apply = min(MAX_CHARGES - curr, self._max_rune_charges(inv))
+        max_apply = min(MAX_CHARGES - curr, units_available(inv, RUNES))
         question = (f"How many charges do you want to apply? "
                     f"(Up to {max_apply})")
-        obj_id = inv[slot][0]
 
-        def on_count(count, _slot=slot, _obj=obj_id):
-            self._apply_charges(session, _slot, _obj, count)
+        def apply(selected, count):
+            requested = min(count, max_apply)
+            if requested <= 0 or units_available(inv, RUNES) < requested:
+                return
+            if self.charges.get_charges(session, inv[selected], VAROBJ) != curr:
+                return
+            self._apply_charges(session, inv, selected, requested)
 
-        count_dialog(session, question, on_count)
+        held_count_dialog(session, inv[slot], question, apply, slot=slot)
 
-    def _apply_charges(self, session, slot, expect_obj, count):
-        """Revalidate the staff and runes when the count dialog resumes."""
-        inv = _get_inv(session)
-        cur_obj = inv[slot] if 0 <= slot < len(inv) else None
-        if cur_obj is None or cur_obj[0] != expect_obj:
-            return
-        curr = self.charges.get_charges(session, cur_obj, VAROBJ)
-        max_apply = min(MAX_CHARGES - curr, self._max_rune_charges(inv))
-        requested = min(count, max_apply)
-        if requested <= 0:
-            return
-
-        # invDel(chaos, soul) — strict, all-or-nothing.
-        if _inv_total(inv, CHAOSRUNE) < requested * CHAOS_PER_CHARGE:
-            return
-        if _inv_total(inv, SOULRUNE) < requested * SOUL_PER_CHARGE:
-            return
-        _inv_del(inv, CHAOSRUNE, requested * CHAOS_PER_CHARGE)
-        _inv_del(inv, SOULRUNE, requested * SOUL_PER_CHARGE)
-
-        result = self.charges.add_charges(session, inv, slot, requested,
-                                          VAROBJ, MAX_CHARGES)
-        _send_inv(session, INV_INVENTORY, inv)
-        from api.obj_charges.obj_charges import Charge
+    def _apply_charges(self, session, inv, slot, requested):
+        result = self.charges.add_charges(session, inv, slot, requested, VAROBJ, MAX_CHARGES)
         if isinstance(result, Charge.Failure):
             return
-        # Official message: uses "charges" even for a single charge.
+        inv_remove(inv, CHAOSRUNE, requested * CHAOS_PER_CHARGE)
+        inv_remove(inv, SOULRUNE, requested * SOUL_PER_CHARGE)
+        _send_inv(session, INV_INVENTORY, inv)
         mes(session, f"You apply {requested} charges to your "
                      f"Tumeken's shadow.")
-
-    @staticmethod
-    def _max_rune_charges(inv):
-        chaos = _inv_total(inv, CHAOSRUNE) // CHAOS_PER_CHARGE
-        soul = _inv_total(inv, SOULRUNE) // SOUL_PER_CHARGE
-        return min(chaos, soul)
-
-    # ── check (TumekensShadowCharging.checkCharges) ───────────────────
 
     def _check_charges(self, session, obj):
         n = self.charges.get_charges(session, obj, VAROBJ)
         mes(session, f"Tumeken's shadow has {n} charges remaining.")
 
-    # ── uncharge (TumekensShadowCharging.uncharge) ─────────────────────
 
     def _op_uncharge(self, session, slot=-1, **_):
         inv = _get_inv(session)
@@ -228,26 +166,12 @@ class TumekensShadowChargingPlugin(PluginScript):
             self.charges.remove_all_charges(session, inv, slot, VAROBJ)
             return
 
-        space_req = 2
-        if _inv_total(inv, SOULRUNE) > 0:
-            space_req -= 1
-        if _inv_total(inv, CHAOSRUNE) > 0:
-            space_req -= 1
-        free = sum(1 for s in inv if s is None)
-        if free < space_req:
+        soul = curr * SOUL_PER_CHARGE
+        chaos = curr * CHAOS_PER_CHARGE
+        if not inv_add_all(inv, self.server, [(SOULRUNE, soul), (CHAOSRUNE, chaos)]):
             mes(session, _MSG_NO_SPACE)
             return
-
-        # choice2 confirmation skipped — no dialogue engine (see doc).
-        removed = self.charges.remove_all_charges(session, inv, slot,
-                                                  VAROBJ)
-        if removed <= 0:
-            return
-        soul = removed * SOUL_PER_CHARGE
-        chaos = removed * CHAOS_PER_CHARGE
-        _inv_add_stackable(inv, SOULRUNE, soul)
-        _inv_add_stackable(inv, CHAOSRUNE, chaos)
-        _send_inv(session, INV_INVENTORY, inv)
+        self.charges.remove_all_charges(session, inv, slot, VAROBJ)
         mes(session, f"You uncharge your Tumeken's shadow, regaining "
                      f"{soul:,} soul runes and {chaos:,} chaos runes "
                      f"in the process.")
@@ -269,11 +193,8 @@ def scaled_damage_bonus(bonus, in_toa):
 def _play_area_sound(session, source, sound):
     x, z = source.cur_x, source.cur_z
     level = session.cur_level if source is session else source.level
-    for observer in _observers_of(x, z, level):
-        # The browser currently plays synth packets. Use the area sound for
-        # other listeners and keep one synth for the caster.
-        if observer is not session and tile_distance(observer.cur_x, observer.cur_z, x, z) <= 15:
-            _send_sound_area_to(observer, sound, x, z, level, range_tiles=SOUND_RADIUS, drop_off=0)
+    viewers = (v for v in _observers_of(x, z, level, source=session) if v is not session)
+    current_world().zone_updates.queue_sound(x, z, level, sound, viewers, SOUND_RADIUS)
     _synth_sound(session, sound)
 
 
@@ -298,7 +219,7 @@ class TumekensShadow(MagicWeapon):
 
         if charge.fully_uncharged:
             mes(session, "Your Tumeken's shadow has run out of charges.")
-        manager.set_next_attack_delay(state, tick, ATTACK_SPEED)
+        manager.set_next_attack_delay(session, tick, ATTACK_SPEED)
 
         _play_area_sound(session, session, CAST_SOUND)
         _play_player_anim(session, state, CAST_ANIMATION, ANIM_PRIO_ATTACK)
@@ -328,7 +249,7 @@ class TumekensShadow(MagicWeapon):
         hit_delay = max(1, end // 30) + 1
         manager.queue_magic_hit(
             session, state, target, damage, end, hit_delay, tick=tick,
-            on_land=impact, target_life=(target, target.spawn_generation), splash=not accurate,
+            on_land=impact, splash=not accurate,
         )
         if charge.fully_uncharged:
             manager.stop_combat(session)

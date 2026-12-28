@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from playwright.async_api import async_playwright
 
+from engine.game.npc_display import show_sequence
 from api.account.loader.account_loader import AccountLoader
 from engine.game.npc_world import NpcWorld
 from net.browser_server import CacheScenes
@@ -274,23 +275,22 @@ async def profile(args):
 
     spawn_x, spawn_z = (3199, 3235) if args.cross_square else (3223, 3218)
 
-    def prepare_updates(current):
+    def prepare_updates(current, views):
         nonlocal world, command
         world = current
         if command == "idle":
-            assert current._next_index == slot
-            current._spawn(npc_type, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
+            npc = current.spawn(npc_type, spawn_x, spawn_z, 0, stationary=True, face_direction=1536)
+            assert npc is not None and npc.index == slot
         elif command == "walk":
             current.step_npc(current.get(slot), 1, 0)
         elif command == "pair":
             for index, delay in ((first_slot, 0), (slot, 8)):
                 actor = current.get(index)
-                actor.anim_id = attack_sequence
-                actor.anim_delay = delay
+                show_sequence(actor, attack_sequence, delay)
         elif command == "combat":
-            current.get(slot).anim_id = attack_sequence
+            show_sequence(current.get(slot), attack_sequence)
         command = None
-        return prepare(current)
+        return prepare(current, views)
 
     username = "Pose" + uuid4().hex[:7]
     load_account = AccountLoader.load

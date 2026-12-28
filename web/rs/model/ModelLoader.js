@@ -7,6 +7,12 @@ export class IndexModelLoader {
 
     async getModel(id) {
         const file = (await this.modelIndex.getArchive(id))?.get(0);
-        if (file) return ModelData.decode(new Int8Array(file.buffer, file.byteOffset, file.byteLength));
+        if (file) {
+            const end = globalThis.sceneProbe?.span("modelDecode");
+            const model = ModelData.decode(new Int8Array(file.buffer, file.byteOffset, file.byteLength));
+            end?.();
+            return model;
+        }
+        globalThis.sceneProbe?.count("model.missing");
     }
 }

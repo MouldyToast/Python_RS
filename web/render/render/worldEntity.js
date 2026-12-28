@@ -14,7 +14,7 @@ export function applyWorldEntityLoc(host, entityIndex, type, payload, receivedAt
             locMapRevisions: new Map(),
             locRevision: 0,
             locReloadFlushDelay: 150,
-            refreshLocGeometry: () => scheduleWorldEntityLocRebuild(host, entityIndex),
+            beginLocReloadBatch: () => scheduleWorldEntityLocRebuild(host, entityIndex),
         };
         host.worldEntityLocs.set(entityIndex, deck);
     }
@@ -69,20 +69,22 @@ export async function loadWorldEntityScene(host, view, context, now) {
         await Promise.resolve();
         if (!current()) return;
         const client = host.osrsClient;
-        const factory = client.loaderFactory;
-        const loader = await factory?.getWorldEntityTypeLoader();
-        if (!current()) return;
-        overlay.type = loader?.load(view.configId);
+        overlay.type = client.worldEntityTypeLoader?.load(view.configId);
         if (overlay.type && previous?.type !== overlay.type) {
             host.worldEntityAnimator.addEntity(id, overlay.type, Math.floor(now / 20), client);
         }
         const locs = host.worldEntityLocs.get(id);
         const locUpdates = locs && getLocUpdates(locs);
-        const {squares: sources} = await context.workerPool.queueLoad("instance-terrain", {
+        globalThis.sceneProbe?.view(signal, "entity", id, view.baseX >> 3, view.baseY >> 3);
+        const {squares: sources, mapData} = await context.workerPool.queueLoad("instance-terrain", {
             instance: {templateChunks: deckTemplates(view), regionX: view.baseX >> 3, regionY: view.baseY >> 3},
             worldEntity: true, sceneryVars: context.sceneryVars(), locUpdates,
+            level: host.getPlayerRawPlane(), smoothTerrain: context.smoothTerrain,
+            minimizeDrawCalls: context.minimizeDrawCalls, roofCutawayGeometry: host.roofCutawayGeometry,
+            textureIdIndexMap: context.textureIdIndexMap, textureSize: context.textureSize,
+            loadedTextureIds: new Set(context.layers.keys()),
         }, signal);
-        const destination = {sources, meshes, entityIndex: id, locAnimationOverrides: locUpdates?.locAnimationOverrides};
+        const destination = {sources, meshes, mapData, entityIndex: id, locAnimationOverrides: locUpdates?.locAnimationOverrides};
         for (const [key, square] of sources) {
             if (!current()) return;
             if (square.hasTemplate) {
@@ -102,6 +104,7 @@ export async function loadWorldEntityScene(host, view, context, now) {
             console.warn("Could not load world entity scene", id, error);
         }
     } finally {
+        globalThis.sceneProbe?.mark(signal, "viewEnd", {installed: overlay.meshes === meshes, aborted: signal.aborted});
         if (overlay.meshes !== meshes) releaseMeshes(meshes);
         overlay.loading = false;
         if (current()) context.scheduleDraw();
@@ -117,7 +120,7 @@ export function ensureWorldEntityOverlaysLoaded(host, context, now) {
     }
 }
 
-function scheduleWorldEntityLocRebuild(host, id) {
+export function scheduleWorldEntityLocRebuild(host, id) {
     const overlay = host.worldEntityOverlays?.get(id);
     if (overlay) overlay.dirty = true;
     host.scheduleInteractionFrame?.();

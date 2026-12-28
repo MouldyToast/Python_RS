@@ -1,44 +1,56 @@
 """Private shrine entry and Zulrah fight ownership."""
 
 from api.account.character.persistence_registry import PersistenceSegment
+from api.combat.encounter_targeting import can_target_player
 from api.combat.death.npc_death_hooks import NpcDeathKillContext
 from content.drops.npc_drop_table_kill_hook import give_drops
 from api.instances.instance_script import InstanceScript
 from api.instances.instance_settings import InstanceSettings, register_settings
-from api.player_output.dialogs import choice_dialog
+from api.player_output.dialogs import Dialogue, choice_dialog
 from api.player_output.output import _send
 from api.player_output.ui_api import mes
+from api.script.script_dsl import on_npc_dialogue
 from .mechanics import FORMS, POSITIONS, ZulrahFight
-from engine.game.player_queue import delay, is_delayed
 from engine.game.teleport import standard_teleport
 from engine.routefinder.collision_flags import BLOCK_WALK, GROUND_DECOR, LOC
 from net.social_codecs import game_message
 
 
+SNAKEBOSS_INFO = 4391
+SHRINE_ACCESS = 3
+HIGH_PRIESTESS = 1616
+PRIESTESS = 2124
+PRIESTESS_WITH_COLLECT = 2033
 BOARD_ONLY_BOAT = 46241
 BOAT = 46242
 BOAT_MULTILOC = 10068
+PIER = (2213, 3056, 0)
 LANDING = (2268, 3068)
 EXIT_SCROLL = 11701
 EXIT_SCROLL_SHAPE = 10
 ZUL_ANDRA = (2196, 3056, 0)
 SCROLL_ANIM = 3864
 SCROLL_GRAPHIC = 1039
-SCROLL_TELEPORT_TICKS = 3
 SCROLL_BLOCKED = LOC | GROUND_DECOR | BLOCK_WALK
 KILL_TIMER_OFFSET = 3
 BOSS_KILLCOUNT_FILTERED = 4930
 CHAT_SPAM = 105
 
+
+def inside_shrine(x, z, level):
+    return level == 0 and 2250 <= x <= 2285 and 3055 <= z <= 3085
+
+
 register_settings(InstanceSettings(
     key="zulrah",
-    region_ids=[9007, 9008],
+    boundary=inside_shrine,
+    leave_on_teleport=True,
     enter_coord=LANDING,
-    exit_coord=(2213, 3056, 0),
+    exit_coord=PIER,
     destroy_when_empty=True,
     boss_npcs=list(FORMS.values()),
     boss_name="Zulrah",
-    description="A solo encounter with Zulrah.",
+    record_kill_time=False,  # The shrine reports its own duration.
     enter_objects=(BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC),
 ))
 
@@ -73,12 +85,73 @@ class ZulrahInstanceScript(InstanceScript):
     def configure(self, bus, server):
         server.persistence_registry.register(ZulrahKillStats())
         self.fights = {}
-        self.exit_scrolls = {}
+        bus.subscribe_unbound("session_engine_login", self._login)
+        on_npc_dialogue(bus, 1, HIGH_PRIESTESS, server.npc_world, self._high_priestess)
+        on_npc_dialogue(bus, 1, PRIESTESS, server.npc_world, self._priestess)
+        on_npc_dialogue(bus, 3, PRIESTESS, server.npc_world, self._collect)
         for boat in (BOAT, BOAT_MULTILOC):
-            bus.subscribe_if_absent("loc_op2", boat, self._enter_handler)
+            bus.subscribe_if_absent("loc_op2", boat, self._quick_board)
         bus.subscribe_if_absent("loc_op1", EXIT_SCROLL, self._read_exit_scroll)
         bus.subscribe_unbound("instance_ended", self._ended)
+        bus.subscribe_unbound("player_death_finish", self._player_death)
+        bus.subscribe_unbound("instance_player_leave", self._leave)
         bus.subscribe_unbound("npc_death", self._death)
+
+    def _login(self, session, **_):
+        # Apply after saved varps. Both the boat and the priestess use this transform.
+        session.varps.set_varbit(SNAKEBOSS_INFO, SHRINE_ACCESS)
+
+    def _enter_handler(self, session, info, interaction=None, **_):
+        Dialogue.for_loc(session, interaction).start(self._confirm_trip)
+
+    def _quick_board(self, session, **_):
+        self.on_enter_object(session)
+
+    def _confirm_trip(self, chat):
+        if (yield chat.choice("Travel to Zulrah's shrine?", ("Yes.", "No."))) == 1:
+            self.on_enter_object(chat.session)
+
+    def _high_priestess(self, chat):
+        yield chat.npc("Welcome to Zul-Andra. What brings you to our village?")
+        while True:
+            answer = yield chat.choice("Select an option", (
+                "Tell me about Zulrah.", "I want to offer myself as a sacrifice.", "Goodbye.",
+            ))
+            if answer == 1:
+                yield chat.npc("Zulrah is the serpent of the swamp. "
+                               "We send offerings to its shrine so it will spare our village.")
+            elif answer == 2:
+                yield chat.npc("Then go east to the pier. Priestess Zul-Gwenwynig will send you across the water.")
+                return
+            else:
+                return
+
+    def _priestess(self, chat):
+        # NPC operations use the base id, but only the visible form has a name and chathead.
+        chat.npc_id, chat.name = PRIESTESS_WITH_COLLECT, "Priestess Zul-Gwenwynig"
+        yield chat.npc("The boat is ready. Have you come to face Zulrah?")
+        while True:
+            killed = getattr(chat.session, "zulrah_kills", 0) > 0
+            answer = yield chat.choice("Select an option", (
+                "Take me to the shrine.", "What happens at the shrine?",
+                "I've killed Zulrah." if killed else "Can I come back if I leave?", "Not today.",
+            ))
+            if answer == 1:
+                yield from self._confirm_trip(chat)
+                return
+            if answer == 2:
+                yield chat.npc("You will face Zulrah alone. "
+                               "It rises from the water when you step away from the landing.")
+            elif answer == 3:
+                if killed:
+                    yield chat.npc("And yet the serpent lives. You may face it again whenever you wish.")
+                else:
+                    yield chat.npc("Yes. Use Quick-Board on the boat to sail straight back to the shrine.")
+            else:
+                return
+
+    def _collect(self, chat):
+        yield chat.message("The priestess has no items to return to you.")
 
     def on_enter_object(self, player):
         if self.manager.session_for_player(player) is not None:
@@ -90,24 +163,33 @@ class ZulrahInstanceScript(InstanceScript):
         instance = result[1]
 
         def await_movement():
-            if (player.hp <= 0
-                    or self.manager.session_for_player(player) is not instance):
+            if (player.private_area is not instance or not can_target_player(player)
+                    or not inside_shrine(player.cur_x, player.cur_z, player.cur_level)):
                 return
-            if (player.cur_x, player.cur_z) == instance.region.to_instance(*LANDING):
-                self.manager.schedule(1, await_movement)
+            if (player.cur_x, player.cur_z) == LANDING:
+                self.manager.schedule(1, await_movement, session=instance)
                 return
-            npc = self.manager.spawn_in_instance(instance, FORMS["green"], *POSITIONS["middle"])
+            npc = self.manager.npcs.spawn_at(instance, FORMS["green"], *POSITIONS["middle"])
             if npc is None:
                 self.default_leave_flow(player)
                 return
             fight = ZulrahFight(self.manager, self.server, instance, player, npc)
-            # The shrine sends its own TSPS kill-time message.
-            instance.boss_fight_start_tick = None
             npc.drops_loot = False
             self.fights[instance.id] = fight
             fight.start()
 
-        self.manager.schedule(1, await_movement)
+        self.manager.schedule(1, await_movement, session=instance)
+
+    def _player_death(self, session, **_):
+        area = session.private_area
+        if area is not None and area.key == self.key:
+            self.manager.leave(session, area)
+
+    def _leave(self, player, key, **_):
+        # A closed connection can be reconciled before the logout save.
+        if key == self.key and not player.logged_in and inside_shrine(
+                player.cur_x, player.cur_z, player.cur_level):
+            player.cur_x, player.cur_z, player.cur_level = PIER
 
     def _ended(self, key, instance_id, **_):
         if key != self.key:
@@ -115,28 +197,22 @@ class ZulrahInstanceScript(InstanceScript):
         fight = self.fights.pop(instance_id, None)
         if fight is not None:
             fight.close()
-        tile = self.exit_scrolls.pop(instance_id, None)
-        if tile is not None:
-            x, z, level = tile
-            self.server.loc_world.remove_loc(x, z, level, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
-            self.server.loc_world.clear_rect(x, z, x + 1, z + 1)
 
     def _death(self, npc=None, killer_session=None, **_):
         if npc is None:
             return
-        instance_id = self.manager.instance_for_npc(npc)
+        instance_id = self.manager.npcs.instance_id(npc)
         fight = self.fights.get(instance_id)
         if fight is None or npc is not fight.npc:
             return
         self.fights.pop(instance_id)
         fight.close()
-        self.manager.schedule(1, lambda: self.manager.remove_instance_npc(fight.instance, npc))
 
         player = fight.player
         if (killer_session is not player
                 or self.manager.session_for_player(player) is not fight.instance
                 or player.cur_level != npc.level
-                or not fight.instance.region.contains(player.cur_x, player.cur_z)):
+                or not inside_shrine(player.cur_x, player.cur_z, player.cur_level)):
             return
 
         # Only relocate loot. The normal death path already ran other kill hooks.
@@ -173,7 +249,7 @@ class ZulrahInstanceScript(InstanceScript):
 
     def _place_exit_scroll(self, instance, player):
         x, z, level = player.cur_x, player.cur_z, player.cur_level
-        collision = self.server.loc_world.collision
+        collision = instance.loc_world.collision
         # TSPS scans north to south, east to west, skipping the player's tile.
         tile = next(
             (
@@ -181,29 +257,27 @@ class ZulrahInstanceScript(InstanceScript):
                 for dz in (1, 0, -1)
                 for dx in (1, 0, -1)
                 if (dx or dz)
-                and instance.region.contains(x + dx, z + dz)
+                and inside_shrine(x + dx, z + dz, level)
                 and not (collision.get(x + dx, z + dz, level) & SCROLL_BLOCKED)
             ),
             (x, z, level),
         )
-        self.server.loc_world.place_loc(*tile, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
-        self.exit_scrolls[instance.id] = tile
+        instance.loc_world.place_loc(*tile, EXIT_SCROLL, EXIT_SCROLL_SHAPE, 0)
 
     def _read_exit_scroll(self, session, info, **_):
         instance = self.manager.session_for_player(session)
-        tile = (info["x"], info["z"], session.cur_level)
-        if instance is None or self.exit_scrolls.get(instance.id) != tile:
+        if instance is None or instance.key != self.key:
+            return
+        scroll = instance.loc_world.capture_loc(info["x"], info["z"], session.cur_level, EXIT_SCROLL)
+        if scroll is None:
             return
 
+        def scroll_present():
+            return self.manager.session_for_player(session) is instance and scroll.active
+
         def confirm(pick):
-            if (pick != 1 or session.hp <= 0 or is_delayed(session)
-                    or self.manager.session_for_player(session) is not instance
-                    or self.exit_scrolls.get(instance.id) != tile):
-                return
-            if standard_teleport(
-                session, *ZUL_ANDRA, delay=SCROLL_TELEPORT_TICKS,
-                start_anim=SCROLL_ANIM, gfx=SCROLL_GRAPHIC, gfx_height=0,
-            ):
-                delay(session, SCROLL_TELEPORT_TICKS)
+            if pick == 1:
+                standard_teleport(session, *ZUL_ANDRA, start_anim=SCROLL_ANIM,
+                                  gfx=SCROLL_GRAPHIC, gfx_height=0, still_valid=scroll_present)
 
         choice_dialog(session, "Leave Zulrah's shrine?", ("Yes.", "No."), confirm)

@@ -12,13 +12,15 @@ __all__ = [
     "_send_inv_stop",
     "_send_npc_spotanim",
     "_send_player_spotanim",
-    "_send_map_anim",
     "_send_proj_anim",
     "_broadcast_proj_anim",
     "_synth_sound",
 ]
 
+from engine.world import current_world, same_area
 import logging
+from engine.game.npc_display import show_sequence
+from api.combat.combat_commons import ANIM_PRIO_DEFEND
 from net.session_output import send as _send
 
 from net import player_codecs as player_packets
@@ -74,18 +76,15 @@ def _flush_varps(session):
         _send(session, prot, payload, desc)
 
 
-# The game server supplies its live player registry at startup.
-_SESSIONS = None
-
-
-def _observers_of(x, z, level):
-    """Find ready sessions whose build area covers the tile on this plane."""
-    if _SESSIONS is None:
+def _observers_of(x, z, level, *, sessions=None, source=None):
+    if sessions is None:
+        sessions = current_world()._players
+    if not sessions:
         return ()
     zone_x, zone_z = x >> 3, z >> 3
     observers = []
-    for observer in _SESSIONS.values():
-        if not getattr(observer, "fully_ready", False):
+    for observer in sessions.values():
+        if not same_area(source, observer) or not getattr(observer, "fully_ready", False):
             continue
         if observer.packet_writer is None or observer.cur_level != level:
             continue
@@ -99,21 +98,15 @@ def _observers_of(x, z, level):
 
 def _area_sound_at(session, synth_id, radius, delay=0, *, target=None, exclude_actor=False):
     """Play a radius-limited sound at the actor or target tile."""
-    from engine.game.loc_world import _send_sound_area_to
-
     if target is None:
         x, z, level = session.cur_x, session.cur_z, session.cur_level
     else:
         x, z, level = target.cur_x, target.cur_z, target.level
-    broadcast_radius = max(15, radius + 1)
-    for observer in _observers_of(x, z, level) or (session,):
-        if exclude_actor and observer is session:
-            continue
-        if getattr(observer, "cur_level", level) != level:
-            continue
-        if max(abs(observer.cur_x - x), abs(observer.cur_z - z)) <= broadcast_radius:
-            _send_sound_area_to(observer, synth_id, x, z, level,
-                                range_tiles=radius, delay=delay, drop_off=0)
+    viewers = _observers_of(x, z, level, source=session) or (session,)
+    if exclude_actor:
+        viewers = (viewer for viewer in viewers if viewer is not session)
+    current_world().zone_updates.queue_sound(x, z, level, synth_id, viewers, radius, delay=delay,
+                                            area=getattr(session, "private_area", None))
 
 
 def _send_proj_anim(session, travel_spot, cfg, end_time,
@@ -135,7 +128,7 @@ def _send_deck_effect(session, deck, level, packets):
     from net.session_codecs import root_world, set_active_world
     from api.sailing.boat_manager import can_see_boat
 
-    for viewer in _SESSIONS.values() if _SESSIONS is not None else (session,):
+    for viewer in current_world()._players.values() or (session,):
         if getattr(viewer, "packet_writer", None) is None:
             continue
         if not getattr(viewer, "fully_ready", False) and viewer is not session:
@@ -155,6 +148,8 @@ def _send_deck_effect(session, deck, level, packets):
 def _broadcast_proj_anim(session, projectile, *, target=None):
     """Broadcast PROJANIM_SPECIFIC_V5 to observers of the launch tile."""
 
+    if target is not None and not same_area(session, target):
+        return
     packet, payload = effects.projectile(projectile)
     level, src_x, src_z = projectile.start_coord
     from api.sailing.boat_manager import boat_at
@@ -165,7 +160,7 @@ def _broadcast_proj_anim(session, projectile, *, target=None):
     if deck is not None:
         _send_deck_effect(session, deck, level, [(packet, payload, f"PROJANIM(spot {projectile.spotanim})")])
         return
-    observers = _observers_of(src_x, src_z, session.cur_level)
+    observers = _observers_of(src_x, src_z, level, source=session)
     recipients = observers or (session,)
     if target is not None:
         from engine.game.projectile import visible_to
@@ -174,33 +169,6 @@ def _broadcast_proj_anim(session, projectile, *, target=None):
     for observer in recipients:
         _send(observer, packet, payload,
               f"PROJANIM(spot {projectile.spotanim})")
-
-
-def _send_map_anim(session, spot_id, x, z, height=0, delay=0):
-    """MAP_ANIM_SPECIFIC (8B) - spotanim anchored on a TILE
-    (telegrab catch, splash-on-ground, ...). Broadcast to every
-    session whose build area contains the tile on the acting session's
-    plane. The coordinate is BUILD-AREA-relative and therefore
-    packed PER OBSERVER (CoordInBuildArea.packedMedium:
-    (x&0xF8)<<16 | (z&0xF8)<<8 | (x&7)<<4 | (z&7)); the build-area
-    origin is 6 zones back from build_center - the _observers_of
-    contract."""
-    from api.sailing.boat_manager import boat_at
-    deck = boat_at(x, z)
-    if deck is not None:
-        from net.zone_codecs import map_anim, partial_header
-        _send_deck_effect(session, deck, session.cur_level, [
-            (*partial_header(deck.region.base_x, deck.region.base_z, x, z, session.cur_level), "WE_ZONE_HDR(effect)"),
-            (*map_anim(x, z, spot_id, height, delay), f"MAP_ANIM(spot {spot_id})"),
-        ])
-        return
-    for s in (_observers_of(x, z, session.cur_level) or (session,)):
-        bx = x - ((((s.build_center_x >> 3) - 6) << 3))
-        bz = z - ((((s.build_center_z >> 3) - 6) << 3))
-        if not (0 <= bx < 104 and 0 <= bz < 104):
-            continue
-        _send(s, *effects.map_anim(spot_id, bx, bz, height, delay),
-              f"MAP_ANIM(spot {spot_id})")
 
 
 def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
@@ -217,7 +185,7 @@ def _send_npc_spotanim(session, npc_index, spot_id, height=0, delay=0,
         _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"NPC_SPOTANIM({spot_id} npc {npc_index})")])
         return
     for s in (_observers_of(session.cur_x, session.cur_z,
-                            session.cur_level)
+                            session.cur_level, source=session)
               or (session,)):
         _send(s, packet, payload,
               f"NPC_SPOTANIM({spot_id} npc {npc_index})")
@@ -235,7 +203,7 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
         _send_deck_effect(session, deck, session.cur_level, [(packet, payload, f"PLAYER_SPOTANIM({spot_id})")])
         return
     for s in (_observers_of(session.cur_x, session.cur_z,
-                            session.cur_level)
+                            session.cur_level, source=session)
               or (session,)):
         _send(s, packet, payload,
               f"PLAYER_SPOTANIM({spot_id})")
@@ -244,17 +212,20 @@ def _send_player_spotanim(session, spot_id, height=0, delay=0, slot=0):
 def _play_player_anim(session, st, seq_id, prio, delay=0):
     """Set the player's animation for this tick.
 
-    rsmod: last write wins - npcMain runs before playerMain, so
-    the player's attack anim naturally overwrites any defend anim
-    the NPC set earlier in the same tick.  The `prio` parameter is
-    kept for the caller signature but no longer gates the call.
+    A block pose must not replace a protected movement's active sequence.
+    Damage still lands. Other writes keep the normal last-write ordering.
     """
-    session.player_info_state.set_sequence(seq_id, delay)
+    state = session.player_info_state
+    if prio == ANIM_PRIO_DEFEND:
+        movement = getattr(session, "_movement_script", None)
+        if (movement is not None and movement.protected and movement.animation is not None
+                and state.last_sequence is movement.animation):
+            return
+    state.set_sequence(seq_id, delay)
 
 
 def _play_npc_anim(st, npc, seq_id, prio, delay=0):
     """Apply sequence priority on the NPC so all players share it."""
     if prio >= npc.anim_priority:
         npc.anim_priority = prio
-        npc.anim_id = seq_id
-        npc.anim_delay = delay
+        show_sequence(npc, seq_id, delay)

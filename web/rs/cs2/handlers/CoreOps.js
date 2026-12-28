@@ -61,8 +61,4 @@ export function registerCoreOps(handlers) {
         const a = ctx.intStack[--ctx.intStackSize];
         if (a >= b) return { jump: intOp };
     });
-
-    handlers.set(Opcodes.RETURN, () => {
-        return { return: true };
-    });
 }

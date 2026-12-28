@@ -4,19 +4,19 @@ The content plugin owns interface packets and event registration. The
 repository owns the shared offer book, offline payouts and trade history.
 """
 
+from engine.world import current_world
 import json
 import logging
 import os
 
 from api.grand_exchange.ge_offer import GEOffer, STATUS_EMPTY, COLLECTION_INVS, GE_SLOTS
+from config import DATA_DIR
 from engine.game.inv import get_inv
 
 logger = logging.getLogger("rsprox.content.ge")
 
-GE_DATA_DIR  = "data"
-GE_DATA_FILE = os.path.join(GE_DATA_DIR, "grand_exchange.json")
-
-sessions_ref = None  # set during startup
+GE_DATA_DIR = DATA_DIR
+GE_DATA_FILE = GE_DATA_DIR / "grand_exchange.json"
 
 
 # ── offer book (global, cross-session) ────────────────────────────
@@ -110,10 +110,7 @@ def get_collection_inv(session, slot):
 
 
 def get_all_sessions():
-    """Return the global players dict {index: session}."""
-    if sessions_ref is not None:
-        return sessions_ref
-    return {}
+    return current_world()._players
 
 
 def add_history(username, entry):

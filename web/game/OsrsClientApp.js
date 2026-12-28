@@ -3,7 +3,8 @@ import { DEVICE_OPTION_AFK_MINUTES } from "./settings/allSettingsClient.js";
 import { handleInboundSync } from "../network/serverConnection/handlers/inboundSync.js";
 import { getPerformancePolicy } from "./performance/PerformancePolicy.js";
 import { RenderDataWorkerPool } from "./worker/RenderDataWorkerPool.js";
-import { sendCloseModal, sendResumeNameDialog, sendResumePauseButton } from "../network/serverConnection/outgoing/widgets.js";
+import { sendResumeCountDialog } from "../network/serverConnection/outgoing/bank.js";
+import { sendCloseModal, sendIfTriggerOpLocal, sendResumeNameDialog, sendResumePauseButton, sendWidgetAction } from "../network/serverConnection/outgoing/widgets.js";
 import { OsrsClient, RESIZABLE_GAMEFRAME_GROUP_ID, WELCOME_SCREEN_GROUP_ID } from "./OsrsClient.js";
 import { pickRendererType } from "./GameRenderers.js";
 import { GameContainer } from "./GameContainer.js";
@@ -65,7 +66,6 @@ let returnToTitle = false;
 let pendingScene;
 let startupAssets;
 let currentScene;
-let sceneKey;
 let currentPosition;
 let visiblePlayers = [];
 let visibleNpcs = new Map();
@@ -77,7 +77,7 @@ let clientManifest;
 let widgetsOverlay;
 let welcomePending = false;
 osrsClient.onPaletteChanged = () => widgetsOverlay?.invalidatePaletteCaches();
-osrsClient.onMapPaletteChanged = () => widgetsOverlay?.clearMinimapSources();
+osrsClient.onMapPaletteChanged = () => widgetsOverlay?.requestRender();
 osrsClient.onInterfaceScalingChanged = () => {
     if (!widgetsOverlay) return;
     widgetsOverlay.menu = undefined;
@@ -90,6 +90,7 @@ function returnToStart() {
 }
 
 const workerPool = RenderDataWorkerPool.create(getPerformancePolicy().workerCount);
+globalThis.sceneProbe?.event("policy", {preset: getPerformancePolicy().preset, resolution: getPerformancePolicy().sceneResolution});
 const cacheRequest = loadCacheFilesAuto();
 const login = createLoginRenderer(document.querySelector("#login"), {
     onSubmit: startLogin,
@@ -151,6 +152,7 @@ function presentGame() {
 function getWidgetsOverlay() {
     if (!widgetsOverlay) {
         widgetsOverlay = createWidgetsOverlay(session.querySelector(".game-canvas-stage"), osrsClient, clientManifest);
+        renderer.widgetsOverlay = widgetsOverlay;
         osrsClient.widgetInputController = new WidgetInputController(osrsClient, widgetsOverlay,
             () => connection, renderer.inputManager);
     }
@@ -190,29 +192,21 @@ function updateWidgetsOverlay() {
         presentGame();
         canvas.focus();
     }
-    if (hasGameframe || widgetsOverlay?.menu) getWidgetsOverlay().setVisible(true);
+    if (manager?.root || widgetsOverlay?.menu) getWidgetsOverlay().setVisible(true);
     else widgetsOverlay?.setVisible(false);
-}
-
-function positionKey({ x, z, level }) {
-    return `${x >> 6},${z >> 6},${level}`;
 }
 
 async function showPosition(next, receivedAt = performance.now()) {
     currentPosition = next;
     const root = renderer.getRootPosition(next);
     if (!root) return;
-    const key = positionKey(root);
-    if (currentScene?.covers(root) || key === sceneKey) {
-        currentScene?.update(next, receivedAt);
+    // MapManager streams the current build area. A floor change only updates
+    // the controlled player, including while the initial scene is loading.
+    if (currentScene) {
+        currentScene.update(next, receivedAt);
         return;
     }
-
-    pendingScene?.abort();
-    osrsClient.setRenderer(undefined);
-    currentScene?.dispose();
-    currentScene = undefined;
-    sceneKey = key;
+    if (pendingScene) return;
     const controller = new AbortController();
     pendingScene = controller;
     try {
@@ -259,7 +253,11 @@ renderer.inputManager.setIdleLogoutMinutes(osrsClient.deviceOptions.get(DEVICE_O
 osrsClient.bindFullscreen();
 
 osrsClient.sendChat = (...args) => sendChat(connection, ...args);
+osrsClient.sendWidgetAction = ({widgetId, opId, slot, itemId}, mountId) =>
+    sendWidgetAction(connection, widgetId, opId, slot, itemId, 0, mountId);
 osrsClient.closeModal = () => sendCloseModal(connection);
+osrsClient.sendIfTriggerOpLocal = (...args) => sendIfTriggerOpLocal(connection, ...args);
+osrsClient.sendResumeCountDialog = (amount, promptId) => sendResumeCountDialog(connection, amount, promptId);
 osrsClient.sendResumeNameDialog = name => sendResumeNameDialog(connection, name);
 osrsClient.sendResumePauseButton = (uid, slot) => sendResumePauseButton(connection, uid, slot);
 osrsClient.requestLogout = () => sendLogout(connection);
@@ -370,6 +368,7 @@ function handleGameMessage(message, remember) {
 function closeSession(socket, failure) {
     if (connection !== socket) return;
     osrsClient.soundEffectSystem?.clear();
+    osrsClient.clearMinimapFloors();
     osrsClient.resetWidgetSession();
     osrsClient.clearLocUpdates();
     widgetsOverlay?.setVisible(false);
@@ -388,7 +387,6 @@ function closeSession(socket, failure) {
     visiblePlayers = [];
     visibleNpcs = new Map();
     sceneryVars = {};
-    sceneKey = undefined;
     walking = false;
     enteringScene = undefined;
     session.hidden = true;

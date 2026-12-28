@@ -1,25 +1,7 @@
-"""
-combat_effects.py — freeze / poison / stat drain effects
-(Phase 4f of magic port).
-
-Mirrors OpenRune api/combat/combat-commons/CombatEffects.kt. The
-freeze_timer plugin (Phase 5) only calls these — the actual logic
-lives here.
-
-Adaptation notes vs the Kotlin source:
-  - No player timer system exists in rsprox-py, so freeze state is
-    tick-based fields on the session's CombatState (frozen_until /
-    freeze_immune_until, created on demand). The movement gate and
-    the swing loop consult is_frozen(); freeze expiry is implicit
-    (tick passes frozen_until) rather than timer-driven — unfreeze()
-    exists for explicit early release and starts the immunity window
-    exactly like OpenRune (5 ticks).
-  - poison() routes to api/mechanics/toxins/player_poison (the
-    OpenRune PlayerPoison port — severity lives in varp 102, the
-    30-tick cycle on CombatState.poison_next_tick).
-  - Targets are player sessions. NPC freeze support lands with the
-    NPC-side effect port.
-"""
+from api.config import refs
+from api.stats.player_regen import RAPID_HEAL_VARBIT, restart_health_regen
+from api.stats.stats import current_level, set_current_level
+from engine.game.player_queue import clear_timer, set_timer
 
 __all__ = [
     "FREEZE_IMMUNITY_TICKS",
@@ -27,14 +9,11 @@ __all__ = [
     "freeze",
     "is_freeze_immune",
     "is_frozen",
-    "poison",
+    "replace_active_prayers",
+    "set_prayer_drain",
     "stat_drain",
     "unfreeze",
 ]
-
-import logging
-
-logger = logging.getLogger("rsprox.combat")
 
 FREEZE_IMMUNITY_TICKS = 5  # OpenRune CombatEffects.FREEZE_IMMUNITY_TICKS
 
@@ -56,10 +35,6 @@ def freeze(session, ticks, tick):
     if is_freeze_immune(st, tick):
         return
     st.frozen_until = tick + ticks
-    # routeDestination.clear() equivalent — through the route-clear
-    # API (audit v4 move #24; this clear sat outside the §59 census,
-    # same class). Also resets strategy fields and clears the minimap
-    # flag, matching movement's canonical clear.
     from engine.game.movement import clear_route
     clear_route(session)
     from api.player_output.ui_api import mes
@@ -77,23 +52,30 @@ def clear_freeze_immunity(session):
     session.combat.freeze_immune_until = 0
 
 
-def poison(session, damage, tick=0):
-    """OpenRune CombatEffects.poison -> PlayerPoison.tryPoison
-    (initialDamage path)."""
-    from api.mechanics.toxins.player_poison import try_poison
-    return try_poison(session, initial_damage=damage, tick=tick)
-
-
 def stat_drain(session, stat_ids, amount):
-    """Subtract a flat `amount` from each stat's current level,
-    flooring at 0 (OpenRune statSub constant-only). Does not touch
-    base levels or xp."""
-    from api.stats.stats import _send_stat
     for stat_id in stat_ids:
-        level, centi_xp = session.stats[stat_id]
-        new_level = max(0, level - amount)
-        session.stats[stat_id] = [new_level, centi_xp]
-        # centi -> real xp for the wire (the second element of
-        # session.stats is CENTI-xp; passing it raw made the client
-        # xp display 100x too big after boss stat drains)
-        _send_stat(session, stat_id, new_level, centi_xp // 100)
+        set_current_level(session, stat_id, current_level(session, stat_id) - amount)
+
+
+def set_prayer_drain(session, callback):
+    if callback is None:
+        clear_timer(session, "prayer_drain")
+        session.prayer_drain_counter = 0
+    else:
+        set_timer(session, "prayer_drain", 1, callback, repeat=True)
+
+
+def replace_active_prayers(session, quick_prayers=0, *, drain=None):
+    if bool(quick_prayers) != (drain is not None):
+        raise ValueError("Quick prayers and their drain callback must be set together")
+    varps = session.varps
+    had_rapid_heal = varps.get_varbit(RAPID_HEAL_VARBIT)
+    varps.set_varp(refs.varps.prayer0, quick_prayers)
+    varps.set_varbit(refs.varbits.quickprayer_active, 1 if quick_prayers else 0)
+    if had_rapid_heal or varps.get_varbit(RAPID_HEAL_VARBIT):
+        restart_health_regen(session)
+    set_prayer_drain(session, drain)
+    info = session.player_info_state
+    if info.overhead_icon is not None and 0 <= info.overhead_icon <= 5:
+        info.overhead_icon = None
+        info.needs_appearance = True

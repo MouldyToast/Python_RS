@@ -3,12 +3,13 @@ import test from "node:test";
 import {createPlayerAnimController} from "../web/game/PlayerAnimController.js";
 import {isPlayerMoving, updateClient} from "../web/game/ecs/PlayerEcs.js";
 import {receiveUpdate, updateInteractionRotations} from "../web/game/movement/PlayerMovementSync.js";
+import {BuildSteps} from "../web/common/utils/BuildSteps.js";
 import {SceneBuilder} from "../web/rs/scene/SceneBuilder.js";
 import {Scene} from "../web/rs/scene/Scene.js";
 import {WebGLMapSquare} from "../web/render/WebGLMapSquare.js";
 import {getCollisionFlagAt} from "../web/render/render/collision.js";
 import {CollisionFlag} from "../web/common/CollisionFlag.js";
-import {scheduleLocReload} from "../web/render/render/locs2.js";
+import {scheduleLocGeometryUpdate} from "../web/render/render/locs.js";
 import {actorPosition} from "../web/scene_actor.js";
 
 const start = {id: 1, x: 3223, z: 3218, level: 0, orientation: 1536};
@@ -189,8 +190,9 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     const locX = start.x & 63, locZ = end.z & 63;
     const position = (locX * 64 + locZ + 1) | 0x8000;
     const archive = Uint8Array.of(2, position >> 8, position & 255, 10 << 2, 0, 0);
-    const builder = new SceneBuilder({getLocData: (x, z) => x === mx && z === mz ? archive : undefined},
-        {load: () => ({sizeX: 1, sizeY: 1, clipType: 2, blocksProjectile: true})});
+    const builder = new SceneBuilder({getTerrainData: () => new Uint8Array(4*64*64*2),
+        getLocData: (x, z) => x === mx && z === mz ? archive : undefined},
+        {async init(){}, load: () => ({sizeX: 1, sizeY: 1, clipType: 2, blocksProjectile: true})});
     const source = {square: [mx, mz], terrainBorderRenderFlags: Array.from({length: 4}, () => new Uint8Array(span * span))};
     const host = {locReloadVersions: new Map()};
     const map = Object.assign(Object.create(WebGLMapSquare.prototype), {x: mx * 64, z: mz * 64});
@@ -198,7 +200,14 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     const flagAt = (level, x, z) => getCollisionFlagAt(meshes, level, x, z);
     const snapshot = end;
     const signal = new AbortController().signal;
-    map.refreshLocSceneMetadata({collisionDatas: await builder.buildSquareCollision(source, {}, signal)});
+    const padded = await new BuildSteps(signal).run(builder.buildSceneSteps({
+        square:[mx,mz], size:64, planes:Array.from({length:4}, () => ({locations:[]})), textureIds:[], sourceTextureIds:[],
+    }, {underlays:[], overlays:[], components:{}}, {}, signal));
+    assert.deepEqual(padded.collisionMaps,await builder.buildSquareCollision(source, {}, signal));
+    const collisionDatas = structuredClone(padded.collisionMaps, {
+        transfer:padded.collisionMaps.map(map => map.flags.buffer),
+    });
+    map.refreshLocSceneMetadata({collisionDatas});
     assert.equal(flagAt(0, start.x, end.z), 0x20100);
 
     const runner = fixture(flagAt);
@@ -209,7 +218,7 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     walker.receive({...snapshot, traversal: 1});
     assert.deepEqual(walker.step().at, {x: start.x + 2 / 128, z: start.z - 2 / 128});
 
-    scheduleLocReload(host, start.x, start.z);
+    scheduleLocGeometryUpdate(host, mx, mz, "loc");
     clearTimeout(host.pendingLocReloadFlushTimer);
     assert.notEqual(host.locReloadVersions.get(`${mx},${mz}`), map.reloadVersion);
     assert.equal(flagAt(0, start.x, end.z), 0x20100);
@@ -251,7 +260,7 @@ test("multi-corner RUN uses the same positions, facing and poses during loc relo
             for (let tick = 0; tick < endpoints.length; tick++) {
                 const [x, z] = endpoints[tick];
                 if (reloading && turns.has(tick)) {
-                    scheduleLocReload(host, x, z);
+                    scheduleLocGeometryUpdate(host, x >> 6, z >> 6, "loc");
                     assert.notEqual(map.reloadVersion, host.locReloadVersions.get("1,1"));
                 } else map.reloadVersion = host.locReloadVersions.get("1,1");
                 game.receive({...initial, x, z, traversal: 2});

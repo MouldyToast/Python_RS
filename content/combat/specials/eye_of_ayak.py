@@ -39,7 +39,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
     remaining = staff.charges_of(weapon)
     session.varps.set_varp(refs.varps.sa_energy, energy)
     staff.use_charge(session, weapon, remaining)
-    staff.manager.set_next_attack_delay(state, tick, ATTACK_SPEED)
+    staff.manager.set_next_attack_delay(session, tick, ATTACK_SPEED)
     _play_player_anim(session, state, spec.seq_id, ANIM_PRIO_ATTACK)
     _send_player_spotanim(session, spec.player_spotanim_id)
     _send_npc_spotanim(session, target.index, spec.target_spotanim_id)
@@ -65,7 +65,7 @@ def attack(server, equipment, npc_combat, session, state, target, spec, weapon, 
     # CombatFactory adds the NPC-processing tick to the special's pending delay.
     staff.manager.queue_magic_hit(
         session, state, target, damage, 0, HIT_DELAY + 1, tick=tick,
-        on_land=landed, target_life=(target, target.spawn_generation), splash=not accurate, defend_on_impact=True,
+        on_land=landed, splash=not accurate, defend_on_impact=True,
     )
     return staff.manager.continue_combat(session)
 
