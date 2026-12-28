@@ -205,7 +205,15 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     client.minimapGeometry = createMinimapGeometry({plane: level, scale: 1, worldX, worldY,
         centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
 
-    minimapRenderer.drawTerrain(client, textures, view);
+    for (const map of maps) {
+        const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, level);
+        if (!url) continue;
+        const texture = textures.getTextureFromUrl(url);
+        if (!texture) continue;
+        const size = map.size ?? 64;
+        minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
+    }
+
     for (const map of maps) {
         for (const icon of map.minimapIcons?.[level] ?? []) {
             const point = project((map.x + icon.localX + 0.5 - worldX) * 4,

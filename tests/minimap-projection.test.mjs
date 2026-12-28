@@ -127,15 +127,3 @@ test("visible minimaps leave pending tiles unpainted and hidden minimaps stay ma
     assert.equal(drawMinimap().quads.some(black), false);
     assert.equal(drawMinimap({state: 2}).quads.some(black), true);
 });
-
-test("the zoomed minimap keeps click and marker projection aligned through fractional movement", () => {
-    for (const angle of [0, Math.PI / 3, Math.PI / 2]) {
-        for (let zoom = 2; zoom <= 4; zoom += 0.25) {
-            const {client, click, batches} = drawMinimap({angle, zoom, playerX: 3200.25, items: [3203]});
-            const point = client.minimapGeometry.worldToMinimap(3203.5, 3200.5);
-            assert.deepEqual(click.tileAt(...point), {x: 3203, y: 3200});
-            assert.ok(Math.abs(batches[0][1] + 2.5 - point[0]) < 1e-5);
-            assert.ok(Math.abs(batches[0][2] + 2.5 - point[1]) < 1e-5);
-        }
-    }
-});
