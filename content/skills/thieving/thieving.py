@@ -202,7 +202,7 @@ class ThievingStallsPlugin(SkillPlugin):
         collision = world.collision
         for npc in world.npcs_in_range(session.cur_x, session.cur_z,
                                        session.cur_level,
-                                       distance=GUARD_RANGE):
+                                       distance=GUARD_RANGE, area=getattr(session, "private_area", None)):
             if npc.dead:
                 continue
             name = (npc.name or "").lower()

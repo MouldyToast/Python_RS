@@ -55,6 +55,6 @@ export function compactFarMap(data) {
     data.tileLocIdsByLevel = [];
     data.tileLocTypeRotByLevel = [];
     data.minimapIcons = [];
-    data.minimapBlobs = [];
+    data.minimapTerrain = [];
     return data;
 }

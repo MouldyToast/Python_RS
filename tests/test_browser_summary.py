@@ -217,3 +217,97 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((job["id"], job["placements"], job["gridBytes"]), (2, 42, 500))
         self.assertEqual(job["phases"]["locFaces"], 1.123)
         self.assertEqual(job["construction"], signature)
+
+    def test_pending_abort_after_terminal_and_rollover_keeps_worker_evidence(self):
+        page = Page()
+        for i, phase in enumerate(("before", "interrupted", "complete")):
+            start = 10 * i
+            request, job = start + 1, start + 2
+            snapshot = dict(pending=True, timer="door", active="none", timerRevision=6,
+                            local=[0, 0, 0], padded=[1, 0, 0])
+            page.add(dict(type="request", t=start, id=request, key="50,50", revision=4, reload=6,
+                          priority="player", mode="stream"))
+            page.add(dict(type="queue", t=start+1, id=job, parent=request, op="map", depth=0,
+                          attempt=1, snapshot=snapshot, plane=0))
+            page.add(dict(type="send", t=start+2, id=job, parent=request, op="map", worker=2, epoch=start+2))
+            page.add(dict(type="terminal", t=start+3, id=request, reason="aborted"))
+            counts = {"mesh.ineligible": 1, "eligibility.pending": 1, "seed.ineligible": 1,
+                      "chunk.priorEviction": 1, "chunk.resident": 0}
+            if i:
+                counts["geometry.started"] = 1
+            if i == 2:
+                counts.update({"geometry.completed": 1, "chunk.rebuilt": 4})
+            page.add(dict(type="reply", t=start+8, id=job, parent=request, op="map", worker=2,
+                          received=start+3, sent=start+7, epoch=start+8, counts=counts, late=True, failed=True,
+                          times={"geometry": 3, "mergeModelPrep": 1} if i == 2 else {}))
+        full = page.summary()
+        full["trace"].clear()
+        with TemporaryDirectory() as folder:
+            compact, archive = write_reports(dict(schema=1, pages=[full]), Path(folder) / "pending")
+            report = compact_report(read_full(archive))
+            self.assertEqual(report, json.loads(compact.read_text()))
+        result = report["pages"][0]
+        self.assertEqual(result["coverage"]["unattributedMapTotals"], {})
+        self.assertEqual(result["mapTotals"]["eligibility.pending"], 3)
+        table = result["fragmentJobs"]["attempt"]
+        rows = [dict(zip(table["columns"], row)) for row in table["rows"]]
+        self.assertEqual([r["geometry"] for r in rows], ["before", "interrupted", "complete"])
+        for r in rows:
+            self.assertEqual((r["build"], r["outcome"], r["installed"]), ("pending", "aborted", False))
+            self.assertEqual((r["timer"], r["active"], r["padded"]), ("door", "none", [1, 0, 0]))
+            self.assertEqual((r["worker"], r["revision"], r["reload"], r["seed"]), (2, 4, 6, "ineligible"))
+            self.assertTrue(r["late"] and r["failed"] and r["chunk.priorEviction"])
+        self.assertEqual(rows[-1]["mergeModelPrepMs"], 1)
+        full["requests"].pop()
+        gap = compact_report(dict(schema=1, pages=[full]))["pages"][0]["coverage"]["unattributedMapTotals"]
+        self.assertEqual((gap["replies"], gap["chunk.rebuilt"]), (1, 4))
+
+    def test_only_the_installed_attempt_gets_credit_for_a_clean_miss(self):
+        page = Page()
+        page.add(dict(type="request", t=0, id=1, key="49,49", mode="stream", priority="player"))
+        snapshot = dict(pending=False, local=[0, 0, 0], padded=[0, 0, 0])
+        for job in (2, 3, 4, 5):
+            start = job * 10
+            page.add(dict(type="queue", t=start, parent=1, id=job, op="map", depth=1, attempt=job-1,
+                          plane=1, snapshot=snapshot))
+            if job == 2:
+                page.add(dict(type="queueEnd", t=start+1, parent=1, id=job, op="map", reason="aborted"))
+                continue
+            page.add(dict(type="send", t=start+1, parent=1, id=job, op="map", worker=0, epoch=start+1))
+            counts = {"mesh.miss": 1, "source.build": 1, "chunk.resident": 0, "chunk.miss": 2,
+                      "chunk.rebuilt": 2, "geometry.completed": 1, "model.hit": 3, "model.firstMiss": 6}
+            if job == 3:
+                counts.update({"chunk.resident": 2, "chunk.reject": 2, "model.firstHit": 1})
+            if job == 4:
+                counts["model.firstHit"] = 2
+                del counts["model.firstMiss"]
+            page.add(dict(type="reply", t=start+5, parent=1, id=job, op="map", worker=0, epoch=start+5,
+                          received=start+2, sent=start+4, times={"geometry": 1}, counts=counts, failed=job != 5))
+        page.add(dict(type="install", t=57, parent=1, id=5))
+        page.add(dict(type="terminal", t=58, id=1, reason="ready"))
+        result = compact_report(dict(schema=1, pages=[page.summary()]))["pages"][0]
+        table = result["fragmentJobs"]["attempt"]
+        rows = [dict(zip(table["columns"], r)) for r in table["rows"]]
+        self.assertEqual([r["installed"] for r in rows], [False, False, False, True])
+        self.assertEqual([r["models"] for r in rows], ["unknown", "mixed", "warm", "cold"])
+        self.assertEqual([r["build"] for r in rows], ["unknown", "residentChunks", "cleanMiss", "cleanMiss"])
+        self.assertEqual(rows[0]["missingReply"], "aborted")
+        self.assertEqual((rows[-1]["attempt"], rows[-1]["installMs"]), (4, 57))
+        self.assertIsNone(rows[2]["installMs"])
+        self.assertEqual(result["coverage"]["unattributedMapTotals"], {})
+
+    def test_legacy_and_empty_capture_do_not_infer_cold_or_installation(self):
+        empty = Page().summary()
+        legacy = self.report()["pages"][0]
+        legacy.pop("mapTotals")
+        legacy["requests"][1]["jobs"][0]["op"] = "map"
+        reply = next(e for e in legacy["trace"] if e["type"] == "reply")
+        reply["counts"] = {"mesh.miss": 1, "source.build": 1, "chunk.miss": 4, "chunk.rebuilt": 4}
+        a, b = compact_report(dict(schema=1, pages=[empty, legacy]))["pages"]
+        self.assertEqual(a["fragmentJobs"], {})
+        self.assertEqual(a["coverage"]["unattributedMapTotals"], {})
+        self.assertIsNone(b["coverage"]["unattributedMapTotals"])
+        table = b["fragmentJobs"]["attempt"]
+        row = dict(zip(table["columns"], table["rows"][0]))
+        self.assertEqual((row["build"], row["models"], row["geometry"]), ("unknown", "unknown", "unknown"))
+        self.assertIsNone(row.get("installed"))

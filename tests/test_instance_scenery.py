@@ -8,6 +8,8 @@ from api.instances.instance_region import InstanceRegionManager, START_COORD_X, 
 from api.locs.climb_links import ClimbLinks
 from api.sailing.boat_scene import alloc_boat_instance
 from content.bosses.toa.crondis_spears import CrondisSpears, ROW_STATUE, SPEAR
+from content.bosses.zulrah.instance import EXIT_SCROLL, inside_shrine
+from content.bosses.zulrah.mechanics import CLOUD
 from content.skills.sailing.sailing_defs import SLOOP_TYPE
 from engine.game.loc_world import LocWorld, _lookup_loc
 from engine.map.map_loader import DecodedMap
@@ -161,6 +163,33 @@ class LocalInstanceTests(unittest.TestCase):
         self.assertEqual(self.collision.zone_count, before)
         self.assertNotIn((x, z, 3, 1), self.angles)
 
+    def test_shrine_seam_replays_only_the_current_private_view(self):
+        # 9007 ends at z=3071. The next tile is in 9008.
+        self.apply([(1, 26, 63, 0, 10, 0)], 35, 47)
+        self.apply([(1, 26, 0, 0, 10, 0)], 35, 48)
+        areas = [object(), object()]
+        first, second = (self.world.private_view(area) for area in areas)
+        for z, loc in ((3071, CLOUD), (3072, EXIT_SCROLL)):
+            self.assertTrue(inside_shrine(2266, z, 0))
+            self.assertFalse(inside_shrine(2266, z, 1))
+            self.assertEqual(self.angles[2266, z, 0, 1], (10, 0))
+            first.place_loc(2266, z, 0, loc, 10, 0)
+            second.place_loc(2266, z, 0, CLOUD, 10, 0)
+            zone = (2266 >> 3, z >> 3, 0)
+            key = (2266, z, 0, 2)
+            self.assertEqual(dict(first.visual_changes(zone))[key]["id"], loc)
+            self.assertEqual(dict(second.visual_changes(zone))[key]["id"], CLOUD)
+            self.assertFalse(dict(self.world.visual_changes(zone)))
+        first.close_private_view()
+        pending = current_world().zone_updates.pending
+        self.assertEqual([event[2]["area"] for event in pending], [areas[1], areas[1]])
+        self.assertFalse(first._changes or first.collision.clips)
+        for z in (3071, 3072):
+            self.assertIsNotNone(second.capture_loc(2266, z, 0, CLOUD))
+            self.assertEqual(self.angles[2266, z, 0, 1], (10, 0))
+        second.close_private_view()
+        self.assertFalse(current_world().zone_updates.pending)
+
     def test_two_zone_deck_and_per_plane_stair_lookup(self):
         zx, zz = SLOOP_TYPE.template_zone
         self.apply([(1, 2, ((zz & 7) + dz) * 8 + 2, level, 10, dz)
@@ -176,17 +205,16 @@ class LocalInstanceTests(unittest.TestCase):
         self.manager.free(region)
         self.assertEqual(len(self.angles), 8)
 
-    def test_crondis_preserves_strip_order_across_destination_square_boundary(self):
+    def test_crondis_preserves_strip_order_in_independent_private_views(self):
         self.apply([(SPEAR, 34, 3, 0, 10, 0), (SPEAR, 30, 3, 0, 10, 0),
-                    (ROW_STATUE, 32, 3, 0, 10, 0)])
-        region = self.manager.allocate([257])
-        other = self.manager.allocate([257])
-        encounter = SimpleNamespace(region=region, instance=None, manager=self.manager, state={"hazards": None})
-        spears = CrondisSpears(encounter, self.world)
-        self.assertEqual([s[0] for s in spears.strips], [region.base_x + 34, region.base_x + 30])
-        self.assertEqual(spears.corridors["se"][0][1], spears.strips[0])
-        self.manager.free(region)
-        self.manager.free(other)
+                    (ROW_STATUE, 32, 3, 0, 10, 0)], 61, 82)
+        for area in (object(), object()):
+            view = self.world.private_view(area)
+            encounter = SimpleNamespace(instance=area, manager=self.manager, state={"hazards": None})
+            spears = CrondisSpears(encounter, view)
+            self.assertEqual([s[0] for s in spears.strips], [3938, 3934])
+            self.assertEqual(spears.corridors["se"][0][1], spears.strips[0])
+            view.close_private_view()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import {Scene} from "../web/rs/scene/Scene.js";
 import {WebGLMapSquare} from "../web/render/WebGLMapSquare.js";
 import {getCollisionFlagAt} from "../web/render/render/collision.js";
 import {CollisionFlag} from "../web/common/CollisionFlag.js";
-import {scheduleLocReload} from "../web/render/render/locs2.js";
+import {scheduleLocGeometryUpdate} from "../web/render/render/locs.js";
 import {actorPosition} from "../web/scene_actor.js";
 
 const start = {id: 1, x: 3223, z: 3218, level: 0, orientation: 1536};
@@ -218,7 +218,7 @@ test("cache loc collision reconstructs a compact run, while WALK keeps the confi
     walker.receive({...snapshot, traversal: 1});
     assert.deepEqual(walker.step().at, {x: start.x + 2 / 128, z: start.z - 2 / 128});
 
-    scheduleLocReload(host, start.x, start.z);
+    scheduleLocGeometryUpdate(host, mx, mz, "loc");
     clearTimeout(host.pendingLocReloadFlushTimer);
     assert.notEqual(host.locReloadVersions.get(`${mx},${mz}`), map.reloadVersion);
     assert.equal(flagAt(0, start.x, end.z), 0x20100);
@@ -260,7 +260,7 @@ test("multi-corner RUN uses the same positions, facing and poses during loc relo
             for (let tick = 0; tick < endpoints.length; tick++) {
                 const [x, z] = endpoints[tick];
                 if (reloading && turns.has(tick)) {
-                    scheduleLocReload(host, x, z);
+                    scheduleLocGeometryUpdate(host, x >> 6, z >> 6, "loc");
                     assert.notEqual(map.reloadVersion, host.locReloadVersions.get("1,1"));
                 } else map.reloadVersion = host.locReloadVersions.get("1,1");
                 game.receive({...initial, x, z, traversal: 2});

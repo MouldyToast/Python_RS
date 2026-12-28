@@ -33,7 +33,7 @@ def make_world():
         world.player_registry = PlayerRegistry()
         world.npc_world = NpcWorld(world.map_loader.collision)
         regions = world.instance_regions = InstanceRegionManager(world.map_loader)
-        world.instance_manager = InstanceManager(regions, world)
+        world.instance_manager = InstanceManager(world)
         world.ground_objs = regions.ground_objs = GroundObjRegistry()
         world.loc_world = regions.loc_world = LocWorld(world.map_loader.collision, {})
         world.zone_processor = PlayerZoneUpdateProcessor(world.loc_world)

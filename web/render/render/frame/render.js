@@ -15,7 +15,17 @@ export function render(host, time) {
     applyReadyStreamGenerationBatch(uploads);
     // TSPS gives queued instances (including decks) a turn after the grid batch.
     const map = takePreparedQueuedMap(uploads);
-    if (map) applyQueuedMap(map);
+    if (map) {
+        const id = map.batchId;
+        let next = map;
+        do {
+            const tags = host.renderer.queuedLocReloadBatchByMap;
+            if (id !== undefined && tags.get(next.key) === id) tags.delete(next.key);
+            applyQueuedMap(next);
+            next = id !== undefined && uploads.mapsToLoad[0]?.batchId === id
+                ? uploads.mapsToLoad.shift() : undefined;
+        } while (next);
+    }
     if (uploads.mapsToLoad.length) uploads.scheduleDraw();
     host.spotAnimCache.endFrame();
     host.groundItems.endFrame();

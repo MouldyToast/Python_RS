@@ -62,7 +62,7 @@ class PackedBuildLifecycle(unittest.TestCase):
         s._shipyard_active = True
         s._shipyard_boat_type = SLOOP_TYPE
         s._shipyard_boat_slot = 2
-        s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 8)
+        s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 8, 8)
         s.cur_x, s.cur_z, s.cur_level = 6403, 67, 1
         s.ui = InterfaceState()
         s.ui.open_overlay(937, 161, 76)
@@ -250,7 +250,7 @@ class PackedBuildLifecycle(unittest.TestCase):
 
     def test_preview_panel_updates_follow_visit_across_walk_but_stop_on_exit(self):
         s = self.session
-        s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 0, 8, 16)
+        s._shipyard_region = InstanceRegion(0, 0, 6400, 64, 0, 0, 8, 16)
         s._shipyard_boat_type = self.parts[2].spec_for(SLOOP_TYPE, self.parts[2].fitted(s.varps, 2))
         s.we_exit_cleanup = yard._leave_preview
         s.worldentity_ride = (100, 200, 300, 0)

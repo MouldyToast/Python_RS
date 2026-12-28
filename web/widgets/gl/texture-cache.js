@@ -1,7 +1,7 @@
 // Widget sprite and font texture ownership follows TSPS. See web/LICENSE-cache-model-reader.
 import { BitmapFont, decodeFontMetrics } from "../../rs/font/BitmapFont.js";
 import { SpritePixels } from "../../rs/sprite/SpritePixels.js";
-import { SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
+import { decodeIndexedSprites, SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 
 function spriteCanvas(sprite, glyph = false) {
     const canvas = document.createElement("canvas");
@@ -78,41 +78,55 @@ export class TextureCache {
         return map.get(id);
     }
 
-    urlTextures = new Map();
-    pendingUrlLoads = new Map();
-
-    getTextureFromUrl(url) {
-        const texture = this.urlTextures.get(url);
-        if (texture || this.pendingUrlLoads.has(url)) return texture;
-        const image = new Image();
-        this.pendingUrlLoads.set(url, image);
-        image.onload = () => {
-            if (this.pendingUrlLoads.get(url) !== image) return;
-            this.pendingUrlLoads.delete(url);
-            this.urlTextures.set(url, this.renderer.texture(image));
-            this.requestRender();
-        };
-        image.onerror = () => {
-            if (this.pendingUrlLoads.get(url) === image) this.pendingUrlLoads.delete(url);
-        };
-        image.crossOrigin = "anonymous";
-        image.src = url;
+    createSpriteTexture(sprite) {
+        if (sprite?.frameWidth && sprite.frameHeight) {
+            return {texture: this.renderer.texture(spriteCanvas(sprite)), width: sprite.width, height: sprite.height};
+        }
     }
 
-    evictUrl(url) {
-        this.pendingUrlLoads.delete(url);
-        const texture = this.urlTextures.get(url);
-        if (texture) this.renderer.gl.deleteTexture(texture);
-        this.urlTextures.delete(url);
+    getSpriteById(id) {
+        return this.load(this.sprites, id, async () =>
+            this.createSpriteTexture(await SpriteLoader.loadIntoIndexedSprite(this.cache.sprites, id)));
     }
 
     getWidgetSpriteById(id) {
-        return this.load(this.sprites, id, async () => {
-            const sprite = await SpriteLoader.loadIntoIndexedSprite(this.cache.sprites, id);
-            if (sprite?.frameWidth && sprite.frameHeight) {
-                return {texture: this.renderer.texture(spriteCanvas(sprite)), width: sprite.width, height: sprite.height};
+        return this.getSpriteById(id);
+    }
+
+    pendingSpriteIds = new Map();
+
+    peekSpriteById(id) {
+        if (id < 0 || this.sprites.has(id)) return this.sprites.get(id);
+        // Archive reads are asynchronous here. Budget the actual decode and GL
+        // upload on the next overlay frame, after the bytes have arrived.
+        this.sprites.set(id, null);
+        this.cache.sprites.getArchive(id).then(archive => {
+            const bytes = archive?.get(0);
+            if (!bytes) return;
+            this.pendingSpriteIds.set(id, bytes);
+            this.requestRender();
+        }).catch(error => console.warn("Could not read minimap sprite", id, error));
+    }
+
+    warmPendingSprites(budgetMs = 2) {
+        if (!this.pendingSpriteIds.size) return false;
+        const started = performance.now();
+        let created = false;
+        for (const [id, bytes] of this.pendingSpriteIds) {
+            this.pendingSpriteIds.delete(id);
+            try {
+                const sprite = this.createSpriteTexture(decodeIndexedSprites(bytes)[0]);
+                if (sprite) {
+                    this.sprites.set(id, sprite);
+                    created = true;
+                }
+            } catch (error) {
+                console.warn("Could not load minimap sprite", id, error);
             }
-        });
+            if (performance.now() - started >= budgetMs) break;
+        }
+        if (this.pendingSpriteIds.size) this.requestRender();
+        return created;
     }
 
     getByNameToken(token) {

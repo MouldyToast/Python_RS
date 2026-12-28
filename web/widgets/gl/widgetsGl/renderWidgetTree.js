@@ -206,19 +206,21 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
 
     for (const map of maps) {
-        const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, level);
-        if (!url) continue;
-        const texture = textures.getTextureFromUrl(url);
-        if (!texture) continue;
         const size = map.size ?? 64;
-        minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
+        const dx = map.x - worldX, dy = worldY - map.z - size;
+        if (!minimapRenderer.visible(dx, dy, size)) continue;
+        const floor = client.getMinimapFloor(map.x >> 6, map.z >> 6, level);
+        if (floor) minimapRenderer.queueLayer(floor, map);
     }
+    minimapRenderer.flushLayers(view, client.mapScenes);
 
     for (const map of maps) {
-        for (const icon of map.minimapIcons?.[level] ?? []) {
-            const point = project((map.x + icon.localX + 0.5 - worldX) * 4,
-                (worldY - map.z - icon.localY - 0.5) * 4);
-            minimapRenderer.drawOverlay(textures.getWidgetSpriteById(icon.spriteId), point.x, point.y);
+        const icons = client.renderer.getMinimapIcons(map.x >> 6, map.z >> 6, level);
+        if (!icons) continue;
+        for (const icon of icons) {
+            const iconTex = textures.peekSpriteById(icon.spriteId);
+            if (!iconTex) continue;
+            minimapRenderer.drawLandmark(iconTex, map.x + icon.localX, map.z + icon.localY, view);
         }
     }
     for (const dot of getMinimapDots(client, view)) {
@@ -337,14 +339,13 @@ export function renderWidgetTreeGL(renderer, root, options) {
                 }
                 break;
             case 6: {
-                // A chathead ID is not a raw cache model ID.
-                if (widget.isNpcChathead || widget.isPlayerChathead) break;
                 const itemModel = widget.itemId >= 0 ? options.objTypeLoader?.load(widget.itemId)?.model : undefined;
-                const image = models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
+                const image = widget.isNpcChathead || widget.isPlayerChathead
+                    ? models.renderModelCanvas(widget)
+                    : models.renderToCanvasExtents(widget, itemModel ?? widget.modelId ?? -1);
                 if (image) {
                     renderer.clip(options.damage ? intersect(parentClip, options.damage) : parentClip);
-                    renderer.drawQuad(image.texture, x + (width >> 1) + image.x, y + (height >> 1) + image.y,
-                        image.width, image.height);
+                    renderer.drawModelTexture(image, x + (width >> 1), y + (height >> 1));
                 }
                 break;
             }

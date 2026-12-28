@@ -33,6 +33,10 @@ export class GameRenderer extends Renderer {
                     this.reloadMultiLocSquare(map.x >> 6, map.z >> 6, "full");
             }
         }
+        const instanceMap = this.instanceHost?.instanceTerrain?.minimapMap;
+        if (instanceMap?.reads && !varReadsMatch(vars, instanceMap.reads)) {
+            this.reloadMultiLocSquare(instanceMap.x >> 6, instanceMap.z >> 6, "full");
+        }
         const loader = this.osrsClient.cs2Vm?.varManager?.varBitTypeLoader;
         for (const kind of ["varps", "varbits"]) {
             const before = previous[kind] ?? {}, after = next[kind] ?? {};
@@ -88,7 +92,7 @@ export class GameRenderer extends Renderer {
         this.minimapRequests = new WeakMap();
     }
 
-    async requestMinimapImage(mapX, mapY, level) {
+    async requestMinimapFloor(mapX, mapY, level) {
         if (!Number.isInteger(level) || level < 0 || level >= 4) return;
         const manager = this.mapManager;
         if (!manager) return;
@@ -96,7 +100,7 @@ export class GameRenderer extends Renderer {
         const instance = this.minimapView?.instanceMap;
         const square = instance ?? manager.terrain.get(key);
         if (!square || (square.x >> 6) !== mapX || (square.z >> 6) !== mapY) return;
-        const input = instance ? {scene: instance.source} : this.minimapSources.get(square);
+        const input = instance ? {scene: instance.source, minimapVars: this.instanceHost?.sceneryVars} : this.minimapSources.get(square);
         if (!input) return;
         const attached = () => instance ? this.minimapView?.instanceMap === instance :
             !this.minimapView?.instanceMap && manager.terrain.get(key) === square;
@@ -107,7 +111,11 @@ export class GameRenderer extends Renderer {
             return;
         }
         requests.set(level, Infinity);
+        const client = this.osrsClient;
+        const floorKey = client.getMinimapFloorKey(mapX, mapY, level);
+        const previous = client.minimapFloors.get(floorKey);
         const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
+            client.minimapFloors.get(floorKey) === previous &&
             this.minimapRequests.get(square) === requests && attached();
         try {
             const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
@@ -115,9 +123,9 @@ export class GameRenderer extends Renderer {
                 globalThis.sceneProbe?.upload(result, "floorDiscard", {key, level});
                 return;
             }
-            if (result?.blob && result.brightness === this.osrsClient.brightness) {
+            if (result?.terrain && result.brightness === client.brightness) {
                 globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
-                this.osrsClient.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
+                client.setMinimapFloor(mapX, mapY, result.terrain, level, result.layer);
                 this.osrsClient.onMinimapRender?.(true);
                 return;
             }

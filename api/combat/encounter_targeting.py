@@ -1,3 +1,4 @@
+from engine.world import same_area
 from api.combat.npc_targeting import disengage
 
 
@@ -16,7 +17,7 @@ class EncounterTargeting:
         if self.candidates is None:
             return ()
         return tuple(p for p in self.candidates(npc) if p.cur_level == npc.level
-                     and can_target_player(p))
+                     and same_area(npc, p) and can_target_player(p))
 
     def contains(self, npc, player):
         return any(candidate is player for candidate in self._players(npc))

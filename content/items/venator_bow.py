@@ -95,7 +95,7 @@ def next_target(session, origin, candidates, excluded):
 def bounce_targets(world, session, primary):
     if not npc_in_multiway(primary, session):
         return
-    candidates = world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level)
+    candidates = world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, area=getattr(session, "private_area", None))
     first = next_target(session, primary, candidates, {primary.index})
     if first is None:
         return

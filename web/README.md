@@ -18,6 +18,7 @@ On first launch, Python_RS downloads the configured OpenRS2 disk cache and valid
 ### Updating the cache snapshot
 
 The active client revision, OpenRS2 cache ID, and reference hashes live in `web/game-cache.json`.
+When upgrading revisions, compare RuneLite’s latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt) with the importer’s pin. Follow the [map area update steps](../docs/Python_RS-Hide-Unrelated-Maps.md#updating-the-list).
 Extract the new disk cache and generate the replacement JSON from the repository root.
 
 ```powershell
@@ -48,6 +49,8 @@ py -V:3.15t -m web
 Pass `--asset-workers 1` for serial delivery and `--profile-assets` to log Python queue and worker times in milliseconds.
 
 Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Close or reload the page to end the browser session.
+
+**Hide unrelated maps** is on by default, including when the GPU plugin is disabled. To see neighbouring dungeons, open Configuration, enable **GPU**, open its settings and untick **Hide unrelated maps**. Turning GPU off restores the client default. The filter affects terrain, scenery and ground items, including clicks. Actors, the minimap, instance templates and boat decks keep their existing behaviour.
 
 Browser mode reads scene data from the same cache as the native server. It builds your current square and nearby squares on demand and fetches new neighbors as the server confirms crossings. The browser can reuse terrain geometry from IndexedDB.
 

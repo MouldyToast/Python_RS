@@ -1,27 +1,51 @@
-"""Tick traces for the shrine encounter, recorded before its BossSpec migration."""
+"""Private shrine lifecycle and original BossSpec rotation traces."""
 
-from engine.world import current_world
 import hashlib
 import json
+import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
+from weakref import ref
 
 from api.bosses.runtime.boss_combat import register
 from api.bosses.runtime.effect_interpreter import EffectInterpreter
 from api.bosses.runtime.encounter_registry import EncounterRegistry
 from api.combat.combat_commons.types import CombatState, PendingHit
 from api.combat.combat_scripts.combat_nvp import _npc_swing
+from api.combat.death.npc_death import process_deaths
+from api.combat.death.npc_death_hooks import NpcDeathHooks
+from api.combat.death.player_death import player_death, finish_death
 from api.instances.instance_manager import InstanceManager
 from api.instances.instance_npcs import InstanceNpcs
+from api.npc.npc_info import NpcInfoState, encode_npc_info_for
+from api.parsers.multiloc_builder import build_multiloc_table
+from api.player_output import dialogs
+from api.player_output.interfaces import InterfaceState
 from content.bosses.vorkath import mechanics as vorkath_mechanics
 from content.bosses.vorkath import spec as vorkath_spec
 from content.bosses.zulrah import mechanics as zulrah_mechanics
 from content.bosses.zulrah import spec as zulrah_spec
-from content.bosses.zulrah.instance import LANDING, ZulrahInstanceScript
+from content.bosses.zulrah.instance import (
+    BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC, EXIT_SCROLL, HIGH_PRIESTESS, LANDING, PIER,
+    PRIESTESS, SNAKEBOSS_INFO, ZulrahInstanceScript, inside_shrine,
+)
+from content.drops.npc_drop_table_kill_hook import NpcDropTableKillHook
+from engine.events.event_bus import EventBus
+from engine.game.ground_obj import GroundObjRegistry
+from engine.game.loc_world import LocWorld
+from engine.game.movement import telejump
 from engine.game.npc_world import NpcWorld
+from engine.game.varbits import PlayerVarps, VarbitStore
+from engine.interact.interaction_dispatcher import InteractionDispatcher
 from engine.interact.interaction_state import InteractionState
+from engine.routefinder.collision_map import CollisionFlagMap
+from engine.world import WorldState, current_world, world_scope
+from net.browser_server import visible_browser_npc
+from net.player_info import PlayerInfoState
+from net.player_session import PlayerSession
+from tests.fixtures import loaded_dumps, packed_scenery
+from tools.browser_test_config import TEST_CACHE
 
 
 class Shrine:
@@ -36,11 +60,9 @@ class Shrine:
             hp=99, logged_in=True, cur_x=2267, cur_z=3076, cur_level=0, username="tester",
             player_index=1, combat=CombatState(), interaction=None,
         )
-        self.region = SimpleNamespace(
-            to_instance=lambda x, z: (x, z), to_source=lambda x, z: (x, z),
-            contains=lambda x, z: 2250 <= x < 2290 and 3060 <= z < 3090,
-        )
-        self.instance = SimpleNamespace(id=1, region=self.region)
+        self.instance = SimpleNamespace(id=1, region=None, destroyed=False,
+                                        spec=SimpleNamespace(boundary=inside_shrine))
+        self.player.private_area = self.instance
         self.manager = Mock(spec=InstanceManager)
         self.manager.npcs = Mock()
         self.manager._scheduled = []
@@ -57,18 +79,18 @@ class Shrine:
         self.manager.npcs.members.return_value = [self.npc]
         self.manager.npcs.spawn_at.side_effect = self.spawn
         self.manager.npcs.remove.side_effect = self.remove
-        self.manager.sessions = {}
+        self.manager.sessions = self.manager.npcs._sessions
 
         def place_loc(*args):
             self.record("cloud", *args)
             return SimpleNamespace(remove=lambda: self.record("remove_cloud", *args))
 
-        loc_world = SimpleNamespace(place_loc=place_loc)
+        self.instance.loc_world = SimpleNamespace(place_loc=place_loc, collision=self.world.collision)
         combat = SimpleNamespace(
             equipment=None, engage_npc=Mock(), npc_combat=dict.fromkeys(zulrah_mechanics.FORMS.values(), object()),
         )
         self.server = SimpleNamespace(
-            npc_world=self.world, loc_world=loc_world, combat_system=combat,
+            npc_world=self.world, combat_system=combat,
             entity_defs=SimpleNamespace(npcs={}),
         )
         registry = EncounterRegistry()
@@ -148,7 +170,7 @@ class Shrine:
         self.tick += 1
         self.server.tick = self.tick
         self.npc.anim_id = None
-        InstanceManager.tick_reclaim(self.manager, self.tick)
+        InstanceManager.process_tick(self.manager, self.tick)
         for hit in self.player.combat.incoming_hits:
             self.record("hit", hit.hit_type, hit.damage, hit.land_tick)
         self.player.combat.incoming_hits.clear()
@@ -156,6 +178,256 @@ class Shrine:
         self.record("npc", self.npc.type_id, self.npc.cur_x, self.npc.cur_z,
                     self.npc.anim_id, self.npc.face_index,
                     encounter.invulnerable if encounter else False)
+
+
+class PrivateShrine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.store = VarbitStore()
+        cls.store.defs.update(loaded_dumps().varbit_defs)
+
+    def setUp(self):
+        self.enterContext(world_scope(WorldState()))
+        world = current_world()
+        self.bus = world.bus = EventBus()
+        collision = CollisionFlagMap()
+        for x in range(2265, 2271):
+            for z in range(3066, 3075):
+                collision.set(x, z, 0, 0)
+        self.npcs = world.npc_world = NpcWorld(collision)
+        self.ground = world.ground_objs = GroundObjRegistry({
+            995: SimpleNamespace(stackable=True, certtemplate=-1)})
+        defs = SimpleNamespace(hitpoints=500, death_anim=5804, respawn_ticks=10)
+        combat = SimpleNamespace(npc_combat=dict.fromkeys(zulrah_spec.npc_ids, defs),
+                                 seq_durations={5804: 6}, equipment=None, engage_npc=Mock())
+        self.server = SimpleNamespace(
+            tick=100, bus=self.bus, _players=world._players, npc_world=self.npcs,
+            loc_world=LocWorld(collision, {}), ground_objs=self.ground, combat_system=combat,
+            npc_death_hooks=NpcDeathHooks(), drop_table_registry=Mock(), persistence_registry=Mock())
+        self.server.npc_death_hooks.add_kill_hook(NpcDropTableKillHook(self.server))
+        self.server.drop_table_registry.roll.return_value = [(995, 10)]
+        self.regions = world.instance_regions = Mock()
+        self.manager = world.instance_manager = self.server.instance_manager = InstanceManager(self.server)
+        self.script = ZulrahInstanceScript()
+        self.script.startup(self.bus, self.server)
+        register(None, zulrah_spec.spec, "zulrah", npc_ids=zulrah_spec.npc_ids)
+        self.p = self.player()
+
+    def player(self):
+        index = len(self.server._players) + 1
+        player = PlayerSession(f"visitor{index}", index, None, None, None, Mock(), fully_ready=True,
+                               packet_writer=Mock(), player_info_state=PlayerInfoState(index),
+                               npc_info_state=NpcInfoState())
+        self.server._players[index] = player
+        player.cur_x, player.cur_z, player.cur_level = PIER
+        player.combat = CombatState()
+        player.ui = InterfaceState(self.bus)
+        player.varps = PlayerVarps(self.store)
+        player.stats = {}
+        return player
+
+    def tick(self, count=1):
+        for _ in range(count):
+            self.server.tick += 1
+            self.manager.process_tick(self.server.tick)
+
+    def reply(self, player, option=-1):
+        interface, child = player.pending_chat.component
+        dialogs._continue_chat(interface, player, child, option)
+
+    def board(self, player, boat=BOAT, op=1):
+        self.bus.publish(f"loc_op{op}", boat, session=player, info=dict(x=2214, z=3056))
+        if op == 1:
+            self.assertIsNone(player.private_area)
+            self.assertEqual(player.pending_chat.component, dialogs.CHATMENU_OPTIONS)
+            self.reply(player, 1)
+        self.assertIsNone(getattr(player, "pending_chat", None))
+        area = player.private_area
+        self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (*LANDING, 0))
+        self.assertFalse(area.identity_regions)
+        self.assertFalse(self.manager.npcs.members(area.id))
+        self.regions.allocate.assert_not_called()
+        return area
+
+    @unittest.skipUnless(TEST_CACHE, "Requires cache 2796")
+    def test_login_exposes_both_actions_on_the_packed_boat(self):
+        locs, _ = packed_scenery(TEST_CACHE)
+        dispatcher = InteractionDispatcher(None, self.npcs)
+        dispatcher._multiloc_table = build_multiloc_table(locs)
+        self.assertEqual(dispatcher._resolve_multiloc(self.p, BOAT_MULTILOC), BOARD_ONLY_BOAT)
+        self.bus.publish_unbound("session_engine_login", session=self.p)
+        boat = dispatcher._resolve_multiloc(self.p, BOAT_MULTILOC)
+        self.assertEqual(boat, BOAT)
+        self.assertEqual(locs[boat]["ops"], {1: "Board", 2: "Quick-Board"})
+        for op in locs[boat]["ops"]:
+            self.assertTrue(self.bus.contains(f"loc_op{op}", boat))
+
+    def test_quick_board_on_fresh_and_restored_login_preserves_other_varp_bits(self):
+        for saved in (0, 0x01400011, 0x02400011, 0x03400011):
+            with self.subTest(saved=saved):
+                player = self.player()
+                player.varps.set_varp(1117, saved)
+                self.bus.publish_unbound("session_engine_login", session=player)
+                self.assertEqual(player.varps.get_varbit(SNAKEBOSS_INFO), 3)
+                self.assertEqual(player.varps.get_varp(1117), saved | 0x03000000)
+                self.board(player, BOAT_MULTILOC, 2)
+
+    def test_board_decline_movement_or_missing_boat_cancels_trip(self):
+        player = self.p
+        target = Mock()
+        for reason in ("decline", "movement", "removed", "logout"):
+            with self.subTest(reason=reason):
+                player.logged_in = True
+                target.target_is_present.return_value = True
+                self.bus.publish("loc_op1", BOARD_ONLY_BOAT, session=player, info={}, interaction=target)
+                if reason == "movement":
+                    player.cur_x -= 1
+                elif reason == "removed":
+                    target.target_is_present.return_value = False
+                elif reason == "logout":
+                    player.logged_in = False
+                self.reply(player, 2 if reason == "decline" else 1)
+                self.assertFalse(self.manager.sessions or self.manager._scheduled)
+
+    def test_priestess_trip_checks_live_speaker_at_confirmation(self):
+        p = self.p
+        for interrupted in (True, False):
+            npc = self.npcs.spawn(PRIESTESS, 2212, 3057, 0)
+            self.bus.publish("npc_op1", PRIESTESS, session=p, npc=npc)
+            self.reply(p)
+            self.assertEqual(p.pending_chat.choices, 4)
+            self.reply(p, 1)
+            self.assertEqual(p.pending_chat.choices, 2)
+            if interrupted:
+                self.npcs.delete(npc)
+            self.reply(p, 1)
+            if interrupted:
+                self.assertFalse(self.manager.sessions)
+        self.assertEqual((p.cur_x, p.cur_z), LANDING)
+        self.assertFalse(self.manager.npcs.members(p.private_area.id))
+
+    def test_optional_conversations_and_collect_do_not_start_a_fight(self):
+        p = self.p
+        self.bus.publish_unbound("session_engine_login", session=p)
+        high = self.npcs.spawn(HIGH_PRIESTESS, 2192, 3055, 0)
+        self.bus.publish("npc_op1", HIGH_PRIESTESS, session=p, npc=high)
+        for option in (-1, 1, -1, 2, -1):
+            self.reply(p, option)
+        self.assertIsNone(p.pending_chat)
+        npc = self.npcs.spawn(PRIESTESS, 2212, 3057, 0)
+        for kills in (0, 1):
+            p.zulrah_kills = kills
+            self.bus.publish("npc_op1", PRIESTESS, session=p, npc=npc)
+            for option in (-1, 2, -1, 3, -1, 4):
+                self.reply(p, option)
+            self.assertIsNone(p.pending_chat)
+        self.bus.publish("npc_op3", PRIESTESS, session=p, npc=npc)
+        self.assertEqual(p.pending_chat.component, dialogs.MESSAGEBOX_CONTINUE)
+        self.reply(p)
+        self.assertEqual(p.varps.get_varbit(SNAKEBOSS_INFO), 3)
+        self.assertFalse(self.manager.sessions)
+
+    def test_identical_tiles_isolate_boss_hazards_scroll_and_loot(self):
+        p, q = self.p, self.player()
+        a, b = self.board(p), self.board(q, BOAT, 2)
+        self.assertIsNot(a, b)
+        for player in (p, q):
+            player.cur_x -= 1
+        self.tick()
+        fight, other = (self.script.fights[area.id] for area in (a, b))
+        for player, own, foreign in ((p, fight, other), (q, other, fight)):
+            npc = own.npc
+            self.assertEqual((npc.cur_x, npc.cur_z), (2266, 3073))
+            encode_npc_info_for(player, self.npcs)
+            self.assertEqual(player.npc_info_state.high_res, [npc.index])
+            self.assertIsNone(visible_browser_npc(player, self.server, foreign.npc.index))
+        fight.cloud(2267, 3072)
+        fight.snakeling(2268, 3072)
+        add, = fight.snakelings.values()
+        self.assertIs(add.private_area, a)
+        tile = (2266, 3071, 0, zulrah_mechanics.CLOUD)
+        self.assertIsNotNone(a.loc_world.capture_loc(*tile))
+        for view in (b.loc_world, self.server.loc_world):
+            self.assertIsNone(view.capture_loc(*tile))
+        npc = fight.npc
+        npc.dead, npc.hp, npc.killer_ref = True, 0, ref(p)
+        process_deaths(self.server, self.server.combat_system.npc_combat, [p, q], [npc])
+        self.assertTrue(fight.closed)
+        self.assertFalse(other.closed)
+        self.assertIsNone(a.loc_world.capture_loc(*tile))
+        self.assertFalse(self.manager.npcs.members(a.id))
+        self.server.drop_table_registry.roll.assert_called_once_with(2042)
+        self.assertEqual(p.zulrah_kills, 1)
+        drop, = self.ground.find_at(p.cur_x, p.cur_z, area=a)
+        self.assertEqual((drop.obj_id, drop.count), (995, 10))
+        scroll = (p.cur_x + 1, p.cur_z + 1, 0, EXIT_SCROLL)
+        placed = a.loc_world.capture_loc(*scroll)
+        self.assertIsNotNone(placed)
+        for area in (b, None):
+            view = area.loc_world if area else self.server.loc_world
+            self.assertIsNone(view.capture_loc(*scroll))
+            self.assertFalse(self.ground.find_at(q.cur_x, q.cur_z, area=area))
+        self.manager.handle_logout(p)
+        self.assertFalse(placed.active)
+        self.assertFalse(self.ground.find_at(drop.x, drop.z, area=a))
+        self.assertTrue(self.manager.npcs.is_live(b, other.npc))
+
+    def test_logout_save_death_and_same_tile_reentry_cancel_retired_effects(self):
+        p = self.p
+        for op in (1, 2):
+            area = self.board(p, BOAT_MULTILOC, op)
+            save = p.to_save_dict()
+            self.assertEqual((save["cur_x"], save["cur_z"], save["cur_level"]), PIER)
+            p.cur_x -= 1
+            self.tick()
+            fight = self.script.fights[area.id]
+            fight.spit("clouds", (2268, 3072))
+            fight.spit("snakeling", (2267, 3072))
+            if op == 1:
+                player_death(p, p.combat)
+                finish_death(self.server, p, p.combat)
+                self.assertEqual((p.cur_x, p.cur_z), (3221, 3218))
+                telejump(p, *PIER)
+            else:
+                p.logged_in = False
+                self.tick()
+                self.assertEqual((p.cur_x, p.cur_z, p.cur_level), PIER)
+                p.logged_in = True
+            self.assertTrue(area.destroyed and fight.closed)
+            self.assertFalse(self.manager._scheduled or self.script.fights or self.npcs.npcs)
+        replacement = self.board(p, BOAT)
+        self.tick(70)
+        self.assertFalse(self.npcs.npcs or replacement.loc_world._changes or p.combat.incoming_hits)
+        self.manager.handle_logout(p)
+        self.assertEqual((p.cur_x, p.cur_z, p.cur_level), PIER)
+        self.assertFalse(self.manager.sessions or self.manager._scheduled)
+
+    def test_leaving_plane_before_first_step_cancels_spawn(self):
+        area = self.board(self.p)
+        telejump(self.p, 2268, 3072, 1)
+        with patch.object(self.manager.npcs, "spawn_at") as spawn:
+            self.tick()
+            spawn.assert_not_called()
+        self.assertTrue(area.destroyed)
+        self.assertFalse(self.script.fights or self.manager._scheduled)
+
+    def test_spawn_failure_recovers_at_pier(self):
+        area = self.board(self.p)
+        self.p.cur_x -= 1
+        with patch.object(self.manager.npcs, "spawn_at", return_value=None):
+            self.tick()
+        self.assertTrue(area.destroyed)
+        self.assertEqual((self.p.cur_x, self.p.cur_z, self.p.cur_level), PIER)
+        self.assertFalse(self.manager._scheduled or self.script.fights)
+
+    def test_interrupted_boarding_does_not_replace_another_jump(self):
+        def interrupt(player, **_):
+            telejump(player, 2200, 3056, 0)
+
+        self.bus.subscribe_unbound("instance_player_join", interrupt)
+        self.script.on_enter_object(self.p)
+        self.assertEqual(self.p.cur_x, 2200)
+        self.assertFalse(self.manager.sessions or self.manager._scheduled)
 
 
 class ZulrahRotationTest(unittest.TestCase):
@@ -221,16 +493,16 @@ class ZulrahRotationTest(unittest.TestCase):
         with ExitStack() as patches:
             shrine = Shrine(patches, 0)
             manager = shrine.manager
-            manager.entry_failure.return_value = None
-            manager.session_for_player.return_value = None
-            shrine.instance.is_expired = lambda tick: False
-            manager.sessions[shrine.instance.id] = shrine.instance
-            manager.schedule_in_region.side_effect = InstanceManager.schedule_in_region.__get__(manager)
-            manager.create.return_value = ("created", shrine.instance, (*LANDING, 0))
-            manager.npcs.spawn.return_value = shrine.npc
-            manager.finalize_entry = Mock(side_effect=lambda *_: setattr(
-                manager.session_for_player, "return_value", shrine.instance
-            ))
+            shrine.player.private_area = None
+            manager.session_for_player.side_effect = lambda p: p.private_area
+
+            def create(player, key, tick):
+                player.private_area = shrine.instance
+                return "created", shrine.instance, (*LANDING, 0)
+
+            manager.create.side_effect = create
+            manager.npcs.spawn_at.side_effect = None
+            manager.npcs.spawn_at.return_value = shrine.npc
 
             def telejump(player, x, z, level):
                 player.cur_x, player.cur_z, player.cur_level = x, z, level
@@ -242,11 +514,11 @@ class ZulrahRotationTest(unittest.TestCase):
             script.configure(Mock(), shrine.server)
             script.on_enter_object(shrine.player)
             shrine.step()
-            manager.npcs.spawn.assert_not_called()
+            manager.npcs.spawn_at.assert_not_called()
 
             shrine.player.cur_z += 1
             shrine.step()
-            manager.npcs.spawn.assert_called_once_with(
+            manager.npcs.spawn_at.assert_called_once_with(
                 shrine.instance, 2042, 2266, 3073
             )
             self.assertEqual(shrine.npc.anim_id, 5071)

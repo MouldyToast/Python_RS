@@ -62,7 +62,7 @@ def inv_add_or_drop(session, server, items, *, despawn_ticks=200):
             drops.append(server.ground_objs.add(
                 obj_id, count - added, session.cur_x, session.cur_z,
                 session.cur_level, receiver=session.username, tick=server.tick,
-                despawn_ticks=despawn_ticks, meta=meta))
+                despawn_ticks=despawn_ticks, meta=meta, area=getattr(session, "private_area", None)))
     if changed:
         inventory.inv_send(session, inv)
     return drops

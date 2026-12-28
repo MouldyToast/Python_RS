@@ -185,7 +185,7 @@ TELE_PLACES = {
     "the_inferno": (2270, 5344), "inferno": (2270, 5344),
     "prifddinas": (3264, 6064), "prif": (3264, 6064),
     "fort_collosseum": (1823, 3105), "collosseum": (1823, 3105),
-    "fight_cave": (2399, 5088), "fight": (2399, 5088),
+    "fight_cave": (2441, 5171), "fight": (2441, 5171),
     "vorkath": (2272, 4049), "vork": (2272, 4049),
     "nex": (2905, 5200),
     "gwd": (2875, 5310), "godwars": (2875, 5310),
@@ -307,6 +307,8 @@ def cmd_inst(session, server, args):
     rid = _int(args[0], "region_id") if args else 9033
     src_level = _int(args[1], "src_level") if len(args) >= 2 else 0
 
+    if src_level not in range(4):
+        raise CommandError("Source level must be between 0 and 3")
     region = mgr.allocate([rid], src_level=src_level)
 
     # Landing tile: known-good lever landing for the KBD lair,
@@ -319,7 +321,11 @@ def cmd_inst(session, server, args):
 
     session._debug_instance = region
     session._inst_return = (session.cur_x, session.cur_z, session.cur_level)
-    telejump(session, ix, iz, 0)
+    try:
+        telejump(session, ix, iz, src_level)
+    except Exception:
+        mgr.release_debug_copy(session)
+        raise
     _msg(session, f"Instance uid={region.uid} slot={region.slot} - "
                   f"jumped to ({ix}, {iz}).")
     logger.info(f"[{session.username}] ::inst region={rid} "
@@ -336,14 +342,12 @@ def cmd_instfree(session, server, args):
     x, z, level = getattr(session, "_inst_return", None) or \
         (session.spawn_x, session.spawn_z, session.spawn_level)
     telejump(session, x, z, level)
-    mgr.free(region)
-    session._debug_instance = None
-    session._inst_return = None
+    mgr.release_debug_copy(session)
     _msg(session, f"Instance uid={region.uid} freed.")
     logger.info(f"[{session.username}] ::instfree uid={region.uid}")
 
 
-@command("instleave", help="Leave and destroy your current instance")
+@command("instleave", help="Leave your current encounter")
 def cmd_instleave(session, server, args):
     mgr = getattr(server, "instance_manager", None)
     if mgr is None:
@@ -352,9 +356,7 @@ def cmd_instleave(session, server, args):
     if inst_session is None:
         raise CommandError("Not inside an instance")
     key = inst_session.key
-    x, z, level = mgr.leave(session, inst_session, server.tick)
-    from engine.game.movement import telejump
-    telejump(session, x, z, level)
+    mgr.exit(session, inst_session)
     _msg(session, f"Left instance ({key}).")
     logger.info(f"[{session.username}] ::instleave key={key}")
 
@@ -540,7 +542,7 @@ def cmd_obj(session, server, args):
     count = _int(args[1], "count") if len(args) > 1 else 1
     server.ground_objs.add(
         obj_id, count, session.cur_x, session.cur_z,
-        tick=server.tick, recipients=frozenset({session.username}))
+        tick=server.tick, recipients=frozenset({session.username}), area=session.private_area)
     _, by_id = _sym(server, "obj.sym")
     _msg(session, f"Dropped {count}x {by_id.get(obj_id, obj_id)} "
                   f"at ({session.cur_x}, {session.cur_z}).")
@@ -549,8 +551,7 @@ def cmd_obj(session, server, args):
 @command("delobj", help="Delete all ground items on your tile")
 def cmd_delobj(session, server, args):
     reg = server.ground_objs
-    objs = reg.find_at(session.cur_x, session.cur_z,
-                       getattr(session, "cur_level", 0))
+    objs = reg.find_at(session.cur_x, session.cur_z, session.cur_level, area=session.private_area)
     if not objs:
         raise CommandError("No ground items on this tile")
     for gobj in objs:
@@ -586,7 +587,11 @@ def cmd_npc(session, server, args):
         raise CommandError("NPC world not loaded")
     spawned = 0
     for _ in range(count):
-        spawned += world.spawn(npc_id, session.cur_x, session.cur_z, 0) is not None
+        if area := getattr(session, "private_area", None):
+            npc = server.instance_manager.npcs.spawn_at(area, npc_id, session.cur_x, session.cur_z)
+        else:
+            npc = world.spawn(npc_id, session.cur_x, session.cur_z, 0)
+        spawned += npc is not None
     _, by_id = _sym(server, "npc.sym")
     _msg(session, f"Spawned {spawned}x {by_id.get(npc_id, npc_id)} "
                   f"(picked up by NPC_INFO next tick).")

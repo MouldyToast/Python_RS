@@ -10,6 +10,7 @@ class Player:
     spawn_x: int = 3222
     spawn_z: int = 3218
     spawn_level: int = 0
+    private_area: object = None
     cur_level: int = 0
     cur_x: int = 3222
     cur_z: int = 3218
@@ -81,14 +82,19 @@ class Player:
         autocast = None
         if self.saved_autocast is not None:
             autocast = {k: list(v) for k, v in self.saved_autocast.items()}
+        # A live private area cannot survive a restart. Public visitors can
+        # share the same coordinates, so recovery must follow membership.
+        position = self.cur_x, self.cur_z, self.cur_level
+        if self.private_area is not None and self.private_area.spec.boundary(*position):
+            position = self.private_area.spec.exit_coord
         return {
             "username": self.username,
             "spawn_x": self.spawn_x,
             "spawn_z": self.spawn_z,
             "spawn_level": self.spawn_level,
-            "cur_x": self.cur_x,
-            "cur_z": self.cur_z,
-            "cur_level": self.cur_level,
+            "cur_x": position[0],
+            "cur_z": position[1],
+            "cur_level": position[2],
             "running": self.running,
             "hp": self.hp,
             "max_hp": self.max_hp,

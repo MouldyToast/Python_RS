@@ -115,7 +115,7 @@ class CombatBootTests(unittest.TestCase):
 
     def test_loot_before_despawn_and_event_no_fallback_on_miss(self):
         self.kill()
-        self.ground.add.assert_called_once_with(526, 1, 11, 12, level=0, recipients={"hero"})
+        self.ground.add.assert_called_once_with(526, 1, 11, 12, level=0, area=None, tick=100, recipients={"hero"})
         self.assertEqual(self.order, ["loot", "despawn", "death"])
         self.server.drop_table_registry.tables[42] = {"always": []}
         self.kill()
@@ -139,7 +139,7 @@ class CombatBootTests(unittest.TestCase):
         with patch.object(loot_delivery, "award_pet_item", return_value="inventory") as award:
             self.kill()
             award.assert_called_once_with(self.hero, self.server, pet)
-        self.ground.add.assert_called_once_with(995, 7, 11, 12, level=0, recipients={"hero"})
+        self.ground.add.assert_called_once_with(995, 7, 11, 12, level=0, area=None, tick=100, recipients={"hero"})
 
     def test_suppression_and_priority(self):
         hooks = self.server.npc_death_hooks

@@ -167,14 +167,14 @@ class GameServer(WorldState):
         load_npc_spawns(self.npc_world)
 
         from api.instances.instance_manager import InstanceManager
-        self.instance_manager = InstanceManager(self.instance_regions, self)
+        self.instance_manager = InstanceManager(self)
 
         # Ground item registry [OR: ObjRegistry/ObjRepository] —
         # server-side state for items on the ground + the OBJ_ADD/
         # OBJ_DEL wire. Before script startup so api/obj_plugin/obj_take.py
         # can read server.ground_objs at startup.
         from engine.game.ground_obj import GroundObjRegistry
-        self.ground_objs = GroundObjRegistry()
+        self.ground_objs = GroundObjRegistry(self.obj_types)
         self.instance_regions.ground_objs = self.ground_objs
 
         # World multiway (multi-combat) areas — polygon index from

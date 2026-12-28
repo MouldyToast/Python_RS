@@ -89,6 +89,28 @@ class CollisionFlagMap:
         except OverflowError:
             self.set(x, z, level, zone[ti] | mask)
 
+    def merge_zone(self, x, z, level, flags):
+        """Stamp a template by value, preserving any walls across the zone edge."""
+        index = self._zone_index(x, z, level)
+        existing = self._zones.get(index)
+        if existing is None:
+            self._zones[index] = flags[:]
+        else:
+            for i, mask in enumerate(flags):
+                existing[i] |= mask
+
+    def rotated_terrain(self, x, z, level, mask, rotation, rotate):
+        """Snapshot only terrain, with no directional loc flags or occupancy."""
+        source = self._zones.get(self._zone_index(x, z, level))
+        if source is None:
+            return None
+        flags = self._EMPTY_ZONE[:]
+        for i, value in enumerate(source):
+            if value & mask:
+                rx, rz = rotate(i & 7, i >> 3, rotation)
+                flags[self._tile_index(rx, rz)] = value & mask
+        return flags
+
     def merge_static(self, staged):
         """Consume private static zones on the coordinator, leaving occupancy alone.
 
@@ -135,3 +157,29 @@ class CollisionFlagMap:
     @property
     def zone_count(self):
         return len(self._zones)
+
+
+class PrivateCollision(CollisionFlagMap):
+    """Sparse private clipping. Only the first write inherits the real tile's flags."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base = base
+        self.clips = {}
+
+    def get_static(self, x, z, level):
+        mask = self.clips.get((x, z, level))
+        if mask is not None:
+            return mask
+        return self.base.get_static(x, z, level) if self.base is not None else 0
+
+    def set(self, x, z, level, mask):
+        self.clips[x, z, level] = mask
+
+    def add(self, x, z, level, mask):
+        self.set(x, z, level, self.get_static(x, z, level) | mask)
+
+
+def collision_for(actor, base):
+    area = getattr(actor, "private_area", None)
+    return area.loc_world.collision if area is not None else base

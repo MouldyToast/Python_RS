@@ -6,6 +6,7 @@ from engine.game.npc_world import npcs_in_range
 
 @dataclass(frozen=True, slots=True)
 class NpcUpdate:
+    private_area: object
     index: int
     type_id: int
     life_id: tuple[object, int]
@@ -38,7 +39,7 @@ class NpcUpdateSnapshot:
     def __init__(self, npcs, zone_index):
         self._npcs = MappingProxyType({
             idx: NpcUpdate(
-                index=idx, type_id=npc.type_id, life_id=npc.life_id,
+                private_area=npc.private_area, index=idx, type_id=npc.type_id, life_id=npc.life_id,
                 cur_x=npc.cur_x, cur_z=npc.cur_z,
                 last_direction=npc.last_direction, moved=npc.moved, move_dir=npc.move_dir,
                 visible_ops=npc.visible_ops, say_text=npc.say_text, face_index=npc.face_index,
@@ -58,5 +59,5 @@ class NpcUpdateSnapshot:
     def get(self, index):
         return self._npcs.get(index)
 
-    def npcs_in_range(self, x, z, level, distance):
-        return npcs_in_range(self._npcs, self._zone_index, x, z, level, distance)
+    def npcs_in_range(self, x, z, level, distance, *, area=None):
+        return npcs_in_range(self._npcs, self._zone_index, x, z, level, distance, area)

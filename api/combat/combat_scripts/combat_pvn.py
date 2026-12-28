@@ -10,6 +10,8 @@ __all__ = [
     "swing_ranged",
 ]
 
+from engine.routefinder.collision_map import collision_for
+from engine.world import same_area
 import logging
 import random
 
@@ -80,6 +82,11 @@ MSG_STAFF_UNREGISTERED = "Your staff fails to respond."
 
 
 def _select_target(npc_combat, session, npc, tick, spell=None):
+    if not same_area(session, npc):
+        return False
+    area = getattr(session, "private_area", None)
+    if area and area.spec.can_attack and not area.spec.can_attack(session, npc):
+        return False
     combat = session.combat
     if not in_multiway(session):
         conflict = single_combat_conflict(session, npc, tick)
@@ -100,7 +107,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                         interaction=None, **_):
     npc = info["npc"]
     st = session.combat
-    if getattr(npc, "dead", False) or st.dying_ticks >= 0:
+    if not same_area(session, npc) or getattr(npc, "dead", False) or st.dying_ticks >= 0:
         return
     if st.target_index != npc.index and not _select_target(npc_combat, session, npc, tick):
         return
@@ -123,7 +130,7 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
 
     size = npc.size
     px, pz = session.cur_x, session.cur_z
-    collision = server.npc_world.collision
+    collision = collision_for(npc, server.npc_world.collision)
     if bounds_collide(px, pz, npc.cur_x, npc.cur_z, 1, 1, size, size):
         step_away(session, collision)
         if interaction is not None:
@@ -190,6 +197,9 @@ def handle_attack_click(npc_combat, equipment, autocast_slot_to_child,
                 equip_ctx = getattr(combat_system, "equip_ctx", None)
                 ok = _swing(equipment, npc_combat, session, st, npc, tick, equip_ctx=equip_ctx)
 
+    area = getattr(session, "private_area", None)
+    if ok and area is not None and area.on_attack is not None:
+        area.on_attack(session, npc, tick)
     if not ok:
         st.cast_spell = None
         st.target_index = None

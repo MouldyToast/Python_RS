@@ -1,5 +1,7 @@
 """Dispatch decoded world interactions to gameplay handlers."""
 
+from engine.game.loc_world import locs_for
+from engine.world import same_area
 import logging
 
 from api.player.actions import cancel_approach, clear_pending_action, replace_action
@@ -73,7 +75,7 @@ class InteractionDispatcher:
         if kind == "npc" and op != "examine":
             npc = self.npc_world.get(info["index"])
             observer = getattr(session, "npc_info_state", None)
-            if npc is None or (observer is not None and not observer.tracks(npc)):
+            if npc is None or not same_area(session, npc) or (observer is not None and not observer.tracks(npc)):
                 return True
             info["npc"] = npc
         if kind == "npc" and op == "t":
@@ -185,7 +187,7 @@ class InteractionDispatcher:
         """Bind queued validation to the placement behind the clicked loc."""
         from engine.game.loc_world import _lookup_loc
 
-        world = getattr(self, "loc_world", None)
+        world = locs_for(session, getattr(self, "loc_world", None))
         if world is None:
             return None
 
@@ -200,6 +202,8 @@ class InteractionDispatcher:
             placed_id = base_id
             shape, _ = _lookup_loc(world, x, z, level, placed_id)
         if shape is None:
+            if getattr(session, "private_area", None) is not None:
+                return lambda: False
             # Some client-visible locs have no entry in the loaded placement index.
             return None
 
@@ -221,12 +225,12 @@ class InteractionDispatcher:
         loc_is_present = target_is_present = None
         if kind == "obj" and self.ground_objs is not None:
             registry = self.ground_objs
-            target = registry.find_visible(info["id"], info["x"], info["z"], session.cur_level, session.username)
+            target = registry.find_visible(info["id"], info["x"], info["z"], session.cur_level, session.username, area=getattr(session, "private_area", None))
             info["ground_obj"] = target
             if target is not None:
                 def target_is_present():
-                    return registry.is_visible(target, session.cur_level, session.username)
-            elif targeted_obj:
+                    return registry.is_visible(target, session.cur_level, session.username, area=getattr(session, "private_area", None))
+            elif targeted_obj or getattr(session, "private_area", None) is not None:
                 clear_pending_action(session, self.bus)
                 clear_route(session)
                 return
@@ -255,7 +259,7 @@ class InteractionDispatcher:
                 self._variant_parents = variant_parents
             candidates = variant_parents.get(info["id"], set())
             if candidates:
-                world = getattr(self, "loc_world", None)
+                world = locs_for(session, getattr(self, "loc_world", None))
                 level = self._loc_target_level(session, info["x"])
                 def placed(loc_id):
                     return world is not None and world.live_loc_is(
@@ -313,7 +317,7 @@ class InteractionDispatcher:
                 and self.loc_world is not None):
             from engine.game.loc_world import _lookup_loc
             placed_shape, placed_angle = _lookup_loc(
-                self.loc_world, info["x"], info["z"],
+                locs_for(session, self.loc_world), info["x"], info["z"],
                 session.cur_level, info.get("base_id", info["id"]))
             if placed_shape is not None:
                 loc_shape, loc_angle = placed_shape, placed_angle
@@ -364,11 +368,13 @@ class InteractionDispatcher:
         if bus_event is not None:
             if kind == "loc":
                 loc_is_present = self._loc_presence_check(session, info)
+                area = getattr(session, "private_area", None)
                 context = action_position(session)[2:]
                 check_item = op == "t" and info.get("component") == INVENTORY_COMPONENT
 
                 def target_is_present():
-                    return (action_position(session)[2:] == context
+                    return (getattr(session, "private_area", None) is area
+                            and action_position(session)[2:] == context
                             and (loc_is_present is None or loc_is_present())
                             and (not check_item or inventory_source_matches(session, info)))
 

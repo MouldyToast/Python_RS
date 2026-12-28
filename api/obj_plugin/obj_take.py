@@ -10,7 +10,7 @@ MSG_INVSPACE = "You don't have enough inventory space to hold that item."
 
 
 def prepare_take(server, session, obj):
-    if obj is None or not server.ground_objs.is_visible(obj, session.cur_level, session.username):
+    if obj is None or not server.ground_objs.is_visible(obj, session.cur_level, session.username, area=getattr(session, "private_area", None)):
         _msg(session, MSG_TAKEN)
         return None
 

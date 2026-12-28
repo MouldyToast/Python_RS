@@ -6,6 +6,7 @@ from functools import partial
 from api.config import refs
 from engine.events.event_bus import PluginScript
 from engine.game.movement import telejump
+from engine.game.loc_world import _send_loc_add_to, _send_loc_del_to
 from api.account.character.persistence_registry import PersistenceSegment
 from api.instances.instance_region import (
     get_region_manager, in_instance_area, rotate_zone_local,
@@ -27,6 +28,7 @@ from api.stats.stats import (
 )
 from engine.game.inv import _get_inv, inv_count, inv_remove, inv_send
 from engine.map.zone_loc_map import zone_items
+from engine.game.zone_updates import zone_key
 
 from content.skills.construction.rooms import portal_nexus
 from content.skills.construction.construction_defs import (
@@ -86,10 +88,9 @@ _POH_DOOR_TOGGLE = {
     for current, replacement in ((closed, opened), (opened, closed))
 }
 
-# Zenyte roomPreview filter: on planes above the dungeon only locs
-# carrying a "Build" op are previewed.  We approximate that with the
-# rev-239-verified hotspot universe (furniture spaces + door + window
-# hotspots) rather than parsing loc op strings.
+# Preview walls replace door hotspots for this observer only.
+PREVIEW_WALL = 15452  # poh_preview_wall
+HOUSE_ZONES = 13
 PREVIEW_LOCS = frozenset(HOTSPOT_TO_SPACE) | DOOR_HOTSPOTS | {
     WINDOW_HOTSPOT}
 
@@ -113,20 +114,25 @@ WATERING_CANS = (5331, 5333, 5334, 5335, 5336, 5337, 5338, 5339, 5340)
 NAIL_BEND = {nid: max(i * 10, 5) for i, nid in enumerate(NAILS)}
 
 
+def _across_door(x, z, angle):
+    """Move a leaf across its room boundary and turn it around the outer hinge."""
+    room_x, room_z = x & 7, z & 7
+    if room_z in (0, 7):
+        nx, nz = x, z + (1 if room_z == 7 else -1)
+        closed = 3 if room_z == 0 else 1
+        opened = 0 if room_x == 3 else 2
+    else:
+        nx, nz = x + (1 if room_x == 7 else -1), z
+        closed = 0 if room_x == 0 else 2
+        opened = 3 if room_z == 3 else 1
+    return nx, nz, opened if angle == closed else (closed + 2) % 4
+
+
 def _toggle_house_door_half(world, x, z, level):
     for loc_id, shape, angle in world.dynamic_locs_at(x, z, level):
         if loc_id not in _POH_DOOR_TOGGLE:
             continue
-        room_x, room_z = x & 7, z & 7
-        if room_z in (0, 7):
-            next_x, next_z = x, z + (1 if room_z == 7 else -1)
-            closed_angle = 3 if room_z == 0 else 1
-            open_angle = 0 if room_x == 3 else 2
-        else:
-            next_x, next_z = x + (1 if room_x == 7 else -1), z
-            closed_angle = 0 if room_x == 0 else 2
-            open_angle = 3 if room_z == 3 else 1
-        next_angle = open_angle if angle == closed_angle else (closed_angle + 2) % 4
+        next_x, next_z, next_angle = _across_door(x, z, angle)
         world.swap_loc(x, z, level, loc_id, shape, angle, _POH_DOOR_TOGGLE[loc_id],
                        next_x, next_z, to_angle=next_angle)
         return
@@ -281,8 +287,8 @@ def _default_rooms():
 
 
 class ActiveHouse:
-    __slots__ = ("owner", "house", "region", "yard", "off",
-                 "pending_load", "portal_tile",
+    __slots__ = ("owner", "house", "region", "yard", "off", "yard_x", "yard_z",
+                 "pending_load", "portal_tile", "door_sites",
                  "nexus_tile", "amulet_xeric", "amulet_digsite")
 
     def __init__(self, owner, house, region, yard, off):
@@ -291,6 +297,10 @@ class ActiveHouse:
         self.region = region
         self.yard = yard
         self.off = off
+        # Saved room coordinates refer to the original ten-cell grid.
+        self.yard_x = region.base_x + ((region.width_tiles // 8 - yard) // 2) * 8
+        self.yard_z = region.base_z + ((region.length_tiles // 8 - yard) // 2) * 8
+        self.door_sites = {}
         self.pending_load = True
         self.portal_tile = None      # world (x, z, level) of exit portal
         self.nexus_tile = None       # (x, z, level, loc_id, shape, angle)
@@ -474,7 +484,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         off = (10 - yard) // 2
 
         placements = self._build_placements(house, yard, off)
-        region = mgr.allocate_zoned(placements, yard, yard)
+        region = mgr.allocate_zoned(placements, HOUSE_ZONES, HOUSE_ZONES)
 
         active = ActiveHouse(session.username, house, region, yard, off)
         session.poh_active = active
@@ -487,13 +497,12 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
 
         if spawn is not None:
             gx, gz, lx, lz, plane = spawn
-            tx = region.base_x + ((gx - off) << 3) + lx
-            tz = region.base_z + ((gz - off) << 3) + lz
+            tx = active.yard_x + ((gx - off) << 3) + lx
+            tz = active.yard_z + ((gz - off) << 3) + lz
         else:
             cx, cz = CENTER_BY_YARD[yard]
-            tx, tz, plane = region.base_x + cx, region.base_z + cz, 1
+            tx, tz, plane = active.yard_x + cx, active.yard_z + cz, 1
         telejump(session, tx, tz, plane)
-        session.build_center_x = session.build_center_z = 0
         return True
 
     def leave_house(self, session, *, outside=False, **_):
@@ -582,9 +591,36 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         house.doors_option = opt
         session.varps.set_varbit(VARBIT_DOORS_OPTION, opt)
         if not house.build_mode:
-            spawn = self._relational_spawn(session, active)
             if_close_modals(session)
-            self.enter_house(session, False, spawn=spawn)
+            self._refresh_doors(active)
+
+    def _refresh_doors(self, active):
+        """One pair per shared edge. Remove both positions before placing either leaf."""
+        world = self.server.loc_world
+        style = STYLES[active.house.style]
+        for (x, z, level), (_, angle, side) in active.door_sites.items():
+            nx, nz, _ = _across_door(x, z, angle)
+            # Manual clicks may have moved a leaf since the last setting.
+            for tx, tz in ((x, z), (nx, nz)):
+                for loc_id, live_shape, live_angle in world.dynamic_locs_at(tx, tz, level):
+                    if loc_id in _POH_DOOR_TOGGLE:
+                        world.remove_loc(tx, tz, level, loc_id, live_shape, live_angle)
+                for pair in (style[_STYLE_DOORS_CLOSED], style[_STYLE_DOORS_OPEN]):
+                    world.loc_angles.pop((tx, tz, level, pair[side]), None)
+        self._place_doors(active)
+
+    def _place_doors(self, active):
+        mode = active.house.doors_option
+        if mode == 2:
+            return
+        world = self.server.loc_world
+        style = STYLES[active.house.style]
+        pair = style[_STYLE_DOORS_OPEN if mode else _STYLE_DOORS_CLOSED]
+        for (x, z, level), (shape, angle, side) in active.door_sites.items():
+            if mode:
+                x, z, angle = _across_door(x, z, angle)
+            world.place_loc(x, z, level, pair[side], shape, angle)
+            world.loc_angles[x, z, level, pair[side]] = shape, angle
 
     def _poh_door_click(self, session, info, operate):
         if getattr(session, "poh_active", None) is None:
@@ -605,23 +641,23 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         _synth_sound(session, 62)
 
     def _build_placements(self, house, yard, off):
-        """(dest_dx, dest_dz, dest_level, src_zx, src_zz, src_level,
-        rot) list for allocate_zoned — Zenyte createLandscape +
-        createRooms + addRoof."""
+        """Centre the saved yard inside the four-plane root palette."""
         style = STYLES[house.style]
         bank_dx = 8 if style[_STYLE_BANK] else 0
         src_lvl = style[_STYLE_SRC_LEVEL]
-        land_lvl = 2 if house.style == 2 else 3 if house.style == 3 else 0
-
-        land_zx, land_zz = ROOMS["LAND"]["chunk"]
-        dung_zx, dung_zz = ROOMS["DUNGEON_LAND"]["chunk"]
+        margin = (HOUSE_ZONES - yard) // 2
         roofs = ROOMS["ROOFS_B" if bank_dx else "ROOFS_A"]["chunk"]
 
         plc = {}
-        for ax in range(yard):
-            for az in range(yard):
-                plc[(ax, az, 0)] = (dung_zx, dung_zz, land_lvl, 0)
-                plc[(ax, az, 1)] = (land_zx, land_zz, land_lvl, 0)
+        for ax in range(-1, min(yard + 1, 9)):
+            for az in range(-1, min(yard + 1, 9)):
+                # Upper doorways must face a blocked blank, including the ring.
+                for plane in (2, 3):
+                    plc[ax, az, plane] = (236 + bank_dx, 881, src_lvl, 0)
+                if 0 <= ax < yard and 0 <= az < yard:
+                    for plane, kind in enumerate(("DUNGEON_LAND", "LAND")):
+                        x, z = ROOMS[kind]["chunk"]
+                        plc[ax, az, plane] = (x + bank_dx, z, src_lvl, 0)
 
         in_yard = []
         for room in house.rooms:
@@ -645,7 +681,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             plc[(ax, az, room.plane + 1)] = (
                 roofs[0], roofs[1], src_lvl, room.rot & 3)
 
-        return [(dx, dz, lvl, szx, szz, slvl, rot)
+        return [(dx + margin, dz + margin, lvl, szx, szz, slvl, rot)
                 for (dx, dz, lvl), (szx, szz, slvl, rot)
                 in sorted(plc.items())]
 
@@ -702,7 +738,6 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         # removed.
         stripped = 0
         if not house.build_mode:
-            doors_opt = house.doors_option
             wall = style[_STYLE_WALL]
             for room in house.rooms:
                 tiles = self._room_tiles(active, room)
@@ -710,27 +745,13 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                     if loc_id not in PREVIEW_LOCS:
                         continue
                     if loc_id in DOOR_HOTSPOTS:
-                        if doors_opt == 2 \
-                                or room.kind in OPEN_AIR_ROOMS:
-                            # No doors, or open-air room (no walls)
-                            # — strip hotspot.  Zenyte addDoors skips
-                            # GARDEN/FORMAL_GARDEN/SUPERIOR_GARDEN/
-                            # MENAGERIE_OUTDOORS entirely.
-                            loc_world.remove_loc(x, z, room.plane,
-                                                 loc_id, shape, angle)
-                            la.pop((x, z, room.plane, loc_id), None)
-                        else:
-                            pair = style[_STYLE_DOORS_CLOSED] \
-                                if doors_opt == 0 \
-                                else style[_STYLE_DOORS_OPEN]
-                            side = 0 if loc_id in DOOR_LEFT else 1
-                            door = pair[side]
-                            loc_world.swap_loc(x, z, room.plane,
-                                               loc_id, shape, angle,
-                                               door)
-                            la.pop((x, z, room.plane, loc_id), None)
-                            la[(x, z, room.plane, door)] = \
-                                (shape, angle)
+                        loc_world.remove_loc(x, z, room.plane, loc_id, shape, angle)
+                        la.pop((x, z, room.plane, loc_id), None)
+                        if room.kind not in OPEN_AIR_ROOMS:
+                            nx, nz, _ = _across_door(x, z, angle)
+                            if (nx, nz, room.plane) not in active.door_sites:
+                                side = 0 if loc_id in DOOR_LEFT else 1
+                                active.door_sites[x, z, room.plane] = shape, angle, side
                     elif loc_id in WINDOW_SPACE_HOTSPOTS:
                         # Chapel "Window space" → style wall (Zenyte
                         # removeHotspot).
@@ -744,6 +765,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
                                              loc_id, shape, angle)
                         la.pop((x, z, room.plane, loc_id), None)
                     stripped += 1
+            self._place_doors(active)
 
         if swapped or win_swapped or stripped:
             logger.info(f"house fill: {swapped} swap(s), "
@@ -756,8 +778,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         zone at its plane — the live scan the fill / build / remove
         passes share (Zenyte refreshObjectsInChunk)."""
         loc_world = self.server.loc_world
-        x0 = active.region.base_x + ((room.grid_x - active.off) << 3)
-        z0 = active.region.base_z + ((room.grid_z - active.off) << 3)
+        x0 = active.yard_x + ((room.grid_x - active.off) << 3)
+        z0 = active.yard_z + ((room.grid_z - active.off) << 3)
         items = zone_items(loc_world.loc_angles, x0 >> 3, z0 >> 3, room.plane)
         return [(x, z, loc_id, shape, angle)
                 for (x, z, _, loc_id), (shape, angle) in items]
@@ -852,8 +874,8 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         return n
 
     def _relational_spawn(self, session, active):
-        gx = ((session.cur_x - active.region.base_x) >> 3) + active.off
-        gz = ((session.cur_z - active.region.base_z) >> 3) + active.off
+        gx = ((session.cur_x - active.yard_x) >> 3) + active.off
+        gz = ((session.cur_z - active.yard_z) >> 3) + active.off
         return (gx, gz, session.cur_x & 7, session.cur_z & 7,
                 session.cur_level)
 
@@ -952,83 +974,43 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         return [(x - sx0, z - sz0, loc_id, shape, angle)
                 for (x, z, _, loc_id), (shape, angle) in items]
 
-    def _preview_place(self, active, st, session=None):
-        """Place the candidate room's template locs at the target cell
-        (Zenyte roomPreview place pass): floor decor (shape 22) never
-        previews; above the dungeon only the hotspot universe does."""
-        loader = self.server.map_loader
-        lw = self.server.loc_world
+    def _preview_place(self, active, st, session):
+        """Only the viewer sees a preview. Keep floor and collision committed."""
         plane, rot = st["plane"], st["rot"]
-        dx0 = active.region.base_x + ((st["gx"] - active.off) << 3)
-        dz0 = active.region.base_z + ((st["gz"] - active.off) << 3)
-        keys = st["placed_keys"]
-        for lx, lz, loc_id, shape, angle in \
-                self._template_locs(active.house, st["kind"]):
-            if shape == 22:
+        dx0 = active.yard_x + ((st["gx"] - active.off) << 3)
+        dz0 = active.yard_z + ((st["gz"] - active.off) << 3)
+        if plane == 0:
+            # The basement filler contains solid models above the floor. Hide
+            # these for this viewer only. Keep the actual blocking tiles intact.
+            for lx, lz, _, shape, angle in self._template_locs(active.house, "DUNGEON_LAND"):
+                if shape == 10:
+                    _send_loc_del_to(session, dx0 + lx, dz0 + lz, plane, shape, angle)
+                    st["filler_zone"] = zone_key(dx0, dz0, plane)
+        for lx, lz, loc_id, shape, angle in self._template_locs(active.house, st["kind"]):
+            door = loc_id in DOOR_HOTSPOTS
+            if shape == 22 or not (door or loc_id in HOTSPOT_TO_SPACE):
                 continue
-            if plane != 0 and loc_id not in PREVIEW_LOCS:
-                continue
-            lt = loader._get_loc_type(loc_id)
-            w, l = lt["width"], lt["length"]
+            lt = self.server.map_loader._get_loc_type(loc_id)
+            w, length = lt["width"], lt["length"]
             if angle & 1:
-                w, l = l, w
-            rx, rz = rotate_zone_local(lx, lz, rot, w, l)
-            nx, nz = dx0 + rx, dz0 + rz
-            na = (angle + rot) & 3
-            lw.place_loc(nx, nz, plane, loc_id, shape, na)
-            keys.append((nx, nz, plane, loc_id, shape, na))
+                w, length = length, w
+            rx, rz = rotate_zone_local(lx, lz, rot, w, length)
+            angle = (angle + rot) & 3
+            if door:
+                loc_id, shape = PREVIEW_WALL, 0
+                angle = 0 if rx == 0 else 1 if rz == 7 else 2 if rx == 7 else 3
+            x, z = dx0 + rx, dz0 + rz
+            _send_loc_add_to(session, loc_id, x, z, plane, shape, angle)
+            st["placed_keys"].append((x, z, plane, shape, angle))
 
-        # Dungeon preview roof fix: swap the zone-copy entry at plane 0
-        # from DUNGEON_LAND to the room template.  The room template's
-        # terrain has TILE_REMOVE_ROOFS flags that tell the client to
-        # hide the roof above.  A build_center reset forces the client
-        # to re-fetch zone data via REBUILD_REGION_V2.
-        if plane == 0 and session is not None:
-            mgr = get_region_manager()
-            if mgr is not None:
-                style = STYLES[active.house.style]
-                szx, szz = ROOMS[st["kind"]]["chunk"]
-                if style[_STYLE_BANK]:
-                    szx += 8
-                slvl = style[_STYLE_SRC_LEVEL]
-                dzx = (active.region.base_x >> 3) + (st["gx"] - active.off)
-                dzz = (active.region.base_z >> 3) + (st["gz"] - active.off)
-                key = (dzx, dzz, 0)
-                if "zone_swap" not in st:
-                    st["zone_swap"] = mgr._zone_copy.get(key)
-                mgr._zone_copy[key] = (szx, szz, slvl, rot)
-                session.build_center_x = 0
-                session.build_center_z = 0
-
-    def _preview_unplace(self, active, st, session=None):
-        """Reverse of _preview_place, residue-free: remove_loc sends
-        the zone LOC_DEL and untoggles collision, then the deleted
-        marker it leaves in _changes is popped so nothing lingers to
-        replay.  (A rect purge can't be used here — a 1-tile rotation
-        bleed margin would clobber a neighbouring room's fill entries.
-        Internal-access precedent: instance_region uses
-        loader._get_loc_type the same way.)"""
-        lw = self.server.loc_world
-        for nx, nz, plane, loc_id, shape, na in st["placed_keys"]:
-            lw.remove_loc(nx, nz, plane, loc_id, shape, na)
-            layer = lw._shape_to_layer(shape)
-            lw._changes.pop((nx, nz, plane, layer), None)
-        st["placed_keys"] = []
-
-        # Restore the zone-copy entry swapped during dungeon preview.
-        if "zone_swap" in st and session is not None:
-            mgr = get_region_manager()
-            if mgr is not None:
-                dzx = (active.region.base_x >> 3) + (st["gx"] - active.off)
-                dzz = (active.region.base_z >> 3) + (st["gz"] - active.off)
-                key = (dzx, dzz, 0)
-                old = st.pop("zone_swap")
-                if old is not None:
-                    mgr._zone_copy[key] = old
-                else:
-                    mgr._zone_copy.pop(key, None)
-                session.build_center_x = 0
-                session.build_center_z = 0
+    def _preview_unplace(self, active, st, session):
+        filler = st.pop("filler_zone", None)
+        for key in st["placed_keys"]:
+            if filler is None or zone_key(*key[:3]) != filler:
+                _send_loc_del_to(session, *key)
+        if filler is not None:
+            self.server.zone_processor.replay_zone(session, filler, self.server.tick)
+        st["placed_keys"].clear()
 
     def _can_build_room(self, session, kind):
         room_def = ROOMS[kind]
@@ -1186,9 +1168,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         if not active.house.build_mode:
             mes(session, "You can only do that in building mode.")
             return
-        gx = ((session.cur_x - active.region.base_x) >> 3) + active.off
-        gz = ((session.cur_z - active.region.base_z) >> 3) + active.off
-
+        gx, gz, *_ = self._relational_spawn(session, active)
         below = active.house.room_at(gx, gz, 0)
         if below is None:
             mes(session, "You haven't built anything under here!")
@@ -1401,7 +1381,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
             self._release_house(session, active)
             return
         if (active.pending_load and getattr(session, "browser_client", False)
-                and active.region.contains(session.build_center_x, session.build_center_z)):
+                and getattr(session, "root_scene", None) == (None, active.region.uid, True, True)):
             self._on_map_built(session)
 
     def _hammer_swing(self, session, task):

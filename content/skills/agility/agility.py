@@ -181,7 +181,7 @@ class AgilityPlugin(SkillPlugin):
             if arrived and (present is None or present()):
                 self._finish(player, ob, captured, success, over)
 
-        run_movement(session, duration, start, finish)
+        run_movement(session, duration, start, finish, release_animation=True)
 
     def _finish(self, session, ob, captured, success, over):
         if ob.end_script:

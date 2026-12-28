@@ -15,7 +15,7 @@ def format_duration(ticks):
 
 
 def tracks_kill_time(session):
-    return (not session.is_server_owned and session.spec.record_kill_time
+    return (session.spec.record_kill_time
             and session.spec.max_players <= INSTANCE_KILL_TIMER_MAX_PLAYERS)
 
 

@@ -17,6 +17,7 @@ test("terrain cache keys track mesh inputs and canonicalize map ordering", async
     }));
     for (const change of [
         { level: 1 },
+        { hdMaterials: true },
         { scene: { ...input.scene, planes: [{ locations: [[16, 2, 3]] }] } },
         { heights: new Map([["50,51", { planes: [{ heights: [0, 5] }] }]]) },
         { layers: new Map([[3, 0], [2, 1]]) },
@@ -33,7 +34,7 @@ test("terrain cache is optional when IndexedDB is unavailable", async () => {
 });
 
 test("only ordinary cache-backed squares use the coordinate key", () => {
-    assert.equal(cacheKey({square: [50, 50]}), `square:${gameCache.revision}:${gameCache.cache}:v11:50,50`);
+    assert.equal(cacheKey({square: [50, 50]}), `square:${gameCache.revision}:${gameCache.cache}:v12:50,50`);
     assert.notEqual(cacheKey({square: [50, 50]}), cacheKey({square: [50, 51]}));
     for (const input of [{url: "/scene/export.json"}, {square: [50, 50], embedTextures: true},
         {square: [50, 256]}, {square: [50, 50.5]}, {square: "50"}]) {
@@ -59,6 +60,7 @@ test("ordinary geometry keys identify the source squares and resolved rendering 
         {source: {...input.source, variantKey: "[101,100]"}},
         {scene: {...input.scene, smoothTerrain: true}},
         {level: 1},
+        {hdMaterials: true},
         {textureSize: 128},
         {layers: new Map([[3, 0], [2, 1]])},
         {scrollingLayers: new Set([3])},
@@ -213,4 +215,32 @@ test("storage write aborts during admission, quota failures remain nonfatal and 
     blocked.result = {close(){ closed++; }};
     blocked.onsuccess();
     assert.equal(closed,1);
+});
+
+test("old transformed animation tracks miss on restore but their static fragments remain reusable", async t => {
+    const request = result => {
+        const req = {result};
+        queueMicrotask(() => req.onsuccess());
+        return req;
+    };
+    const key = "completed:243:2796:v1:fixture";
+    let entry = {data: {sceneryTracks: [{key: "12,1,2,10,0,0,42,,0", locsAnimated: [{id: 12}]}]}};
+    const db = {transaction: () => ({
+        objectStore: name => name === "meshes" ? {
+            get: () => request(structuredClone(entry)),
+            put: value => { entry = structuredClone(value); },
+        } : {put() {}, getAllKeys: () => request([]), count: () => request(1)},
+        set oncomplete(done) { queueMicrotask(done); },
+    })};
+    globalThis.IDBKeyRange = {bound: () => ({})};
+    t.after(() => { delete globalThis.IDBKeyRange; });
+    const cache = createMapSquareCache({open: () => request(db)});
+    assert.deepEqual(await cache.readSquare(key), entry);
+    entry.data.sceneryTracks[0].locsAnimated[0].id = 1;
+    entry.resolvedContours = true; // Previous format sampled the full slope for opcode 81.
+    assert.equal(await cache.readSquare(key), undefined);
+    assert.deepEqual(await cache.readSquare(key, true), entry);
+    const current = {data: {...entry.data, sceneryTracks: [{...entry.data.sceneryTracks[0], offset: [2, 1, 3]}]}};
+    await cache.writeSquare(key, current);
+    assert.deepEqual((await cache.readSquare(key)).data, current.data);
 });

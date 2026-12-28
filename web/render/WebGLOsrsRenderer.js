@@ -4,9 +4,11 @@ import { getWorldEntityMovement, pickSeaPoint, projectDeckToWorld } from "./rend
 import { applyWorldEntityLoc, clearWorldEntityLocs, loadWorldEntityScene, scheduleWorldEntityLocRebuild } from "./render/worldEntity.js";
 import { disposeStartup, initCache } from "./render/init/cache.js";
 import { initOverlays } from "./render/init/overlays.js";
-import { clearLocUpdates, getLocUpdates, onLocAddChange } from "./render/locs.js";
+import { clearLocUpdates, getLocUpdates, onLocAddChange, scheduleLocGeometryUpdate } from "./render/locs.js";
+import { getMinimapIcons } from "./render/map.js";
+import { clearMinimapIconsForMap, registerMinimapData } from "./render/minimap.js";
 import { scheduleInstanceLocRebuild } from "./render/instance.js";
-import { scheduleLocReload, onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
+import { onLocAnim, onLocAnimationReady, onLocDel } from "./render/locs2.js";
 import { SceneRaycaster } from "../game/scene/SceneRaycaster.js";
 import { checkInteractions } from "./render/interact/check.js";
 import { computeTileAt, screenToRay } from "./render/interact/menu2.js";
@@ -16,6 +18,7 @@ import { getRequestedMsaaSamples } from "./render/settings.js";
 import { getPerformancePolicy } from "../game/performance/PerformancePolicy.js";
 import { isSupported } from "./render/misc.js";
 import { loadScene } from "../scene.js";
+import { visibleMapArea } from "./MapAreas.js";
 import { RoofCutaway } from "./RoofCutaway.js";
 import { resolveEffectiveRenderDistanceTiles } from "./render/draw2.js";
 import { getPlayerRawPlane } from "./render/camera/roof.js";
@@ -40,9 +43,32 @@ export class WebGLOsrsRenderer extends GameRenderer {
     locAnimTimers = new Map();
     locMapRevisions = new Map();
     locRevision = 0;
+    pendingDoorLocUpdates = new Set();
+    pendingLocGeometryUpdates = new Set();
+    pendingLocUpdates = new Set();
+    locReloadVersions = new Map();
+    pendingLocReloadMaps = new Map();
+    activeLocReloads = new Map();
+    nextLocReloadBatchId = 1;
+    pendingLocReloadBatches = new Map();
+    queuedLocReloadBatchByMap = new Map();
     worldEntityLocs = new Map();
     worldEntityOverlays = new Map();
     worldEntityAnimator = new WorldEntityAnimator();
+
+    minimapIcons = new Map();
+
+    registerMinimapData(square, mapData) {
+        registerMinimapData(this, square, mapData);
+    }
+
+    getMinimapIcons(mapX, mapY, level = 0) {
+        return getMinimapIcons(this, mapX, mapY, level);
+    }
+
+    clearMinimapIconsForMap(mapX, mapY) {
+        clearMinimapIconsForMap(this, mapX, mapY);
+    }
 
     getRootPosition(actor) {
         if (!actor.onWorldEntity) return actor;
@@ -95,7 +121,7 @@ export class WebGLOsrsRenderer extends GameRenderer {
 
     reloadMultiLocSquare(mapX, mapY, group) {
         if (this.instanceHost?.instance) scheduleInstanceLocRebuild(this.instanceHost, this.instanceHost.instance);
-        else scheduleLocReload(this, mapX * 64, mapY * 64, group);
+        else scheduleLocGeometryUpdate(this, mapX, mapY, group);
     }
 
     loadWorldEntityScene(entityIndex) {
@@ -188,8 +214,19 @@ export class WebGLOsrsRenderer extends GameRenderer {
     setMapManager(mapManager, scheduleDraw, npcCandidatesProvider, playerCandidatesProvider) {
         this.sceneRaycaster?.clearCache();
         this.mapManager = mapManager;
+        if (mapManager) {
+            const previousOnMapRemoved = mapManager.onMapRemoved;
+            mapManager.onMapRemoved = (mapX, mapY) => {
+                if (this.mapManager === mapManager) {
+                    this.clearMinimapIconsForMap(mapX, mapY);
+                    this.osrsClient.releaseMinimapFloors?.(mapX, mapY);
+                }
+                previousOnMapRemoved?.(mapX, mapY);
+            };
+        }
         this.sceneRaycaster = mapManager && new SceneRaycaster(mapManager, this.osrsClient);
         if (this.sceneRaycaster) {
+            this.sceneRaycaster.mapAreaProvider = () => visibleMapArea(this);
             this.sceneRaycaster.worldEntityMapsProvider = () => this.interactionView?.deckSquares ?? [];
             this.sceneRaycaster.worldEntityTransformProvider = square => this.getWorldEntityTransformForMap(square);
             this.sceneRaycaster.npcCandidatesProvider = npcCandidatesProvider;

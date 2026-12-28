@@ -171,7 +171,7 @@ class LogoutFailures(unittest.TestCase):
         self.assertFalse(self.registry.infos)
 
     def test_only_teardown_continues_past_a_failed_listener(self):
-        manager = InstanceManager(Mock(), SimpleNamespace(bus=self.bus, npc_world=Mock()))
+        manager = InstanceManager(SimpleNamespace(bus=self.bus, npc_world=Mock()))
         room = Mock()
         later = Mock()
         for event in ("instance_player_leave", "session_engine_login"):

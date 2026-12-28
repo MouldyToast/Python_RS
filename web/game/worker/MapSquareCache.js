@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 53; // Complete texture levels, selector reads and packed geometry.
+const TERRAIN_FORMAT = 62; // Unmerged wall placements for the zoom-aware minimap.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 11;
+const CACHE_FORMAT = 12;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
 const terrainPrefix = `terrain:${gameCache.revision}:${gameCache.cache}:v${TERRAIN_FORMAT}:`;
 // Separate namespace. Legacy terrain records require an already decoded source.
@@ -36,7 +36,8 @@ export function varReadsMatch(vars, reads) {
 // Only base builds are persistent. Instance templates (including decks)
 // and partial loc updates describe live scenes.
 export function isCacheable(input) {
-    return !input.instance && !input.worldEntity && !input.locUpdate && !input.locSourceUpdate &&
+    return !input.instance && !input.worldEntity && !input.overrideRenderPos && !input.minimapOnly &&
+        !input.farOnly && !input.pendingChange && !input.reuseMinimapTerrain && !input.locUpdate && !input.locSourceUpdate &&
         !input.residentAnimations?.size && !input.extraNpcs?.length &&
         !Object.values(input.sceneLocUpdates ?? input.locUpdates ?? {}).some(changes => changes.length);
 }
@@ -100,9 +101,9 @@ export function completedCacheKey(input) {
     if (completedExclusion(input)) return;
     // NPC templates are refreshed independently on every return. The current
     // minimap floor and uploaded texture subset do not identify all-plane geometry.
-    return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, input.maxLevel,
+    return completedPrefix + JSON.stringify([input.square, gameCache.referenceHashes, TERRAIN_FORMAT, input.maxLevel,
         input.textureSize, [...input.textureIdIndexMap].sort(([a], [b]) => a - b),
-        input.smoothTerrain, input.minimizeDrawCalls, input.roofCutawayGeometry]);
+        input.smoothTerrain, input.minimizeDrawCalls, !!input.hdMaterials, input.roofCutawayGeometry]);
 }
 
 // Grounding, bridge resolution, border heights and NPC grouping use these
@@ -121,6 +122,26 @@ function recordShape({data, reads, chunks, sceneryKey}) {
 
 export function completedRecord(fields) {
     return {...fields, shape: recordShape(fields)};
+}
+
+function validMinimapWalls(walls) {
+    if (!(walls instanceof Uint8Array) || walls.length % 4) return false;
+    for (let i = 0; i < walls.length; i += 4) {
+        const shape = walls[i + 2];
+        if (walls[i] >= 64 || walls[i + 1] >= 64 || walls[i + 3] >= 16 ||
+            (shape !== 0 && shape !== 2 && shape !== 3 && shape !== 9)) return false;
+    }
+    return true;
+}
+
+function validMinimapTerrain(data) {
+    const grid = 64 * 64 * 2;
+    if (!(data instanceof Uint32Array) || data.length < grid || (data.length - grid) % 3) return false;
+    for (let i = 0; i < grid; i += 2) if ((data[i] >>> 24) >= 52) return false;
+    for (let i = grid; i < data.length; i += 3) {
+        if (data[i] >= 4096 || (data[i + 1] >>> 24) >= 52) return false;
+    }
+    return true;
 }
 
 export function validCompleted(entry, key, {square, textureSize}) {
@@ -157,7 +178,10 @@ export function validCompleted(entry, key, {square, textureSize}) {
                 offsets[4096] === d.tileLocIdsByLevel[i].length && offsets[4096] === d.tileLocTypeRotByLevel[i].length) &&
             four(d.minimapIcons, icons => Array.isArray(icons) && icons.every(icon =>
                 Number.isInteger(icon.spriteId) && Number.isInteger(icon.localX) && Number.isInteger(icon.localY))) &&
-            d.minimapBlobs.some((b, i) => b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i])) &&
+            d.minimapTerrain.some(Boolean) && d.minimapTerrain.every((tiles, i) => !tiles ||
+                i < 4 && validMinimapTerrain(tiles) && Number.isFinite(d.minimapPalette[i]) &&
+                validMinimapWalls(d.minimapLayers[i].walls) &&
+                d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 6 === 0) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
             shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&
@@ -174,7 +198,7 @@ export function validCompleted(entry, key, {square, textureSize}) {
 const encoder = new TextEncoder();
 
 export async function terrainCacheKey({ scene, level, layers, heights, scrollingLayers, source, textureSize, textures,
-    minimizeDrawCalls, allPlanes, roofCutawayGeometry, minimapVars }) {
+    minimizeDrawCalls, allPlanes, hdMaterials, roofCutawayGeometry, minimapVars }) {
     const textureLayers = [...layers].sort(([a], [b]) => a - b);
     const planeMode = allPlanes ? ["allPlanes"] : [];
     const roofMode = roofCutawayGeometry ? ["roofCutawayGeometry", 2] : [];
@@ -182,10 +206,10 @@ export async function terrainCacheKey({ scene, level, layers, heights, scrolling
     if (source) {
         // Cache-backed source squares make their meshes and height borders reproducible.
         return terrainPrefix + JSON.stringify([textureSize, source.squares, allPlanes ? 0 : level,
-            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
+            scene.smoothTerrain, source.variantKey, textureLayers, scrolling, !!minimizeDrawCalls, !!hdMaterials, ...planeMode, ...roofMode]);
     }
     const input = JSON.stringify([textureSize, textures, scene, level, minimapVars, textureLayers,
-        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, ...planeMode, ...roofMode]);
+        [...heights].sort(([a], [b]) => a.localeCompare(b)), scrolling, !!minimizeDrawCalls, !!hdMaterials, ...planeMode, ...roofMode]);
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
     return terrainPrefix + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -253,6 +277,10 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             }
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const entry = await requestResult(tx.objectStore("meshes").get(key));
+            // Older transformed tracks may use the parent flag or apply full slope to
+            // weighted models. Static fragments and untransformed tracks remain valid.
+            if (!fragmentsOnly && !entry?.weightedContours && entry?.data?.sceneryTracks?.some(
+                track => !track.key.startsWith(`${track.locsAnimated[0].id},`))) return;
             if (entry) tx.objectStore("sizes").put({key, used: Date.now()});
             globalThis.sceneProbe?.count(layer + (entry ? "hit" : "miss"));
             return entry;
@@ -284,6 +312,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             signal?.addEventListener("abort", cancel, {once: true});
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
             // IndexedDB clones the full entry before any filtering or transfer.
+            if (entry.data?.sceneryTracks?.length) entry = {...entry, weightedContours: true};
             meshes.put(entry, key);
             sizes.put({key, used: Date.now()});
             function drop(old) {

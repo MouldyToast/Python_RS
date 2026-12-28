@@ -444,6 +444,10 @@ class ConstructionPackets(MapTestCase):
         self.assertEqual(self.player.poh_active.house.rooms, [self.room])
 
     def cached_house(self):
+        from engine.process.player_zone_update_processor import PlayerZoneUpdateProcessor
+
+        self.server.zone_processor = PlayerZoneUpdateProcessor(self.world)
+        self.server.tick = 1
         self.addCleanup(current_world().zone_updates.clear_pending)
         self.server.loc_world = self.dispatcher.loc_world = self.world
         self.server.map_loader = self.map_loader
@@ -452,6 +456,127 @@ class ConstructionPackets(MapTestCase):
         self.enterContext(patch.object(current_world(), "instance_regions", regions))
         self.player.poh_active = None
         return regions
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_house_palette_is_pinned_and_previews_never_publish_collision(self):
+        from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
+        from engine.routefinder.collision_flags import BLOCK_WALK
+        from net.rebuild_r243 import npc_build_base
+
+        regions = self.cached_house()
+        build = PlayerBuildAreaProcessor(self.map_loader)
+        p = self.player
+        p.browser_client = True
+        p.stats[STAT_CONSTRUCTION][0] = 75
+        p.poh_house = House(style=0, rooms=[Room("PARLOUR", 5, 5, 1, 3)])
+        self.assertTrue(self.plugin.enter_house(p, True))
+        active = p.poh_active
+        region = active.region
+        base = region.base_x, region.base_z
+        self.plugin._house_tick(p)
+        self.assertTrue(active.pending_load)
+
+        def rebuilds():
+            p.packet_writer.reset_mock()
+            build.process(p)
+            return [c.args[1] for c in p.packet_writer.send_raw.call_args_list
+                    if c.kwargs.get("context") == "REBUILD_REGION_DYNAMIC"]
+
+        packet, = rebuilds()
+        self.assertEqual(npc_build_base(packet, instanced=True), base)
+        self.assertEqual((p.build_center_x, p.build_center_z), (base[0] + 52, base[1] + 52))
+        self.plugin._house_tick(p)
+        self.assertFalse(active.pending_load)
+        x, z = active.yard_x, active.yard_z
+        self.assertEqual((x, z), (base[0] + 16, base[1] + 16))
+        self.assertEqual(regions.zone_copy_at((x >> 3) - 1, z >> 3, 2), (236, 881, 0, 0))
+        collision = self.map_loader.collision
+        self.assertTrue(collision.get_static(x - 1, z, 2) & BLOCK_WALK)
+        self.assertEqual(regions.zone_copy_at((x >> 3) + 5, (z >> 3) + 5, 2)[3], 3)
+        self.assertIsNone(regions.zone_copy_at(base[0] >> 3, base[1] >> 3, 0))
+
+        for plane in (0, 1, 2):
+            p.cur_x, p.cur_z, p.cur_level = x, z, plane
+            def snapshot():
+                return (regions.zone_copy_at(x >> 3, z >> 3, plane),
+                        [collision.get_static(x + i, z + j, plane) for i in range(8) for j in range(8)])
+            before = snapshot()
+            for rot in range(4):
+                preview = dict(kind="PARLOUR", gx=0, gz=0, plane=plane, rot=rot, placed_keys=[])
+                self.plugin._preview_place(active, preview, p)
+                self.assertTrue(preview["placed_keys"])
+                if plane == 0:
+                    self.assertEqual(preview["filler_zone"], (x >> 3, z >> 3, 0))
+                self.assertEqual(snapshot(), before)
+                self.assertEqual(rebuilds(), [])
+                self.plugin._preview_unplace(active, preview, p)
+                self.assertFalse(preview["placed_keys"])
+                self.assertNotIn("filler_zone", preview)
+                resets = [c for c in p.packet_writer.send_raw.call_args_list
+                          if c.kwargs.get("context", "").startswith("ZONE_RESET")]
+                self.assertEqual(len(resets), int(plane == 0))
+                self.assertEqual(snapshot(), before)
+                self.assertEqual(rebuilds(), [])
+
+        p.cur_level = 0
+        self.plugin._commit_room(p, active, Room("PARLOUR", 0, 0, 0, 2))
+        self.assertFalse(regions.is_active(region))
+        self.assertEqual(len(rebuilds()), 1)
+        self.assertEqual(rebuilds(), [])
+        active = p.poh_active
+        x, z = active.yard_x, active.yard_z
+        self.assertEqual(regions.zone_copy_at(x >> 3, z >> 3, 0)[3], 2)
+        self.assertTrue(collision.is_zone_allocated(x, z, 0))
+        self.plugin.leave_house(p)
+        self.assertIsNone(regions.zone_copy_at(x >> 3, z >> 3, 0))
+        self.assertFalse(collision.is_zone_allocated(x, z, 0))
+
+    @skipUnless(TEST_CACHE, CACHE_REQUIRED)
+    def test_door_options_refresh_hinges_without_reopening_the_house(self):
+        from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
+
+        self.cached_house()
+        p = self.player
+        p.poh_house = House(rooms=[Room("PARLOUR", 4, 4, 1, 2), Room("PARLOUR", 4, 5, 1, 0)])
+        self.assertTrue(self.plugin.enter_house(p, False))
+        active = p.poh_active
+        build = PlayerBuildAreaProcessor(self.map_loader)
+        build.process(p)
+        self.plugin._on_map_built(p)
+        initial = p.cur_x, p.cur_z, p.cur_level
+        self.assertTrue(active.door_sites)
+        x, z, level = next(iter(active.door_sites))
+        self.plugin._poh_door_click(p, {"x": x, "z": z}, None)
+        for mode in (2, 1, 0):
+            p.packet_writer.reset_mock()
+            self.plugin._set_doors_option(p, active, mode)
+            build.process(p)
+            self.assertIs(p.poh_active, active)
+            self.assertEqual((p.cur_x, p.cur_z, p.cur_level), initial)
+            self.assertFalse(any("REBUILD" in c.kwargs.get("context", "")
+                                 for c in p.packet_writer.send_raw.call_args_list))
+            for (tx, tz, plane), (shape, angle, side) in active.door_sites.items():
+                dx = (tx & 7 == 7) - (tx & 7 == 0)
+                dz = (tz & 7 == 7) - (tz & 7 == 0)
+                for opened in (0, 1):
+                    pos = tx + opened * dx, tz + opened * dz, plane
+                    live = [i for i, _, _ in self.world.dynamic_locs_at(*pos) if 13100 <= i <= 13103]
+                    self.assertEqual(live, [13100 + side + 2 * opened] if mode == opened else [])
+        self.plugin.leave_house(p)
+
+    def test_second_style_bank_selects_blocked_ring_and_rotated_upstairs_roof(self):
+        house = House(style=5, rooms=[Room("BEDROOM", 4, 4, 2, 3)])
+        palette = {(x, z, p): source for x, z, p, *source in self.plugin._build_placements(house, 5, 2)}
+        self.assertEqual(palette[3, 3, 2], [244, 881, 1, 0])
+        self.assertEqual(palette[6, 6, 2], [246, 887, 1, 3])
+        self.assertEqual(palette[6, 6, 3], [241, 882, 1, 3])
+
+    def test_friend_portal_does_not_take_over_another_house(self):
+        self.player.poh_active = None
+        with patch("content.skills.construction.construction.mes") as message:
+            self.plugin._portal_friend(self.player)
+        self.assertIn("not available", message.call_args.args[1])
+        self.assertIsNone(self.player.poh_active)
 
     @skipUnless(TEST_CACHE, CACHE_REQUIRED)
     def test_cached_stairs_recompose_both_halls_on_the_same_tile(self):
@@ -488,7 +613,7 @@ class ConstructionPackets(MapTestCase):
         self.assertTrue(self.plugin.enter_house(player, True))
         active = player.poh_active
         self.bus.publish_unbound("map_build_complete", session=player)
-        x, z = active.region.base_x + 23, active.region.base_z + 19
+        x, z = active.region.base_x + 55, active.region.base_z + 51
         self.assertEqual(self.world.live_loc_is(x, z, 1, 15313), (0, 2))
         player.cur_x, player.cur_z = x, z + 1
         player.build_center_x, player.build_center_z = x, z

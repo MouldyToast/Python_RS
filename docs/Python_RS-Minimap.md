@@ -1,0 +1,382 @@
+# WebGL minimap terrain, scenery, walls and landmark icons
+
+**Revision 243, cache 2796.** Widget 1338 paints terrain, walls and map-scene
+sprites into one north-up surface at the selected zoom. It rotates and masks
+the result, then draws landmark icons, dots and markers. The surface and
+landmarks use the revision 239 zoom-enabled client's fixed-point rotation.
+The camera, player, clicks and other overlays retain their fractional coordinates.
+
+## From scene to widget
+
+[The map worker](../web/render/loader/SdMapDataLoader.js) resolves bridge links
+and floor flags before selecting boundary, game-object and floor-decoration slots.
+Shared and late builds use the same projection. The six-tile padding is removed
+once at export. Each signed 16-bit sprite record holds sprite ID, local X,
+local Z, definition width and depth, and slot (0–2 current, 3–5 upper). The
+104-tile instance uses destination coordinates after rotating template chunks.
+The sprite dimensions still come from the definition in its original orientation.
+
+[MinimapImageRenderer](../web/rs/map/MinimapImageRenderer.js) resolves the
+revision 243 blended underlay and overlay colours. Secondary colour takes
+priority over average texture HSL, then primary colour. The injected client's
+`class111.method4454`, `method4105`, `jx` and `vd` determine floor selection.
+For a bridge on plane 0, draw the linked ground first if the current base
+colour is zero. Draw the current tile unless flags include `0x18`, then the
+next plane if flag 8 is set. A solid paint of zero leaves the previous pixel
+alone. Shaped tiles retain transparent underlays and clamp overlay RGB to
+at least 1.
+
+Each floor has two unsigned 32-bit words per tile in rows from the south-west,
+X first. The high byte of the first word holds shape × 4 + rotation and the
+low 24 bits hold the base colour, red in the low byte. Solid paints use shape
+zero. The second word holds the shaped overlay colour with alpha. Ordered
+triples after the grid hold tile index and both words for overlapping surfaces.
+The worker transfers the arrays directly. [Cache format 62](../web/game/worker/MapSquareCache.js)
+invalidates terrain and completed-square entries with old View B strokes. Source
+format 12 is unchanged. The client retains up to 128 floors (64 on touch
+devices). A late reply must still match its source and palette.
+
+[OsrsClient](../web/game/OsrsClient.js) loads the indexed frames from the
+graphics defaults in archive 8 (fallback group 317) before presenting floors.
+The separate world map loads the same group on its own worker when needed.
+
+[The wheel](../web/game/widgets/input/widgetMinimapWheelInput.js) moves in
+quarter steps from 2 to 8 pixels per tile.
+[MinimapScenery](../web/widgets/gl/MinimapScenery.js) uses the
+full value, including 4 at default zoom. Its north-up square has 16 pixels of
+total padding beyond the larger mask dimension. For a 152-pixel mask the side
+is 168 pixels, spanning 84 tiles at maximum zoom-out.
+
+1. Convert the already centred view to 128 fine units per tile. Subtract the
+   truncated half-span in fine units and split each axis into tile and remainder.
+2. [MinimapTerrain](../web/widgets/gl/MinimapTerrain.js) clears to RGB 1
+   and paints the intersecting tiles. Truncate each projected edge towards
+   zero, using the same origin across squares. As in `vd`, clip the near
+   edges and require complete far edges. For shaped tiles, `mf` → `du`
+   samples the rotated 8 × 8 triangle mask. For each axis use
+   `((8 * pixel + 4) * trunc(128 / dimension)) >> 7` before rotation.
+   Cache masks by shape, rotation, width and height. Copy the ground into
+   the colour buffer. Wall and sprite edits reuse ground.
+3. Index placements by destination row. Prefer the owning square over neighbour
+   copies, including when the owner has removed a tree. Visit Z, X, plane and
+   slot in that order. Cull outside the padded raster. Draw each wall or
+   sprite immediately at its place in that sequence.
+4. Centre the trimmed frame in quarter tiles, project both endpoints with
+   signed integer interpolation, then restore original dimensions. Scale with
+   16.16 steps, subtract trim offsets and skip transparent or clipped samples.
+5. Upload one nearest-sampled RGBA texture. The 168-pixel square uses
+   110.25 KiB each for CPU colour, CPU ground and GPU colour. Use 14-bit yaw
+   and signed 16.16 inverse sampling at logical mask pixels. Rotation changes uniforms alone. The surface rebuilds
+   when the projected grid, zoom, dimensions, floor, instance or records change.
+
+The reference is the right-hand zoom-enabled renderer in
+`RuneLite-Minimap-Comparison.html`. The injected client's `ek`, `vd`, `ne`,
+`ez`, `st`, `ra`, `yf.ed` and `yl.my` determine placement, scaling and sampling.
+Integer tile edges can move relative to the continuous camera projection.
+Over 145 positions at each zoom, using X = 3222.5 + 13i/128 and Z = 3196.5 − i/18,
+the player's tile corner differed by at most 1.89 logical pixels in Euclidean
+distance before rotation. The click transformation stays continuous.
+
+## Zoom-aware walls
+
+The injected client's `vd` visits tiles twice. Ground is complete before
+`ne` visits boundary, game-object and floor-decoration slots on each plane.
+A map-scene ID selects the sprite path (`ez`). Otherwise the worker keeps
+shapes 0, 2 and 3 from the boundary slot and shape 9 from the game-object
+slot. Each four-byte record holds local X, local Z, shape and flags. Bits
+0–1 hold rotation, bit 2 marks an interactive object and bit 3 selects the
+promoted plane. The replay fixes wall tints at `#eeeeee` and `#ee0000`.
+Python_RS uses those values. The injected client randomises boundary tints
+slightly at startup.
+
+[MinimapScenery](../web/widgets/gl/MinimapScenery.js) indexes the records
+alongside sprites. A later opaque pixel overwrites an earlier one. Transparent
+pixels leave the old colour intact. A promoted wall at X can be covered by a
+sprite at X + 1. The original tile edges determine the stroke before clipping.
+
+| Shape | Raster rule |
+| --- | --- |
+| 0 | One logical pixel on the west, north, east or south edge for rotation 0–3. |
+| 2 | Draw the same edge and the next clockwise edge. |
+| 3 | Fill the corresponding corner, starting north-west. Each dimension is a quarter of the projected tile dimension rounded down, minimum one pixel. |
+| 9 | Join opposite pixel centres. Even rotations start south-west, odd rotations north-west. Use `fv.yp` major-axis stepping with a rounded 16.16 slope and half-pixel bias. |
+
+[MinimapRenderer](../web/widgets/gl/MinimapRenderer.js) draws the composite
+once. This replaces the View B wall shaders, merged runs, per-floor vertex
+buffers and sprite ownership texture. A logical pixel spans two framebuffer
+pixels at 2×. [Floor registration](../web/render/render/minimap.js) retains
+unchanged arrays across door and scenery changes. Palette swaps keep the
+previous floor until a valid replacement arrives. Eviction, instance changes
+and logout invalidate stale requests.
+
+### Wall verification
+
+[Worker checks](../tests/minimap-walls.test.mjs) cover border cropping,
+promoted planes, wall and sprite edits, slot order and ground items.
+[Instance checks](../tests/minimap-scenery.test.mjs) include four template
+turns and a shifted bridge in a 104-tile scene. On the nine Lumbridge squares
+all 2,691 wall records from cache 2796 matched the replay by tile, plane,
+slot, shape, direction and tint. Removing, changing and restoring both gate
+halves (12986/12987) and door 1535 matched full builds without changing ground.
+
+[Widget CRCs](../tests/test_web_minimap_scenery.py) use a 104-tile grid of
+all four wall shapes and rotations at four yaws. Top-down RGBA CRC32 is
+`f022ea1d` at 2 px/tile and `de51ea07` over all 100 frames. The occlusion
+fixture also checks transparent sprite edges at 1×, 1.25× and 2×. Comparing
+the entire padded buffer during movement matched 28,929,600 pixels, including
+the clipped edges. On the Lumbridge route described below, all 1,025 frames
+with terrain and walls and all 1,025 with scenery added matched the right-hand
+renderer with identical inputs. Landmarks and dots were hidden.
+
+[The moving wall test](../tests/test_web_minimap_icons.py) uses a row of
+north edges at Z = 31, X = 32.5 and view Z = 31.5 + (i % 16) / 16. Turn
+from 0° to 45° in quarter degrees and measure columns 24–103 of the 128-pixel
+mask. Both View B and RuneLite had **zero missing columns** in 362,000 samples
+over 25 zooms. The RuneLite per-column coverage CRC32 was `2b02e053`.
+At 2 px/tile the coefficient of variation of angle-corrected column
+brightness rose from 3.36% to 25.87% (25.89% worst across zooms). A rotated
+one-pixel line can occupy one or two samples in adjacent columns. Expect
+more variation in apparent thickness while turning, even with no gaps.
+
+## Scenery verification
+
+[The WebGL test](../tests/test_web_minimap_scenery.py) reads the actual widget
+with cache mask 1178. Each frame contributes 152 × 152 binary coverage bytes,
+top row first, including zeros outside the mask. The supplied Java checks are
+independent of terrain, walls and overlays.
+
+| Fixture | CRC32 | Opaque pixels | Mask changes |
+| --- | --- | --- | --- |
+| Tree 6, 2 px/tile, yaw 0 | `4e59bf19` | 7 | 16/144 |
+| Same tree, yaw 683 | `b2ba88c0` | 6–8 | 16/144 |
+| Same tree, yaw 2048 | `d27cb6e4` | 4–7 | 16/144 |
+| Four sprites, 25 zooms, 675 frames | `c2475c3b` | varies | varies |
+
+The separate Lumbridge replay matched all 435 scenery masks on the southward,
+turning and combined routes in Chromium 149 with SwiftShader. These are controlled
+captures. Check the swamp run in game, particularly from (3222.5, 3196.5) eight
+tiles south at 2 px/tile. The swamp tree at (3211, 3194) and its stump
+(1365 → 1352) both use sprite 6 and a 1 × 1 footprint. Expect the same
+silhouette. For a visible live change, chop the tree at (3217, 3241) and
+wait for regrowth while turning. Its stump changes sprite 0 to 6. Test the
+gate pair at (3213, 3261–3262) and the door at (3225, 3240) as well.
+Cache-backed removal, replacement and restoration on these two squares gave
+the same placements as full builds and left packed terrain unchanged.
+
+[Placement tests](../tests/minimap-scenery.test.mjs) cover negative origins,
+trim, seams, replacements, selectors and rotated instance chunks.
+
+## Terrain verification
+
+[Tile tests](../tests/minimap-terrain.test.mjs) cover border cropping, zero
+colours, bridges, promoted floors, square crossings, late arrivals and reuse.
+[The widget sweep](../tests/test_web_minimap_scenery.py) hashes top-down RGBA
+for all 52 shape and rotation combinations. The right-hand zoom-enabled
+reference gives CRC32 `fce61bb2` at 2 px/tile and `5733d818` for all 100 frames
+at 2–8 in quarter steps with yaw 0, 683, 2048 and 12117.
+
+In a separate Chromium 149 comparison, use the nine Lumbridge squares and
+mask 1178 at 1×. At each zoom, for i from 0 to 40, use X = 3222.5 + 57i/40,
+Z = 3218.5 − 39i/40 and yaw = 360i/40 degrees. With identical replay inputs,
+the visible pixels matched in 1,025 terrain frames and 1,025 terrain plus
+scenery frames (18,659,100 pixels each pass). These earlier terrain checks excluded
+walls, landmarks and other overlays.
+
+The unmodified HTML replay stores one surface per tile. With actual worker
+data from cache 2796, 248 of 147,456 north-up pixels differed at 2 px/tile.
+Of 36,864 tiles, 58 showed linked ground through a bridge, including
+(3231, 3261), and eight combined shaped planes, including (3258, 3158).
+Across zooms the total varied from 66 to 69 tiles. Keep the injected client's
+layer order. Repeating the reference ground routine in that order with the
+same worker layers matched all 26,018,010 sampled pixels across 25 zooms.
+This second check tests rasterisation independently of floor selection.
+
+### Earlier terrain benchmark on software WebGL
+
+Compare [5f7888a](https://github.com/MouldyToast/Python_RS/commit/5f7888a3f6a0ecf3ad6a8c73efab19cf79fbf76f)
+and the terrain change in Chromium 149.0.7827.0 on Linux with Vulkan SwiftShader.
+Use the same nine replay squares, cache sprites, View B walls, 152 × 152 mask
+at 1× and hidden overlays. Alternate builds for three runs each, with 45 warm-up
+draws, one initial positioning draw and 241 timed draws per run. The timer includes clear, widget submission
+and a one-pixel synchronising readback. Production has no readback.
+
+| Route | Before median / p95 (ms) | After median / p95 (ms) | Rebuilds and uploads each, both builds | Draw calls before → after |
+| --- | --- | --- | --- | --- |
+| South 39 tiles at 15°, 2 px/tile | 0.7 / 0.9 | 0.6 / 1.0 | 78 | 3,133 → 1,687 |
+| Turn 360° in place, 2 px/tile | 0.7 / 1.0 | 0.5 / 0.7 | 0 | 3,133 → 1,687 |
+| South, turn and cycle all zooms | 0.6 / 0.9 | 0.5 / 0.8 | 240 | 1,501 → 871 |
+
+Start at (3222.5, 3218.5) for movement and (3222.5, 3196.5) for rotation.
+Counts are per 241 draws. The walking p95 increased by 0.1 ms, one timer
+increment. Rotation alone needed no rebuilds or uploads.
+
+Removing nine 256 × 256 RGBA terrain textures saves 2.25 MiB of GPU payload.
+At that checkpoint the composite used 225,792 bytes each on CPU and GPU. The extra CPU
+ground buffer uses 112,896 bytes. A 64-tile floor takes 32 KiB plus 12 bytes
+per additional surface (297,252 bytes across the nine live floors). These
+figures exclude encoded PNGs, runtime objects and driver overhead.
+
+[TSPS main](https://github.com/RSPSApp/tsps/tree/656f598cb085d37ca63be49b697f849ab988b8f7/client/widgets/gl)
+uses fixed-resolution terrain. The wall experiments below describe the earlier
+fixed-texture implementation.
+
+## Wall benchmark on software WebGL
+
+Compare [b8f248a](https://github.com/MouldyToast/Python_RS/commit/b8f248acdf8334042b466b015acbd47444ea1cf8)
+with RuneLite wall rasterisation using the same browser, timer, inputs,
+warm-up and routes as the terrain comparison. The table reports medians and
+p95 across 723 measured frames per route per build. Counts are per 241 draws.
+
+| Route | View B median / p95 (ms) | RuneLite median / p95 (ms) | Rebuilds and uploads each, both builds | Draw calls before → after |
+| --- | --- | --- | --- | --- |
+| South at 2 px/tile | 0.6 / 0.9 | 0.4 / 0.7 | 78 | 1,687 → 241 |
+| Turn in place at 2 px/tile | 0.5 / 0.7 | 0.3 / 0.5 | 0 | 1,687 → 241 |
+| South, turn and cycle all zooms | 0.6 / 1.0 | 0.5 / 1.1 | 240 | 871 → 241 |
+
+A second run of the same benchmark on the final build gave the following
+median / p95 times in milliseconds.
+
+| Route | View B | RuneLite |
+| --- | --- | --- |
+| South at 2 px/tile | 0.7 / 2.4 | 0.5 / 1.5 |
+| Turn in place at 2 px/tile | 0.5 / 0.7 | 0.4 / 0.6 |
+| South, turn and cycle all zooms | 0.6 / 0.9 | 0.5 / 1.4 |
+
+Median times fell in both runs. Mixed-route p95 increased by 0.1 and 0.5 ms.
+Changing zoom every frame requires repainting the visible walls on the CPU.
+The slower tail on this route warrants checking on hardware. Each upload fell
+from 225,792 to 112,896 bytes. Across nine squares the wall arrays grew from
+4,424 to 10,764 bytes. Sprite arrays remained at 26,196 bytes. The southward
+run eliminated 16,392 bytes of resident GPU vertex buffers. These are payload
+sizes, excluding JS objects, the row index and driver allocations.
+
+## Landmark icon positioning
+
+[The loader](../web/render/loader/SdMapDataLoader.js) resolves type-22 decorations,
+including transforms and map element visibility. It removes the scene border
+and emits local tile coordinates and sprite IDs for each floor.
+[Registration](../web/render/render/minimap.js) replaces supplied floors,
+retains omitted floors and clears empty ones. Eviction releases all four.
+[Widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js) adds the ordinary
+square or combined instance origin to the local coordinates. It checks
+[TextureCache](../web/widgets/gl/texture-cache.js) without blocking.
+[WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js) budgets 2 ms per frame
+for ready sprites. The texture keeps its full canvas and trim offsets.
+
+[TSPS main](https://github.com/RSPSApp/tsps/blob/16b05db972bbf88c55eccc11cd29c7c1967fe13a/client/widgets/gl/widgetsGl/renderWidgetTree.ts)
+uses fractional overlay centres. An odd-sized sprite can keep the same opaque
+pixel count while its interior changes under nearest sampling. Python_RS uses
+the supplied client's `pm` → `ib` → `qr` → `bu.ap` (`class52.method1064`) for
+[landmarks](../web/widgets/gl/MinimapRenderer.js).
+
+1. For each axis subtract `floor(view × 128)` from `tile × 128 + 64`. The view
+   already includes the player's half tile. Multiply by pixels per tile, divide
+   by 128 and truncate towards zero. Cull when `dx² + dz² > 6400`.
+2. Use the same 14-bit yaw as scenery, even on an empty floor. Add
+   `(dz × sin16 + dx × cos16) >> 16` to the mask centre X and subtract
+   `(dz × cos16 − dx × sin16) >> 16` from centre Y. Signed shifts round down.
+3. Use integer halves for mask and sprite dimensions. Round the resulting
+   top-left corner to the nearest framebuffer pixel per axis, with exact
+   half-pixel ties rounding up. Keep the sprite upright at its native logical
+   dimensions. The widget mask remains active, including near the rim.
+
+Only the landmark draw uses this positioning. A landmark can step relative to
+the terrain during movement. Clicks still target the continuous world position
+under the pointer. Dots, hints, destinations and the separate world map keep
+their existing projections. Widget multisampling stays disabled.
+
+### Landmark verification
+
+In Chromium 149 with SwiftShader, compare isolated icons against the zoom-enabled
+right side of `RuneLite-Minimap-Comparison.html` at 1×. Use all 39 supplied sprite
+IDs at each of the 25 zooms. In 975 frames, including 200 clipped at the rim,
+coverage and colour matched after accounting for the replay's opaque black
+sentinel. A further 290 frames matched with all landmarks on the nine supplied
+squares, moving south from Lumbridge while turning at 2 px/tile and cycling zoom.
+
+For the scale sweep, read the widget framebuffer around sprite 1488 after
+compensating for its expected integer placement. Compare the entire crop at
+each zoom with the first crop at that scale. All 22,575 frames matched across
+100–400% in 1% steps, 25 zoom levels and 1×, 2× and 3× density multipliers.
+These are renderer inputs. The live viewport can cap the requested scale.
+
+[Projection checks](../tests/minimap-dot-alignment.test.mjs) cover the full UI
+percentage range, signed rotation, culling, square crossings, click inversion,
+floors and instance refresh. [WebGL checks](../tests/test_web_minimap_icons.py)
+exercise the real cache sprite at nine scales and all zooms, including
+half-pixel ties. [Loading checks](../tests/minimap-icon-warm.test.mjs) cover
+asynchronous warming. On hardware, walk and turn near a landmark at 2 px/tile,
+check its interior and mask edge at fractional UI scale and confirm clicks
+still follow the ground.
+
+## Reproduce the original wall problem
+
+Use [the previous renderer](https://github.com/MouldyToast/Python_RS/commit/3f188942025ea5ecff98a64193abc0befcfd2699).
+Stand at Lumbridge (3222, 3218, plane 0) at 1× UI scale. Zoom out from 4 to 2 pixels per tile.
+Watch the west wall of the castle at 0°, then alternate between 15° and 16°. Move while turning
+and check the trees at the lower left. Repeat at 3 pixels per tile.
+
+A normal 64-tile square starts as a 256 × 256 image. A one-pixel wall occupies half a display
+pixel at maximum zoom-out. Nearest sampling can pick ground on both sides of the wall. As the
+camera turns or the player moves, the samples shift. Replaying the same loaded texture reproduces
+the gaps without loading another square. A wall that stays visible can still shimmer as its
+brightness or thickness changes.
+
+The original static sweep found gaps in 44.4% of sampled columns in Python_RS and 44.1% in TSPS
+at 2 pixels per tile. Bilinear sampling alone left 3.5%. Check the sampler at draw time.
+[TSPS drawTile](https://github.com/RSPSApp/tsps/blob/35dd3780e6e3ad86d1db6144cd8040c06cdfd83c/client/widgets/gl/MinimapRenderer.ts)
+selects nearest sampling even though the initial upload can use linear filtering. The TSPS
+comparison used `7686cb7c93dfee1fda56b4cde3ef976ea9a139cc`. The supplied revision 239 client
+informed the raster experiment. The current zoom-enabled sampling path is documented above.
+
+## What the four experiments established
+
+| Experiment | Result | Limitation |
+| --- | --- | --- |
+| [Per-zoom raster](https://github.com/MouldyToast/Python_RS/commit/6f5e22f471aa79c88dc8041d416fd57531405754) · reverted | Snapping walls to the displayed grid closed gaps once the new images arrived. | The 80 ms delay, worker raster, PNG encode/decode and upload left a flickering fallback. Squares switched at different times. Wall brightness still varied by 25.46% at 2 px/tile. |
+| [One reduced level per texture](https://github.com/MouldyToast/Python_RS/commit/e1fab2f33215048d61f8db2d58de4dae2d61fc92) · reverted | Filtering the resident terrain from the first draw removed zoom jobs and reduced variation to 3.27%. A 128 × 128 RGBA level costs 64 KiB per normal square. | Filtering the whole image softened scenery. At 2 px/tile the wall averaged half the brightness of a full pixel. |
+| Stronger walls · local only | In each 2 × 2 block, double the weight of wall pixels, capped at full coverage. Mean wall brightness rose from 0.50 to 1.00 at 2 px/tile. | The whole map still passed through the filter. The trees stayed soft. |
+| Filter near walls · local only | Use the weighted result only where the filter footprint touches a wall. Sample the original image with nearest elsewhere. This kept the tested trees sharp and the test wall continuous. | The prototype guessed wall identity from red and white. Unrelated objects can match, nearby scenery can soften and fine details can still flicker. |
+
+On the same live route, the per-zoom build issued 12 extra worker requests and the single-level
+build issued zero. Loading the base floor can still take time. No hardware performance claim
+follows from these Chromium 149 / SwiftShader runs. The selective trial has no live travel or
+hardware GPU result.
+
+## Evidence to reproduce
+
+| At 2 pixels per tile | Original | Stronger walls, entire map filtered | Filter near walls |
+| --- | ---: | ---: | ---: |
+| Missing wall columns out of 14,480 | 6,438 | 0 | 0 |
+| Wall brightness variation | 90.49% | 3.27% | 3.27% |
+| Tree crop matching original pixels | 100% | 32.1% | 100% |
+| Tree crop local contrast | 9.59 | 4.88 | 9.59 |
+
+- **Moving wall.** Draw a white shape-0 wall, rotation 1, along row 31 of a 64-tile square
+  on black. Centre at (32.5, 32.5). For 181 frames rotate from 0° to 45° in 0.25° steps,
+  adding `(frame % 16) / 16` tiles to the starting Z. Read columns 24–103 of a 128 × 128 target.
+  Count a gap when peak red is below 16/255. Sum red per column, multiply by the cosine of
+  the angle and divide by 238. Report standard deviation divided by mean. The earlier static
+  sweep used whole degrees and a threshold of 24. Keep the two datasets separate.
+- **Scenery.** Use the same Lumbridge textures, a square 128 × 128 mask and no actors or icons.
+  Over 33 frames turn from 12° to 20° while moving half a tile east and one tile north.
+  Compare the lower-left 39 × 28 pixels (x 0–38, y 100–127). Average absolute RGB differences
+  between adjacent pixels horizontally and vertically. The exact match applies only to that crop.
+
+The companion reports are `Minimap-WebGL-comparison.html`, `Minimap-rasterisation.html`,
+`Minimap-motion.html`, `Minimap-walls.html` and `Minimap-detail.html`. They are separate
+captures. The measurements above can be repeated without committing those files.
+
+## Regression checks
+
+Run [the worker and widget checks](../tests/minimap-walls.test.mjs) and
+[the WebGL sweep](../tests/test_web_minimap_icons.py) with cache 2796. The landmark and
+wall sweeps cover all 25 zooms. Check the offset mask, fractional and doubled
+scales, program restoration, buffer reuse and texture deletion.
+
+For a manual check on a hardware GPU, start at Lumbridge (3222, 3218), rotate
+at minimum zoom and reverse the zoom several times. Walk east past (3256, 3222),
+(3270, 3222), (3302, 3222) and (3350, 3222), then return. Check the seam at
+3264, use door 1535 at (3225, 3240), drop and collect an item, then switch
+floors. Repeat after entering and leaving a rotated instance. Check hardware
+frame times separately from software WebGL measurements.

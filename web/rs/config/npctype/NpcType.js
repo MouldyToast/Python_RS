@@ -32,6 +32,7 @@ export class NpcType {
     lowPriorityFollowerOps = false;
     entityOps = new EntityOps();
     modelIds = [];
+    chatheadModelIds = [];
     recolorFrom = [];
     recolorTo = [];
     retextureFrom = [];
@@ -44,6 +45,15 @@ export class NpcType {
     contrast = 0;
     sequences = {};
 
+    transform(varManager, loader) {
+        if (!this.transforms) return;
+        let index = -1;
+        if (this.transformVarbit !== -1) index = varManager.getVarbit(this.transformVarbit);
+        else if (this.transformVarp !== -1) index = varManager.getVarp(this.transformVarp);
+        const id = this.transforms[index] ?? this.transforms.at(-1);
+        if (id !== -1) return loader.load(id);
+    }
+
     decodeOpcode(op, b) {
         if (sequenceFields[op]) {
             for (const field of sequenceFields[op]) this.sequences[field] = nullableShort(b);
@@ -51,6 +61,7 @@ export class NpcType {
             const ids = Array.from({length: b.readUnsignedByte()}, () =>
                 op >= 61 ? b.readInt() : b.readUnsignedShort());
             if (op === 1 || op === 61) this.modelIds = ids;
+            else this.chatheadModelIds = ids;
         } else if (op === 2) {
             this.name = b.readString();
         } else if (op === 3) {

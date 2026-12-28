@@ -96,7 +96,7 @@ test("running across the playable margin forces full before publication and canc
             return gate.promise.then(() => {
                 if (!current()) return;
                 manager.retainSquare(key, source);
-                manager.setMesh(key, {farOnly: source.farOnly, bytes: 10});
+                manager.addMap(key, {farOnly: source.farOnly, bytes: 10});
             });
         },
         onDraw() {}, releaseMesh(mesh) { deleted.push(mesh.farOnly); },

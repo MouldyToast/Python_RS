@@ -1,9 +1,9 @@
 class RoomNpc:
-    """Bind a room interaction to one life of a managed NPC in one allocation."""
+    """Bind a room interaction to one life of a managed NPC in one room."""
 
-    def __init__(self, instance, npcs, type_id, tile, *, on_spawn=None):
+    def __init__(self, instance, npcs, type_id, tile, *, current, on_spawn=None):
         self.instance = instance
-        self.region = instance.region
+        self.current = current
         self.npcs = npcs
         self.spawns = ((type_id, *tile),)
         self.on_spawn = on_spawn
@@ -11,7 +11,7 @@ class RoomNpc:
 
     @property
     def npc(self):
-        if self.instance.region is not self.region:
+        if not self.current():
             return None
         actor = self.npcs.find(self.instance.id, self.life_id)
         if self.npcs.is_live(self.instance, actor):
@@ -19,7 +19,7 @@ class RoomNpc:
         return None
 
     def ensure(self, *, replace=False):
-        if self.instance.region is not self.region:
+        if not self.current():
             return False
         actors = self.npcs.ensure_group(
             self.instance, self.spawns, replace=replace)

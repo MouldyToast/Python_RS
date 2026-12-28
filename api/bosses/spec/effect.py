@@ -25,7 +25,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Tuple, Union
 from typing import Sequence as SequenceT
 
 from api.bosses.spec.damage_expr import DamageExpr
@@ -166,6 +166,7 @@ class Hit(Effect):
     target: TargetExpr = CurrentTarget
     delay: int = 0
     impact: HitImpact | None = None
+    immediate: bool = False
 
     def __post_init__(self) -> None:
         _coerce_hit_type(self)
@@ -190,7 +191,7 @@ class Projectile(Effect):
     #   specs port unchanged.
     # Optional resolver called with (source NPC, target session).
     source_tile: Callable[[Npc, PlayerSession], tuple[int, int]] | None = None
-    hit_delay: int | None = None  # Server ticks, independent of client travel cycles.
+    hit_delay: int | Callable[[int], int] | None = None  # Server ticks, independent of client travel cycles.
     on_hit_queued: Callable[[EffectInterpreter, IncomingHit], None] | None = None
 
     def __post_init__(self) -> None:

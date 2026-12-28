@@ -2,14 +2,15 @@
 const MAP_SIZE = 64;
 
 export function setObjSurfaceHeight(heights, level, x, z, height) {
-    if (x < 0 || z < 0 || x >= MAP_SIZE || z >= MAP_SIZE || height <= 0) return;
+    const size = heights?.[level] ? Math.sqrt(heights[level].length) : MAP_SIZE;
+    if (x < 0 || z < 0 || x >= size || z >= size || height <= 0) return;
     const grid = heights[level];
-    const index = x * MAP_SIZE + z;
+    const index = x * size + z;
     grid[index] = Math.max(grid[index], height);
 }
 
-export function createObjSurfaceHeights() {
-    return Array.from({length: 4}, () => new Int16Array(MAP_SIZE * MAP_SIZE));
+export function createObjSurfaceHeights(size = MAP_SIZE) {
+    return Array.from({length: 4}, () => new Int16Array(size * size));
 }
 
 export function isObjSurface(shape) {
@@ -49,6 +50,7 @@ export function collectObjSurfaceHeights(scene) {
 }
 
 export function objSurfaceHeightAt(heights, level, x, z) {
-    if (x < 0 || z < 0 || x >= MAP_SIZE || z >= MAP_SIZE) return 0;
-    return heights?.[level]?.[x * MAP_SIZE + z] ?? 0;
+    const size = heights?.[level] ? Math.sqrt(heights[level].length) : MAP_SIZE;
+    if (x < 0 || z < 0 || x >= size || z >= size) return 0;
+    return heights?.[level]?.[x * size + z] ?? 0;
 }

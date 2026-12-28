@@ -170,7 +170,7 @@ class RangedSupportDefinitionsTests(unittest.TestCase):
                 self.assertEqual(send.call_count, int(remaining != 2))
                 if drop:
                     ground.schedule_drop.assert_called_once_with(
-                        105, "test", 11212, 3200, 3201, 0, {"test": 1}, count=1)
+                        105, "test", 11212, 3200, 3201, 0, {"test": 1}, count=1, area=None)
                 else:
                     ground.schedule_drop.assert_not_called()
                 ground.add.assert_not_called()

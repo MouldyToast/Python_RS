@@ -27,63 +27,90 @@ function hash32(words, count) {
 }
 
 export class ModelHashBuffer {
-    numbers = new Float64Array(1024);
-    words = new Uint32Array(this.numbers.buffer);
+    constructor(count = 1024) {
+        this.ints = new Int32Array(count);
+    }
 
-    hash(arrays) {
-        const length = arrays.reduce((size, array) => size + 1 + (array?.length ?? 0), 0);
-        if (length > this.numbers.length) {
-            this.numbers = new Float64Array(Math.max(length, this.numbers.length * 2));
-            this.words = new Uint32Array(this.numbers.buffer);
-        }
-        let offset = 0;
-        for (const array of arrays) {
-            this.numbers[offset++] = array?.length ?? -1;
-            if (!array) continue;
-            this.numbers.set(array, offset);
-            offset += array.length;
-        }
-        return hash32(this.words, offset * 2);
+    ensureSize(count) {
+        if (count <= this.ints.length) return false;
+        this.ints = new Int32Array(Math.max(128, count, this.ints.length * 2));
+        return true;
     }
 }
 
-// Include topology, colors, face rules and texture mapping once per source mesh.
-export function getMeshSignature(buffer, mesh) {
-    const faces = values => values && Object.entries(values).flatMap(([face, value]) => [Number(face), value]);
-    const materials = Object.entries(mesh.materials).flatMap(([face, mapping]) => [Number(face), ...mapping]);
-    return buffer.hash([mesh.faces, faces(mesh.facePriorities), faces(mesh.faceOpacities), faces(mesh.hiddenFaces), faces(mesh.flatFaces),
-        mesh.posedColors, mesh.posedUvs, materials, [Number(!!mesh.hasFaceSkins)]]);
-}
+// Cross-build identity includes topology and exact UV bits. Within-build
+// grouping below uses the separate TSPS colour and authored-material key.
+export function getModelSignature(modelHashBuf, model) {
+    const ints = [
+        model.faceColors1,
+        model.faceColors2,
+        model.faceColors3,
+        model.verticesX,
+        model.verticesY,
+        model.verticesZ,
+        model.contourVerticesY,
+        model.indices1,
+        model.indices2,
+        model.indices3,
+        model.faceAlphas,
+        model.faceRenderPriorities,
+        model.faceRenderLayers,
+        model.faceDecalRanks,
+        model.faceTextures,
+    ];
+    let length = model.uvs?.length ?? 0;
+    for (const data of ints) length += data?.length ?? 0;
+    modelHashBuf.ensureSize(length + ints.length);
 
-// Positions and final lighting can change when adjacent placements contribute normals.
-export function getModelSignature(buffer, part, origin) {
-    const {points, restPoints, mirrored, contouredY, hidden, lights} = part;
-    const vertexLights = new Int32Array(lights.counts.length);
-    for (let vertex = 0; vertex < vertexLights.length; vertex++) vertexLights[vertex] = lights.vertexLight(vertex);
-    // Keep the signature independent of which placement appears first.
-    const local = origin ? points.map((v, i) => v - origin[i % 3]) : points;
-    return buffer.hash([local, restPoints === points ? null : restPoints, contouredY,
-        lights.faceLights, vertexLights, hidden && [...hidden], [Number(mirrored)]]);
-}
-
-
-// In the native scenery path the model identity is local to the model.
-// Placement height and post-placement contour vertices do not split a group.
-export function getModelHash(buffer, part, type) {
-    const {mesh, local, lights, mirrored} = part;
-    const faceColors = [], faceTextures = [], faceAlphas = [];
-    const shaded = [[], [], []];
-    for (let i = 0; i < mesh.faces.length; i += 4) {
-        const face = i / 4;
-        const color = mesh.faces[i + 3];
-        const texture = mesh.materials?.[face]?.[0] ?? -1;
-        faceColors.push(type.recolor?.[color] ?? color);
-        faceTextures.push(type.retexture?.[texture] ?? texture);
-        faceAlphas.push(255 - (mesh.faceOpacities?.[face] ?? 255));
-        for (let corner = 0; corner < 3; corner++) {
-            const index = mesh.faces[i + (mirrored ? 2 - corner : corner)];
-            shaded[corner].push(lights.light(face, index));
+    let offset = 0;
+    for (const data of ints) {
+        // Each array's length leads it, so equal bytes split differently don't collide.
+        modelHashBuf.ints[offset++] = data ? data.length : -1;
+        if (data) {
+            modelHashBuf.ints.set(data, offset);
+            offset += data.length;
         }
     }
-    return buffer.hash([local, faceColors, ...shaded, faceAlphas, faceTextures]);
+    if (model.uvs) {
+        new Float32Array(modelHashBuf.ints.buffer, offset * 4, model.uvs.length).set(model.uvs);
+        offset += model.uvs.length;
+    }
+    return hash32(modelHashBuf.ints, offset);
+}
+
+export function getModelHash(modelHashBuf, model, authoredUvs = false) {
+    const datas = [
+        model.faceColors1,
+        model.faceColors2,
+        model.faceColors3,
+        // HD can render the unlit color and use opacity in authored face rules.
+        model.faceColors,
+        model.faceAlphas,
+        model.verticesX,
+        model.verticesY,
+        model.verticesZ,
+        model.faceTextures,
+    ];
+    if (authoredUvs) {
+        const uvs = model.uvs;
+        // Retain fractional UV coordinates when adding them to the integer key.
+        const uvBits = uvs && new Int32Array(uvs.buffer, uvs.byteOffset, uvs.length);
+        datas.push(model.indices1, model.indices2, model.indices3, model.textureCoords, uvBits);
+    }
+    let dataLength = authoredUvs ? 1 : 0;
+    for (const data of datas) {
+        dataLength += data?.length ?? 0;
+    }
+
+    modelHashBuf.ensureSize(dataLength);
+
+    let modelDataOffset = authoredUvs ? 1 : 0;
+    if (authoredUvs) modelHashBuf.ints[0] = model.hdUvOrientation;
+    for (const data of datas) {
+        if (!data) continue;
+        modelHashBuf.ints.set(data, modelDataOffset);
+        modelDataOffset += data.length;
+    }
+
+    return hash32(modelHashBuf.ints, modelDataOffset);
 }

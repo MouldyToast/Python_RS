@@ -3,6 +3,7 @@ __all__ = [
     "start_death",
 ]
 
+from engine.world import same_area
 import logging
 from weakref import ref
 
@@ -37,12 +38,15 @@ def process_deaths(server, npc_combat, sessions, finished_deaths):
             continue
         killer = npc.killer_ref() if npc.killer_ref else None
         npc.killer_ref = None
-        if killer is not None and (not killer.logged_in or killer not in sessions):
+        if killer is not None and (not killer.logged_in or killer not in sessions or not same_area(killer, npc)):
             killer = None
         defs = npc_combat.get(npc.type_id)
         try:
             if killer is not None and hasattr(server, "npc_death_hooks"):
-                context = NpcDeathKillContext(killer, npc, defs, (npc.cur_x, npc.cur_z))
+                area = getattr(npc, "private_area", None)
+                tile = (area.spec.loot_tile(npc, killer) if area and area.spec.loot_tile
+                        else (npc.cur_x, npc.cur_z))
+                context = NpcDeathKillContext(killer, npc, defs, tile)
                 server.npc_death_hooks.on_kill(context)
         except Exception:
             logger.exception("NPC kill hook failed for %s", npc.index)

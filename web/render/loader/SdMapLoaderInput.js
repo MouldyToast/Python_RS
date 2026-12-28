@@ -7,7 +7,7 @@ export function snapshotMapInput(input) {
 
 export function createTerrainInput({
     key, scene, level, plane, farOnly, variantKey, neighbors, edgeChanged, borderScenery, sceneLocUpdates,
-    minimapVars, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+    minimapVars, reuseMinimapTerrain, layers, assignMaterial, textureIdIndexMap, textureSize, npcTypes, smoothTerrain = false, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, overrideRenderPos, minimapOnly, minimizeDrawCalls, allPlanes, hdMaterials, roofCutawayGeometry,
 }) {
     const textures = [];
     for (const [id, data] of Object.entries(scene.textures)) {
@@ -46,14 +46,14 @@ export function createTerrainInput({
     const squares = [scene, ...neighbors.filter(Boolean)].map(square => square.sourceCacheKey);
     const source = squares.every(Boolean) ? { squares, variantKey } : undefined;
     return {
-        source, farOnly, minimapVars, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
-        scene: { square: scene.square, planes, types: scene.types, models: scene.models, normalBorders, smoothTerrain,
+        source, farOnly, minimapVars, reuseMinimapTerrain, sceneLocUpdates, neighbors: neighbors.filter(Boolean).map(minimapSquare),
+        scene: { square: scene.square, size: scene.size, planes, types: scene.types, models: scene.models, objSurfaceHeights: scene.objSurfaceHeights, normalBorders, smoothTerrain,
             terrainBorder: scene.terrainBorder, terrainBorderBridges: scene.terrainBorderBridges,
             terrainBorderRenderFlags: scene.terrainBorderRenderFlags, collisionDatas: scene.collisionDatas,
             animatedRoofLocs: roofCutawayGeometry && scene.locAnimations?.map(({roofTile, planeCullLevel, shape, width, length}) =>
                 ({roofTile, planeCullLevel, shape, width, length})) },
         level, layers: nextLayers, heights, heightMapSquares, textures, loadedTextureIds: new Set(layers?.keys()),
-        textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, minimizeDrawCalls, allPlanes, roofCutawayGeometry,
+        textureSize, scrollingLayers, npcTypes, locUpdate, residentAnimations, locSourceUpdate, instance, worldEntity, overrideRenderPos, minimapOnly, minimizeDrawCalls, allPlanes, hdMaterials, roofCutawayGeometry,
     };
 }
 

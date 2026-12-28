@@ -1,7 +1,7 @@
+import { tileDrawPlane } from "./game/scene/TileRenderFlags.js";
 import { Scene } from "./rs/scene/Scene.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
-import { scenerySequence } from "./rs/scene/LocPacketAnimation.js";
-import { compressPriority } from "./render/buffer/VertexBuffer.js";
+import { VertexBuffer } from "./render/buffer/VertexBuffer.js";
 import { clampModelLight, faceColor } from "./rs/util/ColorUtil.js";
 import { textureCoordinates } from "./rs/model/TextureMapper.js";
 
@@ -58,6 +58,15 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
     // model needs per-face ordering.
     const mergedFacePriorities = restMeshes.some(mesh => mesh.facePriorities != null ||
         (mesh.priority ?? 0) !== (restMeshes[0].priority ?? 0));
+    // Match the bands of the merged model. Live NPCs and effects already
+    // have one merged mesh, so they reuse the cached table across poses.
+    let bands;
+    if (mergedFacePriorities && !restMeshes.every(mesh => mesh.faceRenderLayers || mesh.renderLayer !== undefined)) {
+        const priorities = restMeshes.length === 1 ? restMeshes[0].facePriorities :
+            restMeshes.flatMap(mesh => Array.from({length: mesh.faces.length / 4},
+                (_, i) => mesh.facePriorities?.[i] ?? mesh.priority ?? 0));
+        bands = VertexBuffer.packedPriorities(priorities);
+    }
     const hasScale = scale[0] !== 128 || scale[1] !== 128;
     for (const [index, mesh] of meshes.entries()) {
         const points = mesh.vertices.map((value, index) => {
@@ -81,11 +90,12 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
             const face = i / 4;
             const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
             const renderLayer = rest.faceRenderLayers?.[face] ?? rest.renderLayer;
-            const priority = renderLayer === undefined ? compressPriority(mergedFacePriorities ? cachePriority : 0)
+            const priority = renderLayer === undefined ? (bands?.[cachePriority & 255] ?? 0)
                 : Math.max(0, Math.min(7, renderLayer));
             const definition = rest.materials?.[face];
             const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;
-            const material = layer + (priority & 7) / 8 + (255 - opacity) / 2048;
+            const transparency = opacity === 255 ? rest.faceDecalRanks?.[face] ?? 0 : 255 - opacity;
+            const material = layer + (priority & 7) / 8 + transparency / 2048;
             const uvs = layer < 0 ? undefined : textureCoordinates(rest.vertices,
                 [mesh.faces[i] * 3, mesh.faces[i + 1] * 3, mesh.faces[i + 2] * 3], definition.slice(1), false);
             for (let corner = 0; corner < 3; corner++) {
@@ -126,13 +136,11 @@ export function squareHeight(squares, level, x, z, fallback) {
 }
 
 export function sceneryVisibleOnLevel(scene, level, mapLevel, tile) {
-    // Match Scene.getTileMinLevel for forced scenery while retaining its source height plane.
-    if (level === 0 && (scene.planes[mapLevel].renderFlags?.[tile] & 8)) return true;
-    const bridge = Boolean(scene.planes[1]?.renderFlags?.[tile] & 2);
-    return mapLevel === level ? level === 0 || !bridge : bridge && mapLevel === level + 1;
+    return tileDrawPlane(mapLevel, scene.planes[1]?.renderFlags?.[tile],
+        scene.planes[mapLevel].renderFlags?.[tile]) === level;
 }
 
-export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false, tracked) {
+export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnimationOverrides = [], allPlanes = false, tracked, selected) {
     const overrides = locAnimationOverrides.length
         ? locOverridesBySlot({locAnimationOverrides}, scene.square[0] * 64, scene.square[1] * 64)
         : undefined;
@@ -142,7 +150,8 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
     const mapLevels = allPlanes || level === 0 ? scene.planes.map((_, mapLevel) => mapLevel) :
         [level, level + 1].filter(mapLevel => mapLevel < scene.planes.length);
     for (const mapLevel of mapLevels) {
-        for (const [id, x, z, shape, angle, baseModels, models] of scene.planes[mapLevel].locations) {
+        for (const placement of scene.planes[mapLevel].locations) {
+            const [id, x, z, shape, angle, baseModels, models] = placement;
             const tile = x * 64 + z;
             if (!allPlanes && !sceneryVisibleOnLevel(scene, level, mapLevel, tile)) continue;
             const bridge = !!(scene.planes[1]?.renderFlags?.[tile] & 2);
@@ -151,6 +160,7 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
             if (!models) {
                 locations.push([id, x, z, shape, angle, baseModels, id, mapLevel]);
                 if (seqOverride !== undefined) locations.at(-1).push(seqOverride);
+                selected?.(placement, locations.at(-1));
                 continue;
             }
             const { varbit, varp, variants: choices, fallback } = scene.types[id].multiloc;
@@ -162,6 +172,7 @@ export function resolveScenery(scene, level, {varbits = {}, varps = {}}, locAnim
             if (modelIds?.length) {
                 locations.push([target, x, z, shape, angle, modelIds, id, mapLevel]);
                 if (seqOverride !== undefined) locations.at(-1).push(seqOverride);
+                selected?.(placement, locations.at(-1));
             }
         }
     }

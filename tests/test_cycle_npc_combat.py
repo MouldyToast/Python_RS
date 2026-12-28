@@ -157,6 +157,24 @@ class NpcCombatCycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.player.hp, 27)
         self.assertEqual(self.player.combat.player_retaliate_queue, [])
 
+    async def test_auto_retaliation_cannot_replace_protected_movement_but_damage_lands(self):
+        from engine.game.movement import run_movement
+
+        self.player.varps.get_varp = lambda _: 0
+        self.combat.equipment.weapon_fx.return_value.speed = 4
+        self.npc.defn = SimpleNamespace(ops={2: "Attack"}, name="Attacker", size=1)
+        attack, finish = Mock(), Mock()
+        self.bus.subscribe("npc_op2", self.npc.type_id, attack)
+        await self.cycle.run_cycle()
+        run_movement(self.player, 2, lambda _: None, finish)
+        await self.cycle.run_cycle()
+        self.assertEqual(self.player.hp, 27)
+        self.assertEqual(self.player.combat.player_retaliate_queue, [])
+        finish.assert_not_called()
+        await self.cycle.run_cycle()
+        finish.assert_called_once_with(self.player, True)
+        attack.assert_not_called()
+
     async def test_live_retaliation_binds_original_attacker_and_applies_flinch(self):
         self.player.varps.get_varp = lambda _: 0
         self.combat.equipment.weapon_fx.return_value.speed = 4

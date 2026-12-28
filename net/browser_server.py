@@ -1,6 +1,6 @@
 """Serve the standalone Python_RS browser and its local game WebSocket."""
 
-from engine.world import world_scope
+from engine.world import same_area, world_scope
 import argparse
 import base64
 import asyncio
@@ -50,13 +50,17 @@ ASSETS = {
     "/game/plugins/immersiveroofs/RoofFootprints.js": ("game/plugins/immersiveroofs/RoofFootprints.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roofCutaway.js": ("render/render/camera/roofCutaway.js", "text/javascript; charset=utf-8"),
     "/render/render/terrain/pick.js": ("render/render/terrain/pick.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/gpu/GpuPlugin.js": ("game/plugins/gpu/GpuPlugin.js", "text/javascript; charset=utf-8"),
+    "/render/MapAreas.js": ("render/MapAreas.js", "text/javascript; charset=utf-8"),
+    "/render/mapAreas.json": ("render/mapAreas.json", "application/json; charset=utf-8"),
     "/game-cache.json": ("game-cache.json", "application/json; charset=utf-8"),
     "/runelite/LICENSE-TSPS": ("runelite/LICENSE-TSPS", "text/plain; charset=utf-8"),
     "/game/scene/minimapProjection.js": ("game/scene/minimapProjection.js", "text/javascript; charset=utf-8"),
-    "/game/worker/MinimapData.js": ("game/worker/MinimapData.js", "text/javascript; charset=utf-8"),
     "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),
     "/render/render/minimap.js": ("render/render/minimap.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapRenderer.js": ("widgets/gl/MinimapRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/MinimapScenery.js": ("widgets/gl/MinimapScenery.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/MinimapTerrain.js": ("widgets/gl/MinimapTerrain.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
@@ -66,6 +70,7 @@ ASSETS = {
     "/render/render/interact/playerMenu.js": ("render/render/interact/playerMenu.js", "text/javascript; charset=utf-8"),
     "/rs/cs2/minimenu.js": ("rs/cs2/minimenu.js", "text/javascript; charset=utf-8"),
     "/render/loc/LocAnimated.js": ("render/loc/LocAnimated.js", "text/javascript; charset=utf-8"),
+    "/render/loc/LocSlots.js": ("render/loc/LocSlots.js", "text/javascript; charset=utf-8"),
     "/render/render/locs.js": ("render/render/locs.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity.js": ("render/render/worldEntity.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntity2.js": ("render/render/worldEntity2.js", "text/javascript; charset=utf-8"),
@@ -201,6 +206,11 @@ ASSETS = {
     "/render/render/collision.js": ("render/render/collision.js", "text/javascript; charset=utf-8"),
     "/ui/devoverlay/LoadingMessageOverlay.js": ("ui/devoverlay/LoadingMessageOverlay.js", "text/javascript; charset=utf-8"),
     "/ui/devoverlay/WidgetsOverlay.js": ("ui/devoverlay/WidgetsOverlay.js", "text/javascript; charset=utf-8"),
+    "/render/ChatheadFactory.js": ("render/ChatheadFactory.js", "text/javascript; charset=utf-8"),
+    "/render/PlayerChatheadFactory.js": ("render/PlayerChatheadFactory.js", "text/javascript; charset=utf-8"),
+    "/ui/model/ModelTriangles.js": ("ui/model/ModelTriangles.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/ModelTriangleRenderer.js": ("widgets/gl/ModelTriangleRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/gl-utils.js": ("widgets/gl/gl-utils.js", "text/javascript; charset=utf-8"),
     "/ui/model/Model2DRenderer.js": ("ui/model/Model2DRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/components/TextRenderer.js": ("widgets/components/TextRenderer.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/renderer.js": ("widgets/gl/renderer.js", "text/javascript; charset=utf-8"),
@@ -342,7 +352,6 @@ ASSETS = {
     "/rs/config/seqtype/SeqType.js": ("rs/config/seqtype/SeqType.js", "text/javascript; charset=utf-8"),
     "/rs/config/seqtype/SeqTypeLoader.js": ("rs/config/seqtype/SeqTypeLoader.js", "text/javascript; charset=utf-8"),
     "/rs/model/seq/SeqFrameLoader.js": ("rs/model/seq/SeqFrameLoader.js", "text/javascript; charset=utf-8"),
-    "/rs/model/SceneryLighting.js": ("rs/model/SceneryLighting.js", "text/javascript; charset=utf-8"),
     "/rs/scene/SceneNormals.js": ("rs/scene/SceneNormals.js", "text/javascript; charset=utf-8"),
     "/rs/scene/WallDecorationOffset.js": ("rs/scene/WallDecorationOffset.js", "text/javascript; charset=utf-8"),
     "/game/PlayerAnimController.js": ("game/PlayerAnimController.js", "text/javascript; charset=utf-8"),
@@ -360,10 +369,12 @@ ASSETS = {
     "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
     "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/common/utils/BuildSteps.js": ("common/utils/BuildSteps.js", "text/javascript; charset=utf-8"),
+    "/common/utils/Int32IndexMap.js": ("common/utils/Int32IndexMap.js", "text/javascript; charset=utf-8"),
     "/render/buffer/ModelHashBuffer.js": ("render/buffer/ModelHashBuffer.js", "text/javascript; charset=utf-8"),
     "/render/loader/SceneChunkCache.js": ("render/loader/SceneChunkCache.js", "text/javascript; charset=utf-8"),
     "/render/buffer/SceneBuffer.js": ("render/buffer/SceneBuffer.js", "text/javascript; charset=utf-8"),
     "/render/DrawRange.js": ("render/DrawRange.js", "text/javascript; charset=utf-8"),
+    "/render/buffer/IndexBuffer.js": ("render/buffer/IndexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/buffer/VertexBuffer.js": ("render/buffer/VertexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
@@ -402,6 +413,7 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
+    "/render/loader/FloorCover.js": ("render/loader/FloorCover.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarMapData.js": ("render/loader/FarMapData.js", "text/javascript; charset=utf-8"),
     "/render/SceneryPolicy.js": ("render/SceneryPolicy.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),
@@ -536,6 +548,11 @@ def obj_name(game, obj_id):
     return definition.name if definition else f"Item {obj_id}"
 
 
+def ground_target(registry, item, session):
+    return registry.find_visible(item.obj_id, *item.coord_key, session.username,
+                                 area=getattr(session, "private_area", None))
+
+
 def visible_ground_items(game, session):
     registry = game.ground_objs
     ride = getattr(session, "worldentity_ride", None)
@@ -546,7 +563,7 @@ def visible_ground_items(game, session):
             continue
         definition = game.entity_defs.objs.get(item.obj_id)
         primary_take = not definition or (definition.ops.get(3) or "Take").casefold() == "take"
-        target = registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username)
+        target = ground_target(registry, item, session)
         yield {"uid": item.uid, "itemId": item.obj_id, "name": obj_name(game, item.obj_id),
                "count": item.count, "x": item.x, "z": item.z, "level": item.level,
                "opFlags": item.op_flags, "take": primary_take and target is item and current_world == world,
@@ -556,15 +573,16 @@ def visible_ground_items(game, session):
 def ground_item_view(registry, item, session):
     ride = getattr(session, "worldentity_ride", None)
     deck = boat_at(item.x, item.z)
+    area = getattr(session, "private_area", None)
     if deck is None:
         plane = ride[3] if ride else session.cur_level
-        return (registry.is_visible(item, plane, session.username)
+        return (registry.is_visible(item, plane, session.username, area=area)
                 and zone_key(item.x, item.z, item.level) in session.visible_zone_keys), None
     tracker = getattr(session, "we_tracker", None)
     tracked = tracker is not None and tracker.allocations.get(deck.we_index) is deck.allocation
     aboard = ride is not None and ride[0] == deck.we_index
     return ((tracked or aboard) and can_see_boat(session, deck)
-            and registry.is_visible(item, item.level, session.username)), deck.we_index
+            and registry.is_visible(item, item.level, session.username, area=area)), deck.we_index
 
 
 def scenery_vars(varps, selectors):
@@ -669,7 +687,7 @@ def browser_player_position(session, now, game=None, observer=None):
 def browser_npc_slots(session, game, views):
     for index in session.npc_info_state.high_res:
         npc = game.npc_world.get(index)
-        if npc is not None:
+        if npc is not None and same_area(session, npc):
             yield 0, index, npc.type_id, npc
     if views:
         from content.skills.sailing.sailing_defs import BOAT_TYPES
@@ -892,7 +910,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
                 players = []
                 for index in sorted(session.player_info_state._high_res_set - {session.player_index}):
                     other = game._players.get(index)
-                    if other is None or not other.logged_in or not other.fully_ready:
+                    if other is None or not other.logged_in or not other.fully_ready or not same_area(session, other):
                         continue
                     players.append({"id": index, "name": other.username,
                                     **browser_player_position(other, now, game, session)})
@@ -964,7 +982,7 @@ def visible_browser_npc(session, game, index):
     if type(index) is not int or not 0 < index < 65535 or index not in session.npc_info_state.high_res:
         return None
     npc = game.npc_world.get(index)
-    return npc if npc is not None and session.npc_info_state.tracks(npc) else None
+    return npc if npc is not None and same_area(session, npc) and session.npc_info_state.tracks(npc) else None
 
 
 def visible_browser_obj(session, game, uid, *, for_action=False):
@@ -976,7 +994,9 @@ def visible_browser_obj(session, game, uid, *, for_action=False):
         return None
     visible, world = ground_item_view(registry, item, session)
     ride = getattr(session, "worldentity_ride", None)
-    if not visible or (for_action and (ride[0] if ride else None) != world):
+    if not visible:
+        return None
+    if for_action and ((ride[0] if ride else None) != world or ground_target(registry, item, session) is not item):
         return None
     return item
 
@@ -985,7 +1005,7 @@ def visible_browser_player(session, game, index):
     if type(index) is not int or index == session.player_index or index not in session.player_info_state._high_res_set:
         return None
     target = game._players.get(index)
-    return target if target is not None and target.logged_in and target.fully_ready else None
+    return target if target is not None and target.logged_in and target.fully_ready and same_area(session, target) else None
 
 
 async def relay_input(ws, native, session, game, widget_actions=None):
@@ -1231,8 +1251,7 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             item = visible_browser_obj(session, game, message.get("uid"), for_action=True)
             op = message.get("op")
             if (item is not None and type(op) is int and 1 <= op <= 5
-                    and item.op_flags & (1 << (op - 1))
-                    and game.ground_objs.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is item):
+                    and item.op_flags & (1 << (op - 1))):
                 await native.opobj(op, item.obj_id, item.x, item.z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "obj_examine":
             item = visible_browser_obj(session, game, message.get("uid"))
@@ -1255,10 +1274,8 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
                 await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
-            registry = game.ground_objs
             item = visible_browser_obj(session, game, message["uid"], for_action=True)
-            if (item is None
-                    or registry.find_visible(item.obj_id, item.x, item.z, item.level, session.username) is not item):
+            if item is None:
                 await send(ws, "item_notice", message="That item is no longer available.")
                 continue
             definition = game.entity_defs.objs.get(item.obj_id)

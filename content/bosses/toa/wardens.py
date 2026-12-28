@@ -19,10 +19,12 @@ def build(manager, instance):
     raid.game_state.pop("wardens1", None)
 
     room = raid.room_states["wardens1"]
+    attempt = raid.team_deaths
 
     def valid():
         return (instance.toa_raid is raid and raid.room_states.get(raid.current_room) is room
-                and room.stage == EncounterStage.NOT_STARTED and not raid.tombs_failure)
+                and raid.team_deaths == attempt and room.stage == EncounterStage.NOT_STARTED
+                and not raid.tombs_failure)
 
     def ready(actors):
         ghost, _, elidinis, tumeken = actors
@@ -65,4 +67,4 @@ def activate(manager, instance, world):
         if ghost.life_id == life and manager.npcs.is_live(instance, ghost):
             manager.npcs.remove(instance, ghost)
 
-    manager.schedule_in_region(instance, 2, remove_ghost)
+    manager.schedule(2, remove_ghost, session=instance)

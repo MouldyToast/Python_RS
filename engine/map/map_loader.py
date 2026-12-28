@@ -723,7 +723,7 @@ class GameMapLoader:
 
     def find_path(self, level, src_x, src_z, dest_x, dest_z,
                   dest_width=1, dest_length=1,
-                  loc_shape=-1, loc_angle=0, block_access_flags=0):
+                  loc_shape=-1, loc_angle=0, block_access_flags=0, *, collision=None):
         """
         Find a path from src to dest.
         Returns list of (x, z) waypoints (excluding start).
@@ -744,7 +744,7 @@ class GameMapLoader:
         )
 
         waypoints, alternative, success = find_route(
-            self.collision, level, src_x, src_z, dest_x, dest_z,
+            collision if collision is not None else self.collision, level, src_x, src_z, dest_x, dest_z,
             dest_width=dest_width, dest_length=dest_length,
             loc_shape=loc_shape, loc_angle=loc_angle,
             block_access_flags=block_access_flags,

@@ -193,7 +193,7 @@ def scaled_damage_bonus(bonus, in_toa):
 def _play_area_sound(session, source, sound):
     x, z = source.cur_x, source.cur_z
     level = session.cur_level if source is session else source.level
-    viewers = (v for v in _observers_of(x, z, level) if v is not session)
+    viewers = (v for v in _observers_of(x, z, level, source=session) if v is not session)
     current_world().zone_updates.queue_sound(x, z, level, sound, viewers, SOUND_RADIUS)
     _synth_sound(session, sound)
 

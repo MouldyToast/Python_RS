@@ -10,6 +10,7 @@ from engine.game.player_queue import process_delayed_actions
 from engine.game.step_factory import validated_step
 from engine.game.step_validator import MoveRestrict, can_travel
 from engine.routefinder.collision_flags import BLOCK_NPCS, BLOCK_PLAYERS
+from engine.routefinder.collision_map import collision_for
 
 logger = logging.getLogger("rsprox.npcworld")
 
@@ -45,6 +46,8 @@ class Npc:
     spawn_x: int
     spawn_z: int
     level: int
+    walk_through_entities: bool = field(default=False, kw_only=True)
+    private_area: object = field(default=None, kw_only=True, repr=False)
     wander_radius: int = 5
     movement_locked: bool = False   # stationary boss - no chase, no step-away
     no_face_target: bool = False    # True = combat never face-locks this NPC
@@ -301,12 +304,12 @@ def _zones_in_range(x, z, level, distance):
             yield zx, zz, level
 
 
-def npcs_in_range(npcs, zone_index, x, z, level, distance):
+def npcs_in_range(npcs, zone_index, x, z, level, distance, area=None):
     out = []
     for key in _zones_in_range(x, z, level, distance):
         for idx in zone_index.get(key, ()):
             npc = npcs.get(idx)
-            if npc is not None and abs(npc.cur_x - x) <= distance and abs(npc.cur_z - z) <= distance:
+            if npc is not None and npc.private_area is area and abs(npc.cur_x - x) <= distance and abs(npc.cur_z - z) <= distance:
                 out.append(npc)
     out.sort(key=lambda n: n.index)
     return out
@@ -347,6 +350,9 @@ class NpcWorld:
         for npc in self.npcs.values():
             self._occupy(npc, (npc.cur_x, npc.cur_z, npc.level), 1)
 
+    def collision_for(self, npc):
+        return collision_for(npc, self.collision)
+
     def _occupy(self, npc, position, delta):
         if self.collision is None:
             return
@@ -354,7 +360,7 @@ class NpcWorld:
         if block != 0:
             # Server-only fields are absent from the client cache.
             flags = BLOCK_NPCS | BLOCK_PLAYERS if block == 2 else BLOCK_NPCS
-            self.collision.change_occupancy(*position, npc.size, flags, delta)
+            self.collision_for(npc).change_occupancy(*position, npc.size, flags, delta)
 
     def _free_slot(self):
         if len(self.npcs) + len(self._respawn_queue) >= MAX_NPC_INDEX:
@@ -367,14 +373,14 @@ class NpcWorld:
         return None
 
     def spawn(self, npc_id, x, z, level, *,
-              stationary=None, face_direction=None) -> Npc | None:
+              stationary=None, face_direction=None, private_area=None) -> Npc | None:
         index = self._free_slot()
         if index is None:
             logger.warning("NPC index space exhausted")
             return None
         defn = self.entity_defs.npcs.get(npc_id) if self.entity_defs else None
         npc = Npc(index=index, type_id=npc_id, defn=defn,
-                  spawn_x=x, spawn_z=z, level=level)
+                  spawn_x=x, spawn_z=z, level=level, private_area=private_area)
         npc_type = self.npc_types.get(npc_id)
         if stationary is True or (npc_type is not None and npc_type.stationary):
             npc.wander_radius = 0
@@ -410,6 +416,11 @@ class NpcWorld:
             new = (current[0] >> shift, current[1] >> shift, current[2]) if current else None
             if old == new:
                 continue
+            if shift == 6 and getattr(npc, "private_area", None) is not None:
+                if old:
+                    old = (*old, npc.private_area)
+                if new:
+                    new = (*new, npc.private_area)
             if old in buckets:
                 buckets[old].discard(index)
                 if not buckets[old]:
@@ -417,9 +428,9 @@ class NpcWorld:
             if new is not None:
                 buckets.setdefault(new, set()).add(index)
 
-    def npcs_in_range(self, x, z, level, distance=15):
+    def npcs_in_range(self, x, z, level, distance=15, *, area=None):
         """All NPCs within `distance` tiles (chebyshev) of (x, z, level)."""
-        return npcs_in_range(self.npcs, self._zone_index, x, z, level, distance)
+        return npcs_in_range(self.npcs, self._zone_index, x, z, level, distance, area)
 
     def prepare_updates(self, views):
         """Capture one protocol view shared by all NPC observers this cycle."""
@@ -439,6 +450,15 @@ class NpcWorld:
 
     def get(self, index):
         return self.npcs.get(index)
+
+    def transfer_area(self, npc, area):
+        """A follower changes audience and occupancy without changing slot or life."""
+        if npc.private_area is area or self.get(npc.index) is not npc:
+            return
+        position = npc.cur_x, npc.cur_z, npc.level
+        self._change_position(npc, position, None)
+        npc.private_area = area
+        self._change_position(npc, None, position)
 
     def change_type(self, npc, type_id):
         if self.get(npc.index) is not npc:
@@ -524,7 +544,7 @@ class NpcWorld:
         restrict = getattr(self.npc_types.get(npc.type_id), "move_restrict", -1)
         if restrict < 0:
             restrict = MoveRestrict.NORMAL
-        ignore = restrict in (MoveRestrict.BLOCKED, MoveRestrict.PASS_THRU, MoveRestrict.NO_CLIP)
+        ignore = npc.walk_through_entities or restrict in (MoveRestrict.BLOCKED, MoveRestrict.PASS_THRU, MoveRestrict.NO_CLIP)
         return restrict, 0 if ignore else BLOCK_NPCS
 
     def can_step(self, npc, dx, dz):
@@ -532,7 +552,7 @@ class NpcWorld:
         restrict, flags = self._step_rules(npc)
         if self.collision is None:
             return restrict != MoveRestrict.NO_MOVE
-        return can_travel(self.collision, npc.level, npc.cur_x, npc.cur_z, dx, dz,
+        return can_travel(self.collision_for(npc), npc.level, npc.cur_x, npc.cur_z, dx, dz,
                           size=npc.size, extra_flag=flags, restrict=restrict)
 
     def step_toward(self, npc, x, z, *, avoid=None):
@@ -540,7 +560,7 @@ class NpcWorld:
         if self.collision is None or self.get(npc.index) is not npc:
             return False
         restrict, flags = self._step_rules(npc)
-        step = validated_step(self.collision, npc.level, npc.cur_x, npc.cur_z, x, z,
+        step = validated_step(self.collision_for(npc), npc.level, npc.cur_x, npc.cur_z, x, z,
                               size=npc.size, extra_flag=flags, restrict=restrict, avoid=avoid)
         if step is None:
             return False

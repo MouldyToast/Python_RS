@@ -48,7 +48,7 @@ class Metrics {
     peak(name, n) { this.counts[name] = Math.max(n, this.counts[name] ?? 0); }
     group(cache, id) {
         if (cache.probeLayer) this.count(cache.probeLayer +
-            (cache.entries.has(id) ? ".hit" : cache.pending.has(id) ? ".pending" : ".miss"));
+            ((cache.modelDataCache ?? cache.entries).has(id) ? ".hit" : cache.pending?.has(id) ? ".pending" : ".miss"));
     }
 }
 
@@ -60,9 +60,28 @@ export class WorkerProbe {
     get active() { return this.load ?? this.idle; }
     count(...args) { this.active.count(...args); }
     peak(...args) { this.active.peak(...args); }
-    span(name) { return this.active.span(name); }
+    span(name) {
+        if (name === "geometry") this.count("geometry.started");
+        return this.active.span(name);
+    }
     range(...args) { this.active.range(...args); }
-    group(...args) { this.active.group(...args); }
+    group(cache, id) {
+        this.active.group(cache, id);
+        if (cache.probeLayer !== "model" || !this.load) return;
+        // Border preparation can hit meshes loaded earlier in this same job.
+        // Count first accesses separately, retaining only bounded numeric IDs.
+        const seen = this.load.models ??= new Set();
+        if (seen.has(id)) return;
+        if (seen.size >= 4096) return this.peak("model.truncated", 1);
+        seen.add(id);
+        this.count((cache.modelDataCache ?? cache.entries).has(id) ? "model.firstHit" :
+            cache.pending?.has(id) ? "model.firstPending" : "model.firstMiss");
+    }
+
+    modelReuse(loader, id) {
+        this.peak("model.retained", loader.modelDataCache.size);
+        if (!this.load?.models?.has(id)) this.group(loader, id);
+    }
 
     receive(id, operation) {
         const job = new Metrics();
@@ -92,6 +111,7 @@ export class PageProbe extends Metrics {
     workers = new WeakMap();
     requests = new WeakMap();
     queued = new WeakMap();
+    snapshots = new WeakMap();
     results = new WeakMap();
     grids = new WeakMap();
     scheduling = new WeakMap();
@@ -167,7 +187,7 @@ export class PageProbe extends Metrics {
         if (!grid || grid.done) return;
         const key = m.windowKey;
         const present = k => m.activeSquares.has(k) && m.terrain.has(k) &&
-            !m.invalidMapIds.has(k) && !m.pendingLocReloads.has(k) && m.isTargetMapReady(k);
+            !m.invalidMapIds.has(k) && !m.client.worldRenderer?.activeLocReloads?.has(k) && m.isTargetMapReady(k);
         if (!present(key) || [(position.x + .5) >> 6, (position.z + .5) >> 6].join(",") !== key) return;
         if (!grid.player) {
             grid.player = true;
@@ -195,6 +215,23 @@ export class PageProbe extends Metrics {
         const request = this.requests.get(signal);
         if (request) this.event(type, {id: request.id, ...fields});
     }
+    mapSnapshot(input, manager, key) {
+        // loadMap retries the same frozen input after the live timer may have fired.
+        if (this.snapshots.has(input)) return this.snapshots.get(input);
+        const renderer = manager?.client.worldRenderer;
+        const queued = renderer?.pendingLocReloadMaps?.get(key);
+        const active = renderer?.activeLocReloads?.get(key);
+        const group = request => request?.groups === 3 ? "mixed" : request?.group ?? "none";
+        const edits = changes => changes && [changes.extraLocs?.length, changes.locOverrides?.length,
+            changes.locAnimationOverrides?.length];
+        const snapshot = {
+            pending: input.pendingChange, timer: renderer ? group(queued) : undefined,
+            active: manager ? group(active) : undefined, timerRevision: queued?.revision,
+            resident: manager?.terrain.has(key), local: edits(input.locUpdates), padded: edits(input.sceneLocUpdates),
+        };
+        this.snapshots.set(input, snapshot);
+        return snapshot;
+    }
     queue(job, depth) {
         const {input, loader: op} = job;
         const key = (input?.square ?? input?.scene?.square)?.join?.(",");
@@ -205,13 +242,16 @@ export class PageProbe extends Metrics {
         if (owner) owner.attempts[attemptKey] = attempt;
         const record = {id: ++this.seq, parent, op, key, attempt, depth, pinned: !!job.worker,
             effective: owner?.manager?.deref()?.streamPriority(key),
-            plane: input?.level, allPlanes: input?.allPlanes, partial: input?.locUpdate,
+            plane: input?.level, allPlanes: input?.allPlanes, partial: input?.doorOnly ? "door" : input?.locOnly ? "loc" :
+                input?.doorOnly === false && input?.locOnly === false ? "full" : input?.locUpdate,
             view: input?.worldEntity ? "entity" : input?.instance ? "instance" : "root"};
+        if (op === "map") record.snapshot = this.mapSnapshot(input, owner?.manager?.deref(), key);
         this.queued.set(job, record);
         this.event("queue", record);
     }
     cancel(job, reason) {
-        this.event("queueEnd", {id: this.queued.get(job)?.id, reason});
+        const record = this.queued.get(job);
+        this.event("queueEnd", {id: record?.id, parent: record?.parent, op: record?.op, reason});
     }
     dispatch(job) {
         this.next = this.queued.get(job);
@@ -279,7 +319,7 @@ export class PageProbe extends Metrics {
         const m = this.requests.get(signal)?.manager?.deref();
         if (m?.streamPriority(key) === "offscreen") this.preloaded.add(square);
         this.upload(data, "install", {key, parent, bytes: square.bytes, worldView: square.worldViewId,
-            icons: !!data.minimapIcons, floors: data.minimapBlobs?.map(Boolean), tracks: data.sceneryTracks?.length});
+            icons: !!data.minimapIcons, floors: data.minimapTerrain?.map(Boolean), tracks: data.sceneryTracks?.length});
     }
     callback(renderer, time, limit) {
         let frame = this.frames.get(renderer);
@@ -292,14 +332,14 @@ export class PageProbe extends Metrics {
         frame.limit = limit;
         return frame;
     }
-    frame(frame, time, start, next, fps) {
+    frame(frame, time, start, fps) {
         const state = start === undefined ? "paced" : this.frameState ?? "other";
         this.frameState = undefined;
         const rendered = frame.active && state === "draw";
         const spacing = rendered && frame.previous !== undefined ? time - frame.previous : undefined;
         if (rendered) frame.previous = time;
         this.event("frame", {state, gap: frame.gap, active: frame.active, spacing, limit: frame.limit,
-            cpu: start === undefined ? undefined : now() - start, idle: next > time, fps});
+            cpu: start === undefined ? undefined : now() - start, fps});
     }
     settings(renderer, gl, backend, textureSize, smoothTerrain) {
         const ext = gl.getExtension("WEBGL_debug_renderer_info");

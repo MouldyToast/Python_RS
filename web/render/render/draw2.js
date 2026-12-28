@@ -1,6 +1,6 @@
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { roofRangeVisible } from "../RoofCutaway.js";
-import { sceneryRangeVisible, useLodRange } from "../SceneryVisibility.js";
+import { sceneryRangeInArea, sceneryRangeVisible, useLodRange } from "../SceneryVisibility.js";
 
 export function resolveEffectiveRenderDistanceTiles(host) {
     const policy = getPerformancePolicy();
@@ -12,11 +12,12 @@ export function resolveEffectiveRenderDistanceTiles(host) {
 }
 
 export function getMapZoneDistanceFromPoint(map, tileX, tileZ) {
-    const originX = map.baseWorldX ?? map.x ?? map[0] * 64;
-    const originZ = map.baseWorldY ?? map.z ?? map[1] * 64;
+    const originX = map.baseWorldX ?? map.baseX ?? map.x ?? map[0] * 64;
+    const originZ = map.baseWorldY ?? map.baseZ ?? map.z ?? map[1] * 64;
     const x = (tileX >> 3) - (originX >> 3);
     const z = (tileZ >> 3) - (originZ >> 3);
-    return Math.max(0, -x, x - 7, -z, z - 7);
+    const last = ((map.size ?? 64) >> 3) - 1;
+    return Math.max(0, -x, x - last, -z, z - last);
 }
 
 export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles, renderDistancePadTiles = 0) {
@@ -25,34 +26,47 @@ export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles
 }
 
 // Coalesce adjacent visible terrain ranges with the same plane and uniforms.
-export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask) {
-    let offset = 0, elements = 0, batchKey;
+export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask, area,
+    setDepthLayer, activeLevel = 0, covers) {
+    let offset = 0, elements = 0, batchKey, drawLevel;
     for (let i = 0; i < square.drawRanges.length; i++) {
         const full = square.drawRanges[i];
-        const range = square.drawRangesLod && useLodRange(full, square, point, lodDistance)
-            ? square.drawRangesLod[i] : full;
+        if (area !== undefined && !sceneryRangeInArea(full, square, area)) continue;
+        const lod = square.drawRangesLod && useLodRange(full, square, point, lodDistance);
+        const range = lod ? square.drawRangesLod[i] : full;
         if (!roofRangeVisible(range, range.planeCullLevel ?? 0, roofPlaneLimit, roofMask) ||
             !sceneryRangeVisible(range, square, point, distance, inFrustum)) continue;
-        if (elements && (range.batchKey !== batchKey || range.offset !== offset + elements * 4)) {
+        // A bridge or VIS_BELOW surface can revisit a source plane at a
+        // different draw level. TSPS addTerrainCell orders by the latter.
+        const level = range.planeCullLevel ?? activeLevel;
+        // A loc-only edit can replace a chunk without rebuilding the terrain.
+        // If its exact covered tile set changed, keep the original ground.
+        const alt = !lod && range.uncovered;
+        const draw = alt && covers?.get(alt.chunk)?.key === alt.key ? alt : range;
+        if (!draw.elements) continue;
+        if (elements && (level !== drawLevel || range.batchKey !== batchKey || draw.offset !== offset + elements * 4)) {
             gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
             elements = 0;
         }
         if (!elements) {
-            offset = range.offset;
+            offset = draw.offset;
             batchKey = range.batchKey;
+            drawLevel = level;
+            setDepthLayer?.(level);
         }
-        elements += range.elements;
+        elements += draw.elements;
     }
     if (elements) gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
 }
 
 // Keep each accepted command intact, including instances spanning the cutoff.
 function drawWithRoofPlaneFilter(commands, alpha, visible, batch,
-    {map, point, lodDistance, moving, roofPlaneLimit = 3, roofMask}, animated, append) {
+    {map, point, lodDistance, moving, roofPlaneLimit = 3, roofMask, area}, animated, append) {
     function drawTier(ranges, lod) {
         const visibility = batch?.(ranges) ?? 0;
         if (visibility < 0) return;
         for (const range of ranges) {
+            if (area !== undefined && !sceneryRangeInArea(range, map, area)) continue;
             if (lod === undefined) {
                 if (animated?.has(range.start)) continue;
             } else if (!moving && useLodRange(range, map, point, lodDistance) !== lod) continue;

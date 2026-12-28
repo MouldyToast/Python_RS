@@ -30,6 +30,17 @@ export class ClientPluginManager {
         return entries;
     }
 
+    gpuSettings() {
+        for (const plugin of this.#implementing("gpuSettings")) {
+            const settings = plugin.gpuSettings();
+            if (settings) return settings;
+        }
+    }
+
+    hdEnabled() {
+        return this.#implementing("hdEnabled").some(plugin => plugin.hdEnabled());
+    }
+
     scenerySettings() {
         for (const plugin of this.#implementing("scenerySettings")) {
             const settings = plugin.scenerySettings();

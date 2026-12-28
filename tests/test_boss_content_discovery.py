@@ -4,7 +4,7 @@ from engine.world import current_world
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from api.account.character.persistence_registry import PersistenceRegistry
 from api.bosses.runtime.encounter_registry import EncounterRegistry
@@ -19,7 +19,7 @@ class BossContentDiscoveryTest(unittest.TestCase):
             "chaos_elemental": (2054,),
             "jad": (3127,),
             "kbd": (239,),
-            "vorkath": (8061,),
+            "vorkath": (8060, 8061),
             "zebak": (11730, 11732),
             "zulrah": (2042, 2043, 2044),
         }
@@ -32,11 +32,12 @@ class BossContentDiscoveryTest(unittest.TestCase):
         server = SimpleNamespace(
             dumps_loader=SimpleNamespace(path=dumps),
             persistence_registry=PersistenceRegistry(),
+            npc_world=Mock(npcs_in_range=lambda *_: ()),
         )
         bus = EventBus()
         with (
             patch.object(current_world(), "encounters", registry),
-            patch("api.instances.instance_script.get_instance_manager", return_value=object()),
+            patch("api.instances.instance_script.get_instance_manager", return_value=Mock()),
         ):
             result = load_npc_content(entity_defs, package="content.bosses", server=server)
             self.assertEqual(PluginScan("content.bosses").start(bus, server), 5)

@@ -1,10 +1,13 @@
 import { HEIGHT_MAP_SIZE, SCENE_BORDER_SIZE } from "../../render/loader/SdMapDataLoader.js";
-import { MAX_LEVELS, TILE_SURFACE_PLAIN } from "./TileSurface.js";
+import { INSTANCE_SIZE } from "../../common/instance/InstanceTypes.js";
+import { HEIGHT_MAP_LAYERS, MAX_LEVELS, TILE_SURFACE_PLAIN } from "./TileSurface.js";
 
 function texel(data, layer, x, z) {
-    const ix = Math.min(HEIGHT_MAP_SIZE - 1, Math.max(0, x + SCENE_BORDER_SIZE));
-    const iz = Math.min(HEIGHT_MAP_SIZE - 1, Math.max(0, z + SCENE_BORDER_SIZE));
-    return data[(layer * HEIGHT_MAP_SIZE + iz) * HEIGHT_MAP_SIZE + ix];
+    const size = data.length === INSTANCE_SIZE ** 2 * HEIGHT_MAP_LAYERS ? INSTANCE_SIZE : HEIGHT_MAP_SIZE;
+    const border = size === HEIGHT_MAP_SIZE ? SCENE_BORDER_SIZE : 0;
+    const ix = Math.min(size - 1, Math.max(0, x + border));
+    const iz = Math.min(size - 1, Math.max(0, z + border));
+    return data[(layer * size + iz) * size + ix];
 }
 
 function sampleActorHeight(data, plane, x, z) {

@@ -6,6 +6,7 @@ import logging
 import random
 
 from engine.game.npc_activity import mark_pending
+from engine.game.loc_world import locs_for
 from engine.game.npc_display import show_sequence
 from api.skills import production_task
 from api.skills.skill_plugin import action_due
@@ -29,12 +30,13 @@ class _Trap:
     active → processing → collapsed → removed, with a transient
     dismantling window. INACTIVE has no runtime form here — the
     lay/build tasks own the pre-placement phase."""
-    __slots__ = ("owner", "style", "kind", "x", "z", "level",
+    __slots__ = ("owner", "private_area", "style", "kind", "x", "z", "level",
                  "shape", "angle", "net_tile", "placed", "tiles",
                  "state", "ticks", "prey", "engagement")
 
     def __init__(self, owner, style, kind, x, z, level, shape,
                  angle, placed, tiles, net_tile=None):
+        self.private_area = None
         self.owner = owner          # username
         self.style = style          # "portable" | "deadfall" | "net"
         self.kind = kind            # _RKind | _RDeadfall | _RNet
@@ -187,7 +189,7 @@ class HunterPlugin(PluginScript):
         self._pits = {}             # {(x, z, level, owner): _Trap}
         self._beast_last_pit = {}
         self._by_owner = {}         # {username: [_Trap, ...]}
-        self._at = {}               # {(x, z, level): _Trap}
+        self._at = {}               # (x, z, level[, area]) -> trap
         self._engaged: dict[int, NpcTarget] = {}
 
     # ── startup ──────────────────────────────────────────────────
@@ -372,6 +374,7 @@ class HunterPlugin(PluginScript):
         production_task.bind(bus, "_hunter_relay")
         bus.subscribe_unbound("player_tick", self._tick_traps)
         on_player_logout(bus, self._on_logout)
+        bus.subscribe_unbound("instance_player_leave", self._leave_area)
 
         logger.info(f"HunterPlugin: {len(self._kinds)} portable "
                     f"kind(s), deadfall "
@@ -400,7 +403,7 @@ class HunterPlugin(PluginScript):
         registry = get_ground_objs()
         x, z = info["x"], info["z"]
         gobj = info.get("ground_obj")
-        if gobj is None or not registry.is_visible(gobj, session.cur_level, session.username):
+        if gobj is None or not registry.is_visible(gobj, session.cur_level, session.username, area=getattr(session, "private_area", None)):
             return
         # Lay on the ITEM's tile (Zenyte uses the floor item's
         # location) — the player may have resolved adjacent.
@@ -424,7 +427,7 @@ class HunterPlugin(PluginScript):
         x, z = ((target[0], target[1]) if target is not None
                 else (session.cur_x, session.cur_z))
         lvl = session.cur_level
-        if not self._tile_free(x, z, lvl):
+        if not self._tile_free(session, x, z, lvl):
             _mes(session, hd.MSG_CANT_HERE)
             return
 
@@ -455,7 +458,7 @@ class HunterPlugin(PluginScript):
         from engine.game.ground_obj import get_ground_objs
         gobj = get_ground_objs().add(
             rk.item_id, 1, x, z, level=lvl,
-            receiver=getattr(session, "username", ""),
+            receiver=getattr(session, "username", ""), area=getattr(session, "private_area", None),
             despawn_ticks=hd.FLOOR_ITEM_TICKS, tick=self.server.tick)
 
         from api.player_output.output import (_play_player_anim,
@@ -477,12 +480,12 @@ class HunterPlugin(PluginScript):
         from engine.game.ground_obj import get_ground_objs
 
         x, z, level = gobj.coord_key
-        if not self._tile_free(x, z, level):
+        if gobj.area is not getattr(session, "private_area", None) or not self._tile_free(session, x, z, level):
             return
         if not get_ground_objs().delete(gobj):
             return
 
-        self.server.loc_world.place_loc(
+        locs_for(session, self.server.loc_world).place_loc(
             x, z, level, rk.active_id,
             TRAP_LOC_SHAPE, TRAP_LOC_ANGLE)
 
@@ -491,10 +494,11 @@ class HunterPlugin(PluginScript):
                      TRAP_LOC_SHAPE, TRAP_LOC_ANGLE,
                      placed=[(x, z, rk.active_id)],
                      tiles=((x, z),))
+        trap.private_area = getattr(session, "private_area", None)
         self._index_trap(trap)
 
         if (session.cur_x, session.cur_z) == (x, z):
-            step_away(session, self.server.loc_world.collision)
+            step_away(session, locs_for(session, self.server.loc_world).collision)
 
     # ── anchored building (Phase 2) ──────────────────────────────
 
@@ -540,7 +544,7 @@ class HunterPlugin(PluginScript):
         df = self._deadfall
         if getattr(session, "_hunter_build", None) is not None:
             return              # a build is already mid-flight
-        if (x, z, lvl) in self._at:
+        if self._trap_key(session, x, z, lvl) in self._at:
             return
         level = session.stats[STAT_HUNTER][0]
         if level < hd.DEADFALL_LEVEL:
@@ -569,7 +573,7 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_NEED_LOGS)
             return
 
-        lw = self.server.loc_world
+        lw = locs_for(session, self.server.loc_world)
         source = lw.capture_loc(x, z, lvl, df.boulder_id)
         if source is None:
             return                  # raced by another builder
@@ -593,9 +597,9 @@ class HunterPlugin(PluginScript):
 
     def _finish_deadfall(self, session, bt):
         df = bt.kind
-        lw = self.server.loc_world
+        lw = locs_for(session, self.server.loc_world)
         tile = bt.x, bt.z, bt.level
-        placement = None if tile in self._at else lw.swap_if_live(*tile, df.boulder_id, df.built_id)
+        placement = None if self._trap_key(session, *tile) in self._at else lw.swap_if_live(*tile, df.boulder_id, df.built_id)
         if placement is None:
             inv_add_or_drop(session, self.server, bt.refund)
             return
@@ -604,6 +608,7 @@ class HunterPlugin(PluginScript):
                      df, bt.x, bt.z, bt.level, shape, angle,
                      placed=[(bt.x, bt.z, df.built_id)],
                      tiles=((bt.x, bt.z),))
+        trap.private_area = getattr(session, "private_area", None)
         self._index_trap(trap)
 
     def _op_net_set(self, session=None, info=None, tick=None, **_):
@@ -640,7 +645,7 @@ class HunterPlugin(PluginScript):
         from api.stats.stats import STAT_HUNTER
         if getattr(session, "_hunter_build", None) is not None:
             return              # a build is already mid-flight
-        if (x, z, lvl) in self._at:
+        if self._trap_key(session, x, z, lvl) in self._at:
             return
         inv = _get_inv(session)
         if (inv_count(inv, self._rope_id) < 1
@@ -654,7 +659,7 @@ class HunterPlugin(PluginScript):
         if self._has_max_traps(session, level):
             return
 
-        lw = self.server.loc_world
+        lw = locs_for(session, self.server.loc_world)
         source = lw.capture_loc(x, z, lvl, nk.young_id)
         if source is None:
             if not quiet:
@@ -684,9 +689,9 @@ class HunterPlugin(PluginScript):
     def _finish_net(self, session, bt, tick):
         from content.skills.hunter.hunter_defs import NET_TILE_OFFSET
         nk = bt.kind
-        lw = self.server.loc_world
+        lw = locs_for(session, self.server.loc_world)
         shape, angle = bt.source.shape, bt.source.angle
-        if (bt.x, bt.z, bt.level) in self._at:
+        if self._trap_key(session, bt.x, bt.z, bt.level) in self._at:
             inv_add_or_drop(session, self.server, bt.refund)
             return
         dx, dz = NET_TILE_OFFSET.get(angle, (0, 1))
@@ -695,7 +700,7 @@ class HunterPlugin(PluginScript):
         # Zenyte removes a portable trap already sitting on the net
         # tile (CreateNetTrapAction existingPossibleTrap) via its
         # fall-over runnable.
-        existing = self._at.get((nx, nz, bt.level))
+        existing = self._at.get(self._trap_key(session, nx, nz, bt.level))
         if existing is not None:
             if existing.style == "portable":
                 owner_session = (session if existing.owner ==
@@ -718,6 +723,7 @@ class HunterPlugin(PluginScript):
                              (nx, nz, nk.net_id)],
                      tiles=((bt.x, bt.z), (nx, nz)),
                      net_tile=(nx, nz))
+        trap.private_area = getattr(session, "private_area", None)
         self._index_trap(trap)
 
         if (session.cur_x, session.cur_z, session.cur_level) == (nx, nz, bt.level):
@@ -728,7 +734,7 @@ class HunterPlugin(PluginScript):
         bt = getattr(session, "_hunter_build", None)
         if bt is not None and tick >= bt.done_tick:
             session._hunter_build = None
-            if not bt.source.active:
+            if not bt.source.active or bt.source._world is not locs_for(session, self.server.loc_world):
                 inv_add_or_drop(session, self.server, bt.refund)
             elif bt.style == "deadfall":
                 self._finish_deadfall(session, bt)
@@ -814,7 +820,7 @@ class HunterPlugin(PluginScript):
         if style == "portable":
             registry.add(
                 kind.item_id, 1, tx, tz, level=lvl,
-                receiver=trap.owner,
+                receiver=trap.owner, area=trap.private_area,
                 despawn_ticks=hd.FLOOR_ITEM_TICKS,
                 tick=self.server.tick)
             if session is not None:
@@ -828,7 +834,7 @@ class HunterPlugin(PluginScript):
             for obj_id in (self._rope_id, self._netitem_id):
                 registry.add(
                     obj_id, 1, nx, nz, level=lvl,
-                    receiver=trap.owner,
+                    receiver=trap.owner, area=trap.private_area,
                     despawn_ticks=hd.FLOOR_ITEM_TICKS,
                     tick=self.server.tick)
             if session is not None:
@@ -844,7 +850,7 @@ class HunterPlugin(PluginScript):
         level = session.stats[STAT_HUNTER][0]
         sx, sz = trap.scan_tile
         for npc in nw.npcs_in_range(sx, sz, trap.level,
-                                    SEEK_DISTANCE):
+                                    SEEK_DISTANCE, area=trap.private_area):
             prey = self._candidate(trap, npc)
             if prey is None:
                 continue
@@ -1167,7 +1173,7 @@ class HunterPlugin(PluginScript):
             _mes(session, hd.MSG_NEED_LOGS)
             return
 
-        source = self.server.loc_world.capture_loc(x, z, lvl, pit.base_id)
+        source = locs_for(session, self.server.loc_world).capture_loc(x, z, lvl, pit.base_id)
         if source is None:
             return                  # not the live map loc (odd)
 
@@ -1505,11 +1511,21 @@ class HunterPlugin(PluginScript):
 
     # ── loc ops ──────────────────────────────────────────────────
 
+    @staticmethod
+    def _trap_key(actor, x, z, level):
+        area = getattr(actor, "private_area", None)
+        return (x, z, level, area) if area else (x, z, level)
+
+    def _leave_area(self, player, instance, **_):
+        for trap in self._by_owner.get(player.username, ()):
+            if trap.private_area is instance:
+                self._remove_trap(trap)
+        self._prune_owner(player.username)
+
     def _find_trap(self, session, info):
         if info is None:
             return None
-        return self._at.get((info["x"], info["z"],
-                             session.cur_level))
+        return self._at.get(self._trap_key(session, info["x"], info["z"], session.cur_level))
 
     def _op_investigate(self, session=None, info=None, **_):
         from content.skills.hunter.hunter_defs import (
@@ -1662,7 +1678,7 @@ class HunterPlugin(PluginScript):
         """Replace every live loc of this trap with `new_entries`,
         all at the trap's shape/angle. Zone events queue in order,
         preserving del-before-add."""
-        lw = self.server.loc_world
+        lw = locs_for(trap, self.server.loc_world)
         for (px, pz, lid) in trap.placed:
             lw.remove_loc(px, pz, trap.level, lid, trap.shape,
                           trap.angle)
@@ -1679,7 +1695,7 @@ class HunterPlugin(PluginScript):
             return
         if trap.engagement is not None:
             self._clear_engagement(trap)
-        lw = self.server.loc_world
+        lw = locs_for(trap, self.server.loc_world)
         for (px, pz, lid) in trap.placed:
             lw.remove_loc(px, pz, trap.level, lid, trap.shape,
                           trap.angle)
@@ -1689,14 +1705,14 @@ class HunterPlugin(PluginScript):
             base = trap.kind.boulder_id if trap.style == "deadfall" else trap.kind.young_id
             restored = lw.place_loc(trap.x, trap.z, trap.level, base, trap.shape, trap.angle)
         for tile in trap.tiles:
-            self._at.pop((tile[0], tile[1], trap.level), None)
+            self._at.pop(self._trap_key(trap, *tile, trap.level), None)
         trap.state = "removed"
         return restored
 
     def _index_trap(self, trap):
         self._by_owner.setdefault(trap.owner, []).append(trap)
         for tile in trap.tiles:
-            self._at[(tile[0], tile[1], trap.level)] = trap
+            self._at[self._trap_key(trap, *tile, trap.level)] = trap
 
     def _prune_owner(self, owner):
         traps = self._by_owner.get(owner)
@@ -1735,7 +1751,7 @@ class HunterPlugin(PluginScript):
             for obj_id, amount in returns:
                 registry.add(
                     obj_id, amount, drop_tile[0], drop_tile[1],
-                    level=trap.level, receiver=username,
+                    level=trap.level, receiver=username, area=trap.private_area,
                     despawn_ticks=FLOOR_ITEM_TICKS,
                     tick=self.server.tick)
 
@@ -1765,13 +1781,13 @@ class HunterPlugin(PluginScript):
                    and t.state in ("active", "processing")
                    for t in traps)
 
-    def _tile_free(self, x, z, level):
+    def _tile_free(self, session, x, z, level):
         """ItemTrapSetupAction.isTileOccupied: no shape-10 loc on
         the tile (firemaking's dynamic-layer check) and the tile is
         walkable. A registered trap on the tile also blocks."""
-        if (x, z, level) in self._at:
+        if self._trap_key(session, x, z, level) in self._at:
             return False
-        lworld = self.server.loc_world
+        lworld = locs_for(session, self.server.loc_world)
         layer = lworld._shape_to_layer(10)
         entry = lworld._changes.get((x, z, level, layer))
         if entry is not None and not entry.get("deleted"):

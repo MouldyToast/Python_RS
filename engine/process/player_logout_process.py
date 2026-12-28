@@ -27,7 +27,11 @@ class PlayerLogoutProcess:
         if not session.logged_in:
             return
         last_combat = session.combat.last_combat
-        if last_combat > 0 and tick - last_combat < LOGOUT_COMBAT_TICKS:
+        area = getattr(session, "private_area", None)
+        if area is not None and area.allow_logout is not None:
+            if not area.allow_logout(session):
+                return
+        elif last_combat > 0 and tick - last_combat < LOGOUT_COMBAT_TICKS:
             mes(session, "You can't log out until 10 seconds after the end of combat.")
             return
         try:
@@ -76,7 +80,10 @@ class PlayerLogoutProcess:
             return
         instances = get_instance_manager()
         if instances is not None:
-            instances.handle_logout(session, getattr(instances._server, "tick", 0))
+            instances.handle_logout(session)
+        if getattr(session, "_debug_instance", None) is not None:
+            from api.instances.instance_region import get_region_manager
+            get_region_manager().release_debug_copy(session)
         if self.saving_service is not None and session.fully_ready:
             session._logout_saved = self.saving_service.save(session)
 

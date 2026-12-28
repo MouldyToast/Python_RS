@@ -251,6 +251,7 @@ export class WidgetsOverlay {
         if (this.renderCanvas.width !== bufferWidth) this.renderCanvas.width = bufferWidth;
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.validateAllLayouts();
+        if (this.textures.warmPendingSprites?.(2)) manager.invalidateWidgetRect(manager.minimapWidget);
         this.updateMinimap(manager, now);
         if (manager.childRebuilds.size) {
             manager.flushChildRebuilds(new Map(this.hitRects.map(hit => [hit.widget, hit])));

@@ -96,6 +96,11 @@ read-only during comparison. Use the same helper with `tsps` for browser work.
 - Keep revision 243, cache 2796, automatic discovery, JSON saves, both
   clients, tick order, existing readers, configuration and launch commands.
   Preserve licences, attribution, directives and runtime documentation.
+- When upgrading the revision in `web/game-cache.json`, compare RuneLite's
+  latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt)
+  with the pin in `web/scripts/runelite/import-map-areas.mjs`. Review changes,
+  update the pin and BSD notice together, regenerate and run the importer
+  with `--check`. The check compares against the pin only. Keep it manual.
 - Keep renderer and data work separate. For cache-backed changes trace
   definitions from `data/osrs-dumps` to runtime consumers. Verify missing or
   ambiguous data and decoder changes against the packed cache.

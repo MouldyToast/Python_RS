@@ -99,6 +99,22 @@ class PersistenceRegistry:
                     f"Persistence save error for '{seg.key}'")
         return result
 
+    def login_position(self, save_dict):
+        """Resolve an optional destination before REBUILD_LOGIN, without loading live state."""
+        for segment in self._segments:
+            if segment.key not in save_dict:
+                continue
+            resolve = getattr(segment, "login_position", None)
+            if resolve is not None:
+                try:
+                    destination = resolve(save_dict[segment.key])
+                except Exception:
+                    logger.exception("Invalid login position for %s", segment.key)
+                    continue
+                if destination is not None:
+                    return destination
+        return None
+
     def load_all(self, session, save_dict):
         """Apply all plugin segment data from a save file. Segments
         whose key is absent are skipped (new character / feature added

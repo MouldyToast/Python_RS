@@ -53,7 +53,7 @@ test("scenery worker keeps the placement index when submitting native alpha pose
             scene, level: 0, layers: new Map(), heights: new Map([
                 ["0,0", scene],
             ]),
-            locations: [1, 2].map(index => ({index, opaqueCount: rest.opaqueEnd, translucentCount: rest.geometry.length})),
+            locations: [1, 2].map(index => ({index, opaqueCount: rest.opaqueEnd, translucentCount: rest.animatedLocations[0].translucentCount})),
         },
     } } });
     assert.ifError(message.error);
@@ -96,7 +96,7 @@ test("ground-level scenery includes a forced flame at its original height", () =
     assert.deepEqual(plane.locations, [[...flame, 4192, 1]]);
     scene.planes[0] = plane;
     const result = makeGeometry(scene, 0, new Map(), (_x, _z, mapLevel) => mapLevel * 240 / 128, 0);
-    assert.equal(result.geometry[1], 240 / 128 - 1.5);
+    assert.equal(((result.nativeScenery.vertices[1] & 32767) - 16384) / 128, 240 / 128 - 1.5);
 });
 
 test("a forced sequence matches the placed multiloc slot before resolving the drawn form", () => {
@@ -123,13 +123,11 @@ test("roof scenery emits both windings for the culled scenery pass", () => {
         models: { 1: { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 5400], materials: {} } },
         types: { 1: { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {} } },
     };
-    const roof = makeGeometry(scene, 0, new Map(), () => 0, 0).geometry;
-    const scenery = makeGeometry(scene, 0, new Map(), () => 0, 1).geometry;
-    assert.equal(scenery.length, 27);
-    assert.deepEqual(roof.slice(0, 27), scenery);
-    assert.deepEqual(roof.slice(27), new Float32Array([
-        ...scenery.slice(18, 27), ...scenery.slice(9, 18), ...scenery.slice(0, 9),
-    ]));
+    const roof = makeGeometry(scene, 0, new Map(), () => 0, 0).nativeScenery;
+    const scenery = makeGeometry(scene, 0, new Map(), () => 0, 1).nativeScenery;
+    assert.deepEqual(roof.vertices.slice(0, 9), scenery.vertices.slice(0, 9));
+    assert.deepEqual([...scenery.indices.slice(0, 3)], [0, 1, 2]);
+    assert.deepEqual([...roof.indices.slice(0, 6)], [0, 1, 2, 2, 1, 0]);
 });
 
 test("mirrored scenery reverses winding and keeps UVs on their original vertices", () => {
@@ -141,16 +139,17 @@ test("mirrored scenery reverses winding and keeps UVs on their original vertices
     const type = { width: 1, length: 1, resize: [128, 128, 128], offset: [0, 0, 0], recolor: {}, retexture: {} };
     const scene = { planes: [{ locations: [[1, 31, 31, 10, 0, [1]]] }], models: { 1: mesh }, types: { 1: type } };
     const layers = new Map([[3, 0]]);
-    const regular = makeGeometry(scene, 0, layers, () => 0, 0).geometry;
+    const corners = () => {
+        const {vertices, indices} = makeGeometry(scene, 0, layers, () => 0, 0).nativeScenery;
+        return Array.from(indices.slice(0, 3), id => {
+            const [a,b,c] = vertices.subarray(id * 3, id * 3 + 3);
+            return [(a >>> 17) - 16384, (b & 32767) - 16384, (c >>> 17) - 16384,
+                a & 131071, c & 63, b >>> 22];
+        });
+    };
+    const regular = corners();
     type.mirror = true;
-    const mirrored = makeGeometry(scene, 0, layers, () => 0, 0).geometry;
-    for (let vertex = 0; vertex < 3; vertex++) {
-        const start = vertex * 9;
-        const original = (2 - vertex) * 9;
-        assert.deepEqual(Array.from(mirrored.slice(start, start + 3)),
-            [regular[original], regular[original + 1], -1 - regular[original + 2]]);
-        assert.deepEqual(mirrored.slice(start + 6, start + 9), regular.slice(original + 6, original + 9));
-    }
+    assert.deepEqual(corners(), regular.reverse().map(([x,y,z,...uv]) => [x,y,-128-z,...uv]));
 });
 
 test("native mirrored animation submits the lit model's UVs in rendered face order", async () => {
@@ -211,7 +210,7 @@ test("ordinary animation groups share local poses without sharing placement cloc
             getModelAnimated(type, shape, rotation, seqId, frame) {
                 calls.push([type.id, rotation, seqId, frame]);
                 return {verticesX: [0, 128, 0], verticesY: [0, 0, -128], verticesZ: [0, 0, 0],
-                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2], faceTextures: [3],
+                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2], faceTextures: [3], uvs: Float32Array.of(0,0,1,0,0,1),
                     faceColors1: [100], faceColors2: [100], faceColors3: [-1]};
             },
         },
@@ -268,8 +267,103 @@ test("double decorations use both rotations and pick at the wall anchor before t
     const [wall, front, back] = await new SdMapDataLoader().sceneryAnimations({sceneBuilder}, input,
         [{index: 0}, {index: 1}]);
     assert.deepEqual(calls, [[4, 0], [4, 4], [4, 6]]);
+    assert.deepEqual([wall, front, back].map(track => track.depthLayer), [2, 2, 2]);
     assert.equal(wall.offset[0] * 128, wall.locsAnimated[0].x + 1);
     assert.deepEqual([front.locsAnimated[0].x, front.locsAnimated[0].y], [8.5 * 128 + 16, 9.5 * 128 - 16]);
     assert.deepEqual([back.locsAnimated[0].x, back.locsAnimated[0].y], [8.5 * 128, 9.5 * 128]);
     assert.notEqual(front.geometryKey, back.geometryKey);
+});
+
+test("animated contours follow the selected model while placement and packet overrides stay on the parent", async () => {
+    const sceneBuilder = {
+        locTypeLoader: {init() {}, load: id => ({id, models: {10: [7]}, contourGroundType: id % 2})},
+        locModelLoader: {
+            seqTypeLoader: {get: () => ({frameIds: [7], frameLengths: [4], frameStep: 1})},
+            getModelAnimated() {
+                return {verticesX: [-128, 128, 0], verticesY: [0, 0, -128], verticesZ: [0, 0, 0],
+                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2],
+                    faceColors1: [100], faceColors2: [100], faceColors3: [-1]};
+            },
+        },
+    };
+    const heights = Int32Array.from({length: 4096}, (_, tile) => (tile >> 6) * 128);
+    const locations = [[1, 4], [2, 3], [1, 3], [2, 4], [1, 1]].map(([parent, id], n) =>
+        [id, 5, 2 + n, 10, 1, [7], parent, 1, 42]);
+    const placed = {width: 1, length: 2, seqId: 40};
+    const variant = {width: 1, length: 1, seqId: 41};
+    const scene = {square: [0, 0], types: {1: placed, 2: placed, 3: variant, 4: variant},
+        planes: [{locations}, {heights, renderFlags: {322: 2}}]};
+    const input = {scene, level: 0, heights: new Map(), layers: new Map()};
+    const ranges = locations.map((_, index) => ({index}));
+    const loader = new SdMapDataLoader();
+    const tracks = await loader.sceneryAnimations({sceneBuilder}, input, ranges);
+    assert.deepEqual(tracks.map(t => t.groundPlane), [undefined, 1, 1, undefined, 1]);
+    assert.deepEqual(tracks.map(t => t.offset[1]), [6, 0, 0, 6, 0]);
+    assert.deepEqual(tracks[0].offset, [6, 6, 2.5]);
+    assert.deepEqual(tracks.map(t => t.bounds.min[1]), [4.5, 3.5, 3.5, 4.5, 3.5]);
+    assert.deepEqual(tracks.map(t => t.locsAnimated[0].id), [4, 3, 3, 4, 1]);
+    assert.equal(tracks[0].locsAnimated[0].level, 0);
+    assert.ok(tracks[0].key.startsWith("1,5,2,10,1,1,42,"));
+    const residentAnimations = new Set(tracks.map(t => t.geometryKey));
+    locations[0][0] = 3;
+    locations[1][8] = -1;
+    const changed = await loader.sceneryAnimations({sceneBuilder}, {...input, residentAnimations}, ranges);
+    assert.deepEqual(changed.map(t => t.index), [0, 2, 3, 4]);
+    assert.equal(changed[0].groundPlane, 1);
+    assert.ok(changed[0].geometry && changed.slice(1).every(t => t.resident));
+});
+
+test("weighted animation bakes opposite slopes per placement for ordinary and instance draws", async () => {
+    const {Model} = await import("../web/rs/model/Model.js");
+    const {LocEntity} = await import("../web/rs/scene/entity/LocEntity.js");
+    const {Scene} = await import("../web/rs/scene/Scene.js");
+    const {SceneBuffer} = await import("../web/render/buffer/SceneBuffer.js");
+    const {addLocEntities} = await import("../web/render/loader/SdMapDataLoader.js");
+    const pose = Object.assign(new Model(), {
+        verticesCount: 3, usedVertexCount: 3, faceCount: 2,
+        verticesX: [-64, 64, 0], verticesY: [0, -20, -128], verticesZ: [0, 0, 32],
+        indices1: [0, 0], indices2: [1, 1], indices3: [2, 2],
+        faceColors1: [0, 0], faceColors2: [0, 0], faceColors3: [0, 0], faceAlphas: [0, 64],
+    });
+    const type = {id: 7, sizeX: 1, sizeY: 1, seqId: 42, models: {10: [8]},
+        contourGroundType: 2, contourGroundParam: 80 * 256};
+    const locModelLoader = new LocModelLoader({}, {
+        seqTypeLoader: {get: async () => ({frameIds: [1, 1], frameLengths: [2, 3], frameStep: -1})},
+    });
+    locModelLoader.getModelAnimated = async (def, shape, rotation, seq, frame, contour) =>
+        locModelLoader.placeModel(pose, def, contour);
+    const sceneBuilder = {locModelLoader, locTypeLoader: {init() {}, load: () => type}};
+    const loader = new SdMapDataLoader();
+    const xs = [1, 5];
+    const locations = xs.map(x => [7, x, 3, 10, 1, [8]]);
+    const heights = Int32Array.from({length: 4096}, (_, i) => [128, 96, 160, 128, 128, 160, 96][i >> 6] ?? 128);
+    const scene = {square: [0, 0], planes: [{locations, heights}], types: {7: {width: 1, length: 1, seqId: 42}}};
+    const input = {scene, level: 0, heights: new Map(), layers: new Map()};
+    const ranges = xs.map((_, index) => ({index}));
+    const tracks = await loader.sceneryAnimations({sceneBuilder}, input, ranges);
+    // The foot follows all 32 units, the middle follows half, the tip stays fixed.
+    const expected = [[32, -36, -128], [-32, -4, -128]];
+    assert.equal(tracks.length, 2);
+    for (const [i, track] of tracks.entries()) {
+        assert.equal(track.groundPlane, undefined);
+        assert.equal(track.offset[1], 1);
+        const {vertices, indices, ranges} = track.geometry;
+        assert.equal(track.baseFrame, 2);
+        for (const frame of ranges) for (const [offset, count] of frame) {
+            const ids = indices.slice(offset / 4, offset / 4 + count);
+            assert.deepEqual(Array.from(ids, j => 16384 - (vertices[3*j+1] & 32767)), expected[i]);
+        }
+    }
+    const instance = new Scene(1, 10, 10);
+    for (const [x, column] of instance.tileHeights[0].entries()) column.fill(-heights[x * 64]);
+    instance.locations = xs.map(x => ({x, y: 3, level: 0, models: [new LocEntity(7, 10, 1, 0, x, 3, 42, false)]}));
+    await addLocEntities(instance, sceneBuilder);
+    assert.equal(instance.locAnimatedGroups.length, 2);
+    for (const [i, group] of instance.locAnimatedGroups.entries()) {
+        const {vertices, frames} = new SceneBuffer(new Set()).packLocFrames(instance.locAnimationGeometry, group.anim);
+        for (const frame of frames) for (const [first, count] of frame) {
+            assert.deepEqual(Array.from({length: count}, (_, j) => -128 * vertices[(first+j)*9+1]), expected[i]);
+        }
+    }
+    assert.equal(pose.contourVerticesY, undefined);
 });

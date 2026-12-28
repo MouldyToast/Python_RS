@@ -28,7 +28,6 @@ NAME_SUFFIX_PAIRS = [
     ("_in", "_out"),
     ("_inside", "_outside"),
     ("_outside", "_inside"),
-    ("inlever", "outlever"),
     ("_start", "_end"),
     ("_front", "_back"),
     ("_crack", ""),

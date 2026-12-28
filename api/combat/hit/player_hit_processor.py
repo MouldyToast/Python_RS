@@ -3,6 +3,7 @@ __all__ = [
     "apply_typeless_hit",
 ]
 
+from engine.world import same_area
 import random
 
 from api.combat.combat_commons.combat_effects import replace_active_prayers
@@ -59,7 +60,7 @@ def apply_incoming_hits(server, session, st, tick):
             remaining.append(hit)
             continue
         npc = hit.source
-        if world.get(npc.index) is not npc or npc.dead or npc.hp <= 0:
+        if not same_area(session, npc) or world.get(npc.index) is not npc or npc.dead or npc.hp <= 0:
             continue
         # OpenRune melee checks the slot and type. Rolled projectile and
         # typeless damage can outlast a form change, but source effects cannot.
@@ -67,6 +68,8 @@ def apply_incoming_hits(server, session, st, tick):
         if hit.hit_type == HitType.MELEE and not same_type:
             continue
         same_source = same_type and hit.generation == getattr(npc, "spawn_generation", 0)
+        if getattr(session, "private_area", None) is not None and hit.generation != npc.spawn_generation:
+            continue
         protection = _PROTECT_VARBIT.get(hit.hit_type)
         damage = hit.damage
         protected = protection is not None and session.varps.get_varbit(protection)

@@ -276,6 +276,8 @@ def drop_from_inv(ctx, session, inv_slot):
     get_ground_objs().add(
         obj_id, count, session.cur_x, session.cur_z,
         level=session.cur_level, tick=getattr(ctx.server, "tick", 0), meta=item_meta(obj),
+        area=getattr(session, "private_area", None),
+        despawn_ticks=300 if getattr(session, "private_area", None) else -1,
         recipients=frozenset({session.username}))
     from api.player_output.output import _send_inv, _synth_sound
     _send_inv(session, INV_INVENTORY, inv)

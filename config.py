@@ -47,6 +47,8 @@ def data_file_candidates(filename, *, override=None):
 with (PROJECT_ROOT / "web" / "game-cache.json").open(encoding="utf-8") as cache_config:
     GAME_CACHE = json.load(cache_config)
 
+# On revision upgrades check RuneLite's latest GPU regions.txt against the
+# pinned web/scripts/runelite/import-map-areas.mjs source (see AGENTS.md).
 CURRENT_REVISION = GAME_CACHE["revision"]
 CACHE_ID = GAME_CACHE["cache"]
 CACHE_DOWNLOAD_URL = f"https://archive.openrs2.org/caches/runescape/{CACHE_ID}/disk.zip"

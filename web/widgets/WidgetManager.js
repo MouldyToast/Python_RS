@@ -68,6 +68,7 @@ export class WidgetManager {
         this.interfaceParents = new Map();
         this.groups = new Map();
         this.widgetByUid = new Map();
+        this.modelWidgets = new Set();
         this.timerWidgets = new Map();
         this.activeTimerWidgetUids = new Set();
         this.timerWidgetPaths = undefined;
@@ -603,7 +604,45 @@ export class WidgetManager {
         if (index !== undefined) this.dirtyRoots.add(index);
     }
 
+    // TSPS widget sequences run on the client clock. Index only the portrait
+    // widgets we animate, so a closed dialogue never schedules another draw.
+    tickModelAnimations(graphicsCycle, seqTypeLoader) {
+        if (!this.modelWidgets.size || !seqTypeLoader || graphicsCycle <= 0) return;
+        for (const w of this.modelWidgets) {
+            if (!(w.sequenceId >= 0) || !this.groups.has(w.groupId) || this.isEffectivelyHidden(w.uid)) continue;
+            const seq = seqTypeLoader.load(w.sequenceId);
+            if (!seq) continue;
+            const count = seq.skeletalDuration || seq.frameIds?.length;
+            if (!count) continue;
+            let frame = w.modelFrame ?? 0;
+            const advance = delta => {
+                frame += delta;
+                if (frame >= count) {
+                    frame -= seq.frameStep ?? -1;
+                    if (frame < 0 || frame >= count) frame = 0;
+                }
+            };
+            if (seq.skeletalId >= 0) advance(graphicsCycle);
+            else {
+                let cycle = (w.modelFrameCycle ?? 0) + graphicsCycle;
+                while (cycle > Math.max(1, seq.frameLengths[frame])) {
+                    cycle -= Math.max(1, seq.frameLengths[frame]);
+                    advance(1);
+                }
+                w.modelFrameCycle = cycle;
+            }
+            if (frame !== w.modelFrame) {
+                w.modelFrame = frame;
+                this.invalidateWidgetRender(w);
+            }
+        }
+    }
+
     invalidateWidgetRender(w) {
+        if (w?.type === 6) {
+            if (w.isNpcChathead || w.isPlayerChathead) this.modelWidgets.add(w);
+            else this.modelWidgets.delete(w);
+        }
         if (!this.root) return;
         if (w && this.childRebuilds.size) {
             for (let node = w; node; node = this.layoutParent(node)) if (this.childRebuilds.has(node)) return;
@@ -788,6 +827,7 @@ export class WidgetManager {
     }
 
     forgetWidget(widget) {
+        this.modelWidgets.delete(widget);
         this.pendingInvalidations.delete(widget);
         this.batchLayoutBefore.delete(widget);
         this.batchForced.delete(widget);

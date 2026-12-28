@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {WorkerProbe} from "../tools/browser_probe.mjs";
 import {snapshotMapInput} from "../web/render/loader/SdMapLoaderInput.js";
 import {completedCacheKey, completedRecord, validCompleted, residentSquare, recordVarReads,
     varReadsMatch, touchesSquare} from "../web/game/worker/MapSquareCache.js";
@@ -20,7 +21,7 @@ test("queued snapshots isolate edits, layer identity and selectors", () => {
     assert.match(key, /^completed:243:2796:v1:/);
     assert.equal(completedCacheKey(copy), key);
     assert.equal(completedCacheKey({...input, level: 2, npcTypes: [2854]}), key);
-    for (const change of [{textureIdIndexMap: original.textureIdIndexMap}, {smoothTerrain: true},
+    for (const change of [{textureIdIndexMap: original.textureIdIndexMap}, {smoothTerrain: true}, {hdMaterials: true},
         {textureSize: 128}, {minimizeDrawCalls: true}, {roofCutawayGeometry: true}, {square: [49,50]}])
         assert.notEqual(completedCacheKey({...input, ...change}), key);
 });
@@ -63,7 +64,8 @@ function fixture() {
         terrainPickTileOffsets:new Uint32Array(4097),terrainPickVertices:new Float32Array(9),
         terrainPickPlanes:new Uint8Array(1), heightMapTextureData:new Int16Array(46208),
         collisionDatas:four(() => ({sizeX:76,sizeY:76,flags:new Int32Array(5776)})),
-        minimapIcons:four(() => []), minimapBlobs:[new Blob(["map"])], minimapPalette:[0.8],
+        minimapIcons:four(() => []), minimapTerrain:[new Uint32Array(8192)], minimapPalette:[0.8],
+        minimapLayers:[{walls:new Uint8Array(),sprites:new Int16Array()}],
         textures:[[7,[new Uint8Array(4)]]]};
     data.terrainPickTileOffsets[4096] = 1;
     return completedRecord({key,data,resident,reads:[[0,6,1]],sceneryKey:"[]"});
@@ -72,6 +74,20 @@ function fixture() {
 test("completed storage round trip retains grounding and rejects incomplete products", () => {
     const row = structuredClone(fixture());
     assert.ok(validCompleted(row,key,input));
+    for (const invalid of [new Blob(["old"]), new Uint32Array(8191), new Uint32Array(8193),
+        new Uint32Array(8192).fill(52 << 24), new Uint32Array(8195).fill(4096)]) {
+        const stale = structuredClone(row);
+        stale.data.minimapTerrain[0] = invalid;
+        assert.ok(!validCompleted(stale, key, input));
+    }
+    for (const invalid of [[0, 0, 0], [64, 0, 0, 0], [0, 64, 0, 0], [1, 2, 1, 0], [1, 2, 0, 78]]) {
+        const stale = structuredClone(row);
+        stale.data.minimapLayers[0].walls = Uint8Array.from(invalid);
+        assert.ok(!validCompleted(stale, key, input));
+    }
+    const baked = structuredClone(row);
+    baked.data.minimapLayers[0].sprites = Int16Array.of(6, 3, 4);
+    assert.ok(!validCompleted(baked, key, input));
     const horizon = completedRecord({...row, data: {...row.data, farOnly: true}});
     assert.ok(!validCompleted(horizon, key, input));
     assert.equal(squareHeight(new Map([["50,50",row.resident]]),0,3200,3200),-1);
@@ -163,8 +179,25 @@ test("one completed read restores current actors and materials without source wo
     entry = undefined;
     await rebuild({});
     const attempts = keys.length;
+    const probe = globalThis.sceneProbe = new WorkerProbe();
+    t.after(() => { delete globalThis.sceneProbe; });
+    probe.receive(1, "load");
     await rebuild({pendingChange:true});
     assert.equal(keys.length,attempts);
+    const pendingCounts = probe.reply(1).counts;
+    assert.equal(pendingCounts["eligibility.pending"], 1);
+    assert.equal(pendingCounts["chunk.resident"], 0);
+    assert.equal(pendingCounts["seed.ineligible"], 1);
+    assert.equal(pendingCounts["seed.read.attempt"], undefined);
+    probe.receive(2, "load");
+    await rebuild({locUpdates:{extraLocs:[{}], locAnimationOverrides:[]}});
+    assert.equal(keys.length, attempts + 1);
+    assert.equal(keys.at(-1), key);
+    const editedCounts = probe.reply(2).counts;
+    assert.equal(editedCounts["eligibility.addition"], 1);
+    assert.equal(editedCounts["seed.miss"], 1);
+    assert.equal(editedCounts["seed.ineligible"], undefined);
+    delete globalThis.sceneProbe;
     delete globalThis.indexedDB;
     const isolated = await import("../web/game/worker/RenderDataWorker.js?disabled");
     await isolated.renderDataWorker.load.call(delegate,"map",{...input,locUpdates:{locAnimationOverrides:[]}},
@@ -191,8 +224,8 @@ test("queued selectors, edits and changed generations cannot publish stale repli
                 assert.equal(change,"upload");
                 renderer.instanceHost.sceneryVars.varbits[6] = 0;
             }};
-        const result = queueLoadMap(host, "50,50", {square:input.square,pendingBuild:true},
-            () => live, new AbortController().signal);
+        const result = queueLoadMap(host, "50,50", {scene: {square:input.square,pendingBuild:true},
+            current: () => live, signal: new AbortController().signal});
         if (change === "selector") renderer.instanceHost.sceneryVars.varbits[6] = 0;
         if (change === "edit") renderer.locReloadVersions.set("50,50", 1);
         if (change === "generation") live = false;
@@ -226,11 +259,11 @@ test("resident requests skip dispatch until actual eviction, then bypass the ord
             assert.ok(current() && descriptor.pendingBuild);
             installed++;
             manager.retainSquare(key,fixture().resident);
-            manager.setMesh(key,{bytes:1});
+            manager.addMap(key,{bytes:1});
         }});
     const pos = {key:"50,50",mx:50,mz:50};
     manager.retainSquare(pos.key,fixture().resident);
-    manager.setMesh(pos.key,{bytes:1});
+    manager.addMap(pos.key,{bytes:1});
     assert.equal(manager.loadMap(pos),false);
     for (let i=0;i<16;i++) manager.retainSquare(i,{});
     manager.trimSquareCache(new Map());

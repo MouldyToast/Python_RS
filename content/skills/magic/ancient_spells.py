@@ -190,7 +190,7 @@ class AncientSpellAttack(SpellAttack):
         world = self.npc_world
         x, z = target.cur_x, target.cur_z
         victims = []
-        for npc in world.npcs_in_range(x, z, target.level, distance=6):
+        for npc in world.npcs_in_range(x, z, target.level, distance=6, area=getattr(target, "private_area", None)):
             if npc is target or npc.dead or not npc.defn or not npc.defn.raw.get("op2"):
                 continue
             if not (x - npc.size <= npc.cur_x <= x + 1 and z - npc.size <= npc.cur_z <= z + 1):

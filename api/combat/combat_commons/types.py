@@ -177,10 +177,15 @@ class PendingHit:
     on_splats_land: Optional[Callable] = None
     poison_severity: int = 0
     defend_on_impact: bool = False
+    blocked_on_launch: bool | None = field(init=False, default=None)
     target_index: int = field(init=False)
     target_life: tuple = field(init=False)
 
     def __post_init__(self, target):
+        if getattr(target, "private_area", None) is not None:
+            from engine.world import current_world
+            encounter = current_world().encounters.current(target)
+            self.blocked_on_launch = bool(encounter and encounter.invulnerable)
         self.target_index = target.index
         self.target_life = (target, getattr(target, "spawn_generation", 0))
 

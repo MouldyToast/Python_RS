@@ -368,7 +368,7 @@ function handleGameMessage(message, remember) {
 function closeSession(socket, failure) {
     if (connection !== socket) return;
     osrsClient.soundEffectSystem?.clear();
-    osrsClient.clearMinimapImageUrls();
+    osrsClient.clearMinimapFloors();
     osrsClient.resetWidgetSession();
     osrsClient.clearLocUpdates();
     widgetsOverlay?.setVisible(false);

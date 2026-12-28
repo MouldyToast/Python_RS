@@ -2,95 +2,72 @@ import { copyAnimated, groupLabels } from "../../model/ModelAnimation.js";
 import { animateFrame } from "../../model/seq/FrameInterpolation.js";
 import { Model } from "../../model/Model.js";
 import { ModelData } from "../../model/ModelData.js";
-import { sceneryModelLights } from "../../model/SceneryLighting.js";
-
-const DIAGONAL_ROTATION = 46340 / 65536;
-
-function transformVertices(coordinates, type, shape, orientation, mirrored) {
-    const [scaleX, scaleY, scaleZ] = type.resize;
-    const [offsetX, offsetY, offsetZ] = type.offset;
-    const points = [];
-    for (let i = 0; i < coordinates.length; i += 3) {
-        let mx = coordinates[i];
-        const my = coordinates[i + 1];
-        let mz = coordinates[i + 2];
-        if (mirrored) mz = -mz;
-        if (shape >= 6 && shape <= 8) {
-            // Diagonal decorations turn and shift before their cardinal rotation.
-            [mx, mz] = [
-                Math.floor((mx + mz) * DIAGONAL_ROTATION) + 45,
-                Math.floor((mz - mx) * DIAGONAL_ROTATION) - 45,
-            ];
-        }
-        switch (orientation % 4) {
-            case 1: [mx, mz] = [mz, -mx]; break;
-            case 2: [mx, mz] = [-mx, -mz]; break;
-            case 3: [mx, mz] = [-mz, mx]; break;
-        }
-        const placedY = Math.trunc(my * scaleY / 128) + offsetY;
-        mx = Math.trunc(mx * scaleX / 128) + offsetX;
-        mz = Math.trunc(mz * scaleZ / 128) + offsetZ;
-        if (shape === 11) {
-            // Diagonal scenery reuses shape 10 models with an extra eighth turn.
-            [mx, mz] = [
-                Math.floor((mx + mz) * DIAGONAL_ROTATION),
-                Math.floor((mz - mx) * DIAGONAL_ROTATION),
-            ];
-        }
-        points.push(mx / 128, -placedY / 128, mz / 128);
-    }
-    return points;
-}
-
-function placeVertices(local, origin) {
-    const points = [];
-    for (let i = 0; i < local.length; i += 3) {
-        points.push(origin[0] + local[i], origin[1] + local[i + 1], origin[2] + local[i + 2]);
-    }
-    return points;
-}
 
 export class LocModelLoader {
     constructor(modelLoader, animationLoaders = {}) {
         Object.assign(this, animationLoaders);
         this.modelLoader = modelLoader;
+        this.modelDataCache = new Map();
+        this.probeLayer = "model";
         this.entityCache = new Map();
         this.modelCache = new Map();
         this.animationBases = new WeakMap();
     }
 
-    // Expanded square inputs carry mesh and type objects instead of cache IDs.
-    // Cache the lit rest model before applying position, contours or animation.
-    getSceneModel(mesh, type, shape, orientation, origin, shared) {
-        const mirrored = type.mirror || (shape === 2 && orientation >= 4);
-        const key = (shape << 3) + orientation;
-        let types = this.entityCache.get(mesh);
-        if (!types) this.entityCache.set(mesh, types = new Map());
-        let variants = types.get(type);
-        if (!variants) types.set(type, variants = new Map());
-        let model = variants.get(key);
-        if (!model) {
-            const local = transformVertices(mesh.vertices, type, shape, orientation, mirrored);
-            const lighting = sceneryModelLights(mesh, local, mirrored, type.ambient, type.contrast);
-            model = {local, lighting};
-            variants.set(key, model);
+    // Exported meshes are synchronous. Cache archives may have to fetch a
+    // sparse group first. Both enter the same preparation and placement path.
+    getModelData(id, mirrored = false) {
+        const key = mirrored ? id + 0x10000 : id;
+        const probe = globalThis.sceneProbe;
+        probe?.group?.(this, key);
+        const end = probe?.span("modelLookup");
+        const cached = this.modelDataCache.get(key);
+        if (cached) {
+            end?.();
+            return cached;
         }
-        // TSPS caches unmerged normals and copies before per-placement merges.
-        return {points: placeVertices(model.local, origin), mirrored, local: model.local,
-            lighting: shared ? model.lighting.copy() : model.lighting};
+        const remember = model => {
+            if (!model) return;
+            if (mirrored) {
+                // A reader may hand the same decoded object to another consumer.
+                model = ModelData.copyFrom(model, false, false, true, true);
+                model.mirror();
+            }
+            this.modelDataCache.set(key, model);
+            probe?.peak("model.retained", this.modelDataCache.size);
+            return model;
+        };
+        const model = this.modelLoader.getModel(id);
+        if (model?.then) return model.then(remember).finally(end);
+        end?.();
+        return remember(model);
     }
 
-    async getLocModelData(locType, type, rotation) {
+    getLocModelData(locType, type, rotation) {
         const ids = locType.models?.[type];
         if (!ids?.length) return;
         const mirrored = locType.isRotated || (type === 2 && rotation > 3);
-        const parts = await Promise.all(ids.map(async id => {
-            const part = await this.modelLoader.getModel(id);
-            if (part && mirrored) part.mirror();
-            return part;
-        }));
+        const parts = ids.map(id => this.getModelData(id, mirrored));
+        if (parts.some(part => part?.then)) {
+            // Issue every read, but never let another part populate the cache
+            // after a failed attempt has released its loaders.
+            return Promise.allSettled(parts).then(results => {
+                const error = results.find(result => result.status === "rejected");
+                if (error) throw error.reason;
+                return this.transformLocModelData(results.map(r => r.value), locType, type, rotation);
+            });
+        }
+        return this.transformLocModelData(parts, locType, type, rotation);
+    }
+
+    transformLocModelData(parts, locType, type, rotation) {
         if (parts.some(part => !part)) return;
-        const model = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length);
+        const end = locType.mergeNormals && globalThis.sceneProbe?.span("mergeModelPrep");
+        const source = parts.length === 1 ? parts[0] : ModelData.merge(parts, parts.length);
+        const resize = locType.resize?.some(value => value !== 128);
+        const offset = locType.offset?.some(value => value !== 0);
+        const model = ModelData.copyFrom(source, true, rotation === 0 && !resize && !offset,
+            !locType.recolor?.length, false);
         const diagonalDecoration = type === 4 && rotation > 3;
         if (diagonalDecoration) {
             model.rotate(256);
@@ -103,26 +80,49 @@ export class LocModelLoader {
         if (rotation === 3) model.rotate270();
         for (const [from, to] of locType.recolor ?? []) model.recolor(from, to);
         for (const [from, to] of locType.retexture ?? []) model.retexture(from, to);
-        if (locType.resize) model.resize(...locType.resize);
-        if (locType.offset) model.translate(...locType.offset);
+        if (resize) model.resize(...locType.resize);
+        if (offset) model.translate(...locType.offset);
+        if (end) end();
         return model;
     }
 
-    async getModel(locType, type, rotation, contourGroundInfo) {
+    // A hit on a prepared entity bypasses the decoded lookup entirely.
+    // Still attribute the first use of each underlying ID in the worker probe.
+    cachedModel(cache, key, locType, type, rotation) {
+        const probe = globalThis.sceneProbe;
+        const end = probe?.span("modelLookup");
+        const model = cache.get(key);
+        end?.();
+        if (probe && model) {
+            const mirrored = locType.isRotated || (type === 2 && rotation > 3);
+            probe.count(cache === this.modelCache ? "model.animatedHit" : "model.entityHit");
+            for (const id of locType.models[type]) probe.modelReuse?.(this, mirrored ? id + 0x10000 : id);
+        }
+        return model;
+    }
+
+    getModel(locType, type, rotation, contourGroundInfo) {
         const key = (locType.id * 64 + type) * 8 + rotation;
-        let model = this.entityCache.get(key);
-        if (!model) {
-            model = await this.buildModel(locType, type, rotation);
-            if (!model) return;
-            if (locType.id !== undefined) {
-                this.entityCache.set(key, model);
-                if (this.entityCache.size > 512) this.entityCache.delete(this.entityCache.keys().next().value);
-            }
-        }
-        if (locType.mergeNormals) {
-            model = Object.assign(new ModelData(), model);
-            model.faceRenderTypes = model.faceRenderTypes?.slice();
-        }
+        const cached = this.cachedModel(this.entityCache, key, locType, type, rotation);
+        const place = model => {
+            const end = locType.mergeNormals && globalThis.sceneProbe?.span("mergeModelPrep");
+            const placed = this.placeModel(model, locType, contourGroundInfo);
+            if (end) end();
+            return placed;
+        };
+        if (cached) return place(cached);
+        const prepare = data => {
+            if (!data) return;
+            const model = this.buildModel(data, locType, type, rotation);
+            if (locType.id !== undefined) this.entityCache.set(key, model);
+            return place(model);
+        };
+        const data = this.getLocModelData(locType, type, rotation);
+        return data?.then ? data.then(prepare) : prepare(data);
+    }
+
+    placeModel(model, locType, contourGroundInfo) {
+        if (model instanceof ModelData) model = model.copy();
         if (locType.contourGroundType && contourGroundInfo) {
             const {heightMap, heightMapAbove, entityX, entityY, entityZ} = contourGroundInfo;
             model = model.contourGround(locType.contourGroundType, locType.contourGroundParam,
@@ -134,14 +134,13 @@ export class LocModelLoader {
     async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo, blend = 0, nextFrame) {
 
         const key = (locType.id * 64 + type) * 8 + rotation;
-        let model = this.modelCache.get(key);
+        let model = this.cachedModel(this.modelCache, key, locType, type, rotation);
         if (!model) {
             const data = await this.getLocModelData(locType, type, rotation);
             if (!data) return;
             model = Model.copyAnimated(data.light(64 + (locType.ambient ?? 0),
                 768 + (locType.contrast ?? 0), -50, -10, -50));
             this.modelCache.set(key, model);
-            if (this.modelCache.size > 512) this.modelCache.delete(this.modelCache.keys().next().value);
         }
         if (seqId !== -1 && frame !== -1) {
             const sequence = await this.seqTypeLoader.get(seqId);
@@ -153,12 +152,7 @@ export class LocModelLoader {
             model.rotate(256);
             model.hdUvOrientation += 256;
         }
-        if (locType.contourGroundType && contourGroundInfo) {
-            const {heightMap, heightMapAbove, entityX, entityY, entityZ} = contourGroundInfo;
-            model = model.contourGround(locType.contourGroundType, locType.contourGroundParam,
-                heightMap, heightMapAbove, entityX, entityY, entityZ);
-        }
-        return model;
+        return this.placeModel(model, locType, contourGroundInfo);
     }
 
     async transformModel(base, sequence, frameIndex, rotation, blend, nextFrame) {
@@ -219,24 +213,25 @@ export class LocModelLoader {
     }
 
     clearCache() {
+        this.modelDataCache.clear();
         this.entityCache.clear();
         this.modelCache.clear();
         this.animationBases = new WeakMap();
     }
 
-    async buildModel(locType, type, rotation) {
-        const model = await this.getLocModelData(locType, type, rotation);
-        if (model && type === 10 && rotation > 3) {
+    buildModel(model, locType, type, rotation) {
+        if (type === 10 && rotation > 3) {
             model.rotate(256);
             model.hdUvOrientation += 256;
         }
-        if (!model) return;
         const ambient = 64 + (locType.ambient ?? 0);
         const contrast = 768 + (locType.contrast ?? 0);
         if (locType.mergeNormals) {
             model.ambient = ambient;
             model.contrast = contrast;
+            const end = globalThis.sceneProbe?.span("mergeModelPrep");
             model.calculateVertexNormals();
+            end?.();
             return model;
         }
         return model.light(ambient, contrast, -50, -10, -50);

@@ -1,3 +1,5 @@
+import { mapAreaAt } from "../MapAreas.js";
+
 // Ground item mesh updates and map draws follow TSPS draw3.
 export class GroundItemMeshes {
     models = new Map();
@@ -45,9 +47,13 @@ export class GroundItemMeshes {
         this.objTypes = objTypes;
     }
 
-    rebuildGroundItemsForMap(square, level, draw) {
+    rebuildGroundItemsForMap(square, level, draw, area) {
         const plane = square.worldViewId === undefined ? level : -1;
-        const stacks = this.groundItemStacks.get(`${square.worldViewId ?? -1},${square.x >> 6},${square.z >> 6},${plane}`);
+        const stacks = square.size ? [...this.groundItemStacks.values()].flat().filter(stack =>
+            stack.worldViewId === undefined && stack.tile.level === plane &&
+            stack.tile.x >= square.x && stack.tile.x < square.x + square.size &&
+            stack.tile.y >= square.z && stack.tile.y < square.z + square.size) :
+            this.groundItemStacks.get(`${square.worldViewId ?? -1},${square.x >> 6},${square.z >> 6},${plane}`);
         for (const stack of stacks ?? []) {
             const type = this.objTypes.get(stack.itemId);
             let quantity = 1;
@@ -63,7 +69,9 @@ export class GroundItemMeshes {
             }
             this.models.delete(key);
             this.models.set(key, entry);
-            if (entry.mesh) draw(entry.mesh, stack);
+            if (entry.mesh && draw && (area === undefined || mapAreaAt(stack.tile.x, stack.tile.y) === area)) {
+                draw(entry.mesh, stack);
+            }
         }
     }
 

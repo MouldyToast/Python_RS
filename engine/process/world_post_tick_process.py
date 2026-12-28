@@ -20,6 +20,11 @@ class WorldPostTickProcess:
         self.npc_world.post_tick()
 
         self.loc_world.process_reverts(tick, active)
+        manager = self.world.instance_manager
+        if manager is not None:
+            for area in tuple(manager.sessions.values()):
+                if area.loc_world is not None and not area.destroyed:
+                    area.loc_world.process_reverts(tick, area.players.values())
         ground_objs = self.world.ground_objs
         if ground_objs is not None:
             ground_objs.tick(tick)

@@ -71,7 +71,7 @@ def cleave_targets(world, session, primary):
     tiles = tuple((session.cur_x + x, session.cur_z + z)
                   for x, z in (_DIRECTIONS[(facing + offset) % 8] for offset in (-1, 0, 1)))
     targets = []
-    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level):
+    for npc in world.npcs_in_range(session.cur_x, session.cur_z, session.cur_level, area=getattr(session, "private_area", None)):
         if npc.index == primary.index or npc.dead or (npc.max_hp > 0 and npc.hp <= 0):
             continue
         if not any(npc.cur_x <= x < npc.cur_x + npc.size and npc.cur_z <= z < npc.cur_z + npc.size

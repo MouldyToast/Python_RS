@@ -53,7 +53,7 @@ class EyeOfAyak(PoweredStaff):
         return max(53, super().projectile_end(distance))
 
     def send_impact_sound(self, session, target, sound, delay):
-        viewers = _observers_of(target.cur_x, target.cur_z, target.level)
+        viewers = _observers_of(target.cur_x, target.cur_z, target.level, source=target)
         current_world().zone_updates.queue_sound(target.cur_x, target.cur_z, target.level, sound, viewers, 10, delay=delay)
 
     def roll_accurate_hit(self, session, target, maximum, multiplier=1.0):

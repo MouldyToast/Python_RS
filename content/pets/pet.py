@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from engine.game.npc_display import face_entity
+from engine.routefinder.collision_map import collision_for
 from api.config.refs import components
 from api.script.script_dsl import on_op_npc_u, on_overlay_button
 from api.stats.stats import STAT_SAILING, base_level
@@ -110,7 +111,8 @@ def _face_toward_owner(npc, session):
 
 
 def _spawn_follower(npc_world, session, npc_id, x, z, level):
-    npc = npc_world.spawn(npc_id, x, z, level, stationary=True)
+    npc = npc_world.spawn(npc_id, x, z, level, stationary=True,
+                          private_area=getattr(session, "private_area", None))
     if npc is None:
         return None
     face_entity(npc, getattr(session, "player_index", 0))
@@ -119,7 +121,7 @@ def _spawn_follower(npc_world, session, npc_id, x, z, level):
 
 
 def _spawn_beside_owner(world, session, npc_id, *, behind=True):
-    x, z = _adjacent_spawn_tile(session, world.collision, behind=behind)
+    x, z = _adjacent_spawn_tile(session, collision_for(session, world.collision), behind=behind)
     return _spawn_follower(world, session, npc_id, x, z, getattr(session, "cur_level", 0))
 
 

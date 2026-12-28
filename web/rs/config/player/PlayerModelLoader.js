@@ -4,6 +4,7 @@ import palettes from "./PlayerDesignColors.json" with {type: "json"};
 // PlayerComposition recolours the merged kit and equipment model before lighting.
 export function applyBodyColors(mesh, colors) {
     function recolor(from, to) {
+        if (mesh.recolor) return mesh.recolor(from & 0xffff, to & 0xffff);
         const source = from & 0xffff;
         const target = to & 0xffff;
         if (source === target) return;
@@ -31,6 +32,11 @@ function capeLayerByPriority(priorities) {
         Math.round(first + i * (7 - first) / (upper.length - 1))]));
 }
 
+function bodyLayers(priorities) {
+    const ordered = [...new Set(priorities)].sort((a, b) => a - b);
+    return new Map(ordered.map((p, i) => [p, i === ordered.length - 1 ? 3 : Math.min(i, 2)]));
+}
+
 function renderLayers(parts) {
     const torso = parts.filter(part => part.layer === null);
     const perFace = parts.some(({model}) => model.faceRenderPriorities) ||
@@ -39,14 +45,17 @@ function renderLayers(parts) {
     for (const {model} of torso) {
         for (const p of model.faceRenderPriorities ?? [perFace ? model.priority : 0]) priorities.add(p);
     }
-    const ordered = [...priorities].sort((a, b) => a - b);
-    const torsoLayers = new Map(ordered.map((p, i) => [p, i === ordered.length - 1 ? 3 : Math.min(i, 2)]));
-    return parts.map(({model, layer, cape}) => {
+    const torsoLayers = bodyLayers(priorities);
+    return parts.map(({model, layer, composition}) => {
         const priorities = model.faceRenderPriorities;
         const layers = new Uint8Array(model.faceCount);
-        if (cape && priorities) {
+        if (composition === 1 && priorities) {
             const bands = capeLayerByPriority(priorities);
             return layers.map((_, i) => bands.get(priorities[i]) ?? 0);
+        }
+        if (composition === 4 && layer === 0 && priorities) {
+            const bands = bodyLayers(priorities);
+            return layers.map((_, i) => bands.get(priorities[i]));
         }
         if (layer !== null) return layers.fill(layer);
         return layers.map((_, i) => torsoLayers.get(priorities?.[i] ?? (perFace ? model.priority : 0)));
@@ -107,7 +116,7 @@ export class PlayerModelLoader {
         });
     }
 
-    async wornModels({obj, slot, cape}, gender) {
+    async wornModels({obj, slot, composition}, gender) {
         const ids = gender ? [obj.femaleModel, obj.femaleModel1, obj.femaleModel2]
             : [obj.maleModel, obj.maleModel1, obj.maleModel2];
         return Promise.all(ids.filter(id => id >= 0).map(async id => {
@@ -120,7 +129,7 @@ export class PlayerModelLoader {
             const offsets = gender ? [obj.womanwearXOff, obj.womanwearYOff, obj.womanwearZOff]
                 : [obj.manwearXOff, obj.manwearYOff, obj.manwearZOff];
             if (offsets.some(Boolean)) model.translate(...offsets);
-            return {model, cape, layer: [4, 7, 10].includes(slot) ? 0 : slot === 2 ? 5 : 7};
+            return {model, composition, layer: [4, 7, 10].includes(slot) ? 0 : slot === 2 ? 5 : 7};
         }));
     }
 
@@ -148,7 +157,7 @@ export class PlayerModelLoader {
                 if ([4, 7, 9, 10].includes(slot)) hidden.add(compositionSlotToKitPart[slot]);
             }
             const order = slot === 2 ? 4 : slot === 4 ? 2 : slot;
-            extras.push({obj, slot, order, cape: composition === 1});
+            extras.push({obj, slot, order, composition});
         }
         for (let part = 0; part < kits.length; part++) {
             if (hidden.has(part)) kits[part] = -1;
@@ -164,8 +173,21 @@ export class PlayerModelLoader {
         const mesh = renderMesh(merged, true);
         mesh.faceRenderLayers = new Uint8Array(merged.faceCount);
         let offset = 0;
-        for (const layers of renderLayers(parts)) {
+        for (const [i, layers] of renderLayers(parts).entries()) {
             mesh.faceRenderLayers.set(layers, offset);
+            // Worn top-layer items keep their base tied with surrounding kits.
+            // Only higher priority details lift, by at most three ranks.
+            const {model, layer, composition} = parts[i];
+            if (layer === 7 && composition !== undefined && composition !== 1 && model.faceRenderPriorities) {
+                const ordered = [...new Set(model.faceRenderPriorities)].sort((a, b) => a - b);
+                if (ordered.length > 1) {
+                    mesh.faceDecalRanks ??= new Uint8Array(merged.faceCount);
+                    const ranks = new Map(ordered.map((p, rank) => [p, Math.min(rank, 3)]));
+                    for (let f = 0; f < layers.length; f++) {
+                        mesh.faceDecalRanks[offset + f] = ranks.get(model.faceRenderPriorities[f]);
+                    }
+                }
+            }
             offset += layers.length;
         }
         // Keep the cache's skin designation before the appearance palette changes the colour.

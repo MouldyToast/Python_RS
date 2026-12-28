@@ -1,7 +1,9 @@
 import random
 
 from api.instances.instance_settings import get_settings
+from api.mechanics.service_payment import COINS
 from api.player_output.dialogs import Dialogue
+from engine.game.inv import _get_inv, inv_has
 
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 4
@@ -34,6 +36,16 @@ def instance_entry(script, player, interaction):
     Dialogue.for_loc(player, interaction, valid=valid).start(_menu, script, spec, existing)
 
 
+def _enter(player, script, spec, request):
+    # A real-map lever may be interrupted. Defer even the fee and
+    # admission until arrival, then recheck access against the live room.
+    def admit():
+        if get_settings(script.key) is spec and script.manager.session_for_player(player) is None:
+            script.complete_instance_entry(player, request())
+
+    script.enter_transition(player, admit)
+
+
 def _menu(dialogue, script, spec, owned):
     player = dialogue.session
     mgr = script.manager
@@ -49,8 +61,7 @@ def _menu(dialogue, script, spec, owned):
             "Rejoin Private Instance.", "Edit Instance Settings.", *JOIN_OPTIONS,
         ))
         if pick == 1:
-            result = mgr.join(player, owned, script._tick(), force_access=True)
-            script.complete_instance_entry(player, result)
+            _enter(player, script, spec, lambda: mgr.join(player, owned, force_access=True))
             return
         if pick == 2:
             yield from _edit_access(dialogue, mgr, owned)
@@ -65,7 +76,7 @@ def _menu(dialogue, script, spec, owned):
         if session is None:
             mgr._mes(player, f"No {script.key} instance found for '{name}'.")
             return
-        result = mgr.join(player, session, script._tick())
+        code = None
     elif pick == name_row + 1:
         code = (yield dialogue.string("Enter the join code:")).strip().upper()
         if not code:
@@ -76,10 +87,9 @@ def _menu(dialogue, script, spec, owned):
         if session is None:
             mgr._mes(player, f"No {script.key} instance found with that code.")
             return
-        result = mgr.join(player, session, script._tick(), code=code)
     else:
         return
-    script.complete_instance_entry(player, result)
+    _enter(player, script, spec, lambda: mgr.join(player, session, code=code))
 
 
 def _create(dialogue, script, spec):
@@ -107,8 +117,16 @@ def _create(dialogue, script, spec):
     if confirm != 1 or spec.fee != fee:
         mgr._mes(player, "Instance creation cancelled.")
         return
-    result = mgr.create(player, script.key, script._tick(), access=access, code=code)
-    script.complete_instance_entry(player, result)
+    if fee and not inv_has(_get_inv(player), COINS, fee):
+        mgr._mes(player, f"You need {fee:,} coins to create this instance.")
+        return
+
+    def create():
+        if spec.fee != fee:
+            return ("failed", "Instance creation cancelled.")
+        return mgr.create(player, script.key, script._tick(), access=access, code=code)
+
+    _enter(player, script, spec, create)
 
 
 def _edit_access(dialogue, mgr, session):

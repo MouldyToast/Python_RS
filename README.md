@@ -20,6 +20,15 @@ For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(
 
 [web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](web/README.md#updating-the-cache-snapshot) when changing revisions.
 
+## Instance and WebGL plans
+
+The two plans run in order on `rev243_pure_python`. All six stages are open.
+
+1. [Instance implementation](docs/Python_RS-Instance-Implementation-Plan.md) covers private areas, encounter migration and template rendering.
+2. [WebGL scene performance](docs/Python_RS-WebGL-Scene-Performance-Plan.md) covers scenery updates, worker and cache behaviour, and returning login. Start from the accepted instance build.
+
+The [investigation and verification checklist](docs/Python_RS-WebGL-Investigation-and-Replacement-Plan.md#outstanding-windows-verification) keeps the historical measurements and outstanding Windows checks. Record each decision in the relevant plan. A documentation change does not close a performance or gameplay check.
+
 ## Static world startup
 
 For normal WebGL startup on Windows with free-threaded CPython 3.15 installed, run the following from the repository root. `start.py` calls the same launcher as `python -m web`.
@@ -52,8 +61,16 @@ Run the desired command from the repository root with an existing cache. Each pr
 | Server timing during WebGL gameplay | `py -V:3.15t gc_probe.py web --cache cache` |
 | Native server gameplay | `py -V:3.15t gc_probe.py main --cache cache` |
 
-Offline world runs use their own worker counts. The [worker comparison](Python_RS-Static-World-Loading-Plan.md#automated-scaling-comparison) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
+Offline world runs use their own worker counts. The [worker comparison](gc_probe.py) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
 
-For the [Stage 1 browser baseline](Python_RS-WebGL-TSPS-Scene-Loading-Plan.md#8-stage-1-diagnostic-design), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Upload the printed `browser-scene-*-compact.json` for review and keep the matching `*-full.json.gz` locally. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
+For the [Windows browser route](docs/Python_RS-WebGL-Investigation-and-Replacement-Plan.md#windows-browser-route), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Upload the printed `browser-scene-*-compact.json` for review and keep the matching `*-full.json.gz` locally. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
 
 Both `gc_probe.py` gameplay modes use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
+
+### Outstanding static world checks
+
+Server startup through Stage 7E and the automatic four-worker cap were accepted. The following manual checks remain open. Use the gameplay probes above on the original routes with normal worker selection. Keep server build-area timings separate from login preparation, instance creation and browser draw times.
+
+- [ ] Repeat the original cold visits and warm returns. The first-visit targets are below 100 ms for the two 12-decode controls (ticks 41 and 48, originally 286.05 and 248.29 ms) and below 50 ms for the nine-decode control (tick 84, originally 109.16 ms). Preserve warm performance (tick 67, 0.28 ms). Use the original routes to identify visits even when tick numbers change. Check login, boundary walking and teleports.
+- [ ] Time instance creation, rebuild and reclamation separately. The old 0.81 ms at tick 91 covered rebuild only. Check rotation, entry, exit, teardown, slot reuse, re-entry and correct collision and scenery after reuse. Use the remaining true copies for rotation and slot checks after encounter migration.
+- [ ] Exercise sailing, construction, doors, gates, stairs, bridges, water, roofs, routefinding, projectile blocking, overlapping actors, NPC behaviour, combat and simultaneous transitions. Confirm every cumulative static-map counter above stays at zero throughout gameplay.

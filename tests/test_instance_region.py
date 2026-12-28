@@ -13,6 +13,45 @@ def new_loader():
 
 
 class RegionAllocationTests(unittest.TestCase):
+    def test_repeated_terrain_rotates_independently_and_keeps_seam_walls(self):
+        from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
+
+        loader = new_loader()
+        collision = loader.collision
+        collision.set(65, 67, 0, BLOCK_WALK | ROOF | 1)
+        manager = InstanceRegionManager(loader)
+        region = manager.allocate_zoned([(n, 0, 0, 8, 8, 0, n % 4) for n in range(5)], 5, 1)
+        x, z = region.base_x, region.base_z
+        for n, (tx, tz) in enumerate([(1, 3), (3, 6), (6, 4), (4, 1), (1, 3)]):
+            self.assertEqual(collision.get_static(x + n * 8 + tx, z + tz, 0), BLOCK_WALK | ROOF)
+        collision.add(x + 1, z + 3, 0, 2)
+        self.assertEqual(collision.get_static(x + 33, z + 3, 0), BLOCK_WALK | ROOF)
+        flags = collision.rotated_terrain(64, 64, 0, BLOCK_WALK, 0, lambda x, z, _: (x, z))
+        collision.merge_zone(x, z, 0, flags)
+        self.assertEqual(collision.get_static(x + 1, z + 3, 0), BLOCK_WALK | ROOF | 2)
+        manager.free(region)
+        self.assertEqual(collision.zone_count, 1)
+
+    def test_multi_square_planes_and_zoned_copy_in_a_reused_slot(self):
+        manager = InstanceRegionManager(new_loader())
+        square = manager.allocate([9033, 9289], src_levels=(2, 0))
+        zx, zz = square.base_x >> 3, square.base_z >> 3
+        self.assertEqual((square.width_tiles, square.length_tiles), (128, 64))
+        self.assertEqual(len(square.zone_keys), 256)
+        for level in (2, 0):
+            self.assertEqual(manager.zone_copy_at(zx, zz, level), (280, 584, level, 0))
+            self.assertEqual(manager.zone_copy_at(zx + 8, zz, level), (288, 584, level, 0))
+        self.assertIsNone(manager.zone_copy_at(zx, zz, 1))
+        manager.free(square)
+
+        zoned = manager.allocate_zoned([(0, 0, 0, 8, 8, 2, 1)], 1, 1)
+        self.assertEqual(zoned.slot, square.slot)
+        self.assertEqual(manager.zone_copy_at(zx, zz, 0), (8, 8, 2, 1))
+        self.assertIsNone(manager.zone_copy_at(zx, zz, 2))
+        self.assertIsNone(manager.zone_copy_at(zx + 8, zz, 0))
+        manager.free(zoned)
+        self.assertIsNone(manager.zone_copy_at(zx, zz, 0))
+
     def test_square_copy_preserves_requested_floors_and_releases_upper_collision(self):
         loader = new_loader()
         manager = InstanceRegionManager(loader)

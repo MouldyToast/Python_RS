@@ -16,19 +16,18 @@ FILL_SOUND = 6522
 EMPTY_SOUND = 6524
 
 
-def register(bus, server, instance_for):
-    fill = partial(_fill, server, instance_for)
+def register(bus, instance_for):
+    fill = partial(_fill, instance_for)
     on_op_loc(bus, 1, SOURCE, fill)
     on_op_loc_u_obj(bus, container.CONTAINER, fill)
 
 
-def restore(world, instance):
-    for tile in TILES:
-        x, z = instance.region.to_instance(*tile)
-        world.swap_if_live(x, z, 0, EMPTY, SOURCE)
+def restore(instance):
+    for x, z in TILES:
+        instance.loc_world.swap_if_live(x, z, 0, EMPTY, SOURCE)
 
 
-def _fill(server, instance_for, session, info, **_):
+def _fill(instance_for, session, info, **_):
     if info.get("op") == "t" and info["component"] != 149 << 16:
         return
     if info["id"] not in (SOURCE, EMPTY):
@@ -37,9 +36,9 @@ def _fill(server, instance_for, session, info, **_):
     instance = instance_for(session)
     if instance is None or instance.toa_raid.current_room != "crondis":
         return
-    world = server.loc_world
+    world = instance.loc_world
     x, z = info["x"], info["z"]
-    if session.cur_level != 0 or instance.region.to_source(x, z) not in TILES:
+    if session.cur_level != 0 or (x, z) not in TILES:
         return
     room = instance.toa_raid.room_states["crondis"]
     if room.stage == EncounterStage.COMPLETED:

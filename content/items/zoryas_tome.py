@@ -136,7 +136,7 @@ class ZoryasTome(MagicWeapon):
                     _send_npc_spotanim(caster, npc.index, impact)
                 else:
                     _send_npc_spotanim(caster, npc.index, SPOT_FAILEDSPELL_IMPACT, height=SPOT_IMPACT_HEIGHT)
-                    viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level)
+                    viewers = _observers_of(npc.cur_x, npc.cur_z, npc.level, source=npc)
                     current_world().zone_updates.queue_sound(npc.cur_x, npc.cur_z, npc.level, SYNTH_SPELLFAIL,
                                             viewers, 10, drop_off=5, limit_range=False)
             if special and accurate:
