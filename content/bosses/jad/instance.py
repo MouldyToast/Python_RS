@@ -104,7 +104,6 @@ register_settings(InstanceSettings(
     boss_name="TzTok-Jad",
     recommended_combat=(70, 126),
     team_size=1,
-    description="63 waves of TzHaar. Survive.",
     npc_spawns=[],                  # controller-driven, never static
     enter_objects=(LOC_CAVE_ENTRANCE,),
     exit_objects=(LOC_CAVE_EXIT,),

@@ -49,8 +49,6 @@ class EncounterScenes(TestCase):
                 spec = get_settings(key)
                 self.assertTrue(spec.destroy_when_empty)
                 self.assertFalse(spec.spawn_on_first_join)
-                self.assertTrue(spec.description)
-                self.assertEqual(spec.loot_multiplier, "x1.0")
                 p.build_center_x, p.build_center_z = 3200, 3200
                 if key == "vorkath":
                     telejump(p, *vorkath.INSIDE_TILE, 0)

@@ -2,7 +2,58 @@
 
 **Functional checks passed. Windows performance remains inconclusive.** The owner accepted Stage 2D and observed 144 FPS standing still in the ToA lobby. The [implementation plan](Python_RS-Instance-Implementation-Plan.md#2e-final-cleanup-and-verification) keeps the combined performance review open. Stage 3 has not started.
 
+## Stage 2E metadata cleanup
+
+This follow-up to [df7ea6d](https://github.com/MouldyToast/Python_RS/commit/df7ea6dc9ff1c11fdabb43cf8ec16365204d5811) removes seven items. The [TSPS comparison](https://github.com/RSPSApp/tsps/compare/b47f4e5374ddd29a8b1a16737d0f554e92ac40b8...e316e45d24423487d07d0d6ae952303e2d88ebc5) includes renderer changes outside this cleanup. The five encounter scripts and private area core were unchanged.
+
+- Removed `InstanceSettings.description` and `loot_multiplier`. The five registrations supplied descriptions. The setup menu reads the boss name, combat recommendation, team size and fee. No reward calculation consumed the multiplier string.
+- Removed `InstanceRegion.region_ids`, `src_level` and `zoned`. Allocation iterates its input IDs directly. The zone map retains each source plane and rotation. The diagnostic plane selector and `InstanceSettings.src_level` remain in use. Updated eight positional test constructors across six files.
+- Removed `ZONES_PER_SQUARE` and `region_id()`. The allocator still decodes source square IDs through `region_msx` and `region_msz`. The [region test](../tests/test_instance_region.py) checks both source squares on planes 0 and 2, then checks rotation and cleanup when a zoned copy reuses the slot.
+
+Compared the old and new allocators using 45 square allocations covering all nonempty plane combinations and 16 zoned allocations covering all planes and rotations. All 14,368 zone mappings matched. Release cleared every registered zone. The remaining dataclass fields kept their order, types and defaults. Damage tracking, reservation and restart, deferred spawning, timers and NPC replacement are unchanged.
+
+The multi-square regression passed before and after the change. All 66 focused tests passed. Full verification on cache 2796 passed 2,546 regular Python tests, 527 Node tests and the separate Chromium login test, with no failures, errors or skips. The login test covered first login, returning Play, Escape and mobile bypass. The earlier connected encounter runs and Windows performance status below remain separate.
+
+<details>
+<summary>Metadata cleanup diff against df7ea6d</summary>
+
+**Production · 7 files · +3 / −21 · net -18**
+
+| Status | File | Added | Removed |
+|---|---|---:|---:|
+| M | `api/instances/instance_region.py` | 3 | 14 |
+| M | `api/instances/instance_settings.py` | 0 | 2 |
+| M | `content/bosses/jad/instance.py` | 0 | 1 |
+| M | `content/bosses/kbd/instance.py` | 0 | 1 |
+| M | `content/bosses/toa/instance.py` | 0 | 1 |
+| M | `content/bosses/vorkath/instance.py` | 0 | 1 |
+| M | `content/bosses/zulrah/instance.py` | 0 | 1 |
+
+**Tests · 8 files · +23 / −24 · net -1**
+
+| Status | File | Added | Removed |
+|---|---|---:|---:|
+| M | `tests/test_encounter_scenes.py` | 0 | 2 |
+| M | `tests/test_instance_region.py` | 15 | 14 |
+| M | `tests/test_npc_activity.py` | 1 | 1 |
+| M | `tests/test_placement_edit.py` | 1 | 1 |
+| M | `tests/test_sailing_boarding.py` | 2 | 2 |
+| M | `tests/test_sailing_build_lifecycle.py` | 2 | 2 |
+| M | `tests/test_sailing_cache_definitions.py` | 1 | 1 |
+| M | `tests/test_sailing_multiloc_registration.py` | 1 | 1 |
+
+**Documentation · 2 files · +53 / −2 · net +51**
+
+| Status | File | Added | Removed |
+|---|---|---:|---:|
+| M | `docs/Python_RS-Instance-Implementation-Plan.md` | 1 | 1 |
+| M | `docs/Python_RS-Stage-2E-Evidence.md` | 52 | 1 |
+
+</details>
+
 ## Stage 2E restoration review
+
+The following review and measurements describe df7ea6d before the metadata cleanup above.
 
 Reviewed all 33 files in [688cd1b](https://github.com/MouldyToast/Python_RS/commit/688cd1bb41d417ac759652cd485d621e0b94e33d) against its parent dddc6cb. The correction builds on [2f42e2a](https://github.com/MouldyToast/Python_RS/commit/2f42e2abeeb8c3e547ac8dfcabf90c38899ca544), preserving the intervening depth changes. The [TSPS changes since the original verification](https://github.com/RSPSApp/tsps/compare/2178e4d72288779f6312d4b579023c3620b17905...b47f4e5374ddd29a8b1a16737d0f554e92ac40b8) did not touch the five encounter scripts, private area core or browser paths. Compared the pinned OpenRune [instance implementation](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338/api/instances/src/main/kotlin/org/rsmod/api/instances) and [damage tracker](https://github.com/OpenRune/OpenRune-Server/blob/8151c2e9709c64511d3fbdf4f476b2b48786c338/engine/game/src/main/kotlin/org/rsmod/game/damage/DamageContributions.kt).
 
@@ -68,7 +119,7 @@ Reviewed all 33 files in [688cd1b](https://github.com/MouldyToast/Python_RS/comm
 
 ## Original scope and controls
 
-The following measurements, removal decisions and file totals describe the original 688cd1b commit. The restoration review above records the current behaviour.
+The following measurements, removal decisions and file totals describe the original 688cd1b commit. The two follow-ups above record the later changes.
 
 | Source | Revision | Role |
 |---|---|---|

@@ -21,7 +21,6 @@ SLOTS_PER_ROW = 38                  # 6432 + 38*256 = 16160 < 16384 (14-bit coor
 MAX_ROWS = 63                       # 32 + 63*256 = 16160 < 16384
 
 MAP_SQUARE_TILES = 64
-ZONES_PER_SQUARE = 8                # 8 zones of 8 tiles per mapsquare axis
 
 
 def region_msx(region_id):
@@ -32,10 +31,6 @@ def region_msx(region_id):
 def region_msz(region_id):
     """Region ID → mapsquare Z.  (rsmod InstanceCoords.regionMapSquareZ)"""
     return region_id & 0xFF
-
-
-def region_id(msx, msz):
-    return (msx << 8) | msz
 
 
 def in_instance_area(x):
@@ -72,13 +67,10 @@ class InstanceRegion:
     base_z: int
     src_base_x: int                 # SW tile of the copied source block
     src_base_z: int
-    src_level: int                  # first requested plane for square copies
     width_tiles: int                # copied extent in tiles
     length_tiles: int
-    region_ids: list = field(default_factory=list)
     # dest zone keys registered in the manager's zone-copy map
     zone_keys: list = field(default_factory=list)
-    zoned: bool = False
     # A rotated footprint can move its anchor into the slot padding.
     shifted_keys: set = field(default_factory=set)
     distant_zones: set = field(default_factory=set)
@@ -132,16 +124,14 @@ class InstanceRegionManager:
         return self._regions.get(region.uid) is region
 
     @contextmanager
-    def _reserve_region(self, width_tiles, length_tiles, *, src_base_x=0, src_base_z=0,
-                        src_level=0, region_ids=None):
+    def _reserve_region(self, width_tiles, length_tiles, *, src_base_x=0, src_base_z=0):
         slot = self._take_slot()
         region = InstanceRegion(
             uid=self._next_uid, slot=slot,
             base_x=START_COORD_X + (slot % SLOTS_PER_ROW) * SLOT_PITCH,
             base_z=START_COORD_Z + (slot // SLOTS_PER_ROW) * SLOT_PITCH,
-            src_base_x=src_base_x, src_base_z=src_base_z, src_level=src_level,
+            src_base_x=src_base_x, src_base_z=src_base_z,
             width_tiles=width_tiles, length_tiles=length_tiles,
-            region_ids=region_ids or [], zoned=region_ids is None,
         )
         self._next_uid += 1
         try:
@@ -185,9 +175,8 @@ class InstanceRegionManager:
             width_tiles, length_tiles,
             src_base_x=min_msx * MAP_SQUARE_TILES,
             src_base_z=min_msz * MAP_SQUARE_TILES,
-            src_level=src_levels[0], region_ids=list(region_ids),
         ) as region:
-            for rid in region.region_ids:
+            for rid in region_ids:
                 msx, msz = region_msx(rid), region_msz(rid)
                 if not self._map_loader.world_ready:  # standalone partial-cache tools
                     self._map_loader.load_square(msx, msz)

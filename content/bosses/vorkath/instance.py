@@ -71,7 +71,6 @@ register_settings(InstanceSettings(
     destroy_when_empty=True,
     boss_npcs=[8060, AWAKE_VORKATH],
     boss_name="Vorkath",
-    description="A solo encounter with Vorkath.",
     enter_objects=(ICE_CHUNKS,),
 ))
 

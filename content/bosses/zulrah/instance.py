@@ -51,7 +51,6 @@ register_settings(InstanceSettings(
     boss_npcs=list(FORMS.values()),
     boss_name="Zulrah",
     record_kill_time=False,  # The shrine reports its own duration.
-    description="A solo encounter with Zulrah.",
     enter_objects=(BOARD_ONLY_BOAT, BOAT, BOAT_MULTILOC),
 ))
 

@@ -639,7 +639,7 @@ class SailingPackedCacheTests(unittest.TestCase):
             username="Owner", invs={}, ui=InterfaceState(), player_info_state=Mock(), _shipyard_active=True,
             _shipyard_boat_type=RAFT_TYPE, _shipyard_boat_slot=2,
             stats={STAT_SAILING: (99, xp_for_level(99)*100), STAT_CONSTRUCTION: (99, xp_for_level(99)*100)},
-            _shipyard_region=InstanceRegion(0, 0, 6432, 32, 0, 0, 0, 8, 8),
+            _shipyard_region=InstanceRegion(0, 0, 6432, 32, 0, 0, 8, 8),
             varps=SimpleNamespace(get_varbit=lambda key: values.get(key, 0),
                                   set_varbit=values.__setitem__, set_varp=Mock()),
         )

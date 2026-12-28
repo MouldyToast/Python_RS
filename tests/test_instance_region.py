@@ -13,24 +13,25 @@ def new_loader():
 
 
 class RegionAllocationTests(unittest.TestCase):
-    def test_copy_handles_preserve_the_source_and_allocation_kind(self):
-        from api.instances.instance_region import ZONES_PER_SQUARE, region_id, region_msx, region_msz
-
+    def test_multi_square_planes_and_zoned_copy_in_a_reused_slot(self):
         manager = InstanceRegionManager(new_loader())
-        sources = [region_id(35, 73), region_id(36, 73)]
-        self.assertEqual((region_msx(sources[0]), region_msz(sources[0])), (35, 73))
-        square = manager.allocate(sources, src_levels=(2, 0))
-        sources.clear()
-        self.assertEqual(square.region_ids, [9033, 9289])
-        self.assertEqual(square.src_level, 2)
-        self.assertFalse(square.zoned)
-        self.assertEqual(len(square.zone_keys), 4 * ZONES_PER_SQUARE ** 2)
+        square = manager.allocate([9033, 9289], src_levels=(2, 0))
+        zx, zz = square.base_x >> 3, square.base_z >> 3
+        self.assertEqual((square.width_tiles, square.length_tiles), (128, 64))
+        self.assertEqual(len(square.zone_keys), 256)
+        for level in (2, 0):
+            self.assertEqual(manager.zone_copy_at(zx, zz, level), (280, 584, level, 0))
+            self.assertEqual(manager.zone_copy_at(zx + 8, zz, level), (288, 584, level, 0))
+        self.assertIsNone(manager.zone_copy_at(zx, zz, 1))
         manager.free(square)
+
         zoned = manager.allocate_zoned([(0, 0, 0, 8, 8, 2, 1)], 1, 1)
-        self.assertTrue(zoned.zoned)
-        self.assertEqual(zoned.region_ids, [])
-        self.assertEqual(manager.zone_copy_at(zoned.base_x >> 3, zoned.base_z >> 3, 0), (8, 8, 2, 1))
+        self.assertEqual(zoned.slot, square.slot)
+        self.assertEqual(manager.zone_copy_at(zx, zz, 0), (8, 8, 2, 1))
+        self.assertIsNone(manager.zone_copy_at(zx, zz, 2))
+        self.assertIsNone(manager.zone_copy_at(zx + 8, zz, 0))
         manager.free(zoned)
+        self.assertIsNone(manager.zone_copy_at(zx, zz, 0))
 
     def test_square_copy_preserves_requested_floors_and_releases_upper_collision(self):
         loader = new_loader()

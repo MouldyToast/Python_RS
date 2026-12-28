@@ -38,8 +38,6 @@ class InstanceSettings:
     boss_name: str = "Boss"
     recommended_combat: tuple = None
     team_size: int = 1
-    loot_multiplier: str = "x1.0"
-    description: str = ""
     time_limit_ticks: int = None    # None = unlimited
     spawn_on_first_join: bool = False
     # [(npc_type_id, static_x, static_z), ...]

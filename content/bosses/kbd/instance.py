@@ -41,7 +41,6 @@ register_settings(InstanceSettings(
     respawn_npcs=True,
     boss_name="King Black Dragon",
     recommended_combat=(80, 90),
-    description="King of the dragons.",
     npc_spawns=[(KING, *SPAWN)],
     enter_objects=(LOC_KBD_ENTER,),
     exit_objects=(1817,),
