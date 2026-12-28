@@ -80,6 +80,11 @@ test("completed storage round trip retains grounding and rejects incomplete prod
         stale.data.minimapTerrain[0] = invalid;
         assert.ok(!validCompleted(stale, key, input));
     }
+    for (const invalid of [[0, 0, 0], [64, 0, 0, 0], [0, 64, 0, 0], [1, 2, 1, 0], [1, 2, 0, 78]]) {
+        const stale = structuredClone(row);
+        stale.data.minimapLayers[0].walls = Uint8Array.from(invalid);
+        assert.ok(!validCompleted(stale, key, input));
+    }
     const baked = structuredClone(row);
     baked.data.minimapLayers[0].sprites = Int16Array.of(6, 3, 4);
     assert.ok(!validCompleted(baked, key, input));

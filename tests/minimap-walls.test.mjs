@@ -3,6 +3,7 @@ import test from "node:test";
 import { MinimapImageRenderer } from "../web/rs/map/MinimapImageRenderer.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { registerMinimapData } from "../web/render/render/minimap.js";
+import { MinimapScenery } from "../web/widgets/gl/MinimapScenery.js";
 import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
 
@@ -11,7 +12,7 @@ function renderer() {
     return new MinimapImageRenderer({load: id => types[id]});
 }
 
-test("View B crops and merges runs, preserves corner ownership and leaves sprite occlusion to the selected zoom", async () => {
+test("worker crops walls and retains whole tile shapes, turns, tints and sprite slots", async () => {
     const image = renderer();
     const scene = {size: 6, planes: [{colors: [], locPlacements: [
         [0, 0, 1, 0, 0], [0, 1, 1, 0, 0], [0, 1, 2, 0, 0], [0, 1, 3, 0, 0],
@@ -21,8 +22,9 @@ test("View B crops and merges runs, preserves corner ownership and leaves sprite
     const pixels = await image.renderTerrain(scene, 0);
     const layer = image.renderScenery(scene, 0, [], 1);
     assert.deepEqual([...layer.walls], [
-        0, 1, 0, 17, 1, 3, 3, 13, 1, 3, 0, 12, 1, 2, 24, 0, 1, 1, 4, 12,
-        1, 0, 21, 12, 2, 3, 1, 12, 2, 2, 19, 16,
+        0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0,
+        1, 0, 2, 3, 1, 1, 3, 6, 1, 2, 9, 0, 1, 3, 9, 5,
+        2, 0, 0, 1, 2, 1, 0, 7, 3, 1, 0, 7,
     ]);
     assert.ok(pixels.every(v => v === 0), "terrain includes no sprite or wall pixels");
     assert.deepEqual([...layer.sprites], [0, 2, 0, 1, 1, 2]);
@@ -34,40 +36,76 @@ test("104-tile instances use destination coordinates, hidden floors and promoted
         {locPlacements: [[0, 101, 82, 0, 1]]},
         {renderFlags: {[index]: 8, [index + 1]: 16}, locPlacements: [[1, 101, 82, 0, 1], [0, 101, 83, 0, 0]]},
     ]};
-    assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 21, 49, 12]);
+    assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 82, 0, 1, 101, 82, 0, 13]);
     assert.equal((await image.renderScenery(scene, 1)).walls.length, 0);
     scene.planes[1].locPlacements.length = 0;
-    assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 21, 1, 12]);
+    assert.deepEqual([...(await image.renderScenery(scene, 0)).walls], [101, 82, 0, 1]);
 });
 
 test("door edits replace only changed wall buffers and changed sprites reuse the same terrain", () => {
-    const client = new OsrsClient(), released = [], requested = [];
+    const client = new OsrsClient(), requested = [];
     const host = client.worldRenderer = {osrsClient: client, minimapIcons: new Map(),
-        widgetsOverlay: {minimap: {releaseWalls: floor => released.push(floor)}},
         requestMinimapFloor: (...args) => requested.push(args), clearMinimapSources() {}};
     const square = {x: 3200, z: 3200};
-    const layer = (kind, sprite = 3) => ({walls: Uint8Array.of(25, 23, kind, 12), sprites: Int16Array.of(sprite, 8, 8, 1, 1, 1)});
+    const layer = (kind, sprite = 3) => ({walls: Uint8Array.of(25, 23, 0, kind), sprites: Int16Array.of(sprite, 8, 8, 1, 1, 1)});
     registerMinimapData(host, square, {minimapTerrain: [new Uint32Array(8192), new Uint32Array(8192)],
-        minimapPalette: [client.brightness, client.brightness], minimapLayers: [layer(18), layer(0)]});
+        minimapPalette: [client.brightness, client.brightness], minimapLayers: [layer(6), layer(0)]});
     const floor = client.getMinimapFloor(50, 50);
     const upper = client.getMinimapFloor(50, 50, 1);
-    registerMinimapData(host, square, {minimapLayers: [layer(19), layer(0)]});
-    assert.deepEqual(released, [floor]);
+    const closed = floor.layer.walls, initial = floor.layer.sprites;
+    const surface = new MinimapScenery();
+    const mask = {width:152,height:152};
+    const draw = angle => surface.prepare([{...square,size:64,terrain:floor.terrain,
+        walls:floor.layer.walls,data:floor.layer.sprites}], undefined,
+        {x:3225,z:3223,level:0,angle}, mask, 2);
+    assert.ok(draw(0));
+    const index = 82*168 + 85;
+    assert.equal(surface.pixels[index], 0xff0000ee);
+    assert.equal(draw(1), false);
+    registerMinimapData(host, square, {minimapLayers: [layer(7), layer(0)]});
     assert.equal(client.getMinimapFloor(50, 50), floor);
-    assert.equal(floor.layer.walls[2], 19);
+    const opened = floor.layer.walls;
+    assert.notEqual(opened, closed);
+    assert.equal(floor.layer.sprites, initial);
+    assert.equal(opened[3], 7);
+    assert.ok(draw(1));
+    assert.equal(surface.pixels[index], 0xff010000);
+    assert.equal(surface.pixels[index+168], 0xff0000ee);
     assert.deepEqual(requested, []);
-    registerMinimapData(host, square, {minimapLayers: [layer(19), layer(1, 4)]});
+    registerMinimapData(host, square, {minimapLayers: [layer(7), layer(1, 4)]});
     assert.equal(client.getMinimapFloor(50, 50, 1), upper);
     assert.deepEqual(upper.layer, layer(1, 4));
+    assert.equal(draw(1), false);
     for (const sprite of [8, 3]) {
-        registerMinimapData(host, square, {minimapLayers: [layer(19, sprite)]});
+        registerMinimapData(host, square, {minimapLayers: [layer(7, sprite)]});
         assert.equal(floor.layer.sprites[0], sprite);
+        assert.equal(floor.layer.walls, opened);
         assert.equal(client.getMinimapFloor(50, 50), floor);
     }
     assert.deepEqual(requested, []);
     client.clearMinimapFloors();
     assert.equal(client.minimapFloors.size, 0);
-    assert.deepEqual(released, [floor, upper, upper, floor]);
+});
+
+test("same-tile boundary, diagonal and promoted plane overwrite only their own samples", () => {
+    const image = renderer(), surface = new MinimapScenery();
+    const scene = {size:64, planes:[
+        {locPlacements:[[0,32,32,2,0],[1,32,32,9,1]]},
+        {locPlacements:[[0,32,32,3,0]],renderFlags:{2080:8}},
+    ]};
+    const draw = () => {
+        const {walls,sprites} = image.renderScenery(scene,0);
+        surface.prepare([{x:0,z:0,size:64,walls,data:sprites}], undefined,
+            {x:32,z:32,level:0}, {width:152,height:152}, 2);
+        const i = 82*168+84;
+        return [0,1,168,169].map(offset => surface.pixels[i+offset]);
+    };
+    const white = 0xffeeeeee, red = 0xff0000ee;
+    assert.deepEqual(draw(), [white,white,white,red]);
+    scene.planes[1].locPlacements = [];
+    assert.deepEqual(draw(), [red,white,white,red]);
+    scene.planes[0].locPlacements = [];
+    assert.deepEqual(draw(), [0,0,0,0]);
 });
 
 test("widget 1338 draws live item dots above walls and icons on the current floor only", () => {
@@ -75,8 +113,7 @@ test("widget 1338 draws live item dots above walls and icons on the current floo
     const gl = {clip() {}, setMask() {}, drawQuad(texture) { calls.push(texture); },
         drawTextureBatch(texture, vertices) { calls.push([texture, vertices[0], vertices[1]]); }};
     const minimap = new MinimapRenderer(gl);
-    minimap.drawScenery = () => calls.push("terrain");
-    minimap.flushWalls = () => calls.push("walls");
+    minimap.flushLayers = () => calls.push("composite");
     const textures = {getWidgetSpriteMaskById: () => ({width: 128, height: 128, contains: () => true}),
         peekSpriteById: () => ({texture: "icon", width: 5, height: 5}),
         getByNameToken: texture => ({texture, width: 2, height: 2})};
@@ -93,9 +130,9 @@ test("widget 1338 draws live item dots above walls and icons on the current floo
     };
     const item = {itemId: 995, count: 1, x: 3222, z: 3218, level: 0, uid: 1};
     client.updateGroundItems([item, {...item, x: 3223, level: 1, uid: 2}]);
-    assert.deepEqual(draw(), ["terrain", "walls", "icon", ["mapdots,0", 63, 63]]);
+    assert.deepEqual(draw(), ["composite", "icon", ["mapdots,0", 63, 63]]);
     view.level = 1;
-    assert.deepEqual(draw(), ["terrain", "walls", "icon", ["mapdots,0", 67, 63]]);
+    assert.deepEqual(draw(), ["composite", "icon", ["mapdots,0", 67, 63]]);
     client.updateGroundItems([]);
-    assert.deepEqual(draw(), ["terrain", "walls", "icon"]);
+    assert.deepEqual(draw(), ["composite", "icon"]);
 });

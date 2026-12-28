@@ -33,62 +33,6 @@ const minimapRgb = hsl => hsl == null ? 0 : HSL_RGB_MAP[adjustHslLight(hsl, 96)]
 // Low three bytes in the widget's RGBA upload order.
 const bgr = rgb => ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >>> 16 & 255);
 
-// Each stroke owns up to four source samples. Later strokes
-// can cover any subset, including the shared pixel of an L-shaped wall.
-class WallLayer {
-    constructor(width, border, owners) {
-        this.width = width;
-        this.border = border;
-        this.owners = owners;
-        this.strokes = [];
-        this.sprites = [];
-    }
-
-    add(x, y, type, start, stride) {
-        const id = this.strokes.push({x, y, type, start, stride});
-        for (let i = 0; i < (stride ? 4 : 1); i++) this.owners[start + i * stride] = id;
-    }
-
-    finish() {
-        const {width, border, owners} = this;
-        const records = [], active = new Map();
-        const size = width / 4 - border * 2;
-        for (const [index, stroke] of this.strokes.entries()) {
-            const {x, y, type, start, stride} = stroke;
-            const col = x - border, row = width / 4 - y - 1 - border;
-            if (col < 0 || row < 0 || col >= size || row >= size) continue;
-            const count = stride ? 4 : 1;
-            for (let i = 0; i < count; i++) {
-                if (owners[start + i * stride] !== index + 1) continue;
-                const first = i;
-                while (i + 1 < count && owners[start + (i + 1) * stride] === index + 1) i++;
-                // View B stores inclusive quarter-tile endpoints in two bits each.
-                // Codes >= 16 encode contiguous full tiles as length + 14.
-                const code = first | (i << 2);
-                if ((type & 15) < 4 && code === 12) {
-                    const horizontal = type & 1;
-                    const key = (type << 8) + (horizontal ? row : col);
-                    const pos = horizontal ? col : row;
-                    const prev = active.get(key);
-                    if (prev !== undefined) {
-                        const axis = prev + (horizontal ? 0 : 1);
-                        const length = records[prev + 3] === 12 ? 1 : records[prev + 3] - 14;
-                        if (pos === records[axis] + length || pos === records[axis] - 1) {
-                            records[axis] = Math.min(pos, records[axis]);
-                            records[prev + 3] = length + 15;
-                            continue;
-                        }
-                    }
-                    active.set(key, records.length);
-                }
-                records.push(col, row, type, code);
-            }
-        }
-        // Sprite records use destination tiles relative to the cropped south-west corner.
-        return {walls: Uint8Array.from(records), sprites: Int16Array.from(this.sprites)};
-    }
-}
-
 export class MinimapImageRenderer {
     constructor(locTypeLoader, textureLoader) {
         this.locTypeLoader = locTypeLoader;
@@ -158,10 +102,7 @@ export class MinimapImageRenderer {
 
     // Slot selection also runs on partial builds, which have no blended terrain.
     renderScenery(square, level, neighbors = [], border = 0, vars) {
-        const size = square.size ?? 64, width = size * 4;
-        if (!this.owners || this.owners.length < width * width) this.owners = new Uint32Array(width * width);
-        else this.owners.fill(0, 0, width * width);
-        const layer = new WallLayer(width, border, this.owners);
+        const size = square.size ?? 64, walls = [], sprites = [];
         const collect = (source, dx, dy) => {
             const locations = new Map();
             for (let upper = 0; upper <= 1; upper++) {
@@ -182,18 +123,20 @@ export class MinimapImageRenderer {
                     else slots[index] = loc;
                 }
             }
-            // Preserve View B stroke packing. The viewport merges sprite records
-            // from all sources in Java's Z, X, plane and slot order.
+            // The widget orders walls and sprites across all visible squares.
             for (const tile of [...locations.keys()].sort((a, b) => a - b)) {
                 locations.get(tile).forEach(([id, x, y, shape, rotation], slot) => {
                     let loc = this.locTypeLoader.load(id);
                     if (loc?.transforms && vars) loc = loc.transform(vars, this.locTypeLoader);
                     if (!loc) return;
                     if (loc.mapSceneId >= 0) {
-                        layer.sprites.push(loc.mapSceneId, x + dx - border, y + dy - border,
+                        sprites.push(loc.mapSceneId, x + dx - border, y + dy - border,
                             loc.sizeX, loc.sizeY, slot);
-                    } else if (source === square) {
-                        this.drawWall(layer, x, y, shape, rotation, loc, slot);
+                    } else if (source === square && (shape === 0 || shape === 2 || shape === 3 || shape === 9) &&
+                        x >= border && y >= border && x < size - border && y < size - border) {
+                        // Unlike a sprite, a wall never extends outside its own tile.
+                        const flags = rotation | (loc.isInteractive !== 0 ? 4 : 0) | (slot >= 3 ? 8 : 0);
+                        walls.push(x - border, y - border, shape, flags);
                     }
                 });
             }
@@ -203,26 +146,6 @@ export class MinimapImageRenderer {
             if (neighbor) collect(neighbor, (neighbor.square[0] - square.square[0]) * size,
                 (neighbor.square[1] - square.square[1]) * size);
         }
-        return layer.finish();
-    }
-
-    drawWall(layer, x, y, shape, rotation, loc, slot) {
-        const {width} = layer;
-        const tint = (loc.isInteractive !== 0 ? 16 : 0) | (slot >= 3 ? 32 : 0);
-        const offset = ((width / 4 - y - 1) * width + x) * 4;
-        const edge = direction => {
-            const start = offset + (direction === 3 ? 3 * width : direction === 2 ? 3 : 0);
-            layer.add(x, y, tint | direction, start, direction & 1 ? 1 : width);
-        };
-        if (shape === 0 || shape === 2) edge(rotation);
-        if (shape === 2) edge((rotation + 1) & 3);
-        if (shape === 3) {
-            const corners = [0, 3, 3 * width + 3, 3 * width];
-            layer.add(x, y, tint | (6 + rotation), offset + corners[rotation], 0);
-        }
-        if (shape === 9) {
-            const down = rotation & 1;
-            layer.add(x, y, tint | (4 + down), offset + (down ? 0 : 3), width + (down ? 1 : -1));
-        }
+        return {walls: Uint8Array.from(walls), sprites: Int16Array.from(sprites)};
     }
 }

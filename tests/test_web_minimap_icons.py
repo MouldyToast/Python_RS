@@ -146,20 +146,28 @@ class MinimapIconTests(unittest.TestCase):
                     const renderer = new GLRenderer(canvas), gl = renderer.gl;
                     const map = new MinimapRenderer(renderer);
                     const mask = {x: 32, y: 16, width: 128, height: 128, texture: renderer.texture(new ImageData(128, 128))};
-                    const walls = Uint8Array.of(0, 32, 1, 78);
+                    const walls = Uint8Array.from(Array.from({length:64}, (_,x) => [x,31,0,1]).flat());
+                    const floor = {layer:{walls,sprites:new Int16Array()}};
+                    const view = {x:32.5,z:31.5,level:0};
                     const frame = new Uint8Array(128 * 128 * 4);
                     function draw(i, zoom, scale = 1) {
                         renderer.begin(192 / scale, 160 / scale);
                         renderer.clip({x0: 0, y0: 0, x1: 192 / scale, y1: 160 / scale});
                         map.begin({...mask, x: 96 / scale - 64, y: 80 / scale - 64}, i * Math.PI / 720, zoom / 4);
-                        map.queueWalls("wall", walls, -32.5, -32.5 + (i % 16) / 16);
-                        map.flushWalls();
+                        view.z = 31.5 + (i % 16) / 16;
+                        map.queueLayer(floor, {x:0,z:0});
+                        map.flushLayers(view);
                         gl.readPixels(32, 16, 128, 128, gl.RGBA, gl.UNSIGNED_BYTE, frame);
                     }
                     draw(0, 2);
-                    const {vao, buffer} = map.wallBatches.get("wall");
+                    const texture = map.sceneryTexture, buffer = map.surface.bytes;
+                    const table = Uint32Array.from({length:256}, (_,v) => {
+                        for(let i=0;i<8;i++) v = (v>>>1) ^ (v&1 ? 0xedb88320 : 0);
+                        return v;
+                    });
+                    let crc = -1;
                     let gaps = 0, samples = 0, worstVariation = 0;
-                    for (const zoom of [2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4, 6, 8]) {
+                    for (let zoom=2;zoom<=8;zoom+=.25) {
                         let sum = 0, squared = 0;
                         for (let i = 0; i <= 180; i++) {
                             draw(i, zoom);
@@ -171,6 +179,9 @@ class MinimapIconTests(unittest.TestCase):
                                 }
                                 if (peak < 16) gaps++;
                                 samples++;
+                                // Reference CRC over per-column logical pixel counts.
+                                if (brightness % 238) throw Error("partial wall sample");
+                                crc = (crc>>>8)^table[(crc^(brightness/238))&255];
                                 const value = brightness / 238 * Math.cos(i * Math.PI / 720);
                                 sum += value;
                                 squared += value * value;
@@ -190,17 +201,21 @@ class MinimapIconTests(unittest.TestCase):
                             if (frame[i + 48 * 4]) throw Error("escaped mask");
                             coverage += frame[i + 80 * 4];
                         }
-                        if (Math.abs(coverage - 238) > 1) throw Error("scaled width " + coverage);
+                        // The top edge is two logical pixels above centre.
+                        const rows = Math.ceil(-scale-.5) - Math.ceil(-2*scale-.5);
+                        if (coverage !== rows*238) throw Error("scaled width " + [scale,coverage]);
                     }
                     if (gl.getParameter(gl.CURRENT_PROGRAM) !== renderer.program ||
-                        gl.getParameter(gl.VERTEX_ARRAY_BINDING) || map.wallBatches.get("wall").buffer !== buffer)
-                        throw Error("widget state or batch reuse");
-                    map.releaseWalls("wall");
-                    return {gaps, samples, worstVariation, live: gl.isBuffer(buffer) || gl.isVertexArray(vao), error: gl.getError()};
+                        gl.getParameter(gl.VERTEX_ARRAY_BINDING) || map.surface.bytes !== buffer ||
+                        map.sceneryTexture !== texture)
+                        throw Error("widget state or raster reuse");
+                    map.clearScenery();
+                    return {gaps, samples, worstVariation, crc: ~crc>>>0, live: gl.isTexture(texture), error: gl.getError()};
                 }""")
-                self.assertEqual(result["samples"], 159280)
+                self.assertEqual(result["samples"], 362000)
                 self.assertEqual(result["gaps"], 0)
-                self.assertLess(result["worstVariation"], 0.08)
+                self.assertEqual(result["crc"], 0x2B02E053)
+                self.assertAlmostEqual(result["worstVariation"], 0.25890697389370876)
                 self.assertFalse(result["live"])
                 self.assertEqual(result["error"], 0)
             finally:

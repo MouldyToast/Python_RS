@@ -89,12 +89,13 @@ test("a live sprite edit restores cached ground and a late floor replaces it", (
     draw({...map, data: Int16Array.of(0, 32, 32, 1, 1, 1)});
     const index = 82 * 168 + 84;
     assert.equal(surface.pixels[index], 0xffffffff);
-    assert.ok(surface.pixels[index + 168 ** 2]);
+    assert.equal(surface.pixels.length, 168 ** 2);
+    assert.equal(surface.ground[index], rgb(12, 34, 56));
     // A change to the backing data would be observable if a sprite edit rerasterised terrain.
     map.terrain[2 * (32 * 64 + 32)] = 1;
     draw(map);
     assert.equal(surface.pixels[index], rgb(12, 34, 56));
-    assert.equal(surface.pixels[index + 168 ** 2], 0);
+    assert.deepEqual(surface.pixels, surface.ground);
     draw(solid(0, rgb(6, 7, 8)));
     assert.equal(surface.pixels[index], rgb(6, 7, 8));
 });

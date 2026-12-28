@@ -98,6 +98,22 @@ test("rotated and repeated instance chunks use destination tiles and unrotated m
     assert.deepEqual([...result.minimapLayers[1].sprites], [25, 11, 18, 2, 3, 1, 25, 83, 19, 2, 3, 1]);
 });
 
+test("repeated instance walls follow all four template turns and bridge links", async () => {
+    const loader = {async init() {}, load: () => ({sizeX: 1, sizeY: 1, isInteractive: 1, mapSceneId: -1})};
+    const builder = new SceneBuilder(null, loader), scene = new Scene(4, 104, 104);
+    // One shape-2 wall facing north at (2, 3) on template plane 2.
+    const data = Uint8Array.of(255, 255, 2, 160, 132, 9, 0, 0);
+    for (let turn = 0; turn < 4; turn++) {
+        await builder.decodeInstanceLocs(scene, data, 1, 8 + turn * 24, 16, 2, 0, 0, turn);
+    }
+    scene.tileRenderFlags[1][61][20] = 2;
+    const {minimapLayers} = await loadInstanceMinimapData(stateFor(loader), scene,
+        {instance: {regionX: 403, regionY: 403}, locUpdate: "door"});
+    assert.deepEqual([...minimapLayers[0].walls], [61, 20, 2, 7]);
+    assert.deepEqual([...minimapLayers[1].walls], [10, 19, 2, 5, 35, 21, 2, 6, 84, 18, 2, 4]);
+    assert.equal(minimapLayers[2].walls.length + minimapLayers[3].walls.length, 0);
+});
+
 test("the combined instance keeps its floor for a scenery rebuild and replaces it on a template change", async () => {
     const client = new OsrsClient();
     const renderer = client.worldRenderer = Object.assign(Object.create(WebGLOsrsRenderer.prototype), {

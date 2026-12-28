@@ -210,7 +210,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         const dx = map.x - worldX, dy = worldY - map.z - size;
         if (!minimapRenderer.visible(dx, dy, size)) continue;
         const floor = client.getMinimapFloor(map.x >> 6, map.z >> 6, level);
-        if (floor) minimapRenderer.queueLayer(floor, map, dx, dy);
+        if (floor) minimapRenderer.queueLayer(floor, map);
     }
     minimapRenderer.flushLayers(view, client.mapScenes);
 

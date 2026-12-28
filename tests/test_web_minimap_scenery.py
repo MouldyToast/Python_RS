@@ -123,9 +123,28 @@ class MinimapSceneryTests(unittest.TestCase):
                         if (q===8 && (~groundCrc>>>0)!==0xfce61bb2) throw Error("2 px terrain CRC");
                     }
                     if ((~groundCrc>>>0)!==0x5733d818) throw Error("terrain sweep CRC");
+                    // Replay all wall shapes, both tints and all orientations on
+                    // empty terrain. The reference clears uncovered pixels to RGB 1.
+                    floor.terrain.fill(0);
+                    const walls = [];
+                    for (let z=0;z<104;z++) for (let x=0;x<104;x++) {
+                        const shape = [0,2,3,9][(x+z)%4], direction = ((x+2*z)>>2)&3;
+                        walls.push(x,z,shape,direction | (((x+z)>>1)&1)*4);
+                    }
+                    floor.layer.walls = Uint8Array.from(walls);
+                    let wallCrc = -1;
+                    for (let q=8;q<=32;q++) {
+                        for (const yaw of [0,683,2048,12117]) {
+                            draw(q,yaw,6621+7*q,6885-11*q);
+                            for (let y=height-1;y>=0;y--) for (let x=0;x<width*4;x++)
+                                wallCrc = (wallCrc>>>8)^table[(wallCrc^frame[y*width*4+x])&255];
+                        }
+                        if (q===8 && (~wallCrc>>>0)!==0xf022ea1d) throw Error("2 px wall CRC");
+                    }
+                    if ((~wallCrc>>>0)!==0xde51ea07) throw Error("wall sweep CRC");
                     delete floor.terrain;
                     // One green sprite, with a transparent left quarter, crossing a
-                    // merged white wall. Swap the order via upper-plane flag 8.
+                    // two-tile white wall. Swap the order via upper-plane flag 8.
                     const pixels = new Uint8Array(8*8*4);
                     for(let i=0;i<64;i++) if(i%8>=2) pixels.set([0,255,0,255],4*i);
                     client.mapScenes = [{width:8,height:8,x:0,y:0,frameWidth:8,frameHeight:8,pixels}];
@@ -136,7 +155,6 @@ class MinimapSceneryTests(unittest.TestCase):
                     function sample(q, upper, scale, isolated = false) {
                         const planes = [{locPlacements:upper?[tree]:[...wall,tree]},
                             {locPlacements:upper?wall:[],renderFlags:flags}];
-                        minimapRenderer.releaseWalls(floor);
                         const layer = image.renderScenery({size:104,planes},0);
                         if (isolated) layer.walls = new Uint8Array();
                         floor.layer = layer;
@@ -147,8 +165,13 @@ class MinimapSceneryTests(unittest.TestCase):
                         renderer.begin(width,height);
                         renderWidgetTreeGL(renderer,widget,options);
                         const row = new Uint8Array(size*4);
-                        gl.readPixels(0,size/2,size,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
-                        return row.subarray(size*2, size*2+4*Math.floor(q/2*scale));
+                        const {sx,x0,sz,z0,zoom} = minimapRenderer.surface;
+                        const bottom = Math.trunc(sz-(map.z+64-z0)*zoom)-84;
+                        const y = Math.floor((bottom-.5)*scale);
+                        gl.readPixels(0,size/2-1-y,size,1,gl.RGBA,gl.UNSIGNED_BYTE,row);
+                        const left = Math.trunc(sx+(map.x+64-x0)*zoom)-84;
+                        const right = Math.trunc(sx+(map.x+66-x0)*zoom)-84;
+                        return row.subarray(size*2+4*Math.ceil(left*scale-.5), size*2+4*Math.ceil(right*scale-.5));
                     }
                     for(const scale of [1,1.25,2]) for(let q=8;q<=32;q++) {
                         const sprite = sample(q,false,scale,true);
@@ -158,8 +181,11 @@ class MinimapSceneryTests(unittest.TestCase):
                         for(let i=0;i<sprite.length;i+=4) {
                             const opaque = sprite[i+3]===255;
                             if(opaque) covered++;
-                            // X precedes plane, even for the left half of a merged run.
-                            const earlier = i/4+.5 < q/4*scale;
+                            // X precedes plane. Use the projected tile boundary.
+                            const {sx,x0,zoom} = minimapRenderer.surface;
+                            const left = Math.trunc(sx+(map.x+64-x0)*zoom)-84;
+                            const split = Math.trunc(sx+(map.x+65-x0)*zoom)-84;
+                            const earlier = Math.floor((Math.ceil(left*scale-.5)+i/4+.5)/scale) < split;
                             if(lower[i] !== (opaque ? 0 : 238) || upper[i] !== (opaque && earlier ? 0 : 238)
                                 || lower[i+3]!==255)
                                 throw Error("order " + [scale,q,i/4,opaque,lower[i],upper[i]]);

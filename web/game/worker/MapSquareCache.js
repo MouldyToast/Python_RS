@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 61; // Zoom-independent tile colours, shapes and overlapping terrain.
+const TERRAIN_FORMAT = 62; // Unmerged wall placements for the zoom-aware minimap.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 12;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
@@ -124,6 +124,16 @@ export function completedRecord(fields) {
     return {...fields, shape: recordShape(fields)};
 }
 
+function validMinimapWalls(walls) {
+    if (!(walls instanceof Uint8Array) || walls.length % 4) return false;
+    for (let i = 0; i < walls.length; i += 4) {
+        const shape = walls[i + 2];
+        if (walls[i] >= 64 || walls[i + 1] >= 64 || walls[i + 3] >= 16 ||
+            (shape !== 0 && shape !== 2 && shape !== 3 && shape !== 9)) return false;
+    }
+    return true;
+}
+
 function validMinimapTerrain(data) {
     const grid = 64 * 64 * 2;
     if (!(data instanceof Uint32Array) || data.length < grid || (data.length - grid) % 3) return false;
@@ -170,7 +180,7 @@ export function validCompleted(entry, key, {square, textureSize}) {
                 Number.isInteger(icon.spriteId) && Number.isInteger(icon.localX) && Number.isInteger(icon.localY))) &&
             d.minimapTerrain.some(Boolean) && d.minimapTerrain.every((tiles, i) => !tiles ||
                 i < 4 && validMinimapTerrain(tiles) && Number.isFinite(d.minimapPalette[i]) &&
-                d.minimapLayers[i].walls instanceof Uint8Array && d.minimapLayers[i].walls.length % 4 === 0 &&
+                validMinimapWalls(d.minimapLayers[i].walls) &&
                 d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 6 === 0) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&

@@ -372,7 +372,7 @@ export class OsrsClient {
         const previous = floor.layer;
         const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
         if (same(previous.sprites, layer.sprites)) layer.sprites = previous.sprites;
-        if (!same(previous.walls, layer.walls)) this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(floor);
+        if (same(previous.walls, layer.walls)) layer.walls = previous.walls;
         floor.layer = layer;
     }
 
@@ -388,7 +388,6 @@ export class OsrsClient {
     releaseMinimapFloor(key) {
         const floor = this.minimapFloors.get(key);
         if (!floor) return;
-        this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(floor);
         this.staleMinimapPalette.delete(floor);
         this.minimapFloors.delete(key);
     }

@@ -77,11 +77,11 @@ test("palette invalidation redraws an instance floor and rejects the previous in
     client.clearMinimapFloors();
 });
 
-test("floor grids survive partial loc changes and release their walls on replacement and logout", () => {
+test("floor grids survive partial loc changes and retire on replacement and logout", () => {
     const client = new OsrsClient();
-    const released = [], requested = [];
+    const requested = [];
     const renderer = client.worldRenderer = {
-        minimapIcons: new Map(), osrsClient: client, widgetsOverlay: {minimap: {releaseWalls: floor => released.push(floor)}},
+        minimapIcons: new Map(), osrsClient: client,
         requestMinimapFloor: (...args) => requested.push(args), clearMinimapSources() {},
     };
     const square = {x: 3136, z: 3264};
@@ -96,14 +96,13 @@ test("floor grids survive partial loc changes and release their walls on replace
     assert.equal(client.getMinimapFloor(49, 51, 1), middle);
     assert.deepEqual(requested, []);
     registerMinimapData(renderer, square, {...build, minimapTerrain: [new Uint32Array(8192)]});
-    assert.deepEqual(released, [ground]);
+    assert.notEqual(client.getMinimapFloor(49, 51), ground);
     assert.equal(client.getMinimapFloor(49, 51, 1), middle, "a ground-only upload keeps other floors");
     assert.equal(client.getMinimapFloor(49, 51, 2), undefined);
     assert.equal(client.getMinimapFloor(305, 51, 1), undefined);
     assert.deepEqual(requested, [[49, 51, 2]]);
-    const current = client.getMinimapFloor(49, 51);
     client.clearMinimapFloors();
-    assert.deepEqual(released, [ground, middle, current]);
+    assert.equal(client.staleMinimapPalette.size, 0);
     assert.equal(client.minimapFloors.size, 0);
 });
 
