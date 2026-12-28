@@ -5,7 +5,6 @@ import { animationTrack } from "../scene_actor.js";
 import { MapGeometryUpload, mapGeometrySources } from "./MapGeometryUpload.js";
 import { getMapSquareId } from "../rs/map/MapFileIndex.js";
 import { HEIGHT_MAP_LAYERS } from "../game/scene/TileSurface.js";
-import { HEIGHT_MAP_SIZE } from "./loader/SdMapDataLoader.js";
 
 export function createHeightMapTexture(gl, heightMapTextureData) {
     const texture = gl.createTexture();
@@ -19,7 +18,8 @@ export function createHeightMapTexture(gl, heightMapTextureData) {
         gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.R16I, HEIGHT_MAP_SIZE, HEIGHT_MAP_SIZE,
+        const size = Math.sqrt(heightMapTextureData.length / HEIGHT_MAP_LAYERS);
+        gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.R16I, size, size,
             HEIGHT_MAP_LAYERS, 0, gl.RED_INTEGER, gl.SHORT, heightMapTextureData);
     } catch (error) {
         gl.deleteTexture(texture);
@@ -309,7 +309,7 @@ export class WebGLMapSquare {
     }
 
     getLocalTileSpan() {
-        return 64;
+        return this.size ?? 64;
     }
 
     getRoofColumnGeometry(tileX, tileZ) {

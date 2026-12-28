@@ -484,11 +484,13 @@ export class SceneRaycaster {
         const data = square.heightMapTextureData;
         let planes = this.contourPlanes.get(data);
         if (!planes) this.contourPlanes.set(data, planes = []);
+        const border = square.size ? 0 : Scene.MAP_SQUARE_BORDER_SIZE;
         const layer = planes[plane] ??= {
-            heightMap: SceneBuilder.projectHeightMap((u, v) => sampleLocVertexHeight(data, plane, u, v), plane),
+            heightMap: SceneBuilder.projectHeightMap((u, v) => sampleLocVertexHeight(data, plane, u, v),
+                plane, undefined, square.size, border),
             meshes: new Map(),
         };
-        const pad = Scene.MAP_SQUARE_BORDER_SIZE * 128;
+        const pad = border * 128;
         return {heightMap: layer.heightMap, meshes: layer.meshes, entityX: x + pad, entityY, entityZ: z + pad};
     }
 

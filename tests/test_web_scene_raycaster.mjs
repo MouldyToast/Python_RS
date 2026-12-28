@@ -454,3 +454,15 @@ test("weighted picks follow the baked foot and keep placement and terrain caches
     assert.equal((await picker.raycast(ray, options)).length, 2);
     assert.equal(calls.length, 4);
 });
+
+test("an unaligned root owns and picks scenery beyond the first 64 tiles", async () => {
+    const scene = {...sourceScene([[42, 96, 100, 10, 1]]), size: 104};
+    const {picker, square} = pickerFor(scene, {42: {id: 42, actions: ["Use"]}},
+        async () => model(), {x: 6424, z: 104, size: 104, heightMapTextureData: new Int16Array(8 * 104 ** 2)});
+    picker.mapManager.renderMeshes = new Map([["instance", square]]);
+    assert.equal(picker.mapManager.getMapForWorldTile(6527, 207), square);
+    assert.equal(picker.mapManager.getMapForWorldTile(6528, 207), undefined);
+    const ray = {eye: [6520.5, -0.6, 200], direction: [0, 0, 1], near: 0.25, far: 50};
+    const hits = await picker.raycast(ray, options);
+    assert.deepEqual(hits.map(h => [h.interactId, h.tileX, h.tileY, h.locTypeRot]), [[42, 6520, 204, 74]]);
+});

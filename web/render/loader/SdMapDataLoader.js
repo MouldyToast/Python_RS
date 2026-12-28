@@ -164,6 +164,19 @@ function tileSurfaceKind(square, level, tile) {
 export function loadHeightMapTextureData(scene, squares, height) {
     // The worker transfers the upload buffer. Keep the source border intact.
     if (scene.terrainBorder) return new Int16Array(scene.terrainBorder);
+    if (scene.size && scene.size !== MAP_SQUARE_SIZE) {
+        const size = scene.size, cells = size * size;
+        const data = new Int16Array(HEIGHT_MAP_LAYERS * cells);
+        for (let level = 0; level < MAX_LEVELS; level++) {
+            const heights = scene.planes[level].heights;
+            for (let x = 0; x < size; x++) for (let z = 0; z < size; z++) {
+                const tile = x * size + z, index = z * size + x;
+                data[level * cells + index] = heights[tile] / UNITS_TILE_HEIGHT_BASIS;
+                data[(MAX_LEVELS + level) * cells + index] = tileSurfaceKind(scene, level, tile);
+            }
+        }
+        return data;
+    }
     const baseX = scene.square[0] * MAP_SQUARE_SIZE - SCENE_BORDER_SIZE;
     const baseZ = scene.square[1] * MAP_SQUARE_SIZE - SCENE_BORDER_SIZE;
     const layerSize = HEIGHT_MAP_SIZE * HEIGHT_MAP_SIZE;
@@ -389,7 +402,7 @@ export function scrollingGeometryBounds(geometry, scrollingLayers) {
 // The square adapter stores source planes. Read the same tile slots that
 // Scene.setLinkBelow exposes in TSPS before flattening the locs at their origins.
 export function buildTileLocData(scene) {
-    const span = MAP_SQUARE_SIZE;
+    const span = scene.size ?? MAP_SQUARE_SIZE;
     const tileCount = span * span;
     const tileRenderFlags = scene.planes.map(plane => {
         const flags = new Uint8Array(tileCount);
@@ -490,6 +503,10 @@ export function applySquareLocs(scene, locs) {
 // The padded grid stores signed cache heights. Match the surface texture
 // and keep the existing clamped fallback outside the six-tile border.
 function heightSampler(scene, level, heights, sharedScene) {
+    if (scene.size && scene.size !== MAP_SQUARE_SIZE) {
+        const at = v => Math.min(scene.size - 1, Math.max(0, Math.floor(v)));
+        return (u, v, plane = level) => scene.planes[plane].heights[at(u) * scene.size + at(v)] / 128;
+    }
     const [x, z] = scene.square.map(value => value * MAP_SQUARE_SIZE);
     return (u, v, mapLevel = level) => {
         if (sharedScene) {
@@ -536,7 +553,7 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     const buffer = new SceneBuffer(transparentTextures, layers, scrollingLayers, allPlanes);
     buffer.roofCutawayGeometry = roofCutawayGeometry;
     const vertices = [];
-    const roofLocPlanes = roofCutawayGeometry ? new Uint8Array(MAP_SQUARE_SIZE ** 2) : undefined;
+    const roofLocPlanes = roofCutawayGeometry ? new Uint8Array((scene.size ?? MAP_SQUARE_SIZE) ** 2) : undefined;
     const drawRanges = [];
     if (onlyPlacement === null && includeTerrain) {
         const endPack = globalThis.sceneProbe?.span("terrainPack");
@@ -627,8 +644,10 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
     function getHeightBounds(plane) {
         if (!heightBounds.has(plane)) {
             let min = Infinity, max = -Infinity;
-            for (let x = -SCENE_BORDER_SIZE; x <= MAP_SQUARE_SIZE + SCENE_BORDER_SIZE; x++) {
-                for (let z = -SCENE_BORDER_SIZE; z <= MAP_SQUARE_SIZE + SCENE_BORDER_SIZE; z++) {
+            const size = scene.size ?? MAP_SQUARE_SIZE;
+            const pad = size === MAP_SQUARE_SIZE ? SCENE_BORDER_SIZE : 0;
+            for (let x = -pad; x <= size + pad; x++) {
+                for (let z = -pad; z <= size + pad; z++) {
                     const y = height(x, z, plane) - 1.5;
                     min = Math.min(min, y);
                     max = Math.max(max, y);
@@ -1010,7 +1029,7 @@ export function* addSceneModelsByChunk(modelHashBuf, sceneBuf, sceneModels, mini
 // TSPS builds the picker from SceneTileModel.faces and hiddenFaces for
 // every full square, including transparent bridge and world-view decks.
 export function buildTerrainPickData(scene, height, maxLevel = scene.planes.length - 1) {
-    const size = MAP_SQUARE_SIZE;
+    const size = scene.size ?? MAP_SQUARE_SIZE;
     const tileOffsets = new Uint32Array(size * size + 1);
     const vertices = [], planes = [];
     const flags = scene.planes[1]?.renderFlags;
@@ -1336,80 +1355,103 @@ export class SdMapDataLoader {
     }
 }
 
-// Adapt the destination grid to the same square geometry input as ordinary terrain.
-// Heights and blended corner colours can cross both chunk and square boundaries.
-export async function instanceTerrainSquares(scene, instance, signal, textureLoader, locUpdate, transparentTextures, floorMaterials) {
+// Root coordinates are relative to the packet origin. Only decks need the
+// ordinary square grid for local transforms and world-entity addressing.
+async function projectTerrain(scene, instance, signal, textureLoader, locUpdate, baseX, baseZ, size) {
     const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
-    const squares = new Map();
-    for (let mx = originX >> 6; mx <= (originX + scene.sizeX - 1) >> 6; mx++) {
-        for (let my = originY >> 6; my <= (originY + scene.sizeY - 1) >> 6; my++) {
-            const planes = [], textureIds = new Set();
-            let hasTemplate = false;
-            for (let level = 0; level < scene.tileHeights.length; level++) {
-                if (locUpdate) {
-                    planes.push({});
-                    continue;
-                }
-                const plane = {present: new Uint8Array(4096), heights: new Int32Array(4096), colors: Array(4096).fill(null),
-                    underlayCorners: Array(4225).fill(null), overlays: {}, floorTextures: {},
-                    renderFlags: {}, locations: [], shadowCorners: []};
-                if (scene.tileUnderlays && scene.tileOverlays) plane.floorIds = new Uint32Array(4096);
-                planes.push(plane);
-                for (let x = -1; x <= 65; x++) {
-                    const sx = mx * 64 + x - originX;
-                    if (sx < 0 || sx >= scene.sizeX) continue;
-                    for (let y = -1; y <= 65; y++) {
-                        const sy = my * 64 + y - originY;
-                        if (sy < 0 || sy >= scene.sizeY) continue;
-                        const shadow = scene.tileLightOcclusions[level][sx][sy];
-                        if (shadow) plane.shadowCorners.push([x,y,shadow]);
-                        if (x < 0 || x > 64 || y < 0 || y > 64) continue;
-                        const hsl = scene.tileModels[level].blended[sx][sy];
-                        if (hsl !== -1) plane.underlayCorners[x * 65 + y] = hsl;
-                        if (x === 64 || y === 64) continue;
-                        const i = x * 64 + y;
-                        plane.heights[i] = -scene.tileHeights[level][sx][sy];
-                        if (sx === 0 || sy === 0 || sx === scene.sizeX - 1 || sy === scene.sizeY - 1) continue;
-                        if ((instance.templateChunks[level]?.[sx >> 3]?.[sy >> 3] ?? -1) === -1) continue;
-                        hasTemplate = true;
-                        plane.present[i] = 1;
-                        if (plane.floorIds) {
-                            plane.floorIds[i] = (scene.tileUnderlays[level][sx][sy] << 16) |
-                                (scene.tileOverlays[level][sx][sy] & 32767);
-                        }
-                        const flags = scene.tileRenderFlags[level][sx][sy];
-                        if (flags) plane.renderFlags[i] = flags;
-                        const model = scene.tileModels[level].tiles.get(sx * scene.sizeY + sy);
-                        if (!model) continue;
-                        const {underlay: under, overlay: over} = model;
-                        if (under) {
-                            plane.colors[i] = under[0];
-                            if (under[1] != null) plane.floorTextures[i] = under[1];
-                        }
-                        if (over) plane.overlays[i] = [...over, model.shape, model.rotation, model.secondary];
-                        if (under?.[1] != null) textureIds.add(under[1]);
-                        if (over?.[1] != null) textureIds.add(over[1]);
-                    }
-                }
+    const planes = [], textureIds = new Set();
+    let hasTemplate = false;
+    for (let level = 0; level < scene.tileHeights.length; level++) {
+        signal?.throwIfAborted();
+        const plane = {locPlacements: [], present: new Uint8Array(size * size), heights: new Int32Array(size * size), colors: Array(size * size).fill(null),
+            underlayCorners: Array((size + 1) ** 2).fill(null), overlays: {}, floorTextures: {},
+            renderFlags: {}, locations: [], shadowCorners: []};
+        if (!locUpdate && scene.tileUnderlays && scene.tileOverlays) plane.floorIds = new Uint32Array(size * size);
+        planes.push(plane);
+        if (locUpdate) {
+            // Edits replace the interaction index too. Retain bridge flags and
+            // occupied floor slots without packing or uploading terrain again.
+            for (let x = 0; x < size; x++) for (let z = 0; z < size; z++) {
+                const i = x * size + z;
+                const flags = scene.tileRenderFlags[level][x][z];
+                if (flags) plane.renderFlags[i] = flags;
+                if (scene.tileUnderlays[level][x][z] || scene.tileOverlays[level][x][z]) plane.colors[i] = 0;
             }
-            const square = {square:[mx,my], hasTemplate, planes, textures:{}, textureScrolls:{}, types:{}, models:{},
-                objSurfaceHeights: createObjSurfaceHeights()};
-            square.collisionDatas = scene.collisionMaps?.map(map => {
-                const flags = new Int32Array(4096).fill(CollisionFlag.OBJECT_ROUTE_BLOCKER);
-                for (let y = 0; y < 64; y++) {
-                    const sy = my * 64 + y - originY;
-                    if (sy < 0 || sy >= map.sizeY) continue;
-                    for (let x = 0; x < 64; x++) {
-                        const sx = mx * 64 + x - originX;
-                        if (map.isWithinBounds(sx, sy)) flags[x + y * 64] = map.getFlag(sx, sy);
-                    }
+            continue;
+        }
+        for (let x = -1; x <= size + 1; x++) {
+            const sx = baseX + x - originX;
+            if (sx < 0 || sx >= scene.sizeX) continue;
+            for (let y = -1; y <= size + 1; y++) {
+                const sy = baseZ + y - originY;
+                if (sy < 0 || sy >= scene.sizeY) continue;
+                const shadow = scene.tileLightOcclusions[level][sx][sy];
+                if (shadow) plane.shadowCorners.push([x,y,shadow]);
+                if (x < 0 || x > size || y < 0 || y > size) continue;
+                const hsl = scene.tileModels[level].blended[sx][sy];
+                if (hsl !== -1) plane.underlayCorners[x * (size + 1) + y] = hsl;
+                if (x === size || y === size) continue;
+                const i = x * size + y;
+                plane.heights[i] = -scene.tileHeights[level][sx][sy];
+                if (sx === 0 || sy === 0 || sx === scene.sizeX - 1 || sy === scene.sizeY - 1) continue;
+                if ((instance.templateChunks[level]?.[sx >> 3]?.[sy >> 3] ?? -1) === -1) continue;
+                hasTemplate = true;
+                plane.present[i] = 1;
+                if (plane.floorIds) {
+                    plane.floorIds[i] = (scene.tileUnderlays[level][sx][sy] << 16) |
+                        (scene.tileOverlays[level][sx][sy] & 32767);
                 }
-                return {sizeX: 64, sizeY: 64, flags};
-            });
-            squares.set(square.square.join(","), square);
-            if (!locUpdate) Object.assign(square, await textureLoader.squareMaterials(textureIds));
+                const flags = scene.tileRenderFlags[level][sx][sy];
+                if (flags) plane.renderFlags[i] = flags;
+                const model = scene.tileModels[level].tiles.get(sx * scene.sizeY + sy);
+                if (!model) continue;
+                const {underlay: under, overlay: over} = model;
+                if (under) {
+                    plane.colors[i] = under[0];
+                    if (under[1] != null) plane.floorTextures[i] = under[1];
+                }
+                if (over) plane.overlays[i] = [...over, model.shape, model.rotation, model.secondary];
+                if (under?.[1] != null) textureIds.add(under[1]);
+                if (over?.[1] != null) textureIds.add(over[1]);
+            }
         }
     }
+    const map = {square: [baseX >> 6, baseZ >> 6], baseX, baseZ, size, hasTemplate,
+        planes, textures: {}, textureScrolls: {}, types: {}, models: {}, objSurfaceHeights: createObjSurfaceHeights(size)};
+    if (!locUpdate) Object.assign(map, await textureLoader.squareMaterials(textureIds));
+    return map;
+}
+
+export async function projectInstance(scene, input, signal, textureLoader, transparentTextures, floorMaterials) {
+    const {instance, locUpdate, worldEntity} = input;
+    const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
+    const squares = new Map();
+    let root;
+    if (!worldEntity) {
+        root = await projectTerrain(scene, instance, signal, textureLoader, locUpdate, originX, originY, scene.sizeX);
+        root.collisionDatas = scene.collisionMaps;
+        squares.set(root.square.join(","), root);
+    } else {
+        for (let mx = originX >> 6; mx <= (originX + scene.sizeX - 1) >> 6; mx++) {
+            for (let my = originY >> 6; my <= (originY + scene.sizeY - 1) >> 6; my++) {
+                const square = await projectTerrain(scene, instance, signal, textureLoader, false, mx * 64, my * 64, 64);
+                square.collisionDatas = scene.collisionMaps?.map(map => {
+                    const flags = new Int32Array(4096).fill(CollisionFlag.OBJECT_ROUTE_BLOCKER);
+                    for (let y = 0; y < 64; y++) {
+                        const sy = my * 64 + y - originY;
+                        if (sy < 0 || sy >= map.sizeY) continue;
+                        for (let x = 0; x < 64; x++) {
+                            const sx = mx * 64 + x - originX;
+                            if (map.isWithinBounds(sx, sy)) flags[x + y * 64] = map.getFlag(sx, sy);
+                        }
+                    }
+                    return {sizeX: 64, sizeY: 64, flags};
+                });
+                squares.set(square.square.join(","), square);
+            }
+        }
+    }
+    const owner = (x, z) => root ?? squares.get(`${x >> 6},${z >> 6}`);
     const sceneBuf = new SceneBuffer(transparentTextures);
     const renderLocs = getSceneLocs(scene);
     const resolvedModels = new Map();
@@ -1429,13 +1471,13 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
     for (const loc of scene.locations ?? []) {
         signal?.throwIfAborted();
         const x = originX + loc.x, z = originY + loc.y;
-        const key = [x >> 6, z >> 6].join(",");
-        const square = squares.get(key);
+        const square = owner(x, z);
+        const key = square.square.join(",");
         if (loc.added) square.hasTemplate = true;
         const plane = square.planes[loc.level];
         const render = renderLocs.get(loc);
         if (!render) continue;
-        const localX = x & 63, localZ = z & 63;
+        const localX = x - square.baseX, localZ = z - square.baseZ;
         const parts = loc.models.map(part => [...modelOrigin(loc, render, part, localX, localZ), part.rotation]);
         (plane.locPlacements ??= []).push([loc.id, localX, localZ, loc.type, loc.rotation, [], undefined,
             render.width, render.length, {roofTile: [localX, localZ], logicalLevel: render.logicalLevel, planeCullLevel: render.planeCullLevel,
@@ -1460,8 +1502,8 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
             for (let dx = 0; dx < width; dx++) {
                 for (let dz = 0; dz < depth; dz++) {
                     const tx = x + dx, tz = z + dz;
-                    const surface = squares.get(`${tx >> 6},${tz >> 6}`);
-                    if (surface) setObjSurfaceHeight(surface.objSurfaceHeights, loc.heightLevel, tx & 63, tz & 63, height);
+                    const surface = owner(tx, tz);
+                    if (surface) setObjSurfaceHeight(surface.objSurfaceHeights, loc.heightLevel, tx - surface.baseX, tz - surface.baseZ, height);
                 }
             }
         }
@@ -1471,7 +1513,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         sceneryTextures.set(key, tex);
         const doubleSided = isRoofLocModelType(loc.type);
         for (const {model, part, sceneHeight} of models) {
-            const [offsetX, offsetZ] = modelOrigin(loc, render, part, x & 63, z & 63);
+            const [offsetX, offsetZ] = modelOrigin(loc, render, part, localX, localZ);
             sceneBuf.addModelVertices(model, offsetX, sceneHeight, offsetZ, vertices, alpha, tex, doubleSided);
         }
         if (!vertices.length && !alpha.length) continue;
@@ -1480,7 +1522,7 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         const lowDetail = isLowDetailInstanceLoc(scene, loc, type.squareType(), floorMaterials);
         const sceneModel = {
             prepacked: true, modelKey: loc.id, level: loc.heightLevel, interactId,
-            roofTile: [x & 63, z & 63], planeCullLevel: render.planeCullLevel,
+            roofTile: [localX, localZ], planeCullLevel: render.planeCullLevel,
             priority: render.priority, lowDetail, doubleSided,
             chunk: modelOrigin(loc, render, models[0].part, localX, localZ)
                 .map(coordinate => Math.floor(coordinate / 1024) * 8),
@@ -1492,8 +1534,8 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         const render = renderLocs.get(placement);
         if (!render) return;
         const x = originX + placement.x, z = originY + placement.y;
-        const square = squares.get([x >> 6, z >> 6].join(","));
-        const roofTile = [x & 63, z & 63];
+        const square = owner(x, z);
+        const roofTile = [x - square.baseX, z - square.baseZ];
         const {planeCullLevel, width, length} = render;
         const roof = {roofTile, planeCullLevel, width, length, shape: placement.type,
             depthLayer: placement.heightLevel + (render.priority & 7)};
@@ -1536,5 +1578,5 @@ export async function instanceTerrainSquares(scene, instance, signal, textureLoa
         Object.assign(square.textures, materials.textures);
         Object.assign(square.textureScrolls, materials.textureScrolls);
     }
-    return squares;
+    return root ?? squares;
 }

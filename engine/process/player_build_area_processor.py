@@ -65,6 +65,13 @@ class PlayerBuildAreaProcessor:
         if callable(pin):
             pin = pin(x, z)
         version = area.scene_version if area else 0
+        # A house owns a fixed 13-zone scene. A reused slot still has a new
+        # allocation id after a committed edit, even at the same player tile.
+        house = getattr(session, "poh_active", None)
+        in_house = area is None and house and house.region.contains(x, z)
+        if in_house:
+            pin = house.region.base_x, house.region.base_z
+            version = house.region.uid
         previous, old_version, was_instance, pinned = getattr(session, "root_scene", (None, 0, False, False))
         outside = not (16 <= x - base[0] < 88 and 16 <= z - base[1] < 88)
         moved = base != pin if pin else outside
@@ -81,7 +88,8 @@ class PlayerBuildAreaProcessor:
             kind = "normal"
         if kind:
             if pin:
-                x, z = pin[0] + 48, pin[1] + 48
+                offset = 52 if in_house else 48
+                x, z = pin[0] + offset, pin[1] + offset
             if kind == "region":
                 if manager is not None:
                     lookup = manager.zone_copy_at

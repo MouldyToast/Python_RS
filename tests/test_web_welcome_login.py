@@ -1120,7 +1120,7 @@ def instrument_http(handle):
         else:
             body = body.replace("        tileAt(clientX, clientY) {", """
         testLocAnchors(worldX, worldZ) {
-            const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
+            const square = mapManager.getMapForWorldTile(worldX, worldZ);
             if (!square) return;
             const x = worldX - square.getRenderBaseTileX(), z = worldZ - square.getRenderBaseTileY();
             const typeRots = square.getLocTypeRotsAtLocal(0, x, z);
@@ -1132,9 +1132,9 @@ def instrument_http(handle):
             return ray ? renderer.sceneRaycaster.raycast(ray, {basePlane: renderer.getPlayerRawPlane(), focalPx: ray.focalPx}) : [];
         },
         testLocAnimation(id, worldX, worldZ) {
-            const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
+            const square = mapManager.getMapForWorldTile(worldX, worldZ);
             if (!square) return;
-            const prefix = `${id},${worldX & 63},${worldZ & 63},`;
+            const prefix = `${id},${worldX - square.x},${worldZ - square.z},`;
             const instancePrefix = `${worldX},${worldZ},`;
             const track = square.sceneryAnimations.find(track => track.key.startsWith(prefix)) ??
                 square.locTracks.find(track => track.id === id && track.key.startsWith(instancePrefix));
@@ -1146,13 +1146,13 @@ def instrument_http(handle):
         testLocRaycaster() { return renderer.sceneRaycaster; },
         async testLocPoint(id, worldX, worldZ) {
             if (!view) return;
-            const square = drawnMeshes().get(`${worldX >> 6},${worldZ >> 6}`);
+            const square = mapManager.getMapForWorldTile(worldX, worldZ);
             if (!square) return;
             const x = worldX - square.getRenderBaseTileX(), z = worldZ - square.getRenderBaseTileY();
             const raycaster = renderer.sceneRaycaster;
             const candidates = [];
             raycaster.collectTileHits(square, x, z, renderer.getPlayerRawPlane(),
-                new Uint8Array(4 * 64 * 64), new Map(), candidates);
+                new Uint8Array(4 * square.getLocalTileSpan() ** 2), new Map(), candidates);
             const loc = candidates.find(({hit}) => hit.interactId === id && hit.tileX === worldX && hit.tileY === worldZ);
             if (!loc) return;
             const {left, top, width, height} = canvas.getBoundingClientRect();

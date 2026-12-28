@@ -5,7 +5,8 @@ export function addFarTerrainChunk(range, plane, flags, occupied, floor, indices
     const [cx, cz] = range.chunk;
     const starts = range.tileStarts;
     const simple = new Uint8Array(16);
-    const tileAt = (x, z) => (cx + x) * 64 + cz + z;
+    const size = Math.sqrt(occupied.length);
+    const tileAt = (x, z) => (cx + x) * size + cz + z;
     function sample(x, z, dx, dz) {
         const tx = x + Math.min(dx, 1), tz = z + Math.min(dz, 1);
         const start = starts[tx * 8 + tz];

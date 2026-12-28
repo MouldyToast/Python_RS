@@ -480,7 +480,7 @@ test("worker retains only loc repeats, isolates replacement, and clears on abort
     }}));
     t.mock.method(MinimapImageRenderer.prototype, "getMapScenes", async () => []);
     const cache = {2:{1:[0],4:[0]},5:{},7:{3:[0],4:[0]},9:{0:[]}};
-    const init = () => renderDataWorker.initCache(cache, [], [], {1:Int8Array.of(0),4:Int8Array.of(0)});
+    const init = () => renderDataWorker.initCache(cache, [], [], {1:Int8Array.of(1,18,52,86,0),4:Int8Array.of(0)});
     const old = globalThis.sceneProbe;
     t.after(() => {globalThis.sceneProbe = old; renderDataWorker.initCache(undefined, [], []);});
     init();
@@ -528,6 +528,31 @@ test("worker retains only loc repeats, isolates replacement, and clears on abort
     await assert.rejects(job("full",controller.signal),{name:"AbortError"});
     assert.equal(sceneProbe.active.counts["model.remaining"],0);
     f.files.getLocData = original;
+    await job("loc");
+    const templateChunks = Array.from({length:4}, () => Array.from({length:13}, () => Array(13).fill(-1)));
+    for (let rot = 0; rot < 4; rot++) templateChunks[0][9 + rot][12] = 400 << 14 | 400 << 3 | rot << 1;
+    const instance = {templateChunks, regionX:809, regionY:19};
+    // Cold entry has no public map to preload texture pixels.
+    const {SpriteTextureLoader} = await import("../web/rs/texture/SpriteTextureLoader.js");
+    const loader = SpriteTextureLoader.prototype;
+    t.mock.method(loader, "squareMaterials", async () => ({textures:{8:null},textureScrolls:{}}));
+    t.mock.method(loader, "getTexture", async id => {
+        assert.equal(id, 8);
+        return {rgba:new Uint8Array(16).fill(255)};
+    });
+    const reply = await renderDataWorker.load("instance-terrain", {...input, instance,
+        textureSize:2, textureIdIndexMap:new Map([[8,0]])}, signal);
+    const {source, data, minimapMap} = structuredClone(reply.result, {transfer:reply.transfer});
+    assert.deepEqual(data.textures.map(([id, levels]) => [id, levels.map(layer => layer.length)]),
+        [[8, [16, 4]]]);
+    assert.deepEqual([source.baseX, source.baseZ, source.size], [6424,104,104]);
+    assert.equal(data.heightMapTextureData.length, 8 * 104 * 104);
+    assert.equal(source.planes[0].heights.length, 104 * 104);
+    assert.equal(data.collisionDatas.length, 4);
+    assert.deepEqual([minimapMap.x, minimapMap.z, minimapMap.size], [6424,104,104]);
+    assert.ok(data.indices.length > 0);
+    assert.equal(reply.result.mapData, undefined);
+    assert.equal(reply.result.squares, undefined);
     await job("loc");
     t.mock.method(SceneBuilder.prototype,"loadInstanceRegionArchives", async () => {throw new Error("instance failed");});
     globalThis.sceneProbe = new WorkerProbe();

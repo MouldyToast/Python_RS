@@ -74,10 +74,11 @@ export function markRoofGeometry(roofLocPlanes, sceneModel, shape, width = 1, le
     const {planeCullLevel, roofTile} = sceneModel;
     if (!roofLocPlanes || !roofTile || planeCullLevel <= 0) return;
     const [x, z] = roofTile;
+    const size = Math.sqrt(roofLocPlanes.length);
     const bit = 1 << (planeCullLevel + (isRoofLocModelType(shape) ? 0 : 4));
-    for (let tz = Math.max(z, 0); tz < Math.min(z + length, 64); tz++) {
-        for (let tx = Math.max(x, 0); tx < Math.min(x + width, 64); tx++) {
-            roofLocPlanes[tz * 64 + tx] |= bit;
+    for (let tz = Math.max(z, 0); tz < Math.min(z + length, size); tz++) {
+        for (let tx = Math.max(x, 0); tx < Math.min(x + width, size); tx++) {
+            roofLocPlanes[tz * size + tx] |= bit;
         }
     }
 }

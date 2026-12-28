@@ -49,7 +49,11 @@ export class GroundItemMeshes {
 
     rebuildGroundItemsForMap(square, level, draw, area) {
         const plane = square.worldViewId === undefined ? level : -1;
-        const stacks = this.groundItemStacks.get(`${square.worldViewId ?? -1},${square.x >> 6},${square.z >> 6},${plane}`);
+        const stacks = square.size ? [...this.groundItemStacks.values()].flat().filter(stack =>
+            stack.worldViewId === undefined && stack.tile.level === plane &&
+            stack.tile.x >= square.x && stack.tile.x < square.x + square.size &&
+            stack.tile.y >= square.z && stack.tile.y < square.z + square.size) :
+            this.groundItemStacks.get(`${square.worldViewId ?? -1},${square.x >> 6},${square.z >> 6},${plane}`);
         for (const stack of stacks ?? []) {
             const type = this.objTypes.get(stack.itemId);
             let quantity = 1;

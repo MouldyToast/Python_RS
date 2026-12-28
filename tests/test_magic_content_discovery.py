@@ -1617,7 +1617,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                     active = player.poh_active
                     self.assertEqual(active.house.build_mode, build)
                     self.assertEqual((player.cur_x, player.cur_z, player.cur_level),
-                                     (active.region.base_x + 18, active.region.base_z + 20, 1))
+                                     (active.region.base_x + 50, active.region.base_z + 52, 1))
                     self.bus.publish("loc_op1", 4525, session=player, info={"id": 4525})
                 self.assertEqual((player.cur_x, player.cur_z, player.cur_level), (2543, 3096, 0))
                 self.assertEqual(self.regions.region_count, 0)
@@ -1752,7 +1752,7 @@ class MagicContentDiscoveryTest(unittest.TestCase):
                 self.assertEqual(self.regions.region_count, 1)
                 self.assertFalse(active.house.build_mode)
                 self.assertEqual((player.cur_x, player.cur_z, player.cur_level),
-                                 (active.region.base_x + 18, active.region.base_z + 20, 1))
+                                 (active.region.base_x + 50, active.region.base_z + 52, 1))
                 self.assertTrue(active.pending_load)
                 PlayerBuildAreaProcessor(self.server.map_loader).process(player)
                 self.assertEqual(player.packet_writer.send_raw.call_args.kwargs["context"], "REBUILD_REGION_DYNAMIC")

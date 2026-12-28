@@ -155,9 +155,9 @@ async function buildMap(host, key, scene, windowCurrent, windowSignal, instance,
     if (ordinary) input.npcTypes = npcTypes;
     const dispatch = () => worker.queueLoad("map", input, windowSignal, () => mapManager.streamPriority?.(key));
     const built = ordinary ? dispatch()
-        : instance?.entityIndex !== undefined ? instance.mapData.get(key) : queueTerrainLoad(worker, {
-            ...build, edgeChanged: !partial && (!!job || existing?.edge !== build.edge), instance: !!instance, npcTypes,
-        }, windowSignal, !!instance).result;
+        : instance ? instance.mapData.get(key) : worker.queueLoad("terrain", createTerrainInput({
+            ...build, edgeChanged: !partial && (!!job || existing?.edge !== build.edge), npcTypes,
+        }), windowSignal);
     const staticFrames = npcTypes.map(type =>
         loadNpcModel(type, built.then(square => current() ? square.npcModels.get(type) : {skipped: true})));
     const endActors = globalThis.sceneProbe?.span("terrainAndActors");
@@ -208,12 +208,6 @@ async function buildMap(host, key, scene, windowCurrent, windowSignal, instance,
         if (!installed) globalThis.sceneProbe?.upload(data, "discard");
         if (!installed && !current()) stale();
     }
-}
-
-export function queueTerrainLoad(workerPool, build, signal, retry = true) {
-    const input = createTerrainInput(build);
-    const dispatch = () => workerPool.queueLoad("terrain", input, signal);
-    return {input, result: retry ? loadMap(dispatch, signal) : dispatch()};
 }
 
 export function needsBorderUpdate(source, mesh, incoming) {

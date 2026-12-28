@@ -50,7 +50,7 @@ import { roofRangeVisible } from "./render/RoofCutaway.js";
 import { resolveScenery, squareHeight } from "./scene_geometry.js";
 import { cancelPendingMapUploads } from "./render/render/streaming.js";
 import { locUpdateGroup } from "./render/render/locs.js";
-import { mapNeighbors, needsBorderUpdate, queueLoadMap, queueTerrainLoad, readSquare } from "./render/render/streaming2.js";
+import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, cancelLocReload, clearMaps as clearRendererMaps } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { installOrbit } from "./camera.js";
@@ -202,7 +202,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         needsBorderUpdate,
     });
     const { terrain, recentSquares } = mapManager;
-    const instanceHost = { renderer, workerPool: worker, sceneryVars, installSquare, reloadLocGeometry, scheduleDraw,
+    const instanceHost = { renderer, workerPool: worker, sceneryVars, uploadMaterials, scheduleDraw,
+        textureIdIndexMap, layers, textureSize, smoothTerrain, minimizeDrawCalls: !drawBackend.supportsMultiDraw,
         mapManager,
         getLocUpdates: () => renderer.getLocUpdates(),
         onLocAnimationReady: overrides => renderer.onLocAnimationReady(overrides) };
@@ -440,31 +441,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         return data ? square.refreshLocGeometry(data, animations) : square.installSceneryAnimations(animations);
     }
 
-    // Instance templates supply their own rebuilt source and tracks.
-    async function reloadLocGeometry(key, scene, current, signal, square, locUpdate, instance) {
-        const build = squareBuildInput(key, scene, instance);
-        const data = await queueTerrainLoad(worker, {...build, locUpdate, instance: true, npcTypes: [],
-            residentAnimations: new Set(square.sceneryAnimations.map(track => track.geometryKey))}, signal).result;
-        if (!current()) return;
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        if (!current()) return;
-        for (const [id, levels] of data.textures) uploadMaterial(id, levels, scene.textureScrolls);
-        const end = globalThis.sceneProbe?.span("partialInstall");
-        square.bytes += locUpdate === "door" ? square.refreshDoorGeometry(data)
-            : square.refreshLocGeometry(data, [], scene.locAnimations ?? []);
-        if (locUpdate !== "door") {
-            square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
-        }
-        square.locAnimationOverrides = build.locAnimationOverrides;
-        square.locRevision = scene.locRevision ?? 0;
-        square.sceneryVars = build.minimapVars;
-        if (square.edge === build.edge) square.variantKey = build.variantKey;
-        end?.();
-        globalThis.sceneProbe?.install(data, square, signal, key);
-        renderer.onLocAnimationReady(build.locAnimationOverrides.values());
-        scheduleDraw();
-    }
-
+    instanceHost.uploadHost = uploadHost;
     const mapLoadHost = {
         renderer, mapManager, uploadHost, squareBuildInput, worker, getSquareNpcBundles,
         uploadMaterials, loadVisibleNpcModels, installLocAnimations,
@@ -495,7 +472,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const footprintHalfUniform = gl.getUniformLocation(program, "actorFootprintHalf");
     const elevationUniform = gl.getUniformLocation(program, "actorElevation");
     gl.uniform1i(gl.getUniformLocation(program, "u_heightMap"), 2);
-    gl.uniform1i(gl.getUniformLocation(program, "u_sceneBorderSize"), SCENE_BORDER_SIZE);
+    const borderUniform = gl.getUniformLocation(program, "u_sceneBorderSize");
     const defaultModelInfoTexture = createModelInfoTexture(gl, new Uint16Array(64));
     const drawSceneryCommand = createSceneryDraw(gl, program, defaultModelInfoTexture, drawBackend);
     const locGroundLayer = gl.getUniformLocation(program, "locGroundLayer");
@@ -597,16 +574,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     function actorGrounding(actor, offset, halfSize) {
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
-        const key = `${tileX >> 6},${tileZ >> 6}`;
         const deck = actorDeck(actor);
+        const key = !deck && instanceHost.instanceTerrain ? "instance" : `${tileX >> 6},${tileZ >> 6}`;
         const square = isDeckActor(actor) ? deck?.meshes?.get(key) : drawnMeshes().get(key);
-        const source = deck ? deck.sources?.get(key) : drawnSources().get(key);
-        if (!square || !source) return;
-        const plane = resolveHeightSamplePlaneForLocal(source, actor.level, tileX & 63, tileZ & 63);
+        if (!square) return;
+        const plane = resolveHeightSamplePlaneForLocal(square, actor.level, tileX - square.x, tileZ - square.z);
         return { square, plane, halfSize, elevation: actor.elevation ?? 0 };
     }
 
     function bindActorSquare(square) {
+        gl.uniform1i(borderUniform, square.size ? 0 : SCENE_BORDER_SIZE);
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, square.heightMapTexture);
         gl.activeTexture(gl.TEXTURE0);
@@ -891,11 +868,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     const heightSampler = {
         getHeightSamplePlaneForTile(x, z, plane) {
-            const square = drawnSources().get(`${x >> 6},${z >> 6}`);
-            return resolveHeightSamplePlaneForLocal(square, plane, x & 63, z & 63);
+            const square = mapManager.getMapForWorldTile(x, z);
+            return square ? resolveHeightSamplePlaneForLocal(square, plane, x - square.x, z - square.z) : plane;
         },
         getTileHeightAtPlane(x, z, plane) {
-            const square = drawnMeshes().get(`${Math.floor(x) >> 6},${Math.floor(z) >> 6}`);
+            const square = mapManager.getMapForWorldTile(x, z);
             return TERRAIN_Y_ORIGIN + sampleHeightAtExactPlane(square, x, z, plane);
         },
     };
@@ -903,10 +880,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     function groundY(x, z, halfSize, plane, deck) {
         const tileX = Math.floor(x + 0.5), tileZ = Math.floor(z + 0.5);
         const u = x + 0.5 - tileX, v = z + 0.5 - tileZ;
-        const key = `${tileX >> 6},${tileZ >> 6}`;
+        const key = !deck && instanceHost.instanceTerrain ? "instance" : `${tileX >> 6},${tileZ >> 6}`;
         const square = (deck ? deck.sources : drawnSources())?.get(key);
-        const mapLevel = resolveHeightSamplePlaneForLocal(square, plane, tileX & 63, tileZ & 63);
         const mesh = (deck ? deck.meshes : drawnMeshes())?.get(key);
+        const mapLevel = mesh ? resolveHeightSamplePlaneForLocal(mesh, plane, tileX - mesh.x, tileZ - mesh.z) : plane;
         if (mesh && square) {
             return TERRAIN_Y_ORIGIN + sampleActorStandingHeightForWorldTile(mesh, mapLevel,
                 x + 0.5, z + 0.5, halfSize) + (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS / 128 : 0);
@@ -1074,9 +1051,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.enable(gl.CULL_FACE);
         const firstSquare = drawnMeshes().values().next().value;
         if (firstSquare) {
-            gl.activeTexture(gl.TEXTURE2);
-            gl.bindTexture(gl.TEXTURE_2D_ARRAY, firstSquare.heightMapTexture);
-            gl.activeTexture(gl.TEXTURE0);
+            bindActorSquare(firstSquare);
         }
         const area = visibleMapArea(renderer);
         for (const square of [...mapManager.visibleMaps, ...deckSquares]) {
@@ -1225,7 +1200,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
         for (const entry of visibleMaps) {
             const {source, deck} = entry;
-            if (!deck && !isMapWithinRenderDistance(source.square, playerX, playerZ, renderDistance)) continue;
+            if (!deck && !isMapWithinRenderDistance(source.baseX === undefined ? source.square : source,
+                playerX, playerZ, renderDistance)) continue;
             for (const { template: mesh, instances } of bundlesForMap(entry)) {
                 if (!mesh?.buffer && !mesh?.animationReady) continue;
                 for (const npc of instances) {
@@ -1382,10 +1358,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             instanceHost.osrsClient = client;
         },
         instanceNpcOwner(x, z) {
-            const meshes = instanceHost.instanceTerrain?.meshes;
-            if (!meshes?.size) return undefined;
-            const square = meshes.get([x >> 6,z >> 6].join(",")) ??
-                (meshes.size === 1 ? meshes.values().next().value : undefined);
+            const square = instanceHost.instanceTerrain?.meshes.get("instance");
             return square && ((square.x >> 6) << 8 | (square.z >> 6));
         },
         refreshNpcOwners() {
@@ -1406,8 +1379,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             return Boolean(instanceHost.instance);
         },
         loadInstanceScene(templateChunks, regionX, regionY) {
-            clearRendererMaps(mapLoadHost);
-            if (!instanceHost.instance) mapManager.suspend();
+            if (!instanceHost.instance) {
+                clearRendererMaps(mapLoadHost);
+                mapManager.suspend();
+            }
             const loading = loadInstanceScene(instanceHost, templateChunks, regionX, regionY);
             changeScene();
             return loading;

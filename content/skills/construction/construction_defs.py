@@ -105,11 +105,6 @@ STYLES = (
     ("Deathly mansion",    2, 1, 27082, 27083, (27084, 27085), (27086, 27087)),  # deathly_poh_*
 )
 
-# Land + roof template zones use the same style plane rules:
-# land src_level = 2 for style 2, 3 for style 3, else 0 (Zenyte
-# createLandscape); roofs use ROOFS_A for styles 0-3, ROOFS_B for 4+.
-
-
 # ────────────────────────────────────────────────────────────────────
 # 2. House locations (estate-agent moves)
 # ────────────────────────────────────────────────────────────────────

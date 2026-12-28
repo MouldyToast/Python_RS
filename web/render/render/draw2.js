@@ -12,11 +12,12 @@ export function resolveEffectiveRenderDistanceTiles(host) {
 }
 
 export function getMapZoneDistanceFromPoint(map, tileX, tileZ) {
-    const originX = map.baseWorldX ?? map.x ?? map[0] * 64;
-    const originZ = map.baseWorldY ?? map.z ?? map[1] * 64;
+    const originX = map.baseWorldX ?? map.baseX ?? map.x ?? map[0] * 64;
+    const originZ = map.baseWorldY ?? map.baseZ ?? map.z ?? map[1] * 64;
     const x = (tileX >> 3) - (originX >> 3);
     const z = (tileZ >> 3) - (originZ >> 3);
-    return Math.max(0, -x, x - 7, -z, z - 7);
+    const last = ((map.size ?? 64) >> 3) - 1;
+    return Math.max(0, -x, x - last, -z, z - last);
 }
 
 export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles, renderDistancePadTiles = 0) {

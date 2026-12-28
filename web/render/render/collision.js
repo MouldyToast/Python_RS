@@ -3,7 +3,7 @@ import { CollisionFlag } from "../../common/CollisionFlag.js";
 
 export function getCollisionFlagAt(meshes, level, tileX, tileY) {
     const key = `${tileX >> 6},${tileY >> 6}`;
-    const map = meshes.get(key);
+    const map = meshes.get("instance") ?? meshes.get(key);
     // TSPS render/render/collision.ts: use the currently installed square,
     // even while replacement loc geometry is being prepared. Only a missing
     // square (or collision map) is unavailable to the local route finder.

@@ -212,12 +212,18 @@ class InstanceRegionManager:
                 loader.load_square(mx, mz)
         src_locs = {key: tuple(zone_items(loader.loc_angles, *key)) for key in sources}
 
+        terrain = {}
         for ddx, ddz, dlvl, szx, szz, slvl, rot in placements:
+            key = szx, szz, slvl, rot & 3
+            if key not in terrain:
+                terrain[key] = self._collision.rotated_terrain(
+                    szx << 3, szz << 3, slvl, BLOCK_WALK | ROOF, rot & 3, rotate_zone_local,
+                )
             self._compose_zone(
                 szx, szz, slvl,
                 (region.base_x >> 3) + ddx, (region.base_z >> 3) + ddz, dlvl,
                 rot & 3, region,
-                src_locs[szx, szz, slvl],
+                src_locs[szx, szz, slvl], terrain[key],
             )
 
     def release_debug_copy(self, player):
@@ -309,7 +315,7 @@ class InstanceRegionManager:
                     index[dest_x + x - src_x, dest_z + z - src_z, level, loc_id] = value
 
     def _compose_zone(self, src_zx, src_zz, src_level,
-                      dest_zx, dest_zz, dest_level, rot, region, src_locs):
+                      dest_zx, dest_zz, dest_level, rot, region, src_locs, terrain):
         """Copy ONE 8x8 source zone to a destination zone with rotation.
 
         Based on rsmod RegionRegistry.registerZone() with Python_RS empty template handling:
@@ -335,23 +341,13 @@ class InstanceRegionManager:
         self._zone_copy[dest_key] = (src_zx, src_zz, src_level, rot)
         region.zone_keys.append(dest_key)
 
-        # 2. ALWAYS allocate the destination zone.  An allocated zone
-        #    with all-zero flags is fully walkable; an unallocated zone
-        #    returns DEFAULT_COLLISION_FLAG (-1, fully blocked). Keep
-        #    flat-grass house templates like LAND walkable.
-        if not collision.is_zone_allocated(dx0, dz0, dest_level):
-            collision.set(dx0, dz0, dest_level, 0)
-
-        if not collision.is_zone_allocated(sx0, sz0, src_level):
+        # 2 + 3. A missing source is open ground. An allocated source may
+        # have no terrain flags but still carry visible or blocking locs.
+        if terrain is None:
+            if not collision.is_zone_allocated(dx0, dz0, dest_level):
+                collision.set(dx0, dz0, dest_level, 0)
             return
-
-        # 3. Terrain flags, rotated tile-for-tile.
-        for tx in range(8):
-            for tz in range(8):
-                terrain = collision.get_static(sx0 + tx, sz0 + tz, src_level) & (BLOCK_WALK | ROOF)
-                if terrain:
-                    rx, rz = rotate_zone_local(tx, tz, rot)
-                    collision.add(dx0 + rx, dz0 + rz, dest_level, terrain)
+        collision.merge_zone(dx0, dz0, dest_level, terrain)
 
         # 4 + 5. Locs: rotate SW coord with angle-adjusted dims, rotate
         # the angle, re-apply collision, register indexes.

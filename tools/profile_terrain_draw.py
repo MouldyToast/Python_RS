@@ -219,8 +219,8 @@ def renderer_probe(route):
             return {started:track.started, key:track.key, frames:track.frames.length, poses};
         };
         window.locRange = ([x,z], rotation) => {
-            const key = [x >> 6,z >> 6].join(",");
-            const square = drawnMeshes().get(key);
+            const square = mapManager.getMapForWorldTile(x, z);
+            const key = [square.x >> 6, square.z >> 6].join(",");
             const loc = square.staticLocRanges.find(r => r.id === 1187 && r.x === x && r.z === z);
             if (!loc || loc.rotation !== rotation || loc.sizeX !== 1 || loc.sizeY !== 1 || loc.count !== 174)
                 throw Error("Unexpected static placement: "+JSON.stringify(loc));
@@ -229,8 +229,8 @@ def renderer_probe(route):
                 nativeUploadBytes:square.nativeScenery?.bytes ?? 0};
         };
         window.tileRange = ([x,y], waterFaces = 0) => {
-            const key = [x >> 6,y >> 6].join(",");
-            const square = drawnMeshes().get(key);
+            const square = mapManager.getMapForWorldTile(x, y);
+            const key = [square.x >> 6, square.z >> 6].join(",");
             // Inspect the actual packed GPU buffers before suppressing a tile.
             function read(buffer) {
                 gl.bindBuffer(gl.COPY_READ_BUFFER, buffer);
@@ -246,7 +246,7 @@ def renderer_probe(route):
             const hits = [];
             let water = 0;
             for (let i=0; i<end; i+=3) {
-                if (tile(i,0) !== (x&63) || tile(i,2) !== (y&63)) continue;
+                if (tile(i,0) !== x - square.x || tile(i,2) !== y - square.z) continue;
                 if (waterFaces && vertices[indices[i]*3+1] >>> 31) water++;
                 else hits.push(i);
             }
@@ -259,7 +259,7 @@ def renderer_probe(route):
                 batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};
         };
         window.captureInstanceRoofs = () => {
-            const square = drawnMeshes().get("50,50");
+            const square = mapManager.getMapForWorldTile(3212, 3204);
             const floor = square.drawRanges.filter(range => range.planeCullLevel > 0);
             // Expected origins, heights and counts from TSPS SceneBuilder -> getSceneLocs
             // -> getModelFacesFiltered at 066ce66f, using cache 2796 and the same templates.
@@ -269,7 +269,7 @@ def renderer_probe(route):
                 [3007, 3209, 3215, 0, 0, 0, -240, 410816, 411584, 24],
                 [744, 3227, 3205, 1, 10, 0, -1248, 413184, 410304, 1350],
             ]) {
-                const loc = square.instanceLocs.get(`${x & 63},${z & 63},${logical},${id},${packed}`);
+                const loc = square.instanceLocs.get(`${x - square.x},${z - square.z},${logical},${id},${packed}`);
                 const range = square.staticLocRanges.find(r => r.id === id && r.x === x && r.z === z);
                 const [px, pz] = loc?.parts[0] ?? [];
                 if (loc?.planeCullLevel !== plane || -128 * (loc.groundY + 1.5) !== height ||
@@ -662,7 +662,9 @@ def capture(cache, output, chromium, smooth_terrain=False):
                 if (npc.spawn !== npcSpawn) throw Error("Live NPC replaced during ownership change");
                 return npc.ownerMapId ?? null;
             }""")
-            assert owner == (None if stage == "exit" else 12850)
+            # The single owner starts six zones southwest of the packet centre.
+            root_id = (((3212 >> 3) - 6) >> 3) << 8 | (((3204 >> 3) - 6) >> 3)
+            assert owner == (None if stage == "exit" else root_id)
             frames = page.wait_for_function("() => npcOwnerCapture()", timeout=120_000).json_value()
             images = []
             for name, url in zip(("drawn","hidden","restored"), frames):

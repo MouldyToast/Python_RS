@@ -23,8 +23,7 @@ class PlayerZoneUpdateProcessor:
             curr_zones = self._visible_zones(session, cur)
             new_zones = curr_zones if changed else curr_zones - session.visible_zone_keys
             for zk in sorted(new_zones):
-                self._send_zone_reset(session, zk)
-                self._send_zone_persistent(session, zk, tick)
+                self.replay_zone(session, zk, tick)
             old_zones = curr_zones - new_zones
             self._send_transient(session, old_zones, tick)
             session.visible_zone_keys = curr_zones
@@ -32,6 +31,11 @@ class PlayerZoneUpdateProcessor:
             self._send_transient(session, session.visible_zone_keys, tick)
         session.replayed_area = area
         session.last_processed_zone = cur
+
+    def replay_zone(self, session, zk, tick):
+        """Restore one observer's cache layer, persistent scenery and ground items."""
+        self._send_zone_reset(session, zk)
+        self._send_zone_persistent(session, zk, tick)
 
     def clear_pending_zone_updates(self):
         """Drop this tick's transient queue. Called once per tick from

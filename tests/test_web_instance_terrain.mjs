@@ -1,3 +1,4 @@
+import { instanceHost, instanceProduct } from "./fixtures/instance.mjs";
 import { Scene } from "../web/rs/scene/Scene.js";
 import { SdMapDataLoader } from "../web/render/loader/SdMapDataLoader.js";
 import assert from "node:assert/strict";
@@ -48,10 +49,10 @@ test("source rows, plane, rotated overlays and relative destination heights", as
 test("normal rebuild invalidates an in-flight instance terrain result", async () => {
     let finish, started;
     const queued = new Promise(resolve => { started = resolve; });
-    const host = {workerPool: {queueLoad() {
+    const host = instanceHost(() => {
         started();
         return new Promise(resolve => { finish = resolve; });
-    }}};
+    });
     const pending = loadInstanceScene(host, [], 400, 401);
     await queued;
     clearInstance(host);
@@ -394,117 +395,103 @@ test("roof overhang frames reverse the winding of each transparent texture face"
     assert.deepEqual(buffer.indices.toArray(),[0,1,2,2,1,0,3,4,5,5,4,3]);
 });
 
-test("replacing an instance keeps the installed mesh until all new squares are ready", async () => {
-    const released = [];
-    let cleared = 0;
-    let finishSecond, reachedSecond;
-    const building = new Promise(resolve => { reachedSecond = resolve; });
-    const host = {
-        mapManager: {clearMaps() {cleared++;}},
-        workerPool: {async queueLoad(_, {instance}) {
-            return {squares: new Map(instance.templateChunks.map(key => [key, {hasTemplate: true}]))};
-        }},
-        async installSquare(key, square, current, signal, instance) {
-            if (key === "old") assert.equal(cleared, 0);
-            if (key === "second") {
-                reachedSecond();
-                await new Promise(resolve => { finishSecond = resolve; });
-            }
-            if (current()) instance.meshes.set(key, {delete() { released.push(key); }});
-        },
-        scheduleDraw() {},
-    };
-    await loadInstanceScene(host, ["old"], 401, 400);
-    const pending = loadInstanceScene(host, ["first", "second"], 401, 400);
-    await building;
-    assert.equal(cleared, 1);
-    assert.deepEqual([...host.instanceTerrain.meshes.keys()], ["old"]);
+test("one root upload holds the old view through failure, exit mid-upload and rapid re-entry", async () => {
+    const jobs = [];
+    const host = instanceHost(async (op, input) => {
+        jobs.push(op);
+        if (input.instance.regionX === 405) throw new Error("failed load");
+        return instanceProduct((input.instance.regionX - 6) * 8);
+    });
+    let clears = 0;
+    host.mapManager = {clearMaps() { clears++; }};
+    host.renderer.pendingLocReloadMaps = new Map([["50,50", {group:"door"}]]);
+    await loadInstanceScene(host, [], 403, 403);
+    assert.equal(host.renderer.pendingLocReloadMaps.size, 0);
+    const previous = host.instanceTerrain;
+    assert.equal(previous.meshes.size, 1);
+    const square = previous.meshes.get("instance");
+    assert.equal(square.getLocalTileSpan(), 104);
+    assert.equal(square.x, 3176);
+    assert.deepEqual(jobs, ["instance-terrain"]);
+    await assert.rejects(loadInstanceScene(host, [], 405, 403), /failed load/);
+    assert.equal(await host.instance.ready.promise, false);
+    assert.equal(host.instanceTerrain, previous);
+    const queued = Promise.withResolvers();
+    const draw = host.uploadHost.scheduleDraw;
+    host.uploadHost.scheduleDraw = queued.resolve;
+    const loading = loadInstanceScene(host, [], 406, 403);
+    await queued.promise;
+    assert.equal(clears, 1);
+    assert.equal(host.instanceTerrain, previous);
     clearInstance(host);
-    finishSecond();
-    await pending;
-    assert.equal(host.instanceTerrain, undefined);
-    assert.deepEqual(released, ["old", "first"]);
+    host.uploadHost.scheduleDraw = draw;
+    const reentry = loadInstanceScene(host, [], 403, 403);
+    await Promise.all([loading, reentry]);
+    assert.equal(host.instanceTerrain.meshes.get("instance").x, 3176);
+    assert.deepEqual(host.released, [square.heightMapTexture]);
+    clearInstance(host);
+    clearInstance(host);
+    assert.equal(new Set(host.released).size, 2);
+    assert.equal(host.released.length, 2);
 });
 
 test("refreshing an instance accepts a usable build and discards a late older build", async () => {
-    const requests = [], released = [], installed = [];
-    const host = {
-        workerPool: {queueLoad() { return new Promise(resolve => requests.push(resolve)); }},
-        async installSquare(key, square, current, signal, owner) {
-            owner.meshes.set(key, {delete() { released.push(key); }});
-        },
-        scheduleDraw() { installed.push([...host.instanceTerrain.meshes.keys()]); },
-    };
+    const requests = [], installed = [];
+    const host = instanceHost(() => new Promise(resolve => requests.push(resolve)));
+    host.scheduleDraw = () => { if (host.instance) installed.push(host.instance.applied); };
     const template = [];
-    const builds = Array.from({length: 3}, () => loadInstanceScene(host, template, 804, 4));
+    const builds = Array.from({length: 3}, () => loadInstanceScene(host, template, 804, 10));
     await new Promise(resolve => setTimeout(resolve, 0));
-    function finish(index) { requests[index]({squares: new Map([[index, {hasTemplate: true}]])}); }
-    finish(0);
+    requests[0](instanceProduct(6384, 32));
     await builds[0];
     assert.equal(await host.instance.ready.promise, true);
-    finish(2);
+    requests[2](instanceProduct(6384, 32));
     await builds[2];
-    finish(1);
+    requests[1](instanceProduct(6384, 32));
     await builds[1];
-    assert.deepEqual(installed, [[0], [2]]);
-    assert.deepEqual(released, [0]);
+    assert.deepEqual(installed, [1, 3]);
+    assert.equal(host.released.length, 1);
+    clearInstance(host);
 });
 
-test("instance loc reloads keep the installed square and discard superseded worker data", async () => {
-    const key = "50,50";
-    const heights = new Int32Array(4096);
-    const door = {door: true};
-    const loc = {};
-    const source = {planes: [{heights, staticLocs: [door, loc]}]};
-    const square = {locTracks: [{geometryKey: "fire"}], delete() {}};
-    const request = [];
-    const installs = [];
-    const map = {source: {planes: [{locPlacements: []}]}};
-    const published = [];
-    const host = {
-        renderer: {minimapRequests: new WeakMap(), registerMinimapData: (_, update) => published.push(update)},
-        instance: {applied: 1, pending: 0, sampledLocUpdates: true, controller: new AbortController(), ready: Promise.withResolvers()},
-        instanceTerrain: {minimapMap: map, sources: new Map([[key, source]]), meshes: new Map([[key, square]])},
-        workerPool: {queueLoad(operation, input, signal) {
-            const result = Promise.withResolvers();
-            request.push({operation, input, signal, result});
-            return result.promise;
-        }},
-        reloadLocGeometry(key, source, current, signal, mesh, group) {
-            assert(current());
-            installs.push({key, source, mesh, group});
-        },
-    };
-    const batch = new Map([[key, {group: "loc"}]]);
+test("narrow edits refresh only their resident group and discard superseded worker data", async () => {
+    const requests = [], installed = [];
+    const host = instanceHost((operation, input, signal) => {
+        assert.equal(operation, "instance-terrain");
+        if (!input.locUpdate) return instanceProduct();
+        const result = Promise.withResolvers();
+        requests.push({input, signal, result});
+        return result.promise;
+    });
+    await loadInstanceScene(host, [], 403, 403);
+    const square = host.instanceTerrain.meshes.get("instance");
+    const heights = square.heightMapTextureData;
+    square.locTracks = [{geometryKey: "fire"}];
+    square.refreshLocGeometry = data => installed.push(data);
+    square.refreshDoorGeometry = data => installed.push(data);
+    const batch = new Map([["50,50", {group: "loc"}]]);
     const stale = scheduleInstanceLocUpdate(host, batch);
     const current = scheduleInstanceLocUpdate(host, batch);
-    assert(request[0].signal.aborted);
-    assert.deepEqual([...request[1].input.residentAnimations], ["fire"]);
-    assert.equal(request[1].input.locUpdate, "loc");
-    const replacement = {};
-    const reply = (model, rotation) => ({
-        squares: new Map([[key, {planes: [{staticLocs: [model]}]}]]),
-        minimapMap: {source: {planes: [{locPlacements: [[1535, 25, 26, 0, rotation]]}]}},
-    });
-    const fresh = reply(replacement, 3);
-    request[1].result.resolve(fresh);
+    assert(requests[0].signal.aborted);
+    assert.deepEqual([...requests[1].input.residentAnimations], ["fire"]);
+    assert.equal(requests[1].input.locUpdate, "loc");
+    const fresh = instanceProduct(), door = instanceProduct();
+    requests[1].result.resolve(fresh);
     await current;
-    request[0].result.resolve(reply(loc, 2));
+    requests[0].result.resolve(instanceProduct());
     await stale;
-    assert.deepEqual(published, [fresh.minimapMap]);
-    assert.deepEqual(map.source.planes[0].locPlacements, [[1535, 25, 26, 0, 3]]);
-    assert.equal(installs.length, 1);
-    assert.equal(installs[0].mesh, square);
-    assert.equal(installs[0].source.planes[0].heights, heights);
-    assert.deepEqual(installs[0].source.planes[0].staticLocs, [door, replacement]);
-
+    const opened = scheduleInstanceLocUpdate(host, new Map([["51,51", {group: "door"}]]));
+    assert.equal(requests[2].input.locUpdate, "door");
+    requests[2].result.resolve(door);
+    await opened;
+    assert.equal(host.instanceTerrain.meshes.get("instance"), square);
+    assert.equal(square.heightMapTextureData, heights);
     const leaving = scheduleInstanceLocUpdate(host, batch);
     clearInstance(host);
-    request[2].result.resolve(reply(loc, 0));
+    requests[3].result.resolve(instanceProduct());
     await leaving;
-    assert.equal(published.length, 1);
-    assert(request[2].signal.aborted);
-    assert.equal(installs.length, 1);
+    assert.deepEqual(installed, [fresh.data, door.data]);
+    assert(requests[3].signal.aborted);
 });
 
 test("instance loc animation refresh retains resident poses and releases removed groups", async () => {
@@ -545,4 +532,23 @@ test("a mixed instance loc batch waits for the full rebuild and is cancelled on 
     assert.equal(host.instance.locReload, undefined);
     clearInstance(host);
     t.mock.timers.tick(200);
+});
+
+test("a failed initial upload can retry the same palette and detach all map references", async () => {
+    const palette = [];
+    const host = instanceHost(async () => instanceProduct());
+    host.mapManager = {terrain: new Map(), visibleMaps: [], clearMaps() {}};
+    host.uploadMaterials = () => { throw new Error("lost upload"); };
+    await assert.rejects(loadInstanceScene(host, palette, 403, 403), /lost upload/);
+    assert.equal(await host.instance.ready.promise, false);
+    host.uploadMaterials = () => {};
+    const retry = loadInstanceScene(host, palette, 403, 403);
+    assert.equal(await host.instance.ready.promise, true);
+    await retry;
+    host.mapManager.visibleMaps.push(host.mapManager.renderMeshes.get("instance"));
+    clearInstance(host);
+    assert.equal(host.mapManager.renderMeshes, host.mapManager.terrain);
+    assert.equal(host.mapManager.renderMeshes.has("instance"), false);
+    assert.deepEqual(host.mapManager.visibleMaps, []);
+    assert.equal(host.released.length, 1);
 });

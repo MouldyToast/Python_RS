@@ -8,8 +8,8 @@ import { getWorldEntityAdjustedTerrainRay } from "../worldEntity2.js";
 export function sampleHeightAtExactPlane(square, worldX, worldZ, plane) {
     const data = square?.heightMapTextureData;
     if (!data?.length) return 0;
-    const border = Scene.MAP_SQUARE_BORDER_SIZE;
-    const size = Scene.MAP_SQUARE_SIZE + 2 * border;
+    const border = square.size ? 0 : Scene.MAP_SQUARE_BORDER_SIZE;
+    const size = square.size ?? Scene.MAP_SQUARE_SIZE + 2 * border;
     const localX = Math.floor((worldX - square.getRenderBaseTileX()) * 128);
     const localZ = Math.floor((worldZ - square.getRenderBaseTileY()) * 128);
     const ix = (localX >> 7) + border, iz = (localZ >> 7) + border;
@@ -44,8 +44,9 @@ function intersectTerrainPickTriangle(ray, geometry, i, closest, stride = 9) {
 
 function pickTerrainColumns(square, ray, closest, roofPlaneLimit, roofMask, area) {
     const span = square.getLocalTileSpan();
-    const center = span / 2;
-    const box = rayIntersectsBox({...ray, far: closest}, [-center, -1000, -center], [center, 1000, center]);
+    // The packed vertex origin stays 32 tiles from the southwest corner.
+    const center = 32;
+    const box = rayIntersectsBox({...ray, far: closest}, [-center, -1000, -center], [span - center, 1000, span - center]);
     if (!box) return;
     const {tMin, tMax} = box;
     const entry = Math.min(tMin + 1e-6, tMax);

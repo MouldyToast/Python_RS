@@ -512,6 +512,7 @@ export class SceneBuffer {
     }
 
     *addTerrainSteps(scene, level, layers, height, vertices, terrainLighting, roofCutawayGeometry, allPlanes, activeLevel = level, fillTerrainGaps = false, sharedScene) {
+        const size = scene.size ?? 64, cornersPerRow = size + 1, chunks = size >> 3;
         const bridgeFlags = scene.planes[1]?.renderFlags;
         const gapVertices = [];
         const gapRanges = [];
@@ -528,7 +529,7 @@ export class SceneBuffer {
             const endCutouts = globalThis.sceneProbe?.span("gapCutouts");
             const groundLocations = allPlanes
                 ? scene.planes[activeLevel].locations.filter(([, x, z, , , , , sourceLevel = activeLevel]) =>
-                    sceneryVisibleOnLevel(scene, 0, sourceLevel, x * 64 + z))
+                    sceneryVisibleOnLevel(scene, 0, sourceLevel, x * size + z))
                 : scene.planes[level].locations;
             sceneryCutouts = findSceneryCutouts(scene, groundLocations, sharedScene?.renderModels);
             endCutouts?.();
@@ -536,7 +537,7 @@ export class SceneBuffer {
         // Sparse flags identify the only extra 8x8 chunks that can contribute
         // to this level. Ordinary and instanced squares use the same source planes.
         const floorLevels = [level];
-        const extraChunks = new Uint8Array(64);
+        const extraChunks = new Uint8Array(chunks * chunks);
         const endLevel = level === 0 ? scene.planes.length : Math.min(level + 2, scene.planes.length);
         for (let source = level + 1; source < endLevel; source++) {
             const flags = level === 0 ? scene.planes[source].renderFlags : bridgeFlags;
@@ -545,7 +546,7 @@ export class SceneBuffer {
             let found = false;
             for (const tile in flags) {
                 if (!(flags[tile] & mask)) continue;
-                const chunk = (tile >> 9) * 8 + ((tile >> 3) & 7);
+                const chunk = (tile / size >> 3) * chunks + (tile % size >> 3);
                 extraChunks[chunk] |= 1 << source;
                 if (level === 0 && (flags[tile] & TILE_FLAG_VIS_BELOW)) forcedBounds[chunk] ??= emptyBounds();
                 found = true;
@@ -557,9 +558,9 @@ export class SceneBuffer {
         for (const mapLevel of floorLevels) {
             const { heights, colors, underlayCorners, floorTextures, overlays,
                 shadowCorners, wallShadowCorners, renderFlags, present } = scene.planes[mapLevel];
-            if (heights.length !== 4096 || colors.length !== 4096) throw new Error("Invalid terrain dimensions.");
+            if (heights.length !== size * size || colors.length !== size * size) throw new Error("Invalid terrain dimensions.");
             // Include one corner beyond each edge for the centered lighting differences.
-            const stride = 67;
+            const stride = size + 3;
             let {cornerHeights, lights} = terrainLighting[mapLevel] ?? {};
             if (!lights) {
                 cornerHeights = new Float64Array(stride * stride);
@@ -568,16 +569,16 @@ export class SceneBuffer {
                     const index = (x + 1) * stride + z + 1;
                     shadows[index] = Math.max(shadows[index], strength);
                 }
-                for (let x = -1; x <= 65; x++) {
-                    for (let z = -1; z <= 65; z++) {
+                for (let x = -1; x <= cornersPerRow; x++) {
+                    for (let z = -1; z <= cornersPerRow; z++) {
                         cornerHeights[(x + 1) * stride + z + 1] = height(x, z, mapLevel);
                     }
                 }
                 // Reuse the same corner normal for underlays, overlays and textured faces.
                 const grid = sharedScene?.tileLightOcclusions[mapLevel];
-                lights = new Int32Array(65 * 65);
-                for (let x = 0; x <= 64; x++) {
-                    for (let z = 0; z <= 64; z++) {
+                lights = new Int32Array(cornersPerRow * cornersPerRow);
+                for (let x = 0; x <= size; x++) {
+                    for (let z = 0; z <= size; z++) {
                         const index = (x + 1) * stride + z + 1;
                         const dx = (cornerHeights[index - stride] - cornerHeights[index + stride]) * 128;
                         const dz = (cornerHeights[index - 1] - cornerHeights[index + 1]) * 128;
@@ -592,14 +593,14 @@ export class SceneBuffer {
                             : (shadows[index - stride] >> 2) + (shadows[index - 1] >> 2) +
                             (shadows[index + stride] >> 3) + (shadows[index + 1] >> 3) +
                             (shadows[index] >> 1);
-                        lights[x * 65 + z] = 96 + directional - occlusion;
+                        lights[x * cornersPerRow + z] = 96 + directional - occlusion;
                     }
                 }
                 // Linked surfaces can revisit the same raw plane on the next level.
                 terrainLighting[mapLevel] = {cornerHeights, lights};
             }
-            for (let cx = 0; cx < 64; cx += 8) for (let cz = 0; cz < 64; cz += 8) {
-                const chunkIndex = (cx >> 3) * 8 + (cz >> 3);
+            for (let cx = 0; cx < size; cx += 8) for (let cz = 0; cz < size; cz += 8) {
+                const chunkIndex = (cx >> 3) * chunks + (cz >> 3);
                 if (mapLevel !== level && !(extraChunks[chunkIndex] & (1 << mapLevel))) continue;
                 yield;
                 const start = vertices.length, gapStart = gapVertices.length;
@@ -607,7 +608,7 @@ export class SceneBuffer {
                 const tileStarts = new Uint32Array(65);
                 for (let x = cx; x < cx + 8; x++) for (let z = cz; z < cz + 8; z++) {
                     tileStarts[(x - cx) * 8 + z - cz] = vertices.length / 9;
-                    const tile = x * 64 + z;
+                    const tile = x * size + z;
                     if (present?.[tile] === 0 ||
                         tileDrawPlane(mapLevel, bridgeFlags?.[tile], renderFlags?.[tile]) !== level) continue;
                     const overlay = overlays[tile];
@@ -616,8 +617,8 @@ export class SceneBuffer {
                     const index = (x + 1) * stride + z + 1;
                     const h00 = cornerHeights[index], h10 = cornerHeights[index + stride];
                     const h11 = cornerHeights[index + stride + 1], h01 = cornerHeights[index + 1];
-                    const corner = x * 65 + z;
-                    const corners = [corner, corner + 65, corner + 66, corner + 1];
+                    const corner = x * cornersPerRow + z;
+                    const corners = [corner, corner + cornersPerRow, corner + cornersPerRow + 1, corner + 1];
                     const baseHsl = underlayCorners?.[corner];
                     const underlayHsl = baseHsl == null ? undefined : corners.map(i =>
                         adjustHslLight(scene.smoothTerrain ? underlayCorners[i] ?? baseHsl : baseHsl, lights[i]));
@@ -660,7 +661,7 @@ export class SceneBuffer {
                             vertices.push(x + u - 32, h - 1.5, z + v - 32, ...shade, u, v, layer);
                         }
                     }
-                    if (!sceneryCutouts || mapLevel >= 2 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * 4096 + tile)) continue;
+                    if (!sceneryCutouts || mapLevel >= 2 || !hiddenFaces.length || sceneryCutouts.has(mapLevel * size * size + tile)) continue;
                     const onBridge = !!(bridgeFlags?.[tile] & TILE_FLAG_BRIDGE);
                     if (mapLevel === 1 && (!onBridge || (shape <= 0 && !hasFloor) ||
                         linkedWaterFillsGap(scene.planes[0], tile))) continue;
@@ -864,7 +865,8 @@ export function indexTerrain(mesh, scene) {
     for (const range of mesh.drawRanges ?? []) {
         range.bounds = geometryBounds(floor, range.offset / 4 * 9, range.elements * 9, range.bounds);
     }
-    const occupied = new Uint8Array(4096);
+    const size = scene?.size ?? 64;
+    const occupied = new Uint8Array(size * size);
     for (const plane of scene?.planes ?? []) {
         for (const placement of plane.locPlacements ?? plane.locations ?? []) {
             const [id, x, z, , rotation] = placement;
@@ -874,17 +876,17 @@ export function indexTerrain(mesh, scene) {
             const type = scene.types?.[id];
             const w = width ?? (rotation % 2 ? type?.length : type?.width) ?? 1;
             const h = length ?? (rotation % 2 ? type?.width : type?.length) ?? 1;
-            for (let dx = x; dx < Math.min(64, x + w); dx++) {
-                for (let dz = z; dz < Math.min(64, z + h); dz++) occupied[dx * 64 + dz] = 1;
+            for (let dx = x; dx < Math.min(size, x + w); dx++) {
+                for (let dz = z; dz < Math.min(size, z + h); dz++) occupied[dx * size + dz] = 1;
             }
         }
     }
     mesh.drawRangesLod = [];
-    const roofTerrainPlanes = mesh.roofLocPlanes && new Uint8Array(4096);
+    const roofTerrainPlanes = mesh.roofLocPlanes && new Uint8Array(size * size);
     for (const range of mesh.drawRanges ?? []) {
         if (roofTerrainPlanes && range.roofTile) {
             const [x, z] = range.roofTile;
-            roofTerrainPlanes[z * 64 + x] |= 1 << range.planeCullLevel;
+            roofTerrainPlanes[z * size + x] |= 1 << range.planeCullLevel;
         }
         const plane = scene?.planes[range.batchKey];
         const start = indices.length;

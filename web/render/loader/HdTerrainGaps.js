@@ -38,14 +38,15 @@ export function uncoveredGroundFaces(faces, plane, tile, heights, upperHeights, 
 
 // TSPS's shoreline pass takes colours from nearby authored dry faces on the same plane.
 export function nearestBankColor(px, pz, y, plane, lights, height, mapLevel, terrainCornerColor) {
+    const size = Math.sqrt(lights.length) - 1;
     let best;
     let bestDistance = Infinity;
-    for (let x = Math.max(0, Math.ceil(px - 2)); x <= Math.min(63, Math.floor(px + 1)); x++) {
-        for (let z = Math.max(0, Math.ceil(pz - 2)); z <= Math.min(63, Math.floor(pz + 1)); z++) {
-            const tile = x * 64 + z;
+    for (let x = Math.max(0, Math.ceil(px - 2)); x <= Math.min(size - 1, Math.floor(px + 1)); x++) {
+        for (let z = Math.max(0, Math.ceil(pz - 2)); z <= Math.min(size - 1, Math.floor(pz + 1)); z++) {
+            const tile = x * size + z;
             const [overlayColor, overlayTexture, shape, rotation] = plane.overlays[tile] ?? [null, null, -1, 0];
-            const first = x * 65 + z;
-            const corners = [first, first + 65, first + 66, first + 1];
+            const first = x * (size + 1) + z;
+            const corners = [first, first + size + 1, first + size + 2, first + 1];
             const heights = [height(x, z, mapLevel), height(x + 1, z, mapLevel),
                 height(x + 1, z + 1, mapLevel), height(x, z + 1, mapLevel)];
             for (const face of TILE_FACES[shape + 1][rotation]) {
@@ -98,6 +99,7 @@ function isFloorOpening(plane, tile) {
 // Shaped tiles can have openings on either side of the overlay boundary.
 // Authored faces still draw when the missing faces expose below-floor scenery.
 export function findSceneryCutouts(scene, locations, renderModels) {
+    const size = scene.size ?? 64;
     const openings = new Set();
     for (const placement of locations) {
         const [id, x, z, , angle, modelIds, baseId = id, mapLevel = 0] = placement;
@@ -108,9 +110,9 @@ export function findSceneryCutouts(scene, locations, renderModels) {
             [footprint.width, footprint.length];
         const plane = scene.planes[mapLevel];
         const cutouts = [];
-        for (let tx = x; tx < Math.min(64, x + width); tx++) {
-            for (let tz = z; tz < Math.min(64, z + length); tz++) {
-                const tile = tx * 64 + tz;
+        for (let tx = x; tx < Math.min(size, x + width); tx++) {
+            for (let tz = z; tz < Math.min(size, z + length); tz++) {
+                const tile = tx * size + tz;
                 if (isFloorOpening(plane, tile)) cutouts.push(tile);
             }
         }
@@ -128,7 +130,7 @@ export function findSceneryCutouts(scene, locations, renderModels) {
             return false;
         });
         if (belowFloor) {
-            for (const tile of cutouts) openings.add(mapLevel * 4096 + tile);
+            for (const tile of cutouts) openings.add(mapLevel * size * size + tile);
         }
     }
     return openings;

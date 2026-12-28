@@ -641,9 +641,8 @@ export class SceneBuilder {
         return scene;
     }
 
-    static projectHeightMap(height, plane, grid) {
-        const pad = Scene.MAP_SQUARE_BORDER_SIZE;
-        const span = Scene.MAP_SQUARE_SIZE + pad * 2 + 1;
+    static projectHeightMap(height, plane, grid, size = Scene.MAP_SQUARE_SIZE, pad = Scene.MAP_SQUARE_BORDER_SIZE) {
+        const span = size + pad * 2 + 1;
         grid ??= Array.from({length: span}, () => new Int32Array(span));
         for (let u = 0; u < span; u++) for (let v = 0; v < span; v++) {
             grid[u][v] = Math.round(-128 * height(u - pad, v - pad, plane));

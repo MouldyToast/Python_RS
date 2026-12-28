@@ -172,6 +172,7 @@ export class MapManager {
     }
 
     collectRenderGridMapIds(cameraX, cameraZ, playerX, playerZ, sources = this.activeSquares, meshes = this.terrain, renderDistance = MapManager.SCENE_READY_RANGE_TILES) {
+        if (meshes.has("instance")) return ["instance"];
         const visible = [];
         for (const [key, scene] of sources) {
             const [mx, mz] = scene.square;
@@ -232,6 +233,9 @@ export class MapManager {
     }
 
     getMapForWorldTile(x, z) {
+        const root = this.renderMeshes?.get("instance");
+        if (root) return x >= root.x && z >= root.z && x < root.x + root.size && z < root.z + root.size
+            ? root : undefined;
         const mesh = this.renderMeshes?.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
         return mesh?.farOnly ? undefined : mesh;
     }

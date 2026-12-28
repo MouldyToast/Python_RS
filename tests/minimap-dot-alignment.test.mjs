@@ -1,3 +1,4 @@
+import { instanceHost, instanceProduct } from "./fixtures/instance.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MapManager } from "../web/game/MapManager.js";
@@ -66,20 +67,13 @@ test("instance refresh publishes only combined coordinates and leaving clears th
     const renderer = world();
     renderer.minimapRequests = new WeakMap();
     const map = {x: 3176, z: 3176, size: 104, source: {planes: [{colors: [42]}]}, minimapIcons: [[{localX: 25, localY: 26, spriteId: 10}]]};
-    const square = {x: 3200, z: 3200, locTracks: [], delete() {}};
     const key = "50,50";
-    const host = renderer.instanceHost = {
-        renderer, scheduleDraw() {},
-        workerPool: {async queueLoad(_, input) {
-            const squares = new Map([[key, {hasTemplate: true, planes: []}]]);
-            return {squares, minimapMap: input.locUpdate ? {
-                source: {planes: [{locPlacements: [[1535, 25, 26, 0, 3]]}]},
-                minimapIcons: [[{localX: 25, localY: 26, spriteId: 12}]],
-            } : map};
-        }},
-        installSquare(key, source, current, signal, instance) { instance.meshes.set(key, square); },
-        reloadLocGeometry() {},
-    };
+    const host = renderer.instanceHost = instanceHost(async (_, input) => ({
+        ...instanceProduct(), minimapMap: input.locUpdate ? {
+            source: {planes: [{locPlacements: [[1535, 25, 26, 0, 3]]}]},
+            minimapIcons: [[{localX: 25, localY: 26, spriteId: 12}]],
+        } : map,
+    }), renderer);
     await loadInstanceScene(host, [], 403, 403);
     assert.deepEqual(renderer.getMinimapIcons(49, 49), map.minimapIcons[0]);
     await scheduleInstanceLocUpdate(host, new Map([[key, {group: "loc"}]]));

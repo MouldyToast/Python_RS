@@ -28,7 +28,7 @@ import { NpcModelLoader } from "../../rs/config/npctype/NpcModelLoader.js";
 import { DynamicNpcAnimLoader } from "../../render/npc/DynamicNpcAnimLoader.js";
 import { GfxCache } from "../../render/gfx/GfxCache.js";
 import { buildNpcGeometry } from "../../render/buffer/SceneBuffer.js";
-import { loadInstanceMinimapData, loadMinimap, loadMinimapData, SdMapDataLoader, getSceneChunkCache, usesSceneChunks, applySquareLocs, instanceTerrainSquares, squareNpcInstances } from "../../render/loader/SdMapDataLoader.js";
+import { loadInstanceMinimapData, loadMinimap, loadMinimapData, SdMapDataLoader, getSceneChunkCache, usesSceneChunks, applySquareLocs, projectInstance, squareNpcInstances } from "../../render/loader/SdMapDataLoader.js";
 import { createTerrainInput, mapNeighbors } from "../../render/loader/SdMapLoaderInput.js";
 import { resolveScenery } from "../../scene_geometry.js";
 import { setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache.js";
@@ -72,6 +72,14 @@ function textureLevels(data, size) {
         previous = next;
     }
     return levels;
+}
+
+// Cache-backed scene materials can be ID-only until their first upload.
+function sceneTextureLevels(textures, size) {
+    return Promise.all(textures.map(async ([id, data]) => {
+        const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
+        return [id, textureLevels(rgba, size)];
+    }));
 }
 
 function decodeActorTextures(textures = {}, size) {
@@ -517,11 +525,11 @@ export const renderDataWorker = {
             signal.throwIfAborted();
             const scene = await mapDataLoader.load(state, payload, signal);
             globalThis.sceneProbe?.count(payload.worldEntity ? "chunk.excludedDeck" : "chunk.excludedInstance");
-            const squares = await instanceTerrainSquares(scene, payload.instance, signal, textureLoader, payload.locUpdate, transparentTextures, state.floorMaterials);
+            const projected = await projectInstance(scene, payload, signal, textureLoader, transparentTextures, state.floorMaterials);
             if (payload.worldEntity) {
                 // Keep the deck's source and geometry in one worker job. Requeuing
                 // between stages lets unrelated mainland builds delay the reveal.
-                const mapData = new Map(), borderScenery = new WeakMap();
+                const squares = projected, mapData = new Map(), borderScenery = new WeakMap();
                 const {level, sceneryVars, textureIdIndexMap, textureSize, smoothTerrain,
                     minimizeDrawCalls, roofCutawayGeometry, loadedTextureIds} = payload;
                 for (const [key, square] of squares) {
@@ -539,10 +547,34 @@ export const renderDataWorker = {
                 }
                 result = {squares, mapData};
             } else {
-                result = {
-                    squares, minimapMap: await runWithSparseRetry(workerState,
-                        () => loadInstanceMinimapData(workerState, scene, payload), signal),
-                };
+                // One projection, one indexed product. Live templates never enter
+                // the ordinary square cache or queue another worker operation.
+                const {level, locUpdate, textureIdIndexMap, loadedTextureIds, textureSize} = payload;
+                const input = createTerrainInput({
+                    ...payload, scene: projected, plane: projected.planes[level], neighbors: [],
+                    edgeChanged: !locUpdate, layers: loadedTextureIds, assignMaterial: id => textureIdIndexMap.get(id),
+                    instance: true, allPlanes: true, npcTypes: [],
+                });
+                const data = await new BuildSteps(signal).run(
+                    mapDataLoader.buildGeometrySteps(input, signal, transparentTextures, undefined, state));
+                data.collisionDatas = projected.collisionDatas;
+                if (!locUpdate) data.heightMapTextureData = mapDataLoader.buildHeightMapTexture(input);
+                delete data.floor;
+                data.textures = await sceneTextureLevels(input.textures, textureSize);
+                signal.throwIfAborted();
+                const minimapMap = await runWithSparseRetry(workerState,
+                    () => loadInstanceMinimapData(workerState, scene, payload), signal);
+                const {square, baseX, baseZ, size, planes, locAnimations, textureScrolls} = projected;
+                const source = {square, baseX, baseZ, size};
+                if (!locUpdate) source.planes = planes.map(({heights, renderFlags}) => ({heights, renderFlags}));
+                result = {source, data, minimapMap, locAnimations, textureScrolls};
+                for (const plane of source.planes ?? []) transfer.push(plane.heights.buffer);
+                for (const track of locAnimations ?? []) {
+                    if (track.packed) transfer.push(track.packed.vertices.buffer);
+                }
+                for (const map of data.collisionDatas) transfer.push(map.flags.buffer);
+                for (const layer of minimapMap.minimapLayers ?? []) transfer.push(layer.walls.buffer, layer.sprites.buffer);
+                transfer = terrainTransfers(data, transfer, true);
             }
         } else if (operation === "terrain") {
             const state = ordinary?.state ?? workerState;
@@ -663,10 +695,7 @@ export const renderDataWorker = {
             // renderer has already uploaded it. Filter only after the IDB clone.
             const required = key ? textures : textures.filter(([id]) => !payload.loadedTextureIds?.has(id));
             const endMaterials = globalThis.sceneProbe?.span("materials");
-            result.textures = await Promise.all(required.map(async ([id, data]) => {
-                const rgba = data ?? (await textureLoader.getTexture(id)).rgba;
-                return [id, textureLevels(rgba, textureSize)];
-            }));
+            result.textures = await sceneTextureLevels(required, textureSize);
             endMaterials?.();
             signal.throwIfAborted();
             const npcModels = payload.farOnly ? new Map() : await refreshNpcs(payload, instances, transfer, signal);

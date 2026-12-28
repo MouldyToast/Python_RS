@@ -13,6 +13,25 @@ def new_loader():
 
 
 class RegionAllocationTests(unittest.TestCase):
+    def test_repeated_terrain_rotates_independently_and_keeps_seam_walls(self):
+        from engine.routefinder.collision_flags import BLOCK_WALK, ROOF
+
+        loader = new_loader()
+        collision = loader.collision
+        collision.set(65, 67, 0, BLOCK_WALK | ROOF | 1)
+        manager = InstanceRegionManager(loader)
+        region = manager.allocate_zoned([(n, 0, 0, 8, 8, 0, n % 4) for n in range(5)], 5, 1)
+        x, z = region.base_x, region.base_z
+        for n, (tx, tz) in enumerate([(1, 3), (3, 6), (6, 4), (4, 1), (1, 3)]):
+            self.assertEqual(collision.get_static(x + n * 8 + tx, z + tz, 0), BLOCK_WALK | ROOF)
+        collision.add(x + 1, z + 3, 0, 2)
+        self.assertEqual(collision.get_static(x + 33, z + 3, 0), BLOCK_WALK | ROOF)
+        flags = collision.rotated_terrain(64, 64, 0, BLOCK_WALK, 0, lambda x, z, _: (x, z))
+        collision.merge_zone(x, z, 0, flags)
+        self.assertEqual(collision.get_static(x + 1, z + 3, 0), BLOCK_WALK | ROOF | 2)
+        manager.free(region)
+        self.assertEqual(collision.zone_count, 1)
+
     def test_multi_square_planes_and_zoned_copy_in_a_reused_slot(self):
         manager = InstanceRegionManager(new_loader())
         square = manager.allocate([9033, 9289], src_levels=(2, 0))
