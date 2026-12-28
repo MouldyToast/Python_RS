@@ -1,6 +1,6 @@
 # Stage 2E verification · 28 December 2026
 
-**Functional checks passed. Windows performance remains inconclusive.** The owner accepted Stage 2D and observed 144 FPS standing still in the ToA lobby. The [implementation plan](Python_RS-Instance-Implementation-Plan.md#2e-final-cleanup-and-verification) keeps the combined performance review open. Stage 3 has not started.
+**Stage 2E accepted by the owner on 28 December 2026** at [0aad93e](https://github.com/MouldyToast/Python_RS/commit/0aad93e21efc0035114b23048f81a3512a59b213). Stage 2 is complete. Automated checks passed. The matched Windows performance comparison remains inconclusive and is included in [Stage 3 final verification](Python_RS-Instance-Implementation-Plan.md#stage-3--houses-template-rendering-and-final-verification).
 
 ## Stage 2E metadata cleanup
 
