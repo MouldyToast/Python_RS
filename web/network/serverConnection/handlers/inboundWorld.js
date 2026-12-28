@@ -23,6 +23,16 @@ export function handleInboundWorld(client, type, payload, worldView, receivedAt)
         client.renderer?.requestEffectDraw?.();
         return true;
     }
+    if (type === "camera_target" || type === "camera_reset") {
+        // The bridge places rebuilds and WORLDENTITY_INFO before actor targets.
+        // Bind the allocation, never just the reusable world-view number.
+        const boat = payload?.kind === 2 ? client.worldViewManager.getWorldEntity(payload.index) : undefined;
+        client.clientState.cameraTarget = boat?.hasPosition && client.activeWorldEntityIds.includes(boat.worldViewId)
+            ? boat : undefined;
+        client.clientState.helmHeading = undefined;
+        client.renderer?.requestEffectDraw?.();
+        return true;
+    }
     if (type === "set_interaction_mode") {
         client.interactionModes.set(payload.worldId, payload.tileMode, payload.entityMode);
         return true;

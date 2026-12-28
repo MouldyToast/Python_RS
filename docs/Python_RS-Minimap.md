@@ -329,7 +329,7 @@ Zoom changes the separation of markers. Their own sizes stay fixed.
 | Remote players (`mb`) | Skip hidden players and other floors. Take the interpolated centre and select friend (3), same nonzero team (4), friends chat (5), clan (6) or regular (2), in that priority order. |
 | Hint (`ti`) | Draw the active target during its visible blink phase, as described below. |
 | Destination | Use frame 0 of `mapmarker` at the floor-matched tile centre. Reaching the destination clears it. |
-| Local player | Unless hidden, draw the white 3 × 3 square last, starting one pixel left and above the centre. |
+| Local player | Draw the visible rider’s white 3 × 3 square last, one pixel left and above their projected position. On foot the position is the centre. |
 
 The server omits the local player from the remote list. It supplies worn item
 IDs. Following `class59.method1346`, the last nonzero team in the twelve
@@ -427,7 +427,7 @@ single precision. Multiply and add in Java float order relative to the
 Applying float rounding to absolute world coordinates can lose a fine unit.
 Only then apply the shared marker zoom and rotation.
 
-The minimap centres on the projected rider while aboard. The scene's
+The minimap follows the projected rider until they take the helm. The scene’s
 fractional camera and the 3D deck matrix stay independent of the minimap
 projection. Deck item dots use the south-west corner, while root items use
 the tile centre. NPC hints search the root slot and then the scoped slots.
@@ -441,6 +441,45 @@ NPCs with actions and already placed ships. Actor overlap uses the nearest
 of sixteen hull orientations and the inset actor footprint. Ship overlap
 uses axis-aligned bounds at the current heading. The occupied vessel takes
 priority. A hidden hull suppresses its entire nested dot pass.
+
+### Sailing camera target
+
+[Helm.Sailing.js](https://github.com/RSPSApp/tsps/blob/33a434b5467cf6842a92cee36b8eecabd459b8fe/server/plugins/skills/sailing/Helm.Sailing.js)
+defines when to switch targets. The revision 239 client and injected
+bytecode define how the selected target and rider are drawn. Python_RS
+uses revision 243 packets, entity definitions and cache 2796 throughout.
+
+| Event | Camera and minimap focus |
+| --- | --- |
+| Board, ride as a guest or walk on deck | Project the player through the current deck transform. |
+| [Take the helm](../content/skills/sailing/sailing_helm.py) | After setting steering and deck walk modes on the grab tick, target the occupied world entity. Ignore repeated grabs and mismatched rides. |
+| Sail, stop the sail or turn | Follow the same boat’s interpolated position, including during a root build-base change. Speed and heading mode do not select a target. |
+| Release, continue under sail, chart, transfer or [exit while steering](../content/skills/sailing/sailing_gangplank.py) | Restore walk modes including the root override, target the local player and then clear the helm lock. Keep the existing sail stop delay. |
+| Camera reset, lost boat, changed deck or disconnect | Drop the target and pending heading. A delayed mesh retirement or reused world ID cannot restore focus. Login creates a fresh player state. |
+
+[The encoder](../net/effect_codecs.py) uses opcode 93, five bytes.
+The local catalogue calls it `CAM_TARGET_V4`. Both revision 243 references
+call it `CamTargetV3` (RsProt encoder at
+`e780c51395c4ef7dc648662b57507f72c87124d7` and RsProx decoder at
+`ff7f31d0ab2bb50f6d17955cbf714ef71923eafa`). Send the negated type byte
+(`fe` for world entity, `00` for player) followed by the little-endian
+32-bit index. [The bridge](../net/browser_server.py) delivers rebuilds
+and membership first. [The handler](../web/network/serverConnection/handlers/inboundWorld.js)
+binds the positioned entity to its live allocation. Player restoration
+selects the controlled actor. These are the two targets sailing emits.
+
+After interpolation [the scene](../web/scene.js) uses the hull’s fine
+coordinates for horizontal follow and samples height at that point on the
+occupied plane. The fractional frame clock and follow easing remain intact.
+The rider keeps their own deck path, footprint and picking plane.
+
+In the client focus switch, type 2 reads the world entity position into
+`field1051` and `field871`. [The minimap](../web/widgets/gl/minimapWorlds.js)
+uses that immediate focus for the raster, hull, overlays and clicks.
+`method1905` projects the player separately, truncates both scaled deltas
+and rotates with signed 16.16 shifts. `method2023` draws the white square
+at that offset. Player hints track the rider, world-entity hints track
+the boat, and both helm arrows retain their centre and radius.
 
 ### Ship and helm pixels
 
@@ -477,6 +516,19 @@ and input conventions. The injected client supplies the minimap arithmetic.
   They also cover removal, replacement, overlap priority and nested hints.
 - [Relay tests](../tests/test_web_browser_ticks.py) follow real packet formats,
   shared deck coordinates, plane selection, reused NPC indices and disembarking.
+  [Helm tests](../tests/test_sailing_helm.py) check target bytes and cleanup
+  on release, transfer, charting, forced exit and logout.
+- The Java rider fixture uses deck offsets (−96, 144) fine units from a
+  rotating hull at (6208, 4931) relative to the root build base. Vary yaw,
+  hull orientation, 2–8 pixels per tile in quarter steps, 100–400% UI scale
+  and 1×, 2×, 3× density. CRC32 of 22,575 physical top-left X, Y pairs
+  (signed little-endian int32) is **1974268974**. The hull stays at (0, 0)
+  relative to the mask. A Chromium 149 SwiftShader sweep with cache sprite
+  7288 also checked each hull origin and sent-arrow rectangle, sampled
+  the first white pixel at the expected rider origin and checked the
+  centre click, deck telemetry and plugin projection. All 22,575 passed.
+  This sweep samples the rider, while the framebuffer tests below compare
+  whole sprites.
 - [Framebuffer tests](../tests/test_web_minimap_sailing.py) compare all five
   cache sprites at 25 zooms at distances 0, 69, 80 and 81, both helm frames
   at all sixteen headings, removal and seven representative UI scales.
@@ -490,6 +542,9 @@ and input conventions. The injected client supplies the minimap arithmetic.
 - On a hardware GPU, board with a second player, rotate while walking on
   deck, pass another ship and drop an item. Check the helm preview, the sent
   heading, disembarking and the first frames after a scene replacement.
+  At 2 pixels per tile take the helm off-centre. The hull should stay
+  centred as it turns, with the white square over the rider. Release under
+  sail and confirm the square returns to the centre while the boat moves.
 
 ## Reproduce the original wall problem
 
@@ -579,8 +634,9 @@ tileZ = (focusZ - trunc(float32(south / scale))) >> 7
 ```
 
 Here focus is in absolute fine units. Adding the integer root build base
-after the shift gives the same result. On deck use the rider transformed
-into root coordinates. Never feed these rounded values back to the scene.
+after the shift gives the same result. At the helm use the hull centre.
+Elsewhere on deck use the rider transformed into root coordinates.
+Never feed these rounded values back to the scene.
 
 - Walking follows `client.method2112` → `class366.method9387` (injected
   `nw`). [MenuAction](../web/ui/menu/MenuAction.js) updates the destination.

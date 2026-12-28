@@ -1,5 +1,6 @@
 // The root and each deck have independent fine-coordinate origins. Keep
 // class476.method11430's float matrix out of the continuous 3D transform.
+import { sailingCameraTarget } from "../../render/render/worldEntityMotion.js";
 import { actorPosition } from "../../scene_actor.js";
 
 const f = Math.fround;
@@ -50,11 +51,20 @@ export function minimapWorlds(client, view) {
     }
     const local = decks.get(localId);
     const result = {...view, decks};
+    const target = sailingCameraTarget(client, localId);
     if (local) {
         const {x, z} = actorPosition(view.local, view.now, view.playerFraction);
         result.localFineX = Math.floor((x + 0.5 - local.view.baseX) * 128);
         result.localFineY = Math.floor((z + 0.5 - local.view.baseY) * 128);
-        Object.assign(result, local.project(x + 0.5, z + 0.5));
+        result.rider = local.project(x + 0.5, z + 0.5);
+        if (!target) Object.assign(result, result.rider);
+    }
+    if (target) {
+        // Until the deck transform is available the hull is not a rider position.
+        if (!local) result.hidden = true;
+        result.x = Math.floor(target.x) / 128;
+        result.z = Math.floor(target.z) / 128;
+        result.level = 0;
     }
     if (checkOverlap) hideOverlaps(client, result, local);
     return result;

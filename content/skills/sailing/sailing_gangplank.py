@@ -74,8 +74,6 @@ from content.skills.sailing.sailing_defs import (
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
     CS2_SCRIPT8778,
     VB_BOAT_FACILITY_LOCKEDIN,
-    # Still used by _clear_boat_state (mid-navigate exit cleanup)
-    INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
     VP_SIDEPANEL_BOAT_ARMOUR,
@@ -607,26 +605,10 @@ def _clear_boat_state(session):
     if getattr(session, "sailing_guest_boat", None) is not None:
         _leave_guest(session)
         return
-    # SL2: a mid-Navigate exit must also unwind the interaction modes
-    # — a lingering default `heading` mode on shore turns ground
-    # clicks into SET_HEADING packets and walking breaks. Wire shape
-    # = the T604 stop restore. Read the varbit BEFORE clearing it.
+    # A forced exit can bypass the usual helm release.
     if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) != 0:
-        from content.skills.sailing.sailing_helm import (
-            _send_set_interaction_mode, _send_reset_interaction_mode,
-        )
-        # Interaction mode reset — match _stop_navigating's wire shape:
-        # RESET(entity), SET(default,walk), SET(default,walk) ×2,
-        # SET(world 0, walk).
-        _ride = getattr(session, "worldentity_ride", None)
-        if _ride is not None:
-            _send_reset_interaction_mode(session, _ride[0])
-        _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT,
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
-        _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT,
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
-        _send_set_interaction_mode(session, 0,
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
+        from content.skills.sailing.sailing_helm import restore_player_control
+        restore_player_control(session)
         # Navigation-specific cleanup also performed when leaving the helm.
         # cancel_trim must run before sailing_boat is set to None.
         from content.skills.sailing.sailing_trim import cancel_trim

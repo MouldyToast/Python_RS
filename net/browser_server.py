@@ -722,6 +722,8 @@ _UI_PACKET_TYPES = {
     ServerProt.HIDENPCOPS[0]: "hide_npc_ops",
     ServerProt.HIDEOBJOPS[0]: "hide_obj_ops",
     ServerProt.SET_PLAYER_OP[0]: "set_player_op",
+    ServerProt.CAM_TARGET_V4[0]: "camera_target",
+    ServerProt.CAM_RESET[0]: "camera_reset",
     ServerProt.SET_INTERACTION_MODE[0]: "set_interaction_mode",
     ServerProt.RESET_INTERACTION_MODE[0]: "reset_interaction_mode",
     ServerProt.SET_MAP_FLAG_V2[0]: "set_map_flag_v2",

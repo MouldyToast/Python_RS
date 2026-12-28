@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { crc32 } from "node:zlib";
+import { handleInboundSync } from "../web/network/serverConnection/handlers/inboundSync.js";
+import { sailingCameraTarget } from "../web/render/render/worldEntityMotion.js";
+import { updateCameraFollow } from "../web/render/render/camera2.js";
+import { getUiRenderMetrics, setOsrsInterfaceScalingPercent } from "../web/ui/UiScale.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { handleTileClick } from "../web/game/sailing/HelmSteering.js";
 import { npcActorId } from "../web/game/ecs/NpcEcs.js";
@@ -108,7 +112,7 @@ function widget() {
             {client, manager, textures, minimapRenderer, now, hitRects: [], clip: {x0: 0, y0: 0, x1: 152, y1: 152}});
         return calls;
     }
-    return {draw, client, view};
+    return {draw, client, view, renderer, minimapRenderer};
 }
 
 test("the helm shows a preview and the direction sent for 30 client cycles", () => {
@@ -153,4 +157,98 @@ test("nested actor indices, tile corners, levels and hint targets follow each vi
     } finally {
         clearHintArrow();
     }
+});
+
+function target(client, kind, id) {
+    client.applyServerPacket({type: "camera_target", bytes: btoa(String.fromCharCode(-kind & 255, id, 0, 0, 0))});
+}
+
+test("steering follows the live boat, preserving rider hints, deck telemetry and fractional follow", () => {
+    const {client, view, draw, minimapRenderer} = widget();
+    const worlds = client.worldViewManager, boat = worlds.getWorldEntity(7);
+    view.hidden = false;
+    view.local = {id: 1, x: 6458.25, z: 36.125, level: 1, worldViewId: 7};
+    client.interactionModes.set(-1, 2, 1);
+    assert.deepEqual(draw(), [["ship", 3, -4], [null, 75, 75]]);
+    target(client, 2, 7);
+    try {
+        setHintArrowPlayer(1);
+        assert.deepEqual(draw(), [["ship", 0, 0], ["mapmarker,1", 71, 70], [null, 72, 71]]);
+    } finally {
+        clearHintArrow();
+    }
+    const clicks = minimapRenderer.clickGeometry;
+    client.worldEntityTypeLoader = undefined;
+    assert.deepEqual(draw(), []);
+    client.worldEntityTypeLoader = {load: () => raft};
+    assert.deepEqual(clicks.tileAt(76, 76), {x: 3216, y: 3182});
+    assert.deepEqual(clicks.telemetry(76, 76, false), {dx: 0, dy: 0, fineX: 352, fineY: 592, yaw: 0, shift: false});
+    const host = {}, orbit = {yaw: 0, pitch: 0.6, distance: 8};
+    function follow(cycle) {
+        const focus = sailingCameraTarget(client, 7);
+        assert.equal(focus, boat.position);
+        updateCameraFollow(host, orbit, view.local, 0, ...root, 1, cycle, focus);
+    }
+    follow(10);
+    boat.queuePosition({...position, x: position.x + 125, orientation: 512});
+    worlds.interpolateEntities(10, 0);
+    worlds.interpolateEntities(20, 0.5);
+    follow(20.5);
+    assert.equal(host.followCamFocalXSub, position.x + 31 * 10.5 / 16);
+    assert.deepEqual(draw()[0], ["ship", 0, 0]);
+    assert.deepEqual(client.minimapGeometry.worldToMinimap(boat.position.x / 128, boat.position.z / 128), [76, 76]);
+    client.clientState.helmHeading = {id: 7};
+    target(client, 0, 1);
+    assert.equal(client.clientState.helmHeading, undefined);
+    assert.deepEqual(draw().at(-1), [null, 75, 75]);
+});
+
+test("a camera target cannot survive removal, reset, transfer, id reuse or relog", () => {
+    const {client, worlds, entity} = setup();
+    assert.throws(() => client.applyServerPacket({type: "camera_target", bytes: "AA=="}), /length/i);
+    target(client, 2, 3);
+    assert.equal(client.clientState.cameraTarget, undefined);
+    target(client, 2, 7);
+    assert.equal(sailingCameraTarget(client, 3), undefined);
+    handleInboundSync({type: "tick", position: {worldViewId: 7}, buildBase: root}, client.clientState);
+    assert.equal(client.clientState.cameraTarget, entity);
+    handleInboundSync({type: "tick", position: {worldViewId: 3}}, client.clientState);
+    assert.equal(client.clientState.cameraTarget, undefined);
+    target(client, 2, 7);
+    client.applyServerPacket({type: "camera_reset", bytes: ""});
+    assert.equal(client.clientState.cameraTarget, undefined);
+    target(client, 2, 7);
+    client.handleWorldEntityInfo({oldCount: 0, oldUpdates: [], newSpawns: []});
+    worlds.createWorldView({entityIndex: 7, baseX: 6456, baseY: 32, sizeX: 1, sizeZ: 1, configId: 1});
+    client.handleWorldEntityInfo({oldCount: 0, oldUpdates: [], newSpawns: [{entityIndex: 7, position}]});
+    assert.equal(client.clientState.cameraTarget, undefined);
+    target(client, 2, 7);
+    assert.equal(client.clientState.cameraTarget, worlds.getWorldEntity(7));
+    client.resetSession();
+    assert.equal(client.clientState.cameraTarget, undefined);
+});
+
+test("239 local-player offset at the helm across all zooms, UI percentages and densities", () => {
+    const {client, renderer, view, draw} = widget();
+    view.hidden = false;
+    view.local = {id: 1, x: 6458.25, z: 36.125, level: 1, worldViewId: 7};
+    target(client, 2, 7);
+    const boat = client.worldViewManager.getWorldEntity(7);
+    const bytes = Buffer.alloc(25 * 301 * 3 * 8);
+    let offset = 0;
+    for (let q = 8; q <= 32; q++) for (let p = 100; p <= 400; p++) for (let d = 1; d <= 3; d++) {
+        client.minimapZoom = q / 4;
+        setOsrsInterfaceScalingPercent(p);
+        const {renderScale} = getUiRenderMetrics(3200, 2300, d, true);
+        renderer.scaleX = renderer.scaleY = renderScale;
+        view.angle = ((q * 503 + p * 137 + d * 601) & 16383) * Math.PI / 8192;
+        boat.position.orientation = (p * 17 + q * 37 + d * 281) & 2047;
+        const [ship, dot] = draw();
+        assert.deepEqual(ship, ["ship", 0, 0]);
+        offset = bytes.writeInt32LE(Math.round(dot[1] * renderScale), offset);
+        offset = bytes.writeInt32LE(Math.round(dot[2] * renderScale), offset);
+    }
+    // Java class476 projection, client.method1905 and method2023, then
+    // physical pixel alignment (logical * percent * density + 50) / 100.
+    assert.equal(crc32(bytes), 1974268974);
 });

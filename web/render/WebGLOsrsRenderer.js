@@ -73,7 +73,8 @@ export class WebGLOsrsRenderer extends GameRenderer {
     getRootPosition(actor) {
         if (!actor.onWorldEntity) return actor;
         const views = this.osrsClient.worldViewManager;
-        const view = views.findWorldViewAt(actor.x, actor.z);
+        const view = actor.worldViewId >= 0 ? views.getWorldView(actor.worldViewId) :
+            views.findWorldViewAt(actor.x, actor.z);
         const movement = view && getWorldEntityMovement(view, views.getWorldEntity(view.id));
         return movement ? {x: movement.x, z: movement.z, level: 0} : undefined;
     }

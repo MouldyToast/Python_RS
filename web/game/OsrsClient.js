@@ -1606,6 +1606,7 @@ export class OsrsClient {
         if (buildBase) this.worldViewManager.rootBase = buildBase;
         this.finishReplacedWorldEntities();
         const despawn = id => {
+            if (this.clientState.cameraTarget?.worldViewId === id) this.clientState.cameraTarget = undefined;
             if (this.clientState.helmHeading?.id === id) this.clientState.helmHeading = undefined;
             const replacements = this.replacementsFor(id, newSpawns);
             if (replacements.length) this.replacedWorldEntities.set(id, {replacements, until: Date.now() + 5000});

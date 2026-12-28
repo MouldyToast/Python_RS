@@ -33,19 +33,35 @@ class SailingHelmTests(TestCase):
         self.boat = BoatState(1, 390000, 408000, 0, 0, 192, 64, BoatHull(384, 1280, offset_z=-256))
         self.boat.at_helm = True
         self.session = SimpleNamespace(
-            username="Skipper", cur_x=6435, cur_z=43,
+            username="Skipper", player_index=0x123, cur_x=6435, cur_z=43,
             sailing_boat_type=fitted, sailing_boat=self.boat,
             sailing_region=SimpleNamespace(base_x=6432, base_z=32),
             worldentity_ride=(1, 3046, 3187, 0), player_info_state=Mock(),
             varps=SimpleNamespace(get_varbit=lambda key: self.values.get(key, 0),
                                   set_varbit=self.values.__setitem__),
         )
+        self.packets = self.enterContext(patch.object(helm, "_pkt"))
         self.ops = self.enterContext(patch.object(helm, "_we_sail_block"))
         self.down_idle = self.enterContext(patch.object(helm, "_play_sail_anims"))
         self.sound = self.enterContext(patch.object(helm, "_synth_sound"))
         for name in ("_flush_varps", "_send_reset_interaction_mode",
                      "_send_set_interaction_mode", "run_client_script"):
             self.enterContext(patch.object(helm, name))
+
+    def test_camera_targets_only_the_occupied_boat_then_the_player(self):
+        self.values[VB_BOAT_FACILITY_LOCKEDIN] = 0
+        self.boat.at_helm = False
+        ride = self.session.worldentity_ride
+        self.session.worldentity_ride = (2, *ride[1:])
+        helm._navigate(self.session, {})
+        self.packets.assert_not_called()
+        self.session.worldentity_ride = ride
+        helm._navigate(self.session, {})
+        helm._navigate(self.session, {})
+        self.assertEqual(self.packets.call_count, 1)
+        self.assertEqual(self.packets.call_args.args[1:3], ((93, 5), bytes.fromhex("fe 01 00 00 00")))
+        helm._stop_navigating(self.session, {}, transferring=True)
+        self.assertEqual(self.packets.call_args.args[1:3], ((93, 5), bytes.fromhex("00 23 01 00 00")))
 
     def use_button(self, slot):
         helm.handle_speed_button(self.session, slot)
@@ -96,6 +112,7 @@ class SailingHelmTests(TestCase):
         self.values[VB_KEEP_SAILING_WHEN_LEAVING_HELM] = 1
         helm._stop_navigating(self.session, {})
         process_queues(self.session)
+        self.assertEqual(self.packets.call_args.args[1:3], ((93, 5), bytes.fromhex("00 23 01 00 00")))
         self.assertFalse(self.boat.at_helm)
         self.assertEqual(self.values[VB_SIDEPANEL_MOVE_MODE], MOVE_MODE_FULL)
         self.assertEqual(self.boat.target_speed, 192)
@@ -115,6 +132,8 @@ class SailingHelmTests(TestCase):
         self.values[VB_KEEP_SAILING_WHEN_LEAVING_HELM] = 1
         self.use_button(1)
         release_helm_for_charting(self.session)
+        self.assertEqual(self.packets.call_count, 2)
+        self.assertEqual(self.packets.call_args.args[1:3], ((93, 5), bytes.fromhex("00 23 01 00 00")))
         self.assertEqual(self.values[VB_BUSY], 1)
         self.assertEqual(self.values[VB_SIDEPANEL_MOVE_MODE], MOVE_MODE_STOPPED)
         self.assertEqual(self.boat.target_speed, 0)
@@ -259,6 +278,7 @@ class SailingHelmTests(TestCase):
         self.session.sailing_dock = None
         with patch("content.skills.sailing.sailing_gangplank._flush_varps"):
             self.assert_trim_cancelled(_clear_boat_state)
+        self.assertEqual(self.packets.call_args.args[1:3], ((93, 5), bytes.fromhex("00 23 01 00 00")))
         self.assertIsNone(self.session.sailing_boat)
 
     def test_logout_retires_pending_trim_start(self):
@@ -271,5 +291,6 @@ class SailingHelmTests(TestCase):
         logout = PlayerLogoutProcess({1: self.session}, Mock(), bus=self.bus)
         logout.queue_logout(self.session)
         logout.process()
+        self.packets.assert_not_called()
         self.assertIsNone(self.session.sailing_boat)
         self.assertFalse(self.session._action_queue)

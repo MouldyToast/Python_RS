@@ -236,7 +236,9 @@ function getHintArrowTarget(client, view) {
         }
     }
     if (hintArrow.type === 3) {
-        if ((view.local?.serverId ?? view.local?.id) === hintArrow.playerId) return view;
+        if ((view.local?.serverId ?? view.local?.id) === hintArrow.playerId) {
+            return playerDeckId(client, view.local) >= 0 ? view.rider : view;
+        }
         const player = view.players?.get(hintArrow.playerId);
         if (!player) return;
         const {x, z} = actorPosition(player, view.now, view.playerFraction);
@@ -310,7 +312,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     const clickMask = widget.spriteId2 >= 0 && widget.spriteId2 !== widget.spriteId
         ? getMinimapMask(textures, widget.spriteId2, widget, x, y, spriteOptions) : mask;
     const view = minimapWorlds(client, scene);
-    const {x: worldX, z: worldY, level, angle, maps, hidden} = scene;
+    const {x: worldX, z: worldY, level, angle, maps, hidden} = view;
     const zoom = (client.minimapZoom ?? 4) / 4;
     minimapRenderer.begin(mask, angle, zoom);
     client.minimapGeometry = createMinimapGeometry(view, minimapRenderer, widget, x, y, client.clientState);
@@ -339,7 +341,10 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     const destination = client.clientState.destination;
     if (destination) drawDestination(client, view, minimapRenderer, textures, destination);
     drawHelm(client, minimapRenderer, textures, now);
-    if (!hidden) minimapRenderer.drawLocalPlayer();
+    if (!hidden) {
+        const rider = view.rider;
+        minimapRenderer.drawLocalPlayer(rider && minimapRenderer.projectMarker(rider.x, rider.z, view, Infinity));
+    }
     renderer.setMask();
 
     if (!clickMask || !manager.isMinimapClickable()) return;

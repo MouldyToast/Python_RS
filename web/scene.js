@@ -2,7 +2,7 @@ import { VarManager } from "./rs/config/vartype/VarManager.js";
 import { recordVarReads, touchesSquare, varReadsMatch } from "./game/worker/MapSquareCache.js";
 import { sampleHeightAtExactPlane } from "./render/render/terrain/pick.js";
 import { clearWorldEntityOverlays, ensureWorldEntityOverlaysLoaded } from "./render/render/worldEntity.js";
-import { projectDeckToWorld } from "./render/render/worldEntityMotion.js";
+import { projectDeckToWorld, sailingCameraTarget } from "./render/render/worldEntityMotion.js";
 import { getCollisionFlagAt } from "./render/render/collision.js";
 import {receiveUpdate} from "./game/movement/PlayerMovementSync.js";
 import { Frustum } from "./game/Frustum.js";
@@ -973,20 +973,22 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         interactionTime = now;
         const localTile = actorPosition(local, now);
         const localDeck = actorDeck(local);
-        const projection = localDeck && projectDeckToWorld(renderer, localDeck.view.id,
-            (localTile.x + 0.5) * 128, (localTile.z + 0.5) * 128);
+        const target = sailingCameraTarget(renderer.osrsClient, local.worldViewId ?? localDeck?.view.id);
+        const projection = target ?? (localDeck && projectDeckToWorld(renderer, localDeck.view.id,
+            (localTile.x + 0.5) * 128, (localTile.z + 0.5) * 128));
         const position = projection ? {x: projection.x / 128 - 0.5, z: projection.z / 128 - 0.5} :
             isDeckActor(local) ? (renderer.getRootPosition(local) ?? localTile) : localTile;
-        const minimapPosition = projection
+        const minimapPosition = projection && !target
             ? {x: Math.round(projection.x) / 128 - 0.5, z: Math.round(projection.z) / 128 - 0.5}
             : position;
         const presentMinimap = () => publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
             players, npcs, now, instanceHost.instanceTerrain?.minimapMap, local);
-        const y = groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
-        // Grounding and projection use the player's actual drawn position.
-        // Only the horizontal camera focal point follows TSPS easing.
+        // The camera samples a point at the hull on the occupied plane.
+        // Actor grounding still uses the rider's footprint on the deck.
+        const y = target ? groundY(position.x, position.z, 0, local.level) :
+            groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
         view = updateCameraFollow(renderer, controls.orbit, position, y, baseX, baseZ,
-            canvas.width / canvas.height, frameCycle);
+            canvas.width / canvas.height, frameCycle, target);
         const eye = view.ray(0, 0).eye;
         let squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0

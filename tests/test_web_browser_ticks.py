@@ -769,6 +769,7 @@ for (const [i, stream] of streams.entries()) {
         base_x, base_z = raft.subscene_base
         deck_packet, deck_zone = full_header(base_x, base_z, base_x, base_z, 1)
         events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
+                  (93, bytes.fromhex("fe 06 00 00 00")),
                   (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
             loc_prot, loc_payload = build_loc_add_change(59550 + view, base_x + 3, base_z + 4, 10, 1)
@@ -820,6 +821,7 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
             assert.equal(loc.rotation, 1);
         }
     }
+    assert.equal(client.clientState.cameraTarget, i < 2 ? views.getWorldEntity(6) : undefined);
     assert.deepEqual(client.activeWorldEntityIds, [[5,6],[6],[]][i]);
     if (i === 0) {
         assert.deepEqual(tick.serverPackets.slice(0,2).map(p=>p.type),

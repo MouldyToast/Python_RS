@@ -1,6 +1,14 @@
 // Adapted from TSPS. See web/runelite/LICENSE-TSPS.
 const FINE_UNITS_PER_TILE = 128;
 
+// Resolve after interpolation. A retained mesh or a recycled id cannot
+// take over a camera target from a previous WORLDENTITY_INFO allocation.
+export function sailingCameraTarget(client, worldViewId) {
+    const target = client.clientState?.cameraTarget;
+    if (target?.hasPosition && target.worldViewId === worldViewId &&
+        client.worldViewManager.getWorldEntity(worldViewId) === target) return target.position;
+}
+
 export function getWorldEntityMovement(view, entity, type) {
     if (!entity?.hasPosition) return;
     const {x, z, orientation} = entity.position;

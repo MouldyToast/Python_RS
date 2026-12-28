@@ -367,6 +367,7 @@ function handleGameMessage(message, remember) {
 
 function closeSession(socket, failure) {
     if (connection !== socket) return;
+    osrsClient.clientState.cameraTarget = osrsClient.clientState.helmHeading = undefined;
     osrsClient.soundEffectSystem?.clear();
     osrsClient.clearMinimapFloors();
     osrsClient.resetWidgetSession();

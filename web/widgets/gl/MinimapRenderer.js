@@ -242,9 +242,10 @@ export class MinimapRenderer {
         this.drawMarker(sprite, this.projectMarker(tileX + 0.5, tileZ + 0.5, view));
     }
 
-    drawLocalPlayer() {
+    drawLocalPlayer({east = 0, north = 0} = {}) {
         const {scaleX = 1, scaleY = 1} = this.renderer;
-        this.renderer.drawQuad(null, alignPixel(this.markerX - 1, scaleX), alignPixel(this.markerY - 1, scaleY), 3, 3);
+        this.renderer.drawQuad(null, alignPixel(this.markerX + east - 1, scaleX),
+            alignPixel(this.markerY - north - 1, scaleY), 3, 3);
     }
 
     drawShip(sprite, point, orientation) {
