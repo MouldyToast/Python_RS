@@ -19,14 +19,14 @@ function pngChunk(type, bytes) {
     return chunk;
 }
 
-export async function loadMinimapBlob(renderer, square, level, neighbors, borderSize = 0, zoom = 4) {
+export async function loadMinimapBlob(renderer, square, level, neighbors, borderSize = 0) {
     const endRaster = globalThis.sceneProbe?.span("raster");
-    const pixels = await renderer.renderMinimap(square, level, neighbors, zoom, borderSize);
+    const pixels = await renderer.renderMinimap(square, level, neighbors);
     endRaster?.();
     const endPng = globalThis.sceneProbe?.span("png");
-    const width = (square.size ?? 64) * zoom;
-    const border = Math.ceil(borderSize * zoom);
-    const size = ((square.size ?? 64) - borderSize * 2) * zoom;
+    const width = (square.size ?? 64) * 4;
+    const border = borderSize * 4;
+    const size = width - border * 2;
     const stride = size * 3 + 1;
     const rows = new Uint8Array(size * stride);
     for (let y = 0; y < size; y++) {

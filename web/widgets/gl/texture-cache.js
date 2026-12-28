@@ -143,7 +143,6 @@ export class TextureCache {
             const {width, height} = canvas;
             const {data} = canvas.getContext("2d").getImageData(0, 0, width, height);
             const xStarts = new Int32Array(height), xWidths = new Int32Array(height);
-            let radius = 0;
             for (let row = 0; row < height; row++) {
                 let start = 0, end = width;
                 for (let x = 0; x < width; x++) {
@@ -155,17 +154,13 @@ export class TextureCache {
                 for (let x = width - 1; x >= start; x--) {
                     if (data[(row * width + x) * 4 + 3] === 0) {
                         end = x + 1;
-                        // Bound the transparent area for all camera angles.
-                        const dx = Math.max(width / 2 - start, end - width / 2);
-                        const dy = Math.max(height / 2 - row, row + 1 - height / 2);
-                        radius = Math.max(radius, Math.hypot(dx, dy));
                         break;
                     }
                 }
                 xStarts[row] = start;
                 xWidths[row] = end - start;
             }
-            return {texture: this.renderer.texture(canvas), width, height, xStarts, xWidths, radius,
+            return {texture: this.renderer.texture(canvas), width, height, xStarts, xWidths,
                 contains(x, y) {
                     const row = y | 0;
                     if (row < 0 || row >= height) return false;

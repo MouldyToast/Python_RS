@@ -15,6 +15,7 @@ export function getMinimapMaps(squares, x, y, instanceMap) {
 export class MinimapRenderer {
     constructor(renderer) {
         this.renderer = renderer;
+        this.terrainMips = new WeakSet();
         this.dotInstances = [];
         this.dotBuffer = new Float32Array(0);
     }
@@ -27,6 +28,9 @@ export class MinimapRenderer {
         this.angle = angle;
         this.dotInstances.length = 0;
         this.zoom = zoom;
+        // The half diagonal bounds the mask at every angle. Keep prefetching
+        // adjacent maps but skip GPU work until they can enter the mask.
+        this.radius = Math.hypot(mask.width, mask.height) / (8 * zoom);
         this.renderer.setMask(mask);
     }
 
@@ -36,6 +40,47 @@ export class MinimapRenderer {
             x: centerX + (relX * cos - relY * sin) * zoom,
             y: centerY + (relX * sin + relY * cos) * zoom,
         };
+    }
+
+    drawTerrain(client, textures, view) {
+        const {gl} = this.renderer;
+        if (!view.maps.length) return;
+        const filter = this.zoom < 1;
+        if (filter) {
+            if (!this.terrainSampler) {
+                const sampler = this.terrainSampler = gl.createSampler();
+                gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+                gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            }
+            gl.bindSampler(0, this.terrainSampler);
+        }
+        try {
+            for (const map of view.maps) {
+                const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, view.level);
+                if (!url) continue;
+                const texture = textures.getTextureFromUrl(url);
+                if (!texture) continue;
+                const size = map.size ?? 64;
+                const dx = Math.max(map.x - view.x, view.x - map.x - size, 0);
+                const dz = Math.max(map.z - view.z, view.z - map.z - size, 0);
+                if (dx * dx + dz * dz > this.radius * this.radius) continue;
+
+                // The maximum reduction is 4 to 2 pixels per tile. One level
+                // on the resident texture covers the full wheel range.
+                if (filter && !this.terrainMips.has(texture)) {
+                    gl.bindTexture(gl.TEXTURE_2D, texture);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 1);
+                    gl.generateMipmap(gl.TEXTURE_2D);
+                    this.terrainMips.add(texture);
+                }
+                this.drawTile(texture, (map.x - view.x) * 4, (view.z - map.z - size) * 4, size * 4);
+            }
+        } finally {
+            // Icons, dots and subsequent widgets retain their original sampling.
+            if (filter) gl.bindSampler(0, null);
+        }
     }
 
     drawTile(texture, relX, relY, size) {

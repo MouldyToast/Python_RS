@@ -8,16 +8,14 @@ import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
 
-function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, items = [3200],
-    maps = [], zoomed, ready = true} = {}) {
+function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, items = [3200]} = {}) {
     const quads = [];
     const batches = [];
     const renderer = {clip() {}, setMask() {}, drawQuad: (...args) => quads.push(args),
         drawTextureBatch: (texture, vertices) => batches.push([texture, ...vertices])};
-    const mask = {width: 100, height: 100, radius: Math.hypot(50, 50), xStarts: Array(100).fill(0), xWidths: Array(100).fill(100),
+    const mask = {width: 100, height: 100, xStarts: Array(100).fill(0), xWidths: Array(100).fill(100),
         contains(x, y) { return y >= 0 && y < 100 && x >= this.xStarts[y] && x <= this.xStarts[y] + this.xWidths[y]; }};
     const textures = {
-        getTextureFromUrl: url => url === "scaled" && !ready ? undefined : url,
         getWidgetSpriteMaskById: id => id === 2
             ? {...mask, xStarts: Array(100).fill(25), xWidths: Array(100).fill(50)} : mask,
         getByNameToken: token => token === "mapedge,0" ? {texture: "edge", width: 30, height: 30} :
@@ -27,14 +25,12 @@ function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, i
     const manager = {isMinimapMapVisible: () => state !== 2, isMinimapClickable: () => state === 0};
     const destination = {x: 3200, y: 3200};
     const client = {
-        getMinimapImageUrl: (x, y) => [x, y].join(","), getZoomedMinimapImageUrl: zoomed,
         clientState: {destination}, minimapZoom: zoom, widgetManager: manager,
         groundItems: {getAllStacks: () => items.map(x => ({tile: {level: 0, x, y: 3200}}))},
     };
     client.renderer = {osrsClient: client};
     publishMinimapView(client.renderer, new Map(), {x: playerX, z: 3200}, 0, angle,
         new Map(), {actors: new Map()}, 0, undefined, {});
-    client.renderer.minimapView.maps = maps;
     renderWidgetTreeGL(renderer, {contentType: 1338, spriteId: 1, spriteId2: 2, x: 0, y: 0, width: 100, height: 100},
         {client, manager, textures, minimapRenderer, now, hitRects: [], clip: {x0: 0, y0: 0, x1: 100, y1: 100}});
     return {client, click: minimapRenderer.clickGeometry, quads, batches};
@@ -132,23 +128,14 @@ test("visible minimaps leave pending tiles unpainted and hidden minimaps stay ma
     assert.equal(drawMinimap({state: 2}).quads.some(black), true);
 });
 
-test("zoomed textures only replace visible terrain and preserve projection while decoding", () => {
-    const requests = [];
-    const options = {angle: Math.PI / 3, zoom: 2.25,
-        maps: [{x: 3200, z: 3200}, {x: 3264, z: 3200}],
-        zoomed(x, y, level, url) { requests.push([x, y, level, url]); return "scaled"; }};
-    const pending = drawMinimap({...options, ready: false});
-    const loaded = drawMinimap(options);
-    assert.equal(pending.quads[0][0], "50,50");
-    assert.equal(loaded.quads[0][0], "scaled");
-    assert.equal(loaded.quads[1][0], "51,50");
-    assert.deepEqual(loaded.quads[0].slice(1), pending.quads[0].slice(1));
-    assert.deepEqual(loaded.batches, pending.batches);
-    for (const result of [pending, loaded]) {
-        const point = result.client.minimapGeometry.worldToMinimap(3203.5, 3201.5);
-        assert.deepEqual(result.click.tileAt(...point), {x: 3203, y: 3201});
+test("the zoomed minimap keeps click and marker projection aligned through fractional movement", () => {
+    for (const angle of [0, Math.PI / 3, Math.PI / 2]) {
+        for (let zoom = 2; zoom <= 4; zoom += 0.25) {
+            const {client, click, batches} = drawMinimap({angle, zoom, playerX: 3200.25, items: [3203]});
+            const point = client.minimapGeometry.worldToMinimap(3203.5, 3200.5);
+            assert.deepEqual(click.tileAt(...point), {x: 3203, y: 3200});
+            assert.ok(Math.abs(batches[0][1] + 2.5 - point[0]) < 1e-5);
+            assert.ok(Math.abs(batches[0][2] + 2.5 - point[1]) < 1e-5);
+        }
     }
-    for (const zoom of [4, 8]) assert.equal(drawMinimap({...options, zoom}).quads[0][0], "50,50");
-    drawMinimap({...options, state: 2});
-    assert.deepEqual(requests, [[50, 50, 0, "50,50"], [50, 50, 0, "50,50"]]);
 });
