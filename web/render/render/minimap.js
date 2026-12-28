@@ -30,10 +30,7 @@ export function registerMinimapData(host, square, mapData) {
 export function publishMinimapView(renderer, squares, position, level, angle, players, npcEcs, now, instanceMap, local) {
     const client = renderer.osrsClient;
     if (!client) return;
-    // Snap the shared centre before rotation so scenery stays stable between source pixels.
-    // The minimap texture has four pixels per tile regardless of display zoom.
-    const x = Math.floor((position.x + 0.5) * 4) / 4;
-    const z = Math.floor((position.z + 0.5) * 4) / 4;
+    const x = position.x + 0.5, z = position.z + 0.5;
     const maps = getMinimapMaps(squares, x, z, instanceMap);
     const hidden = Boolean(local.hidden);
     renderer.minimapView = {x, z, level, angle, hidden, maps, instanceMap, players, npcEcs, local, now,

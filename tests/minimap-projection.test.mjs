@@ -8,7 +8,7 @@ import { WidgetManager } from "../web/widgets/WidgetManager.js";
 import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
 
-function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, playerZ = 3200, now = 0, items = [3200]} = {}) {
+function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, now = 0, items = [3200]} = {}) {
     const quads = [];
     const batches = [];
     const renderer = {clip() {}, setMask() {}, drawQuad: (...args) => quads.push(args),
@@ -29,7 +29,7 @@ function drawMinimap({angle = 0, zoom = 4, state = 0, playerX = 3200, playerZ = 
         groundItems: {getAllStacks: () => items.map(x => ({tile: {level: 0, x, y: 3200}}))},
     };
     client.renderer = {osrsClient: client};
-    publishMinimapView(client.renderer, new Map(), {x: playerX, z: playerZ}, 0, angle,
+    publishMinimapView(client.renderer, new Map(), {x: playerX, z: 3200}, 0, angle,
         new Map(), {actors: new Map()}, 0, undefined, {});
     renderWidgetTreeGL(renderer, {contentType: 1338, spriteId: 1, spriteId2: 2, x: 0, y: 0, width: 100, height: 100},
         {client, manager, textures, minimapRenderer, now, hitRects: [], clip: {x0: 0, y0: 0, x1: 100, y1: 100}});
@@ -49,25 +49,12 @@ test("the widget projects tile centers and inverts rotation and zoom using the c
     assert.equal(client.clientState.destination, undefined);
 });
 
-test("rotated minimap holds its origin until a source pixel boundary at every zoom", () => {
-    for (const zoom of [2, 3.25, 4, 8]) {
-        const draw = offset => drawMinimap({angle: Math.PI / 2, zoom,
-            playerX: 3200 + offset, playerZ: 3200.25 - offset});
-        const first = draw(1 / 128), last = draw(31 / 128), next = draw(32 / 128);
-        assert.deepEqual(last.batches, first.batches);
-        assert.deepEqual(last.client.minimapGeometry.worldToMinimap(3200.5, 3200.5), [50, 50]);
-        assert.deepEqual(next.client.minimapGeometry.worldToMinimap(3200.5, 3200.5), [50, 50 - zoom / 4]);
-        assert.deepEqual(last.click.tileAt(50, 50 + zoom * 0.375), {x: 3200, y: 3200});
-        assert.deepEqual(next.click.tileAt(50, 50 + zoom * 0.375), {x: 3201, y: 3200});
-    }
-});
-
 test("state 1 draws a destination at its tile center without registering walk input", () => {
     const {click, quads, client} = drawMinimap({state: 1, playerX: 3200.6});
     assert.equal(click, undefined);
     assert.deepEqual(client.clientState.destination, {x: 3200, y: 3200});
     const [texture, x, y, width, height] = quads.at(-1);
-    assert.equal(x, 46); // The centre at 3201.1 snaps to 3201.0 before projecting the flag.
+    assert.ok(Math.abs(x - 45.6) < 1e-8);
     assert.deepEqual([texture, y, width, height], [0, 48, 5, 5]);
 });
 
