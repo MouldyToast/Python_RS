@@ -3,6 +3,7 @@ from collections import deque
 import json
 import unittest
 from contextlib import ExitStack
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -15,7 +16,9 @@ from api.player_output.interfaces import IfEvent, InterfaceState
 from api.sailing import boat_lifecycle, boat_scene, deck_entry
 from api.cache.world_entity_repository import WorldEntityType
 from api.sailing.boat_definitions import SailingBoatDefinition
-from api.sailing.boat_manager import BoatRecord
+from api.sailing.boat import BoatState
+from api.sailing.boat_collision import BoatHull
+from api.sailing.boat_manager import BoatRecord, integrate_boats
 from api.sailing.boat_part_definitions import BoatStats, SailingBoatParts, SailingPartDefinition
 from api.sailing.boarding import detach_deck, guest_refusal, moor_boat, reattach_moored_boat
 from api.sailing.sailing_state import (
@@ -45,6 +48,7 @@ from net.protocol import encode_game_click
 from net.client_encoders import if_buttonx, resume_namedialog, resume_pause_button
 from net.interface_codecs import decode_string_dialog
 from net.protocol_defs_r243 import ClientProt, ServerProt
+from net.worldentity_codecs import encode_worldentity_info
 from net.worldentity_info import WorldEntityTracker, build_worldentity_packets, select_boats
 from tests.fixtures import loaded_dumps
 
@@ -65,33 +69,156 @@ class SailingBoardingTests(unittest.TestCase):
         self.record = BoatRecord(1024, boat, self.owner, None, 1, 1, 1, b"", None, lambda _: ())
         self.enterContext(patch.object(current_world(), "live_boats", {1024: self.record}))
 
-    def test_disembark_keeps_owner_scene_and_releases_other_observers(self):
+    def moving_boat(self, speed=192):
         owner, other, record = self.owner, self.guest, self.record
+        x, z = self.dock.ret
+        boat = owner.sailing_boat = record.state = BoatState(
+            1024, x * 128 + 21, z * 128 + 67, 0, 1536, 192, 64, BoatHull(128, 384))
+        boat.speed = boat.target_speed = speed
+        boat.target_angle = 512
+        sail = replace(RAFT_TYPE.sail, wood_tile=(3843, 6462), linen_tile=(3843, 6461), linen_loc_id=29506)
+        owner.sailing_boat_type = replace(RAFT_TYPE, helm_tile=(3843, 6460), sail=sail)
+        owner.sailing_region = record.region = SimpleNamespace(base_x=6400, base_z=32)
+        owner.worldentity_ride = (1024, x, z, 0)
+        owner.sailing_data_slot = 2
+        owner.varps = Mock()
+        owner.varps.get_varbit.return_value = 0
         for player in (owner, other):
-            player.build_center_x, player.build_center_z = self.dock.ret
+            player.build_center_x, player.build_center_z = x, z
             player.player_info_state = PlayerInfoState(1)
             tracker = player.we_tracker = WorldEntityTracker()
             tracker.order.append(1024)
-            tracker.last[1024] = record.state.fine_x, record.state.fine_z, 0, 123
+            tracker.last[1024] = boat.fine_x, boat.fine_z, 0, boat.angle
         owner.we_tracker.own_index = 1024
         other.we_tracker.allocations[1024] = record.allocation
-        moor_boat(owner, record)
-        detach_deck(owner)
-        select_boats(owner)
-        select_boats(other)
-        self.assertEqual(build_worldentity_packets(owner)[0][1], bytes([1, 1, 0]))
-        self.assertEqual(build_worldentity_packets(other)[0][1], bytes([1, 0]))
-        self.assertFalse(owner.player_info_state._we_sections)
+        gangplank._remember_dock(owner, self.dock)
+        return boat
+
+    def test_disembark_coasts_in_both_scenes_then_reboards_at_rest(self):
+        owner, other, record = self.owner, self.guest, self.record
+        boat = self.moving_boat()
+        start = boat.fine_x
+        # Leave while under sail, after letting go of the helm.
+        owner.cur_x, owner.cur_z, owner.cur_level = 6403, 36, 1
+        owner.we_exit_cleanup = gangplank._forced_disembark
+        with ExitStack() as stack:
+            for name in ("mes", "_flush_varps", "run_client_script", "_synth_sound", "_restore_shore_ui"):
+                stack.enter_context(patch.object(gangplank, name))
+            for name in ("_fade_to_black", "_fade_from_black", "_flush_varps"):
+                stack.enter_context(patch("api.sailing.sailing_ui_helpers." + name))
+            stack.enter_context(patch.object(boat_scene, "_send_now"))
+            gangplank._disembark(owner, {"base_id": self.dock.gangplank_loc_id}, Mock())
+            self.assertIs(owner.sailing_boat, boat)
+            process_queues(owner)
+            self.assertEqual((owner.cur_x, owner.cur_z, owner.cur_level), self.dock.return_coords)
+            process_queues(owner)
+        self.assertEqual((boat.speed, boat.target_speed, boat.target_angle), (192, 0, 1536))
+        self.assertEqual(record.sail_op_flags, RAFT_TYPE.sail.opflags_down)
+        self.assertIsNone(owner.worldentity_ride)
+        self.assertIsNone(record.rider_session)
+        state = get_sailing_state(owner)
+        state.record(1, "raft", BoatLocation("docked", "Rimmington"))
+        after_move = Mock()
+        for tick, (speed, distance) in enumerate(((128, 128), (64, 192), (0, 192), (0, 192)), 1):
+            integrate_boats([other, owner], tick, after_move=after_move)
+            self.assertEqual((boat.speed, boat.fine_x), (speed, start + distance))
+            self.assertEqual(state.boats[2].location.pose, (boat.fine_x, boat.fine_z, 1536))
+            self.assertEqual(state.active_boat_slot, 1)
+            expected = encode_worldentity_info([{"op": 2, "dx": speed} if speed else {"op": 1}], [], 0, 0)
+            for player in (owner, other):
+                select_boats(player)
+                self.assertEqual(build_worldentity_packets(player)[0][1], expected)
+                self.assertFalse(player.player_info_state._we_sections)
+                self.assertEqual(len(player.player_info_state._we_events), int(player is other and tick == 1))
+        after_move.assert_not_called()
+        self.assertEqual(guest_refusal(other, owner, self.dock, self.boats), ("not-aboard", None))
         self.assertIs(reattach_moored_boat(owner, self.dock), record)
         self.assertEqual(owner.we_tracker.own_index, 1024)
+        self.assertEqual(owner.sailing_boat.fine_x, start + 192)
         select_boats(other)
-        self.assertEqual(other.we_tracker.pending_adds, [1024])
+        self.assertEqual(build_worldentity_packets(other)[0][1], bytes([1, 1, 0]))
+
+    def test_moored_boat_range_late_observer_and_logout(self):
+        owner, other, record = self.owner, self.guest, self.record
+        self.moving_boat(0)
         moor_boat(owner, record)
         detach_deck(owner)
+        late = SimpleNamespace(build_center_x=owner.build_center_x, build_center_z=owner.build_center_z,
+                               player_info_state=PlayerInfoState(3))
+        select_boats(late)
+        self.assertEqual(late.we_tracker.pending_adds, [1024])
+        self.assertEqual(len(late.player_info_state._we_sections), 1)
+        build_worldentity_packets(late)
         owner.build_center_x += 160
         select_boats(owner)
         self.assertEqual(build_worldentity_packets(owner)[0][1], bytes([1, 0]))
         self.assertIsNone(reattach_moored_boat(owner, self.dock))
+        select_boats(other)
+        self.assertEqual(build_worldentity_packets(other)[0][1], bytes([1, 1, 0]))
+        with patch("api.sailing.boat_manager.get_region_manager") as manager:
+            gangplank._logout_free_region(owner)
+            manager.return_value.free.assert_called_once_with(record.region)
+        for player in (other, late):
+            select_boats(player)
+            self.assertEqual(build_worldentity_packets(player)[0][1], bytes([1, 0]))
+
+    def test_reboard_during_coast_advances_once_and_ignores_recycled_index(self):
+        owner, record = self.owner, self.record
+        boat = self.moving_boat()
+        start = boat.fine_x
+        moor_boat(owner, record)
+        detach_deck(owner)
+        integrate_boats([owner], 1)
+        self.assertIs(reattach_moored_boat(owner, self.dock), record)
+        integrate_boats([owner], 2)
+        self.assertEqual((boat.speed, boat.fine_x), (64, start + 192))
+        moor_boat(owner, record)
+        detach_deck(owner)
+        current_world().live_boats[1024] = Mock()
+        integrate_boats([owner], 3)
+        self.assertEqual(boat.speed, 64)
+
+    def test_coast_stops_against_jetty_and_saves_last_clear_position(self):
+        from tests.test_sailing_movement import load_map
+
+        loader = load_map({(x, 3201, 0): (6, True) for x in range(3045, 3049)}, (47, 49), (47, 50))
+        owner = self.owner
+        boat = self.moving_boat(320)
+        boat.fine_x, boat.fine_z, boat.angle = 3047 * 128, 3199 * 128, 1024
+        gangplank._remember_dock(owner, self.dock)
+        moor_boat(owner, self.record)
+        detach_deck(owner)
+        integrate_boats([owner], 1, map_loader=loader)
+        self.assertEqual(boat.speed, 0)
+        self.assertEqual(boat.fine_z, 3199 * 128 + 64)
+        saved = get_sailing_state(owner).boats[2].location.pose
+        self.assertEqual(saved, (boat.fine_x, boat.fine_z, 1024))
+
+    def test_reversing_hull_brakes_with_signed_speed_and_saves_for_relogin(self):
+        owner = self.owner
+        boat = self.moving_boat()
+        boat.speed, boat.reverse = -128, True
+        start = boat.fine_x
+        moor_boat(owner, self.record)
+        detach_deck(owner)
+        for tick, expected in enumerate((-64, 0), 1):
+            integrate_boats([owner], tick)
+            self.assertEqual(boat.speed, expected)
+        persistence = gangplank.SailingPersistence()
+        data = json.loads(json.dumps(persistence.save(owner)))
+        restored = SimpleNamespace(varps=owner.varps)
+        persistence.load(restored, data)
+        self.assertEqual(get_sailing_state(restored).boats[2].location,
+                         BoatLocation("docked", self.dock.name, (start - 64, boat.fine_z, 1536)))
+
+    def test_forced_exit_remains_private(self):
+        boat = self.moving_boat()
+        moor_boat(self.owner, self.record, docked=False)
+        detach_deck(self.owner)
+        integrate_boats([self.owner], 1)
+        self.assertEqual(boat.speed, 0)
+        select_boats(self.guest)
+        self.assertEqual(build_worldentity_packets(self.guest)[0][1], bytes([1, 0]))
 
     def test_guest_access_checks_capacity_dock_and_owner(self):
         self.assertEqual(guest_refusal(self.guest, self.owner, self.dock, self.boats), (None, self.record))
@@ -397,7 +524,7 @@ class SailingBoardingTests(unittest.TestCase):
             alloc = stack.enter_context(patch.object(boat_scene, "alloc_boat_instance"))
             alloc.return_value = SimpleNamespace(base_x=6300, base_z=40)
             embark = stack.enter_context(patch.object(gangplank, "enter_owner_deck", wraps=deck_entry.enter_owner_deck))
-            stack.enter_context(patch.object(boat_scene, "next_we_index", side_effect=[1026, 1027, 1028]))
+            stack.enter_context(patch.object(boat_scene, "next_we_index", side_effect=[1026, 1027, 1028, 1029]))
             stack.enter_context(patch("api.player_output.dialogs.mesbox"))
             stack.enter_context(patch.object(boat_scene, "place_deck_locs", return_value=()))
             wooden = SailingPartDefinition(
@@ -483,6 +610,17 @@ class SailingBoardingTests(unittest.TestCase):
             saved.record(1, "raft", BoatLocation("docked", rimmington.name, nearby_pose))
             gangplank._board_owner(owner, server)
             self.assertEqual(embark.call_args.kwargs["pose"], nearby_pose)
+
+            # The last legal disembark tile plus a full braking step.
+            x, z = rimmington.ret
+            coasted = ((x + 16) * 128 + 63, z * 128 + 33, 1536)
+            self.assertFalse(gangplank.pose_at_dock(rimmington, *coasted[:2], rimmington.level))
+            saved.record(1, "raft", BoatLocation("docked", rimmington.name, coasted))
+            persisted = json.loads(json.dumps(saved.to_save()))
+            owner.sailing_state = type(saved).from_save(owner, persisted)
+            gangplank._board_owner(owner, server)
+            self.assertEqual(embark.call_args.kwargs["pose"], coasted)
+            self.assertEqual(owner.sailing_boat.fine_x, coasted[0])
 
 
 class BoatSelectionPackets(unittest.TestCase):

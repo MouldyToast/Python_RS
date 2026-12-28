@@ -176,8 +176,11 @@ def select_boats(session):
             # deck choreography. New boats get the STATE via their
             # snapshot instead — anims only stream for live
             # transitions (capture convention).
-            for pkts in rec.events_ready:
-                evts.append((idx, pkts))
+            # A disembarking owner already received the final zone block
+            # directly, before their own index became an observed boat.
+            if rec is not getattr(session, "sailing_moored_boat", None):
+                for pkts in rec.events_ready:
+                    evts.append((idx, pkts))
             continue
         tracker.pending_adds.append(idx)
         secs.append((rec.rebuild_payload, idx, rec.npc_payload,

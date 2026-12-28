@@ -13,7 +13,7 @@ from net.worldentity_info import seed_tracker
 def enter_owner_deck(session, boat_type, dock, facilities, *, slot, acceleration, base_speed,
                      world_entity_types, pose=None, restoring=False, starter=False):
     if not restoring and getattr(session, "sailing_moored_slot", None) == slot:
-        moored = reattach_moored_boat(session, dock)
+        moored = reattach_moored_boat(session, dock, pose)
         if moored is not None:
             moored.state.acceleration = acceleration
             moored.state.max_speed = base_speed

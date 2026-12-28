@@ -317,6 +317,17 @@ def handle_sail_unset(session, dispatcher, info, **_):
     _adjust_sails(session, MOVE_MODE_STOPPED)
 
 
+def stow_for_mooring(session):
+    """Settle the deck even when the helmsman left the sails up."""
+    boat_type = session.sailing_boat_type
+    cancel_action(session, _SAIL_SETTLE)
+    ops = [("anim", boat_type.helm_tile, boat_type.helm.loc_inactive)]
+    sail = boat_type.sail
+    ops.append(_sail_cloth_op(sail, MOVE_MODE_STOPPED))
+    ops.extend(_sail_anim_ops(sail, sail.anim_down_idle))
+    _we_sail_block(session, session.sailing_region, ops)
+
+
 def restore_player_control(session):
     """Restore both click routing and camera focus before detaching the deck."""
     ride = getattr(session, "worldentity_ride", None)
