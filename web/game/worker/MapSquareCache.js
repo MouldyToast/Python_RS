@@ -254,6 +254,10 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             }
             const tx = db.transaction(["meshes", "sizes"], "readwrite");
             const entry = await requestResult(tx.objectStore("meshes").get(key));
+            // Older finished tracks used the parent (first key field) for contouring.
+            // Only transformed animations can differ. Their static fragments are still valid.
+            if (!fragmentsOnly && !entry?.resolvedContours && entry?.data?.sceneryTracks?.some(
+                track => !track.key.startsWith(`${track.locsAnimated[0].id},`))) return;
             if (entry) tx.objectStore("sizes").put({key, used: Date.now()});
             globalThis.sceneProbe?.count(layer + (entry ? "hit" : "miss"));
             return entry;
@@ -285,6 +289,7 @@ export function createMapSquareCache(storage = globalThis.indexedDB) {
             signal?.addEventListener("abort", cancel, {once: true});
             const meshes = tx.objectStore("meshes"), sizes = tx.objectStore("sizes");
             // IndexedDB clones the full entry before any filtering or transfer.
+            if (entry.data?.sceneryTracks?.length) entry = {...entry, resolvedContours: true};
             meshes.put(entry, key);
             sizes.put({key, used: Date.now()});
             function drop(old) {

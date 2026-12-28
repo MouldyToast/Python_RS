@@ -12,6 +12,96 @@
 
 **Start after the three-stage instance plan passes.** Its accepted build becomes the first control. Reproduce the findings below on that build before editing. If it already resolves one, retain the proof and regression case and omit the redundant change. The first trace is a scenery update arriving immediately before [setMapManager](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/WebGLOsrsRenderer.js#L197).
 
+## Animated scenery contouring
+
+Independent renderer correction against
+`a9c562c057c8acd9e5c59b696d2a6b60903860f2` on `rev243_pure_python`.
+
+The southern pyramid door at (3288, 2789, 0) already rises 240 cache units
+along its east edge. On the control, the animation track for parent 26624
+and visible variant 20987 had offset `[25, 0, 38]` and ground plane 0.
+Terrain rose from 80 to 320 along the same edge, doubling the slope.
+The corrected track uses `[25, 152/128, 38]` with no vertex height sampling.
+The sill and upper frame are visible at the original rotation.
+
+**Intentional TSPS difference.** At
+[`1af6fe8a98e5107a55cc04ff1fe371627e95240e`](https://github.com/RSPSApp/tsps/tree/1af6fe8a98e5107a55cc04ff1fe371627e95240e),
+[SceneLocs](https://github.com/RSPSApp/tsps/blob/1af6fe8a98e5107a55cc04ff1fe371627e95240e/client/render/loc/SceneLocs.ts#L209-L241)
+chooses the parent's GPU mode and
+[addLocEntities](https://github.com/RSPSApp/tsps/blob/1af6fe8a98e5107a55cc04ff1fe371627e95240e/client/render/loader/SdMapDataLoader.ts#L1431-L1472)
+copies it after resolving the model. The revision 243 trace from RuneLite
+injected client 1.13.10 shows `dc.ag` resolving the composition before
+`oa.we` tests its contour flag. Python_RS now uses that order in
+[sceneryAnimations](../web/render/loader/SdMapDataLoader.js) for shared
+builds, exported squares and animation refreshes. Both draw passes and
+culling bounds use the same track. The parent still owns placement,
+selector and packet identity. Rest poses already use the selected model.
+Instance tracks retain their own centre height and local coordinate system.
+
+**Scope.** Scanning the 63,934 definitions in cache 2796 found 1,740
+distinct parent/variant pairs with a model, a default sequence on either
+definition and opposite contour flags. Of these, 25 select rigid models,
+1,709 select full contouring and six select the same weighted cactus
+(1396). These counts describe definitions. Actual placement varies by map.
+
+**Storage.** Both finished mesh caches can bypass track construction.
+Unmarked entries containing an animated transform are rebuilt once on
+a full read, even when the old and new flags happen to agree. The cache
+keeps untransformed entries, source squares and fragment-only reads.
+The resident geometry key already includes the resolved ID, plane and
+offset. No per-frame validation or manual cache clear is needed.
+
+**Verification.** Chromium 149 with SwiftShader, revision 243, cache 2796.
+
+- [Pyramid regression](../tests/test_web_pyramid_doors.py) drives selectors
+  2371–2374 through 0 → 1 → 2 → 0 → 3 → 0 in one browser scene. All twelve
+  visible forms stayed rigid. North and east used 272 units, south and west
+  152. Raycasts returned Search on all closed doors and Enter on the open
+  west door, with Search on the other open doors. Opening and absent
+  forms had no action. Selector 3 removed all four tracks.
+- At (3288, 2788, 0), 800×600, camera distance 5, pitch 0.45 and yaws
+  π, π + 0.6 and π + 1.2, the twelve unrelated tracks on square (51, 43)
+  kept their IDs, offsets, bounds and buffer sizes. Reported square bytes
+  matched at 16,530,802 closed or open, 16,607,386 opening and 16,486,834
+  absent. An IndexedDB record from the control rebuilt on the next visit.
+  Fresh workers restored the corrected track and rebuilt it after eviction.
+  The saved square held 64 fragments. A separate single-chunk instance
+  retained a rigid 20987 in each of four template rotations.
+- [Synthetic placements](../tests/test_web_scenery_animation.mjs) cover
+  the inverse contour, matching flags, a rotated unequal footprint, bridge
+  picks, explicit overrides, bounds and resident reuse. Ordinary animation
+  still treats all positive contour types as vertex sampling. Weighted
+  opcode 81 on animated models and changing the placement footprint to
+  the variant's dimensions would be separate rendering changes.
+
+**Animation and workload.** With one browser worker, both builds submitted
+one map job for the pyramid square, none for the unchanged draw and one
+per replayed `LOC_ANIM` packet. The default 4339 loop allowed a random
+start. A packet for 4338 selected eight frames and a rest pose, −1
+removed the animation track and explicit 4339 restored the 18-frame
+loop without a random start. Packet precedence stays unchanged. The
+RuneLite trace starts shape 10 with the parent's 4338, so compare opening
+playback separately before changing defaults.
+
+At yaw π + 0.6 both warm draws issued seven `drawElements` and two
+`drawArrays` calls, with no `bufferData` or `bufferSubData` calls during
+that draw. Six eight-draw GPU queries gave per-draw medians of 22.14 ms
+(range 18.30–30.77) on the control and 21.98 ms (16.38–23.77) after the
+change. These software measurements do not establish a speedup.
+
+The full suite passed 529 Node tests, 2,547 regular Python tests and
+the live four-login sequence with no skips. The terrain profiler passed
+all 24 Stronghold floor views, ordinary and rotated templates, fireplace
+replacement, roof visibility, NPC ownership, interrupted replacement,
+cold instance entry and exit, and shoreline checks.
+
+**Remaining checks.** Compare the four entrances in Windows gameplay at
+different pitches and LOD boundaries, including the opening sequence.
+Follow the matched Windows measurements below and revisit the Stronghold
+floor at (1860, 5242, 0) and ordinary and rotated house floors. The browser
+fixtures drive selectors directly. They do not establish live quest
+progression, RuneLite playback parity or hardware performance.
+
 ## Scene depth ordering
 
 Renderer checkpoint independent of the performance stages. Control

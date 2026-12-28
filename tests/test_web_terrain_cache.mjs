@@ -216,3 +216,30 @@ test("storage write aborts during admission, quota failures remain nonfatal and 
     blocked.onsuccess();
     assert.equal(closed,1);
 });
+
+test("old transformed animation tracks miss on restore but their static fragments remain reusable", async t => {
+    const request = result => {
+        const req = {result};
+        queueMicrotask(() => req.onsuccess());
+        return req;
+    };
+    const key = "completed:243:2796:v1:fixture";
+    let entry = {data: {sceneryTracks: [{key: "12,1,2,10,0,0,42,,0", locsAnimated: [{id: 12}]}]}};
+    const db = {transaction: () => ({
+        objectStore: name => name === "meshes" ? {
+            get: () => request(structuredClone(entry)),
+            put: value => { entry = structuredClone(value); },
+        } : {put() {}, getAllKeys: () => request([]), count: () => request(1)},
+        set oncomplete(done) { queueMicrotask(done); },
+    })};
+    globalThis.IDBKeyRange = {bound: () => ({})};
+    t.after(() => { delete globalThis.IDBKeyRange; });
+    const cache = createMapSquareCache({open: () => request(db)});
+    assert.deepEqual(await cache.readSquare(key), entry);
+    entry.data.sceneryTracks[0].locsAnimated[0].id = 1;
+    assert.equal(await cache.readSquare(key), undefined);
+    assert.deepEqual(await cache.readSquare(key, true), entry);
+    const current = {data: {...entry.data, sceneryTracks: [{...entry.data.sceneryTracks[0], offset: [2, 1, 3]}]}};
+    await cache.writeSquare(key, current);
+    assert.deepEqual((await cache.readSquare(key)).data, current.data);
+});

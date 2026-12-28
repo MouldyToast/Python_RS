@@ -1146,7 +1146,8 @@ export class SdMapDataLoader {
             if (source.seqId < 0) continue;
             const [width, length] = angle & 1 ? [placed.length, placed.width] : [placed.width, placed.length];
             const x = tx + width / 2, z = tz + length / 2;
-            const groundPlane = builder.locTypeLoader.load(parent)?.contourGroundType > 0 ? plane : undefined;
+            // The placement owns the footprint, but the visible model owns its contour.
+            const groundPlane = type.contourGroundType > 0 ? plane : undefined;
             const h = groundPlane !== undefined ? 0 : centerHeight(x, z, (u, v) => height(u, v, plane));
             const tile = (plane * 64 + tx) * 64 + tz;
             const [dx, dz] = decorationOffset(shape, angle, wallDisplacements.get(tile), diagonalWalls.get(tile));

@@ -273,3 +273,42 @@ test("double decorations use both rotations and pick at the wall anchor before t
     assert.deepEqual([back.locsAnimated[0].x, back.locsAnimated[0].y], [8.5 * 128, 9.5 * 128]);
     assert.notEqual(front.geometryKey, back.geometryKey);
 });
+
+test("animated contours follow the selected model while placement and packet overrides stay on the parent", async () => {
+    const sceneBuilder = {
+        locTypeLoader: {init() {}, load: id => ({id, models: {10: [7]}, contourGroundType: id % 2})},
+        locModelLoader: {
+            seqTypeLoader: {get: () => ({frameIds: [7], frameLengths: [4], frameStep: 1})},
+            getModelAnimated() {
+                return {verticesX: [-128, 128, 0], verticesY: [0, 0, -128], verticesZ: [0, 0, 0],
+                    faceCount: 1, indices1: [0], indices2: [1], indices3: [2],
+                    faceColors1: [100], faceColors2: [100], faceColors3: [-1]};
+            },
+        },
+    };
+    const heights = Int32Array.from({length: 4096}, (_, tile) => (tile >> 6) * 128);
+    const locations = [[1, 4], [2, 3], [1, 3], [2, 4], [1, 1]].map(([parent, id], n) =>
+        [id, 5, 2 + n, 10, 1, [7], parent, 1, 42]);
+    const placed = {width: 1, length: 2, seqId: 40};
+    const variant = {width: 1, length: 1, seqId: 41};
+    const scene = {square: [0, 0], types: {1: placed, 2: placed, 3: variant, 4: variant},
+        planes: [{locations}, {heights, renderFlags: {322: 2}}]};
+    const input = {scene, level: 0, heights: new Map(), layers: new Map()};
+    const ranges = locations.map((_, index) => ({index}));
+    const loader = new SdMapDataLoader();
+    const tracks = await loader.sceneryAnimations({sceneBuilder}, input, ranges);
+    assert.deepEqual(tracks.map(t => t.groundPlane), [undefined, 1, 1, undefined, 1]);
+    assert.deepEqual(tracks.map(t => t.offset[1]), [6, 0, 0, 6, 0]);
+    assert.deepEqual(tracks[0].offset, [6, 6, 2.5]);
+    assert.deepEqual(tracks.map(t => t.bounds.min[1]), [4.5, 3.5, 3.5, 4.5, 3.5]);
+    assert.deepEqual(tracks.map(t => t.locsAnimated[0].id), [4, 3, 3, 4, 1]);
+    assert.equal(tracks[0].locsAnimated[0].level, 0);
+    assert.ok(tracks[0].key.startsWith("1,5,2,10,1,1,42,"));
+    const residentAnimations = new Set(tracks.map(t => t.geometryKey));
+    locations[0][0] = 3;
+    locations[1][8] = -1;
+    const changed = await loader.sceneryAnimations({sceneBuilder}, {...input, residentAnimations}, ranges);
+    assert.deepEqual(changed.map(t => t.index), [0, 2, 3, 4]);
+    assert.equal(changed[0].groundPlane, 1);
+    assert.ok(changed[0].geometry && changed.slice(1).every(t => t.resident));
+});
