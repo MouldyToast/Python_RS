@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 60; // Terrain-only PNGs, View B strokes and six-field map-scene placements.
+const TERRAIN_FORMAT = 61; // Zoom-independent tile colours, shapes and overlapping terrain.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 12;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
@@ -124,6 +124,16 @@ export function completedRecord(fields) {
     return {...fields, shape: recordShape(fields)};
 }
 
+function validMinimapTerrain(data) {
+    const grid = 64 * 64 * 2;
+    if (!(data instanceof Uint32Array) || data.length < grid || (data.length - grid) % 3) return false;
+    for (let i = 0; i < grid; i += 2) if ((data[i] >>> 24) >= 52) return false;
+    for (let i = grid; i < data.length; i += 3) {
+        if (data[i] >= 4096 || (data[i + 1] >>> 24) >= 52) return false;
+    }
+    return true;
+}
+
 export function validCompleted(entry, key, {square, textureSize}) {
     try {
         const {resident: r, data: d, reads, chunks} = entry;
@@ -158,8 +168,8 @@ export function validCompleted(entry, key, {square, textureSize}) {
                 offsets[4096] === d.tileLocIdsByLevel[i].length && offsets[4096] === d.tileLocTypeRotByLevel[i].length) &&
             four(d.minimapIcons, icons => Array.isArray(icons) && icons.every(icon =>
                 Number.isInteger(icon.spriteId) && Number.isInteger(icon.localX) && Number.isInteger(icon.localY))) &&
-            d.minimapBlobs.some(Boolean) && d.minimapBlobs.every((b, i) => !b ||
-                b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i]) &&
+            d.minimapTerrain.some(Boolean) && d.minimapTerrain.every((tiles, i) => !tiles ||
+                i < 4 && validMinimapTerrain(tiles) && Number.isFinite(d.minimapPalette[i]) &&
                 d.minimapLayers[i].walls instanceof Uint8Array && d.minimapLayers[i].walls.length % 4 === 0 &&
                 d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 6 === 0) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&

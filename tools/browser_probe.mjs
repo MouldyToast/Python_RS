@@ -319,7 +319,7 @@ export class PageProbe extends Metrics {
         const m = this.requests.get(signal)?.manager?.deref();
         if (m?.streamPriority(key) === "offscreen") this.preloaded.add(square);
         this.upload(data, "install", {key, parent, bytes: square.bytes, worldView: square.worldViewId,
-            icons: !!data.minimapIcons, floors: data.minimapBlobs?.map(Boolean), tracks: data.sceneryTracks?.length});
+            icons: !!data.minimapIcons, floors: data.minimapTerrain?.map(Boolean), tracks: data.sceneryTracks?.length});
     }
     callback(renderer, time, limit) {
         let frame = this.frames.get(renderer);

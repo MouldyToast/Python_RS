@@ -566,11 +566,12 @@ class WelcomeLoginTests(unittest.TestCase):
     async def verify_minimap(self, page, trace):
         await page.wait_for_function("""() => {
             const overlay = window.testWidgetsOverlay();
-            const {client, textures, minimap} = overlay;
+            const {client, minimap} = overlay;
             const view = client.renderer?.minimapView;
             if (!view || !minimap.clickGeometry) return false;
-            const key = client.getMinimapImageKey(view.x >> 6, view.z >> 6, view.level);
-            return textures.urlTextures.has(client.minimapImageUrls.get(key));
+            const key = client.getMinimapFloorKey(view.x >> 6, view.z >> 6, view.level);
+            const floor = client.minimapFloors.get(key);
+            return !!floor && minimap.surface?.maps.some(map => map.terrain === floor.terrain);
         }""", timeout=60000)
         target = await page.evaluate("""() => {
             const overlay = window.testWidgetsOverlay();

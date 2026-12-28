@@ -4,7 +4,6 @@ import { getPaletteBrightness } from "../../rs/util/ColorUtil.js";
 import { CollisionFlag } from "../../common/CollisionFlag.js";
 import { simplifyFarModel } from "./FarScene.js";
 import gameCache from "../../game-cache.json" with { type: "json" };
-import {loadMinimapBlob} from "../../game/worker/MinimapData.js";
 import { collectObjSurfaceHeights, createObjSurfaceHeights, isObjSurface, setObjSurfaceHeight } from "../../rs/scene/ObjSurfaceHeights.js";
 import { VarManager } from "../../rs/config/vartype/VarManager.js";
 import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclusions.js";
@@ -54,7 +53,7 @@ function extractMinimapIcons(plane, size, border, locTypes, elements, vars) {
     return icons;
 }
 
-export async function loadMinimapData(state, input, imageMissing, signal, sharedScene) {
+export async function loadMinimapData(state, input, terrainMissing, signal, sharedScene) {
     const {level, instance, minimapVars, locUpdate} = input;
     const locTypes = state.sceneBuilder.locTypeLoader;
     await Promise.all([locTypes.init(signal), state.mapElementTypeLoader.init(signal)]);
@@ -62,7 +61,7 @@ export async function loadMinimapData(state, input, imageMissing, signal, shared
     const vars = VarManager.fromSceneryVars(minimapVars ?? {});
     const endIcons = globalThis.sceneProbe?.span("icons");
     const floors = instance || locUpdate || input.reuseMinimapTerrain
-        ? scene.planes.map((_, i) => i) : imageMissing ? [level] : [];
+        ? scene.planes.map((_, i) => i) : terrainMissing ? [level] : [];
     const {result, reads} = recordVarReads(vars, tracked => {
         const minimapIcons = scene.planes.map(plane =>
             extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked));
@@ -75,12 +74,12 @@ export async function loadMinimapData(state, input, imageMissing, signal, shared
         return {minimapIcons, minimapLayers};
     });
     result.reads = reads;
-    if (imageMissing && !locUpdate && !input.reuseMinimapTerrain) {
-        result.minimapBlobs = [];
+    if (terrainMissing && !locUpdate && !input.reuseMinimapTerrain) {
+        result.minimapTerrain = [];
         result.minimapPalette = [];
         for (const plane of floors) {
             result.minimapPalette[plane] = getPaletteBrightness();
-            result.minimapBlobs[plane] = await loadMinimapBlob(state.minimapImageRenderer, scene, plane, border);
+            result.minimapTerrain[plane] = await state.minimapImageRenderer.renderTerrain(scene, plane, border);
         }
     }
     return result;
@@ -105,8 +104,8 @@ export async function loadMinimap(state, input, signal) {
     const vars = VarManager.fromSceneryVars(input.minimapVars ?? {});
     const layer = state.minimapImageRenderer.renderScenery(scene, input.level, input.neighbors, border, vars);
     const brightness = getPaletteBrightness();
-    const blob = await loadMinimapBlob(state.minimapImageRenderer, scene, input.level, border);
-    return {blob, brightness, layer};
+    const terrain = await state.minimapImageRenderer.renderTerrain(scene, input.level, border);
+    return {terrain, brightness, layer};
 }
 
 function minimapScene(scene, placementsOnly = false) {
@@ -123,8 +122,9 @@ function minimapScene(scene, placementsOnly = false) {
         const {tiles, blended} = scene.tileModels[level];
         for (const [index, model] of tiles) {
             const x = Math.floor(index / size), y = index % size;
-            const target = planes[level - bridge(x, y)];
-            if (!target) continue;
+            // Keep the linked ground under a bridge for holes in its tile model.
+            const target = planes[level - bridge(x, y)] ??
+                (planes[0].below ??= {colors: [], overlays: {}, underlayCorners: []});
             if (model.underlay) {
                 target.colors[index] = model.underlay[0];
                 const hsl = blended[x][y];

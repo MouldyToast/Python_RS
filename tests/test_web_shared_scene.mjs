@@ -377,11 +377,12 @@ test("initial and late minimaps agree on four cropped floors, border sprites and
         assert.deepEqual(initial.reads,[[1,6,2]]);
         const late = await loadMinimap(f.state,input,signal);
         assert.equal(f.reads.length,before+18);
-        assert.deepEqual(await initial.minimapBlobs[level].arrayBuffer(), await late.blob.arrayBuffer());
+        assert.deepEqual(initial.minimapTerrain[level], late.terrain);
+        assert.ok(late.terrain.length >= 2 * 64 * 64);
         assert.deepEqual(initial.minimapLayers[level], late.layer);
         for (const locUpdate of ["loc", "door"]) {
             const partial = await loadMinimapData(f.state, {...input, locUpdate}, false, signal, scene);
-            assert.equal(partial.minimapBlobs, undefined);
+            assert.equal(partial.minimapTerrain, undefined);
             assert.deepEqual(partial.minimapLayers[level], late.layer);
         }
     }

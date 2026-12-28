@@ -1,3 +1,5 @@
+import { rasterTerrain } from "./MinimapTerrain.js";
+
 // Project the two ends independently. At fractional zoom successive tiles
 // differ by a pixel, and the north axis interpolates with a signed shift.
 function project(q, start, step) {
@@ -65,34 +67,48 @@ export class MinimapScenery {
     rows = new Map();
 
     prepare(maps, sprites, view, mask, zoom) {
-        const changed = this.source !== sprites || this.level !== view.level || this.instance !== view.instanceMap ||
-            this.maps.length !== maps.length || maps.some(({data, x, z, size}, i) => {
+        const layout = this.level !== view.level || this.instance !== view.instanceMap ||
+            this.maps.length !== maps.length || maps.some(({x, z, size}, i) => {
                 const old = this.maps[i];
-                return old.data !== data || old.x !== x || old.z !== z || old.size !== size;
+                return old.x !== x || old.z !== z || old.size !== size;
             });
-        if (changed) {
-            if (this.source !== sprites) {
-                this.source = sprites;
-                this.sprites = sprites.map(s => s && ({...s,
-                    colors: new Uint32Array(s.pixels.buffer, s.pixels.byteOffset, s.frameWidth * s.frameHeight)}));
-            }
+        const terrainChanged = layout || maps.some((map, i) => map.terrain !== this.maps[i].terrain);
+        const changed = layout || this.source !== sprites || maps.some((map, i) => map.data !== this.maps[i].data);
+        if (changed || terrainChanged) {
             this.maps = maps.slice();
             this.level = view.level;
             this.instance = view.instanceMap;
-            this.rows = indexRows(maps, this.sprites);
+        }
+        if (changed) {
+            if (this.source !== sprites) {
+                this.source = sprites;
+                this.sprites = sprites?.map(s => s && ({...s,
+                    colors: new Uint32Array(s.pixels.buffer, s.pixels.byteOffset, s.frameWidth * s.frameHeight)}));
+            }
+            this.rows = sprites ? indexRows(maps, this.sprites) : new Map();
         }
         const side = Math.max(mask.width, mask.height) + 16;
         const offset = Math.trunc((side >> 1) * 128 / zoom);
         const fx = Math.floor(view.x * 128) - offset, fz = Math.floor(view.z * 128) - offset;
         const x0 = fx >> 7, z0 = fz >> 7;
         const sx = -Math.trunc((fx & 127) * zoom / 128), sz = side + Math.trunc((fz & 127) * zoom / 128);
-        if (!changed && this.side === side && this.zoom === zoom && this.x0 === x0 && this.z0 === z0 &&
-            this.sx === sx && this.sz === sz) return false;
+        const moved = this.side !== side || this.zoom !== zoom || this.x0 !== x0 || this.z0 !== z0 ||
+            this.sx !== sx || this.sz !== sz;
+        if (!changed && !terrainChanged && !moved) return false;
         if (this.side !== side) {
             this.pixels = new Uint32Array(side * side * 2);
             this.bytes = new Uint8Array(this.pixels.buffer);
-        } else this.pixels.fill(0);
+            this.ground = new Uint32Array(side * side);
+        }
         Object.assign(this, {side, x0, z0, sx, sz, zoom});
+        // Keep terrain independent of sprite ownership. A loc edit restores
+        // the cached background before repainting the new transparent frames.
+        if (terrainChanged || moved) {
+            if (maps.some(map => map.terrain)) rasterTerrain(this, maps);
+            else this.ground.fill(0);
+        }
+        this.pixels.set(this.ground);
+        this.pixels.fill(0, side * side);
         // vd visits tiles with a complete far edge in the padded square.
         for (let z = 0; Math.trunc(sz - (z + 1) * zoom) >= 0; z++) {
             const row = this.rows.get(z0 + z);

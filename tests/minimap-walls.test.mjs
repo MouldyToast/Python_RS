@@ -18,13 +18,13 @@ test("View B crops and merges runs, preserves corner ownership and leaves sprite
         [0, 2, 1, 2, 3], [1, 2, 2, 3, 2], [0, 2, 3, 9, 0], [1, 2, 4, 9, 1],
         [0, 3, 1, 0, 1], [2, 3, 1, 22, 0], [1, 3, 2, 0, 3], [1, 4, 2, 0, 3],
     ]}]};
-    const pixels = await image.renderMinimap(scene, 0);
+    const pixels = await image.renderTerrain(scene, 0);
     const layer = image.renderScenery(scene, 0, [], 1);
     assert.deepEqual([...layer.walls], [
         0, 1, 0, 17, 1, 3, 3, 13, 1, 3, 0, 12, 1, 2, 24, 0, 1, 1, 4, 12,
         1, 0, 21, 12, 2, 3, 1, 12, 2, 2, 19, 16,
     ]);
-    assert.ok(pixels.every(v => v === 1), "terrain includes no sprite or wall pixels");
+    assert.ok(pixels.every(v => v === 0), "terrain includes no sprite or wall pixels");
     assert.deepEqual([...layer.sprites], [0, 2, 0, 1, 1, 2]);
 });
 
@@ -43,31 +43,31 @@ test("104-tile instances use destination coordinates, hidden floors and promoted
 test("door edits replace only changed wall buffers and changed sprites reuse the same terrain", () => {
     const client = new OsrsClient(), released = [], requested = [];
     const host = client.worldRenderer = {osrsClient: client, minimapIcons: new Map(),
-        widgetsOverlay: {minimap: {releaseWalls: url => released.push(url)}, textures: {evictUrl() {}}},
-        requestMinimapImage: (...args) => requested.push(args), clearMinimapSources() {}};
+        widgetsOverlay: {minimap: {releaseWalls: floor => released.push(floor)}},
+        requestMinimapFloor: (...args) => requested.push(args), clearMinimapSources() {}};
     const square = {x: 3200, z: 3200};
     const layer = (kind, sprite = 3) => ({walls: Uint8Array.of(25, 23, kind, 12), sprites: Int16Array.of(sprite, 8, 8, 1, 1, 1)});
-    registerMinimapData(host, square, {minimapBlobs: [new Blob(), new Blob()],
+    registerMinimapData(host, square, {minimapTerrain: [new Uint32Array(8192), new Uint32Array(8192)],
         minimapPalette: [client.brightness, client.brightness], minimapLayers: [layer(18), layer(0)]});
-    const url = client.getMinimapImageUrl(50, 50);
-    const upper = client.getMinimapImageUrl(50, 50, 1);
+    const floor = client.getMinimapFloor(50, 50);
+    const upper = client.getMinimapFloor(50, 50, 1);
     registerMinimapData(host, square, {minimapLayers: [layer(19), layer(0)]});
-    assert.deepEqual(released, [url]);
-    assert.equal(client.getMinimapImageUrl(50, 50), url);
-    assert.equal(client.minimapLayers.get(url).walls[2], 19);
+    assert.deepEqual(released, [floor]);
+    assert.equal(client.getMinimapFloor(50, 50), floor);
+    assert.equal(floor.layer.walls[2], 19);
     assert.deepEqual(requested, []);
     registerMinimapData(host, square, {minimapLayers: [layer(19), layer(1, 4)]});
-    assert.equal(client.getMinimapImageUrl(50, 50, 1), upper);
-    assert.deepEqual(client.minimapLayers.get(upper), layer(1, 4));
+    assert.equal(client.getMinimapFloor(50, 50, 1), upper);
+    assert.deepEqual(upper.layer, layer(1, 4));
     for (const sprite of [8, 3]) {
         registerMinimapData(host, square, {minimapLayers: [layer(19, sprite)]});
-        assert.equal(client.minimapLayers.get(url).sprites[0], sprite);
-        assert.equal(client.getMinimapImageUrl(50, 50), url);
+        assert.equal(floor.layer.sprites[0], sprite);
+        assert.equal(client.getMinimapFloor(50, 50), floor);
     }
     assert.deepEqual(requested, []);
-    client.clearMinimapImageUrls();
-    assert.equal(client.minimapLayers.size, 0);
-    assert.deepEqual(released, [url, upper, upper, url]);
+    client.clearMinimapFloors();
+    assert.equal(client.minimapFloors.size, 0);
+    assert.deepEqual(released, [floor, upper, upper, floor]);
 });
 
 test("widget 1338 draws live item dots above walls and icons on the current floor only", () => {
@@ -75,15 +75,16 @@ test("widget 1338 draws live item dots above walls and icons on the current floo
     const gl = {clip() {}, setMask() {}, drawQuad(texture) { calls.push(texture); },
         drawTextureBatch(texture, vertices) { calls.push([texture, vertices[0], vertices[1]]); }};
     const minimap = new MinimapRenderer(gl);
+    minimap.drawScenery = () => calls.push("terrain");
     minimap.flushWalls = () => calls.push("walls");
     const textures = {getWidgetSpriteMaskById: () => ({width: 128, height: 128, contains: () => true}),
-        getTextureFromUrl: () => "terrain", peekSpriteById: () => ({texture: "icon", width: 5, height: 5}),
+        peekSpriteById: () => ({texture: "icon", width: 5, height: 5}),
         getByNameToken: texture => ({texture, width: 2, height: 2})};
     const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => true};
     const view = {x: 3222.5, z: 3218.5, maps: [{x: 3176, z: 3176, size: 104}], level: 0,
         angle: 0, hidden: true, players: new Map(), npcEcs: {actors: new Map()}};
     client.renderer = {minimapView: view, getMinimapIcons: () => [{localX: 46, localY: 42, spriteId: 1}]};
-    client.getMinimapImageUrl = () => "url";
+    client.getMinimapFloor = () => ({layer: {sprites: new Int16Array()}});
     const draw = () => {
         calls.length = 0;
         renderWidgetTreeGL(gl, {contentType: 1338, spriteId: 1, x: 0, y: 0, width: 128, height: 128},

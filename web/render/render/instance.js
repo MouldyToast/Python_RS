@@ -73,9 +73,9 @@ export async function loadInstanceScene(host, templateChunks, regionX, regionY) 
                 square.updateLocBounds();
                 if (previous?.locTracks.length) LocAnimated.carryOver(previous.locTracks, square.locTracks);
                 if (!previous) host.mapManager?.clearMaps();
-                if (instance.applied && minimapMap?.minimapLayers && !minimapMap.minimapBlobs) {
+                if (instance.applied && minimapMap?.minimapLayers && !minimapMap.minimapTerrain) {
                     renderer.minimapRequests.delete(host.instanceTerrain.minimapMap);
-                } else host.osrsClient?.clearMinimapImageUrls();
+                } else host.osrsClient?.clearMinimapFloors();
                 clearInstanceIcons(host);
                 if (minimapMap) renderer.registerMinimapData(minimapMap, minimapMap);
             } catch (error) {
@@ -201,7 +201,7 @@ export function clearInstance(host) {
     clearInstanceIcons(host);
     host.instanceTerrain = undefined;
     if (installed) {
-        host.osrsClient?.clearMinimapImageUrls();
+        host.osrsClient?.clearMinimapFloors();
         host.osrsClient?.rehomeNpcs();
     }
     host.scheduleDraw?.();

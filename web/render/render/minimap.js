@@ -7,16 +7,16 @@ export function clearMinimapIconsForMap(host, mapX, mapY) {
     }
 }
 
-// A partial update can replace icons without supplying a new floor image.
+// A partial update can replace icons without supplying a new terrain grid.
 export function registerMinimapData(host, square, mapData) {
     const client = host.osrsClient;
     const mapX = square.x >> 6, mapY = square.z >> 6;
     for (let level = 0; level < 4; level++) {
-        const blob = mapData.minimapBlobs?.[level];
+        const terrain = mapData.minimapTerrain?.[level];
         const layer = mapData.minimapLayers?.[level];
-        if (blob && mapData.minimapPalette[level] === client.brightness) {
-            client.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(blob), level, layer);
-        } else if (!blob && layer) {
+        if (terrain && mapData.minimapPalette[level] === client.brightness) {
+            client.setMinimapFloor(mapX, mapY, terrain, level, layer);
+        } else if (!terrain && layer) {
             client.updateMinimapLayer(mapX, mapY, level, layer);
         }
         const icons = mapData.minimapIcons?.[level];

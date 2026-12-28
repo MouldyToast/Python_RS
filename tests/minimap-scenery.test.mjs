@@ -77,7 +77,7 @@ test("tracked morphs, hidden slots, all four planes and live edits use no terrai
         const result = await loadMinimapData(state, {scene, reuseMinimapTerrain: true,
             minimapVars: {varps: {7: value}}}, true);
         assert.deepEqual(result.reads, [[1, 7, value]]);
-        assert.equal(result.minimapBlobs, undefined);
+        assert.equal(result.minimapTerrain, undefined);
         assert.equal(result.minimapLayers.length, 4);
         for (const layer of result.minimapLayers) assert.deepEqual([...layer.sprites], expected);
     }
@@ -110,7 +110,7 @@ test("the combined instance keeps its floor for a scenery rebuild and replaces i
         const minimapMap = {x: 3176, z: 3176, size: 104, source: {planes: []},
             minimapLayers: [{walls: new Uint8Array(), sprites: Int16Array.of(reuse.length, 5, 5, 1, 1, 1)}]};
         if (!input.reuseMinimapTerrain) {
-            minimapMap.minimapBlobs = [new Blob(["floor"])];
+            minimapMap.minimapTerrain = [new Uint32Array(21632)];
             minimapMap.minimapPalette = [client.brightness];
         }
         return {...instanceProduct(), minimapMap};
@@ -118,17 +118,17 @@ test("the combined instance keeps its floor for a scenery rebuild and replaces i
     host.osrsClient = client;
     const template = [];
     await loadInstanceScene(host, template, 403, 403);
-    const url = client.getMinimapImageUrl(49, 49);
+    const floor = client.getMinimapFloor(49, 49);
     const previous = host.instanceTerrain.minimapMap;
     renderer.minimapRequests.set(previous, new Map());
     await loadInstanceScene(host, template, 403, 403);
     assert.equal(renderer.minimapRequests.has(previous), false);
-    assert.equal(client.getMinimapImageUrl(49, 49), url);
-    assert.equal(client.minimapLayers.get(url).sprites[0], 2);
+    assert.equal(client.getMinimapFloor(49, 49), floor);
+    assert.equal(floor.layer.sprites[0], 2);
     await loadInstanceScene(host, [], 403, 403);
     assert.deepEqual(reuse, [false, true, false]);
-    assert.notEqual(client.getMinimapImageUrl(49, 49), url);
-    assert.equal(client.minimapLayers.has(url), false);
+    assert.notEqual(client.getMinimapFloor(49, 49), floor);
+    assert.equal([...client.minimapFloors.values()].includes(floor), false);
     clearInstance(host);
-    assert.equal(client.minimapImageUrls.size, 0);
+    assert.equal(client.minimapFloors.size, 0);
 });

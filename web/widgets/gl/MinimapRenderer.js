@@ -192,7 +192,6 @@ export class MinimapRenderer {
         this.centerY = mask.y + mask.height / 2;
         this.cos = Math.cos(angle);
         this.sin = Math.sin(angle);
-        this.angle = angle;
         // Landmarks also need the scenery rotation on floors with no scenery.
         const yaw = (Math.round(angle * 8192 / Math.PI) & 16383) * Math.PI / 8192;
         this.cos16 = Math.trunc(Math.cos(yaw) * 65536);
@@ -212,24 +211,15 @@ export class MinimapRenderer {
         };
     }
 
-    drawTile(texture, relX, relY, size) {
-        const half = size / 2;
-        const center = this.relativeToScreen(relX + half, relY + half);
-        const scaled = size * this.zoom;
-        this.renderer.drawQuad(texture, center.x - scaled / 2, center.y - scaled / 2,
-            scaled, scaled, 0xffffff, 1, this.angle);
-    }
-
     visible(dx, dy, size) {
         const half = size / 2;
         return Math.abs(dx + half) <= this.extent + half && Math.abs(dy + half) <= this.extent + half;
     }
 
-    queueLayer(url, layer, map, dx, dy) {
-        if (!layer) return;
+    queueLayer(floor, map, dx, dy) {
         const {x, z, size = 64} = map;
-        this.visibleMaps.push({data: layer.sprites, x, z, size});
-        this.queueWalls(url, layer.walls, dx, dy, x, z + size);
+        this.visibleMaps.push({terrain: floor.terrain, data: floor.layer.sprites, x, z, size});
+        this.queueWalls(floor, floor.layer.walls, dx, dy, x, z + size);
     }
 
     setSurfaceUniforms(loc) {
@@ -246,7 +236,7 @@ export class MinimapRenderer {
     }
 
     drawScenery(view, sprites) {
-        if (!sprites || !this.visibleMaps.some(map => map.data?.length)) return;
+        if (!this.visibleMaps.some(map => map.terrain || (sprites && map.data.length))) return;
         const {gl} = this.renderer;
         const surface = this.surface ??= new MinimapScenery();
         const changed = surface.prepare(this.visibleMaps, sprites, view, this.mask, this.zoom * 4);
@@ -300,12 +290,12 @@ export class MinimapRenderer {
         this.hasScenery = false;
     }
 
-    queueWalls(url, walls, dx, dy, x, north) {
+    queueWalls(floor, walls, dx, dy, x, north) {
         if (!walls?.length) return;
-        let batch = this.wallBatches.get(url);
+        let batch = this.wallBatches.get(floor);
         if (!batch) {
             batch = uploadWalls(this.renderer.gl, walls);
-            this.wallBatches.set(url, batch);
+            this.wallBatches.set(floor, batch);
         }
         batch.x = x;
         batch.north = north;
@@ -314,13 +304,13 @@ export class MinimapRenderer {
         this.visibleWalls.push(batch);
     }
 
-    releaseWalls(url) {
-        const batch = this.wallBatches.get(url);
+    releaseWalls(floor) {
+        const batch = this.wallBatches.get(floor);
         if (!batch) return;
         const {gl} = this.renderer;
         gl.deleteVertexArray(batch.vao);
         gl.deleteBuffer(batch.buffer);
-        this.wallBatches.delete(url);
+        this.wallBatches.delete(floor);
     }
 
     flushWalls() {

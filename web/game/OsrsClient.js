@@ -173,7 +173,7 @@ export class OsrsClient {
             () => {
                 // Keep complete visible floors while the new palette is rasterised.
                 this.worldRenderer?.clearMinimapSources();
-                this.staleMinimapPalette = new Set(this.minimapImageUrls.values());
+                this.staleMinimapPalette = new Set(this.minimapFloors.values());
                 this.onMinimapRender?.(true);
                 this.worldMap?.imageCache?.clearWorldMapImages();
                 this.onMapPaletteChanged?.();
@@ -342,76 +342,67 @@ export class OsrsClient {
         this.worldMap?.setVars(vars);
     }
 
-    static MAX_MINIMAP_URLS = 128;
-    static MAX_MINIMAP_URLS_MOBILE = 64;
-    minimapImageUrls = new Map();
-    minimapLayers = new Map();
+    static MAX_MINIMAP_FLOORS = 128;
+    static MAX_MINIMAP_FLOORS_MOBILE = 64;
+    minimapFloors = new Map();
     staleMinimapPalette = new Set();
 
-    getMinimapImageKey(mapX, mapY, level = 0) {
+    getMinimapFloorKey(mapX, mapY, level = 0) {
         return getMapPlaneId(mapX | 0, mapY | 0, level);
     }
 
-    getMinimapImageUrl(mapX, mapY, level = 0) {
+    getMinimapFloor(mapX, mapY, level = 0) {
         if (mapX < 0 || mapX > 255 || mapY < 0 || mapY > 255) return;
-        const key = this.getMinimapImageKey(mapX, mapY, level);
-        const url = this.minimapImageUrls.get(key);
-        if (url) {
+        const key = this.getMinimapFloorKey(mapX, mapY, level);
+        const floor = this.minimapFloors.get(key);
+        if (floor) {
             // Keep access order in the map so the oldest entry is first.
-            this.minimapImageUrls.delete(key);
-            this.minimapImageUrls.set(key, url);
+            this.minimapFloors.delete(key);
+            this.minimapFloors.set(key, floor);
         }
-        if (!url || this.staleMinimapPalette.has(url)) {
-            void this.worldRenderer?.requestMinimapImage(mapX, mapY, level);
+        if (!floor || this.staleMinimapPalette.has(floor)) {
+            void this.worldRenderer?.requestMinimapFloor(mapX, mapY, level);
         }
-        return url;
+        return floor;
     }
 
     updateMinimapLayer(mapX, mapY, level, layer) {
-        const url = this.minimapImageUrls.get(this.getMinimapImageKey(mapX, mapY, level));
-        const previous = this.minimapLayers.get(url);
-        if (!previous) return;
+        const floor = this.minimapFloors.get(this.getMinimapFloorKey(mapX, mapY, level));
+        if (!floor) return;
+        const previous = floor.layer;
         const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
         if (same(previous.sprites, layer.sprites)) layer.sprites = previous.sprites;
-        if (!same(previous.walls, layer.walls)) this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
-        this.minimapLayers.set(url, layer);
+        if (!same(previous.walls, layer.walls)) this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(floor);
+        floor.layer = layer;
     }
 
-    setMinimapImageUrl(mapX, mapY, url, level = 0, layer) {
-        const key = this.getMinimapImageKey(mapX, mapY, level);
-        this.releaseMinimapImageUrl(key);
-        if (!url) return;
-        this.minimapImageUrls.set(key, url);
-        if (layer) this.minimapLayers.set(url, layer);
-        const limit = isTouchDevice ? OsrsClient.MAX_MINIMAP_URLS_MOBILE : OsrsClient.MAX_MINIMAP_URLS;
-        globalThis.sceneProbe?.event("minimap", {key: [mapX, mapY].join(","), level, live: this.minimapImageUrls.size});
-        if (this.minimapImageUrls.size > limit) {
-            this.releaseMinimapImageUrl(this.minimapImageUrls.keys().next().value);
-        }
+    setMinimapFloor(mapX, mapY, terrain, level, layer) {
+        const key = this.getMinimapFloorKey(mapX, mapY, level);
+        this.releaseMinimapFloor(key);
+        this.minimapFloors.set(key, {terrain, layer});
+        const limit = isTouchDevice ? OsrsClient.MAX_MINIMAP_FLOORS_MOBILE : OsrsClient.MAX_MINIMAP_FLOORS;
+        globalThis.sceneProbe?.event("minimap", {key: [mapX, mapY].join(","), level, live: this.minimapFloors.size});
+        if (this.minimapFloors.size > limit) this.releaseMinimapFloor(this.minimapFloors.keys().next().value);
     }
 
-    releaseMinimapImageUrl(key) {
-        const url = this.minimapImageUrls.get(key);
-        if (!url) return;
-        this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
-        this.staleMinimapPalette.delete(url);
-        this.minimapLayers.delete(url);
-        this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
-        URL.revokeObjectURL(url);
-        globalThis.sceneProbe?.count("url.released");
-        this.minimapImageUrls.delete(key);
+    releaseMinimapFloor(key) {
+        const floor = this.minimapFloors.get(key);
+        if (!floor) return;
+        this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(floor);
+        this.staleMinimapPalette.delete(floor);
+        this.minimapFloors.delete(key);
     }
 
     releaseMinimapFloors(mapX, mapY) {
         for (let level = 0; level < 4; level++) {
-            this.releaseMinimapImageUrl(this.getMinimapImageKey(mapX, mapY, level));
+            this.releaseMinimapFloor(this.getMinimapFloorKey(mapX, mapY, level));
         }
     }
 
-    clearMinimapImageUrls() {
+    clearMinimapFloors() {
         this.worldRenderer?.clearMinimapSources();
         this.worldRenderer?.widgetsOverlay?.minimap?.clearScenery?.();
-        for (const key of this.minimapImageUrls.keys()) this.releaseMinimapImageUrl(key);
+        for (const key of this.minimapFloors.keys()) this.releaseMinimapFloor(key);
     }
 
     setMinimapZoom(zoom) {

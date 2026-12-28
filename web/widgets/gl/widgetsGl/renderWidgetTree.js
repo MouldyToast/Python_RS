@@ -209,12 +209,8 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         const size = map.size ?? 64;
         const dx = map.x - worldX, dy = worldY - map.z - size;
         if (!minimapRenderer.visible(dx, dy, size)) continue;
-        const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, level);
-        if (!url) continue;
-        const texture = textures.getTextureFromUrl(url);
-        if (!texture) continue;
-        minimapRenderer.drawTile(texture, dx * 4, dy * 4, size * 4);
-        minimapRenderer.queueLayer(url, client.minimapLayers?.get(url), map, dx, dy);
+        const floor = client.getMinimapFloor(map.x >> 6, map.z >> 6, level);
+        if (floor) minimapRenderer.queueLayer(floor, map, dx, dy);
     }
     minimapRenderer.flushLayers(view, client.mapScenes);
 

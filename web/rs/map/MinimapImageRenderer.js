@@ -30,28 +30,8 @@ import {OverlayFloorType} from "../config/floortype/OverlayFloorType.js";
 
 const minimapRgb = hsl => hsl == null ? 0 : HSL_RGB_MAP[adjustHslLight(hsl, 96)];
 
-const tileShape2D = [
-    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1],
-    [1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
-    [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1],
-    [0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0],
-    [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0],
-    [1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1, 1],
-    [1, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
-    [0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1],
-    [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1],
-];
-
-const tileRotation2D = [
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-    [12, 8, 4, 0, 13, 9, 5, 1, 14, 10, 6, 2, 15, 11, 7, 3],
-    [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
-    [3, 7, 11, 15, 2, 6, 10, 14, 1, 5, 9, 13, 0, 4, 8, 12],
-];
+// Low three bytes in the widget's RGBA upload order.
+const bgr = rgb => ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >>> 16 & 255);
 
 // Each stroke owns up to four source samples. Later strokes
 // can cover any subset, including the shared pixel of an L-shaped wall.
@@ -115,12 +95,13 @@ export class MinimapImageRenderer {
         this.textureLoader = textureLoader;
     }
 
-    async renderMinimap(square, level) {
-        const size = square.size ?? 64, width = size * 4;
-        const pixels = new Int32Array(width * width).fill(1);
+    async renderTerrain(square, level, border = 0) {
+        const size = square.size ?? 64, width = size - 2 * border;
+        const tiles = new Uint32Array(2 * width * width);
+        const extra = [];
         const overlayColors = new Map();
         const plane = square.planes[level], above = square.planes[level + 1];
-        for (const source of [plane, above]) {
+        for (const source of [plane?.below, plane, above]) {
             for (const overlay of Object.values(source?.overlays ?? {})) {
                 const [primary, texture, , , secondary] = overlay;
                 const key = `${primary},${texture},${secondary}`;
@@ -133,20 +114,46 @@ export class MinimapImageRenderer {
             }
         }
         for (const [key, hsl] of overlayColors) overlayColors.set(key, minimapRgb(hsl));
-        const drawPlanes = (tile, draw) => {
-            if (plane && !(plane.renderFlags?.[tile] & 0x18)) draw(plane);
-            if (above?.renderFlags?.[tile] & 8) draw(above);
+        // X advances first, starting in the south-west. A pair holds the
+        // shape/rotation and underlay, then the overlay. Preserve overlapping
+        // surfaces as ordered triples after the grid for transparent cutouts.
+        const write = (source, tile, corner, index) => {
+            let packed = source.colors?.[tile] == null ? 0 : bgr(minimapRgb(source.underlayCorners?.[corner]));
+            const overlay = source.overlays?.[tile];
+            let color = 0;
+            if (overlay) {
+                const [primary, texture, shape, rotation, secondary] = overlay;
+                const over = overlayColors.get(`${primary},${texture},${secondary}`);
+                // eb stores both solid shapes as a single paint. Only a tile
+                // model clamps its overlay to RGB 1 and retains two colours.
+                if (!shape) packed = bgr(over);
+                else {
+                    packed |= ((shape + 1) * 4 + rotation) << 24;
+                    color = bgr(Math.max(1, over)) | 0xff000000;
+                }
+            }
+            if (source.below && !(packed & 0xffffff)) write(source.below, tile, corner, index);
+            if (source === plane && (source.renderFlags?.[tile] & 0x18)) return;
+            if (!packed) return;
+            if (tiles[index]) extra.push(index / 2, packed, color);
+            else {
+                tiles[index] = packed;
+                tiles[index + 1] = color;
+            }
         };
-        const offsetAt = (x, y) => ((size - y - 1) * width + x) * 4;
-        for (let y = 0; y < size; y++) {
-            for (let x = 0; x < size; x++) {
-                const tile = x * size + y;
-                drawPlanes(tile, source => this.drawTile(pixels, offsetAt(x, y), width, source,
-                    tile, x * (size + 1) + y, overlayColors));
+        for (let z = 0; z < width; z++) {
+            for (let x = 0; x < width; x++) {
+                const tile = (x + border) * size + z + border;
+                const corner = tile + x + border, index = (z * width + x) * 2;
+                if (plane) write(plane, tile, corner, index);
+                if (above?.renderFlags?.[tile] & 8) write(above, tile, corner, index);
             }
         }
-
-        return pixels;
+        if (!extra.length) return tiles;
+        const result = new Uint32Array(tiles.length + extra.length);
+        result.set(tiles);
+        result.set(extra, tiles.length);
+        return result;
     }
 
     // Slot selection also runs on partial builds, which have no blended terrain.
@@ -197,21 +204,6 @@ export class MinimapImageRenderer {
                 (neighbor.square[1] - square.square[1]) * size);
         }
         return layer.finish();
-    }
-
-    drawTile(pixels, offset, width, plane, tile, corner, overlayColors) {
-        const underlay = plane.colors[tile] == null ? 0 : minimapRgb(plane.underlayCorners?.[corner]);
-        const [primary, texture, shape = -1, rotation = 0, secondary] = plane.overlays?.[tile] ?? [];
-        const overlay = overlayColors.get(`${primary},${texture},${secondary}`) ?? 0;
-        const mask = tileShape2D[shape + 1];
-        const order = tileRotation2D[rotation];
-        for (let row = 0; row < 4; row++) {
-            for (let col = 0; col < 4; col++) {
-                const target = offset + row * width + col;
-                if (mask[order[row * 4 + col]]) pixels[target] = overlay;
-                else if (underlay) pixels[target] = underlay;
-            }
-        }
     }
 
     drawWall(layer, x, y, shape, rotation, loc, slot) {

@@ -92,7 +92,7 @@ export class GameRenderer extends Renderer {
         this.minimapRequests = new WeakMap();
     }
 
-    async requestMinimapImage(mapX, mapY, level) {
+    async requestMinimapFloor(mapX, mapY, level) {
         if (!Number.isInteger(level) || level < 0 || level >= 4) return;
         const manager = this.mapManager;
         if (!manager) return;
@@ -112,10 +112,10 @@ export class GameRenderer extends Renderer {
         }
         requests.set(level, Infinity);
         const client = this.osrsClient;
-        const floorKey = client.getMinimapImageKey(mapX, mapY, level);
-        const previous = client.minimapImageUrls.get(floorKey);
+        const floorKey = client.getMinimapFloorKey(mapX, mapY, level);
+        const previous = client.minimapFloors.get(floorKey);
         const isCurrent = () => !manager.signal.aborted && this.mapManager === manager &&
-            client.minimapImageUrls.get(floorKey) === previous &&
+            client.minimapFloors.get(floorKey) === previous &&
             this.minimapRequests.get(square) === requests && attached();
         try {
             const result = await this.osrsClient.workerPool.queueMinimap(input, level, manager.signal);
@@ -123,20 +123,9 @@ export class GameRenderer extends Renderer {
                 globalThis.sceneProbe?.upload(result, "floorDiscard", {key, level});
                 return;
             }
-            if (result?.blob && result.brightness === this.osrsClient.brightness) {
-                const textures = this.widgetsOverlay?.textures;
-                // Decode terrain replacements before retiring the visible floor.
-                const image = textures?.urlTextures.has(previous) && typeof createImageBitmap === "function"
-                    ? await createImageBitmap(result.blob) : undefined;
-                try {
-                    if (!isCurrent() || result.brightness !== client.brightness) return;
-                    globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
-                    const url = URL.createObjectURL(result.blob);
-                    if (image) textures.urlTextures.set(url, textures.renderer.texture(image));
-                    client.setMinimapImageUrl(mapX, mapY, url, level, result.layer);
-                } finally {
-                    image?.close();
-                }
+            if (result?.terrain && result.brightness === client.brightness) {
+                globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
+                client.setMinimapFloor(mapX, mapY, result.terrain, level, result.layer);
                 this.osrsClient.onMinimapRender?.(true);
                 return;
             }

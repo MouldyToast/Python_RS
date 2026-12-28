@@ -64,7 +64,7 @@ function fixture() {
         terrainPickTileOffsets:new Uint32Array(4097),terrainPickVertices:new Float32Array(9),
         terrainPickPlanes:new Uint8Array(1), heightMapTextureData:new Int16Array(46208),
         collisionDatas:four(() => ({sizeX:76,sizeY:76,flags:new Int32Array(5776)})),
-        minimapIcons:four(() => []), minimapBlobs:[new Blob(["map"])], minimapPalette:[0.8],
+        minimapIcons:four(() => []), minimapTerrain:[new Uint32Array(8192)], minimapPalette:[0.8],
         minimapLayers:[{walls:new Uint8Array(),sprites:new Int16Array()}],
         textures:[[7,[new Uint8Array(4)]]]};
     data.terrainPickTileOffsets[4096] = 1;
@@ -74,6 +74,12 @@ function fixture() {
 test("completed storage round trip retains grounding and rejects incomplete products", () => {
     const row = structuredClone(fixture());
     assert.ok(validCompleted(row,key,input));
+    for (const invalid of [new Blob(["old"]), new Uint32Array(8191), new Uint32Array(8193),
+        new Uint32Array(8192).fill(52 << 24), new Uint32Array(8195).fill(4096)]) {
+        const stale = structuredClone(row);
+        stale.data.minimapTerrain[0] = invalid;
+        assert.ok(!validCompleted(stale, key, input));
+    }
     const baked = structuredClone(row);
     baked.data.minimapLayers[0].sprites = Int16Array.of(6, 3, 4);
     assert.ok(!validCompleted(baked, key, input));

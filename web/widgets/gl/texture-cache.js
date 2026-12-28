@@ -78,34 +78,6 @@ export class TextureCache {
         return map.get(id);
     }
 
-    urlTextures = new Map();
-    pendingUrlLoads = new Map();
-
-    getTextureFromUrl(url) {
-        const texture = this.urlTextures.get(url);
-        if (texture || this.pendingUrlLoads.has(url)) return texture;
-        const image = new Image();
-        this.pendingUrlLoads.set(url, image);
-        image.onload = () => {
-            if (this.pendingUrlLoads.get(url) !== image) return;
-            this.pendingUrlLoads.delete(url);
-            this.urlTextures.set(url, this.renderer.texture(image));
-            this.requestRender();
-        };
-        image.onerror = () => {
-            if (this.pendingUrlLoads.get(url) === image) this.pendingUrlLoads.delete(url);
-        };
-        image.crossOrigin = "anonymous";
-        image.src = url;
-    }
-
-    evictUrl(url) {
-        this.pendingUrlLoads.delete(url);
-        const texture = this.urlTextures.get(url);
-        if (texture) this.renderer.gl.deleteTexture(texture);
-        this.urlTextures.delete(url);
-    }
-
     createSpriteTexture(sprite) {
         if (sprite?.frameWidth && sprite.frameHeight) {
             return {texture: this.renderer.texture(spriteCanvas(sprite)), width: sprite.width, height: sprite.height};

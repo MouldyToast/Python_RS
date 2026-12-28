@@ -47,14 +47,13 @@ class MinimapSceneryTests(unittest.TestCase):
                     const textures = new TextureCache(renderer, {sprites}, ready.resolve);
                     textures.getWidgetSpriteMaskById(1178);
                     await ready.promise;
-                    const blank = renderer.texture(new ImageData(width, height));
-                    textures.getTextureFromUrl = () => blank;
+                    const floor = {};
                     const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => true};
                     const map = {x:3136, z:3136, size:104};
                     const view = {maps:[map], level:0, hidden:true, players:new Map(), npcEcs:{actors:new Map()}};
                     const client = {renderer:{minimapView:view, getMinimapIcons() {}}, mapScenes,
-                        groundItems:{getAllStacks:()=>[]}, clientState:{}, minimapLayers:new Map(),
-                        getMinimapImageUrl:()=>"tile"};
+                        groundItems:{getAllStacks:()=>[]}, clientState:{},
+                        getMinimapFloor:()=>floor};
                     const widget = {contentType:1338, spriteId:1178, x:0, y:0, width, height};
                     const options = {client, manager, textures, minimapRenderer, hitRects:[],
                         clip:{x0:0, y0:0, x1:width, y1:height}};
@@ -63,7 +62,7 @@ class MinimapSceneryTests(unittest.TestCase):
                         const image = new MinimapImageRenderer({load:id => types[id]});
                         const locPlacements = items.map(([x,z],i) => [i,x-map.x,z-map.z,10,0]);
                         const layer = image.renderScenery({size:104, planes:[{locPlacements}]}, 0);
-                        client.minimapLayers.set("tile",layer);
+                        floor.layer = layer;
                     }
                     const frame = new Uint8Array(count*4);
                     const table = Uint32Array.from({length:256}, (_,v) => {
@@ -105,6 +104,26 @@ class MinimapSceneryTests(unittest.TestCase):
                     for(let q=8;q<=32;q++) for(const yaw of angles) for(let i=0;i<=8;i++)
                         draw(q,yaw,11072+13*i,7488-11*i);
                     const sweep = checksum();
+                    // Right-hand RuneLite replay, zoom enabled. Include every shape
+                    // and rotation and hash every RGBA byte in top-down mask order.
+                    place([]);
+                    floor.terrain = new Uint32Array(2 * 104 * 104);
+                    for (let z=0;z<104;z++) for (let x=0;x<104;x++) {
+                        const k = 2 * (z * 104 + x);
+                        floor.terrain[k] = ((7*x + 11*z) % 52 << 24) | 0x123456;
+                        floor.terrain[k+1] = 0xffbc8a79;
+                    }
+                    let groundCrc = -1;
+                    for (let q=8;q<=32;q++) {
+                        for (const yaw of [0,683,2048,12117]) {
+                            draw(q,yaw,6621+7*q,6885-11*q);
+                            for (let y=height-1;y>=0;y--) for (let x=0;x<width*4;x++)
+                                groundCrc = (groundCrc>>>8)^table[(groundCrc^frame[y*width*4+x])&255];
+                        }
+                        if (q===8 && (~groundCrc>>>0)!==0xfce61bb2) throw Error("2 px terrain CRC");
+                    }
+                    if ((~groundCrc>>>0)!==0x5733d818) throw Error("terrain sweep CRC");
+                    delete floor.terrain;
                     // One green sprite, with a transparent left quarter, crossing a
                     // merged white wall. Swap the order via upper-plane flag 8.
                     const pixels = new Uint8Array(8*8*4);
@@ -117,10 +136,10 @@ class MinimapSceneryTests(unittest.TestCase):
                     function sample(q, upper, scale, isolated = false) {
                         const planes = [{locPlacements:upper?[tree]:[...wall,tree]},
                             {locPlacements:upper?wall:[],renderFlags:flags}];
-                        minimapRenderer.releaseWalls("tile");
+                        minimapRenderer.releaseWalls(floor);
                         const layer = image.renderScenery({size:104,planes},0);
                         if (isolated) layer.walls = new Uint8Array();
-                        client.minimapLayers.set("tile",layer);
+                        floor.layer = layer;
                         const size = width*scale;
                         if(canvas.width!==size) canvas.width=canvas.height=size;
                         client.minimapZoom = q/4;

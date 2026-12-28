@@ -10,19 +10,18 @@ import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree
 
 function world() {
     const client = {clientState: {}, setWorldMenuEntries() {},
-        groundItems: {getAllStacks: () => []}, getMinimapImageUrl: () => "floor"};
+        groundItems: {getAllStacks: () => []}, getMinimapFloor: () => ({layer: {sprites: new Int16Array()}})};
     client.renderer = Object.assign(Object.create(WebGLOsrsRenderer.prototype), {osrsClient: client, minimapIcons: new Map()});
     return client.renderer;
 }
 
-test("landmarks use RuneLite rounding while terrain and clicks stay fractional across a square boundary", () => {
+test("landmarks use RuneLite rounding while clicks stay fractional across a square boundary", () => {
     const host = world(), client = host.osrsClient;
     const calls = [];
     const renderer = {clip() {}, setMask() {}, drawQuad(...args) { calls.push(args); }};
     const minimapRenderer = new MinimapRenderer(renderer);
     const textures = {
         getWidgetSpriteMaskById: () => ({width: 128, height: 128, contains: () => true}),
-        getTextureFromUrl: url => url,
         peekSpriteById: id => ({texture: id, width: 15, height: 15}),
     };
     const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => true};
@@ -40,19 +39,19 @@ test("landmarks use RuneLite rounding while terrain and clicks stay fractional a
                 1, angle, new Map(), {actors: new Map()}, 0, undefined, {hidden: true});
             renderWidgetTreeGL(renderer, {contentType: 1338, spriteId: 1, x: 0, y: 0, width: 128, height: 128},
                 {client, manager, textures, minimapRenderer, hitRects: [], clip: {x0: 0, y0: 0, x1: 128, y1: 128}});
-            const [[floor, left, top, size], [id, x, y, w, h, , , rotation]] = calls;
-            assert.deepEqual([floor, id, w, h, rotation], ["floor", 77, 15, 15, 0]);
+            const [[id, x, y, w, h, , , rotation]] = calls;
+            assert.deepEqual([id, w, h, rotation], [77, 15, 15, 0]);
             // The icon is at (3263.5, 3225.5). Odd steps include half a fine unit in Z.
             const east = Math.trunc(-step * zoom / 128);
             const north = Math.trunc(-Math.floor(step / 2) * zoom / 128);
             assert.equal(x, 57 + Math.floor((east * cos + north * sin) / 65536));
             assert.equal(y, 57 - Math.floor((north * cos - east * sin) / 65536));
 
-            // The original continuous tile centre still matches the actual terrain and click inverse.
+            // Clicks retain the continuous projection even between two terrain grid positions.
             const [px, py] = client.minimapGeometry.worldToMinimap(3263.5, 3225.5);
-            const dx = (63.5 - 32) * zoom, dy = (32 - 25.5) * zoom;
-            close(px, left + size / 2 + dx * Math.cos(angle) - dy * Math.sin(angle));
-            close(py, top + size / 2 + dx * Math.sin(angle) + dy * Math.cos(angle));
+            const dx = -step * zoom / 128, dy = step * zoom / 256;
+            close(px, 64 + dx * Math.cos(angle) - dy * Math.sin(angle));
+            close(py, 64 + dx * Math.sin(angle) + dy * Math.cos(angle));
             assert.deepEqual(minimapRenderer.clickGeometry.tileAt(px, py), {x: 3263, y: 3225});
         }
     }
