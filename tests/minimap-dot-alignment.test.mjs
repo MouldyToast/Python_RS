@@ -10,7 +10,7 @@ import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree
 
 function world() {
     const client = {clientState: {}, setWorldMenuEntries() {},
-        groundItems: {getAllStacks: () => []}, getMinimapFloor: () => ({layer: {sprites: new Int16Array()}})};
+        groundItems: {pilesByTile: new Map()}, getMinimapFloor: () => ({layer: {sprites: new Int16Array()}})};
     client.renderer = Object.assign(Object.create(WebGLOsrsRenderer.prototype), {osrsClient: client, minimapIcons: new Map()});
     return client.renderer;
 }
@@ -36,7 +36,7 @@ test("landmarks use RuneLite rounding while clicks stay fractional across a squa
         for (let step = 0; step <= 128; step++) {
             calls.length = 0;
             publishMinimapView(host, squares, {x: 3263 + step / 128, z: 3225 + step / 256},
-                1, angle, new Map(), {actors: new Map()}, 0, undefined, {hidden: true});
+                1, angle, new Map(), new Map(), 0, undefined, {hidden: true});
             renderWidgetTreeGL(renderer, {contentType: 1338, spriteId: 1, x: 0, y: 0, width: 128, height: 128},
                 {client, manager, textures, minimapRenderer, hitRects: [], clip: {x0: 0, y0: 0, x1: 128, y1: 128}});
             const [[id, x, y, w, h, , , rotation]] = calls;
@@ -121,4 +121,33 @@ test("instance refresh publishes only combined coordinates and leaving clears th
     assert.deepEqual(map.source.planes[0], {colors: [42], locPlacements: [[1535, 25, 26, 0, 3]]});
     clearInstance(host);
     assert.equal(renderer.minimapIcons.size, 0);
+});
+
+test("dot batches and marker origins stay aligned at all zooms and display scales", () => {
+    const gl = {setMask() {}, drawQuad(texture, x, y) { this.x = x; this.y = y; }};
+    const minimap = new MinimapRenderer(gl);
+    const view = {x: 3200.751, z: 3200.257};
+    const dot = {width: 4, height: 5, texture: 1};
+    const flag = {width: 15, height: 30, trimX: 1};
+    for (const density of [1, 2, 3]) for (let percent = 100; percent <= 400; percent++) {
+        const units = density * percent;
+        gl.scaleX = 677 / (677 / (units / 100));
+        gl.scaleY = 643 / (643 / (units / 100));
+        const pixel = n => Math.round(n * units / 100);
+        for (let zoom = 2; zoom <= 8; zoom += 0.25) {
+            minimap.begin({x: 6, y: 11, width: 152, height: 152}, -Math.PI / 2, zoom / 4);
+            const point = minimap.projectMarker(3193.5, 3205.5, view);
+            const x = 82 - Math.trunc(5.25 * zoom), y = 87 + Math.trunc(7.25 * zoom);
+            minimap.queueDot(dot, point);
+            assert.equal(minimap.dotBuffer[0], Math.fround(pixel(x - 2) / gl.scaleX));
+            assert.equal(minimap.dotBuffer[1], Math.fround(pixel(y - 2) / gl.scaleY));
+            minimap.drawMarker(flag, point);
+            const masked = (82 - x) ** 2 + (87 - y) ** 2 > 2500;
+            assert.equal(gl.x, pixel(x - (masked ? 8 : 7)) / gl.scaleX);
+            assert.equal(gl.y, pixel(y - 15) / gl.scaleY);
+            minimap.drawLocalPlayer();
+            assert.equal(gl.x, pixel(81) / gl.scaleX);
+            assert.equal(gl.y, pixel(86) / gl.scaleY);
+        }
+    }
 });

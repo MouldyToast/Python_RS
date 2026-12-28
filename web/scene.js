@@ -981,7 +981,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             ? {x: Math.round(projection.x) / 128 - 0.5, z: Math.round(projection.z) / 128 - 0.5}
             : position;
         publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
-            players, npcEcs, now, instanceHost.instanceTerrain?.minimapMap, local);
+            players, npcs, now, instanceHost.instanceTerrain?.minimapMap, local);
         const y = groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
         // Grounding and projection use the player's actual drawn position.
         // Only the horizontal camera focal point follows TSPS easing.

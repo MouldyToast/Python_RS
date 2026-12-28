@@ -30,10 +30,10 @@ export function minimapDotsSignature(view) {
         const {x, z} = actorPosition(player, view.now, view.playerFraction);
         hash = mix(mix(mix(hash, id), x * 128), z * 128);
     }
-    for (const [id, npc] of view.npcEcs.actors) {
+    for (const [id, npc] of view.npcs) {
         if (npc.level !== view.level || (npc.worldViewId ?? -1) >= 0) continue;
         const {x, z} = actorPosition(npc, view.now);
-        hash = mix(mix(mix(mix(hash, id), x * 128), z * 128), npc.type);
+        hash = mix(mix(mix(mix(hash, id), x * 128), z * 128), npc.modelType ?? npc.type);
     }
     return hash >>> 0;
 }

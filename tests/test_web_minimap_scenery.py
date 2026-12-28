@@ -50,9 +50,9 @@ class MinimapSceneryTests(unittest.TestCase):
                     const floor = {};
                     const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => true};
                     const map = {x:3136, z:3136, size:104};
-                    const view = {maps:[map], level:0, hidden:true, players:new Map(), npcEcs:{actors:new Map()}};
+                    const view = {maps:[map], level:0, hidden:true, players:new Map(), npcs:new Map()};
                     const client = {renderer:{minimapView:view, getMinimapIcons() {}}, mapScenes,
-                        groundItems:{getAllStacks:()=>[]}, clientState:{},
+                        groundItems:{pilesByTile:new Map()}, clientState:{},
                         getMinimapFloor:()=>floor};
                     const widget = {contentType:1338, spriteId:1178, x:0, y:0, width, height};
                     const options = {client, manager, textures, minimapRenderer, hitRects:[],

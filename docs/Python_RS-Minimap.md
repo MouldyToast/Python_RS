@@ -1,10 +1,11 @@
-# WebGL minimap terrain, scenery, walls and landmark icons
+# WebGL minimap terrain, scenery, walls, icons and live markers
 
 **Revision 243, cache 2796.** Widget 1338 paints terrain, walls and map-scene
 sprites into one north-up surface at the selected zoom. It rotates and masks
 the result, then draws landmark icons, dots and markers. The surface and
-landmarks use the revision 239 zoom-enabled client's fixed-point rotation.
-The camera, player, clicks and other overlays retain their fractional coordinates.
+markers use the revision 239 zoom-enabled client's fixed-point rotation.
+Only the draw coordinates are quantised. Player motion, camera and click
+geometry retain their fractional coordinates.
 
 ## From scene to widget
 
@@ -280,10 +281,9 @@ the supplied client's `pm` → `ib` → `qr` → `bu.ap` (`class52.method1064`) 
    half-pixel ties rounding up. Keep the sprite upright at its native logical
    dimensions. The widget mask remains active, including near the rim.
 
-Only the landmark draw uses this positioning. A landmark can step relative to
-the terrain during movement. Clicks still target the continuous world position
-under the pointer. Dots, hints, destinations and the separate world map keep
-their existing projections. Widget multisampling stays disabled.
+Landmarks share this projection with the live markers below. They can step
+relative to the terrain during movement. Clicks still target the continuous
+world position under the pointer. Widget multisampling stays disabled.
 
 ### Landmark verification
 
@@ -308,6 +308,89 @@ half-pixel ties. [Loading checks](../tests/minimap-icon-warm.test.mjs) cover
 asynchronous warming. On hardware, walk and turn near a landmark at 2 px/tile,
 check its interior and mask edge at fractional UI scale and confirm clicks
 still follow the ground.
+
+## Live dots, destination and hints
+
+The revision 239 injected `client.pm` (`method2023`) draws live sprites after
+the rotated map and landmarks. [Widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js)
+follows that order. [Scene publication](../web/render/render/minimap.js)
+passes the fractional view, player interpolation fraction and visible actors.
+For each axis, `projectMarker` subtracts the two integer fine coordinates
+before multiplying by pixels per tile and truncating the result towards zero
+after division by 128. Rotate the integer pair with the landmark formula.
+Zoom changes the separation of markers. Their own sizes stay fixed.
+
+### Stage 1 — dots and flag
+
+| Order in pm | Source and rendering rule |
+| --- | --- |
+| Ground items (`pc`) | [GroundItemStore](../web/game/data/ground/GroundItemStore.js) supplies one occupied pile per tile on the current floor. Draw frame 0 at the tile centre. |
+| NPCs (`tr`) | [The server](../net/browser_server.py) resolves the observer's transforms. [The client](../web/game/OsrsClientApp.js) retains the numeric form in `modelType` before choosing an animation key. Use the visible scene list, reject absent, unclickable and map-hidden forms, and add half the NPC size to its interpolated origin. Draw frame 1. |
+| Remote players (`mb`) | Skip hidden players and other floors. Take the interpolated centre and select friend (3), same nonzero team (4), friends chat (5), clan (6) or regular (2), in that priority order. |
+| Hint (`ti`) | Draw the active target during its visible blink phase, as described below. |
+| Destination | Use frame 0 of `mapmarker` at the floor-matched tile centre. Reaching the destination clears it. |
+| Local player | Unless hidden, draw the white 3 × 3 square last, starting one pixel left and above the centre. |
+
+The server omits the local player from the remote list. It supplies worn item
+IDs. Following `class59.method1346`, the last nonzero team in the twelve
+appearance slots wins. Reuse the loaded item definitions and cache the team
+for the lifetime of that actor and equipment. Friends and clan membership
+come from the existing client lists.
+
+[TextureCache](../web/widgets/gl/texture-cache.js) packs the seven 4 × 5
+`mapdots` frames into one texture. A reusable vertex buffer keeps submission
+order even for alternating colours. This avoids sorting overlapping players
+by texture. No live marker is baked into the north-up surface. In `qr` →
+`bu.ap`, squared distances up to 2500 use normal sprite offsets. Beyond that
+and through 6400 the masked blit starts at the trimmed frame origin. For
+the 15 × 30 flag this shifts its ink one pixel left. Beyond 6400 it is culled.
+
+### Stage 2 — hint markers and arrows
+
+The packet decoder and [hint handler](../web/network/serverConnection/handlers/authTick.js)
+update [HintArrow](../web/game/HintArrow.js). Use the NPC packet index even
+when its dot is suppressed, the tile's encoded sub-tile offset, a player
+index (including local `serverId`) or the existing world-entity position.
+Missing targets and clear packets leave no marker. Keep the existing blink
+clock. The injected `jl` (`method2102`) branches on the squared integer
+distance before rotation.
+
+- Through 4225 draw the upright `mapmarker` frame 1 via `qr`.
+- Above 4225 and below 90000 take `atan2(east, north)` after fixed-point
+  rotation. Truncate the sine and cosine offsets separately at a radius
+  of half the mask width minus 25. Lift the arrow centre by 10 pixels.
+- At 90000 or beyond the ordinary sprite cull leaves the target invisible.
+
+[MinimapRenderer](../web/widgets/gl/MinimapRenderer.js) shares the map's
+inverse sampler with `yl.im` (`class651.method15179`). The arrow reads a
+20 × 20 crop from the normalised 31 × 31 `mapedge` frame, with signed
+16.16 increments about (15, 15). For angles below π/2 in the atan2 range,
+increment each pivot axis whose logical render dimension is odd. Restore
+the widget shader and active texture unit before drawing the flag.
+
+### Marker verification
+
+[Packet and widget tests](../tests/minimap-projection.test.mjs) exercise
+target selection, disappearance, blink, odd raster dimensions and arrival.
+[Projection tests](../tests/minimap-dot-alignment.test.mjs) cover all 25 zooms,
+100–400% in 1% steps and density multipliers 1, 2 and 3. The
+[cache-backed WebGL test](../tests/test_web_minimap_markers.py) compares
+264 whole frames to independent sprite blits, including all dot colours,
+a transformed NPC, the flag trim boundary, distant arrows and overlaps.
+
+In Chromium 149 with SwiftShader, start at 2 pixels per tile. For each zoom
+move one tile east and half a tile south while turning once in 41 samples.
+With an isolated item, NPC, remote player, tile hint and flag, all 5,125
+opaque silhouettes matched the reference calculations at 1×. A separate
+22,575-frame display sweep compared moving dot, near hint, flag and edge
+arrow crops at each zoom with the first crop at the same scale. All matched.
+The latter checks stability after displacement. It uses renderer inputs,
+which can exceed the scale available in a live viewport.
+
+Check on a hardware GPU with a second player, overlapping item piles, an
+NPC changing form and a hint crossing the rim. Verify social colours with
+live membership data. These stages leave sailing and nested world-view
+projection, click conversion, plugin overlays and redraw timing unchanged.
 
 ## Reproduce the original wall problem
 

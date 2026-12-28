@@ -111,7 +111,10 @@ test("same-tile boundary, diagonal and promoted plane overwrite only their own s
 test("widget 1338 draws live item dots above walls and icons on the current floor only", () => {
     const client = new OsrsClient(), calls = [];
     const gl = {clip() {}, setMask() {}, drawQuad(texture) { calls.push(texture); },
-        drawTextureBatch(texture, vertices) { calls.push([texture, vertices[0], vertices[1]]); }};
+        drawTextureBatch(texture, vertices) {
+            assert.equal(vertices.length, 24, "one sprite per occupied tile");
+            calls.push([texture, vertices[0], vertices[1]]);
+        }};
     const minimap = new MinimapRenderer(gl);
     minimap.flushLayers = () => calls.push("composite");
     const textures = {getWidgetSpriteMaskById: () => ({width: 128, height: 128, contains: () => true}),
@@ -119,7 +122,7 @@ test("widget 1338 draws live item dots above walls and icons on the current floo
         getByNameToken: texture => ({texture, width: 2, height: 2})};
     const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => true};
     const view = {x: 3222.5, z: 3218.5, maps: [{x: 3176, z: 3176, size: 104}], level: 0,
-        angle: 0, hidden: true, players: new Map(), npcEcs: {actors: new Map()}};
+        angle: 0, hidden: true, players: new Map(), npcs: new Map()};
     client.renderer = {minimapView: view, getMinimapIcons: () => [{localX: 46, localY: 42, spriteId: 1}]};
     client.getMinimapFloor = () => ({layer: {sprites: new Int16Array()}});
     const draw = () => {
@@ -129,10 +132,21 @@ test("widget 1338 draws live item dots above walls and icons on the current floo
         return calls;
     };
     const item = {itemId: 995, count: 1, x: 3222, z: 3218, level: 0, uid: 1};
-    client.updateGroundItems([item, {...item, x: 3223, level: 1, uid: 2}]);
+    client.updateGroundItems([item, {...item, uid: 3}, {...item, x: 3223, level: 1, uid: 2}]);
     assert.deepEqual(draw(), ["composite", "icon", ["mapdots,0", 63, 63]]);
     view.level = 1;
     assert.deepEqual(draw(), ["composite", "icon", ["mapdots,0", 67, 63]]);
     client.updateGroundItems([]);
+    assert.deepEqual(draw(), ["composite", "icon"]);
+
+    // Only visible forms feed tr, even if the packet slot stays populated.
+    const npc = {level: 1, x: 3222, z: 3218, type: "10477-534", modelType: 10477};
+    client.npcEcs.npcTypeLoader = {load: id => ({drawMapDot: id === 10477, isInteractable: true})};
+    client.npcEcs.actors.set(5, npc);
+    view.npcs.set(5, npc);
+    assert.deepEqual(draw(), ["composite", "icon", ["mapdots,1", 63, 63]]);
+    view.npcs.set(5, {...npc, modelType: 42});
+    assert.deepEqual(draw(), ["composite", "icon"]);
+    view.npcs.clear();
     assert.deepEqual(draw(), ["composite", "icon"]);
 });

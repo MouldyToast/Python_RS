@@ -35,8 +35,7 @@ class MinimapIconTests(unittest.TestCase):
                         renderer.begin(64, 64);
                         renderer.clip({x0: 0, y0: 0, x1: 64, y1: 64});
                         minimap.begin(mask, Math.PI / 4, 1);
-                        const p = minimap.relativeToScreen(-i / 32, 4);
-                        minimap.drawOverlay(icon, p.x, p.y);
+                        minimap.drawMarker(icon, minimap.projectMarker(10, 9, {x:10+i/128, z:10}));
                         gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, frame);
                         let count = 0;
                         for (let j = 3; j < frame.length; j += 4) {

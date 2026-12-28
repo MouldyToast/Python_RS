@@ -1,5 +1,6 @@
 import { spriteMaskRows } from "./widgetDrawRules.js";
 import { hintArrow, hintArrowTileOffset, isHintArrowBlinkOn } from "../../../game/HintArrow.js";
+import { getAppearance } from "../../../rs/config/player/PlayerAppearance.js";
 import { actorPosition } from "../../../scene_actor.js";
 import { createMinimapGeometry } from "../../../game/scene/minimapProjection.js";
 import { getWorldMapRetainedSquares } from "../../../game/worldMap/WorldMapImageCache.js";
@@ -99,10 +100,49 @@ function drawCompass(renderer, {manager, textures}, widget, x, y) {
         angle, 65536, u, v, 1 - u, 1 - v);
 }
 
-function getMinimapDots(client, view) {
-    const {level, players, npcEcs, now, playerFraction} = view;
-    const localTeam = view.local?.team;
-    const dots = [];
+// class59.method1346 keeps the last nonzero team from the twelve worn
+// slots. The browser bridge supplies item IDs, so use the loaded definitions.
+const playerTeams = new WeakMap();
+function minimapTeam(player, loader) {
+    if (player?.team !== undefined) return player.team;
+    if (!player?.equipment || !loader) return 0;
+    const cached = playerTeams.get(player);
+    if (cached?.equipment === player.equipment && cached.loader === loader) return cached.team;
+    let team = 0;
+    for (const id of getAppearance(player).equip) {
+        if (id >= 0) team = loader.load(id)?.team || team;
+    }
+    playerTeams.set(player, {equipment: player.equipment, loader, team});
+    return team;
+}
+
+function drawMinimapDots(client, view, minimap, textures) {
+    const {level, players, npcs, now, playerFraction} = view;
+    const frames = [];
+    function dot(x, z, frame) {
+        const point = minimap.projectMarker(x, z, view);
+        if (!point) return;
+        const sprite = frames[frame] ??= textures.getByNameToken(`mapdots,${frame}`);
+        minimap.queueDot(sprite, point);
+    }
+
+    // pc draws once per occupied tile. tr needs the numeric
+    // definition even when the model inherits movement from a different NPC.
+    for (const pile of client.groundItems.pilesByTile.values()) {
+        const {tile} = pile[0];
+        if (tile.level === level) dot(tile.x + 0.5, tile.y + 0.5, 0);
+    }
+    for (const npc of npcs.values()) {
+        if (npc.level !== level || (npc.worldViewId ?? -1) >= 0) continue;
+        const type = client.npcEcs.npcTypeLoader?.load(npc.modelType ?? npc.type);
+        if (!type?.drawMapDot || !type.isInteractable) continue;
+        const {x, z} = actorPosition(npc, now);
+        const center = (npc.size ?? 1) / 2;
+        dot(x + center, z + center, 1);
+    }
+
+    const loader = client.cs2Types?.objTypeLoader;
+    const localTeam = minimapTeam(view.local, loader);
     const context = client.cs2Vm?.context;
     const name = actor => actor.name?.replace(/<[^>]*>/g, "").trim().toLowerCase();
     const friends = new Set(context?.friendList?.map(name));
@@ -114,23 +154,11 @@ function getMinimapDots(client, view) {
         const {x, z} = actorPosition(player, now, playerFraction);
         const username = name(player);
         const frame = username && friends.has(username) ? 3 :
-            localTeam && localTeam === player.team ? 4 :
+            localTeam && localTeam === minimapTeam(player, loader) ? 4 :
             username && friendsChat.has(username) ? 5 : username && clan.has(username) ? 6 : 2;
-        dots.push({x: x + 0.5, z: z + 0.5, frame});
+        dot(x + 0.5, z + 0.5, frame);
     }
-    for (const npc of npcEcs.actors.values()) {
-        if (npc.level !== level || (npc.worldViewId ?? -1) >= 0) continue;
-        const type = npcEcs.npcTypeLoader?.load(npc.type);
-        if (!type?.drawMapDot || !type.isInteractable) continue;
-        const {x, z} = actorPosition(npc, now);
-        const center = (npc.size ?? 1) / 2;
-        dots.push({x: x + center, z: z + center, frame: 1});
-    }
-    for (const {tile} of client.groundItems.getAllStacks()) {
-        if (tile.level !== level) continue;
-        dots.push({x: tile.x + 0.5, z: tile.y + 0.5, frame: 0});
-    }
-    return dots;
+    minimap.flushDots();
 }
 
 function getHintArrowTarget(client, view) {
@@ -144,14 +172,15 @@ function getHintArrowTarget(client, view) {
         return;
     }
     if (hintArrow.type === 1) {
-        const npc = client.npcEcs?.actors.get(hintArrow.npcId);
+        // ti follows the packet actor even if its current form suppresses its dot.
+        const npc = client.npcEcs.actors.get(hintArrow.npcId);
         if (!npc) return;
         const {x, z} = actorPosition(npc, view.now);
         const center = (npc.size ?? 1) / 2;
         return {x: x + center, z: z + center};
     }
     if (hintArrow.type === 3) {
-        if (view.local?.id === hintArrow.playerId) return view;
+        if ((view.local?.serverId ?? view.local?.id) === hintArrow.playerId) return view;
         const player = view.players?.get(hintArrow.playerId);
         if (!player) return;
         const {x, z} = actorPosition(player, view.now, view.playerFraction);
@@ -159,24 +188,16 @@ function getHintArrowTarget(client, view) {
     }
 }
 
-function drawHintArrow(textures, minimapRenderer, client, view, mask, zoom, now) {
-    if (hintArrow.type === 0 || !isHintArrowBlinkOn(now)) return;
+function drawHintArrow(textures, minimap, client, view, now) {
+    if (!hintArrow.type || !isHintArrowBlinkOn(now)) return;
     const target = getHintArrowTarget(client, view);
     if (!target) return;
-    const dx = (target.x - view.x) * 4, dy = (view.z - target.z) * 4;
-    const point = minimapRenderer.relativeToScreen(dx, dy);
-    const {centerX, centerY} = minimapRenderer;
-    if ((dx * dx + dy * dy) * zoom * zoom > 4225) {
-        const edge = textures.getByNameToken("mapedge,0");
-        const angle = Math.atan2(point.x - centerX, centerY - point.y);
-        const radius = mask.width / 2 - 25;
-        minimapRenderer.drawOverlay(edge, centerX + Math.sin(angle) * radius,
-            centerY - Math.cos(angle) * radius - 10, undefined, undefined, angle, 15, 15);
-    } else {
-        const marker = textures.getByNameToken("mapmarker,1");
-        if (marker) minimapRenderer.drawOverlay(marker, point.x, point.y, marker.width, marker.height, 0,
-            Math.floor(marker.width / 2), Math.floor(marker.height / 2));
-    }
+    // jl selects the edge arrow strictly between 65 and 300 pixels.
+    // At 300 the normal marker path also culls the target.
+    const point = minimap.projectMarker(target.x, target.z, view, 300 * 300 - 1);
+    if (!point) return;
+    if (point.distanceSquared > 65 * 65) minimap.drawEdgeArrow(textures.getByNameToken("mapedge,0"), point);
+    else minimap.drawMarker(textures.getByNameToken("mapmarker,1"), point);
 }
 
 function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}, widget, x, y, clip) {
@@ -223,28 +244,19 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
             minimapRenderer.drawLandmark(iconTex, map.x + icon.localX, map.z + icon.localY, view);
         }
     }
-    for (const dot of getMinimapDots(client, view)) {
-        minimapRenderer.queueDot(textures.getByNameToken(`mapdots,${dot.frame}`),
-            (dot.x - worldX) * 4, (worldY - dot.z) * 4);
-    }
-    minimapRenderer.flushDots();
-    if (!hidden) renderer.drawQuad(null, centerX - 1.5, centerY - 1.5, 3, 3);
-
-    drawHintArrow(textures, minimapRenderer, client, view, mask, zoom, now);
+    drawMinimapDots(client, view, minimapRenderer, textures);
+    drawHintArrow(textures, minimapRenderer, client, view, now);
 
     const destination = client.clientState.destination;
     if (destination && (destination.level ?? level) === level) {
         if (Math.floor(worldX) === destination.x && Math.floor(worldY) === destination.y) {
             client.clientState.destination = undefined;
         } else {
-            const flag = textures.getByNameToken("mapmarker,0");
-            if (flag) {
-                const point = project((destination.x + 0.5 - worldX) * 4, (worldY - destination.y - 0.5) * 4);
-                minimapRenderer.drawOverlay(flag, point.x, point.y, flag.width, flag.height, 0,
-                    Math.floor(flag.width / 2), Math.floor(flag.height / 2));
-            }
+            const point = minimapRenderer.projectMarker(destination.x + 0.5, destination.y + 0.5, view);
+            if (point) minimapRenderer.drawMarker(textures.getByNameToken("mapmarker,0"), point);
         }
     }
+    if (!hidden) minimapRenderer.drawLocalPlayer();
     renderer.setMask();
 
     if (!clickMask || !manager.isMinimapClickable()) return;
