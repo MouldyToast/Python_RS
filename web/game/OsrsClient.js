@@ -1604,10 +1604,18 @@ export class OsrsClient {
         const previous = this.activeWorldEntityIds;
         if (oldCount > previous.length) throw new RangeError("Invalid WORLDENTITY_INFO old count");
         if (buildBase) this.worldViewManager.rootBase = buildBase;
+        // The relay has already rebuilt returning decks. Protect their new
+        // views before a ready replacement or timeout can retire the old ID.
+        for (const spawn of newSpawns) this.replacedWorldEntities.delete(spawn.entityIndex);
         this.finishReplacedWorldEntities();
         const despawn = id => {
             if (this.clientState.cameraTarget?.worldViewId === id) this.clientState.cameraTarget = undefined;
             if (this.clientState.helmHeading?.id === id) this.clientState.helmHeading = undefined;
+            // A slot can also be removed and reused in this same update.
+            if (newSpawns.some(spawn => spawn.entityIndex === id)) {
+                this.despawnWorldEntity(id, {keepView: true});
+                return;
+            }
             const replacements = this.replacementsFor(id, newSpawns);
             if (replacements.length) this.replacedWorldEntities.set(id, {replacements, until: Date.now() + 5000});
             else this.despawnWorldEntity(id);
@@ -1637,7 +1645,6 @@ export class OsrsClient {
         }
 
         for (const spawn of newSpawns) {
-            this.replacedWorldEntities.delete(spawn.entityIndex);
             const entity = this.worldViewManager.getWorldEntity(spawn.entityIndex);
             if (entity) {
                 entity.drawMode = spawn.drawMode;
@@ -1673,12 +1680,12 @@ export class OsrsClient {
         }
     }
 
-    despawnWorldEntity(entityIndex) {
+    despawnWorldEntity(entityIndex, {keepView = false} = {}) {
         this.interactionModes.reset(entityIndex);
         this.clearWorldViewNpcs(entityIndex);
         this.clientState.gfxManager.clearWorldView(entityIndex);
-        this.worldRenderer?.clearWorldEntityLocs(entityIndex);
-        this.worldViewManager.removeWorldView(entityIndex);
+        this.worldRenderer?.clearWorldEntityLocs(entityIndex, {keepView});
+        if (!keepView) this.worldViewManager.removeWorldView(entityIndex);
     }
 
     clearWorldViewNpcs(view) {

@@ -410,12 +410,33 @@ a deck. [OsrsClient](../web/game/OsrsClient.js) matches REBUILD_WORLDENTITY
 to the position stream and records the active plane from the deck NPC packet.
 Use the type's base plane until the first such packet.
 
+On boarding, [the server](../net/worldentity_info.py) sends just the
+rider’s boat and reseeds that player’s list. A nearby boat can return on
+the next tick. The relay delivers its rebuild **before** WORLDENTITY_INFO.
+The client cancels pending removal for every returning ID before checking
+whether a replacement mesh is ready or the five-second wait has expired.
+Otherwise the second player to board can lose the first boat in both views.
+
+If one update removes and reuses a slot, clear the old interactions,
+effects, NPCs and scenery while keeping the new view and its mesh load.
+For a genuine nearby replacement with a different ID, retain the old
+3D mesh until the new mesh is ready or the wait expires. This keeps the
+grace period from [TSPS](https://github.com/RSPSApp/tsps/blob/210563cfd2e47e345155db8ef2c67bcd3c8bb562/client/game/OsrsClient.ts#L9383-L9507)
+and moves cancellation ahead of cleanup for the relay’s packet order.
+
 [The widget](../web/widgets/gl/widgetsGl/renderWidgetTree.js) reads interpolated
 positions in current packet order. A missing position or definition skips
 that view. A missing sprite delays only its hull. The active list retires
 old markers immediately, independent of the 3D mesh replacement grace period.
 Each scene frame updates moving ships and nested actors even when the
 observer stands still on shore.
+
+To [check boarding](../tests/minimap-worlds.test.mjs), board a raft and
+a sloop four tiles apart in both orders. Check both viewpoints with the
+second mesh ready before the other boat returns and with loading delayed.
+Both decks and both minimap hulls should appear after re-entry. At a shared
+berth, the minimap can hide an overlapping mode-1 hull. It should become
+visible as soon as the boats separate, without a rebuild.
 
 [Deck projection](../web/widgets/gl/minimapWorlds.js) follows `client.da`,
 `class374.method9531`, `class476.method11430` and `class539.method12821`.

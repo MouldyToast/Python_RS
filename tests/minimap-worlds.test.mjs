@@ -5,6 +5,7 @@ import { handleInboundSync } from "../web/network/serverConnection/handlers/inbo
 import { sailingCameraTarget } from "../web/render/render/worldEntityMotion.js";
 import { updateCameraFollow } from "../web/render/render/camera2.js";
 import { getUiRenderMetrics, setOsrsInterfaceScalingPercent } from "../web/ui/UiScale.js";
+import { WebGLOsrsRenderer } from "../web/render/WebGLOsrsRenderer.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { handleTileClick } from "../web/game/sailing/HelmSteering.js";
 import { npcActorId } from "../web/game/ecs/NpcEcs.js";
@@ -251,4 +252,80 @@ test("239 local-player offset at the helm across all zooms, UI percentages and d
     // Java class476 projection, client.method1905 and method2023, then
     // physical pixel alignment (logical * percent * density + 50) / 100.
     assert.equal(crc32(bytes), 1974268974);
+});
+
+test("boarding either boat preserves the nearby deck rebuilt before the observer ADD", () => {
+    const sloop = {...raft, baseYOffset: 0, boundsY: -256, boundsWidth: 384, boundsHeight: 1280, spriteId: 7290};
+    for (const [first, second] of [[1, 3], [3, 1]]) for (const ready of [true, false]) {
+        const {client, view, draw} = widget();
+        const other = 7, own = 3;
+        const worlds = client.worldViewManager;
+        client.worldEntityTypeLoader = {load: id => id === 1 ? raft : sloop};
+        const overlays = new Map([[other, {}]]);
+        client.worldRenderer = {
+            getOverlayMapForEntity: id => overlays.get(id),
+            clearWorldEntityLocs: id => overlays.delete(id),
+        };
+        const rebuild = (entityIndex, configId) => client.handleRebuildWorldEntity({
+            entityIndex, configId, baseX: 6400 + entityIndex * 8, baseY: 32, sizeX: 1, sizeZ: configId === 1 ? 1 : 2,
+        });
+        rebuild(other, first);
+        rebuild(own, second);
+        view.local = {id: 1, worldViewId: own, x: 6427, z: 35, level: 1};
+        const update = (count, newSpawns) => client.handleWorldEntityInfo({oldCount: count,
+            oldUpdates: Array.from({length: count}, () => ({updateType: 1})), newSpawns});
+        // Embark replaces the observer list with just the rider's boat for one tick.
+        update(0, [{entityIndex: own, drawMode: 2, position: {...position, x: position.x + 512}}]);
+        assert.equal(draw().length, 1);
+        assert.ok(overlays.has(other));
+        if (ready) overlays.set(own, {});
+        rebuild(other, first);
+        const rebuilt = worlds.getWorldView(other);
+        update(1, [{entityIndex: other, drawMode: 1, position}]);
+        overlays.set(own, {});
+        update(2, []);
+        assert.equal(worlds.getWorldView(other), rebuilt);
+        assert.ok(overlays.has(other));
+        assert.deepEqual(client.activeWorldEntityIds, [own, other]);
+        assert.equal(draw().filter(([kind]) => kind === "ship").length, 2);
+    }
+});
+
+test("an expired replacement discards only the deck that did not return", () => {
+    const {client, worlds} = setup();
+    const spawn = entityIndex => ({entityIndex, drawMode: 1, position});
+    worlds.createWorldView({entityIndex: 8, sizeX: 1, sizeZ: 1});
+    client.handleWorldEntityInfo({oldCount: 1, oldUpdates: [{updateType: 1}], newSpawns: [spawn(8)]});
+    client.handleWorldEntityInfo({oldCount: 0, oldUpdates: [], newSpawns: [spawn(3)]});
+    for (const pending of client.replacedWorldEntities.values()) pending.until = 0;
+    client.handleRebuildWorldEntity({entityIndex: 7, sizeX: 1, sizeZ: 1, configId: 1});
+    client.handleWorldEntityInfo({oldCount: 1, oldUpdates: [{updateType: 1}], newSpawns: [spawn(7)]});
+    assert.ok(worlds.getWorldEntity(7)?.hasPosition);
+    assert.equal(worlds.getWorldEntity(8), undefined);
+    assert.equal(client.replacedWorldEntities.size, 0);
+});
+
+test("a removed slot reused in the same update keeps its new deck", () => {
+    for (const ids of [[7], [7, 3]]) {
+        const {client, worlds} = setup();
+        const overlay = {controller: new AbortController()};
+        const renderer = client.worldRenderer = Object.assign(Object.create(WebGLOsrsRenderer.prototype), {
+            osrsClient: client, worldEntityOverlays: new Map([[7, overlay]]),
+            worldEntityLocs: new Map([[7, {locAnimTimers: new Map()}]]),
+        });
+        client.interactionModes.set(7, 2, 1);
+        client.clientState.gfxManager.world.add({worldViewId: 7});
+        client.handleRebuildWorldEntity({entityIndex: 7, sizeX: 1, sizeZ: 2, configId: 3});
+        const rebuilt = worlds.getWorldView(7);
+        client.handleWorldEntityInfo({oldCount: 1, oldUpdates: [{updateType: 0}],
+            newSpawns: ids.map(entityIndex => ({entityIndex, drawMode: 1, position}))});
+        assert.equal(worlds.getWorldView(7), rebuilt);
+        assert.equal(worlds.getWorldEntity(7).configId, 3);
+        assert.equal(renderer.worldEntityOverlays.get(7), overlay);
+        assert.equal(overlay.controller.signal.aborted, false);
+        assert.equal(renderer.worldEntityLocs.has(7), false);
+        assert.equal(client.interactionModes.worlds.has(7), false);
+        assert.equal(client.clientState.gfxManager.world.size, 0);
+        assert.equal(client.replacedWorldEntities.size, 0);
+    }
 });

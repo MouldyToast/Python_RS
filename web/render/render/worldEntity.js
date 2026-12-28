@@ -37,9 +37,9 @@ export function applyWorldEntityLoc(host, entityIndex, type, payload, receivedAt
     }
 }
 
-export function clearWorldEntityLocs(host, entityIndex) {
+export function clearWorldEntityLocs(host, entityIndex, {keepView = false} = {}) {
     const deck = host.worldEntityLocs.get(entityIndex);
-    clearWorldEntity(host, entityIndex);
+    if (!keepView) clearWorldEntity(host, entityIndex);
     if (!deck) return;
     clearTimeout(deck.pendingLocReloadFlushTimer);
     for (const timer of deck.locAnimTimers.values()) clearTimeout(timer);

@@ -138,8 +138,8 @@ export class WebGLOsrsRenderer extends GameRenderer {
         scheduleWorldEntityLocRebuild(this, entityIndex);
     }
 
-    clearWorldEntityLocs(entityIndex) {
-        clearWorldEntityLocs(this, entityIndex);
+    clearWorldEntityLocs(entityIndex, options) {
+        clearWorldEntityLocs(this, entityIndex, options);
     }
 
     clearSceneFrame() {
