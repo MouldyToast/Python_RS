@@ -8,8 +8,8 @@ from config import CURRENT_REVISION
 from net import client_encoders
 from net.crypto import PUBLIC_EXPONENT, IsaacRandom, XTEA_DELTA, XTEA_MASK, XTEA_ROUNDS
 from net.packet_framing import JagBuf, PacketWriter, PROTOCOL_CAPACITY, VAR_BYTE, VAR_SHORT
-from net.messages import MoveGameClick
-from net.protocol import encode_game_click
+from net.messages import MoveGameClick, MoveMinimapClick
+from net.protocol import encode_game_click, encode_minimap_click
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.rebuild import decode_login
 from net.worldentity_codecs import encode_world_entity_option
@@ -142,6 +142,11 @@ class NativeClientR243:
         if not (0 <= x < 16384 and 0 <= z < 16384):
             raise ValueError("Movement target is outside the native coordinate range")
         packet, payload = encode_game_click(MoveGameClick(x, z, int(ctrl)))
+        self._writer.write(self._outbound.send_raw(packet, payload))
+        await self._writer.drain()
+
+    async def move_minimapclick(self, x, z, keys, dx, dy, yaw, fine_x, fine_y):
+        packet, payload = encode_minimap_click(MoveMinimapClick(x, z, keys), dx, dy, yaw, fine_x, fine_y)
         self._writer.write(self._outbound.send_raw(packet, payload))
         await self._writer.drain()
 

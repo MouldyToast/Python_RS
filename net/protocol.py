@@ -42,12 +42,29 @@ def decode_movement(message_type, payload: bytes) -> MoveGameClick | MoveMinimap
     return message_type(buf.g2(), buf.g2_alt3(), buf.g1_alt1())
 
 
-def encode_game_click(message: MoveGameClick):
+def _movement_prefix(message: MoveGameClick | MoveMinimapClick):
     buf = JagBuf(capacity=5)
     buf.p2(message.x)
     buf.p2_alt3(message.z)
     buf.p1_alt1(message.key_combination)
-    return ClientProt.MOVE_GAMECLICK, buf.to_bytes()
+    return buf.to_bytes()
+
+
+def encode_game_click(message: MoveGameClick):
+    return ClientProt.MOVE_GAMECLICK, _movement_prefix(message)
+
+
+def encode_minimap_click(message: MoveMinimapClick, dx, dy, yaw, fine_x, fine_y):
+    # Revision 243 movement prefix, followed by the 13-byte minimap report.
+    tail = JagBuf(capacity=13)
+    tail.p1(dx & 255)
+    tail.p1(dy & 255)
+    tail.p2(yaw)
+    tail.p4(0x39000059)
+    tail.p2(fine_x)
+    tail.p2(fine_y)
+    tail.p1(63)
+    return ClientProt.MOVE_MINIMAPCLICK, _movement_prefix(message) + tail.to_bytes()
 
 
 def encode_if_open_sub(interface_id: int, dest_interface: int, dest_component: int, sub_type: int):

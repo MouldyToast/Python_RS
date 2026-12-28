@@ -52,6 +52,8 @@ export function minimapWorlds(client, view) {
     const result = {...view, decks};
     if (local) {
         const {x, z} = actorPosition(view.local, view.now, view.playerFraction);
+        result.localFineX = Math.floor((x + 0.5 - local.view.baseX) * 128);
+        result.localFineY = Math.floor((z + 0.5 - local.view.baseY) * 128);
         Object.assign(result, local.project(x + 0.5, z + 0.5));
     }
     if (checkOverlap) hideOverlaps(client, result, local);

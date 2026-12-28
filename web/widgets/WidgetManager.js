@@ -96,7 +96,6 @@ export class WidgetManager {
         this.minimapState = 0;
         this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets = new Set();
-        this.lastMinimapWidget = undefined;
     }
 
     setHidden(widget, hidden) {
@@ -129,24 +128,6 @@ export class WidgetManager {
         if (spriteAngle === (widget.spriteAngle ?? 0)) return;
         widget.spriteAngle = spriteAngle;
         this.invalidateWidgetRect(widget);
-    }
-
-    updateMinimap(signature, nowMs, refreshMs, dots, dotsMs) {
-        const widget = this.minimapWidget;
-        if (!widget || !this.isMinimapMapVisible() || this.isEffectivelyHidden(widget.uid)) {
-            this.lastMinimapWidget = undefined;
-            return Infinity;
-        }
-        if (widget === this.lastMinimapWidget && signature === this.lastMinimapSignature) {
-            const deadline = this.lastMinimapRedrawMs + (dots === this.lastMinimapDots ? refreshMs : dotsMs);
-            if (nowMs < deadline) return deadline;
-        }
-        this.lastMinimapSignature = signature;
-        this.lastMinimapDots = dots;
-        this.lastMinimapWidget = widget;
-        this.lastMinimapRedrawMs = nowMs;
-        this.invalidateWidgetRect(widget);
-        return nowMs + refreshMs;
     }
 
     async setRootInterface(groupId, runOnLoad = true, transfers) {

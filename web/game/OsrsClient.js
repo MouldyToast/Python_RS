@@ -409,8 +409,8 @@ export class OsrsClient {
         this.onMinimapRender?.();
     }
 
-    applyMinimapWheelZoom(deltaY) {
-        this.setMinimapZoom((this.minimapZoom ?? 4) - Math.sign(deltaY) * 0.25);
+    applyMinimapWheelZoom(notches) {
+        this.setMinimapZoom((this.minimapZoom ?? 4) - notches * 0.25);
     }
 
     async initCache(manifest, worker, {renderer, showPhase, prepareWidgets, loadedCache} = {}) {

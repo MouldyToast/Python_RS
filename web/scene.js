@@ -980,7 +980,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const minimapPosition = projection
             ? {x: Math.round(projection.x) / 128 - 0.5, z: Math.round(projection.z) / 128 - 0.5}
             : position;
-        publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
+        const presentMinimap = () => publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
             players, npcs, now, instanceHost.instanceTerrain?.minimapMap, local);
         const y = groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
         // Grounding and projection use the player's actual drawn position.
@@ -1001,6 +1001,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             renderer.osrsClient.sceneGeometry = undefined;
             renderer.osrsClient.runMouseFollowingTimers();
             if (renderer.worldImageMasked) maskWorldImage(gl);
+            presentMinimap();
             return;
         }
         gl.enable(gl.DEPTH_TEST);
@@ -1267,6 +1268,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             combatOverlay.flush(program, canvas.width, canvas.height);
         });
         if (renderer.worldImageMasked) maskWorldImage(gl);
+        presentMinimap();
         globalThis.sceneProbe?.draw(mapManager, squareReady, false, renderer.worldImageMasked, instanceHost.instance, level, controls, position);
     }
 

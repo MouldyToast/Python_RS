@@ -35,5 +35,5 @@ export function publishMinimapView(renderer, squares, position, level, angle, pl
     const hidden = Boolean(local.hidden);
     renderer.minimapView = {x, z, level, angle, hidden, maps, instanceMap, players, npcs, local, now,
         playerFraction: local.renderState?.fraction};
-    client.onMinimapRender?.();
+    client.onMinimapRender?.("frame");
 }

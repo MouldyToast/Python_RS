@@ -292,6 +292,7 @@ function drawHelm(client, minimap, textures, now) {
 }
 
 function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}, widget, x, y, clip) {
+    minimapRenderer.clickGeometry = client.minimapGeometry = undefined;
     const scene = client.renderer?.minimapView;
     const spriteOptions = {
         borderType: widget.borderType | 0, shadowColor: (widget.graphicShadow ?? widget.shadowColor) | 0,
@@ -308,15 +309,11 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     }
     const clickMask = widget.spriteId2 >= 0 && widget.spriteId2 !== widget.spriteId
         ? getMinimapMask(textures, widget.spriteId2, widget, x, y, spriteOptions) : mask;
-    if (!clickMask) return;
     const view = minimapWorlds(client, scene);
     const {x: worldX, z: worldY, level, angle, maps, hidden} = scene;
     const zoom = (client.minimapZoom ?? 4) / 4;
     minimapRenderer.begin(mask, angle, zoom);
-    const {centerX, centerY} = minimapRenderer;
-    const project = (relX, relY) => minimapRenderer.relativeToScreen(relX, relY);
-    client.minimapGeometry = createMinimapGeometry({plane: level, scale: 1, worldX, worldY,
-        centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
+    client.minimapGeometry = createMinimapGeometry(view, minimapRenderer, widget, x, y, client.clientState);
 
     for (const map of maps) {
         const size = map.size ?? 64;
@@ -346,20 +343,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     renderer.setMask();
 
     if (!clickMask || !manager.isMinimapClickable()) return;
-    const clickCenterX = clickMask.x + clickMask.width / 2;
-    const clickCenterY = clickMask.y + clickMask.height / 2;
-    const cos = Math.cos(angle), sin = Math.sin(angle);
-    const contains = (px, py) => px >= clip.x0 && px < clip.x1 && py >= clip.y0 && py < clip.y1 &&
-        containsMinimapPoint(clickMask, px, py);
-    minimapRenderer.clickGeometry = {
-        centerX: clickCenterX, centerY: clickCenterY, contains,
-        tileAt(px, py) {
-            if (!contains(px, py)) return;
-            const dx = px - clickCenterX, dy = py - clickCenterY;
-            return {x: Math.floor(worldX + (dx * cos + dy * sin) / (4 * zoom)),
-                y: Math.floor(worldY - (-dx * sin + dy * cos) / (4 * zoom))};
-        },
-    };
+    minimapRenderer.clickGeometry = client.minimapGeometry.clicks(clickMask, clip);
 }
 
 export function renderWidgetTreeGL(renderer, root, options) {

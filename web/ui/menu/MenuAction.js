@@ -37,7 +37,7 @@ export function menuAction(entry, {client, socket}, ctrl) {
     switch (entry.opcode) {
         case MenuOpcode.WalkHere:
             if (handleTileClick(client, socket, entry.tile, entry.seaPoint)) return;
-            sendWalk(socket, entry.tile, ctrl);
+            sendWalk(socket, entry.tile, ctrl, entry.minimap);
             client.clientState.destination = entry.tile;
             client.onMinimapRender?.();
             break;

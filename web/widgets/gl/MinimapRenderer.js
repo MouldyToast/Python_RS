@@ -91,8 +91,6 @@ export class MinimapRenderer {
         this.centerY = mask.y + mask.height / 2;
         this.markerX = mask.x + (mask.width >> 1);
         this.markerY = mask.y + (mask.height >> 1);
-        this.cos = Math.cos(angle);
-        this.sin = Math.sin(angle);
         // Landmarks also need the scenery rotation on floors with no scenery.
         this.yaw = Math.round(angle * 8192 / Math.PI) & 16383;
         const yaw = this.yaw * Math.PI / 8192;
@@ -103,14 +101,6 @@ export class MinimapRenderer {
         this.dotLength = 0;
         this.zoom = zoom;
         this.renderer.setMask(mask);
-    }
-
-    relativeToScreen(relX, relY) {
-        const {centerX, centerY, cos, sin, zoom} = this;
-        return {
-            x: centerX + (relX * cos - relY * sin) * zoom,
-            y: centerY + (relX * sin + relY * cos) * zoom,
-        };
     }
 
     visible(dx, dy, size) {

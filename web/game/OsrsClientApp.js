@@ -53,7 +53,7 @@ const osrsClient = new OsrsClient(undefined, {
     getOpenMenu: () => widgetsOverlay?.menu,
     onWidgetRootChanged: updateWidgetsOverlay,
     onWidgetRender: updateWidgetsOverlay,
-    onMinimapRender: force => widgetsOverlay?.requestMinimapRender(force),
+    onMinimapRender: reason => widgetsOverlay?.requestMinimapRender(reason),
 });
 const renderer = osrsClient.worldRenderer;
 const { canvas } = renderer;

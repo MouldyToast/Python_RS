@@ -1,6 +1,8 @@
 import { getWidgetInputHits } from "./input/widgetInputSetup.js";
 import { WORLD_MAP_GROUP_ID } from "../worldMap/WorldMapController.js";
 import { finishWorldMapClick, handleWorldMapDragInput } from "../worldMap/WorldMapInput.js";
+import { INTERACTION_WORLD_ROOT, TileInteractionMode } from "../InteractionModes.js";
+import { sendHelmHeading } from "../sailing/HelmSteering.js";
 import { menuAction } from "../../ui/menu/MenuAction.js";
 import { MenuOpcode } from "../../ui/menu/MenuState.js";
 import { processWidgetMinimapWheelInput } from "./input/widgetMinimapWheelInput.js";
@@ -112,7 +114,9 @@ export class WidgetInputController {
         };
         overlay.canvas.addEventListener("pointerdown", event => {
             interaction.suppressClick = false;
-            if (event.button === 1 && !overlay.menu && overlay.minimap?.clickGeometry?.contains(...point(event))) {
+            const map = !overlay.menu && overlay.minimap?.clickGeometry;
+            const press = map && manager().isMinimapClickable() && point(event);
+            if (event.button === 2 && press && map.contains(...press)) {
                 client.setMinimapZoom(4);
                 return;
             }
@@ -147,12 +151,19 @@ export class WidgetInputController {
             }
             const hasWidgetAction = findWidgetAtPoint(overlay, event, node =>
                 node.actions?.some(Boolean) || node.onClick || node.onMouseRepeat);
-            const tile = !hasWidgetAction && overlay.minimap?.clickGeometry?.tileAt(...point(event));
-            if (tile && tile.x >= 0 && tile.x < 16384 && tile.y >= 0 && tile.y < 16384) {
+            if (!hasWidgetAction && press && map.contains(...press)) {
                 const socket = getSocket();
-                if (socket?.readyState === WebSocket.OPEN) {
-                    menuAction({opcode: MenuOpcode.WalkHere, tile}, {client, socket}, event.ctrlKey);
-                    interaction.suppressClick = true;
+                if (socket?.readyState !== WebSocket.OPEN) return;
+                interaction.suppressClick = true;
+                const [x, y] = press;
+                if (client.interactionModes?.tileMode(INTERACTION_WORLD_ROOT) === TileInteractionMode.Heading) {
+                    sendHelmHeading(client, socket, map.headingAt(x, y));
+                } else {
+                    const tile = map.tileAt(x, y);
+                    if (tile.x >= 0 && tile.x < 16384 && tile.y >= 0 && tile.y < 16384) {
+                        const minimap = map.telemetry(x, y, event.shiftKey);
+                        menuAction({opcode: MenuOpcode.WalkHere, tile, minimap}, {client, socket}, event.ctrlKey);
+                    }
                 }
                 return;
             }
@@ -237,7 +248,7 @@ export class WidgetInputController {
                 overlay.requestRender();
                 return;
             }
-            if (processWidgetMinimapWheelInput(client, overlay, event, x, y)) return;
+            if (processWidgetMinimapWheelInput(client, overlay, event, x, y, notches)) return;
             const {blocked, listeners} = getWidgetScrollWheelInput(client, getWidgetInputHits(overlay), x, y);
             if (!blocked) return;
             event.preventDefault();

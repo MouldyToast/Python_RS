@@ -15,7 +15,7 @@ function world() {
     return client.renderer;
 }
 
-test("landmarks use RuneLite rounding while clicks stay fractional across a square boundary", () => {
+test("landmarks, overlays and clicks round separately across a fractional square crossing", () => {
     const host = world(), client = host.osrsClient;
     const calls = [];
     const renderer = {clip() {}, setMask() {}, drawQuad(...args) { calls.push(args); }};
@@ -28,7 +28,6 @@ test("landmarks use RuneLite rounding while clicks stay fractional across a squa
     const square = {x: 3200, z: 3200};
     const squares = new Map([["50,50", square]]);
     host.registerMinimapData(square, {minimapIcons: [[], [{localX: 63, localY: 25, spriteId: 77}]]});
-    const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
     // Signed 16.16 sine and cosine from the reference's 14-bit yaw table.
     const turns = [[0, 0, 65536], [0.41, 26120, 60105], [Math.PI / 2, 65536, 0], [-0.93, -52534, 39180]];
     for (const [angle, sin, cos] of turns) for (let zoom = 2; zoom <= 8; zoom += 0.25) {
@@ -47,12 +46,17 @@ test("landmarks use RuneLite rounding while clicks stay fractional across a squa
             assert.equal(x, 57 + Math.floor((east * cos + north * sin) / 65536));
             assert.equal(y, 57 - Math.floor((north * cos - east * sin) / 65536));
 
-            // Clicks retain the continuous projection even between two terrain grid positions.
+            // Perspective shifts signed Y, then clicks rotate integer screen pixels back.
             const [px, py] = client.minimapGeometry.worldToMinimap(3263.5, 3225.5);
-            const dx = -step * zoom / 128, dy = step * zoom / 256;
-            close(px, 64 + dx * Math.cos(angle) - dy * Math.sin(angle));
-            close(py, 64 + dx * Math.sin(angle) + dy * Math.cos(angle));
-            assert.deepEqual(minimapRenderer.clickGeometry.tileAt(px, py), {x: 3263, y: 3225});
+            assert.equal(px, x + 7);
+            assert.equal(py, 64 + Math.floor((east * sin - north * cos) / 65536));
+            const u = Math.floor(((px - 64) * cos + (py - 64) * sin) / 65536);
+            const v = Math.floor(((py - 64) * cos - (px - 64) * sin) / 65536);
+            assert.deepEqual(minimapRenderer.clickGeometry.tileAt(px, py), {
+                x: 3263 + Math.floor((64 + step + Math.trunc(u * 128 / zoom)) / 128),
+                y: 3225 + Math.floor((64 + Math.floor(step / 2) - Math.trunc(v * 128 / zoom)) / 128),
+            });
+            assert.equal(host.minimapView.z, 3225.5 + step / 256);
         }
     }
 });

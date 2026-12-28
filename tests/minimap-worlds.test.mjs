@@ -6,7 +6,6 @@ import { handleTileClick } from "../web/game/sailing/HelmSteering.js";
 import { npcActorId } from "../web/game/ecs/NpcEcs.js";
 import { setHintArrowTile, setHintArrowPlayer, setHintArrowNpc, clearHintArrow } from "../web/game/HintArrow.js";
 import { minimapWorlds, deckProjection } from "../web/widgets/gl/minimapWorlds.js";
-import { minimapSignature } from "../web/widgets/gl/minimapSignature.js";
 import { MinimapRenderer } from "../web/widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../web/widgets/gl/widgetsGl/renderWidgetTree.js";
 
@@ -55,9 +54,9 @@ test("revision 239 float transform over every heading matches the Java fine-coor
 
 test("rider transform is draw-only and moving, replacing and removing a ship retire old dots", () => {
     const {client, view, worlds, entity} = setup();
-    const before = minimapSignature(client, view);
+    const before = minimapWorlds(client, view).decks.get(7).project(6458, 36);
     entity.position.orientation = 512;
-    assert.notEqual(minimapSignature(client, view), before);
+    assert.notDeepEqual(minimapWorlds(client, view).decks.get(7).project(6458, 36), before);
     view.local = {x: 6458.25, z: 36.125, onWorldEntity: true, level: 1};
     const original = structuredClone(view);
     const drawn = minimapWorlds(client, view);

@@ -28,6 +28,7 @@ export class GroundMarkerPlugin extends Plugin {
         this.sharingManager = new GroundMarkerSharingManager(this);
         this.overlays = [new GroundMarkerOverlay(this), new GroundMarkerMinimapOverlay(this)];
         this.points = [];
+        this.deckPoints = new WeakMap();
     }
 
     getClient() { return this.client; }
@@ -47,6 +48,7 @@ export class GroundMarkerPlugin extends Plugin {
 
     shutDown() {
         this.points = [];
+        this.deckPoints = new WeakMap();
         this.sceneKey = undefined;
         this.sceneTemplates = undefined;
         this.client.onWidgetRender?.();
@@ -61,7 +63,8 @@ export class GroundMarkerPlugin extends Plugin {
         if (event.getGroup() === GROUP) this.client.onWidgetRender?.();
     }
 
-    instanceScene() {
+    instanceScene(view) {
+        if (view) return {baseX: view.baseX, baseY: view.baseY, templates: view.templateChunks};
         const {baseX, baseY, inInstance, instanceTemplateChunks} = this.client.clientState;
         return {baseX, baseY, templates: inInstance ? instanceTemplateChunks : null};
     }
@@ -93,18 +96,31 @@ export class GroundMarkerPlugin extends Plugin {
         const scene = this.instanceScene();
         this.sceneKey = this.currentSceneKey(scene);
         this.sceneTemplates = scene.templates;
-        this.points = [];
-        if (this.sceneKey) {
-            for (const regionId of this.getMapRegions()) {
-                for (const point of this.getPoints(regionId)) {
-                    const template = fromRegion(point.regionId, point.regionX, point.regionY, point.z);
-                    for (const worldPoint of toLocalInstance(scene, template)) {
-                        this.points.push({worldPoint, color: point.color, label: point.label});
-                    }
+        this.deckPoints = new WeakMap();
+        this.points = this.sceneKey ? this.translatePoints(scene, this.getMapRegions()) : [];
+        this.client.onWidgetRender?.();
+    }
+
+    // REBUILD_WORLDENTITY replaces the view object, even for a reused id.
+    pointsForDeck(view) {
+        if (!this.deckPoints.has(view)) {
+            const scene = this.instanceScene(view);
+            this.deckPoints.set(view, this.translatePoints(scene, view.mapRegions ?? sceneRegionIds(scene)));
+        }
+        return this.deckPoints.get(view);
+    }
+
+    translatePoints(scene, regions) {
+        const points = [];
+        for (const regionId of regions) {
+            for (const point of this.getPoints(regionId)) {
+                const template = fromRegion(point.regionId, point.regionX, point.regionY, point.z);
+                for (const worldPoint of toLocalInstance(scene, template)) {
+                    points.push({worldPoint, color: point.color, label: point.label});
                 }
             }
         }
-        this.client.onWidgetRender?.();
+        return points;
     }
 
     transformMenuEntries(entries, context) {
@@ -114,8 +130,10 @@ export class GroundMarkerPlugin extends Plugin {
         const index = entries.findIndex(entry => entry.option === "Walk here" && entry.tile);
         if (index < 0) return entries;
         const tile = entries[index].tile;
-        const worldPoint = fromLocalInstance(this.instanceScene(), {x: tile.x, y: tile.y,
-            plane: this.playerPlane()});
+        const deck = tile.worldViewId >= 0 ? this.client.worldViewManager.getWorldView(tile.worldViewId) : undefined;
+        if (tile.worldViewId >= 0 && !deck) return entries;
+        const worldPoint = fromLocalInstance(this.instanceScene(deck), {x: tile.x, y: tile.y,
+            plane: tile.level ?? deck?.level ?? this.playerPlane()});
         const point = this.toPoint(worldPoint);
         const regionPoints = this.getPoints(point.regionId);
         const existing = regionPoints.find(saved => samePoint(saved, point));

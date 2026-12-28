@@ -4,8 +4,8 @@
 sprites into one north-up surface at the selected zoom. It rotates and masks
 the result, then draws landmark icons, dots and markers. The surface and
 markers use the revision 239 zoom-enabled client's fixed-point rotation.
-Only the draw coordinates are quantised. Player motion, camera and click
-geometry retain their fractional coordinates.
+Player motion and camera retain fractional coordinates. The minimap rounds
+sprite, pointer and plugin coordinates at their respective projection steps.
 
 ## From scene to widget
 
@@ -76,7 +76,7 @@ The reference is the right-hand zoom-enabled renderer in
 Integer tile edges can move relative to the continuous camera projection.
 Over 145 positions at each zoom, using X = 3222.5 + 13i/128 and Z = 3196.5 − i/18,
 the player's tile corner differed by at most 1.89 logical pixels in Euclidean
-distance before rotation. The click transformation stays continuous.
+distance before rotation. Clicks use the fine focus described below.
 
 ## Zoom-aware walls
 
@@ -282,8 +282,8 @@ the supplied client's `pm` → `ib` → `qr` → `bu.ap` (`class52.method1064`) 
    dimensions. The widget mask remains active, including near the rim.
 
 Landmarks share this projection with the live markers below. They can step
-relative to the terrain during movement. Clicks still target the continuous
-world position under the pointer. Widget multisampling stays disabled.
+relative to the terrain during movement. Click conversion uses its own integer
+rotation and zoom calculation. Widget multisampling stays disabled.
 
 ### Landmark verification
 
@@ -301,7 +301,7 @@ each zoom with the first crop at that scale. All 22,575 frames matched across
 These are renderer inputs. The live viewport can cap the requested scale.
 
 [Projection checks](../tests/minimap-dot-alignment.test.mjs) cover the full UI
-percentage range, signed rotation, culling, square crossings, click inversion,
+percentage range, signed rotation, culling, square crossings, click conversion,
 floors and instance refresh. [WebGL checks](../tests/test_web_minimap_icons.py)
 exercise the real cache sprite at nine scales and all zooms, including
 half-pixel ties. [Loading checks](../tests/minimap-icon-warm.test.mjs) cover
@@ -414,8 +414,8 @@ Use the type's base plane until the first such packet.
 positions in current packet order. A missing position or definition skips
 that view. A missing sprite delays only its hull. The active list retires
 old markers immediately, independent of the 3D mesh replacement grace period.
-The [redraw signature](../web/widgets/gl/minimapSignature.js) includes moving
-ships and nested actors even when the observer stands still on shore.
+Each scene frame updates moving ships and nested actors even when the
+observer stands still on shore.
 
 [Deck projection](../web/widgets/gl/minimapWorlds.js) follows `client.da`,
 `class374.method9531`, `class476.method11430` and `class539.method12821`.
@@ -428,8 +428,8 @@ Applying float rounding to absolute world coordinates can lose a fine unit.
 Only then apply the shared marker zoom and rotation.
 
 The minimap centres on the projected rider while aboard. The scene's
-fractional camera, the 3D deck matrix and the original click geometry stay
-independent. Deck item dots use the south-west corner, while root items use
+fractional camera and the 3D deck matrix stay independent of the minimap
+projection. Deck item dots use the south-west corner, while root items use
 the tile centre. NPC hints search the root slot and then the scoped slots.
 Tile hints resolve the deck before applying the sub-tile offset. The
 reference treats a walk flag separately. It stores build-local tiles and
@@ -462,7 +462,7 @@ heading using mapmarker frames 2 and 3 before the local white square.
 Quantise the preview to sixteen headings relative to the camera and place
 the frame 30 pixels from the centre. [HelmSteering](../web/game/sailing/HelmSteering.js)
 records the direction actually sent for 30 client cycles (600 ms).
-No steering packet, click conversion or plugin behaviour changes here.
+Minimap presses use the pointer heading calculation below.
 
 The browser integration was cross-checked against
 [TSPS main at 3f316786424b271ef7567a600aad824663abab54](https://github.com/RSPSApp/tsps/tree/3f316786424b271ef7567a600aad824663abab54/client).
@@ -548,6 +548,128 @@ hardware GPU result.
 The companion reports are `Minimap-WebGL-comparison.html`, `Minimap-rasterisation.html`,
 `Minimap-motion.html`, `Minimap-walls.html` and `Minimap-detail.html`. They are separate
 captures. The measurements above can be repeated without committing those files.
+
+## Minimap clicks, plugin outlines and redraws
+
+### From a press to a route
+
+[Widget input](../web/game/widgets/WidgetInputController.js) uses the canvas
+offset and CSS scale from [UiScale](../web/ui/UiScale.js). Widget actions and
+open menus take precedence. In states 0 and 3, count whole wheel notches over
+the widget rectangle when zoom is enabled. Subtract 0.25 px/tile per notch
+and clamp to 2–8. Right-click inside the alternate sprite mask resets to 4.
+This follows the supplied client's mouse button 2. Browser middle-click no
+longer resets zoom. The mask includes both endpoints of the row span.
+A pending alternate sprite prevents input until it loads, while the draw
+sprite can already display the map.
+
+Revision 239 `class414` calls `class204.method6693` (injected `hq`).
+[The displayed geometry](../web/game/scene/minimapProjection.js) captures
+focus and 14-bit yaw, independent of any later camera update. Floor the
+logical press relative to the widget origin and subtract half the **click
+mask** dimensions using integer division. For offsets dx, dy and signed
+16.16 sine and cosine, compute
+
+```text
+east  = (cos * dx + sin * dy) >> 16
+south = (cos * dy - sin * dx) >> 16
+scale = pixelsPerTile / 128
+tileX = (focusX + trunc(float32(east / scale))) >> 7
+tileZ = (focusZ - trunc(float32(south / scale))) >> 7
+```
+
+Here focus is in absolute fine units. Adding the integer root build base
+after the shift gives the same result. On deck use the rider transformed
+into root coordinates. Never feed these rounded values back to the scene.
+
+- Walking follows `client.method2112` → `class366.method9387` (injected
+  `nw`). [MenuAction](../web/ui/menu/MenuAction.js) updates the destination.
+  The [gateway](../net/browser_server.py) validates signed offsets, yaw and
+  local fine coordinates. [The native writer](../net/native_client_r243.py)
+  sends [revision 243 opcode 100](../net/protocol.py) with its five-byte
+  movement prefix and 13-byte minimap report. Keys are 0, 1 for Ctrl and
+  2 for Ctrl+Shift. The report carries dx, dy, 11-bit yaw, 57, 0, 0, 89,
+  player-local fine X and Z and 63. The player stays deck-local in this
+  report. Ordinary scene walks still use opcode 47. Both enter the existing
+  [route handler](../engine/process/player_input_process.py).
+- At the helm use `client.method2049` on the pointer angle. Round the
+  float32 product of float32 atan2(dy, dx) and 325.9493f. Subtract 512
+  and the 11-bit yaw, add 64, wrap to 2048 and divide by 128. This sends
+  one of sixteen headings directly, even near the centre. Scene steering
+  still uses the picked world position. Disabled interaction sends neither.
+
+### Ground markers
+
+The [RuneLite API at 68265e8](https://github.com/runelite/runelite/blob/68265e85b7606b917da51f5faed352f7a6274045/runelite-api/src/main/java/net/runelite/api/Perspective.java)
+and [GroundMarkerMinimapOverlay](https://github.com/runelite/runelite/blob/68265e85b7606b917da51f5faed352f7a6274045/runelite-client/src/main/java/net/runelite/client/plugins/groundmarkers/GroundMarkerMinimapOverlay.java)
+define the plugin projection. [Ground Markers](../web/game/plugins/groundmarkers/GroundMarkerPlugin.js)
+translates saved template coordinates into each loaded copy. Deck points
+are cached by world-view object so replacing an ID cannot reuse its old
+templates. Filter by that view's bounds and plane. For each tile project
+SW, NW, NE and SE, transforming deck corners into the root independently.
+
+For each corner, reject squared fine distance greater than or equal to
+`trunc(2560 * 4 / pixelsPerTile)²`. Truncate each scaled fine delta to a
+pixel before rotation. Add `(cos * east + sin * north) >> 16` and
+`(sin * east - cos * north) >> 16` to the **widget** centre. Negating an
+already shifted north component can move a point by one pixel. All four
+corners must pass. Draw above the widgets without clipping to the sprite.
+
+[The stroke rasteriser](../web/game/plugins/groundmarkers/MinimapStroke.js)
+matches the one-pixel antialiased Java2D polygon on a 256 × 8 subpixel grid.
+It integrates both contours before blending, including coincident corners
+at minimum zoom. Cache up to 256 projected outline shapes per renderer.
+Batch same-colour spans using one reusable alpha texture. Include physical
+pixel centres at the near edge and exclude the far edge.
+
+### Timing and verification
+
+In revision 239, `class162` dispatches content type 1338 to
+`client.method2174` on the widget pass. [The scene](../web/scene.js)
+publishes the minimap when it finishes the world pass, including the
+loading path. [WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js)
+presents it in the same browser frame and folds in queued widget work.
+The active map bypasses the idle HUD cap. Input and asynchronous assets
+can still request a paint between scene frames. Redraws reuse the existing
+north-up surface. Marker damage includes the 80-pixel radius and the
+outer stroke joins. Hidden or blank maps retire their input geometry.
+There is no 100/200 ms polling timer, actor hash or 500 ms plugin timeout.
+The existing hint blink uses ten visible cycles out of twenty.
+
+Browser ownership was checked against [TSPS f007f9c8a19e5810b10f2676014a232eaccd8f19](https://github.com/RSPSApp/tsps/tree/f007f9c8a19e5810b10f2676014a232eaccd8f19/client).
+The supplied client and matching RuneLite plugin determine the arithmetic.
+
+[Java comparison vectors](../tests/minimap-input.test.mjs) start at 2 px/tile
+and cover all 25 zooms, every integer 100–400% scale and densities 1, 2 and 3.
+The 22,575 cases vary fractional focus, yaw and signed press offsets. CRC32
+values use the loop order in the test.
+
+| Output | Java 21 reference CRC32 |
+| --- | ---: |
+| Tile X, Z and helm heading as little-endian int32 | 415824452 |
+| Four corners and a range probe, int32 pairs with −999 for rejection | 2957247176 |
+| Complete 32 × 32 alpha planes from antialiased BasicStroke(1f) | 3608673087 |
+
+An additional 100,000 moving deck projections compared full 48 × 48
+alpha planes against Java 21, CRC32 3757692977. Sharp corners can extend
+five pixels beyond the projected bounds. Intersect the offset lines in
+canvas coordinates before testing the miter threshold.
+
+[WebGL pixel tests](../tests/test_web_minimap_markers.py) compare the scaled
+stroke against the logical mask. An extended Chromium 149 SwiftShader
+sweep with revision 243 mask 1178 used all 22,575 scale and zoom combinations
+above. Within each outline's padded rectangle, compare every physical pixel
+centre to the corresponding logical alpha. All 200,660,388 samples matched.
+The client created the alpha ramp once and uploaded no further stroke textures.
+These are synthetic marker inputs in the live renderer.
+
+[Input frames](../tests/test_protocol_movement.py),
+[ground markers](../tests/ground-markers.test.mjs) and
+[redraw tests](../tests/minimap-redraw.test.mjs) check dispatch, culling,
+view replacement, damage and timing. On hardware, mark a tile near the rim,
+walk and turn at 2 px/tile, zoom through fractional steps and check right-click
+reset. At the helm compare the pointer preview and sent heading while moving
+between the deck and shore. Check frame pacing on a high-refresh display.
 
 ## Regression checks
 

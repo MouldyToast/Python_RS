@@ -1,5 +1,6 @@
 """Synthetic 243 vectors from RsProt e780c51 and rsprox ff7f31d0 click decoders."""
 import asyncio
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, AsyncMock, patch
@@ -120,6 +121,24 @@ class MovementInput(unittest.TestCase):
         asyncio.run(NativeClientR243.move_gameclick(client, 0x12ab, 0x2305, ctrl=True))
         client._writer.write.assert_called_once_with(FRAME)
         client._writer.drain.assert_awaited_once()
+
+    def test_minimap_gateway_and_native_frames(self):
+        from net.browser_server import relay_input
+
+        async def clicks():
+            report = dict(dx=1, dy=2, yaw=0x304, fineX=0x1234, fineY=0x5678)
+            for changes in ({}, {"shift": True, "dx": -1}, {"dx": 128}, {"fineX": True}, {"yaw": -1}):
+                yield json.dumps(dict(type="walk", x=0x12ab, z=0x2305, ctrl=True, minimap=report | changes))
+
+        cipher = Mock()
+        cipher.next_int.return_value = 1
+        writer = Mock(drain=AsyncMock())
+        native = NativeClientR243(None, writer, [1, 2, 3, 4], 1)
+        native._outbound = PacketWriter(cipher)
+        asyncio.run(relay_input(clicks(), native, self.player, None))
+        frames = [call.args[0] for call in writer.write.call_args_list]
+        self.assertEqual(frames, [bytes.fromhex("65 12") + CLICK + TAIL,
+                                  bytes.fromhex("65 12 12 ab 85 23 82 ff") + TAIL[1:]])
 
     def test_layout_change_only_replaces_decoder(self):
         from net import protocol

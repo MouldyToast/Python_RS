@@ -62,7 +62,6 @@ ASSETS = {
     "/widgets/gl/minimapWorlds.js": ("widgets/gl/minimapWorlds.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapScenery.js": ("widgets/gl/MinimapScenery.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapTerrain.js": ("widgets/gl/MinimapTerrain.js", "text/javascript; charset=utf-8"),
-    "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
     "/render/render/draw.js": ("render/render/draw.js", "text/javascript; charset=utf-8"),
@@ -104,6 +103,7 @@ ASSETS = {
     "/game/scene/worldPoint.js": ("game/scene/worldPoint.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerConfig.js": ("game/plugins/groundmarkers/GroundMarkerConfig.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerOverlay.js": ("game/plugins/groundmarkers/GroundMarkerOverlay.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/groundmarkers/MinimapStroke.js": ("game/plugins/groundmarkers/MinimapStroke.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerPlugin.js": ("game/plugins/groundmarkers/GroundMarkerPlugin.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerSharingManager.js": ("game/plugins/groundmarkers/GroundMarkerSharingManager.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/groundMarkerPoints.js": ("game/plugins/groundmarkers/groundMarkerPoints.js", "text/javascript; charset=utf-8"),
@@ -1274,7 +1274,16 @@ async def relay_input(ws, native, session, game, widget_actions=None):
         elif message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
-                await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)
+                ctrl = message.get("ctrl") is True
+                click = message.get("minimap")
+                if click is None:
+                    await native.move_gameclick(x, z, ctrl=ctrl)
+                elif isinstance(click, dict):
+                    fields = [click.get(k) for k in ("dx", "dy", "yaw", "fineX", "fineY")]
+                    limits = ((-128, 127), (-128, 127), (0, 2047), (0, 65535), (0, 65535))
+                    if all(type(v) is int and lo <= v <= hi for v, (lo, hi) in zip(fields, limits)):
+                        keys = 2 if ctrl and click.get("shift") is True else int(ctrl)
+                        await native.move_minimapclick(x, z, keys, *fields)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
             item = visible_browser_obj(session, game, message["uid"], for_action=True)
             if item is None:

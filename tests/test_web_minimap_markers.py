@@ -171,8 +171,46 @@ class MinimapMarkerTests(unittest.TestCase):
                     blit(assets.mapmarker[1], H, H);
                     for (let y = H - 1; y <= H + 1; y++) expected.fill(0xffffffff, (N - 1 - y) * N + H - 1, (N - 1 - y) * N + H + 2);
                     check("local");
+
+                    // Compare every framebuffer sample against the Java-checked
+                    // logical stroke, including exact fractional scale ties.
+                    const {GroundMarkerMinimapOverlay} = await import("/game/plugins/groundmarkers/GroundMarkerOverlay.js");
+                    const {markerStroke} = await import("/game/plugins/groundmarkers/MinimapStroke.js");
+                    const plugin = new GroundMarkerMinimapOverlay({getClient: () => client, isStarted: () => true,
+                        isLoggedIn: () => true, config: {drawTileOnMinimmap: () => true},
+                        points: [{worldPoint: {x: 3200, y: 3200, plane: 0}, color: 0xffff0000}]});
+                    hint.clearHintArrow();
+                    groundItems.update([]);
+                    view.players.clear();
+                    view.npcs.clear();
+                    view.hidden = true;
+                    Object.assign(client.clientState, {baseX: 3152, baseY: 3152});
+                    for (let q = 8; q <= 32; q++) for (const p of [100, 102, 104, 125, 175, 250, 400]) {
+                        client.minimapZoom = q / 4;
+                        view.angle = ((q * 503 + p * 137 + 601) & 16383) * Math.PI / 8192;
+                        view.x = 3200 + (((p * 23 + 1) & 127) + 0.375) / 128;
+                        view.z = 3200 + (((q * 13 + p * 19) & 127) + 0.625) / 128;
+                        widget.x = widget.y = Math.floor(H * 100 / p) - H;
+                        renderer.begin(N * 100 / p, N * 100 / p);
+                        renderWidgetTreeGL(renderer, widget, opts);
+                        renderer.clip(opts.clip);
+                        plugin.draw({renderer});
+                        const image = markerStroke([[0,0], [0,1], [1,1], [1,0]].map(([x, y]) =>
+                            client.minimapGeometry.worldToMinimap(3200 + x, 3200 + y)));
+                        gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+                        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+                            const u = Math.floor((x + 0.5) * 100 / p) - image.x;
+                            const v = Math.floor((y + 0.5) * 100 / p) - image.y;
+                            const a = u >= 0 && u < image.width && v >= 0 && v < image.height
+                                ? image.alpha[v * image.width + u] : 0;
+                            if (raw[(N - 1 - y) * N + x] !== (a * 0x1000001 >>> 0)) {
+                                throw Error("ground marker " + [q, p, x, y, a]);
+                            }
+                        }
+                        checks++;
+                    }
                     return [checks, gl.getError()];
                 }""")
-                self.assertEqual(result, [264, 0])
+                self.assertEqual(result, [264 + 25 * 7, 0])
             finally:
                 browser.close()

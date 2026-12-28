@@ -3,30 +3,30 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WidgetsOverlay } from "../web/ui/devoverlay/WidgetsOverlay.js";
 import { WidgetManager } from "../web/widgets/WidgetManager.js";
-import { MINIMAP_DOTS_MS, MINIMAP_REFRESH_MS } from "../web/widgets/gl/minimapSignature.js";
 
-test("minimap invalidates at 100 ms for moving dots, 200 ms at rest and immediately on local movement", () => {
+test("each published frame paints a visible minimap once, even while idle, without scanning actors", t => {
     const manager = new WidgetManager({});
     const minimap = manager.minimapWidget = {uid: 1};
     manager.isEffectivelyHidden = () => false;
-    const update = (signature, time, dots) => manager.updateMinimap(signature, time, MINIMAP_REFRESH_MS, dots, MINIMAP_DOTS_MS);
-    assert.equal(update(1, 0, 1), 200);
-    assert.deepEqual([...manager.preciseDirtyWidgets], [minimap]);
-    manager.preciseDirtyWidgets.clear();
-    assert.equal(update(1, 99, 2), 100);
-    assert.equal(manager.preciseDirtyWidgets.size, 0);
-    assert.equal(update(1, 100, 2), 300);
-    manager.preciseDirtyWidgets.clear();
-    assert.equal(update(1, 299, 2), 300);
-    assert.equal(manager.preciseDirtyWidgets.size, 0);
-    assert.equal(update(1, 300, 2), 500);
-    manager.preciseDirtyWidgets.clear();
-    assert.equal(update(2, 301, 2), 501);
-    assert.deepEqual([...manager.preciseDirtyWidgets], [minimap]);
-    manager.preciseDirtyWidgets.clear();
-    manager.minimapState = 2;
-    assert.equal(update(2, 302, 2), Infinity);
-    assert.equal(manager.preciseDirtyWidgets.size, 0);
+    const overlay = new WidgetsOverlay({}, {}, {}, {}, {}, {widgetManager: manager});
+    const draws = [];
+    const previous = globalThis.cancelAnimationFrame;
+    globalThis.cancelAnimationFrame = id => { if (id !== undefined) draws.push(id); };
+    t.after(() => { globalThis.cancelAnimationFrame = previous; });
+    overlay.frame = 7;
+    overlay.draw = () => {
+        overlay.frame = undefined;
+        draws.push([...manager.preciseDirtyWidgets]);
+        manager.preciseDirtyWidgets.clear();
+    };
+    for (const state of [0, 0, 1, 2, 3, 5]) {
+        manager.minimapState = state;
+        overlay.requestMinimapRender("frame");
+    }
+    assert.deepEqual(draws, [7, [minimap], [minimap], [minimap], [], [minimap], []]);
+    overlay.canvas.hidden = true;
+    overlay.requestMinimapRender("frame");
+    assert.equal(draws.length, 7);
 });
 
 test("partial HUD redraw clears only the minimap rectangle and preserves hit regions", () => {
@@ -79,4 +79,14 @@ test("the atmosphere paints once behind the gameframe on full and partial redraw
     overlay.draw();
     assert.deepEqual(draws, [0, 97, 95, 96]);
     assert.equal(manager.preciseDirtyWidgets.size, 0);
+});
+
+test("partial redraw includes possible ground marker joins outside the widget and clips to the viewport", () => {
+    const overlay = new WidgetsOverlay({}, {}, {}, {}, {}, {});
+    const widget = {contentType: 1338, width: 152, height: 152};
+    const hit = {widget, x: 200, y: 5, x0: 200, y0: 5, x1: 352, y1: 157};
+    const options = {overlays: [], clip: {x0: 0, y0: 0, x1: 356, y1: 180}};
+    assert.equal(overlay.widgetDamage(hit, options), hit);
+    options.overlays.push({minimapRadius: 85});
+    assert.deepEqual(overlay.widgetDamage(hit, options), {x0: 191, y0: 0, x1: 356, y1: 167});
 });
