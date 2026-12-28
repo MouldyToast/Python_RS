@@ -1,5 +1,8 @@
 import { spriteMaskRows } from "./widgetDrawRules.js";
 import { hintArrow, hintArrowTileOffset, isHintArrowBlinkOn } from "../../../game/HintArrow.js";
+import { npcActorId } from "../../../game/ecs/NpcEcs.js";
+import { INTERACTION_WORLD_ROOT, TileInteractionMode } from "../../../game/InteractionModes.js";
+import { minimapWorlds, playerDeckId } from "../minimapWorlds.js";
 import { getAppearance } from "../../../rs/config/player/PlayerAppearance.js";
 import { actorPosition } from "../../../scene_actor.js";
 import { createMinimapGeometry } from "../../../game/scene/minimapProjection.js";
@@ -126,19 +129,29 @@ function drawMinimapDots(client, view, minimap, textures) {
         minimap.queueDot(sprite, point);
     }
 
-    // pc draws once per occupied tile. tr needs the numeric
-    // definition even when the model inherits movement from a different NPC.
+    // Collect nested dots in one pass. ly interleaves the ship sprites and
+    // their decks, then mb draws the root players over the entire group.
     for (const pile of client.groundItems.pilesByTile.values()) {
-        const {tile} = pile[0];
-        if (tile.level === level) dot(tile.x + 0.5, tile.y + 0.5, 0);
+        const {tile, worldViewId = -1} = pile[0];
+        if (worldViewId < 0) {
+            if (tile.level === level) dot(tile.x + 0.5, tile.y + 0.5, 0);
+        } else {
+            const deck = view.decks?.get(worldViewId);
+            // pc transforms the south-west corner for a nested item.
+            if (deck && !deck.hidden && tile.level === deck.level) (deck.items ??= []).push(tile);
+        }
     }
     for (const npc of npcs.values()) {
-        if (npc.level !== level || (npc.worldViewId ?? -1) >= 0) continue;
+        const id = npc.worldViewId ?? -1;
+        const deck = id >= 0 ? view.decks?.get(id) : undefined;
+        if ((id >= 0 && !deck) || deck?.hidden || npc.level !== (deck?.level ?? level)) continue;
         const type = client.npcEcs.npcTypeLoader?.load(npc.modelType ?? npc.type);
         if (!type?.drawMapDot || !type.isInteractable) continue;
-        const {x, z} = actorPosition(npc, now);
-        const center = (npc.size ?? 1) / 2;
-        dot(x + center, z + center, 1);
+        if (deck) (deck.npcs ??= []).push(npc);
+        else {
+            const {x, z} = npcCentre(npc, now);
+            dot(x, z, 1);
+        }
     }
 
     const loader = client.cs2Types?.objTypeLoader;
@@ -149,42 +162,86 @@ function drawMinimapDots(client, view, minimap, textures) {
     const friendsChat = new Set(context?.clanMembers?.map(name));
     const clan = new Set([...(context?.clanSettings?.memberNames ?? []), ...(context?.clanChannel?.userNames ?? [])]
         .map(value => name({name: value})));
-    for (const player of players.values()) {
-        if (player.level !== level || player.hidden) continue;
+    function playerDot(player, deck) {
         const {x, z} = actorPosition(player, now, playerFraction);
         const username = name(player);
         const frame = username && friends.has(username) ? 3 :
             localTeam && localTeam === minimapTeam(player, loader) ? 4 :
             username && friendsChat.has(username) ? 5 : username && clan.has(username) ? 6 : 2;
-        dot(x + 0.5, z + 0.5, frame);
+        if (deck) {
+            const p = deck.project(x + 0.5, z + 0.5);
+            dot(p.x, p.z, frame);
+        } else dot(x + 0.5, z + 0.5, frame);
+    }
+    if (view.decks) {
+        for (const player of players.values()) {
+            const deck = view.decks.get(playerDeckId(client, player));
+            if (deck && !deck.hidden && !player.hidden && player.level === deck.level) {
+                (deck.players ??= []).push(player);
+            }
+        }
+        for (const deck of view.decks.values()) {
+            if (deck.hidden) continue;
+            const {x, z, orientation} = deck.entity.position;
+            const point = minimap.projectMarker(x / 128, z / 128, view);
+            if (point && deck.type.spriteId >= 0) {
+                const sprite = textures.peekSpriteById(deck.type.spriteId);
+                if (sprite) {
+                    minimap.flushDots();
+                    minimap.drawShip(sprite, point, orientation);
+                }
+            }
+            for (const tile of deck.items ?? []) {
+                const p = deck.project(tile.x, tile.y);
+                dot(p.x, p.z, 0);
+            }
+            for (const npc of deck.npcs ?? []) {
+                const p = npcCentre(npc, now, deck);
+                dot(p.x, p.z, 1);
+            }
+            for (const player of deck.players ?? []) playerDot(player, deck);
+        }
+    }
+    for (const player of players.values()) {
+        if (player.level === level && !player.hidden && playerDeckId(client, player) === -1) playerDot(player);
     }
     minimap.flushDots();
+}
+
+function npcCentre(npc, now, deck) {
+    const {x, z} = actorPosition(npc, now);
+    const center = (npc.size ?? 1) / 2;
+    return deck ? deck.project(x + center, z + center, true) : {x: x + center, z: z + center};
 }
 
 function getHintArrowTarget(client, view) {
     if (hintArrow.type === 2) {
         const [subX, subY] = hintArrowTileOffset(hintArrow.position);
-        return {x: hintArrow.x + subX / 128, z: hintArrow.y + subY / 128};
+        const x = hintArrow.x + subX / 128, z = hintArrow.y + subY / 128;
+        const deck = client.worldViewManager?.findWorldViewAt?.(hintArrow.x, hintArrow.y);
+        return deck ? view.decks?.get(deck.id)?.project(x, z) : {x, z};
     }
     if (hintArrow.type === 4) {
         const entity = client.worldViewManager?.getWorldEntity(hintArrow.worldEntityIndex);
-        if (entity?.hasPosition) return {x: (entity.position.x | 0) / 128, z: (entity.position.z | 0) / 128};
+        if (entity?.hasPosition && (!view.decks || view.decks.has(hintArrow.worldEntityIndex))) return {x: (entity.position.x | 0) / 128, z: (entity.position.z | 0) / 128};
         return;
     }
     if (hintArrow.type === 1) {
         // ti follows the packet actor even if its current form suppresses its dot.
         const npc = client.npcEcs.actors.get(hintArrow.npcId);
-        if (!npc) return;
-        const {x, z} = actorPosition(npc, view.now);
-        const center = (npc.size ?? 1) / 2;
-        return {x: x + center, z: z + center};
+        if (npc) return npcCentre(npc, view.now);
+        for (const deck of view.decks?.values() ?? []) {
+            const actor = client.npcEcs.actors.get(npcActorId(hintArrow.npcId, deck.view.id));
+            if (actor) return npcCentre(actor, view.now, deck);
+        }
     }
     if (hintArrow.type === 3) {
         if ((view.local?.serverId ?? view.local?.id) === hintArrow.playerId) return view;
         const player = view.players?.get(hintArrow.playerId);
         if (!player) return;
         const {x, z} = actorPosition(player, view.now, view.playerFraction);
-        return {x: x + 0.5, z: z + 0.5};
+        const id = playerDeckId(client, player);
+        return id === -1 ? {x: x + 0.5, z: z + 0.5} : view.decks?.get(id)?.project(x + 0.5, z + 0.5);
     }
 }
 
@@ -200,8 +257,42 @@ function drawHintArrow(textures, minimap, client, view, now) {
     else minimap.drawMarker(textures.getByNameToken("mapmarker,1"), point);
 }
 
+function drawDestination(client, view, minimap, textures, destination) {
+    const {x, y, level, worldViewId} = destination;
+    const worlds = client.worldViewManager;
+    const deck = worldViewId >= 0 ? worlds?.getWorldView(worldViewId) : worlds?.findWorldViewAt?.(x, y);
+    if (worldViewId >= 0 && !deck) return;
+    if (level !== undefined && level !== (deck ? view.decks?.get(deck.id)?.level : view.level)) return;
+    const actor = deck ? actorPosition(view.local, view.now, view.playerFraction) : undefined;
+    if (Math.floor(actor ? actor.x + 0.5 : view.x) === x && Math.floor(actor ? actor.z + 0.5 : view.z) === y) {
+        client.clientState.destination = undefined;
+        return;
+    }
+    // SET_MAP_FLAG stores build-local tiles. pm always draws these relative
+    // to the root origin, even when the walk target belongs to a deck.
+    if (deck && (!worlds.rootBase || !view.decks?.has(deck.id) || x === deck.baseX)) return;
+    const dx = deck ? x - deck.baseX + worlds.rootBase[0] : x;
+    const dz = deck ? y - deck.baseY + worlds.rootBase[1] : y;
+    const point = minimap.projectMarker(dx + 0.5, dz + 0.5, view);
+    if (point) minimap.drawMarker(textures.getByNameToken("mapmarker,0"), point);
+}
+
+function drawHelm(client, minimap, textures, now) {
+    if (client.interactionModes?.tileMode(INTERACTION_WORLD_ROOT) !== TileInteractionMode.Heading) return;
+    const pointer = client.widgetPointer;
+    if (pointer && containsMinimapPoint(minimap.mask, pointer.x, pointer.y)) {
+        const dx = Math.floor(pointer.x) - minimap.markerX, dy = Math.floor(pointer.y) - minimap.markerY;
+        const direction = Math.round(Math.atan2(dy, dx) / 0.0030679615) - 512 - (minimap.yaw >> 3);
+        minimap.drawHeading(textures.getByNameToken("mapmarker,2"), ((direction + 64) & 2047) >> 7);
+    }
+    const sent = client.clientState.helmHeading;
+    if (sent && now < sent.until && sent.entity === client.worldViewManager.getWorldEntity(sent.id)) {
+        minimap.drawHeading(textures.getByNameToken("mapmarker,3"), sent.heading);
+    }
+}
+
 function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}, widget, x, y, clip) {
-    const view = client.renderer?.minimapView;
+    const scene = client.renderer?.minimapView;
     const spriteOptions = {
         borderType: widget.borderType | 0, shadowColor: (widget.graphicShadow ?? widget.shadowColor) | 0,
         flipH: Boolean(widget.horizontalFlip || widget.flippedH),
@@ -209,7 +300,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     };
     const mask = getMinimapMask(textures, widget.spriteId, widget, x, y, spriteOptions);
     if (!mask) return;
-    if (!view || !manager.isMinimapMapVisible()) {
+    if (!scene || !manager.isMinimapMapVisible()) {
         renderer.setMask(mask);
         renderer.drawQuad(null, mask.x, mask.y, mask.width, mask.height, 0);
         renderer.setMask();
@@ -218,7 +309,8 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     const clickMask = widget.spriteId2 >= 0 && widget.spriteId2 !== widget.spriteId
         ? getMinimapMask(textures, widget.spriteId2, widget, x, y, spriteOptions) : mask;
     if (!clickMask) return;
-    const {x: worldX, z: worldY, level, angle, maps, hidden} = view;
+    const view = minimapWorlds(client, scene);
+    const {x: worldX, z: worldY, level, angle, maps, hidden} = scene;
     const zoom = (client.minimapZoom ?? 4) / 4;
     minimapRenderer.begin(mask, angle, zoom);
     const {centerX, centerY} = minimapRenderer;
@@ -248,14 +340,8 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     drawHintArrow(textures, minimapRenderer, client, view, now);
 
     const destination = client.clientState.destination;
-    if (destination && (destination.level ?? level) === level) {
-        if (Math.floor(worldX) === destination.x && Math.floor(worldY) === destination.y) {
-            client.clientState.destination = undefined;
-        } else {
-            const point = minimapRenderer.projectMarker(destination.x + 0.5, destination.y + 0.5, view);
-            if (point) minimapRenderer.drawMarker(textures.getByNameToken("mapmarker,0"), point);
-        }
-    }
+    if (destination) drawDestination(client, view, minimapRenderer, textures, destination);
+    drawHelm(client, minimapRenderer, textures, now);
     if (!hidden) minimapRenderer.drawLocalPlayer();
     renderer.setMask();
 

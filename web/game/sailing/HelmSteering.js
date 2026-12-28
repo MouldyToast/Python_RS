@@ -32,5 +32,9 @@ function steerFromHelm(client, socket, id, tile, seaPoint) {
         ({x, z} = target);
     }
     const heading = headingIndexToward(boat.position.x, boat.position.z, x, z);
-    if (heading !== undefined) sendSetHeading(socket, heading);
+    if (heading === undefined) return;
+    sendSetHeading(socket, heading);
+    // pm displays the sent input for 30 client cycles.
+    client.clientState.helmHeading = {heading, id, entity: boat, until: (Math.floor(performance.now() / 20) + 30) * 20};
+    client.onMinimapRender?.();
 }

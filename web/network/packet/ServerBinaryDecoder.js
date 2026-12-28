@@ -321,7 +321,7 @@ function decodeWorldEntityInfo(bytes, buildBase) {
         position.orientation &= 2047;
         newSpawns.push({entityIndex, configId, drawMode, sizeX: size >> 4, sizeZ: size & 15, position});
     }
-    return {oldCount, oldUpdates, newSpawns};
+    return {oldCount, oldUpdates, newSpawns, buildBase};
 }
 
 function decodeRebuildWorldEntity(bytes, {worldViewId, configId, sizeX, sizeZ}) {

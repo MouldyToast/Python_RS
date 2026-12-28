@@ -16,8 +16,15 @@ export function minimapSignature(client, view) {
         destination?.x ?? -1, destination?.y ?? -1, destination?.level ?? -1]) {
         hash = mix(hash, value);
     }
-    for (const {tile} of client.groundItems.getAllStacks()) {
-        if (tile.level !== view.level) continue;
+    for (const id of client.activeWorldEntityIds ?? []) {
+        const entity = client.worldViewManager.getWorldEntity(id);
+        if (!entity?.hasPosition) continue;
+        const {x, z, orientation} = entity.position;
+        hash = mix(mix(mix(mix(mix(hash, id), entity.configId), x), z), orientation);
+    }
+    for (const {tile, worldViewId = -1} of client.groundItems.getAllStacks()) {
+        if (worldViewId < 0 && tile.level !== view.level) continue;
+        hash = mix(hash, worldViewId);
         hash = mix(mix(hash, tile.x), tile.y);
     }
     return hash >>> 0;
@@ -26,12 +33,12 @@ export function minimapSignature(client, view) {
 export function minimapDotsSignature(view) {
     let hash = 0x811c9dc5;
     for (const [id, player] of view.players) {
-        if (player.level !== view.level || player.hidden) continue;
+        if (player.hidden || player.level !== view.level && !player.onWorldEntity && (player.worldViewId ?? -1) < 0) continue;
         const {x, z} = actorPosition(player, view.now, view.playerFraction);
         hash = mix(mix(mix(hash, id), x * 128), z * 128);
     }
     for (const [id, npc] of view.npcs) {
-        if (npc.level !== view.level || (npc.worldViewId ?? -1) >= 0) continue;
+        if (npc.level !== view.level && (npc.worldViewId ?? -1) < 0) continue;
         const {x, z} = actorPosition(npc, view.now);
         hash = mix(mix(mix(mix(hash, id), x * 128), z * 128), npc.modelType ?? npc.type);
     }

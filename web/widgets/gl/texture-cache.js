@@ -3,6 +3,12 @@ import { BitmapFont, decodeFontMetrics } from "../../rs/font/BitmapFont.js";
 import { SpritePixels } from "../../rs/sprite/SpritePixels.js";
 import { decodeIndexedSprites, SpriteLoader } from "../../rs/sprite/SpriteLoader.js";
 
+// Rotated minimap blits pivot on the trimmed frame within the padded texture.
+function spriteSize(sprite) {
+    return {width: sprite.width, height: sprite.height, trimX: sprite.x, trimY: sprite.y,
+        frameWidth: sprite.frameWidth, frameHeight: sprite.frameHeight};
+}
+
 function spriteCanvas(sprite, glyph = false) {
     const canvas = document.createElement("canvas");
     canvas.width = glyph ? sprite.frameWidth : sprite.width;
@@ -80,7 +86,7 @@ export class TextureCache {
 
     createSpriteTexture(sprite) {
         if (sprite?.frameWidth && sprite.frameHeight) {
-            return {texture: this.renderer.texture(spriteCanvas(sprite)), width: sprite.width, height: sprite.height};
+            return {texture: this.renderer.texture(spriteCanvas(sprite)), ...spriteSize(sprite)};
         }
     }
 
@@ -152,7 +158,7 @@ export class TextureCache {
             }
             return frames?.map(sprite => ({
                 texture: this.renderer.texture(spriteCanvas(sprite)),
-                width: sprite.width, height: sprite.height, trimX: sprite.x, trimY: sprite.y,
+                ...spriteSize(sprite),
             }));
         });
         return group?.[Number(match[2])] ?? group?.[0];

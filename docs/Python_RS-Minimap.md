@@ -1,4 +1,4 @@
-# WebGL minimap terrain, scenery, walls, icons and live markers
+# WebGL minimap terrain, scenery, walls, icons, live markers and sailing
 
 **Revision 243, cache 2796.** Widget 1338 paints terrain, walls and map-scene
 sprites into one north-up surface at the selected zoom. It rotates and masks
@@ -389,8 +389,107 @@ which can exceed the scale available in a live viewport.
 
 Check on a hardware GPU with a second player, overlapping item piles, an
 NPC changing form and a hint crossing the rim. Verify social colours with
-live membership data. These stages leave sailing and nested world-view
-projection, click conversion, plugin overlays and redraw timing unchanged.
+live membership data.
+
+## Stage 3 — sailing and nested world views
+
+In the supplied revision 239 injected client, `pm` calls `ly` between root
+NPCs and root players. Each visible world entity draws its ship sprite
+(`xg`), ground items (`pc`), NPCs (`tr`) and players (`mb`) in order. Flush
+queued dots before the next ship so that the next hull can cover them.
+Ships stay separate from the cached north-up surface. Motion and rotation
+reuse the decoded sprite textures.
+
+### From packets to the minimap
+
+[The native relay](../net/browser_server.py) associates each rider and item
+with the owning world ID. Two views can reuse deck coordinates or NPC slots.
+[ServerBinaryDecoder](../web/network/packet/ServerBinaryDecoder.js) retains
+the root build base from WORLDENTITY_INFO, including while the player is on
+a deck. [OsrsClient](../web/game/OsrsClient.js) matches REBUILD_WORLDENTITY
+to the position stream and records the active plane from the deck NPC packet.
+Use the type's base plane until the first such packet.
+
+[The widget](../web/widgets/gl/widgetsGl/renderWidgetTree.js) reads interpolated
+positions in current packet order. A missing position or definition skips
+that view. A missing sprite delays only its hull. The active list retires
+old markers immediately, independent of the 3D mesh replacement grace period.
+The [redraw signature](../web/widgets/gl/minimapSignature.js) includes moving
+ships and nested actors even when the observer stands still on shore.
+
+[Deck projection](../web/widgets/gl/minimapWorlds.js) follows `client.da`,
+`class374.method9531`, `class476.method11430` and `class539.method12821`.
+Remove the deck base from absolute player, item and tile coordinates.
+NPC_INFO positions are already local. Subtract half the deck dimensions
+in fine units and the signed type offsets. Form the yaw quaternion at
+single precision. Multiply and add in Java float order relative to the
+**root build base**, truncate to integer fine units and restore that base.
+Applying float rounding to absolute world coordinates can lose a fine unit.
+Only then apply the shared marker zoom and rotation.
+
+The minimap centres on the projected rider while aboard. The scene's
+fractional camera, the 3D deck matrix and the original click geometry stay
+independent. Deck item dots use the south-west corner, while root items use
+the tile centre. NPC hints search the root slot and then the scoped slots.
+Tile hints resolve the deck before applying the sub-tile offset. The
+reference treats a walk flag separately. It stores build-local tiles and
+draws them from the root origin, so a deck walk need not show a flag over
+the moving deck. Heading mode supplies steering indicators.
+
+For overlap mode 1, `class51.method1053` tests the deck against root players,
+NPCs with actions and already placed ships. Actor overlap uses the nearest
+of sixteen hull orientations and the inset actor footprint. Ship overlap
+uses axis-aligned bounds at the current heading. The occupied vessel takes
+priority. A hidden hull suppresses its entire nested dot pass.
+
+### Ship and helm pixels
+
+Revision 243 archive 72 selects five ship sprites, 7288–7292, in cache 2796.
+Use the same 80-pixel centre cutoff as ordinary dots. With zoom in pixels
+per tile, the scale is `zoom × 64`. The destination dimensions are the full
+canvas dimensions times scale, shifted right eight bits. The source pivot
+uses the trimmed frame halves. The 14-bit sampling angle is
+`(yaw + (orientation << 3) + 8193) & 16383`. The extra unit comes from
+`ly` subtracting the heading from 16383. For each 16.16 sine and cosine,
+multiply by 256 and divide by scale, truncating towards zero. The
+[WebGL sampler](../web/widgets/gl/MinimapRenderer.js) reproduces
+`class651.method15257` with integer source coordinates and logical mask
+pixels. At fractional UI scales, resolve physical pixel centres against
+the logical rectangle before sampling. The outer edge is exclusive.
+
+In heading mode, `hc` draws the pointer preview and the most recently sent
+heading using mapmarker frames 2 and 3 before the local white square.
+Quantise the preview to sixteen headings relative to the camera and place
+the frame 30 pixels from the centre. [HelmSteering](../web/game/sailing/HelmSteering.js)
+records the direction actually sent for 30 client cycles (600 ms).
+No steering packet, click conversion or plugin behaviour changes here.
+
+The browser integration was cross-checked against
+[TSPS main at 3f316786424b271ef7567a600aad824663abab54](https://github.com/RSPSApp/tsps/tree/3f316786424b271ef7567a600aad824663abab54/client).
+Its `worldEntityMotion.ts` and `HelmSteering.ts` supply the existing scene
+and input conventions. The injected client supplies the minimap arithmetic.
+
+### Sailing verification
+
+- [Deck tests](../tests/minimap-worlds.test.mjs) compare six positions at
+  all 2,048 headings to a Java CRC32 of 3066729704. Each pair is X then Z,
+  signed little-endian 32-bit fine coordinates relative to the root base.
+  They also cover removal, replacement, overlap priority and nested hints.
+- [Relay tests](../tests/test_web_browser_ticks.py) follow real packet formats,
+  shared deck coordinates, plane selection, reused NPC indices and disembarking.
+- [Framebuffer tests](../tests/test_web_minimap_sailing.py) compare all five
+  cache sprites at 25 zooms at distances 0, 69, 80 and 81, both helm frames
+  at all sixteen headings, removal and seven representative UI scales.
+  Include 102% and 105% to catch exact half-pixel ties.
+- The extended Chromium 149 SwiftShader sweep compared raft 7288 at the
+  centre and 69 logical pixels east against the same scanline calculation.
+  For each physical pixel subtract the rounded sprite origin, add 0.5,
+  divide by scale, then take the floor to select the reference pixel.
+  All 45,150 frames matched at 25 zooms, 100–400% in 1% steps and 1×, 2×
+  and 3× density. These are renderer inputs, independent of viewport caps.
+- On a hardware GPU, board with a second player, rotate while walking on
+  deck, pass another ship and drop an item. Check the helm preview, the sent
+  heading, disembarking and the first frames after a scene replacement.
 
 ## Reproduce the original wall problem
 

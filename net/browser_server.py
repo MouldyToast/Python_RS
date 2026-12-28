@@ -59,6 +59,7 @@ ASSETS = {
     "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),
     "/render/render/minimap.js": ("render/render/minimap.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapRenderer.js": ("widgets/gl/MinimapRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/minimapWorlds.js": ("widgets/gl/minimapWorlds.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapScenery.js": ("widgets/gl/MinimapScenery.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapTerrain.js": ("widgets/gl/MinimapTerrain.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
@@ -634,6 +635,7 @@ def browser_player_position(session, now, game=None, observer=None):
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None and in_instance_area(session.cur_x):
         position["onWorldEntity"] = True
+        position["worldViewId"] = ride[0]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
         position["faceNpc"] = info.active_face_entity

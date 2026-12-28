@@ -1600,11 +1600,13 @@ export class OsrsClient {
         else if (wasInInstance || this.renderer?.instanceActive === true) this.renderer?.clearInstance();
     }
 
-    handleWorldEntityInfo({oldCount, oldUpdates, newSpawns}) {
+    handleWorldEntityInfo({oldCount, oldUpdates, newSpawns, buildBase}) {
         const previous = this.activeWorldEntityIds;
         if (oldCount > previous.length) throw new RangeError("Invalid WORLDENTITY_INFO old count");
+        if (buildBase) this.worldViewManager.rootBase = buildBase;
         this.finishReplacedWorldEntities();
         const despawn = id => {
+            if (this.clientState.helmHeading?.id === id) this.clientState.helmHeading = undefined;
             const replacements = this.replacementsFor(id, newSpawns);
             if (replacements.length) this.replacedWorldEntities.set(id, {replacements, until: Date.now() + 5000});
             else this.despawnWorldEntity(id);
@@ -1690,6 +1692,8 @@ export class OsrsClient {
         if (!this.npcDecoders.has(view)) this.npcDecoders.set(view, new NpcUpdateDecoder());
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const frame = this.npcDecoders.get(view).decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) });
+        const deck = this.worldViewManager.getWorldView(view);
+        if (deck) deck.level = packet.level;
         this.applyNpcInfoFrame(frame, receivedAt, tick, view);
     }
 

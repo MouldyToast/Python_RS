@@ -30,6 +30,17 @@ from net.worldentity_codecs import decode_world_entity_option
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_riders_keep_their_packet_world_when_deck_coordinates_are_reused(self):
+        rider = SimpleNamespace(cur_x=6435, cur_z=35, cur_level=1, player_info_state=SimpleNamespace())
+        for world in (1024, 1025):
+            rider.worldentity_ride = (world, 3053, 3193, 0)
+            for observer in (None, SimpleNamespace()):
+                position = browser_player_position(rider, 0, observer=observer)
+                self.assertEqual(position["worldViewId"], world)
+                self.assertTrue(position["onWorldEntity"])
+        rider.worldentity_ride = None
+        self.assertNotIn("worldViewId", browser_player_position(rider, 0))
+
     def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
         from api.sailing.boat_manager import BoatRecord
         from net.worldentity_info import WorldEntityTracker
@@ -815,6 +826,8 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
             ["rebuild_worldentity","rebuild_worldentity"]);
         assert.deepEqual(views.getWorldEntity(6).position, {x:40000,y:0,z:30000,orientation:128});
         const deck = views.getWorldView(6);
+        assert.deepEqual(views.rootBase, tick.serverPackets[2].buildBase);
+        assert.equal(deck.level, 1);
         assert.deepEqual([deck.baseX,deck.baseY,deck.sizeX,deck.sizeY], [3840,6456,8,8]);
         assert.deepEqual(deck.mapRegions, [15460]);
         assert.equal(deck.templateChunks[1][0][0], (1 << 24) | (480 << 14) | (807 << 3));
