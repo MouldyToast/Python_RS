@@ -100,7 +100,7 @@ export async function scheduleInstanceLocUpdate(host, batch) {
         const residentAnimations = group === "loc" ? new Set([...displayed.meshes.values()]
             .flatMap(square => square.locTracks.map(track => track.geometryKey))) : undefined;
         globalThis.sceneProbe?.view(signal, "instanceEdit", instance.applied, regionX, regionY);
-        const updates = await host.workerPool.queueLoad("instance-terrain", {
+        const {squares: updates, minimapMap} = await host.workerPool.queueLoad("instance-terrain", {
             instance: {templateChunks, regionX, regionY}, sceneryVars: host.sceneryVars,
             locUpdates, locUpdate: group, residentAnimations,
         }, signal);
@@ -134,14 +134,15 @@ export async function scheduleInstanceLocUpdate(host, batch) {
         }));
         const failed = work.find(item => item.status === "rejected");
         if (failed && current()) throw failed.reason;
-        if (group === "loc" && current() && displayed.minimapMap) {
+        if (current() && displayed.minimapMap && minimapMap) {
+            // The worker projects the entire destination, including rotated
+            // chunks and bridge links. Keep its terrain for late floor requests.
             const map = displayed.minimapMap;
-            const minimapIcons = Array.from({length: 4}, (_, level) =>
-                [...displayed.meshes.values()].flatMap(square =>
-                    (square.minimapIcons?.[level] ?? []).map(icon => ({
-                        ...icon, localX: square.x - map.x + icon.localX, localY: square.z - map.z + icon.localY,
-                    }))));
-            host.renderer.registerMinimapData(map, {minimapIcons});
+            for (const [level, plane] of minimapMap.source.planes.entries()) {
+                map.source.planes[level].locPlacements = plane.locPlacements;
+            }
+            host.renderer.minimapRequests.delete(map);
+            host.renderer.registerMinimapData(map, minimapMap);
             host.osrsClient?.onMinimapRender?.(true);
         }
     } catch (error) {

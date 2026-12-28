@@ -13,8 +13,11 @@ export function registerMinimapData(host, square, mapData) {
     const mapX = square.x >> 6, mapY = square.z >> 6;
     for (let level = 0; level < 4; level++) {
         const blob = mapData.minimapBlobs?.[level];
+        const layer = mapData.minimapLayers?.[level];
         if (blob && mapData.minimapPalette[level] === client.brightness) {
-            client.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(blob), level);
+            client.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(blob), level, layer);
+        } else if (!blob && layer) {
+            client.updateMinimapLayer(mapX, mapY, level, layer);
         }
         const icons = mapData.minimapIcons?.[level];
         if (icons === undefined) continue;

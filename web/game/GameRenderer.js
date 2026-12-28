@@ -116,8 +116,20 @@ export class GameRenderer extends Renderer {
                 return;
             }
             if (result?.blob && result.brightness === this.osrsClient.brightness) {
-                globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
-                this.osrsClient.setMinimapImageUrl(mapX, mapY, URL.createObjectURL(result.blob), level);
+                const client = this.osrsClient, textures = this.widgetsOverlay?.textures;
+                const previous = client.minimapImageUrls.get(client.getMinimapImageKey(mapX, mapY, level));
+                // Decode live scenery replacements before retiring the visible floor.
+                const image = textures?.urlTextures.has(previous) && typeof createImageBitmap === "function"
+                    ? await createImageBitmap(result.blob) : undefined;
+                try {
+                    if (!isCurrent() || result.brightness !== client.brightness) return;
+                    globalThis.sceneProbe?.upload(result, "floorReady", {key, level});
+                    const url = URL.createObjectURL(result.blob);
+                    if (image) textures.urlTextures.set(url, textures.renderer.texture(image));
+                    client.setMinimapImageUrl(mapX, mapY, url, level, result.layer);
+                } finally {
+                    image?.close();
+                }
                 this.osrsClient.onMinimapRender?.(true);
                 return;
             }

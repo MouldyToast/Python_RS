@@ -316,6 +316,7 @@ function terrainTransfers(result, transfer, instance, retained) {
         transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
     }
     transfer.push(
+        ...(result.minimapLayers ?? []).flatMap(layer => [layer.walls.buffer, layer.sprites.buffer]),
         ...[result.tileRenderFlags, result.bridgeSurfaceFlags, result.tilePresenceByLevel,
             result.tileLocOffsetsByLevel, result.tileLocIdsByLevel, result.tileLocTypeRotByLevel, result.objSurfaceHeights,
             result.roofLocPlanes, result.roofTerrainPlanes, result.doors?.roofLocPlanes,
@@ -538,7 +539,7 @@ export const renderDataWorker = {
                 }
                 result = {squares, mapData};
             } else {
-                result = payload.locUpdate ? squares : {
+                result = {
                     squares, minimapMap: await runWithSparseRetry(workerState,
                         () => loadInstanceMinimapData(workerState, scene, payload), signal),
                 };
@@ -652,7 +653,7 @@ export const renderDataWorker = {
             }
             const minimapImageMissing = !payload.instance && !locUpdate &&
                 (!result.minimapBlobs?.[level] || result.minimapPalette?.[level] !== getPaletteBrightness());
-            if (!payload.farOnly && locUpdate !== "door" && (!payload.instance || locUpdate) &&
+            if (!payload.farOnly && !payload.instance &&
                 (!result.minimapIcons || minimapImageMissing) && workerState.sceneBuilder) {
                 Object.assign(result, await runWithSparseRetry(workerState,
                     () => loadMinimapData(workerState, payload, minimapImageMissing, signal, ordinary?.scene), signal));

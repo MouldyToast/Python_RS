@@ -81,7 +81,7 @@ test("the PNG crops the scene border after rasterization", async () => {
     const pixels = new Int32Array(12 * 12).fill(0xff0000);
     for (let y = 4; y < 8; y++) pixels.fill(0x008040, y * 12 + 4, y * 12 + 8);
     const scene = {size: 3};
-    const blob = await loadMinimapBlob({renderMinimap: () => pixels}, scene, 0, [], 1);
+    const {blob} = await loadMinimapBlob({renderMinimap: () => ({pixels})}, scene, 0, [], 1);
     const bytes = await blob.arrayBuffer();
     const view = new DataView(bytes);
     assert.deepEqual([view.getUint32(16), view.getUint32(20)], [4, 4]);
@@ -160,4 +160,52 @@ test("minimap texture loads coalesce, retry errors and ignore evicted image comp
     cache.evictUrl("second");
     assert.deepEqual(deleted, ["second"]);
     assert.equal(cache.pendingUrlLoads.size, 0);
+});
+
+test("live scenery keeps the previous image and walls during decode and discards a superseded bitmap", async t => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, "createImageBitmap", original);
+        else delete globalThis.createImageBitmap;
+    });
+    const decodes = [];
+    globalThis.createImageBitmap = () => {
+        const job = Promise.withResolvers();
+        decodes.push(job);
+        return job.promise;
+    };
+    const square = {x: 3200, z: 3200}, client = new OsrsClient();
+    const textures = new TextureCache({gl: {deleteTexture() {}}, texture: image => image.name}, {}, () => {});
+    const renderer = client.worldRenderer = Object.assign(Object.create(GameRenderer.prototype), {
+        osrsClient: client, minimapRequests: new WeakMap(), minimapSources: new WeakMap(),
+        widgetsOverlay: {textures}, mapManager: {signal: new AbortController().signal, terrain: new Map([["50,50", square]])},
+    });
+    const old = URL.createObjectURL(new Blob(["old"]));
+    t.after(() => client.clearMinimapImageUrls());
+    const layer = id => ({walls: Uint8Array.of(1, 2, id, 12), sprites: Int16Array.of(id, 3, 4)});
+    client.setMinimapImageUrl(50, 50, old, 0, layer(1));
+    textures.urlTextures.set(old, "old");
+    client.workerPool = {queueMinimap: async input =>
+        ({blob: new Blob(), brightness: client.brightness, layer: layer(input.sprite)})};
+    async function change(sprite) {
+        renderer.registerMinimapSource(square, {scene: {}, sprite});
+        client.updateMinimapLayer(50, 50, 0, layer(sprite));
+        assert.equal(client.getMinimapImageUrl(50, 50), old);
+        assert.equal(client.getMinimapImageUrl(50, 50), old);
+        await Promise.resolve();
+    }
+    await change(2);
+    await change(3);
+    assert.equal(decodes.length, 2);
+    const closed = [];
+    const image = name => ({name, close: () => closed.push(name)});
+    decodes[1].resolve(image("current"));
+    await Promise.resolve();
+    decodes[0].resolve(image("stale"));
+    await Promise.resolve();
+    const url = client.getMinimapImageUrl(50, 50);
+    assert.notEqual(url, old);
+    assert.deepEqual(client.minimapLayers.get(url), layer(3));
+    assert.deepEqual([...textures.urlTextures], [[url, "current"]]);
+    assert.deepEqual(closed, ["current", "stale"]);
 });

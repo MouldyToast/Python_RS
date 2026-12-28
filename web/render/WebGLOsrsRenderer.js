@@ -217,7 +217,10 @@ export class WebGLOsrsRenderer extends GameRenderer {
         if (mapManager) {
             const previousOnMapRemoved = mapManager.onMapRemoved;
             mapManager.onMapRemoved = (mapX, mapY) => {
-                if (this.mapManager === mapManager) this.clearMinimapIconsForMap(mapX, mapY);
+                if (this.mapManager === mapManager) {
+                    this.clearMinimapIconsForMap(mapX, mapY);
+                    this.osrsClient.releaseMinimapFloors?.(mapX, mapY);
+                }
                 previousOnMapRemoved?.(mapX, mapY);
             };
         }

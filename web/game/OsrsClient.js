@@ -334,6 +334,7 @@ export class OsrsClient {
     static MAX_MINIMAP_URLS = 128;
     static MAX_MINIMAP_URLS_MOBILE = 64;
     minimapImageUrls = new Map();
+    minimapLayers = new Map();
 
     getMinimapImageKey(mapX, mapY, level = 0) {
         return getMapPlaneId(mapX | 0, mapY | 0, level);
@@ -347,17 +348,31 @@ export class OsrsClient {
             // Keep access order in the map so the oldest entry is first.
             this.minimapImageUrls.delete(key);
             this.minimapImageUrls.set(key, url);
+            if (this.minimapLayers.get(url)?.dirty) void this.worldRenderer?.requestMinimapImage(mapX, mapY, level);
         } else {
             void this.worldRenderer?.requestMinimapImage(mapX, mapY, level);
         }
         return url;
     }
 
-    setMinimapImageUrl(mapX, mapY, url, level = 0) {
+    updateMinimapLayer(mapX, mapY, level, layer) {
+        const url = this.minimapImageUrls.get(this.getMinimapImageKey(mapX, mapY, level));
+        const previous = this.minimapLayers.get(url);
+        if (!previous) return;
+        const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+        // Keep the complete previous pair visible until a changed sprite is ready.
+        previous.dirty = !same(previous.sprites, layer.sprites);
+        if (previous.dirty || same(previous.walls, layer.walls)) return;
+        this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
+        this.minimapLayers.set(url, layer);
+    }
+
+    setMinimapImageUrl(mapX, mapY, url, level = 0, layer) {
         const key = this.getMinimapImageKey(mapX, mapY, level);
         this.releaseMinimapImageUrl(key);
         if (!url) return;
         this.minimapImageUrls.set(key, url);
+        if (layer) this.minimapLayers.set(url, layer);
         const limit = isTouchDevice ? OsrsClient.MAX_MINIMAP_URLS_MOBILE : OsrsClient.MAX_MINIMAP_URLS;
         globalThis.sceneProbe?.event("minimap", {key: [mapX, mapY].join(","), level, live: this.minimapImageUrls.size});
         if (this.minimapImageUrls.size > limit) {
@@ -368,10 +383,18 @@ export class OsrsClient {
     releaseMinimapImageUrl(key) {
         const url = this.minimapImageUrls.get(key);
         if (!url) return;
+        this.worldRenderer?.widgetsOverlay?.minimap?.releaseWalls(url);
+        this.minimapLayers.delete(url);
         this.worldRenderer?.widgetsOverlay?.textures.evictUrl(url);
         URL.revokeObjectURL(url);
         globalThis.sceneProbe?.count("url.released");
         this.minimapImageUrls.delete(key);
+    }
+
+    releaseMinimapFloors(mapX, mapY) {
+        for (let level = 0; level < 4; level++) {
+            this.releaseMinimapImageUrl(this.getMinimapImageKey(mapX, mapY, level));
+        }
     }
 
     clearMinimapImageUrls() {

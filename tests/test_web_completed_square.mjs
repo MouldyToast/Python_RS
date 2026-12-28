@@ -65,6 +65,7 @@ function fixture() {
         terrainPickPlanes:new Uint8Array(1), heightMapTextureData:new Int16Array(46208),
         collisionDatas:four(() => ({sizeX:76,sizeY:76,flags:new Int32Array(5776)})),
         minimapIcons:four(() => []), minimapBlobs:[new Blob(["map"])], minimapPalette:[0.8],
+        minimapLayers:[{walls:new Uint8Array(),sprites:new Int16Array()}],
         textures:[[7,[new Uint8Array(4)]]]};
     data.terrainPickTileOffsets[4096] = 1;
     return completedRecord({key,data,resident,reads:[[0,6,1]],sceneryKey:"[]"});

@@ -1,10 +1,41 @@
 # WebGL minimap zoom and wall flicker
 
-**Revision 243, cache 2796.** The zoom rollback restored the renderer and tests from
-[37396953](https://github.com/MouldyToast/Python_RS/commit/37396953c2612b90b158bef5eb239b9221538283).
-The original zoom controls, floor cache and click handling stay in place. Thin walls can disappear
-again at low zoom. The next change should address wall continuity, brightness and scenery detail
-together in one reviewed implementation.
+**Revision 243, cache 2796.** The WebGL minimap uses the first prototype's View B.
+Terrain and map-scene sprites keep their nearest-sampled texture. The widget draws
+walls in a separate pass at one render pixel across the zoom range.
+
+## Wall layer
+
+[MinimapImageRenderer](../web/rs/map/MinimapImageRenderer.js) tracks the last stroke
+to touch each 4 × 4 source sample. A later opaque sprite pixel clears that sample's
+owner. This keeps partially covered diagonals, corners and red doors distinct from
+red or white sprite pixels. The worker crops after resolving ownership and merges
+adjacent full strokes of the same direction and colour.
+
+Each record occupies four bytes. The first two are the tile column and row from
+the upper left. The third byte contains the direction (0–3), diagonal (4–5) or
+corner (6–9), with bit 4 set for red. The final byte holds the first and last
+visible quarters in successive two-bit fields. Values of 16 or more encode a
+full run of `value - 14` tiles.
+
+[Widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js) culls squares against
+the rotated mask. [MinimapRenderer](../web/widgets/gl/MinimapRenderer.js) uploads
+six vertices per record once per visible floor version, draws one batch per visible
+square with walls, then restores the widget program. Camera movement and zoom change
+uniforms. The mask and the inverse click projection use the existing widget bounds.
+
+[The map worker](../web/render/loader/SdMapDataLoader.js) projects live placements
+and bridge flags on all four floors, including the combined 104-tile instance.
+Door and scenery edits reuse the installed floor texture when the ordered map-scene
+sprites match. If a sprite changes, the visible floor requests a new image and
+keeps the old pair during loading. The latest source also feeds late floor and
+brightness requests. [OsrsClient](../web/game/OsrsClient.js) retires batches with
+their URL on replacement, eviction, instance changes and logout. Ground items,
+actors and markers stay in the live overlay pass.
+
+The widget projection and overlay order were checked against TSPS main
+[`2632ed02`](https://github.com/RSPSApp/tsps/tree/2632ed0274203ee7eb1268418d760867b4f55bfd/client/widgets/gl).
+The earlier zoom experiments below describe the fixed-texture baseline.
 
 ## Icon alignment during movement
 
@@ -22,7 +53,7 @@ partial HUD redraws. The 3D scene uses a separate context.
 and floor. Registration replaces supplied floors and eviction clears all four.
 [TextureCache](../web/widgets/gl/texture-cache.js) fetches missing sprites asynchronously.
 [WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js) budgets 2 ms per frame for
-decoding and uploading ready sprites. The widget draws terrain, icons, dots and markers
+decoding and uploading ready sprites. The widget draws terrain, walls, icons, dots and markers
 in that order, then captures click geometry.
 
 At 1× scale and 4 pixels per tile, all 665 isolated icon crops from the recorded walk and
@@ -32,8 +63,9 @@ Check real hardware and fractional display scales separately. Keep the
 [alignment](../tests/minimap-dot-alignment.test.mjs), [sprite loading](../tests/minimap-icon-warm.test.mjs)
 and [WebGL edge](../tests/test_web_minimap_icons.py) tests when changing terrain filtering.
 
-## Reproduce the wall problem
+## Reproduce the original wall problem
 
+Use [the previous renderer](https://github.com/MouldyToast/Python_RS/commit/3f188942025ea5ecff98a64193abc0befcfd2699).
 Stand at Lumbridge (3222, 3218, plane 0) at 1× UI scale. Zoom out from 4 to 2 pixels per tile.
 Watch the west wall of the castle at 0°, then alternate between 15° and 16°. Move while turning
 and check the trees at the lower left. Repeat at 3 pixels per tile.
@@ -89,26 +121,17 @@ The companion reports are `Minimap-WebGL-comparison.html`, `Minimap-rasterisatio
 `Minimap-motion.html`, `Minimap-walls.html` and `Minimap-detail.html`. They are separate
 captures. The measurements above can be repeated without committing those files.
 
-## Next implementation
+## Regression checks
 
-1. Start in [MinimapImageRenderer.drawLoc](../web/rs/map/MinimapImageRenderer.js). Prototype
-   marking real wall strokes as they are drawn. Respect sprite overwrites, corners, diagonals,
-   bridge flags, neighbouring squares and border cropping. Preserve the original colours.
-   [MinimapData](../web/game/worker/MinimapData.js) writes opaque RGB PNGs, so a marker stored
-   only in source alpha would be lost. Verify how the marker reaches the GPU before choosing
-   its representation. Derive dimensions from the texture for instances.
-2. Keep the existing floor request and URL lifetime in [OsrsClient](../web/game/OsrsClient.js)
-   and [GameRenderer](../web/game/GameRenderer.js). Reuse one reduced level per resident
-   texture. Avoid zoom timers, extra map requests and per-zoom caches. Release derived data
-   on replacement, brightness changes, eviction and logout.
-3. Limit filtering to minified terrain in [widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js)
-   and [MinimapRenderer](../web/widgets/gl/MinimapRenderer.js). Check actual framebuffer scale.
-   Restore sampler and draw state before icons, dots and other widgets, including on failure.
-   Keep wheel and CS2 zoom, masks, projection and inverse click mapping unchanged.
-4. Compare locally before publishing one change with its regression tests. Repeat both
-   measurements at quarter steps from 2 through 3.75. Aim for zero gaps, stable full-strength
-   walls and unchanged scenery away from walls. Verify RGB parity at 4, 6 and 8. Check
-   red and white objects, doors, diagonal walls, seams, instances, floor changes, fractional
-   UI scales and high DPI. Exercise rapid zoom reversals, movement, clicks and real travel.
-   Repeat the plane-0 route from Lumbridge through (3256, 3222), (3270, 3222), (3302, 3222)
-   and (3350, 3222), then return. Measure first use and warmed frames on a hardware GPU.
+Run [the worker and widget checks](../tests/minimap-walls.test.mjs) and
+[the WebGL sweep](../tests/test_web_minimap_icons.py) with cache 2796. The sweep
+covers the eight quarter steps from 2 through 3.75 and the 4, 6 and 8 presets.
+It also checks a mask offset from the canvas origin, fractional scale, doubled
+scale, program restoration, buffer reuse and deletion.
+
+For a manual check on a hardware GPU, start at Lumbridge (3222, 3218), rotate
+at minimum zoom and reverse the zoom several times. Walk east past (3256, 3222),
+(3270, 3222), (3302, 3222) and (3350, 3222), then return. Check the seam at
+3264, use door 1535 at (3225, 3240), drop and collect an item, then switch
+floors. Repeat after entering and leaving a rotated instance. Check hardware
+frame times separately from software WebGL measurements.

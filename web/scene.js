@@ -453,7 +453,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         square.bytes += locUpdate === "door" ? square.refreshDoorGeometry(data)
             : square.refreshLocGeometry(data, [], scene.locAnimations ?? []);
         if (locUpdate !== "door") {
-            if (data.minimapIcons) square.minimapIcons = data.minimapIcons;
             square.locGeometryRevision = (square.locGeometryRevision ?? 0) + 1;
         }
         square.locAnimationOverrides = build.locAnimationOverrides;

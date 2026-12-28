@@ -149,17 +149,18 @@ export function loadMap(host, key, data, {scene, build, instance, version, reads
         square.borderRevisions = build.neighbors.map(source => source ? source.locRevision ?? 0 : undefined);
     }
     if (square.edge === edge) square.variantKey = variantKey;
-    if (!instance && (data.minimapBlobs?.length || refresh && build.sceneLocUpdates)) {
+    if (!instance && (data.minimapBlobs?.length || data.minimapLayers)) {
+        // A full replacement can carry just one floor. Other cached floors
+        // must be rebuilt from the replacement source on first use.
+        if (!partial) renderer.osrsClient.releaseMinimapFloors(mx, mz);
         renderer.registerMinimapSource(square, {
             scene: build.sceneLocUpdates ? {square: scene.square} : minimapSquare(scene),
             sceneLocUpdates: build.sceneLocUpdates, neighbors: build.neighbors.filter(Boolean).map(minimapSquare),
         });
     }
-    if (partial !== "door" && !square.farOnly && square.worldViewId === undefined) {
-        // Instance chunks are staged until the combined scene is installed.
-        if (instance) square.minimapIcons = data.minimapIcons;
-        else renderer.registerMinimapData(square, data);
-        if (refresh && data.minimapIcons) renderer.osrsClient?.onMinimapRender?.(true);
+    if (!instance && !square.farOnly) {
+        renderer.registerMinimapData(square, data);
+        if (refresh && (data.minimapIcons || data.minimapLayers)) renderer.osrsClient?.onMinimapRender?.(true);
     }
     if (instance) instance.meshes.set(key, square);
     else {

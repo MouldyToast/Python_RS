@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 58; // Conditional terrain ranges and matching opaque floor commands.
+const TERRAIN_FORMAT = 59; // Wall-free minimap PNGs paired with visible strokes.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 11;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
@@ -158,7 +158,10 @@ export function validCompleted(entry, key, {square, textureSize}) {
                 offsets[4096] === d.tileLocIdsByLevel[i].length && offsets[4096] === d.tileLocTypeRotByLevel[i].length) &&
             four(d.minimapIcons, icons => Array.isArray(icons) && icons.every(icon =>
                 Number.isInteger(icon.spriteId) && Number.isInteger(icon.localX) && Number.isInteger(icon.localY))) &&
-            d.minimapBlobs.some((b, i) => b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i])) &&
+            d.minimapBlobs.some(Boolean) && d.minimapBlobs.every((b, i) => !b ||
+                b instanceof Blob && b.size && Number.isFinite(d.minimapPalette[i]) &&
+                d.minimapLayers[i].walls instanceof Uint8Array && d.minimapLayers[i].walls.length % 4 === 0 &&
+                d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 3 === 0) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
             shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&

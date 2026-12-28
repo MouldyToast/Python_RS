@@ -206,13 +206,17 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
         centerX, centerY, project, contains: (px, py) => containsMinimapPoint(mask, px, py)});
 
     for (const map of maps) {
+        const size = map.size ?? 64;
+        const dx = map.x - worldX, dy = worldY - map.z - size;
+        if (!minimapRenderer.visible(dx, dy, size)) continue;
         const url = client.getMinimapImageUrl(map.x >> 6, map.z >> 6, level);
         if (!url) continue;
         const texture = textures.getTextureFromUrl(url);
         if (!texture) continue;
-        const size = map.size ?? 64;
-        minimapRenderer.drawTile(texture, (map.x - worldX) * 4, (worldY - map.z - size) * 4, size * 4);
+        minimapRenderer.drawTile(texture, dx * 4, dy * 4, size * 4);
+        minimapRenderer.queueWalls(url, client.minimapLayers?.get(url)?.walls, dx, dy);
     }
+    minimapRenderer.flushWalls();
 
     for (const map of maps) {
         const icons = client.renderer.getMinimapIcons(map.x >> 6, map.z >> 6, level);

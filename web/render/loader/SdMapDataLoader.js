@@ -65,22 +65,29 @@ export async function loadMinimapData(state, input, imageMissing, signal, shared
         extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked)));
     endIcons?.();
     const result = {minimapIcons, reads};
-    if (imageMissing && !locUpdate) {
+    if (locUpdate) {
+        result.minimapLayers = [];
+        for (let plane = 0; plane < scene.planes.length; plane++) {
+            result.minimapLayers[plane] = await state.minimapImageRenderer.renderScenery(scene, plane, input.neighbors, border);
+        }
+    } else if (imageMissing) {
+        result.minimapLayers = [];
         result.minimapBlobs = [];
         result.minimapPalette = [];
         for (const plane of instance ? [0, 1, 2, 3] : [level]) {
-            const {blob, brightness} = await rasterMinimap(state, scene, plane, input.neighbors, border);
+            const {blob, brightness, layer} = await rasterMinimap(state, scene, plane, input.neighbors, border);
             result.minimapBlobs[plane] = blob;
+            result.minimapLayers[plane] = layer;
             result.minimapPalette[plane] = brightness;
         }
     }
     return result;
 }
 
-async function loadMinimapScene(state, {scene, sceneLocUpdates}, signal, sharedScene) {
+async function loadMinimapScene(state, {scene, sceneLocUpdates, locUpdate}, signal, sharedScene) {
     if (sharedScene) {
         const end = globalThis.sceneProbe?.span("minimapScene");
-        const view = minimapScene(sharedScene);
+        const view = minimapScene(sharedScene, !!locUpdate);
         globalThis.sceneProbe?.count("minimap.shared");
         end?.();
         return {scene: view, border: Scene.MAP_SQUARE_BORDER_SIZE};
@@ -98,15 +105,22 @@ export async function loadMinimap(state, input, signal) {
 
 async function rasterMinimap(state, scene, level, neighbors, border) {
     const brightness = getPaletteBrightness();
-    const blob = await loadMinimapBlob(state.minimapImageRenderer, scene, level, neighbors, border);
-    return {blob, brightness};
+    const {blob, layer} = await loadMinimapBlob(state.minimapImageRenderer, scene, level, neighbors, border);
+    return {blob, brightness, layer};
 }
 
-function minimapScene(scene) {
+function minimapScene(scene, placementsOnly = false) {
     const size = scene.sizeX;
-    const planes = scene.tileModels.map(() => ({colors: [], overlays: {}, underlayCorners: [], renderFlags: {}, locPlacements: []}));
+    const planes = scene.tileRenderFlags.map(() => ({colors: [], overlays: {}, underlayCorners: [], renderFlags: {}, locPlacements: []}));
     const bridge = (x, y) => Number(Boolean(scene.tileRenderFlags[1][x][y] & TILE_FLAG_BRIDGE));
-    for (const [level, {tiles, blended}] of scene.tileModels.entries()) {
+    for (const [level, flags] of scene.tileRenderFlags.entries()) {
+        for (let x = 0; x < size; x++) {
+            for (let y = 0; y < size; y++) {
+                if (flags[x][y]) planes[level].renderFlags[x * size + y] = flags[x][y];
+            }
+        }
+        if (placementsOnly) continue;
+        const {tiles, blended} = scene.tileModels[level];
         for (const [index, model] of tiles) {
             const x = Math.floor(index / size), y = index % size;
             const target = planes[level - bridge(x, y)];
@@ -118,12 +132,6 @@ function minimapScene(scene) {
             }
             if (model.overlay) target.overlays[index] = [...model.overlay, model.shape, model.rotation, model.secondary];
         }
-        for (let x = 0; x < size; x++) {
-            for (let y = 0; y < size; y++) {
-                const flags = scene.tileRenderFlags[level][x][y];
-                if (flags) planes[level].renderFlags[x * size + y] = flags;
-            }
-        }
     }
     for (const {id, x, y, level, type, rotation} of scene.locations) {
         planes[level - bridge(x, y)]?.locPlacements.push([id, x, y, type, rotation]);
@@ -133,9 +141,9 @@ function minimapScene(scene) {
 
 export async function loadInstanceMinimapData(state, scene, input) {
     const {regionX, regionY} = input.instance;
-    const source = minimapScene(scene);
+    const source = minimapScene(scene, !!input.locUpdate);
     return {size: scene.sizeX, x: (regionX - 6) * 8, z: (regionY - 6) * 8, source,
-        ...await loadMinimapData(state, {scene: source, instance: true, minimapVars: input.sceneryVars}, true)};
+        ...await loadMinimapData(state, {scene: source, instance: true, locUpdate: input.locUpdate, minimapVars: input.sceneryVars}, true)};
 }
 
 export const SCENE_BORDER_SIZE = Scene.MAP_SQUARE_BORDER_SIZE;

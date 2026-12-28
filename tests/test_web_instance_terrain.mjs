@@ -459,9 +459,12 @@ test("instance loc reloads keep the installed square and discard superseded work
     const square = {locTracks: [{geometryKey: "fire"}], delete() {}};
     const request = [];
     const installs = [];
+    const map = {source: {planes: [{locPlacements: []}]}};
+    const published = [];
     const host = {
+        renderer: {minimapRequests: new WeakMap(), registerMinimapData: (_, update) => published.push(update)},
         instance: {applied: 1, pending: 0, sampledLocUpdates: true, controller: new AbortController(), ready: Promise.withResolvers()},
-        instanceTerrain: {sources: new Map([[key, source]]), meshes: new Map([[key, square]])},
+        instanceTerrain: {minimapMap: map, sources: new Map([[key, source]]), meshes: new Map([[key, square]])},
         workerPool: {queueLoad(operation, input, signal) {
             const result = Promise.withResolvers();
             request.push({operation, input, signal, result});
@@ -479,10 +482,17 @@ test("instance loc reloads keep the installed square and discard superseded work
     assert.deepEqual([...request[1].input.residentAnimations], ["fire"]);
     assert.equal(request[1].input.locUpdate, "loc");
     const replacement = {};
-    request[1].result.resolve(new Map([[key, {planes: [{staticLocs: [replacement]}]}]]));
+    const reply = (model, rotation) => ({
+        squares: new Map([[key, {planes: [{staticLocs: [model]}]}]]),
+        minimapMap: {source: {planes: [{locPlacements: [[1535, 25, 26, 0, rotation]]}]}},
+    });
+    const fresh = reply(replacement, 3);
+    request[1].result.resolve(fresh);
     await current;
-    request[0].result.resolve(new Map([[key, {planes: [{staticLocs: [loc]}]}]]));
+    request[0].result.resolve(reply(loc, 2));
     await stale;
+    assert.deepEqual(published, [fresh.minimapMap]);
+    assert.deepEqual(map.source.planes[0].locPlacements, [[1535, 25, 26, 0, 3]]);
     assert.equal(installs.length, 1);
     assert.equal(installs[0].mesh, square);
     assert.equal(installs[0].source.planes[0].heights, heights);
@@ -490,8 +500,9 @@ test("instance loc reloads keep the installed square and discard superseded work
 
     const leaving = scheduleInstanceLocUpdate(host, batch);
     clearInstance(host);
-    request[2].result.resolve(new Map());
+    request[2].result.resolve(reply(loc, 0));
     await leaving;
+    assert.equal(published.length, 1);
     assert(request[2].signal.aborted);
     assert.equal(installs.length, 1);
 });

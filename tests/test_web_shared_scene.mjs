@@ -379,6 +379,12 @@ test("initial and late minimaps agree on four cropped floors, border sprites and
         const late = await loadMinimap(f.state,input,signal);
         assert.equal(f.reads.length,before+18);
         assert.deepEqual(await initial.minimapBlobs[level].arrayBuffer(), await late.blob.arrayBuffer());
+        assert.deepEqual(initial.minimapLayers[level], late.layer);
+        for (const locUpdate of ["loc", "door"]) {
+            const partial = await loadMinimapData(f.state, {...input, locUpdate}, false, signal, scene);
+            assert.equal(partial.minimapBlobs, undefined);
+            assert.deepEqual(partial.minimapLayers[level], late.layer);
+        }
     }
     const updates = {locOverrides:[{x:3202,y:3203,level:0,shape:22,rotation:0,locId:0}]};
     const changed = await shared(f,updates);

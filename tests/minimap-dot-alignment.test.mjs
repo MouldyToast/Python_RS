@@ -64,23 +64,28 @@ test("an omitted floor survives a partial update, an empty one clears and evicti
 
 test("instance refresh publishes only combined coordinates and leaving clears them", async () => {
     const renderer = world();
-    const map = {x: 3176, z: 3176, size: 104, minimapIcons: [[{localX: 25, localY: 26, spriteId: 10}]]};
+    renderer.minimapRequests = new WeakMap();
+    const map = {x: 3176, z: 3176, size: 104, source: {planes: [{colors: [42]}]}, minimapIcons: [[{localX: 25, localY: 26, spriteId: 10}]]};
     const square = {x: 3200, z: 3200, locTracks: [], delete() {}};
     const key = "50,50";
     const host = renderer.instanceHost = {
         renderer, scheduleDraw() {},
         workerPool: {async queueLoad(_, input) {
             const squares = new Map([[key, {hasTemplate: true, planes: []}]]);
-            return input.locUpdate ? squares : {squares, minimapMap: map};
+            return {squares, minimapMap: input.locUpdate ? {
+                source: {planes: [{locPlacements: [[1535, 25, 26, 0, 3]]}]},
+                minimapIcons: [[{localX: 25, localY: 26, spriteId: 12}]],
+            } : map};
         }},
         installSquare(key, source, current, signal, instance) { instance.meshes.set(key, square); },
-        reloadLocGeometry() { square.minimapIcons = [[{localX: 1, localY: 2, spriteId: 12}]]; },
+        reloadLocGeometry() {},
     };
     await loadInstanceScene(host, [], 403, 403);
     assert.deepEqual(renderer.getMinimapIcons(49, 49), map.minimapIcons[0]);
     await scheduleInstanceLocUpdate(host, new Map([[key, {group: "loc"}]]));
     assert.deepEqual(renderer.getMinimapIcons(49, 49), [{localX: 25, localY: 26, spriteId: 12}]);
     assert.equal(renderer.getMinimapIcons(50, 50), undefined);
+    assert.deepEqual(map.source.planes[0], {colors: [42], locPlacements: [[1535, 25, 26, 0, 3]]});
     clearInstance(host);
     assert.equal(renderer.minimapIcons.size, 0);
 });
