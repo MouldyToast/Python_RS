@@ -60,17 +60,17 @@ test("default player kits retain their draw layers and order torso faces by prio
             return model;
         },
     });
-    const layers = await loader.buildStaticModel([0, 1, 2, 3, 4, 5, 6]);
-    assert.deepEqual(layers.map(mesh => mesh.renderLayer), [7, 7, undefined, undefined, 7, 7, 0, 0]);
-    assert.deepEqual(Array.from(layers[2].faceRenderLayers), [0]);
-    assert.deepEqual(Array.from(layers[3].faceRenderLayers), [3]);
+    const mesh = await loader.buildStaticModelFromEquipment("default~0~0,1,2,3,4,5,6");
+    // Torso (two models), arms, legs, hair, hands, feet and jaw.
+    assert.deepEqual([...mesh.faceRenderLayers], [0, 3, 7, 0, 7, 7, 0, 7]);
+    assert.deepEqual([...mesh.facePriorities], [2, 4, 2, 2, 2, 2, 2, 2]);
 });
 
 test("worn models use kit coverage, ordered recolors, transforms and cape priorities", async () => {
     const loaded = [];
     const objects = new Map([
         [100, {wearPos: 4, wearPos2: 6, maleModel: 100, resizeX: 64, resizeY: 128, resizeZ: 128,
-            manwearXOff: -1, manwearYOff: 2, manwearZOff: 3, recolorFrom: [5400, 61], recolorTo: [61, 33]}],
+            maleOffset: 2, recolorFrom: [5400, 61], recolorTo: [61, 33]}],
         [101, {wearPos: 1, maleModel: 101, resizeX: 128, resizeY: 128, resizeZ: 128}],
         [102, {wearPos: 2, maleModel: 102, resizeX: 128, resizeY: 128, resizeZ: 128}],
     ]);
@@ -88,10 +88,65 @@ test("worn models use kit coverage, ordered recolors, transforms and cape priori
 
     const mesh = await loader.buildStaticModelFromEquipment("-1,101,102,-1,100~0~0,1,2,3,4,5,6");
     assert.deepEqual(loaded.sort((a, b) => a - b), [0, 1, 4, 5, 6, 100, 101, 102]);
-    assert.deepEqual(Array.from(mesh.faceRenderLayers).slice(-3), [7, 0, 5]);
-    assert.equal(mesh.faces.at(-5), 33);
-    const bodyVertex = mesh.faces.at(-8) * 3;
-    assert.deepEqual(mesh.vertices.slice(bodyVertex, bodyVertex + 3), [-3, 2, 3]);
+    assert.deepEqual([...mesh.faceRenderLayers], [7, 5, 0, 0, 7, 7, 0, 7]);
+    assert.equal(mesh.faces[2 * 4 + 3], 33);
+    const bodyVertex = mesh.faces[2 * 4] * 3;
+    assert.deepEqual(mesh.vertices.slice(bodyVertex, bodyVertex + 3), [-4, 2, 0]);
+});
+
+test("the earliest composition slot owns shared vertices, weights and face order", async () => {
+    const loader = new PlayerModelLoader({
+        load: id => ({modelIds: [id], recolors: [], retextures: []}),
+    }, {
+        async getModel(id) {
+            if (id === 10) await new Promise(resolve => setImmediate(resolve));
+            const model = triangle(id);
+            model.vertexSkins = Int32Array.of(id, id, id);
+            model.animMayaGroups = [[id], [id], [id]];
+            model.animMayaScales = [[255], [255], [255]];
+            model.priority = id - 4;
+            model.faceBias = Int8Array.of(id - 10);
+            if (id === 12) model.faceSkins = Int32Array.of(9);
+            model.faceTextures = Int16Array.of(5);
+            return model;
+        },
+    }, {load: () => ({
+        wearPos: 3, wearPos2: 6, wearPos3: 11, maleModel: 99,
+        femaleModel: 10, femaleModel1: 11, femaleModel2: 12, femaleOffset: 0,
+        retextureFrom: [5], retextureTo: [6],
+    })});
+    // Slot 4 is resolved already. Ignore the item's normal wear position.
+    const mesh = await loader.buildStaticModelFromEquipment("-1,-1,-1,-1,42~1~13,1,2,3,-1,-1,-1");
+    assert.deepEqual(mesh.skins, [10, 10, 10]);
+    assert.deepEqual(mesh.boneWeights, [[[10, 255]], [[10, 255]], [[10, 255]]]);
+    assert.deepEqual(mesh.faceSkins, [0, 0, 9, 0]);
+    assert.deepEqual(mesh.faceAlphas, [10, 11, 12, 13]);
+    // Merging fixed priorities into an array must not invent ordinary trim layers.
+    assert.deepEqual([...mesh.faceRenderLayers], [0, 0, 0, 7]);
+    assert.deepEqual([...mesh.facePriorities], [6, 7, 8, 9]);
+    assert.deepEqual([...mesh.faceBias], [0, 1, 2, 3]);
+    assert.deepEqual(Object.values(mesh.materials).map(m => m[0]), [6, 6, 6, 5]);
+});
+
+test("missing multipart data rejects the whole pose and retries without a substitute kit", async () => {
+    let ready = false;
+    const loader = new PlayerModelLoader({
+        load: () => ({modelIds: [10, 11], recolors: [[5400, 6798]], retextures: []}),
+    }, {getModel(id) {
+        if (id === 11 && !ready) return;
+        const model = triangle();
+        model.priority = 10;
+        if (id === 11) model.vertexSkins = Int32Array.of(7, 7, 7);
+        return model;
+    }});
+    const key = "default~1~-1,-1,5,-1,-1,-1,-1~8,0,0,0,0";
+    await assert.rejects(loader.buildStaticModelFromEquipment(key), /Missing player model 11/);
+    ready = true;
+    const mesh = await loader.buildStaticModelFromEquipment(key);
+    assert.equal(mesh.priority, 10);
+    assert.equal(mesh.facePriorities, undefined);
+    assert.deepEqual(mesh.skins, [0, 0, 0]);
+    assert.deepEqual(mesh.faces, [0, 1, 2, 33697, 0, 1, 2, 33697]);
 });
 
 test("decoded loc data isolates mirror state, topology, materials and mutable vertices", async () => {

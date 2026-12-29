@@ -167,14 +167,21 @@ float positions through player sorting and upload, instance steering
 animation, rotation and picking. Preserve both clocks, their original
 frame lengths and the authored lift. See [verification and limits](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion).
 
-**Next player rendering step · Stage 2.** Compare `PlayerModelLoader` with
-`ld.au` and `eb.ck` using independently assembled cache parts. Verify
-multipart equipment, first-owner skin labels at coincident vertices,
-original face order and priority expansion. Include female kits and a
-Bandos chestplate with bare hands. A slot-order change can renumber the
-current test faces. Match by source model and face before updating the
-fixtures. The raft regression uses sleeve 26632 face 47 and torso 28515
-face 2.
+**Stage 2 · Player assembly.** Startup, local and observed player models
+share [PlayerModelLoader](../web/rs/config/player/PlayerModelLoader.js).
+Merge multipart kits and worn items first, then the resolved slots in
+ascending order. Keep the first skin and weights at coincident vertices.
+The raft regression uses sleeve 26632 face 47 and torso 28515 face 2.
+Their merged indices are now 101 and 2. Retain the female neck and Bandos
+wrist checks alongside the default male shoulder test.
+
+**Next player rendering step · Stage 3.** Compare projection in
+[PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) with RuneLite
+GPU 1.13.10 `ModelUploader.uploadSortedModel`. Hold the assembled meshes,
+poses and camera inputs fixed. Recheck Bandos chestplate versus legs on
+raft grab 13340 frames 12–13 and hold 13341 frames 6–7 (zero-based).
+Include rotated decks and ordinary views. Keep equipment layers separate
+from the model's face order.
 
 For a live check, board at Port Sarim and rotate through the hand/oar
 crossing on raft, skiff and sloop. Include grab, hold, trim, release,

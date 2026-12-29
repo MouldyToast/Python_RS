@@ -77,12 +77,6 @@ export class ObjType {
         this.placeholder = -1;
         this.placeholderTemplate = -1;
         this.model = 0;
-        this.manwearXOff = 0;
-        this.manwearYOff = 0;
-        this.manwearZOff = 0;
-        this.womanwearXOff = 0;
-        this.womanwearYOff = 0;
-        this.womanwearZOff = 0;
     }
     decodeOpcode(opcode, buffer) {
         if (opcode === 1) {
@@ -321,14 +315,8 @@ export class ObjType {
             const lentId = buffer.readUnsignedShort();
         } else if (opcode === 122) {
             const lentTemplate = buffer.readUnsignedShort();
-        } else if (opcode === 125) {
-            this.manwearXOff = buffer.readByte();
-            this.manwearYOff = buffer.readByte();
-            this.manwearZOff = buffer.readByte();
-        } else if (opcode === 126) {
-            this.womanwearXOff = buffer.readByte();
-            this.womanwearYOff = buffer.readByte();
-            this.womanwearZOff = buffer.readByte();
+        } else if (opcode === 125 || opcode === 126) {
+            buffer.readUnsignedBytes(3); // Legacy XYZ offsets, unused by rev243 wearables.
         } else if (opcode === 127) {
             const cursor1op = buffer.readUnsignedByte();
             const cursor1 = buffer.readUnsignedShort();

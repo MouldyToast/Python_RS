@@ -153,6 +153,24 @@ skin-colour test and raft-only pose and lift rules have been removed.
 | Skiff | 13351–13355 | 13346–13350 | 58204 |
 | Sloop | 13362–13366 | 13357–13361 | 58206 |
 
+**Player assembly.** The [native mask](../net/player_masks.py) emits
+twelve slots. The [browser snapshot](../net/browser_server.py) sends visible
+item IDs and the design. [Hand overrides](../web/rs/config/player/Equipment.js)
+replace slots 3 and 5 before the worker resolves the appearance key.
+[PlayerModelLoader](../web/rs/config/player/PlayerModelLoader.js) handles
+both startup and worn models. Leave negative kits empty and suppress kits
+covered by wear positions 2 and 3. Follow rev243 `om.ac` and `or.ab` for
+each multipart kit and wearable. Apply the wearable's gender-specific Y
+offset and material substitutions before combining slots 0–11 in `ld.au`
+order. Apply body colours to the assembled model before lighting.
+
+`eb.ck` retains the first matching XYZ vertex's skin and weights. Keep face
+order, alpha, bias and fixed or per-face priorities through both merges.
+[TSPS](https://github.com/RSPSApp/tsps/blob/b9cb621a20facb2c5e3e4a1a1b0c9da6102f64fe/client/rs/config/player/PlayerModelLoader.ts#L243-L250)
+uses slot order for vertices and a separate layer order for faces. The
+browser follows RuneLite for both and keeps ordinary layer and decal
+metadata attached to its source faces.
+
 1. [Helm](../content/skills/sailing/sailing_helm.py) and
    [trim](../content/skills/sailing/sailing_trim.py) send the player sequence
    and the matching deck location animation. The player update and browser
@@ -192,7 +210,7 @@ calls `fq.on` for float transforms. Disabling that setting selects the
 integer path `fq.ud`. The RuneLite GPU plugin supplies the
 [face ordering](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/ModelUploader.java)
 and [draw passes](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/VAO.java#L141-L174).
-The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/ef8926d2b354b8eb6c5764ff982534fb67fa74d5/client/render/shaders/player.vert.glsl)
+The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/b9cb621a20facb2c5e3e4a1a1b0c9da6102f64fe/client/render/shaders/player.vert.glsl)
 uses equipment priority bias. That bias can pull the far hand through the
 helm in the browser.
 
@@ -205,24 +223,27 @@ the helm tile puts the sloop rider outside the boat. These are test inputs,
 never offsets to add in the renderer.
 
 **Precision regression.** With the default male kits, raft hold 13341
-frame 8, idle 13424 cycle 17, yaw 225° and pitch 0.4, sleeve face 242
-(priority 10) must draw before torso face 143 (priority 3). With snapped
+frame 8, idle 13424 cycle 17, yaw 225° and pitch 0.4, sleeve face 101
+(model 26632 face 47, priority 10) must draw before torso face 2
+(model 28515 face 2, priority 3). With snapped
 vertices the sleeve bucket was −24 against the 3/4 mean of −22. With
 float transforms it is −20 against −21. The strict comparison now inserts
 the sleeve first. The torso covers it at (414, 205) in the 974 × 640
 reference view even with the oar removed.
 
-**Scope.** The Java transform comparison holds composition order fixed.
-The earlier integer comparison used a shared player mesh and steering
-model. It could not establish parity with the default GPU configuration.
-Keep composition-slot order, shared vertex ownership and original face
-order as separate Stage 2 checks. Live hardware, transparent equipment
-and a second live account still need visual verification.
+**Scope.** Compare independently assembled Java cache models. Female
+torso 18554 owns the neck seam before hair 403. The second Bandos
+chestplate model 28826 owns the wrists before bare hands 176. Keep
+projection as a separate check. With identical animated positions, a
+different projection can still change Bandos chestplate and leg ordering.
+Live hardware, transparent equipment and a second live account still need
+visual verification.
 
 **Regression checks.** Run
-`python -m tools.verify tests.test_web_helm_rendering tests.test_web_scene_depth tests/test_web_player_actions.mjs tests/test_web_worn_player.mjs`.
-The cache test checks float positions for all 252 player and 147 steering
-action frames against injected-client digests. It also checks the raft
+`python -m tools.verify tests.test_web_helm_rendering tests.test_web_scene_depth tests/test_web_player_actions.mjs tests/test_web_worn_player.mjs tests/test_web_cache_mesh_location.mjs`.
+The cache test checks all 252 action frames for default male, female and
+Bandos players and 147 steering frames against injected-client digests.
+It also checks the female Bow-sword offset, the raft
 shoulder case, local and observed hold frame 6, Java triangle orders for
 eight views per boat, release and the land control. The shader test checks unbiased depth at both priority
 extremes and reads the contact pixel with both faces behind the helm,

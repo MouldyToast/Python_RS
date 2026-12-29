@@ -499,7 +499,7 @@ export const renderDataWorker = {
         let result;
         let transfer = [];
         if (operation === "default-avatar") {
-            result = await workerState.playerModelLoader.buildStaticModel();
+            result = [await workerState.playerModelLoader.buildStaticModelFromEquipment("default")];
         } else if (operation === "ground-item") {
             const loader = workerState.objTypeLoader;
             const obj = await loader?.load(payload.id);

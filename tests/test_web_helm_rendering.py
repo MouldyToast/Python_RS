@@ -19,7 +19,7 @@ class HelmRenderingTests(unittest.TestCase):
             try:
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
-                orders, poses, steering, shoulder = page.evaluate("""async () => {
+                orders, poses, steering, shoulder, bow_sword = page.evaluate("""async () => {
                     const {loadClientManifest} = await import("/game/Caches.js");
                     const {Dat2CacheLoaderFactory} = await import("/rs/cache/loader/Dat2CacheLoaderFactory.js");
                     const {LocModelLoader} = await import("/rs/config/loctype/LocModelLoader.js");
@@ -32,18 +32,25 @@ class HelmRenderingTests(unittest.TestCase):
                     await seq.init();
                     const loader = new PlayerModelLoader(cache.getIdkTypeLoader(), cache.getModelLoader(),
                         cache.getObjTypeLoader());
-                    const mesh = await loader.buildStaticModelFromEquipment("default");
+                    const female = {id: 4, worldViewId: 1, path: {queue: []}, design: "1~45,296,56,61,67,70,79~1,2,3,4,2"};
+                    const bandos = {id: 5, worldViewId: 1, path: {queue: []},
+                        equipment: "-1,6570,6585,-1,11832,-1,-1,11834,-1,-1,11840,-1"};
+                    const meshes = new Map();
+                    for (const key of ["default", "default~" + female.design, bandos.equipment])
+                        meshes.set(key, [await loader.buildStaticModelFromEquipment(key)]);
                     const renderer = createPlayerRenderer({
                         seqTypeLoader: seq, cacheAnimationLoaders: {seqFrameLoader: frames},
-                        worker: {queueLoad: async () => ({meshes: [mesh], textures: [], textureScrolls: []})},
+                        worker: {queueLoad: async (_, {equipment}) => ({meshes: meshes.get(equipment), textures: [], textureScrolls: []})},
                         signal: new AbortController().signal, createBuffer: () => ({}),
                         uploadActor() {}, releaseBuffer() {}, async uploadMaterials() {}, scheduleDraw() {},
                         poseTexture: {preparePoses: poses => new Map([...poses.keys()].map(key => [key, 0]))},
                     });
                     const players = [1, 2, 3].map(id => ({id, path: {queue: []}, worldViewId: id === 3 ? -1 : id}));
                     const [local, nearby, land] = players;
+                    players.push(female, bandos);
+                    const subjects = [local, female, bandos];
                     const draw = () => renderer.preparePoses(players, 0, 200, local);
-                    renderer.update(local, new Map([[nearby.id, nearby], [land.id, land]]));
+                    renderer.update(local, new Map(players.slice(1).map(p => [p.id, p])));
                     await new Promise(resolve => setTimeout(resolve, 0));
                     // Cache 2796, injected fq.dc with NO_VERTEX_SNAPPING. Compare
                     // every authored pose, independently of the playback clocks.
@@ -55,7 +62,7 @@ class HelmRenderingTests(unittest.TestCase):
                     const locs = cache.getLocTypeLoader();
                     await locs.init();
                     const gear = new LocModelLoader(cache.getModelLoader(), {seqTypeLoader: seq, seqFrameLoader: frames});
-                    const result = [], positions = [], steering = [];
+                    const result = [], positions = subjects.map(() => []), steering = [];
                     let shoulder;
                     for (const [first, id] of [[13340, 59555], [13351, 59577], [13362, 59599]]) {
                         const coords = [];
@@ -63,9 +70,9 @@ class HelmRenderingTests(unittest.TestCase):
                             const sequence = seq.load(seqId);
                             for (const [frame, frameId] of sequence.frameIds.entries()) {
                                 await frames.load(frameId);
-                                local.path.actionPose = {seqId, sequence, frame, frameId};
-                                const {faces} = draw().get(local);
-                                positions.push(...faces.positions);
+                                for (const p of subjects) p.path.actionPose = {seqId, sequence, frame, frameId};
+                                const poses = draw();
+                                subjects.forEach((p, i) => positions[i].push(...poses.get(p).faces.positions));
                                 if (seqId === 13341 && frame === 8) {
                                     // Raft idle 13424 cycle 17, yaw 225°, pitch 0.4, 974 × 640.
                                     const deck = [
@@ -74,8 +81,9 @@ class HelmRenderingTests(unittest.TestCase):
                                         -1.422996163368225, 0.8866360187530518, 0.6480262875556946, 0.6460043787956238,
                                         -1.4218449592590332, -0.09665574878454208, 9.968489646911621, 10.436607360839844,
                                     ];
-                                    const order = playerFaceOrder(faces, deck, 0, 0, 8/128, 0);
-                                    shoulder = [order.length / 3, order.indexOf(242 * 3) / 3, order.indexOf(143 * 3) / 3];
+                                    // Torso model 28515 face 2, then sleeve 26632 face 47 after 54 torso faces.
+                                    const order = playerFaceOrder(poses.get(local).faces, deck, 0, 0, 8/128, 0);
+                                    shoulder = [order.length / 3, order.indexOf((54 + 47) * 3) / 3, order.indexOf(2 * 3) / 3];
                                 }
                             }
                             const action = seqId - 5;
@@ -111,16 +119,25 @@ class HelmRenderingTests(unittest.TestCase):
                             playerActionLift(p, p.worldViewId, 10) !== 10)) throw Error("Stale steering pose");
                     }
                     renderer.dispose();
-                    return [result, await digest(positions), steering, shoulder];
+                    const bowSword = await loader.buildStaticModelFromEquipment("-1,-1,-1,6818~1~-1,-1,-1,-1,-1,-1,-1");
+                    return [result, await Promise.all(positions.map(digest)), steering, shoulder,
+                        await digest(bowSword.vertices)];
                 }""")
             finally:
                 browser.close()
 
+        # Item 6818, raw model 46962 with female Y +6, no inventory resize (84).
+        self.assertEqual(bow_sword, "e682f769ef22c7f9d04c4221b5fae89060ebfbfb5df7632001e44148c63b2721")
         # Priority 10 sleeve precedes priority 3 torso at (414, 205).
         self.assertEqual(shoulder, [256, 128, 146])
         # SHA-256 of little-endian float triples from the injected client, with
-        # player Y flipped into render space and current slot order held fixed.
-        self.assertEqual(poses, "75dbb5b1df8c0b49a0885c96ef4bca04a0ae0ebad53932b0e13795948bfd7824")
+        # player Y flipped into render space. Java eb merged raw models per
+        # slot, then in ld.au order for the default, female and Bandos players.
+        self.assertEqual(poses, [
+            "fcfe3537df15193e414075aa9b8383c4e15b5906cc729708748b734b820d824a",
+            "2c8d1e21cf711da66238bab5866ac809fa3ac56389b9a85a9657c70fedb2ff74",
+            "96f24e68abe9c5a1a3fa5311ae4b1b8830ad78149d0677886b16e9e14e1979e6",
+        ])
         self.assertEqual(steering, [
             "a91c0d0d7df90e9ae9d25ef72a2bb14ca508816d354d4e6aa6978907d0cb3eb2",
             "00e1cea71ba798ded808c960f1e103955750c42639e2790783bc04e26d3f31fc",
@@ -128,9 +145,9 @@ class HelmRenderingTests(unittest.TestCase):
         ])
         # Java ModelUploader triangle IDs for hold frame 6, in the eight camera views above.
         for boat, expected, views in zip(("raft", "skiff", "sloop"), (
-            "8269d1992cba16366121bd007deec2d3b738a19ce80dec321eb861bc8b5b57c1",
-            "e4a50871c9e686f6bcc8a7e12db35caf3c622117a3a6969244708155290e7d4f",
-            "58a2e36f4a5a1af00ede96814784e1575675b2e9077e403c5da74943760287a3",
+            "8b455d18b65ca9ab3c8d8c6cd8871b1d9aeec4c7269091ee47ca83728cd192a5",
+            "b07ad161067e71e2a59a730c34c68d4ba5e829a87703a985f6c38f6ae6be3790",
+            "bfd608937810755330ddf14a6898764787ba40d8a795aa49a3ab86ff6d0b760e",
         ), orders, strict=True):
             with self.subTest(boat=boat):
                 data = json.dumps(views, separators=(",", ":")).encode()
