@@ -8,6 +8,7 @@ import { playerFootprint } from "../web/game/scene/ActorFootprint.js";
 import { cameraView } from "../web/camera.js";
 import { INSTANCE_SIZE } from "../web/common/instance/InstanceTypes.js";
 
+const viewport = {width: 334, height: 334, scale: 256, zoom: 256};
 const createState = () => ({
     followCamFocalXSub: 0, followCamFocalZSub: 0,
     followCamFocalLastClientCycle: -1, followCamFocalInitialized: false,
@@ -57,23 +58,23 @@ test("fractional frames, a distant teleport and stalls follow the TSPS snap rule
 
 test("the actual camera follow caller uses absolute fine coordinates, not the map origin", () => {
     const state = createState();
-    const orbit = {yaw: 0.7, pitch: 0.75, distance: 25};
+    const orbit = {yaw: 0.7, pitch: 0.75};
     const initial = {x: 3200, z: 3200};
     const focusY = -1.5 + (75 + 8) / 128;
-    const first = updateCameraFollow(state, orbit, initial, focusY, 3200, 3200, 1, 0);
+    const first = updateCameraFollow(state, orbit, initial, focusY, 3200, 3200, viewport, 0);
     assert.deepEqual(focal(state), [3200 * 128 + 64, 3200 * 128 + 64]);
-    assert.deepEqual(first.matrix, cameraView(orbit, [-31.5, focusY, -31.5], 1).matrix);
+    assert.deepEqual(first.matrix, cameraView({...orbit, distance: 1332 / 128}, [-31.5, focusY, -31.5], viewport).matrix);
 
     const next = {x: 3200 + 4 / 128, z: 3200 + 4 / 128};
-    const view = updateCameraFollow(state, orbit, next, focusY, 3136, 3200, 1, 1);
+    const view = updateCameraFollow(state, orbit, next, focusY, 3136, 3200, viewport, 1);
     assert.deepEqual(focal(state), [3200 * 128 + 64.25, 3200 * 128 + 64.25]);
     const target = [32.5 + 0.25 / 128, focusY, -31.5 + 0.25 / 128];
-    assert.deepEqual(view.matrix, cameraView(orbit, target, 1).matrix);
+    assert.deepEqual(view.matrix, cameraView({...orbit, distance: 1332 / 128}, target, viewport).matrix);
     assert.deepEqual(next, {x: 3200 + 4 / 128, z: 3200 + 4 / 128});
 
     state.followCamFocalInitialized = false;
     state.followCamFocalLastClientCycle = -1;
-    updateCameraFollow(state, orbit, next, focusY, 3200, 3200, 1, 2);
+    updateCameraFollow(state, orbit, next, focusY, 3200, 3200, viewport, 2);
     assert.deepEqual(focal(state), [3200 * 128 + 68, 3200 * 128 + 68]);
 });
 
@@ -156,14 +157,14 @@ test("instance floors use the instance origin and no map-square border", () => {
 });
 
 test("the horizontal 500-unit snap boundary leaves vertical changes immediate", () => {
-    const orbit = {yaw: 0, pitch: 0.75, distance: 25};
+    const orbit = {yaw: 0, pitch: 0.75};
     for (const dx of [500, 501]) {
         const state = createState(), position = {x: 1, z: 1};
-        updateCameraFollow(state, orbit, position, 115 / 128, 0, 0, 1, 1);
-        const view = updateCameraFollow(state, orbit, position, 75 / 128, 0, 0, 1, 2,
+        updateCameraFollow(state, orbit, position, 115 / 128, 0, 0, viewport, 1);
+        const view = updateCameraFollow(state, orbit, position, 75 / 128, 0, 0, viewport, 2,
             {x: 192 + dx, z: 192});
         close(state.followCamFocalXSub, 192 + (dx === 500 ? dx / 16 : dx));
-        close(view.ray(0, 0).eye[1] - Math.sin(orbit.pitch) * orbit.distance, 75 / 128);
+        close(view.ray(0, 0).eye[1] - Math.sin(orbit.pitch) * (1332 / 128), 75 / 128);
     }
 });
 

@@ -46,8 +46,8 @@ class HeadingModelTests(unittest.TestCase):
                     });
                     function frame(time) {
                         const queue = [], draws = [];
-                        renderer.draw(time, boat.position, -1.5, 0, 0, {matrix: new Float32Array(16), focal: 2},
-                            640, queue, (_, model, pose, offset, start, end, pass) => {
+                        renderer.draw(time, boat.position, -1.5, 0, 0, {matrix: new Float32Array(16), viewport: {scale: 640, height: 640}},
+                            queue, (_, model, pose, offset, start, end, pass) => {
                                 const span = model.buffer.subarray(start, end);
                                 const values = i => new Set(span.filter((_, j) => j % 9 === i));
                                 draws.push([pass, offset, span.length / 27, [...values(1)], [...values(8)],

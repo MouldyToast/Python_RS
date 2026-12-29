@@ -70,7 +70,9 @@ class SceneDepthTests(unittest.TestCase):
                     gl.useProgram(program);
                     const u = name => gl.getUniformLocation(program, name);
                     const a = name => gl.getAttribLocation(program, name);
-                    const view = cameraView({yaw: 0, pitch: 0, distance: 6}, [0, 0, 0], 1);
+                    // Keep the original depth and screen-coverage fixtures at 45 degrees.
+                    const scale = 1 / Math.tan(Math.PI / 8);
+                    const view = cameraView({yaw: 0, pitch: 0, distance: 6}, [0, 0, 0], {width: 2, height: 2, scale});
                     function bindCamera(camera) {
                         gl.uniformMatrix4fv(u("viewMatrix"), false, camera.viewMatrix);
                         gl.uniformMatrix4fv(u("projectionMatrix"), false, camera.projectionMatrix);
@@ -221,7 +223,7 @@ class SceneDepthTests(unittest.TestCase):
                     let leaks = 0;
                     for (let i = 0; i < 36; i++) {
                         const camera = cameraView({yaw: i * Math.PI / 18, pitch: 0.75, distance: 25},
-                            [3508.5, 3, -3155.5], 2);
+                            [3508.5, 3, -3155.5], {width: 4, height: 2, scale});
                         bindCamera(camera);
                         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
                         surface(false);

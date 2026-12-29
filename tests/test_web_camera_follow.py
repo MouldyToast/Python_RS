@@ -1,4 +1,4 @@
-"""Port Sarim camera transitions against the packed 2796 terrain."""
+"""Port Sarim camera transitions with packed 2796 scripts, widgets and terrain."""
 import os
 import unittest
 
@@ -37,16 +37,59 @@ class CameraFollowTests(unittest.TestCase):
                         return new Map([[mx + "," + mz, square]]);
                     }
                     const root = await terrain(47, 49), deck = await terrain(60, 100);
-                    const orbit = {pitch: 0.75, yaw: -Math.PI * 0.75, distance: 25};
-                    const follow = 25 + Math.trunc(25 * 512 / 256); // cache script 42
+                    const orbit = {pitch: 0.75, yaw: -Math.PI * 0.75};
+                    const {processWidgetScrollWheelInput} = await import("/game/widgets/input/widgetScrollWheelInput.js");
+                    const client = new OsrsClient();
+                    await client.initCache(await (await fetch("/scene/manifest.json")).json(),
+                        {initCache() {}, queueLoad() {}});
+                    const manager = client.widgetManager;
+                    await client.runClientScript(626, []); // login sets the camera zoom limits
+                    manager.resize(974, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    client.stopClientTickLoop();
+                    const camera = client.cameraViewport;
+                    const listener = [...manager.root.widgets.values()].find(w => w.onScroll?.[0] === 39);
+                    const settings = [];
+                    function capture() {
+                        const v = camera.scene(manager);
+                        settings.push([v.width, v.height, v.scale, camera.followHeight, v.zoom]);
+                    }
+                    await client.runClientScript(2234, [512, 512]);
+                    capture();
+                    const wheel = steps => processWidgetScrollWheelInput(client, [{widget:listener, mouseX:10}], steps);
+                    await wheel(1);
+                    capture();
+                    client.cs2Vm.varManager.setVarbit(6357, 1);
+                    await wheel(-1);
+                    capture();
+                    client.cs2Vm.varManager.setVarbit(6357, 0);
+                    await wheel(100);
+                    capture(); // ordinary minimum
+                    await client.runClientScript(603, [-100, 896, -100, 896]); // sailing
+                    const views = [];
+                    for (const [width,height] of [[974,640],[800,334],[1200,720]]) {
+                        await manager.resize(width, height);
+                        await manager.triggerResize();
+                        for (const zoom of [512, -100, 896]) {
+                            await client.runClientScript(2234, [zoom, zoom]);
+                            capture();
+                            views.push([camera.scene(manager), camera.followHeight]);
+                        }
+                    }
+                    await wheel(100);
+                    await client.runClientScript(603, [128, 896, 128, 896]); // disembark
+                    capture();
+                    await client.runClientScript(2234, [512, 384]);
+                    await manager.resize(800, 400);
+                    await manager.triggerResize();
+                    capture(); // intermediate height, different small and large settings
                     const types = await cache.getWorldEntityTypeLoader();
                     // Hull fine X, rider template tile, base Z, deck size and config after routing to the helm.
                     const boats = [[390848, 3843, 6460, 6456, 1, 1], [390976, 3844, 6453, 6448, 1, 2],
                         [391040, 3844, 6442, 6432, 2, 3]];
-                    return boats.map(([x, dx, dz, baseY, sizeZ, configId]) => {
+                    const samples = boats.map(([x, dx, dz, baseY, sizeZ, configId]) => {
                         const hull = {x, z: 408768, orientation: 0, y: 0};
                         const player = {level: 1, onWorldEntity: true};
-                        const client = new OsrsClient();
                         client.worldViewManager.rootLevel = 0;
                         const id = 7;
                         client.worldViewManager.createWorldView({entityIndex: id, baseX: 3840, baseY,
@@ -59,9 +102,8 @@ class CameraFollowTests(unittest.TestCase):
                             id, dx * 128 + 64, dz * 128 + 64);
                         const position = {x: rider.x / 128 - 0.5, z: rider.z / 128 - 0.5};
                         const heights = [];
-                        for (const [width, height, distance] of [[974, 640, 25], [800, 480, 5], [1200, 720, 48]]) {
+                        for (const [viewport, follow] of views) {
                             const state = {};
-                            orbit.distance = distance;
                             for (const [cycle, kind] of [0, 2, null, 0, null].entries()) {
                                 if (kind !== null) client.applyServerPacket({type: "camera_target",
                                     bytes: btoa(String.fromCharCode(-kind & 255, kind ? id : 1, 0, 0, 0))});
@@ -69,16 +111,28 @@ class CameraFollowTests(unittest.TestCase):
                                 const focus = resolveCameraFocusHeight({client, root, viewId: id, player,
                                     deck: {meshes: deck}, position: {x: dx, z: dz}, target}, follow);
                                 const view = updateCameraFollow(state, orbit, position, -1.5 + focus / 128,
-                                    3008, 3136, width / height, cycle, target);
+                                    3008, 3136, viewport, cycle, target);
                                 heights.push(Math.round((view.ray(0, 0).eye[1] + 1.5 -
-                                    Math.sin(orbit.pitch) * distance) * 128));
+                                    Math.sin(orbit.pitch) * view.distance) * 128));
                             }
                         }
+                        client.worldViewManager.removeWorldView(id);
                         return [sampleCameraHeight(root, 1, x / 128, 3193.5), ...heights];
                     });
+                    return {samples, settings};
                 }""")
             finally:
                 browser.close()
-        for name, samples in zip(("raft", "skiff", "sloop"), results, strict=True):
+        self.assertEqual(results["settings"], [
+            [974, 640, 981, 75, 320], [974, 640, 915, 72, 320], [974, 640, 915, 72, 320],
+            [974, 640, 346, 37, 320],
+            [974, 640, 981, 75, 320], [974, 640, 185, 16, 320], [974, 640, 2774, 112, 320],
+            [800, 334, 512, 75, 256], [800, 334, 97, 16, 256], [800, 334, 1448, 112, 256],
+            [1200, 720, 1103, 75, 320], [1200, 720, 209, 16, 320], [1200, 720, 3121, 112, 320],
+            [1200, 720, 390, 37, 320], [800, 400, 494, 66, 298],
+        ])
+        for name, samples in zip(("raft", "skiff", "sloop"), results["samples"], strict=True):
             with self.subTest(boat=name):
-                self.assertEqual(samples, [240] + [115, 75, 75, 115, 115] * 3)
+                self.assertEqual(samples, [240] + [
+                    115, 75, 75, 115, 115, 56, 16, 16, 56, 56, 152, 112, 112, 152, 152,
+                ] * 3)

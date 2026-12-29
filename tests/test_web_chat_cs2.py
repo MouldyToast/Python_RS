@@ -421,6 +421,7 @@ assert.equal(vm.popInt(), latest);
                     const client = new OsrsClient();
                     await client.initCache(manifest, {initCache() {}, queueLoad() {}});
                     const manager = client.widgetManager;
+                    await client.runClientScript(626, []);
                     manager.resize(1000, 640);
                     await client.handleWidgetPayload({action:"set_root", groupId:161});
                     client.cs2Vm.varManager.setVarbit(4608, 1);
@@ -457,8 +458,18 @@ assert.equal(vm.popInt(), latest);
                         return {x: rect.x0, y: rect.y0, width: Math.min(200, rect.x1 - rect.x0), height: rect.y1 - rect.y0};
                     };
                     window.thumbPoint = () => point(bar.children[1]);
+                    // The world wheel now reaches the viewport script through the
+                    // widget queue. No second zoom may reach the scene canvas.
+                    await client.runClientScript(2234, [512, 512]);
                     window.worldWheel = 0;
-                    world.addEventListener("wheel", () => window.worldWheel++);
+                    window.canvasWheel = 0;
+                    window.followHeight = () => client.cameraViewport.followHeight;
+                    world.addEventListener("wheel", () => window.canvasWheel++);
+                    const previous = client.cs2Vm.context.onScriptPre;
+                    client.cs2Vm.context.onScriptPre = (id, ...args) => {
+                        if (id === 39) window.worldWheel++;
+                        previous(id, ...args);
+                    };
                     window.contextClicks = [];
                     document.addEventListener("contextmenu", event => contextClicks.push({
                         prevented: event.defaultPrevented,
@@ -514,8 +525,10 @@ assert.equal(vm.popInt(), latest);
                 page.mouse.up()
                 page.wait_for_function("scrollState().thumb > 16")
 
+                self.assertEqual(page.evaluate("[worldWheel, canvasWheel, followHeight()]"), [0, 0, 75])
                 page.mouse.move(600, 250)
                 page.mouse.wheel(0, 100)
                 page.wait_for_function("worldWheel === 1")
+                self.assertEqual(page.evaluate("[worldWheel, canvasWheel, followHeight()]"), [1, 0, 72])
             finally:
                 browser.close()

@@ -186,11 +186,11 @@ test("steering follows the live boat, preserving rider hints, deck telemetry and
     client.worldEntityTypeLoader = {load: () => raft};
     assert.deepEqual(clicks.tileAt(76, 76), {x: 3216, y: 3182});
     assert.deepEqual(clicks.telemetry(76, 76, false), {dx: 0, dy: 0, fineX: 352, fineY: 592, yaw: 0, shift: false});
-    const host = {}, orbit = {yaw: 0, pitch: 0.6, distance: 8};
+    const host = {}, orbit = {yaw: 0, pitch: 0.6};
     function follow(cycle) {
         const focus = sailingCameraTarget(client, 7);
         assert.equal(focus, boat.position);
-        updateCameraFollow(host, orbit, view.local, 0, ...root, 1, cycle, focus);
+        updateCameraFollow(host, orbit, view.local, 0, ...root, {width: 334, height: 334, scale: 256, zoom: 256}, cycle, focus);
     }
     follow(10);
     boat.queuePosition({...position, x: position.x + 125, orientation: 512});

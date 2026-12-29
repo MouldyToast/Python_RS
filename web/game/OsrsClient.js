@@ -14,6 +14,7 @@ import {
     saveScreenBrightness, WorkerPaletteSync,
 } from "../ui/ScreenBrightness.js";
 import { GamemodeContentStore } from "../common/gamemode/GamemodeContentStore.js";
+import { CameraViewport } from "./CameraViewport.js";
 import { clearHintArrow } from "./HintArrow.js";
 import { handleHintArrow } from "../network/serverConnection/handlers/authTick.js";
 import { WorldViewManager } from "./worldview/WorldViewManager.js";
@@ -225,6 +226,7 @@ export class OsrsClient {
         this.gamemodeContentStore = new GamemodeContentStore();
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
+        this.cameraViewport = new CameraViewport();
         this.widgetPacketQueue = Promise.resolve();
         this.pendingWidgetPacket = undefined;
         this.chatHistory = new ChatHistoryStore(
@@ -257,6 +259,7 @@ export class OsrsClient {
             this.chatKeyboard = new ChatKeyboard(this);
             this.cs2Vm = new Cs2Vm({
                 ...this.cs2Vm.context,
+                cameraViewport: this.cameraViewport,
                 varManager: this.createVarManager(this.cs2Types?.varBitTypeLoader ?? this.varBitTypeLoader),
             });
             this.cs2Vm.onVarpChange = id => markVarTransmit(this.transmitCycles, id);
@@ -702,6 +705,7 @@ export class OsrsClient {
             getWidgetPointer: () => this.widgetPointer,
             getMinMenuSnapshot: () => minMenuSnapshot(this),
             isMinMenuOpen: () => !!this.getOpenMenu?.(),
+            cameraViewport: this.cameraViewport,
             getCameraAngles: () => this.renderer?.getCameraAngles(),
             setCameraAngles: (pitch, yaw) => this.renderer?.setCameraAngles(pitch, yaw),
             getMinimapZoom: () => this.minimapZoom ?? 4,

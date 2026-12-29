@@ -1,3 +1,4 @@
+import { viewportRect } from "../../../game/CameraViewport.js";
 import { syncSceneryDetail } from "../../SceneryPolicy.js";
 import { applyQueuedMap, applyReadyStreamGenerationBatch, takePreparedQueuedMap } from "../streaming.js";
 import { resolveEffectiveLodThresholdTiles } from "../misc.js";
@@ -33,7 +34,12 @@ export function render(host, time) {
     return state;
 }
 
-export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now) {
+function bindViewport(gl, viewport, width, height) {
+    const rect = viewportRect(viewport, width, height);
+    gl.viewport(rect.x, height - rect.y - rect.height, rect.width, rect.height);
+}
+
+export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now, viewport) {
     if (host.sceneFrameGL !== gl) {
         host.clearSceneFrame();
         host.sceneFrameGL = gl;
@@ -50,15 +56,15 @@ export function beginSceneFrame(host, gl, canvas, sceneProgram, squareReady, now
     if (frame.ready) {
         frame.heldFrameValid = false;
         gl.bindFramebuffer(gl.FRAMEBUFFER, frame.sceneFramebuffer ?? frame.sceneResolveFramebuffer ?? frame.textureFramebuffer);
-        gl.viewport(0, 0, frame.width, frame.height);
+        bindViewport(gl, viewport, frame.width, frame.height);
     } else {
-        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+        bindViewport(gl, viewport, gl.drawingBufferWidth, gl.drawingBufferHeight);
     }
     gl.useProgram(sceneProgram);
     return false;
 }
 
-export function finishSceneFrame(host, gl, sceneProgram, squareReady, drawOverlays) {
+export function finishSceneFrame(host, gl, sceneProgram, squareReady, viewport, drawOverlays) {
     const frame = host.textureFramebuffer;
     if (!frame.ready) {
         drawOverlays?.();
@@ -66,7 +72,7 @@ export function finishSceneFrame(host, gl, sceneProgram, squareReady, drawOverla
     }
     resolveSceneFramebuffer(gl, frame);
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame.textureFramebuffer);
-    gl.viewport(0, 0, frame.outputWidth, frame.outputHeight);
+    bindViewport(gl, viewport, frame.outputWidth, frame.outputHeight);
     drawOverlays?.();
     frame.heldFrameValid = squareReady;
     presentSceneFramebuffer(gl, frame);

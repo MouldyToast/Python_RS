@@ -1,3 +1,4 @@
+import { CameraViewport } from "../web/game/CameraViewport.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
@@ -45,7 +46,7 @@ function model(x = -64, z = 0, hidden = false) {
 }
 
 test("screenToRay projects into world space without moving the renderer camera", () => {
-    const view = cameraView({yaw: 0, pitch: 0, distance: 25}, [1, 2, 3], 2);
+    const view = cameraView({yaw: 0, pitch: 0, distance: 25}, [1, 2, 3], new CameraViewport().shape(668, 334));
     const host = {
         canvas: {getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 100})},
         interactionView: {view, baseX: 6400, baseZ: 64},

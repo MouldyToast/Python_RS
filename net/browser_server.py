@@ -130,6 +130,7 @@ ASSETS = {
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/GameRenderer.js": ("game/GameRenderer.js", "text/javascript; charset=utf-8"),
     "/game/GameRenderers.js": ("game/GameRenderers.js", "text/javascript; charset=utf-8"),
+    "/game/CameraViewport.js": ("game/CameraViewport.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/worldview/WorldEntity.js": ("game/worldview/WorldEntity.js", "text/javascript; charset=utf-8"),
     "/game/InteractionModes.js": ("game/InteractionModes.js", "text/javascript; charset=utf-8"),

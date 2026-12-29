@@ -78,7 +78,7 @@ export class HeadingIndicators {
         }
     }
 
-    draw(now, position, ground, baseX, baseZ, view, height, translucentDraws, drawPass) {
+    draw(now, position, ground, baseX, baseZ, view, translucentDraws, drawPass) {
         const active = activeHeadings(this.client, now);
         const ids = this.client.graphicsDefaults?.headingIndicatorModels;
         if (!active || !ids || !this.client.modelLoader) return;
@@ -94,7 +94,7 @@ export class HeadingIndicators {
         const indicator = (index, heading) => {
             const model = this.models.get(ids[index]);
             if (heading === undefined || !model?.buffer) return;
-            const pose = headingPlacement(position, heading, height, Math.trunc(view.focal * height / 2), baseX, baseZ, ground);
+            const pose = headingPlacement(position, heading, view.viewport.height, view.viewport.scale, baseX, baseZ, ground);
             const {offset} = pose;
             if (model.opaqueEnd) drawPass(null, model, pose, offset, 0, model.opaqueEnd, 0);
             if (model.opaqueEnd < model.count) {

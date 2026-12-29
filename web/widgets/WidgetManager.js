@@ -94,7 +94,7 @@ export class WidgetManager {
         this.dirtyRoots = new Set();
         this.globalDirty = true;
         this.minimapState = 0;
-        this.minimapWidget = this.compassWidget = undefined;
+        this.viewportWidget = this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets = new Set();
     }
 
@@ -155,7 +155,7 @@ export class WidgetManager {
         this.rootInterface = groupId;
         this.timerWidgetPaths = undefined;
         this.root = undefined;
-        this.minimapWidget = this.compassWidget = undefined;
+        this.viewportWidget = this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets.clear();
         this.pendingInterfaceOpens.clear();
         this.interfaceParents.clear();
@@ -180,7 +180,8 @@ export class WidgetManager {
         if (this.rootRequest !== rootRequest || !instance) return;
         this.root = instance;
         for (const widget of instance.widgets.values()) {
-            if (widget.contentType === 1338) this.minimapWidget = widget;
+            if (widget.contentType === 1337) this.viewportWidget = widget;
+            else if (widget.contentType === 1338) this.minimapWidget = widget;
             else if (widget.contentType === 1339) this.compassWidget = widget;
         }
         instance.runOnLoad = runOnLoad;

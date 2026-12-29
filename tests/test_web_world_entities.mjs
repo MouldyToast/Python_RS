@@ -59,7 +59,7 @@ test("raft idle pitches around the hull centre at every camera distance", () => 
         animator.entities.set(1024, {ready: true, rootTransform});
         for (const yaw of [0, Math.PI / 2, Math.PI]) {
             for (const distance of [5, 25, 48]) {
-                const view = cameraView({yaw, pitch: 0.75, distance}, worldCentre, 1);
+                const view = cameraView({yaw, pitch: 0.75, distance}, worldCentre, {width: 334, height: 334, scale: 256});
                 animator.compose(view, view.ray(0, 0).eye, originX, originZ, groundY);
                 const {modelView} = animator.getTransform(1024);
                 const centreLift = height(modelView, deckCentre) - height(view.viewMatrix, worldCentre);

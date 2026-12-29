@@ -1,6 +1,5 @@
 const NEAR = 0.25;
 const FAR = 160;
-const FOCAL = 1 / Math.tan(Math.PI / 8);
 export const PROJECTION_DEPTH_SCALE = (FAR + NEAR) / (FAR - NEAR);
 export const PROJECTION_DEPTH_OFFSET = -2 * FAR * NEAR / (FAR - NEAR);
 
@@ -8,7 +7,7 @@ function dot(a, b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-export function cameraView(orbit, target, aspect) {
+export function cameraView(orbit, target, viewport) {
     const { yaw, pitch, distance } = orbit;
     const sx = Math.sin(yaw), cz = Math.cos(yaw);
     const sp = Math.sin(pitch), cp = Math.cos(pitch);
@@ -17,13 +16,14 @@ export function cameraView(orbit, target, aspect) {
     const right = [-cz, 0, sx];
     const up = [-sx * sp, cp, -cz * sp];
     const eye = target.map((value, i) => value - forward[i] * distance);
-    const fx = FOCAL / aspect;
+    // GPU Mat4.projection scales both axes by the same logical pixel zoom.
+    const fx = 2 * viewport.scale / viewport.width, fy = 2 * viewport.scale / viewport.height;
     const depthScale = PROJECTION_DEPTH_SCALE;
     const matrix = new Float32Array([
-        right[0] * fx, up[0] * FOCAL, forward[0] * depthScale, forward[0],
-        right[1] * fx, up[1] * FOCAL, forward[1] * depthScale, forward[1],
-        right[2] * fx, up[2] * FOCAL, forward[2] * depthScale, forward[2],
-        -dot(right, eye) * fx, -dot(up, eye) * FOCAL,
+        right[0] * fx, up[0] * fy, forward[0] * depthScale, forward[0],
+        right[1] * fx, up[1] * fy, forward[1] * depthScale, forward[1],
+        right[2] * fx, up[2] * fy, forward[2] * depthScale, forward[2],
+        -dot(right, eye) * fx, -dot(up, eye) * fy,
         PROJECTION_DEPTH_OFFSET - dot(forward, eye) * depthScale, -dot(forward, eye),
     ]);
     return {
@@ -33,12 +33,12 @@ export function cameraView(orbit, target, aspect) {
             right[2], up[2], forward[2], 0, -dot(right, eye), -dot(up, eye), -dot(forward, eye), 1,
         ]),
         projectionMatrix: new Float32Array([
-            fx,0,0,0, 0,FOCAL,0,0, 0,0,depthScale,1, 0,0,PROJECTION_DEPTH_OFFSET,0,
+            fx,0,0,0, 0,fy,0,0, 0,0,depthScale,1, 0,0,PROJECTION_DEPTH_OFFSET,0,
         ]),
-        focal: FOCAL,
+        viewport, distance,
         ray(x, y) {
             // The forward component is one, so distances are view-space depths.
-            const direction = forward.map((value, i) => value + right[i] * x / fx + up[i] * y / FOCAL);
+            const direction = forward.map((value, i) => value + right[i] * x / fx + up[i] * y / fy);
             return { eye, direction, near: NEAR, far: FAR };
         },
     };
@@ -47,7 +47,7 @@ export function cameraView(orbit, target, aspect) {
 const savedOrbits = new WeakMap();
 
 export function installOrbit(canvas, redraw) {
-    const orbit = savedOrbits.get(canvas) ?? { yaw: -Math.PI * 0.75, pitch: 0.75, distance: 25 };
+    const orbit = savedOrbits.get(canvas) ?? { yaw: -Math.PI * 0.75, pitch: 0.75 };
     savedOrbits.set(canvas, orbit);
     const controller = new AbortController();
     const { signal } = controller;
@@ -70,12 +70,6 @@ export function installOrbit(canvas, redraw) {
     canvas.addEventListener("auxclick", event => {
         if (event.button === 1) event.preventDefault();
     }, { signal });
-    canvas.addEventListener("wheel", event => {
-        event.preventDefault();
-        const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1);
-        orbit.distance = Math.max(5, Math.min(48, orbit.distance * Math.exp(pixels * 0.002)));
-        redraw();
-    }, { signal, passive: false });
     return {
         orbit,
         getCameraAngles() {

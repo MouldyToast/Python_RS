@@ -55,6 +55,7 @@ import { locUpdateGroup } from "./render/render/locs.js";
 import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, cancelLocReload, clearMaps as clearRendererMaps } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
+import { viewportRect } from "./game/CameraViewport.js";
 import { installOrbit } from "./camera.js";
 import { resolveCameraFocusHeight, updateCameraFollow } from "./render/render/camera2.js";
 
@@ -63,8 +64,6 @@ const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const TREE_FOLIAGE_TEXTURE = 8;
 const TERRAIN_Y_ORIGIN = -1.5;
-// Preserve the existing orbit's follow height until C2 connects the script value.
-const FOLLOW_HEIGHT = 96;
 
 export async function loadScene(renderer, position, requestSignal, sceneryVars, npcEcs, clientState) {
     requestSignal.throwIfAborted();
@@ -955,7 +954,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         if (target) {
             const ground = heightSampler.getTileHeightAtPlane(target.x / 128, target.z / 128, level);
-            headings.draw(now, target, ground, baseX, baseZ, view, canvas.height, translucentDraws, drawPass);
+            headings.draw(now, target, ground, baseX, baseZ, view, translucentDraws, drawPass);
         }
         projectileRenderer.drawFrame(projectileManager, now, {
             resolve: projectileEndpoint, level, baseX, baseZ, heightOrigin: TERRAIN_Y_ORIGIN,
@@ -1010,12 +1009,14 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             : position;
         const presentMinimap = () => publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
             players, npcs, now, instanceHost.instanceTerrain?.minimapMap, local);
+        const {cameraViewport, widgetManager} = renderer.osrsClient;
+        const viewport = cameraViewport.scene(widgetManager, canvas);
         const height = resolveCameraFocusHeight({
             client: renderer.osrsClient, root: drawnMeshes(), rootPlane: level, viewId,
             deck: localDeck, player: local, position: localTile, target,
-        }, FOLLOW_HEIGHT);
+        }, cameraViewport.followHeight);
         view = updateCameraFollow(renderer, controls.orbit, position, TERRAIN_Y_ORIGIN + height / 128, baseX, baseZ,
-            canvas.width / canvas.height, frameCycle, target);
+            viewport, frameCycle, target);
         const eye = view.ray(0, 0).eye;
         let squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
@@ -1024,7 +1025,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             !!instanceHost.instance || clientState?.inInstance, refreshMapGrid, isDeckActor(local));
         refreshMapGrid = false;
         if (!instanceHost.instance && mapManager.isWaitingForFullScene()) squareReady = false;
-        if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now)) {
+        if (beginSceneFrame(renderer, gl, canvas, program, squareReady, now, viewport)) {
             globalThis.sceneProbe?.draw(mapManager, squareReady, true);
             renderer.interactionView = undefined;
             renderer.osrsClient.sceneGeometry = undefined;
@@ -1070,9 +1071,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
         renderer.interactionView = {view, baseX, baseZ, rawPlane: level, deckSquares, worldViewId: localDeck?.view.id};
         const overlayMatrix = view.matrix;
+        const css = viewportRect(viewport, canvas.clientWidth, canvas.clientHeight);
+        const output = viewportRect(viewport, canvas.width, canvas.height);
         renderer.updateSceneGeometry(
-            (x, height, y) => projectOverlay(overlayMatrix, x - baseX - 32, height, y - baseZ - 32,
-                canvas.clientWidth, canvas.clientHeight),
+            (x, height, y) => {
+                const point = projectOverlay(overlayMatrix, x - baseX - 32, height, y - baseZ - 32, css.width, css.height);
+                if (point) return [point[0] + css.x, point[1] + css.y];
+            },
             heightSampler,
         );
         updateAnimatedLocs(renderer, now, deckSquares);
@@ -1215,7 +1220,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now, players.size + 1, local);
         const npcTexts = [], overheadPrayers = [];
         const projectActorOverlay = (offset, height, id) => projectOverlay(animator.getTransform(id)?.matrix ?? view.matrix,
-            offset[0], offset[1] + height, offset[2], canvas.width, canvas.height);
+            offset[0], offset[1] + height, offset[2], output.width, output.height);
         const localModel = playerModels.get(local);
         if (localModel) {
             const localHalf = footprintHalf(playerFootprint(local, now));
@@ -1296,12 +1301,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         bindWorldEntity(undefined);
         renderer.overheadTextOverlay?.draw(combatOverlay, npcTexts);
         renderer.overheadPrayerOverlay?.draw(combatOverlay, overheadPrayers);
-        finishSceneFrame(renderer, gl, program, squareReady, () => {
-            combatOverlay.flush(program, canvas.width, canvas.height);
+        finishSceneFrame(renderer, gl, program, squareReady, viewport, () => {
+            combatOverlay.flush(program, output.width, output.height);
         });
         if (renderer.worldImageMasked) maskWorldImage(gl);
         presentMinimap();
-        globalThis.sceneProbe?.draw(mapManager, squareReady, false, renderer.worldImageMasked, instanceHost.instance, level, controls, position);
+        globalThis.sceneProbe?.draw(mapManager, squareReady, false, renderer.worldImageMasked, instanceHost.instance, level, controls, position, viewport.scale);
     }
 
     function clearMaps() {

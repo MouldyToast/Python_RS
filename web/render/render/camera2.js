@@ -2,6 +2,7 @@
 import { easeFollowFocal } from "../FollowFocal.js";
 import { playerCameraFootprint } from "../../game/scene/ActorFootprint.js";
 import { sampleCameraHeight } from "../../game/scene/BridgeHeightSampler.js";
+import { cameraDistance } from "../../game/CameraViewport.js";
 import { cameraView } from "../../camera.js";
 
 // client.ix takes the highest point in WebGL coordinates. Resolve the
@@ -40,7 +41,7 @@ export function resolveCameraFocusHeight({client, root, rootPlane, viewId, deck,
     return cameraFocusHeight(root, views.rootLevel ?? rootPlane, hull, actor, followHeight);
 }
 
-export function updateCameraFollow(host, orbit, position, focusY, baseX, baseZ, aspect, cycle, fineTarget) {
+export function updateCameraFollow(host, orbit, position, focusY, baseX, baseZ, viewport, cycle, fineTarget) {
     // Python_RS actorPosition is tile-centred (tile index rather than edge).
     // Convert to TSPS absolute fine coordinates before easing, independently
     // of the loaded map's render origin. Boat position is already projected
@@ -53,5 +54,6 @@ export function updateCameraFollow(host, orbit, position, focusY, baseX, baseZ, 
         focusY,
         host.followCamFocalZSub / 128 - baseZ - 32,
     ];
-    return cameraView(orbit, target, aspect);
+    const distance = cameraDistance(orbit.pitch, viewport.zoom);
+    return cameraView({yaw: orbit.yaw, pitch: orbit.pitch, distance}, target, viewport);
 }

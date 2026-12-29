@@ -1,20 +1,19 @@
 # Python_RS · Rev243 sailing and minimap handover
 
-**29 December 2026 · C1 implemented · C2 next**
+**29 December 2026 · C1 and C2 implemented · C3 next**
 
 ## What to fix next
 
-**C2 owns zoom, follow height and viewport projection.** The C1 surface
-calculation now gives the correct 40-unit drop at the Port Sarim helm.
-The existing browser follow height leaves both views 21 units above the
-reference at the measured settings. Keep that distinction when comparing
-framing. Finish the camera checks before comparing overlapping boats.
+**C3 owns pitch conversion, limits and terrain response.** At the same
+rendered pitch and zoom, the browser now follows the correct surfaces and
+uses the script's follow height and projection. Keep these settings fixed
+while isolating pitch. Finish the camera checks before comparing overlapping boats.
 
 | Order | Work | Verification goal |
 |---|---|---|
 | C1 · Implemented | Follow the correct surface | Preserve the three-boat and land regressions below. |
-| C2 · Next | Connect zoom, follow height and viewport projection | Match framing across zoom settings and viewport sizes. |
-| C3 | Correct pitch conversion, limits and terrain response | Compare the rendered angle, script values and roof visibility. |
+| C2 · Implemented | Apply script zoom, follow height and viewport projection | Preserve the viewport, wheel and three-boat checks below. |
+| C3 · Next | Correct pitch conversion, limits and terrain response | Compare the rendered angle, script values and roof visibility. |
 | 3 · High | Show the flattened, tinted outline of an overlapping boat in the 3D scene | A full-height second hull can obscure the occupied boat. The minimap already decides which deck to hide. Keep both boats tracked. |
 | 3a · With overlap | Suppress ground marker outlines for a hidden deck | A marked tile can remain visible after its deck disappears from the minimap. Cover it in the same overlap tests. |
 | 4 · Medium | Restore eligible scenery below bridge cutouts | Real map data is lost. There is a reproducible wall to test in cache 2796. |
@@ -31,6 +30,7 @@ The following are already in the Python Rs project files.
 | `handoff_rev243_deob.md` | Reference guide and method index. |
 | `rev243-deob-bundle.zip` | Extract outside the repository. Start with `rev243-deob-bundle/direct/`. The cleaned tree can omit callback bodies. Use the original JAR to resolve ambiguities. |
 | `b243-2026-12-09-12-15-05-openrs2#2796.zip` | Extract outside the repository. Point `PYTHON_RS_TEST_CACHE` at the contained `cache` directory with `main_file_cache.dat2`. |
+| `runelite-gpu-1.13.10.zip` | Use `GpuPlugin.java` and `Mat4.java` for the matching GPU projection. |
 | `deobfuscator-rev243-all.jar` | Optional rebuild tool. The prepared source trees are sufficient for this work. |
 
 All Java anchors below refer to the supplied **direct** tree. Obfuscated names can repeat across overloads and revisions. Use the live call paths. Read the repository's `AGENTS.md`, `Python_RS-Skills-Refactor.md` and `docs/Python_RS-Minimap.md` before editing. Follow the latest branch's conventions and check the corresponding TSPS implementation where applicable.
@@ -46,64 +46,73 @@ Protect these behaviours from [034316f6](https://github.com/MouldyToast/Python_R
 
 ### C1 · Follow the correct surface
 
-The eight changes between [4aef0648](https://github.com/MouldyToast/Python_RS/tree/4aef0648cddac7ee41ec20434e12e4ec4c0994e8)
-and the [C1 starting point](https://github.com/MouldyToast/Python_RS/tree/2af6605beac531d1ccbac7637f3c612bfe72fc8b)
-only changed documentation. See [vertical focus in rev243](Python_RS-Minimap.md#vertical-focus-in-rev243)
-for the source trace, plane ownership, sampling and actor adjustment.
-
-**Measured in Python_RS.** At Port Sarim, board each boat, walk to the helm,
-take control and release it with the camera untouched. The instrumented native
-server and Chromium 149 run used cache 2796, SwiftShader, a 1000 × 640 viewport,
-974 × 640 scene, pitch 0.75 radians and distance 25 tiles. Heights are model
-units above water, 128 per tile. Each triplet is rider → steering → rider.
-
-| Boat | Original focus | C1 focus | C1 projected rider anchor at helm (px) |
-|---|---:|---:|---:|
-| Raft | 138 → 336 → 138 | 136 → 96 → 136 | 466, 315 |
-| Skiff | 138 → 336 → 138 | 136 → 96 → 136 | 456, 294 |
-| Sloop | 138 → 336 → 138 | 136 → 96 → 136 | 457, 281 |
-
-Eye height changed from 2319.244 → 2517.244 → 2319.244 to
-2317.244 → 2277.244 → 2317.244. Both switches reached the new height on
-the first frame while horizontal follow was still easing. The rider's
-settled off-helm anchor was (487, 336) after C1. These screen coordinates
-project the ground anchor before animation and bobbing.
-
-The original camera used the rider's plane 1 in the root map (240) at the
-helm and renderer clearance (10) on deck. C1 samples root plane 0 (0)
-and the deck footprint on plane 1 (32). Only the rider adds 8. The scene
-supplies the pre-existing 96-unit follow height as an explicit input.
-Keep renderer clearance, player lift and minimap projection independent.
-
-**Reference calculation.** Cache 2796 index 12, group 42 requests 75 at
-zoom 512 through opcode 5530. The browser logged the same request. Applying
-`client.ca(long)` gives 0 + 32 + 8 + 75 = 115 on deck and 0 + 75 = 75 at the
-helm. [The Chromium fixture](../tests/test_web_camera_follow.py) passes 75
-to the production resolver and verifies 115 → 75 → 115 on all three
-templates at three aspect and distance combinations. This isolates C1
-from the script lifecycle and live resizing that C2 must verify.
-
-**Regression checks.** The native run exercised server boarding and helm
-handlers, raft reboarding, trim while moving, release while coasting and
-disembarking. The camera held 96 during trim and returned to 136 on release.
-The sorted draw pass received the rider's grab and trim poses. Chromium
-captures showed the rider at the helm of each boat.
-Minimap focus matched the hull. Scene picking produced **Set heading**,
-scene and minimap clicks changed the bearing and both arrow models drew.
-Walking from (3222, 3218) to (3220, 3218) gave 344 → 394.0625. Returning
-to shore at (3050, 3193) gave 344.
-
-**Manual comparison outstanding.** Compare matched RuneLite views and a
-hardware GPU at the same heading, camera settings and plugin configuration.
-Check hand and helm occlusion through the full animations. The instrumented
-run used server handlers for setup and transitions and real pointer input
-for steering. It does not establish pixel parity or a full UI boarding run.
+[C1](https://github.com/MouldyToast/Python_RS/commit/6ad84fa38e691bede7233bac947cc0ef1a015dc1)
+corrected the plane and actor adjustment. See [vertical focus in rev243](Python_RS-Minimap.md#vertical-focus-in-rev243)
+for the frame path, sampling and ownership. The old helm camera sampled plane
+1 in the root world (240). At Port Sarim the hull uses root plane 0 (0)
+and the rider's footprint uses deck plane 1 (32). The rider alone adds 8.
+Keep player clearance, sequence lift and horizontal minimap focus separate.
 
 ### C2 · Use the active zoom and viewport
 
-- The cache script `[proc,camera_do_zoom].cs2` (42) interpolates small and large zoom settings using the effective viewport height. It requests `25 + trunc(25 × zoom / 256)` via opcode 5530. Check `[proc,toplevel_resize].cs2` (909) for clamped layouts. The C1 fixture uses 512 for both zoom settings. The client's initial follow height is 50. See `np.bs` for opcode 5530's nonnegative clamp and 5531's readback.
-- `web/rs/cs2/handlers/ClientOps.js` records the script values. Replace the 96-unit input in `web/scene.js` when connecting `resolveCameraFocusHeight` to the live value. Trace value lifetime across script calls, resize, login and scene replacement.
-- `web/camera.js` uses a fixed 45° vertical field of view and wheel-controlled distance. Trace rev243 `ng.ci`, `kw.bm`, `client.sy`, `client.et` and `du.an`. Check projection zoom, viewport bounds, aspect clamps and pitch-dependent eye distance independently. Preserve separate view and projection matrices. Verify picking rays, culling, overlays and the 3D arrow radius use the same projection.
+See [zoom and viewport projection](Python_RS-Minimap.md#zoom-and-viewport-projection)
+for the script chain, renderer and reference sources. The wheel reaches
+script 39, resize reaches 909 and both use 42. The scene uses the same
+session state as CS2. The fixed 96-unit addition, fixed lens and wheel
+distance multiplier have been retired. Pitch input and terrain response
+remain for C3.
+
+**Measured in Python_RS.** Board at Port Sarim and walk to each helm.
+Leave the camera at pitch 0.75 radians, yaw −3π/4 and script zoom 512.
+The native-server run used cache 2796 and Chromium 149 with SwiftShader,
+a 1000 × 640 window and 974 × 640 scene. Focus is in model units above
+water. Triplets are rider → steering → rider.
+
+| Boat | Before C1 | C1 | C2 | C2 rider anchor at helm (px) |
+|---|---:|---:|---:|---:|
+| Raft | 138 → 336 → 138 | 136 → 96 → 136 | 115 → 75 → 115 | 436, 299 |
+| Skiff | 138 → 336 → 138 | 136 → 96 → 136 | 115 → 75 → 115 | 415, 251 |
+| Sloop | 138 → 336 → 138 | 136 → 96 → 136 | 115 → 75 → 115 | 418, 222 |
+
+C2 eye height was 1249.9285 → 1209.9285 → 1249.9285. Vertical switches
+were immediate. Screen coordinates above project the ground anchor before
+animation and bobbing. On land one wheel notch changed the script setting
+from 512 to 487, scale from 981 to 915 and follow height from 75 to 72.
+The distance stayed at 1665 model units. At zoom 512 the walk from
+(3222, 3218) to (3220, 3218) measured 323 → 373.0625.
+
+| Scene in logical pixels | Scale at 128 | Scale at 512 | Scale at 896 | Distance in model units |
+|---|---:|---:|---:|---:|
+| 774 × 334 | 181 | 512 | 1448 | 1332 |
+| 974 × 640 | 346 | 981 | 2774 | 1665 |
+| 1174 × 720 | 390 | 1103 | 3121 | 1665 |
+
+At sea each boat reached scale 185 and follow height 16 at −100,
+and 2774 and 112 at 896 in the 974 × 640 scene. Restoring 512 gave
+981 and 75. All three showed the rider at the helm. The sorted draw
+pass received the grab and trim poses. Minimap focus matched the hull.
+Hover over water and confirm **Set heading** before clicking. A pixel
+that previously hit water can now hit a deck facility. Scene and minimap
+clicks sent headings 11 and 0. Preview and confirmation both drew.
+At zoom 512 the focus held 75 during trim, returned to 115 while coasting
+and reached 323 on shore at (3050, 3193). Raft reboarding also passed.
+
+**Reference calculation.** For height 640 and zoom 512, script 42 gives
+25 + trunc(25 × 512 / 256) = 75. The deck gives 0 + 32 + 8 + 75 = 115.
+The hull gives 0 + 75 = 75. The projection factor is 512 and the pixel
+scale is trunc(640 × 512 / 334) = 981. At 0.75 radians `client.et` gives
+244. The range 256–320 yields trunc((600 + 3 × 244) × 320 / 256) = 1665.
+Keep this rendered-angle calculation independent of the script angle under
+review in C3.
+
+**Evidence limits.** The native probe used server boarding and helm
+handlers, pointer input for wheel and steering, and script 2234 for
+controlled zoom settings. The probe reproduced the same focus, scale and
+stationary rider anchors before and after the scenery depth
+change at [cef435c](https://github.com/MouldyToast/Python_RS/commit/cef435cff0d84cf911ea7f9b059b1ec0d973aa21).
+At this zoom the sloop mast extends above the viewport. Check the whole boarding
+UI, hand and helm occlusion during animation and matched live RuneLite
+views on hardware. Static Chromium captures alone cannot establish those.
 
 ### C3 · Match pitch and terrain response
 
@@ -111,12 +120,12 @@ for steering. It does not establish pixel parity or a full UI boarding run.
 - The browser's drag limits span about 11.46°–81.36°. The normal reference limits are about 22.5°–67.32°. Test relaxed pitch separately and record the RuneLite plugin settings. Check the conversion between radians, 14-bit camera units and 11-bit script angles. At 0.75 radians the browser reported 249, while the reference conversion gives 244.
 - Verify mouse drag, scripted angles, wheel zoom, roof cutaways, buildings, bridges, hills and return to flat ground. Preserve yaw, minimap rotation, movement and the helm command's bearing.
 
-### C2 acceptance and stopping point
+### C3 acceptance and stopping point
 
-- Extend [camera tests](../tests/test_web_camera_follow.mjs) and [browser coverage](../tests/test_web_camera_follow.py) to exercise live script values. Keep the surface, horizontal motion, snap threshold, reset and origin-change checks.
+- Add failing pitch cases first. Preserve [camera follow](../tests/test_web_camera_follow.mjs), [viewport and ray tests](../tests/test_web_camera_viewport.mjs) and [packed script coverage](../tests/test_web_camera_follow.py).
 - Repeat on raft, skiff and sloop, stationary and moving. Include trim, release, reboarding, camera reset, stale entity replacement and ordinary walking. Compare both close and distant zoom at multiple viewport sizes. Record the root and deck planes, sampled heights, follow height, focal point, camera eye, pitch, distance and screen position. Recheck player occlusion, picking and both heading arrows.
 - Match location, heading, camera yaw, pitch, zoom, viewport and plugins for paired captures where available. Distinguish browser measurements, source calculations and live reference evidence. Run `python -m tools.verify --full` with cache 2796 and Chromium. Report failures, skips and any unverified comparisons.
-- Update the camera documentation and this handover. Verify the remote commit after publishing and stop before C3.
+- Update the camera documentation and this handover. Verify the remote commit after publishing and stop before section 3 (boat overlap).
 
 ## 1 · Accurate player rendering priority and occlusion
 
@@ -240,15 +249,13 @@ The earlier cache-backed Chromium comparison changed only the landmark ordering.
 
 ## Verification and handoff
 
-C1 passed `python -m tools.verify --full` with cache 2796 and Chromium
-149.0.7827.0. All 593 Node tests, 2,575 Python tests and the separate
-four-login browser test passed with zero skips. Repeat the full suite
-after C2. The focused commands below supplement the full run.
+Run `python -m tools.verify --full` including the separate four-login flow.
+The focused commands below supplement the full run.
 
 Run from the repository root with a compatible Node release, Python, Playwright, cache 2796 and Chromium. Set `PYTHON_RS_CHROMIUM` to the local executable when using a custom Chromium installation.
 
 ```sh
-node --test tests/test_web_camera_follow.mjs tests/minimap-*.test.mjs tests/ground-markers.test.mjs \
+node --test tests/test_web_camera_follow.mjs tests/test_web_camera_viewport.mjs tests/minimap-*.test.mjs tests/ground-markers.test.mjs \
   tests/teleport-boarding.test.mjs tests/test_web_shared_scene.mjs \
   tests/test_web_loc_updates.mjs tests/test_web_world_entities.mjs \
   tests/test_web_world_menu.mjs
@@ -262,4 +269,4 @@ Check the browser tests actually ran. They skip without a recognised cache. If s
 
 ### Suggested next-session prompt
 
-> Implement C2 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Verify C1 on all three boats, trace the live zoom and follow-height scripts and viewport projection against RuneLite rev243 direct and cache 2796, and use TSPS for browser guidance. Preserve C1 surface selection, walking, player rendering, minimap focus, picking and both navigation arrows. Verify resizing and zoom across viewports. Report measurements, calculations and outstanding visual checks separately. Run full verification with cache 2796 and Chromium, update the docs and handover, push and confirm the remote files. Stop before C3.
+> Implement C3 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Independently verify the pitch mismatch using the supplied RuneLite rev243 direct source, injected JAR, GPU 1.13.10 and cache 2796. Use TSPS for browser integration. Trace script angles, input, terrain response, roof cutaways and rendering. Preserve C1 and C2, remove superseded logic and add regressions. Verify walking, sailing, picking and navigation arrows. Separate measured results, reference calculations and outstanding visual checks. Run full verification with cache 2796 and Chromium, update the docs and handover, push and confirm the remote files. Stop before section 3 (boat overlap).

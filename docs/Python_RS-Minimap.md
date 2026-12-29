@@ -468,8 +468,8 @@ priority. A hidden hull suppresses its entire nested dot pass.
 [Helm.Sailing.js](https://github.com/RSPSApp/tsps/blob/33a434b5467cf6842a92cee36b8eecabd459b8fe/server/plugins/skills/sailing/Helm.Sailing.js)
 provides the server comparison. The supplied rev243 direct client defines
 the camera calculation. The browser follows TSPS
-[frame order](https://github.com/RSPSApp/tsps/blob/8b35e877df31822ac35917025566b376da357edc/client/render/render/frame/render.ts)
-and [horizontal follow](https://github.com/RSPSApp/tsps/blob/8b35e877df31822ac35917025566b376da357edc/client/render/render/camera2.ts).
+[frame order](https://github.com/RSPSApp/tsps/blob/c1039df4909809aaee52d21fe51b4565aeee8072/client/render/render/frame/render.ts)
+and [horizontal follow](https://github.com/RSPSApp/tsps/blob/c1039df4909809aaee52d21fe51b4565aeee8072/client/render/render/camera2.ts).
 
 | Event | Camera and minimap focus |
 | --- | --- |
@@ -526,15 +526,69 @@ and passes both views to [resolveCameraFocusHeight](../web/render/render/camera2
   a normal player). Forced movement affects the standing footprint separately.
 - Apply the vertical result immediately, converting to scene units once at
   128 units per tile. The horizontal 500-unit snap rule and fractional
-  easing stay independent. The C1 caller supplies the existing 96-unit
+  easing stay independent. The session supplies the current script
   follow height. See the [handover](Python_RS-Rev243-Sailing-and-Minimap-Handover.md)
-  for measurements and the remaining C2 script connection.
+  for the three-boat measurements.
 
 The rider keeps their own deck path, footprint and picking plane.
 For [rev243 steering poses](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion),
 the renderer sorts the player at their own ground height. Drawing and picking
 use the active sequence's lift. Neither the lift nor renderer clearance
 affects camera height.
+
+#### Zoom and viewport projection
+
+[OsrsClient](../web/game/OsrsClient.js) owns one [camera viewport](../web/game/CameraViewport.js)
+per widget session. The VM and renderer share it across scene loads. Reset
+creates a new instance so a delayed listener from an old login cannot
+change the current camera. [WidgetManager](../web/widgets/WidgetManager.js)
+binds the scene widget (content type 1337) on root activation and clears it
+on replacement. The camera uses the widget's logical dimensions and ancestor
+offsets. CS2 returns (−1, −1) for effective size without the widget.
+
+1. [Login](../engine/process/player_login_process.py) sends script 626,
+   which invokes 605 to set the small and large limits to 128–896.
+   [Gangplank](../content/skills/sailing/sailing_gangplank.py) and
+   [shipyard](../content/skills/sailing/sailing_shipyard.py) send 603
+   (→ 604 → 605 and 42) for −100–896 at sea and restore 128–896 on exit.
+   [RUNCLIENTSCRIPT](../net/script_codecs.py) sends types in call order,
+   reversed values and the script ID. [The decoder](../web/network/packet/ServerBinaryDecoder.js)
+   restores that order before the widget queue runs the script.
+2. After menu, minimap and widget handling, [wheel dispatch](../web/game/widgets/input/widgetScrollWheelInput.js)
+   delivers signed notches to the mounted script 39. It checks varbits
+   6357 and 4606, reads the logarithmic settings, subtracts 25 per notch
+   and invokes 42. Resize 904 → 909 and settings 3899 also reach 42.
+   Use the scripts in cache 2796 index 12 for limits, interpolation,
+   varcs 73/74 and opcode 5530. The initial follow height is 50.
+3. [ClientOps](../web/rs/cs2/handlers/ClientOps.js) implements rev243
+   `np.bs` (5530/5531) and `er.bb` (6200–6205). `kw.bm` converts script
+   FOV to a short via `trunc(2^(7 + value/256))`. Read back through
+   `ln.bd` before the next wheel event. Rounding can lose a unit.
+   `ng.ci` interpolates the two factors over heights 334–434, then
+   adjusts the factor or adds bars to satisfy the aspect limits.
+   The pixel scale is `trunc(effectiveHeight × factor / 334)`.
+4. `eu` calls `client.sy()`. For eye distance use `client.et` on the
+   rendered pitch and the independent 6201 zoom range (default 256–320).
+   Interpolate over the effective height, truncating before computing
+   `trunc((600 + 3 × angle) × zoom / 256)` model units. The injected
+   1.13.10 JAR stores the pitch and yaw offsets in separate locals
+   13 and 12. The direct decompilation reuses `var17` for both.
+5. [Camera projection](../web/camera.js) uses the X and Y magnitudes
+   from the supplied RuneLite GPU 1.13.10 `GpuPlugin` and `Mat4.projection`,
+   `2 × scale / width` and `2 × scale / height`. Keep WebGL's depth
+   convention and separate view and projection matrices. The combined
+   matrix drives frustum and overlay projection. [Frame rendering](../web/render/render/frame/render.js)
+   maps the viewport onto both the scene and output buffers.
+   [Picking](../web/render/render/interact/menu2.js) maps CSS coordinates
+   into that rectangle and excludes the bars. The browser probe reports
+   pixel scale as zoom.
+
+Browser integration follows [TSPS camera and frame ownership](https://github.com/RSPSApp/tsps/tree/c1039df4909809aaee52d21fe51b4565aeee8072/client/render/render),
+`game/Camera.ts` and `game/widgets/input/widgetScrollWheelInput.ts`.
+Use rev243 integer arithmetic for scaling and distance. Regressions cover
+[opcodes, clamping, culling and rays](../tests/test_web_camera_viewport.mjs),
+[scaled framebuffers](../tests/test_web_scene_frame_hold.mjs) and
+[packed scripts with three decks](../tests/test_web_camera_follow.py).
 
 #### Minimap focus
 
@@ -604,7 +658,7 @@ For angle `heading × 128`, subtract the truncated sine and cosine products
 from fine X and Z, and rotate the model by that same angle. The radius is
 `max(512, trunc(1400 - 4 × zoom / (height / 334)))` fine units. As in
 `ng.ci`, projection zoom and viewport height use the same pixel units.
-The browser uses `trunc(view.focal × canvas.height / 2)` for zoom.
+Both arrows use the effective viewport height and pixel scale from the same camera frame.
 Scene depth applies, so a sail or pier can obscure an arrow.
 
 Compared [TSPS browser input and rendering](https://github.com/RSPSApp/tsps/tree/3355bf762ce2cf4b3b2f6052db9d3b8970e8c33c/client)

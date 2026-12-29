@@ -133,7 +133,7 @@ test("an indicator load completing after scene teardown cannot upload", async ()
     client.modelLoader = {getModel: () => pending};
     let uploads = 0;
     const renderer = new HeadingIndicators(client, {createBuffer: () => ++uploads});
-    renderer.draw(0, boat.position, 0, 0, 0, {}, 640, [], assert.fail);
+    renderer.draw(0, boat.position, 0, 0, 0, {}, [], assert.fail);
     renderer.dispose();
     resolve({light: () => ({faceCount: 0})});
     await pending;

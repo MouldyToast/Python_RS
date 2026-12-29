@@ -54,9 +54,11 @@ class HelmRenderingTests(unittest.TestCase):
                             throw Error("Unexpected pose sharing for " + seqId);
                         const lift = playerActionLift(local, local.worldViewId, 10);
                         if (lift !== 8) throw Error("Unexpected cache lift");
+                        // Preserve the exact 45-degree projection of the pinned Java ordering captures.
+                        const viewport = {width: 2, height: 2, scale: 1 / Math.tan(Math.PI / 8)};
                         result.push(Array.from({length: 8}, (_, i) => {
                             const view = cameraView({yaw: i * Math.PI/4 + 0.07, pitch: i%2 ? 0.3 : 0.54,
-                                distance: 3.7}, [0, 0.75, 0], 1);
+                                distance: 3.7}, [0, 0.75, 0], viewport);
                             const indices = playerFaceOrder(pose.faces, view.matrix, 0, 0, lift/128, 0);
                             return Array.from(indices.filter((_, j) => j % 3 === 0), n => n / 3);
                         }));

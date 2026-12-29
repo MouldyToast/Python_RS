@@ -902,6 +902,9 @@ class WelcomeLoginTests(unittest.TestCase):
         await page.wait_for_function("""([x, z]) => window.testCurrentScene()?.testLocAnchors(x, z)
             ?.base.some(([id, packed]) => id === 1187 && packed === 138)""",
             arg=[region.base_x + 6, region.base_z + 3], timeout=40000)
+        # At the default zoom the distant fireplace projects under the minimap.
+        # Frame both instance targets at the land limit before picking their meshes.
+        await page.evaluate("() => window.testWidgetsOverlay().client.runClientScript(2234, [128, 128])")
         for loc_id, local_x, local_z in ((1187, 3, 1), (24970, 13, 2)):
             x, z = region.base_x + local_x, region.base_z + local_z
             async with asyncio.timeout(10):
@@ -1156,7 +1159,7 @@ def instrument_http(handle):
                 new Uint8Array(4 * square.getLocalTileSpan() ** 2), new Map(), candidates);
             const loc = candidates.find(({hit}) => hit.interactId === id && hit.tileX === worldX && hit.tileY === worldZ);
             if (!loc) return;
-            const {left, top, width, height} = canvas.getBoundingClientRect();
+            const {left, top} = canvas.getBoundingClientRect();
             for (const {mesh, entityX, entityZ, groundY} of loc.parts) {
                 const model = await mesh;
                 if (!model) continue;
@@ -1165,10 +1168,10 @@ def instrument_http(handle):
                     if (model.faceColors3?.[i] === -2) continue;
                     const indices = [indices1[i], indices2[i], indices3[i]];
                     const mean = coords => indices.reduce((sum, vertex) => sum + coords[vertex], 0) / 3;
-                    const point = projectOverlay(view.matrix,
-                        (entityX + mean(verticesX)) / 128 - baseX - 32,
+                    const point = renderer.osrsClient.sceneGeometry?.worldToScreen(
+                        (entityX + mean(verticesX)) / 128,
                         groundY - mean(verticesY) / 128,
-                        (entityZ + mean(verticesZ)) / 128 - baseZ - 32, width, height);
+                        (entityZ + mean(verticesZ)) / 128);
                     if (!point) continue;
                     const x = Math.round(point[0] + left), y = Math.round(point[1] + top);
                     if (document.elementFromPoint(x, y) !== canvas) continue;
