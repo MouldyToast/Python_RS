@@ -1,7 +1,7 @@
 # WebGL player and NPC rendering
 
 Revision 243, packed cache 2796. Start with `Actor`, `Player` and `Model`
-in `named/src/` inside `r243.zip`. Follow the
+in `named/src/` inside the current revision 243 archive. Follow the
 [client reference guide](../../AGENTS.md#client-and-rendering-references)
 to verify the mapped calls in `direct/` and resolve discrepancies against
 the injected JAR. For the active GPU path follow RuneLite
@@ -58,21 +58,23 @@ The [native mask](../../net/player_masks.py) has twelve slots.
 instead. The [worker](../../web/game/worker/RenderDataWorker.js) resolves
 startup and worn players through [PlayerModelLoader](../../web/rs/config/player/PlayerModelLoader.js).
 
-- Assemble multipart kits and wearables separately (`om.ac`, `or.ab`).
+- Assemble multipart kits and wearables separately with
+  `KitDefinition.getBodyModelData` (`om.ac`) and `ItemComposition.getWearModelData` (`or.ab`).
   Translate the complete wearable by the gender-specific Y offset, then
   apply its recolours and retextures. Skip negative kits and those hidden
-  by `wearPos2` or `wearPos3`. Merge resolved slots 0–11 in order (`ld.au`)
+  by `wearPos2` or `wearPos3`. Merge resolved slots 0–11 in order
+  with `PlayerComposition.buildModelData` (`ld.au([IB)Leb;`)
   even when asynchronous loads complete in another order. Apply both body
   palettes before lighting.
 - [ModelData](../../web/rs/model/ModelData.js) keeps the first coincident XYZ
-  vertex's skin and weights (`eb.ck`). Preserve original face order, gaps
+  vertex's skin and weights in `ModelData.addVertexDedup` (`eb.ck`). Preserve original face order, gaps
   for hidden faces, priorities 0–11, alpha and bias. Female torso 18554
   precedes hair 403 at the neck. Bandos part 28826 precedes bare hands
   176 at the wrists. Include the female Bow-sword offset.
 - GPU `GpuPlugin.setupGpuFlags` with the default remove-vertex-snapping
-  setting enables bit 8. For classic transforms `fq.dc` selects
+  setting enables bit 8. For classic transforms `Model.applyTransform` (`fq.dc`) selects
   `Model.applyTransformFloat` (`fq.on`)
-  over the integer `fq.ud`. [ModelAnimation](../../web/rs/model/ModelAnimation.js)
+  over the integer `Model.applyTransformInt` (`fq.ud`). [ModelAnimation](../../web/rs/model/ModelAnimation.js)
   keeps fractional player positions, including pivots, rotations and scale.
   [LocModelLoader](../../web/rs/config/loctype/LocModelLoader.js) preserves
   classic fractional steering poses in float instance geometry. Picking
@@ -109,17 +111,17 @@ uses the active helm action's opcode 16 offset of 8 instead, for both
 drawing and picking. Release restores normal placement. The camera's
 actor adjustment is independent.
 
-In `direct/`, `er.getRenderMode → vj → cz.az → fh.at` selects mode 2
-(`RENDERMODE_SORTED_NO_DEPTH`) for players. Follow `eu.hu/ug` into
+In the client, `Renderable.getRenderMode` → `Renderable.getRenderState` → `Player.getDrawMode` → `ModelDrawMode.dualPass` (`er.getRenderMode → er.vj → cz.az → fh.at`) selects mode 2
+(`RENDERMODE_SORTED_NO_DEPTH`) for players. Follow `Scene.drawGpuScene` → `Scene.drawZoneTempGameObjects` (`eu.hu → eu.ug`) into
 `GpuPlugin.drawTemp`, `ModelUploader.uploadSortedModel`, `VAO.draw` and
 `Zone.flush`. The browser sorts startup, fallback, transformed, ordinary
 and steering players, local and observed, on land and aboard.
 
 1. [PlayerFaceOrder](../../web/render/player/PlayerFaceOrder.js) uses the
-   posed cylinder (`fq.wv`), 8,192 source-face cap and diameter guard at
+   posed cylinder from `Model.calculateBoundsCylinderInternal` (`fq.wv()V`), 8,192 source-face cap and diameter guard at
    6,000. Use `playerFacing`'s 2,048-step float pair for sorting and drawing.
    Work in fine units in the root view or current deck model-view.
-   `ei.project → vp.dj → vp.aw` adds translation last on each axis in the
+   `FloatProjection.project` → `Matrix4f.transformAlias` → `Matrix4f.transform` (`ei.project(FFF[F)[F → vp.dj → vp.aw`) adds translation last on each axis in the
    injected bytecode. Round products and sums to float32.
 2. Divide view X and downward Y by depth before viewport scaling. Reject
    nonpositive area unless a vertex is nearer than 50, leaving clipping
@@ -170,8 +172,11 @@ ownership. Distinguish this fallback from a missing defend or death action.
 **Visibility and mode.** [Tile selection](../../web/render/render/overlays4.js)
 ranks eligible centred candidates by local player, player target, NPC
 priority group 0, other players, then NPC groups 1 and 2. This controls
-admission, independently of sorting triangles. In `di.az`, `af != null && af.aq` or `!ac.ei` selects `fh.at`, otherwise the superclass returns
-`fh.ao` (0). GPU `drawTemp` also tests transparency. Python_RS usually
+admission, independently of sorting triangles. `NPC.getDrawMode` (`di.az`) selects
+`ModelDrawMode.dualPass` (`fh.at`) when `NPC.modelOverrides` uses
+`NpcOverrides.usePlayerAppearance` (`af != null && af.aq`) or
+`NPC.composition` disables `NPCComposition.useDefaultDrawMode` (`!ac.ei`).
+Otherwise the superclass returns `ModelDrawMode.auto` (`fh.ao`), mode 0. GPU `drawTemp` also tests transparency. Python_RS usually
 draws NPC ranges directly. [The opaque painter path](../../web/render/npc/NpcPriorityPass.js)
 is restricted in `scene.js` to root-world type 6011. Deferred NPC mesh
 callbacks request depth writes. Player mode 2 cannot be inferred for all
@@ -260,8 +265,10 @@ camera-transformed placement and compensates about the projected hull
 centre. See `READABLE-NAMES.md` in the archive for the helm mappings.
 In the client, `WorldEntity.applyDrawState` (`sd.at`) supplies the root.
 `Scene.drawInternal` (`eu.kg`)
-via `vr.ls` and `vp.ve` applies centring and scale, root, heading and
-parent placement, saves `ga`, then applies the camera for `li`.
+uses `Matrix4f.multiplyAlias` (`vr.ls`) and `Matrix4f.multiply` (`vp.ve(Lvp;Lvp;I)V`)
+to apply centring and scale, root, heading and parent placement.
+It saves `Scene.mainWorldProjection` (`eu.ga`), then applies the camera for
+`Scene.canvasProjection` (`eu.li`).
 The order differs. Its contribution to the live symptom and the residual
 skeletal precision difference need independent measurements. Compare
 local roots, matrices, model vertices, original face IDs and final pixels

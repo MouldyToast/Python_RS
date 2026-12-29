@@ -113,18 +113,29 @@ read-only during comparison. Use the same helper with `tsps` when available.
 
 ## Client and rendering references
 
-For RuneLite revision 243 client work, use `r243.zip`. Check project files
-and the Python Rs folder in Library. Read or extract only the entries
-needed for the task, outside Git. Paths start at the ZIP root. The archive
+Use the latest complete RuneLite revision 243 archive supplied by the owner.
+It may replace `r243.zip` or have a versioned filename. Check its handoff
+and compare the injected JAR digest with the [upgrade notes](docs/reference/revision-upgrade.md#client-archive).
+Check project files and the Python Rs folder in Library. Read or extract
+only the entries needed for the task, outside Git. Paths start at the ZIP root. The archive
 already includes the original bundle and readable sources. Follow this
 lookup order even where the original notes start with `direct/`.
+
+In plans and references, put the verified readable name first and keep
+the original owner and member beside it, e.g. `Widget.decodeIf1` (`lw.ax(Lze;I)V`).
+Include the original descriptor for ambiguous overloads. When the archive
+changes, recheck the mapping against that build. For provisional entries in
+`named/mapping/candidates.tsv`, describe the operation and keep its raw
+identifier until verified. Keep historical traces tied to their own revision.
 
 1. Search `named/src/` first for readable classes and methods. See
    `READABLE-NAMES.md` for examples. Names inferred from revision 241 can
    be wrong. Check confidence, evidence and the original owner, member
    and JVM descriptor in `named/mapping/`. Static methods can move.
-2. Confirm the live callers and callbacks in `direct/`. For missing or
-   ambiguous matches use `classes.tsv` and `direct-methods.tsv`. The
+2. Confirm the live callers and callbacks in `direct/`. Where supplied,
+   use `audit/null-only.tsv` to exclude calls made only on null receivers
+   from evidence of live behaviour. For missing or ambiguous matches
+   use `classes.tsv` and `direct-methods.tsv`. The
    cleaned `deob/` tree can omit hooks. Resolve discrepancies against
    `input/injected-client-1.13.10.jar`.
 3. For revision comparisons use `named/changes.tsv` as leads and check

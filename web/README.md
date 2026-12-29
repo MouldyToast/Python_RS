@@ -4,7 +4,7 @@ The standalone page connects to Python_RS over a local WebSocket and renders the
 
 Follow the [WebGL scene performance plan](../docs/plans/webgl-scene.md) for architecture, evidence and outstanding checks. The port follows RuneLite rev243 for client logic and RuneLite GPU 1.13.10 for active drawing and resource ownership. Use packed cache 2796 for data, TSPS for browser techniques and matched Python_RS results for acceptance.
 
-For client logic, search `named/src/` in `r243.zip` first. Use the
+For client logic, search `named/src/` in the current revision 243 archive first. Use the
 [client reference guide](../AGENTS.md#client-and-rendering-references) to
 verify each path against the original callbacks. Keep the client archive
 outside the repository and separate from the runtime game cache.

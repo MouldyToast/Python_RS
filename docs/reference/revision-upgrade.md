@@ -6,12 +6,16 @@ Use the exact reference SHA for each input. Keep all research trees outside Git.
 
 ## Client archive
 
-1. Select the complete `r243.zip` with the root `handoff_rev243_deob.md` and
-   `named/README.md` when available. Record its digest and run
+1. Use the latest complete owner-supplied revision 243 archive. Check the
+   root `handoff_rev243_deob.md` and `named/README.md` when available.
+   The readable names here were checked against the `af462cc9` build
+   (archive SHA-256 `b26c14efbceeac0edca68ef03e3b9558e842578f29e9207c9784859d279e6e4d`).
+   For each build, record its digest, use its matching mappings and run
    `python tools/verify_bundle.py` from an untouched extraction.
    The injected 1.13.10 input is SHA-256
    `61a4e006b3f830073fd4a5830faa7f430cc1d8bba4ea4b40e9822cb105c22a94`.
-   Confirm revision in `direct/client.java` init → `uu.ahb` → `getRevision`.
+   Confirm revision 243 in `Client.init` (`direct/client.java`) →
+   `GameEngine.startThread` (`uu.ahb(IIIIB)V`). Check the stored value via `Client.getRevision`.
 2. Preserve input, output, tools, source, patches, logs, indexes, manifests
    and the entire named tree, including all ten 1.13.1–10 JARs, r241 snapshot
    and original members, libraries, manual decisions, matcher and work files.
@@ -30,8 +34,9 @@ Use the exact reference SHA for each input. Keep all research trees outside Git.
    `javap -p -s -c -classpath input/injected-client-1.13.10.jar da` or equivalent.
    In the package with digest `a3824230270b3a37e7de3e5349a029a289a8e752524440666eae8b1884459af4`,
    the cleaned actor-size calculation is unreliable. The original
-   `da.ge(Lda;B)I` returns 1 for the default actor and `da.kq(Ldf;Lda;)V` scales by 64.
-   In `client.in(I)V` the crosshair advances by 20 toward 400. Check units,
+   `Actor.getSize` (`da.ge(Lda;B)I`) returns 1 for the default actor and
+   `Actor.resetIfOutOfBounds` (`da.kq(Ldf;Lda;)V`) scales by 64.
+   In `Client.doCycleLoggedIn` (`client.in(I)V`) the crosshair advances by 20 toward 400. Check units,
    signed overflow and active uses before porting any inferred expression.
 5. Match the GPU plugin release and verify its checksums. Update client,
    GPU and cache pins together after verifying the target. Check revision-specific
@@ -78,8 +83,8 @@ A review can supply `--alias server_to_client NPC_INFO_SMALL_V5 NPC_INFO_SMALL_V
 
 The current probes compare five packet layouts. The Python source probes and frozen vectors cover movement, opening a sub-interface, setting event ranges and large varps. A Python source refactor or a new decoder layout can require another probe. The minimap probe verifies Python's movement prefix, and its additional telemetry remains for review. All other codec rows point to a likely decoder or its directory for manual review. A catalogue match alone leaves those rows open. Review those cases with pinned rsprox and RsProt before changing production bindings.
 
-For manual revision 243 client checks, search `named/src/` in `r243.zip`
-first. Follow the [client reference guide](../../AGENTS.md#client-and-rendering-references)
+For manual revision 243 client checks, search the current archive’s
+`named/src/` first. Follow the [client reference guide](../../AGENTS.md#client-and-rendering-references)
 to verify field order, widths, byte order, transforms and masks in the live
 encoder or decoder. The archive's `named/changes.tsv` compares 241 with 243.
 Even a `same` row can hide a layout change. Use the pinned probes for 239 → 243.

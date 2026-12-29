@@ -19,14 +19,14 @@ how to distinguish a decode, a painted control and a completed action.
 ## Reference and evidence
 
 Follow the [reference order](../../AGENTS.md#client-and-rendering-references).
-In `r243.zip` start with `named/src/`, check `named/mapping/methods.tsv` and confirm in `direct/`.
+In the current revision 243 archive, start with `named/src/`, check `named/mapping/methods.tsv` and confirm in `direct/`.
 Use the original injected JAR for ambiguities. Useful verified entry points are
 
 | Readable method | Original path and behaviour |
 |---|---|
-| `WidgetDefinition.loadInterfaceInternal` | `lm.gc(Llm;II)Z` selects `Widget.decodeIf3` (`lw.aj`) for a leading 0xff, otherwise `Widget.decodeIf1` (`lw.ax`). |
-| `WidgetInteractionHandler.openSubInterface` | `pb.at(IIILwx;Lqe;I)Lpg;` inserts the node, resets animations, clears continuation, sizes children, calls `pb.au` for load listeners and signals root subchange. |
-| `WidgetEventHandler.widgetDefaultMenuAction` → `Client.widgetDefaultMenuAction` | `dp.ax` → `lt.fh(IIIILjava/lang/String;I)V` splits sub-operation and operation, runs onOp, then checks content and operation permission before sending. |
+| `WidgetDefinition.loadInterfaceInternal` | `lm.gc(Llm;II)Z` selects `Widget.decodeIf3` (`lw.aj(Lze;B)V`) for a leading 0xff, otherwise `Widget.decodeIf1` (`lw.ax(Lze;I)V`). |
+| `WidgetInteractionHandler.openSubInterface` | `pb.at(IIILwx;Lqe;I)Lpg;` inserts the node, resets animations, clears continuation, sizes children, calls `WidgetInteractionHandler.runWidgetOnLoadListener` (`pb.au(ILwx;I)V`) and signals root subchange. |
+| `WidgetEventHandler.widgetDefaultMenuAction` → `Client.widgetDefaultMenuAction` | `dp.ax(IIIILjava/lang/String;I)V` → `lt.fh(IIIILjava/lang/String;I)V` splits sub-operation and operation, runs onOp, then checks content and operation permission before sending. |
 
 For the browser comparison use [TSPS 5e4483b8609057858bface0d4009ccfe9373c7be](https://github.com/RSPSApp/tsps/tree/5e4483b8609057858bface0d4009ccfe9373c7be/client).
 Compare `game/OsrsClient.ts`, `widgets/WidgetManager.ts`, `game/widgets/WidgetActionRouter.ts`
@@ -49,7 +49,7 @@ only establishes that the definition can load. The following failures precede la
 |---|---|---|
 | Tanning 324 | All 156 files use IF1. The first rejection is 324:0 (21233664). | The browser requires 0xff. Both the verified client and TSPS `widgets/WidgetLoader.ts` also have an IF1 path. |
 | Tele Other 326 | All 115 files use IF1. The first rejection is 326:0 (21364736). | The server accepts validated replies, but a normal browser offer cannot load. |
-| Portal nexus configuration 19 | Of 47 IF3 files, type 6 at 19:19 (1245203) fails the final byte-count check. | Compare the raw field boundaries with `lw.aj` before attributing the mismatch. Teleport picker 17 decodes independently. |
+| Portal nexus configuration 19 | Of 47 IF3 files, type 6 at 19:19 (1245203) fails the final byte-count check. | Compare the raw field boundaries with `Widget.decodeIf3` (`lw.aj`) before attributing the mismatch. Teleport picker 17 decodes independently. |
 
 #### Complete group scan
 
@@ -63,8 +63,9 @@ call `decodeWidget((group << 16) | file, bytes)` independently and also try
   8, 9, 30, 48, 51, 57, 61, 62, 99, 112, 113, 114, 123, 124, 132, 133, 147, 151, 220, 222, 223, 225, 262, 280, 282, 285, 286, 298, 324, 325, 326, 330, 331, 365, 374, 376, 379, 384, 393, 409, 414, 423, 424, 425, 427, 431, 440, 441, 444, 454, 461, 463, 466, 479, 480, 501, 502, 503, 506, 509, 535.
 - Four otherwise IF3 groups each have a single rejected 74-byte type 6.
   They are 19:19, 272:4 (17825796), 415:70 (27197510) and 428:4 (28049412).
-  All fail the final length check. The injected `lw.aj(Lze;B)V` reads
-  the model through `ze.dd(Lzi;B)I`. The browser uses `readInt`.
+  All fail the final length check. The injected client reads
+  the model in `Widget.decodeIf3` (`lw.aj(Lze;B)V`) through
+  `Buffer.readEncodedInt` (`ze.dd(Lzi;B)I`). The browser uses `readInt`.
   This observation alone does not isolate which field diverges.
 - Groups 17, 192, 465, 467, 595, 664, 724, 725, 906 and 939 loaded.
   Group 939 has 42 definitions. This test did not click their controls.

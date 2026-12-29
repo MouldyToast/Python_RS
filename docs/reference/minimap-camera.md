@@ -4,21 +4,28 @@
 sprites into one north-up surface at the selected zoom. It rotates and masks
 the result, then draws landmark icons, dots and markers.
 
-Start with `Client.drawMinimap` and `Client.drawMinimapOverlays` in
-`named/src/` inside `r243.zip`. Use the [client reference guide](../../AGENTS.md#client-and-rendering-references)
-to check the original calls. For example, `drawMinimap` maps to
-`client.rh(Llw;II)V`, one of three `rh` overloads in `direct/client.java`.
-Verify `client.rh → hg/si → ud` for the dynamic surface and
-`nz → lo, jc, pp, qt, zx` for landmark, item, NPC, child-view and player
-order before hints and the destination. The projection still uses fixed-point rotation.
+Start with `named/src/` in the current revision 243 archive. Use the
+[client reference guide](../../AGENTS.md#client-and-rendering-references)
+to check the original calls in `direct/client.java`. Of the three `rh`
+overloads, follow `Client.drawMinimap` (`client.rh(Llw;II)V`).
+
+| Pass | Readable methods in `Client`, in order | Original methods |
+|---|---|---|
+| Dynamic surface | `Client.renderMapToSprite` → `Client.forEachMapRenderTile` → `Client.drawMinimapSceneryTile` | `client.hg(Ldf;Lzw;DIIIII)V` → `client.si(Ldf;IIIIILrl7;)V` → `client.ud(Leu;IIIIIII)V` |
+| Overlays | `Client.drawMinimapOverlays` calls `Client.drawMapIcons`, `Client.drawGroundItemDots`, `Client.drawNpcDots`, `Client.drawWorldEntityDots` and `Client.drawPlayerDots` before hints and the destination. | `client.nz(Llw;IIF)V` → `client.lo(IILvg;FLkv;)V`, `client.jc`, `client.pp`, `client.qt`, `client.zx` |
+
+The projection still uses fixed-point rotation.
 Player motion and camera retain fractional coordinates. The minimap rounds
 sprite, pointer and plugin coordinates at their respective projection steps.
 
 **Reference scope.** Unqualified client decisions follow the supplied
 rev243 `direct/` source. The rev239 HTML replay, old method names and
 software measurements below are historical regression controls. In
-rev243 follow `client.mq` for masks, `ki` and eight-argument `ov` for
-tile sampling, `fl.pp → zk.eb` for diagonals and `zw.sy` for rotation.
+rev243 follow `Client.buildTileShapeMasks` (`client.mq`) for masks,
+`Client.drawDefaultMinimapTile` (`client.ki`) and
+`Client.rasterizeMinimapTerrainMask` (`client.ov(IIIIIIII)V`) for tile sampling,
+`AbstractRasterizer.drawMinimapLine` → `Rasterizer2D.Rasterizer2D_drawLine` (`fl.pp → zk.eb`) for diagonals
+and `SpritePixels.drawRotatedMaskedCenteredAroundAlias` (`zw.sy`) for rotation.
 The supplied bundle's `tools/check_minimap.py` previously matched 2,816
 shape, rotation and size combinations (57,024 pixels) with shared masks.
 That isolates sampling from mask generation, compositing and clipping.
@@ -71,7 +78,7 @@ is 168 pixels, spanning 84 tiles at maximum zoom-out.
 2. [MinimapTerrain](../../web/widgets/gl/MinimapTerrain.js) clears to RGB 1
    and paints the intersecting tiles. Truncate each projected edge towards
    zero, using the same origin across squares. As in the rev239 replay’s `vd`, clip the near
-   edges and require complete far edges. For shaped tiles, rev243 `ki` → `ov`
+   edges and require complete far edges. For shaped tiles, rev243 `Client.drawDefaultMinimapTile` → `Client.rasterizeMinimapTerrainMask` (`client.ki → client.ov(IIIIIIII)V`)
    samples the rotated 8 × 8 triangle mask. For each axis use
    `((8 * pixel + 4) * trunc(128 / dimension)) >> 7` before rotation.
    Cache masks by shape, rotation, width and height. Copy the ground into
@@ -101,21 +108,21 @@ distance before rotation. Clicks use the fine focus described below.
 Start with `Scene.setLinkBelow` and `Client.buildMapRenderTileData`.
 The original revision 243 callbacks in `direct/` establish this order.
 
-1. `eu.ar` and `eu.wh` preserve the original ground tile with its scenery,
+1. `Scene.setLinkBelow` (`eu.ar(II)V`) and `Scene.copyTileSlot` (`eu.wh`) preserve the original ground tile with its scenery,
    then shift planes 1–3 down at columns with bit 2 on plane 1. The browser
    computes the offset at read time. It keeps heights, locations and 3D
    collision independent of minimap selection.
-2. `client.ob` checks the low 24 bits of the shifted ground paint or
+2. `Client.buildMapRenderTileData` (`client.ob(Leu;)V`) checks the low 24 bits of the shifted ground paint or
    model underlay. On plane 0 a bridge with zero base RGB admits the
    linked ground. The palette maps black to 1. A missing base stays
    zero. A shaped overlay uses its underlay for this test. A solid
    overlay replaces it, including a transparent paint.
-3. `client.hg` calls `client.si` twice, first for terrain and then for
-   `client.ud` scenery. Both passes visit linked ground first, then the
+3. `Client.renderMapToSprite` (`client.hg(Ldf;Lzw;DIIIII)V`) calls `Client.forEachMapRenderTile` (`client.si(Ldf;IIIIILrl7;)V`) twice, first for terrain
+   and then for scenery via `Client.drawMinimapSceneryTile` (`client.ud(Leu;IIIIIII)V`). Both passes visit linked ground first, then the
    current tile if its flags exclude `0x18`, then the promoted tile if
    the next plane has bit 8. Test flags at the display levels. The
    linked decision is independent of those two flags.
-4. `client.ud` visits the boundary, the first game object anchored at the
+4. `Client.drawMinimapSceneryTile` visits the boundary, the first game object anchored at the
    tile, and the floor decoration in each layer. The widget sorts all
    nine slots within the tile. Border copies cannot resurrect a removed
    placement once the owning square is loaded. Landmark icons continue
@@ -161,7 +168,7 @@ sprite at X + 1. The original tile edges determine the stroke before clipping.
 | 0 | One logical pixel on the west, north, east or south edge for rotation 0–3. |
 | 2 | Draw the same edge and the next clockwise edge. |
 | 3 | Fill the corresponding corner, starting north-west. Each dimension is a quarter of the projected tile dimension rounded down, minimum one pixel. |
-| 9 | Join opposite pixel centres. Even rotations start south-west, odd rotations north-west. Use rev243 `fl.pp → zk.eb` for the replay’s `fv.yp` major-axis stepping with a rounded 16.16 slope and half-pixel bias. |
+| 9 | Join opposite pixel centres. Even rotations start south-west, odd rotations north-west. Use rev243 `AbstractRasterizer.drawMinimapLine` → `Rasterizer2D.Rasterizer2D_drawLine` (`fl.pp → zk.eb`) for the replay’s `fv.yp` major-axis stepping with a rounded 16.16 slope and half-pixel bias. |
 
 [MinimapRenderer](../../web/widgets/gl/MinimapRenderer.js) draws the composite
 once. This replaces the View B wall shaders, merged runs, per-floor vertex
@@ -268,11 +275,11 @@ for ready sprites. The texture keeps its full canvas and trim offsets.
 
 ### Landmark order across map squares
 
-The supplied rev243 client builds a single sequence in `kc.af`
+The supplied rev243 client builds a single sequence in `Client.buildMinimap` (`kc.af`)
 (`kc.java:141–175`). For each X in the 104×104 scene, it scans increasing Y,
-reads the floor decoration tag via `eu.bm`, and appends the sprite and tile
-for a visible map element. Both paths in `client.rh` call `client.nz` after
-the map surface. Its first overlay pass, `client.lo`, draws that sequence
+reads the floor decoration tag via `Scene.getFloorDecorationTag` (`eu.bm(III)J`), and appends the sprite and tile
+for a visible map element. Both paths in `Client.drawMinimap` (`client.rh(Llw;II)V`) call `Client.drawMinimapOverlays` (`client.nz(Llw;IIF)V`) after
+the map surface. Its first overlay pass, `Client.drawMapIcons` (`client.lo(IILvg;FLkv;)V`), draws that sequence
 in insertion order. Thus a larger X draws later even when it lies south of
 an earlier tile. Equal X puts the northern symbol on top.
 
@@ -304,7 +311,7 @@ element's minimap flag and sprite ID to request index 8.
 
 ### Landmark projection
 
-The direct rev243 path is `client.lo` → `client.on` → `dp.ab`. The older
+The direct rev243 path is `Client.drawMapIcons` (`client.lo(IILvg;FLkv;)V`) → `Client.drawSpriteOnMinimap` (`client.on`) → `SpritePixels.drawSpriteOnMinimap` (`dp.ab(IIIILvg;Lzw;Lkv;B)V`). The older
 rev239 comparison below remains useful for the integer projection in
 [MinimapRenderer](../../web/widgets/gl/MinimapRenderer.js).
 
@@ -363,7 +370,7 @@ still follow the ground.
 
 ## Live dots, destination and hints
 
-In rev243 follow `client.nz`, `bj` and `on`. The historical revision 239 injected `client.pm` (`method2023`) draws live sprites after
+In rev243 follow `Client.drawMinimapOverlays` (`client.nz(Llw;IIF)V`), `Client.drawHintArrowOnMinimap` (`client.bj`) and `Client.drawSpriteOnMinimap` (`client.on`). The historical revision 239 injected `client.pm` (`method2023`) draws live sprites after
 the rotated map and landmarks. [Widget 1338](../../web/widgets/gl/widgetsGl/renderWidgetTree.js)
 follows that order. [Scene publication](../../web/render/render/minimap.js)
 passes the fractional view, player interpolation fraction and visible actors.
@@ -445,8 +452,9 @@ live membership data.
 
 ## Sailing and nested world views
 
-Start with `Client.drawWorldEntityDots`. Check the original rev243
-`client.qt`, `mm` and `fo(df,int,int)` for hidden views, rotated
+Check `Client.drawWorldEntityDots` (`client.qt`),
+`Client.drawRotatedSpriteOnMinimap` (`client.mm`) and
+`Client.toTopLevelWorldCoordinates` (`client.fo(Ldf;II)Lvi;`) for hidden views, rotated
 ship sprites and projection. [Player and NPC rendering](webgl-actors.md)
 covers the separate 3D pose, priority and depth decisions.
 
@@ -557,21 +565,21 @@ The renderer, picker and minimap consume one result even if the minimap
 widget is closed or a deck mesh is loading. The widget still projects
 corners with its own float arithmetic and builds fresh dot lists per paint.
 
-- Direct `gm.cb`, `ky` and `ih.cq` give the occupied scene precedence, then
+- `Client.drawEntities` (`gm.cb`), `RenderModeType` (`ky`) and `WorldView.addWorldEntitiesToScene` (`ih.cq`) give the occupied scene precedence, then
   process priorities 2 and 0 before 1. Each priority-1 vessel tests earlier
   placements, including flattened boats. A shore observer can therefore
   see a different winner from either rider.
-- `er.at` and `ve.ac` use the full heading, signed centre offsets, a maximum
-  extended by one fine unit and inclusive comparisons. `cc.cv` tests root
+- `RotatedRectangleTemplate.getBoundsAt` (`er.at(Lgt;Lxj;B)Lve;`) and `Bounds.intersects` (`ve.ac(Lve;S)Z`) use the full heading, signed centre offsets, a maximum
+  extended by one fine unit and inclusive comparisons. `WorldEntity.isActorInsideWorldEntityBounds` (`cc.cv`) tests root
   players and NPCs with actions against the nearest of sixteen orientations
   with the actor rectangle inset by one fine unit. A passenger alone cannot
   trigger overlap.
 - Cache 2796 index 2 group 72 gives raft, skiff and sloop bounds of
   128 × 384, 256 × 640 and 384 × 1280 fine units. The sloop bounds centre
   has a −256 longitudinal offset, independent of the deck attachment.
-  All 14 definitions use the default HSL 39188 from `oc`. None sets the
+  All 14 definitions use the default HSL 39188 from `WorldEntityConfig` (`oc`). None sets the
   opcode 28 priority-0 option. The project sends priorities 1 and 2 here.
-- `gf.cj`, `sd.at` and `eu` (2877–2888) keep the child scenery and apply
+- `WorldEntity.drawWorldEntity` (`gf.cj`), `WorldEntity.applyDrawState` (`sd.at`) and `Scene.drawInternal` (`eu.kg`) at `eu.java:2877–2888` keep the child scenery and apply
   −1200 before scaling by 0.01 on the positive-down axis. In
   [WorldEntityAnimator](../../web/render/WorldEntityAnimator.js), height
   above the origin in positive-up fine units becomes `(height + 1200) × 0.01`
@@ -587,7 +595,9 @@ corners with its own float arithmetic and builds fresh dot lists per paint.
   differ from the direct client's bounds test and vertical scale.
 - Hide child actors, attached effects and interaction targets while flattened.
   Invalidate pending deck hits and menus on suppression or replacement.
-  `sd` (673, 860–863) and `client` (4174) skip the nested minimap pass.
+  `WorldEntity.isHiddenForOverlap` (`sd.isHiddenForOverlap`) and `WorldEntity.isHiddenForOverlapInternal` (`sd.ax`)
+  at `sd.java:673,860–863` let `Client.drawWorldEntityDots` (`client.qt`)
+  at `client.java:4174` skip the nested minimap pass.
   The same decision controls [ground markers](#ground-markers).
 
 ### Sailing camera target
@@ -619,12 +629,15 @@ selects the controlled actor. These are the two targets sailing emits.
 
 #### Vertical focus in rev243
 
-In the direct source, `client.java:34621` reads `jo.dd` through `ze.ej` and
-`ze.ft`. Follow `client.ih` → `nu` → `ca(long)` at line 25195 after entity
-interpolation. The tick near line 18242 omits the frame's actor adjustment.
-`ll` locates the view and `mf` resolves the target. The actor supplies its
-own level through `da.al`. The hull uses the parent view's active plane
-through `sd.ea` → `sd.al`, independent of the rider's plane and hull Y.
+`Client.processServerPackets` (`client.jz(Ldo;B)Z`) at `client.java:34621`
+reads `ServerPacket.setCameraFocusTarget` (`jo.dd`) through `Buffer.readUnsignedByteNeg` (`ze.ej`)
+and `Buffer.readIntLE` (`ze.ft`). Follow `Client.draw` (`client.ih`) →
+`Client.updateCamera` (`client.nu`) → `Client.updateCameraFocalPoint` (`client.ca(J)V`)
+at line 25195 after entity interpolation. The tick near line 18242 omits the frame's actor adjustment.
+`Client.getCameraFocusWorldViewVariantLl` (`client.ll()Ldf;`) locates the view and
+`Client.getCameraFocusEntity` (`client.mf()Lzu;`) resolves the target. The actor supplies its
+own level through `Actor.getPlaneAsInt` (`da.al`). The hull uses the parent view's active plane
+through `WorldEntity.getCameraFocusPlaneAlias` (`sd.ea()I`) → `WorldEntity.getPlaneAsInt` (`sd.al`), independent of the rider's plane and hull Y.
 
 [Root position](../../engine/process/player_build_area_processor.py) supplies
 the ride's parent level. [Actor updates](../../engine/process/player_post_tick_process.py)
@@ -640,17 +653,17 @@ and passes both views to [resolveCameraFocusHeight](../../web/render/render/came
 | Rider on deck | Root surface at the hull + deck footprint on the rider's plane + 8 + follow height |
 | Hull while steering | Root surface at the interpolated hull + follow height |
 
-- [Point sampling](../../web/game/scene/BridgeHeightSampler.js) follows `client.qp`
+- [Point sampling](../../web/game/scene/BridgeHeightSampler.js) follows `Client.getTileHeightAt` (`client.qp(Ldf;FFI)F`)
   at line 22360. Resolve the owning square and plane at each sample. Plane 1
   flag 2 promotes the plane by one up to plane 3. Interpolate the four
   heights bilinearly, including on triangulated floors. Outside the grid
   the sample is zero.
-- `client.ix` at line 39485 samples the centre, corners and interior points
+- `Client.getFootprintTileHeight` (`client.ix(Ldf;FFII)F`) at line 39485 samples the centre, corners and interior points
   spaced 128 units from the low edge in both axes. The packed heights already
   face up, so use the maximum and add 8 for an actor. The direct client takes
   the minimum and subtracts 8. [Appearance size](../../web/game/scene/ActorFootprint.js)
-  comes from `cz.ac` and `cz.getFootprintSize` (51 units, half-width 25 for
-  a normal player). Forced movement affects the standing footprint separately.
+  comes from `Player.readAppearance` (`cz.ac(Lze;B)V`) and `Player.getFootprintSize` (`cz.getFootprintSize`).
+  A normal player uses 51 units, half-width 25. Forced movement affects the standing footprint separately.
 - Apply the vertical result immediately, converting to scene units once at
   128 units per tile. The horizontal 500-unit snap rule and fractional
   easing stay independent. The session supplies the current script
@@ -687,13 +700,14 @@ offsets. CS2 returns (−1, −1) for effective size without the widget.
    Use the scripts in cache 2796 index 12 for limits, interpolation,
    varcs 73/74 and opcode 5530. The initial follow height is 50.
 3. [ClientOps](../../web/rs/cs2/handlers/ClientOps.js) implements rev243
-   `np.bs` (5530/5531) and `er.bb` (6200–6205). `kw.bm` converts script
+   `Interpreter.handleCameraOpcodes` (`np.bs`) for 5530/5531 and
+   `Interpreter.handleViewportOpcode` (`er.bb`) for 6200–6205. `OculusOrbCamera.fovExponentToScale` (`kw.bm(II)I`) converts script
    FOV to a short via `trunc(2^(7 + value/256))`. Read back through
-   `ln.bd` before the next wheel event. Rounding can lose a unit.
-   `ng.ci` interpolates the two factors over heights 334–434, then
+   `Interpreter.fovScaleToScriptValue` (`ln.bd`) before the next wheel event. Rounding can lose a unit.
+   `Client.setViewportShape` (`ng.ci`) interpolates the two factors over heights 334–434, then
    adjusts the factor or adds bars to satisfy the aspect limits.
    The pixel scale is `trunc(effectiveHeight × factor / 334)`.
-4. `eu` calls `client.sy()`. For eye distance use `client.et` on the
+4. `Scene` (`eu`) calls `Client.updateSceneCamera` (`client.sy()V`). For eye distance use `Client.radiansToJagexAngle` (`client.et(F)I`) on the
    rendered pitch and the independent 6201 zoom range (default 256–320).
    Interpolate over the effective height, truncating before computing
    `trunc((600 + 3 × angle) × zoom / 256)` model units. The injected
@@ -720,19 +734,19 @@ Use rev243 integer arithmetic for scaling and distance. Regressions cover
 
 **Input and script readback.** [Orbit controls](../../web/camera.js) keep
 one requested angle in radians. A full turn is 16384 camera units or
-2048 script units. Start at `Interpreter.handleCameraOpcodes` and
-`Client.setCameraAngles`. In `direct/`, verify `np.bs` (5504–5506),
-the injected `client.ov(yaw, pitch)`, `client.uk(long)`, `client.zu` and
-`gz.aq`. On a write convert eight camera units per script unit. On a read
+2048 script units. For 5504–5506 verify `Interpreter.handleCameraOpcodes` (`np.bs`),
+`Client.setCameraAngles` (`client.ov(II)V`) with yaw then pitch,
+`Client.updateCameraAngles` (`client.uk(J)V`), `Client.radiansToJagexAngle16384` (`client.zu`)
+and `Angle.fineAngleToJau` (`gz.aq(IB)I`). On a write convert eight camera units per script unit. On a read
 round the float product with 2607.5945, mask to 14 bits and shift right
 three. Keep [the separate distance conversion](../../web/game/CameraViewport.js)
-in `client.et`. At 244.75 script units the readback is 244 and distance uses 245.
+in `Client.radiansToJagexAngle` (`client.et(F)I`). At 244.75 script units the readback is 244 and distance uses 245.
 Cache 2796 scripts 143, 1050 and 2734 exercise forcing, retaining and
-changing pitch. Script 2734 uses `of.java` opcode 4005 (RANDOMINC) to select
+changing pitch. Script 2734 uses opcode 4005 (RANDOMINC) in `CrmWidgetController.handleMathOpcode` (`of.bj`) to select
 225–230, increments a repeat and calls 5048 to apply the heading. See
 [the math handler](../../web/rs/cs2/handlers/MathOps.js) and TSPS
-`rs/cs2/handlers/MathOps.ts`. At default speed `client.cx` doubles vertical mouse motion
-and `uk` halves it. Middle drag uses the accumulated pointer displacement
+`rs/cs2/handlers/MathOps.ts`. At default speed `Client.updateCameraInput` (`client.cx(I)V`) doubles vertical mouse motion
+and `Client.updateCameraAngles` (`client.uk(J)V`) halves it. Middle drag uses the accumulated pointer displacement
 at one script unit per vertical pixel. Horizontal drag and minimap yaw are unchanged.
 
 | Setting | Requested limit in camera units | Script endpoints | Terrain target for a rise of h model units |
@@ -743,20 +757,20 @@ at one script unit per vertical pixel. Horizontal drag and minimap yaw are uncha
 The [Camera plugin](../../web/game/plugins/camera/CameraPlugin.js) uses
 `zoom.relaxCameraPitch`, off by default. Turning it off or stopping the
 plugin restores the ordinary clamp. This follows the injected
-`setCameraPitchRelaxerEnabled` and `client.px` in 1.13.10. The separate
-server flag `di` has only a false reset in the local spyglass path.
+`Client.setCameraPitchRelaxerEnabled` and `Client.updateCameraPitchClampHeight` (`client.px(I)V`) in 1.13.10. The separate
+server flag `Client.cameraPitchUnlocked` (`client.di`) has only a false reset in the local spyglass path.
 
 **Rendered angle.** [Camera follow](../../web/render/render/camera2.js)
 advances the [terrain minimum](../../web/render/CameraPitchFloor.js) with
 the whole 20 ms cycles returned by the existing horizontal follow step.
 
-1. In `client.in(I)V` near lines 18152–18243, take the eased focal tile
+1. In `Client.doCycleLoggedIn` (`client.in(I)V`) near lines 18152–18243, take the eased focal tile
    in the root scene, on the followed entity's plane. Scan only for
    local X and Z in 4–99. Resolve bridge bit 2 on plane 1 independently
    at each of the 81 corners, promoting by one plane below plane 3.
    The centre may be in a different square from the highest corner.
-2. For the centre use `in.cu → df.an`. Interpolate the painted or shaped
-   face with `aan.ae`, falling back to the signed shifts in `df.xl`.
+2. For the centre use `WorldView.getTileHeightAlias_copy` → `WorldView.getTileHeightInternal` (`in.cu → df.an`). Interpolate the painted or shaped
+   face with `MathUtils.barycentricInterpolate` (`aan.ae`), falling back to the signed shifts in `WorldView.interpolateTileHeight` (`df.xl`).
    [TileSurface](../../web/game/scene/TileSurface.js) keeps shape and rotation
    in the existing texture across worker and cache boundaries. Add floor
    decoration thickness (shape 22, [loc opcode 96](../../web/rs/config/loctype/LocType.js))
@@ -767,8 +781,8 @@ the whole 20 ms cycles returned by the existing horizontal follow step.
    by 24 when rising or 80 when falling. Shift this accumulator right
    eight for the minimum in camera units. Use the larger of the request
    and this minimum for distance, eye, view, projection of actors and
-   overlays, and picking. `se.ce` checks the sightline below rendered
-   angle 310. The player's own roof check remains active at every angle.
+   overlays, and picking. The roof check tests the sightline below rendered
+   angle 310. Use `se.ce(I)I` until its provisional name is confirmed. The player's own roof check remains active at every angle.
    Logout clears accumulated terrain pressure. A helm change preserves it.
 
 [TSPS browser reference](https://github.com/RSPSApp/tsps/tree/078b01b5c8f7762af0519035494850771ac4c5c3/client)
@@ -832,7 +846,7 @@ show both arrows. Neither arrow tracks the current direction of travel.
    and the camera target to the boat. Release restores walking and the
    player camera. The renderer requires the same live entity and controlled
    view, so passengers and replacement boats cannot inherit an indicator.
-2. In RuneLite 1.13.10 rev243, `dp.java` projects a pointer ray onto the
+2. In RuneLite 1.13.10 rev243, `WidgetEventHandler.addSceneMenuOptions` (`dp.al`) projects a pointer ray onto the
    horizontal plane through the boat. [Scene picking](../../web/render/render/interact/check.js)
    uses [pickSeaPoint](../../web/render/render/worldEntityMotion.js) in root
    coordinates for both hover and click, including picks over other decks.
@@ -844,8 +858,11 @@ show both arrows. Neither arrow tracks the current direction of travel.
 3. Store the bearing and boat on pinned menu action **60**. Hover only
    reads the top action. [MenuAction](../../web/ui/menu/MenuAction.js)
    rechecks mode and entity when dispatching the stored bearing. A stale
-   walk action cannot turn into a steering command. Compare `client.java`
-   action 60 and `hu.java` for minimap input. [Minimap presses](../../web/game/widgets/WidgetInputController.js)
+   walk action cannot turn into a steering command. Trace action 60 in
+   `Client.menuAction` (`hf.ea(IIIIIILjava/lang/String;Ljava/lang/String;IIB)V`)
+   at `hf.java:656`. The similar `client.java` branches in `client.vd` and
+   `client.vo` have no resolved direct calls. For minimap input compare
+   `Client.checkIfMinimapClicked` (`hu.ak(Llw;III)V`) → `Client.sendSetHeadingPacket` (`client.jb(I)V`). [Minimap presses](../../web/game/widgets/WidgetInputController.js)
    retain their own pointer calculation. Both paths call `sendHelmHeading`
    once and share the cycle-aligned `clientState.helmHeading` expiry.
 4. [The browser bridge](../../net/browser_server.py) validates `set_heading`.
@@ -860,21 +877,24 @@ show both arrows. Neither arrow tracks the current direction of travel.
 
 #### Models and projection
 
-[HeadingIndicators](../../web/render/HeadingIndicators.js) follows `gm.java`
-through `uu.cp` (confirmation) and `mp.ck` (preview). Graphics defaults
-(index 17, group 3, opcode 5 in `abo.java`) supply models 57378 and 57379
-in preview, confirmation order. Cache 2796 contains 42 vertices and 61
-faces per model. Use the `an.java` and `eb.bl` lighting parameters
-`(128, 43690, 0, -1, 0)`. Preserve the opaque outline, translucent fill
+[HeadingIndicators](../../web/render/HeadingIndicators.js) follows `Client.drawEntities` (`gm.cb`)
+through `WorldView.drawHeadingModel` (`uu.cp`) for confirmation and
+`Client.drawHeadingPreviewModel` (`mp.ck`) for preview. In `GraphicsDefaults.decode`
+(`abo.pp`), opcode 5 in index 17, group 3 supplies models 57378 for preview
+and 57379 for confirmation. Cache 2796 contains 42 vertices and 61
+faces per model. Use the lighting parameters `(128, 43690, 0, -1, 0)` from
+`Client.runLoadingStages` (`an.av`) and `ModelData.toModelDefault` (`eb.bl`). Preserve the opaque outline, translucent fill
 and baked 22-unit lift. Load once per scene on entering steering mode
 and release the buffers with the scene.
 
 [The scene](../../web/scene.js) uses the interpolated hull position before
-camera smoothing and the root height at the hull (`client.nj/nb/nf`).
+camera smoothing and the root height at the hull. Compare the client fields
+`Client.oculusOrbFocalPointX` (`client.nj`), `Client.oculusOrbFocalPointY` (`client.nb`) and
+`Client.oculusOrbFocalPointZ` (`client.nf`).
 For angle `heading × 128`, subtract the truncated sine and cosine products
 from fine X and Z, and rotate the model by that same angle. The radius is
 `max(512, trunc(1400 - 4 × zoom / (height / 334)))` fine units. As in
-`ng.ci`, projection zoom and viewport height use the same pixel units.
+`Client.setViewportShape` (`ng.ci`), projection zoom and viewport height use the same pixel units.
 Both arrows use the effective viewport height and pixel scale from the same camera frame.
 Scene depth applies, so a sail or pier can obscure an arrow.
 
@@ -977,14 +997,16 @@ and input conventions. The injected client supplies the minimap arithmetic.
 
 ### Input differences in rev243
 
-`hu.ak` (603–662) accepts button 1 or button 4 when mouse camera is off.
-`cc.java` opcode 3110 writes `il.hb`. In the browser
+`Client.checkIfMinimapClicked` (`hu.ak(Llw;III)V`) at `hu.java:603–662` accepts button 1 or button 4 when mouse camera is off.
+Opcode 3110 in `Interpreter.handleClientOpcode` (`cc.bv`) writes `TextEditorTextChangedCallback.mouseCam` (`il.hb`). In the browser
 [ClientOps](../../web/rs/cs2/handlers/ClientOps.js) stores `mouseCam` on the
 script context, [widget input](../../web/game/widgets/WidgetInputController.js)
 accepts left-click for movement and heading, and [orbit](../../web/camera.js)
 takes middle drag independently. See [mouse input checks](../plans/webgl-interfaces.md#world-and-map-actions).
 
-`client.rh` chooses the fixed sprite only for `!ll && es == hr`. Otherwise
+`Client.drawMinimap` (`client.rh(Llw;II)V`) chooses the fixed sprite only when
+`Client.isMinimapZoom` is false and `Client.minimapTileDrawer`
+equals `Client.defaultMinimapTileDrawer` (`!ll && es == hr`). Otherwise
 it draws the dynamic surface. [OsrsClient](../../web/game/OsrsClient.js)
 `setMinimapZoomable` resets zoom to 4. The wheel and script zoom setters
 are gated and the widget continues to use the dynamic renderer. This is

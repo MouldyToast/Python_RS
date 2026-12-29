@@ -64,8 +64,10 @@ comparison starts with [TSPS WidgetLoader](https://github.com/RSPSApp/tsps/blob/
 ### W1 Shared IF1 decoding
 
 - [ ] **Implement the legacy format in [WidgetLoader.decodeWidget](../../web/widgets/WidgetLoader.js).**
-  Follow `lm.gc` → `lw.ax` and TSPS `decodeIf1`. Retain IF3 for a leading
-  0xff. Trace index 3 through `loadWidgetGroup` to
+  Follow `WidgetDefinition.loadInterfaceInternal` (`lm.gc(Llm;II)Z`) into
+  `Widget.decodeIf1` (`lw.ax(Lze;I)V`) and compare with TSPS `decodeIf1`.
+  Keep `Widget.decodeIf3` (`lw.aj(Lze;B)V`) for a leading 0xff.
+  Trace index 3 through `loadWidgetGroup` to
   [WidgetManager.loadGroupInstance](../../web/widgets/WidgetManager.js).
 
 **Verify** all 61 IF1 groups and 1,932 files, including every type present
@@ -142,7 +144,8 @@ post-offer cancellation with native behaviour separately.
 ### W5 IF3 model records
 
 - [ ] **Resolve the shared length failure in `WidgetLoader.decodeIf3`.**
-  Trace `lw.aj(Lze;B)V` and `ze.dd(Lzi;B)I` against the injected client,
+  Trace `Widget.decodeIf3` (`lw.aj(Lze;B)V`) and
+  `Buffer.readEncodedInt` (`ze.dd(Lzi;B)I`) against the injected client,
   the revision-specific TSPS profile and the actual packed bytes.
 
 **Verify** 19:19, 272:4, 415:70 and 428:4. All four type 6 records have
