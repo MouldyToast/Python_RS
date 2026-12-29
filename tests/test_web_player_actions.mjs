@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
 import { playerActionLift } from "../web/render/player/PlayerRenderer.js";
-import { playerFaces, playerFaceOrder } from "../web/render/player/PlayerFaceOrder.js";
+import { playerFaces, playerFaceOrder, playerFacing } from "../web/render/player/PlayerFaceOrder.js";
 import { restMeshLabels } from "../web/render/player/LabelPose.js";
 import { actorGeometry } from "../web/scene_geometry.js";
 import { moveActor } from "../web/scene_actor.js";
@@ -35,8 +35,8 @@ function triangle(z, priority, hidden = false) {
 }
 
 function order(meshes, heading = 0) {
-    const matrix = [1,0,0,0, 0,1,0,0, 0,0,1,1, 0,0,0,1];
-    const indices = playerFaceOrder(playerFaces(meshes), matrix, heading, 0, 0, 0);
+    const modelView = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,1,1];
+    const indices = playerFaceOrder(playerFaces(meshes), modelView, playerFacing(heading), 0, 0, 0);
     const result = [];
     for (let i = 0; i < indices.length; i += 3) {
         const first = indices[i];
@@ -59,6 +59,36 @@ test("face indices follow packed geometry, preserve ties and cull per view", () 
     assert.deepEqual(order(meshes), [1, 2, 0, 3]);
     assert.deepEqual(order(meshes, Math.PI), []);
     assert.deepEqual(order([triangle(90, 0)], Math.PI), [0]); // near clip left to GL
+});
+
+test("sorted player facing wraps the client orientation before the GPU float lookup", () => {
+    const expected = {cos: -0.131539985537529, sin: -0.9913108944892883};
+    assert.deepEqual(playerFacing(-555 * Math.PI / 1024), expected);
+    assert.deepEqual(playerFacing((2048 - 555) * Math.PI / 1024), expected);
+});
+
+test("only vertices below the 50-unit plane bypass winding rejection", () => {
+    const back = triangle(-78, 3);
+    back.faces = [0, 2, 1, 0];
+    assert.deepEqual(order([back]), []);
+    back.vertices[2] -= 0.125;
+    assert.deepEqual(order([back]), [0]);
+});
+
+test("an empty priority threshold does not advance a face at bucket zero", () => {
+    const base = {...triangle(0, 0), vertices: [-1,2,0, 1,2,0, 0,0,0]};
+    const special = {...triangle(0, 10), vertices: [0,0,-100, -2,0,-99.5, 2,1,-99.5]};
+    assert.equal(playerFaces([base, special]).radius, 100);
+    assert.deepEqual(order([base, special]), [0, 1]);
+});
+
+test("uploader limits apply to source faces before hidden-face removal and to the posed diameter", () => {
+    const mesh = triangle(0, 1);
+    mesh.faces = Array(8193).fill(mesh.faces).flat();
+    mesh.hiddenFaces = Array(8192).fill(true);
+    mesh.hiddenFaces[8191] = false;
+    assert.deepEqual(order([mesh]), [0]);
+    assert.deepEqual(order([triangle(3000, 1)]), []);
 });
 
 test("sorted players remove opaque decal ranks without losing genuine transparency", () => {

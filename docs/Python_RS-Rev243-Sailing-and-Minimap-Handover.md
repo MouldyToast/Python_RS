@@ -175,13 +175,19 @@ The raft regression uses sleeve 26632 face 47 and torso 28515 face 2.
 Their merged indices are now 101 and 2. Retain the female neck and Bandos
 wrist checks alongside the default male shoulder test.
 
-**Next player rendering step · Stage 3.** Compare projection in
-[PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) with RuneLite
-GPU 1.13.10 `ModelUploader.uploadSortedModel`. Hold the assembled meshes,
-poses and camera inputs fixed. Recheck Bandos chestplate versus legs on
-raft grab 13340 frames 12–13 and hold 13341 frames 6–7 (zero-based).
-Include rotated decks and ordinary views. Keep equipment layers separate
-from the model's face order.
+**Stage 3 · Projection and face order.** [PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js)
+uses the active model-view transform before viewport scaling. Keep the
+same RuneLite float facing for sorting and both colour passes. Check
+`vp.aw` against the injected bytecode when changing the arithmetic.
+The [Bandos regression](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion)
+covers raft grab 13340 frames 12–13 and hold 13341 frames 6–7 (zero-based),
+including chestplate faces 867–868 and the legs. Preserve the animated
+deck, non-cardinal headings and ordinary land controls.
+
+**Next player rendering step · Stage 4.** Review the remaining ordinary
+player path in [PlayerRenderer](../web/render/player/PlayerRenderer.js)
+against rev243 `cz` and `GpuPlugin.drawTemp`. Keep the existing land
+batches and helm regressions as controls until that review.
 
 For a live check, board at Port Sarim and rotate through the hand/oar
 crossing on raft, skiff and sloop. Include grab, hold, trim, release,

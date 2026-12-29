@@ -182,12 +182,16 @@ metadata attached to its source faces.
    and the draw buffer receive the same final positions. Sequence opcode 16
    supplies a signed offset of 8 cache units for all 15 actions. Drawing and picking use
    the same offset. Releasing the helm returns the player to ordinary poses.
-3. [PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) keeps the
-   original priorities and posed positions. For each local or observed player,
-   use the current deck transform, standing height and heading. Cull back
-   faces, sort far to near within each band and preserve model order on ties.
-   Insert priority 10 then 11 before groups 0, 3 and 5 using the mean depths
-   of groups (1,2), (3,4) and (6,8). Draw the remainder last.
+3. [PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) takes the
+   current deck model-view or root view matrix, standing height and heading
+   per player. Apply orientation and translation in fine units. Divide
+   view X and downward Y by view Z before viewport scaling. Retain faces
+   with any vertex nearer than 50 for GPU clipping. For the others, reject
+   nonpositive projected area. Sort far to near within each priority and
+   preserve model order on ties. Insert 10 then 11 before groups 0, 3 and 5
+   only when the next bucket exceeds the integer mean for (1,2), (3,4)
+   or (6,8) respectively. An empty pair has threshold zero. Finish the
+   remaining special faces last.
 4. [The scene](../web/scene.js) tests the ordered opaque faces against
    scenery with depth writes off, then writes depth with colour off. The
    translucent pass reuses the order. [The shader](../web/render/render/init/shaders.js)
@@ -210,9 +214,27 @@ calls `fq.on` for float transforms. Disabling that setting selects the
 integer path `fq.ud`. The RuneLite GPU plugin supplies the
 [face ordering](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/ModelUploader.java)
 and [draw passes](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/VAO.java#L141-L174).
-The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/b9cb621a20facb2c5e3e4a1a1b0c9da6102f64fe/client/render/shaders/player.vert.glsl)
+The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/d3c4e4b2223961a3c93faddcdca1de0a821b870c/client/render/shaders/player.vert.glsl)
 uses equipment priority bias. That bias can pull the far hand through the
 helm in the browser.
+
+**Projection reference.** Follow `GpuPlugin.drawTemp` and
+`ModelUploader.uploadSortedModel` through `ei.project`, `vp.dj` and `vp.aw`.
+Use [Perspective](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-api/src/main/java/net/runelite/api/Perspective.java#L56-L86)
+for the 2048-step float facing. The injected bytecode adds translation
+last on all three axes, despite the grouping in the direct decompilation.
+Round each product and sum to float32. Truncate the origin and vertex
+depths separately. Add the posed cylinder radius from `fq.wv` after
+integer division of the three relative depths by three. Keep the combined
+clip matrix for screen projection and scene operations.
+
+**Bandos regression.** With bare hands, 13341 frame 6, yaw π + 0.07,
+pitch 0.54 and distance 3.7, face 479 is nearly edge-on. View-space
+projection culls it. The mean bucket for priorities 3 and 4 becomes 190.
+Priority 10 faces 867 and 868 tie that mean, so they draw after the legs.
+Moving viewport scale into the winding test can flip the sign and move
+both chestplate faces ahead of the legs. Compare original face IDs after
+accounting for hidden faces skipped by the browser buffer.
 
 **Port Sarim placement.** Start at the boarding tile. Follow
 [the helm route](../content/skills/sailing/sailing_gangplank.py) and normal
@@ -234,8 +256,7 @@ reference view even with the oar removed.
 **Scope.** Compare independently assembled Java cache models. Female
 torso 18554 owns the neck seam before hair 403. The second Bandos
 chestplate model 28826 owns the wrists before bare hands 176. Keep
-projection as a separate check. With identical animated positions, a
-different projection can still change Bandos chestplate and leg ordering.
+pose, face order and player-versus-scene depth checks separate.
 Live hardware, transparent equipment and a second live account still need
 visual verification.
 
@@ -243,9 +264,10 @@ visual verification.
 `python -m tools.verify tests.test_web_helm_rendering tests.test_web_scene_depth tests/test_web_player_actions.mjs tests/test_web_worn_player.mjs tests/test_web_cache_mesh_location.mjs`.
 The cache test checks all 252 action frames for default male, female and
 Bandos players and 147 steering frames against injected-client digests.
-It also checks the female Bow-sword offset, the raft
-shoulder case, local and observed hold frame 6, Java triangle orders for
-eight views per boat, release and the land control. The shader test checks unbiased depth at both priority
+It checks the female Bow-sword offset, animated raft shoulder case,
+local and observed hold frame 6, Java triangle orders for eight views per
+boat, all Bandos raft grab and hold frames in sixteen views, release and
+the land control. The shader test checks unbiased depth at both priority
 extremes and reads the contact pixel with both faces behind the helm,
 one in front, then two in front. A separate test distinguishes genuine
 transparency from opaque equipment decals. Keep raw cache assets and the

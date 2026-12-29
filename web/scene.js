@@ -18,7 +18,7 @@ import {
 } from "./render/render/frame/render.js";
 import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
-import { playerFaceOrder } from "./render/player/PlayerFaceOrder.js";
+import { playerFaceOrder, playerFacing } from "./render/player/PlayerFaceOrder.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
 import { locPriority } from "./render/loc/SceneLocs.js";
@@ -582,14 +582,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const projectileRenderer = new ProjectileRenderer(spotAnimCache);
     const gfxRenderer = new GfxRenderer(spotAnimCache);
 
-    function placeActor(offset, heading, planes, first, second = first) {
-        if (planes && !actorInFrustum(planes, offset, actorBufferBounds.get(first),
-            actorBufferBounds.get(second))) return false;
-        gl.uniform3f(offsetUniform, ...offset);
-        gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
-        return true;
-    }
-
     function actorGrounding(actor, offset, halfSize) {
         const tileX = Math.floor(offset[0] + baseX + 32), tileZ = Math.floor(offset[2] + baseZ + 32);
         const deck = actorDeck(actor);
@@ -628,7 +620,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const { square, plane, halfSize, elevation } = grounding;
         const lift = npcMesh ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS
             : playerActionLift(actor, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
+        const heading = slot?.heading ?? actorHeading(actor, now);
+        const facing = faces ? playerFacing(heading) : undefined;
+        function inView(planes, buffer) {
+            return !planes || actorInFrustum(planes, offset, actorBufferBounds.get(buffer));
+        }
+
         function drawGroundedPose(layout, start = 0, end = count, indices, alpha = false) {
+            gl.uniform3f(offsetUniform, ...offset);
+            gl.uniform2f(facingUniform, facing?.cos ?? Math.cos(heading), facing?.sin ?? Math.sin(heading));
             bindWorldEntity(square.worldViewId);
             bindActorSquare(square);
             gl.uniform1i(actorKindUniform, npcMesh ? 2 : faces ? 4 : 1);
@@ -658,9 +658,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : bounds.opaqueEnd;
             let playerIndices;
             if (faces) {
-                const matrix = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
+                const modelView = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.modelView ?? view.viewMatrix;
                 const y = offset[1] + (elevation + lift - (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS : 0)) / 128;
-                playerIndices = playerFaceOrder(faces, matrix, heading, offset[0], y, offset[2]);
+                playerIndices = playerFaceOrder(faces, modelView, facing, offset[0], y, offset[2]);
                 if (!playerIndices.length) return;
             }
             const splitAlpha = opaqueEnd === undefined ? (faces?.hasAlpha ?? bounds.hasAlpha) : opaqueEnd < count;
@@ -671,8 +671,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 translucentDraws.push({
                     depth, writeDepth: !!npcMesh,
                     draw() {
-                        gl.uniform3f(offsetUniform, ...offset);
-                        gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
                         gl.uniform1i(actorAlphaPassUniform, opaqueEnd === undefined ? 2 : 3);
                         drawGroundedPose(layout, opaqueEnd ?? 0, count, playerIndices, true);
                         gl.uniform1i(actorAlphaPassUniform, 0);
@@ -687,16 +685,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             drawGroundedPose(layout, 0, opaqueEnd ?? count, indices);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
-        const heading = slot?.heading ?? actorHeading(actor, now);
         const name = actor.movementName;
         if (npcMesh && actor.sequenceTrack && !actor.sequenceTrack.delay) {
             const action = playerRenderer.npcActions.getFrameGeometry(actor, now);
-            if (action && placeActor(offset, heading, planes, action.buffer)) {
+            if (action && inView(planes, action.buffer)) {
                 playerRenderer.npcActions.rememberActionShown(actor, action, now);
                 npcPoses.touch(action.buffer);
                 count = action.count;
                 drawPose(layouts.get(action.buffer), action.buffer);
-            } else if (!action && buffer && placeActor(offset, heading, planes, buffer)) {
+            } else if (!action && buffer && inView(planes, buffer)) {
                 drawPose(layouts.get(buffer), buffer);
             }
             return;
@@ -710,7 +707,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 npcPoses.touch(buffer);
             }
             // A GPU pose can extend outside the rest geometry's CPU bounds.
-            if (buffer && placeActor(offset, heading, poseRow >= 0 ? undefined : planes, buffer)) {
+            if (buffer && inView(poseRow >= 0 ? undefined : planes, buffer)) {
                 drawPose(layouts.get(buffer), buffer);
             }
             return;
@@ -723,7 +720,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             completed.order > displayedOrder ? completed.buffer : undefined;
         const fallback = !current && !ready && playerRenderer.npcActions.getMovementFallback(actor, animation, now);
         const pose = current ?? ready ?? fallback?.buffer ?? buffer;
-        if (pose && !placeActor(offset, heading, planes, pose)) return;
+        if (pose && !inView(planes, pose)) return;
         npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);
         if (!pose) return;
         if (current || ready) {

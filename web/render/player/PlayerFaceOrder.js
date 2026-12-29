@@ -1,15 +1,24 @@
+const f32 = Math.fround;
+
 // RuneLite 1.13.10 ModelUploader.uploadSortedModel. Use the original cache
 // priorities before the ordinary equipment shader reduces them to eight bands.
 // Keep the same triangle order (and hidden-face gaps) as actorGeometry.
 export function playerFaces(meshes) {
     const xyz = [], triangles = [], priorities = [];
     let hasAlpha = false;
+    let height = 0, bottom = 0, radialSquared = 0, faceCount = 0;
     for (const mesh of meshes) {
         const base = xyz.length / 3;
         for (let i = 0; i < mesh.vertices.length; i += 3) {
-            xyz.push(mesh.vertices[i], -mesh.vertices[i + 1], mesh.vertices[i + 2]);
+            const x = mesh.vertices[i], y = -mesh.vertices[i + 1], z = mesh.vertices[i + 2];
+            xyz.push(x, y, z);
+            height = Math.max(height, y);
+            bottom = Math.max(bottom, -y);
+            radialSquared = Math.max(radialSquared, f32(f32(x * x) + f32(z * z)));
         }
         for (let i = 0; i < mesh.faces.length; i += 4) {
+            // ModelUploader caps the source range before excluding hidden faces.
+            if (faceCount++ >= 8192) break;
             const face = i / 4;
             if (mesh.hiddenFaces?.[face]) continue;
             hasAlpha ||= mesh.faceOpacities?.[face] < 255;
@@ -18,32 +27,50 @@ export function playerFaces(meshes) {
         }
     }
     const positions = Float32Array.from(xyz), corners = Uint32Array.from(triangles), priority = Uint8Array.from(priorities);
-    return {positions, corners, priority, hasAlpha, bytes: positions.byteLength + corners.byteLength + priority.byteLength};
+    // fq.wv computes the cylinder once per pose, before orientation.
+    const horizontal = Math.ceil(Math.sqrt(radialSquared));
+    const radius = Math.ceil(Math.sqrt(horizontal ** 2 + Math.ceil(height) ** 2));
+    const diameter = radius + Math.ceil(Math.sqrt(horizontal ** 2 + Math.ceil(bottom) ** 2));
+    const bytes = positions.byteLength + corners.byteLength + priority.byteLength;
+    return {positions, corners, priority, hasAlpha, radius, diameter, bytes};
 }
 
-// Coordinates are in the actor's own world view. The deck matrix already
-// includes the boat's position, orientation and idle movement.
-export function playerFaceOrder({positions, corners, priority}, matrix, heading, x, y, z) {
-    const c = Math.cos(heading), s = Math.sin(heading);
+// Perspective.SINEF/COSINEF use this rounded unit. The browser's heading
+// has the opposite sign. Share the float pair with both shader passes.
+export function playerFacing(heading) {
+    const orientation = Math.round(-heading * 1024 / Math.PI) & 2047;
+    const angle = orientation * 0.0030679615;
+    return {cos: f32(Math.cos(angle)), sin: -f32(Math.sin(angle))};
+}
+
+// ei.project -> vp.dj -> vp.aw. The injected bytecode adds translation
+// last on all three axes. Project in fine units before viewport scaling.
+function project(view, row, x, y, z) {
+    const xy = f32(f32(view[row] * x) + f32(view[row + 4] * y));
+    return f32(f32(xy + f32(view[row + 8] * z)) + view[row + 12] * 128);
+}
+
+export function playerFaceOrder(faces, modelView, {cos, sin}, x, y, z) {
+    const {positions, corners, priority, radius, diameter} = faces;
+    if (diameter >= 6000) return new Uint32Array(0);
     const projected = new Float32Array(positions.length);
-    const f32 = Math.fround;
-    // Match Java float operations at depth bucket boundaries and edge-on faces.
-    function project(row, a, b, d) {
-        const xy = f32(f32(matrix[row] * a) + f32(matrix[row + 4] * b));
-        const xyz = f32(xy + f32(matrix[row + 8] * d));
-        return f32(xyz + matrix[row + 12] * 128);
-    }
-    x *= 128;
-    y *= 128;
-    z *= 128;
-    const zero = Math.trunc(project(3, x, y, z));
+    x = f32(x * 128);
+    y = f32(y * 128);
+    z = f32(z * 128);
+    const zero = Math.trunc(project(modelView, 2, x, y, z));
     for (let i = 0; i < positions.length; i += 3) {
-        const dx = f32(x + positions[i] * c - positions[i + 2] * s);
+        const vx = positions[i], vz = positions[i + 2];
+        const dx = f32(x + f32(f32(vx * cos) - f32(vz * sin)));
         const dy = f32(y + positions[i + 1]);
-        const dz = f32(z + positions[i] * s + positions[i + 2] * c);
-        const w = project(3, dx, dy, dz);
-        projected[i] = project(0, dx, dy, dz) / w;
-        projected[i + 1] = project(1, dx, dy, dz) / w;
+        const dz = f32(z + f32(f32(vx * sin) + f32(vz * cos)));
+        const w = project(modelView, 2, dx, dy, dz);
+        if (w >= 50) {
+            projected[i] = project(modelView, 0, dx, dy, dz) / w;
+            // Cache and screen Y point down, WebGL view Y points up.
+            projected[i + 1] = -project(modelView, 1, dx, dy, dz) / w;
+        } else {
+            projected[i] = -5000;
+        }
         projected[i + 2] = Math.trunc(w) - zero;
     }
 
@@ -55,20 +82,20 @@ export function playerFaceOrder({positions, corners, priority}, matrix, heading,
         const p = projected;
         // Near-clipped faces are left to GL. Culled faces must not contribute
         // to the averages that place priorities 10 and 11.
-        if (Math.min(p[a + 2], p[b + 2], p[d + 2]) + zero >= 50 &&
-            f32(f32(p[a] - p[b]) * f32(p[d + 1] - p[b + 1])) >=
+        if (p[a] !== -5000 && p[b] !== -5000 && p[d] !== -5000 &&
+            f32(f32(p[a] - p[b]) * f32(p[d + 1] - p[b + 1])) <=
             f32(f32(p[d] - p[b]) * f32(p[a + 1] - p[b + 1]))) continue;
         const band = priority[f];
-        depth[f] = Math.trunc((p[a + 2] + p[b + 2] + p[d + 2]) / 3);
+        depth[f] = radius + Math.trunc((p[a + 2] + p[b + 2] + p[d + 2]) / 3);
         groups[band].push(f);
         if (band < 10) sums[band] += depth[f];
     }
     for (const faces of groups) faces.sort((a, b) => depth[b] - depth[a]);
-    // Distances omit the common model radius. An empty threshold in the
-    // client is zero before subtracting that radius.
+    // Stable sorting preserves source order within a bucket. An empty
+    // threshold is bucket zero, so a special face at zero must wait.
     function average(a, b) {
         const count = groups[a].length + groups[b].length;
-        return count ? Math.floor((sums[a] + sums[b]) / count) : -Infinity;
+        return count ? Math.trunc((sums[a] + sums[b]) / count) : 0;
     }
     const result = new Uint32Array(corners.length);
     let offset = 0;

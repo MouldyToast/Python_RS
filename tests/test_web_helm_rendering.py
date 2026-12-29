@@ -19,13 +19,15 @@ class HelmRenderingTests(unittest.TestCase):
             try:
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
-                orders, poses, steering, shoulder, bow_sword = page.evaluate("""async () => {
+                orders, poses, steering, shoulder, bow_sword, bandos_orders = page.evaluate("""async () => {
                     const {loadClientManifest} = await import("/game/Caches.js");
                     const {Dat2CacheLoaderFactory} = await import("/rs/cache/loader/Dat2CacheLoaderFactory.js");
                     const {LocModelLoader} = await import("/rs/config/loctype/LocModelLoader.js");
                     const {PlayerModelLoader} = await import("/rs/config/player/PlayerModelLoader.js");
                     const {createPlayerRenderer, playerActionLift} = await import("/render/player/PlayerRenderer.js");
-                    const {playerFaceOrder} = await import("/render/player/PlayerFaceOrder.js");
+                    const {playerFaceOrder, playerFacing} = await import("/render/player/PlayerFaceOrder.js");
+                    const {WorldEntityAnimator} = await import("/render/WorldEntityAnimator.js");
+                    const {cameraDistance} = await import("/game/CameraViewport.js");
                     const {cameraView} = await import("/camera.js");
                     const cache = new Dat2CacheLoaderFactory((await loadClientManifest()).indices);
                     const seq = cache.getSeqTypeLoader(), frames = cache.getSeqFrameLoader();
@@ -63,6 +65,30 @@ class HelmRenderingTests(unittest.TestCase):
                     await locs.init();
                     const gear = new LocModelLoader(cache.getModelLoader(), {seqTypeLoader: seq, seqFrameLoader: frames});
                     const result = [], positions = subjects.map(() => []), steering = [];
+                    // Java records original face IDs. The browser buffer omits hidden face 62.
+                    const [bandosMesh] = meshes.get(bandos.equipment);
+                    const sourceFaces = Array.from({length: bandosMesh.faces.length / 4}, (_, i) => i)
+                        .filter(i => !bandosMesh.hiddenFaces?.[i]);
+                    const bandosOrders = [];
+                    const front = playerFacing(0);
+                    const deck = new WorldEntityAnimator();
+                    deck.setMovement(1, {x: 0, z: 0, centreX: 0, centreZ: 0, cos: Math.cos(0.38), sin: Math.sin(0.38)});
+                    const views = Array.from({length: 16}, (_, i) => {
+                        const pitch = i < 8 ? (i % 2 ? 0.3 : 0.54) : [0.4, 0.65, 0.82, 1.1][i % 4];
+                        const distance = i < 8 ? 3.7 : [2.8, 5, 9, 16][i % 4];
+                        const view = cameraView({yaw: i * Math.PI/4 + 0.07, pitch, distance}, [0, 0.75, 0],
+                            {width: 240, height: 240, scale: 120 / Math.tan(Math.PI / 8)});
+                        if (i < 8) return {modelView: view.viewMatrix, facing: front};
+                        const rotation = [0, 512, 1024, 1536, 170, 555, 8, 1950][i - 8];
+                        deck.compose(view, [0, 0, 0], 0, 0, 0);
+                        return {modelView: deck.getTransform(1).modelView.slice(),
+                            facing: playerFacing(-rotation * Math.PI / 1024)};
+                    });
+                    const idle = new WorldEntityAnimator(), skeletalSeqLoader = cache.getSkeletalSeqLoader();
+                    idle.addEntity(1, {idleAnimationId: 13424}, 0, {seqTypeLoader: seq, skeletalSeqLoader});
+                    await skeletalSeqLoader.load(seq.load(13424).skeletalId);
+                    idle.setMovement(1, {x: 0, z: 0, centreX: 0, centreZ: -1, cos: 1, sin: 0});
+                    idle.tick(17);
                     let shoulder;
                     for (const [first, id] of [[13340, 59555], [13351, 59577], [13362, 59599]]) {
                         const coords = [];
@@ -73,16 +99,20 @@ class HelmRenderingTests(unittest.TestCase):
                                 for (const p of subjects) p.path.actionPose = {seqId, sequence, frame, frameId};
                                 const poses = draw();
                                 subjects.forEach((p, i) => positions[i].push(...poses.get(p).faces.positions));
+                                if (seqId === 13340 || seqId === 13341) {
+                                    for (const {modelView, facing} of views) {
+                                        const order = playerFaceOrder(poses.get(bandos).faces, modelView, facing, 0, 8/128, 0);
+                                        bandosOrders.push(order.length / 3);
+                                        for (let i = 0; i < order.length; i += 3) bandosOrders.push(sourceFaces[order[i] / 3]);
+                                    }
+                                }
                                 if (seqId === 13341 && frame === 8) {
-                                    // Raft idle 13424 cycle 17, yaw 225°, pitch 0.4, 974 × 640.
-                                    const deck = [
-                                        1.4257495403289795, 0.8758774399757385, 0.6480919718742371, 0.6460698843002319,
-                                        0.0046049547381699085, 2.800851821899414, -0.40780898928642273, -0.40653660893440247,
-                                        -1.422996163368225, 0.8866360187530518, 0.6480262875556946, 0.6460043787956238,
-                                        -1.4218449592590332, -0.09665574878454208, 9.968489646911621, 10.436607360839844,
-                                    ];
+                                    const view = cameraView({yaw: 5 * Math.PI/4, pitch: 0.4, distance: cameraDistance(0.4, 320)},
+                                        [0, 43/128, 0], {width: 974, height: 640, scale: 981});
+                                    idle.compose(view, [0, 0, 0], 0, 0, -0.25);
+                                    const {modelView} = idle.getTransform(1);
                                     // Torso model 28515 face 2, then sleeve 26632 face 47 after 54 torso faces.
-                                    const order = playerFaceOrder(poses.get(local).faces, deck, 0, 0, 8/128, 0);
+                                    const order = playerFaceOrder(poses.get(local).faces, modelView, front, 0, 8/128, 0);
                                     shoulder = [order.length / 3, order.indexOf((54 + 47) * 3) / 3, order.indexOf(2 * 3) / 3];
                                 }
                             }
@@ -105,12 +135,8 @@ class HelmRenderingTests(unittest.TestCase):
                             throw Error("Unexpected pose sharing for " + seqId);
                         const lift = playerActionLift(local, local.worldViewId, 10);
                         if (lift !== 8) throw Error("Unexpected cache lift");
-                        // Preserve the exact 45-degree projection of the pinned Java ordering captures.
-                        const viewport = {width: 2, height: 2, scale: 1 / Math.tan(Math.PI / 8)};
-                        result.push(Array.from({length: 8}, (_, i) => {
-                            const view = cameraView({yaw: i * Math.PI/4 + 0.07, pitch: i%2 ? 0.3 : 0.54,
-                                distance: 3.7}, [0, 0.75, 0], viewport);
-                            const indices = playerFaceOrder(pose.faces, view.matrix, 0, 0, lift/128, 0);
+                        result.push(views.slice(0, 8).map(({modelView, facing}) => {
+                            const indices = playerFaceOrder(pose.faces, modelView, facing, 0, lift/128, 0);
                             return Array.from(indices.filter((_, j) => j % 3 === 0), n => n / 3);
                         }));
                         for (const player of players) player.path.actionPose = undefined;
@@ -121,11 +147,14 @@ class HelmRenderingTests(unittest.TestCase):
                     renderer.dispose();
                     const bowSword = await loader.buildStaticModelFromEquipment("-1,-1,-1,6818~1~-1,-1,-1,-1,-1,-1,-1");
                     return [result, await Promise.all(positions.map(digest)), steering, shoulder,
-                        await digest(bowSword.vertices)];
+                        await digest(bowSword.vertices), await digest(bandosOrders)];
                 }""")
             finally:
                 browser.close()
 
+        # Original injected vp.dj + GPU 1.13.10 ModelUploader. Float32 LE
+        # counts followed by face IDs for every raft grab/hold frame and view.
+        self.assertEqual(bandos_orders, "9199faeea7d215063a77505a10de09677989427c2c3f8b2c090b84998fe0ab1b")
         # Item 6818, raw model 46962 with female Y +6, no inventory resize (84).
         self.assertEqual(bow_sword, "e682f769ef22c7f9d04c4221b5fae89060ebfbfb5df7632001e44148c63b2721")
         # Priority 10 sleeve precedes priority 3 torso at (414, 205).
