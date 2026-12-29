@@ -493,6 +493,10 @@ After interpolation [the scene](../web/scene.js) uses the hull’s fine
 coordinates for horizontal follow and samples height at that point on the
 occupied plane. The fractional frame clock and follow easing remain intact.
 The rider keeps their own deck path, footprint and picking plane.
+For [rev243 steering poses](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion),
+the 3D renderer sorts the player at that deck position. Drawing and picking
+both use the active sequence's height offset. Keep this vertical adjustment
+out of the minimap's horizontal focus and marker projection.
 
 In the client focus switch, type 2 reads the world entity position into
 `field1051` and `field871`. [The minimap](../web/widgets/gl/minimapWorlds.js)

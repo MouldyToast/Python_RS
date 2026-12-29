@@ -17,6 +17,7 @@ import {
 } from "./render/render/frame/render.js";
 import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
+import { playerFaceOrder } from "./render/player/PlayerFaceOrder.js";
 import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
 import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
 import { locPriority } from "./render/loc/SceneLocs.js";
@@ -29,7 +30,7 @@ import { tickWorldEntities, updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
-import { createPlayerRenderer, playerHelmDepthMask, playerRaftHelmLift } from "./render/player/PlayerRenderer.js";
+import { createPlayerRenderer, playerActionLift } from "./render/player/PlayerRenderer.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
 import { ProjectileManager, resolveProjectileEndpoint } from "./render/projectiles/ProjectileManager.js";
 import { GfxManager } from "./render/gfx/GfxManager.js";
@@ -464,7 +465,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const viewUniform = gl.getUniformLocation(program, "viewMatrix");
     const projectionUniform = gl.getUniformLocation(program, "projectionMatrix");
     const actorKindUniform = gl.getUniformLocation(program, "actorKind");
-    const playerHelmDepthUniform = gl.getUniformLocation(program, "playerHelmDepthMask");
     const actorPlaneUniform = gl.getUniformLocation(program, "actorPlane");
     const mapOriginUniform = gl.getUniformLocation(program, "mapOrigin");
     const cameraEyeUniform = gl.getUniformLocation(program, "cameraEye");
@@ -601,39 +601,34 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     function drawActor(actor, now, buffer, count, offset, planes, npcMesh, translucentDraws,
-        poseRow = -1, { slot, alphaOnly = false } = {}) {
+        poseRow = -1, { slot, alphaOnly = false, faces } = {}) {
         const grounding = slot ?? actorGrounding(actor, offset,
             footprintHalf(npcMesh ? npcFootprint(actor) : playerFootprint(actor, now)));
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
         const lift = npcMesh ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS
-            : playerRaftHelmLift(actor, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
-        // Hands and the helm are separate models that need to occlude each other at contact.
-        const helmDepthMask = npcMesh ? 0 : playerHelmDepthMask(actor, square.worldViewId);
-
-        function drawGroundedPose(layout, start = 0, end = count, painter) {
+            : playerActionLift(actor, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
+        function drawGroundedPose(layout, start = 0, end = count, indices, alpha = false) {
             bindWorldEntity(square.worldViewId);
             bindActorSquare(square);
-            gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
-            if (helmDepthMask) gl.uniform1i(playerHelmDepthUniform, helmDepthMask);
+            gl.uniform1i(actorKindUniform, npcMesh ? 2 : faces ? 4 : 1);
             gl.uniform1i(playerPoseRowUniform, poseRow);
             gl.uniform1ui(actorPlaneUniform, plane);
             gl.uniform1f(footprintHalfUniform, halfSize);
             gl.uniform1f(elevationUniform, elevation + lift - ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
             gl.bindVertexArray(layout);
-            if (painter) {
-                const indices = getPainterIndices(painter, view.matrix, heading);
+            if (indices) {
                 painterBuffer ??= gl.createBuffer();
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, painterBuffer);
                 if (uploadedPainterIndices !== indices) {
                     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW);
                     uploadedPainterIndices = indices;
                 }
-                drawNpcPriorityPass(gl, indices.length);
+                if (alpha) gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
+                else drawNpcPriorityPass(gl, indices.length);
             } else {
                 gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);
             }
-            if (helmDepthMask) gl.uniform1i(playerHelmDepthUniform, 0);
             gl.uniform1i(actorKindUniform, 0);
         }
 
@@ -641,7 +636,17 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const bounds = actorBufferBounds.get(first);
             if (npcMesh) displayedNpcPoses.set(actor.spawn, first);
             const opaqueEnd = first === npcMesh?.buffer ? npcMesh.opaqueEnd : bounds.opaqueEnd;
-            const splitAlpha = opaqueEnd === undefined ? bounds.hasAlpha : opaqueEnd < count;
+            let playerIndices;
+            if (faces) {
+                const matrix = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
+                // The camera can follow a different point from the rider.
+                const x = offset[0] + baseX + 31.5, z = offset[2] + baseZ + 31.5;
+                const ground = groundY(x, z, halfSize, actor.level, actorDeck(actor));
+                const y = ground + (elevation + lift - (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS : 0)) / 128;
+                playerIndices = playerFaceOrder(faces, matrix, heading, offset[0], y, offset[2]);
+                if (!playerIndices.length) return;
+            }
+            const splitAlpha = opaqueEnd === undefined ? (faces?.hasAlpha ?? bounds.hasAlpha) : opaqueEnd < count;
             if (splitAlpha) {
                 const matrix = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
                 const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2] +
@@ -652,7 +657,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                         gl.uniform3f(offsetUniform, ...offset);
                         gl.uniform2f(facingUniform, Math.cos(heading), Math.sin(heading));
                         gl.uniform1i(actorAlphaPassUniform, opaqueEnd === undefined ? 2 : 3);
-                        drawGroundedPose(layout, opaqueEnd ?? 0);
+                        drawGroundedPose(layout, opaqueEnd ?? 0, count, playerIndices, true);
                         gl.uniform1i(actorAlphaPassUniform, 0);
                     },
                 });
@@ -661,7 +666,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             if (splitAlpha && opaqueEnd === undefined) gl.uniform1i(actorAlphaPassUniform, 1);
             const painter = npcMesh && usesNpcPriorityPass(actor.baseType ?? actor.modelType) &&
                 (actor.worldViewId ?? -1) < 0 ? bounds.painter : undefined;
-            drawGroundedPose(layout, 0, opaqueEnd ?? count, painter);
+            const indices = painter ? getPainterIndices(painter, view.matrix, heading) : playerIndices;
+            drawGroundedPose(layout, 0, opaqueEnd ?? count, indices);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
         const heading = slot?.heading ?? actorHeading(actor, now);
@@ -727,9 +733,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const { square } = grounding;
             appendPlayerPrayer(icons, player, h => projectActorOverlay(offset, h, square.worldViewId),
                 actorBufferBounds.get(model.buffer)?.top ?? 200 / 128);
-            if (playerHelmDepthMask(player, square.worldViewId)) {
+            if (model.faces) {
                 drawActor(player, now, model.buffer, model.count, offset, undefined, undefined,
-                    translucentDraws, model.poseRow);
+                    translucentDraws, model.poseRow, {faces: model.faces});
                 continue;
             }
             let bySquare = batches.get(model);
@@ -1194,7 +1200,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         if (localModel) {
             const offset = [localTile.x - baseX - 31.5, y, localTile.z - baseZ - 31.5];
             drawActor(local, now, localModel.buffer, localModel.count,
-                offset, undefined, undefined, translucentDraws, localModel.poseRow);
+                offset, undefined, undefined, translucentDraws, localModel.poseRow, {faces: localModel.faces});
             if (!isDeckActor(local) || localDeck?.meshes?.size) {
                 appendPlayerPrayer(overheadPrayers, local, h => projectActorOverlay(offset, h, localDeck?.view.id),
                     actorBufferBounds.get(localModel.buffer)?.top ?? 200 / 128);
@@ -1325,7 +1331,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             const square = deck ? deck.meshes?.get(`${x >> 6},${z >> 6}`) : mapManager.getMapForWorldTile(x, z);
             if (!visible.has(square)) continue;
             const half = footprintHalf(playerFootprint(player, interactionTime));
-            const lift = playerRaftHelmLift(player, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
+            const lift = playerActionLift(player, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
             const ground = groundY(at.x, at.z, half, player.level, deck) +
                 (lift - (half > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS : 0) + (player.elevation ?? 0)) / 128;
             candidates.push({player, x, z, ground, height: 1.8, square});

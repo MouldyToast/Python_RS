@@ -379,6 +379,7 @@ ASSETS = {
     "/render/buffer/IndexBuffer.js": ("render/buffer/IndexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/buffer/VertexBuffer.js": ("render/buffer/VertexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
+    "/render/player/PlayerFaceOrder.js": ("render/player/PlayerFaceOrder.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
     "/render/render/textures/setup.js": ("render/render/textures/setup.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc.js": ("render/render/anim/npc.js", "text/javascript; charset=utf-8"),

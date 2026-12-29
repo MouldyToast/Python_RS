@@ -2,51 +2,76 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
-import { playerHelmDepthMask, playerRaftHelmLift } from "../web/render/player/PlayerRenderer.js";
+import { playerActionLift } from "../web/render/player/PlayerRenderer.js";
+import { playerFaces, playerFaceOrder } from "../web/render/player/PlayerFaceOrder.js";
 import { restMeshLabels } from "../web/render/player/LabelPose.js";
+import { actorGeometry } from "../web/scene_geometry.js";
 import { moveActor } from "../web/scene_actor.js";
 
-test("helm poses use world depth while other player poses retain equipment depth bias", () => {
-    const player = seqId => ({path: {actionPose: {seqId}}});
-    assert.equal(playerHelmDepthMask(player(13340), 1024), 3);
-    assert.equal(playerHelmDepthMask(player(13341), 1024), 3);
-    assert.equal(playerHelmDepthMask(player(13354), 1024), 1);
-    assert.equal(playerHelmDepthMask(player(13366), 1024), 1);
-    assert.equal(playerHelmDepthMask(player(13341), undefined), 0);
-    assert.equal(playerHelmDepthMask(player(424), 1024), 0);
-    assert.equal(playerHelmDepthMask({}, 1024), 0);
-});
-
-test("raft helm actions use the active sequence lift on deck", () => {
+test("all deck helm actions use the authored lift, including zero and signed offsets", () => {
     const player = (seqId, verticalOffset) => ({path: {actionPose: {seqId, sequence: {verticalOffset}}}});
-    assert.equal(playerRaftHelmLift(player(13340, 8), 5, 10), 8);
-    assert.equal(playerRaftHelmLift(player(13341, 8), 5, 10), 8);
-    assert.equal(playerRaftHelmLift(player(13341, 8), undefined, 10), 10);
-    assert.equal(playerRaftHelmLift(player(13341), 5, 10), 10);
-    assert.equal(playerRaftHelmLift(player(13342, 8), 5, 10), 8);
-    assert.equal(playerRaftHelmLift(player(13344, 8), 5, 10), 8);
-    assert.equal(playerRaftHelmLift(player(13352, 8), 5, 10), 10);
-    assert.equal(playerRaftHelmLift({}, 5, 10), 10);
+    for (const first of [13340, 13351, 13362]) {
+        for (let seq = first; seq < first + 5; seq++) {
+            assert.equal(playerActionLift(player(seq, 8), 5, 10), 8);
+            assert.equal(playerActionLift(player(seq, -2), 0, 10), -2);
+            assert.equal(playerActionLift(player(seq, 0), 5, 10), 0);
+            assert.equal(playerActionLift(player(seq, 8), -1, 10), 10);
+            assert.equal(playerActionLift(player(seq), 5, 10), 10);
+        }
+    }
+    assert.equal(playerActionLift(player(13341, 8), undefined, 10), 10);
+    assert.equal(playerActionLift(player(424, 8), 5, 10), 10);
+    assert.equal(playerActionLift({}, 5, 10), 10);
 });
 
-test("helm depth tags preserve animation labels and leave the right hand and left foot alone", () => {
-    const [leftHand, rightHand, rightFoot, leftFoot] = [
-        [22, 28, 28], [19, 27, 27], [32, 45, 48], [38, 46, 47],
-    ];
-    const skins = [...leftHand, ...rightHand, ...rightFoot, ...leftFoot, 255, -1, 32];
-    const faces = [0,1,2,0, 3,4,5,0, 6,7,8,0, 9,10,11,0, 12,13,14,0];
-    const packed = Array.from(restMeshLabels([{skins, faces}]));
-    assert.deepEqual(packed.map(label => label & 511), skins.map(skin => skin + 1));
-    assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 0,0,0, 2,2,2, 0,0,0, 0,0,0]);
+test("rest labels contain only animation indices for every body part", () => {
+    const skins = [22, 28, 28, 19, 27, 27, 32, 45, 48, 38, 46, 47, 255, -1, 59];
+    const faces = skins.flatMap((_, i) => i % 3 ? [] : [i, i+1, i+2, 0]);
+    assert.deepEqual([...restMeshLabels([{skins, faces}])], skins.map(label => label + 1));
 });
 
-test("helm sleeve depth tags follow clothing and stop at skin and torso faces", () => {
-    const skins = [22, 23, 25, 24, 26, 59, 22, 23, 25, 17, 18, 19, 25, 10, 11];
-    const faces = [0,1,2,0, 3,4,5,0, 6,7,8,0, 9,10,11,0, 12,13,14,0];
-    const skinFaces = Uint8Array.of(0, 0, 1, 0, 0);
-    const packed = Array.from(restMeshLabels([{skins, faces, skinFaces}]));
-    assert.deepEqual(packed.map(label => label & 511), skins.map(skin => skin + 1));
-    assert.deepEqual(packed.map(label => label >> 9), [1,1,1, 1,1,1, 0,0,0, 0,0,0, 0,0,0]);
+function triangle(z, priority, hidden = false) {
+    return {vertices: [-10,10,z, 10,10,z, 0,-10,z], faces: [0,1,2,0], priority, hiddenFaces: [hidden]};
+}
+
+function order(meshes, heading = 0) {
+    const matrix = [1,0,0,0, 0,1,0,0, 0,0,1,1, 0,0,0,1];
+    const indices = playerFaceOrder(playerFaces(meshes), matrix, heading, 0, 0, 0);
+    const result = [];
+    for (let i = 0; i < indices.length; i += 3) {
+        const first = indices[i];
+        assert.deepEqual([...indices.subarray(i, i+3)], [first, first+1, first+2]);
+        result.push(first / 3);
+    }
+    return result;
+}
+
+test("priority 10 precedes 11 and crosses the three strict depth thresholds", () => {
+    const meshes = [triangle(0, 0), triangle(30, 1), triangle(10, 2), triangle(10, 3),
+        triangle(0, 5), triangle(0, 6), triangle(21, 10), triangle(20, 10),
+        triangle(10, 10), triangle(0, 10), triangle(50, 11)];
+    assert.deepEqual(order(meshes), [6, 0, 1, 2, 7, 3, 8, 4, 5, 9, 10]);
+});
+
+test("face indices follow packed geometry, preserve ties and cull per view", () => {
+    const meshes = [triangle(0, 1), triangle(10, 1, true), triangle(10, 1),
+        triangle(10, 1), {...triangle(20, 0), facePriorities: [2]}];
+    assert.deepEqual(order(meshes), [1, 2, 0, 3]);
+    assert.deepEqual(order(meshes, Math.PI), []);
+    assert.deepEqual(order([triangle(90, 0)], Math.PI), [0]); // near clip left to GL
+});
+
+test("sorted players remove opaque decal ranks without losing genuine transparency", () => {
+    const mesh = {...triangle(0, 1), faceDecalRanks: [3]};
+    const transparency = geometry => Math.round(geometry[8] * 2048) & 255;
+    const sorted = {sortedPlayer: true};
+    assert.equal(transparency(actorGeometry([mesh])), 3);
+    assert.equal(transparency(actorGeometry([mesh], undefined, undefined, sorted)), 0);
+    assert.equal(playerFaces([mesh]).hasAlpha, false);
+    const sheer = {...mesh, faceOpacities: [253]};
+    assert.equal(transparency(actorGeometry([sheer], undefined, undefined, sorted)), 2);
+    assert.equal(playerFaces([sheer]).hasAlpha, true);
+    assert.equal(playerFaces([{...sheer, hiddenFaces: [true]}]).hasAlpha, false);
 });
 
 test("the Venator bow uses its imported turn and sideways walk sequences", () => {

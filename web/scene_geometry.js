@@ -51,7 +51,7 @@ function litModelColor(packed, light) {
 const actorLights = new WeakMap();
 
 export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
-    ambient = 0, contrast = 0, restMeshes = meshes, layers,
+    ambient = 0, contrast = 0, restMeshes = meshes, layers, sortedPlayer = false,
 } = {}) {
     const vertices = [];
     // TSPS ModelData.merge expands fixed priorities only when the merged
@@ -94,7 +94,8 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
                 : Math.max(0, Math.min(7, renderLayer));
             const definition = rest.materials?.[face];
             const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;
-            const transparency = opacity === 255 ? rest.faceDecalRanks?.[face] ?? 0 : 255 - opacity;
+            // Face order already resolves coplanar decals for sorted players.
+            const transparency = !sortedPlayer && opacity === 255 ? rest.faceDecalRanks?.[face] ?? 0 : 255 - opacity;
             const material = layer + (priority & 7) / 8 + transparency / 2048;
             const uvs = layer < 0 ? undefined : textureCoordinates(rest.vertices,
                 [mesh.faces[i] * 3, mesh.faces[i + 1] * 3, mesh.faces[i + 2] * 3], definition.slice(1), false);

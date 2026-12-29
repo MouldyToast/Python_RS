@@ -93,6 +93,10 @@ class SceneDepthTests(unittest.TestCase):
                     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
                     draw(0, 3, 0, 0, true);
 
+                    draw(4, 1, 0);
+                    draw(4, 1, 7);
+                    gl.uniform1i(u("actorKind"), 0);
+
                     // Basic wood POH at (6432,32), entered from the Rimmington area.
                     // Plane 1 ground and plane 0 basement caps both have layer 1.
                     // Their physical separation is just one cache unit.
@@ -101,6 +105,37 @@ class SceneDepthTests(unittest.TestCase):
                     gl.depthFunc(gl.LEQUAL);
                     gl.uniform1f(u("u_brightness"), 1);
                     gl.uniform1f(u("u_colorBanding"), 255);
+                    // Intersect a blue helm with two player faces. Even the highest
+                    // equipment band must fail the depth test one cache unit behind it.
+                    const {drawNpcPriorityPass} = await import("/render/npc/NpcPriorityPass.js");
+                    const contact = [];
+                    gl.bindVertexArray(gl.createVertexArray());
+                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+                    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint32Array.of(0,1,2,3,4,5), gl.STATIC_DRAW);
+                    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+                    gl.vertexAttribPointer(a("point"), 3, gl.FLOAT, false, 24, 0);
+                    gl.vertexAttribPointer(a("color"), 3, gl.FLOAT, false, 24, 12);
+                    gl.enableVertexAttribArray(a("point"));
+                    gl.enableVertexAttribArray(a("color"));
+                    const triangle = (z, r, g, b) => [-1,-1,z,r,g,b, 1,-1,z,r,g,b, 0,1,z,r,g,b];
+                    gl.uniform1f(u("sceneDepthLayer"), 0);
+                    for (const z of [-1, 1, 3]) {
+                        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+                        gl.uniform1i(u("actorKind"), 0);
+                        gl.vertexAttrib1f(a("texLayer"), -1);
+                        gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from(triangle(0,0,0,1)), gl.STREAM_DRAW);
+                        gl.drawArrays(gl.TRIANGLES, 0, 3);
+                        gl.uniform1i(u("actorKind"), 4);
+                        gl.vertexAttrib1f(a("texLayer"), -1 + 7/8);
+                        gl.bufferData(gl.ARRAY_BUFFER, Float32Array.of(...triangle(z/128,1,0,0),
+                            ...triangle((z-2)/128,0,1,0)), gl.STREAM_DRAW);
+                        drawNpcPriorityPass(gl, 6);
+                        const pixel = new Uint8Array(4);
+                        gl.readPixels(150, 75, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+                        contact.push([...pixel.slice(0, 3)]);
+                    }
+                    gl.bindVertexArray(null);
+                    gl.uniform1i(u("actorKind"), 0);
                     gl.uniform1f(u("sceneDepthLayer"), 1);
                     gl.uniform3f(u("offset"), 3488, 0, -3168);
                     words[6] = 1;
@@ -148,17 +183,19 @@ class SceneDepthTests(unittest.TestCase):
                     gl.clear(gl.DEPTH_BUFFER_BIT);
                     surface(true);
                     if (darkPixels() !== 1024) throw Error("Missing basement control");
-                    return {results, leaks};
+                    return {results, leaks, contact};
                 }""")
             finally:
                 browser.close()
 
+        # Both behind, only red in front, then both in front with green ordered last.
+        self.assertEqual(capture["contact"], [[0, 0, 255], [255, 0, 0], [0, 255, 0]])
         self.assertEqual(capture["leaks"], 0)
         samples = capture["results"]
         # Player equipment and complete floor covers change depth alone.
-        self.assertEqual(len(samples), 10)
+        self.assertEqual(len(samples), 12)
         for i, (bias, (z, w, opacity)) in enumerate(zip(
-                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.003, 0.005], samples, strict=True)):
+                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.003, 0.005, 0, 0], samples, strict=True)):
             with self.subTest(sample=i):
                 self.assertAlmostEqual(w, 6 if i in (6, 8) else 6 - bias, places=5)
                 self.assertAlmostEqual(z / w, (160.25 - 80 / (6 - bias)) / 159.75, places=5)

@@ -38,7 +38,6 @@ uniform highp sampler2D playerPoseTexture;
 uniform int playerPoseRow;
 uniform bool playerInstanced;
 uniform int actorKind;
-uniform int playerHelmDepthMask;
 uniform uint actorPlane;
 uniform vec3 mapOrigin;
 uniform vec3 cameraEye;
@@ -70,7 +69,7 @@ void main() {
         position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0;
         if (!sceneryPacked) position -= vec3(32.0, 1.5, 32.0);
     }
-    int label = int(vertexLabel) & 511;
+    int label = int(vertexLabel);
     if (actorKind == 1 && playerPoseRow >= 0 && label > 0) {
         int base = (label - 1) * 3;
         vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
@@ -155,8 +154,6 @@ void main() {
             opacity = 1.0;
             bias += rank * 0.015;
         }
-        bool geometricDepth = actorKind == 1 && ((int(vertexLabel) >> 9) & playerHelmDepthMask) != 0;
-        if (geometricDepth) bias = 0.0;
         if (actorKind == 2) {
             // NPCs move along view Z. Trace the floor from the corresponding
             // eye in model space, including the active deck orientation.
@@ -165,12 +162,15 @@ void main() {
             vec3 forward = vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z);
             eye += forward * (bias * 128.0);
         }
-        vec3 floorPos = geometricDepth ? localPos : actorFloorViewPos(localPos, eye, plane, groundOffset);
-        vec4 depthPos = viewMatrix * vec4(mapOrigin + floorPos / 128.0, 1.0);
-        depthPos.z -= bias;
-        vec4 depthClip = projectionMatrix * depthPos;
         gl_Position = projectionMatrix * viewPos;
-        if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
+        // Sorted players test the complete posed surface against the scene.
+        if (actorKind != 4) {
+            vec3 floorPos = actorFloorViewPos(localPos, eye, plane, groundOffset);
+            vec4 depthPos = viewMatrix * vec4(mapOrigin + floorPos / 128.0, 1.0);
+            depthPos.z -= bias;
+            vec4 depthClip = projectionMatrix * depthPos;
+            if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
+        }
     }
     // Float scenery and actors retain their existing colour attributes.
     shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;

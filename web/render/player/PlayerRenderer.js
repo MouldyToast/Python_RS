@@ -1,3 +1,4 @@
+import { playerFaces } from "./PlayerFaceOrder.js";
 import {isForcedMovementActive, isPlayerMoving} from "../../game/ecs/PlayerEcs.js";
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
 import { actorPosition } from "../../scene_actor.js";
@@ -24,22 +25,11 @@ const HELM_ACTION_SEQUENCES = new Set([
     13362, 13363, 13364, 13365, 13366,
 ]);
 
-// Raft helm actions share the native integer player pose with the
-// corresponding helm keyframes. GPU labels use fractional pivots and rotations.
-function isRaftHelmAction(seqId) {
-    return seqId >= 13340 && seqId <= 13344;
-}
-
-export function playerRaftHelmLift(player, worldViewId, defaultLift) {
+// Keep model placement and picking on the same authored sequence offset.
+export function playerActionLift(player, worldViewId, defaultLift) {
     const action = player.path?.actionPose;
-    return (worldViewId ?? -1) >= 0 && isRaftHelmAction(action?.seqId)
+    return (worldViewId ?? -1) >= 0 && HELM_ACTION_SEQUENCES.has(action?.seqId)
         ? action.sequence?.verticalOffset ?? defaultLift : defaultLift;
-}
-
-export function playerHelmDepthMask(player, worldViewId) {
-    const sequence = player.path?.actionPose?.seqId;
-    if ((worldViewId ?? -1) < 0 || !HELM_ACTION_SEQUENCES.has(sequence)) return 0;
-    return sequence <= 13344 ? 3 : 1; // Left hand and sleeve, plus the right foot on the raft.
 }
 
 export function shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, actionActive, movementSeqId, idleSeqId) {
@@ -277,13 +267,15 @@ export function createPlayerRenderer({
             }
             return animated.finish();
         });
-        const options = { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
+        const options = { ...base.lighting, sortedPlayer: group.integerPose, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
         const {geometry, opaqueEnd} = base.npcType !== undefined
             ? buildNpcGeometry(meshes, base.scale, options, transparentTextures)
             : {geometry: actorGeometry(meshes, base.scale, undefined, options)};
-        const labels = base.npcType === undefined ? restMeshLabels(meshes) : undefined;
-        const pose = { ...uploadGeometry(geometry, labels, opaqueEnd, base.npcType),
-            appearance: base.appearance, bytes: geometry.byteLength + (labels?.byteLength ?? 0) };
+        // CPU poses already contain final positions. Only the rest model
+        // needs GPU animation labels. Sort each instance in its own deck view.
+        const faces = group.integerPose ? playerFaces(meshes) : undefined;
+        const pose = { ...uploadGeometry(geometry, undefined, opaqueEnd, base.npcType), faces,
+            appearance: base.appearance, bytes: geometry.byteLength + (faces?.bytes ?? 0) };
         geometryCache.set(key, pose);
         geometryBytes += pose.bytes;
         return pose;
@@ -333,7 +325,7 @@ export function createPlayerRenderer({
                     player.path.rotation !== player.path.targetRot : now < player.ends || now < player.turnEnds;
                 const unanimated = shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, !!action,
                     sample?.seqId, player.anim?.[0] ?? 808);
-                const integerPose = (player.onWorldEntity || (player.worldViewId ?? -1) >= 0) && isRaftHelmAction(action?.seqId);
+                const integerPose = (player.onWorldEntity || (player.worldViewId ?? -1) >= 0) && HELM_ACTION_SEQUENCES.has(action?.seqId);
                 const group = drawGroup(base, unanimated ? undefined : sample, integerPose);
                 if (!group) {
                     if (base) result.set(player, base);

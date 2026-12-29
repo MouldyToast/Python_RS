@@ -138,17 +138,101 @@ still bases deltas on the latest server target.
 [TSPS packet caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/OsrsClient.ts#L9232) ·
 [TSPS movement queue](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/game/worldview/WorldEntity.ts#L89)
 
-TSPS assigns hands layer 7 and applies its equipment depth bias against
-scenery. A live Port Sarim A/B comparison at the same rear-quarter camera
-angle and the same raft helm-loop frame showed the far hand through the
-helm with the bias enabled. Without the bias, the helm occluded those
-pixels. Python_RS uses geometric depth for the left hand and sleeve during
-helm grip, hold and trim poses, and for the right foot during the equivalent
-raft poses. Cache animation labels and the skin colour before recolouring
-identify those faces in both GPU and CPU poses. The selected faces skip the
-player depth bias and floor projection.
-[TSPS helm animation caller](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
-[TSPS player depth](https://github.com/RSPSApp/tsps/blob/88c79235cd948192dfbebf65e34b370077ffb717/client/render/shaders/player.vert.glsl#L169)
+### Sailing player priority and occlusion
+
+On the raft, skiff and sloop, the animated player and steering gear are
+separate models. The helm can hide the far hand while the near hand covers
+the helm. Resolve those contacts by testing the whole player against scene
+depth. Within the player, draw faces in the order defined by the model
+priorities and camera. The former left-hand, sleeve and raft right-foot masks,
+skin-colour test and raft-only pose and lift rules have been removed.
+
+| Cache 2796 | Player grab / hold / trim start, loop, end | Helm equivalents | Base steering model |
+| --- | --- | --- | --- |
+| Raft | 13340–13344 | 13335–13339 | 58197 |
+| Skiff | 13351–13355 | 13346–13350 | 58204 |
+| Sloop | 13362–13366 | 13357–13361 | 58206 |
+
+1. [Helm](../content/skills/sailing/sailing_helm.py) and
+   [trim](../content/skills/sailing/sailing_trim.py) send the player sequence
+   and the matching deck location animation. The player update and browser
+   snapshot feed [PlayerAnimController](../web/game/PlayerAnimController.js).
+   Keep the two clocks separate. The deck track uses the tick timestamp.
+2. [PlayerRenderer](../web/render/player/PlayerRenderer.js) uses integer
+   animation for these actions on deck. Sequence opcode 16 supplies a signed
+   vertical offset of 8 cache units in all 15 cases. Drawing and picking use
+   the same offset. Releasing the helm returns the player to ordinary poses.
+3. [PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) keeps the
+   original priorities and posed positions. For each local or observed player,
+   use the current deck transform, standing height and heading. Cull back
+   faces, sort far to near within each band and preserve model order on ties.
+   Insert priority 10 then 11 before groups 0, 3 and 5 using the mean depths
+   of groups (1,2), (3,4) and (6,8). Draw the remainder last.
+4. [The scene](../web/scene.js) tests the ordered opaque faces against
+   scenery with depth writes off, then writes depth with colour off. The
+   translucent pass reuses the order. [The shader](../web/render/render/init/shaders.js)
+   skips equipment bias, decal ranks and floor projection for these sorted
+   poses. Other player batches, ordinary equipment and NPC ordering retain
+   their existing paths.
+
+**Reference.** Use the injected 1.13.10 client for revision 243. In the
+direct decompilation follow `od.java` (sequence offset), `da.java` and
+`eu.java` (placement), `fq.java` method `ud` (integer frame transforms)
+and `cz.java` (sorted render mode). The RuneLite GPU plugin supplies the
+[face ordering](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/ModelUploader.java)
+and [draw passes](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/GpuPlugin.java).
+The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/9c2019779b19b95aa76f5b721ecfcccd8094042e/client/render/shaders/player.vert.glsl)
+uses equipment priority bias. That bias can pull the far hand through the
+helm in the browser.
+
+**Port Sarim placement.** Start at the boarding tile. Follow
+[the helm route](../content/skills/sailing/sailing_gangplank.py) and normal
+location approach. The player’s tile relative to the helm was (0, 0) for
+the raft, (0, −1) for the skiff and (+1, −1) for the sloop in X/Z. Use
+these measured positions in the comparison. Forcing all players onto
+the helm tile puts the sloop rider outside the boat. These are test inputs,
+never offsets to add in the renderer.
+
+An isolated Chromium 149 / SwiftShader run on the local server followed
+those routes, triggered the steering and trim handlers and turned the
+camera on each boat. All 15 player sequences reached the sorted draw
+path. The sampled lift was 8, release cleared the sorted pose on every
+boat and the WebGL probes reported no errors. The observer check used
+the renderer fixture. A second live account and hardware GPU comparison
+remain untested.
+
+**Comparison.** A Java harness ran the rev243 integer transform and the
+tagged GPU uploader's sorting logic using the same merged cache vertices
+and cameras as Python_RS. Across 252 keyframes and three appearances
+(default male, recoloured female and equipped male), all 250,992 vertex
+positions matched. Eight views per pose gave 6,048 matching triangle
+orders. In isolated 240 × 240 WebGL2 captures, triangle IDs and player versus
+helm coverage matched in all 6,048 views. A control using the former masks
+and lift with integer poses fixed changed 1,747 raft, 4,244 skiff and 6,859
+sloop player-versus-helm pixels across 72 hold views per boat. These are
+aggregate pixel counts. The comparison covers opaque geometry and uses
+the same animated helm on both sides. It does not establish full-scene
+colour, transparent equipment or plugin-setting parity with a live RuneLite
+session.
+
+**Regression checks.** Run
+`python -m tools.verify tests.test_web_helm_rendering tests.test_web_scene_depth tests/test_web_player_actions.mjs tests/test_web_worn_player.mjs`.
+The cache test compares local and observed hold frame 6 with a digest of the
+Java triangle orders for eight views per boat, then checks release
+and the land control. The shader test checks unbiased depth at both priority
+extremes and reads the contact pixel with both faces behind the helm,
+one in front, then two in front. A separate test distinguishes genuine
+transparency from opaque equipment decals. Keep raw cache assets and the
+reference client outside the repo.
+
+A Node 24.24.0 microbenchmark rotated through the eight cameras using
+cached hold frame 6 for 1,000 iterations after 100 warmups. The median
+and p95 for ordering one default raft rider were 0.024 and 0.099 ms.
+For four simultaneous sorts (default raft, recoloured skiff, equipped
+sloop and equipped raft) they were 0.201 and 0.271 ms. This excludes
+animation, buffer upload and GPU time.
+
+### Deck animation timing
 
 The raft helm now starts its animation from the tick message timestamp. In
 a Port Sarim Chromium trace with cache 2796, player hold sequence 13341 and
@@ -164,29 +248,6 @@ is exceeded. A different loc sequence starts from its own packet timestamp.
 [TSPS helm pair and replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/server/plugins/skills/sailing/Helm.Sailing.js#L151) ·
 [TSPS deck override replay](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/render/locs2.ts#L278) ·
 [TSPS classic loc stepping](https://github.com/RSPSApp/tsps/blob/572c224c462a594bd9a6221f6f68f40c52992a68/client/render/loc/LocAnimated.ts#L157)
-
-Fixed-frame Port Sarim captures with cache 2796 used player and helm frame
-pairs (0, 0), (6, 3) and (11, 5). The player and helm shared the same X/Z
-origin. Across 51 rendered grab, hold and trim frames, including all 12
-hold frames, the player's 13,158 posed vertices matched the RuneLite 1.13.9
-integer transform exactly. The probe decoded the frame and skeleton bytes
-with the revision 243 client and used the same player mesh as the browser.
-The GPU label matrices deviated by up to 8.05 model units on a hand vertex
-during hold and 10.61 during trim. Selected smoothed helm subframes moved
-the sampled grip vertices by at most one model unit. The browser had lifted
-the player ten units off the authored deck. Raft helm sequences 13340–13344
-now use the cached integer pose and read the eight-unit lift from the
-active sequence. Player picking accounts for the same lift.
-[TSPS player GPU pose](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/player/PlayerRenderer.ts#L626) ·
-[TSPS player CPU pose](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/player/PlayerRenderer.ts#L1523) ·
-[TSPS sequence lift in overlays](https://github.com/RSPSApp/tsps/blob/49caf79dbab6364a68dd43a9692d326074983aed/client/render/render/overlays3.ts#L388)
-
-Retesting hold frame pair (6, 3) from the front and rear quarters with the
-default and recoloured sleeves kept the depth overrides. Removing the
-left-hand and sleeve override exposed skin through the oar and changed
-sleeve occlusion. Removing the raft's right-foot override drew the boot
-over part of the oar base. A matched RuneLite gameplay screenshot remains
-open for installation-specific differences in GPU plugins or appearance.
 
 Idle helms use the authored keyframe cadence. Cache 2796 sequence 13334
 for the raft has six 200 ms frames. Skiff and sloop idle sequences 13345
