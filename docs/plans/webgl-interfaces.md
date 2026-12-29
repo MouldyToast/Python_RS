@@ -234,7 +234,7 @@ before accepting any bank change. Verify metadata as well as slot and ID.
 | [Gold and silver](../../content/skills/crafting/crafting.py) 446:60–64 and 6:32–36 | Both are production groups. Gold Make X tests clamp 40 to 28 and reject stale prompts. Exercise both rendered mould and material paths through the final recipe. |
 | Tanning 324 | [W3](#w3-tanning) owns the tanner, quantity, cost and inventory checks. |
 | [Tools](../../content/skills/farming/leprechaun.py) 125:4–21, 126:1–12 | Native paired routes exist, but no matching WebGL action gate. Test quantities, noted variants, store, retrieve and Deposit-all. |
-| [Construction](../../content/skills/construction/construction.py) 212:4 and 458:2 | Both register modal selection with pause grants. A granted room test covers duplicate and protected replies. Verify keyboard and mouse selection, materials, leaving, preview cancellation and stale rows in the [house checks](../evidence/houses-and-instances.md#windows-and-in-game-checks-still-open). |
+| [Construction](../../content/skills/construction/construction.py) 212:4 and 458:2 | Both register modal selection with pause grants. A granted room test covers duplicate and protected replies. Verify keyboard and mouse selection, materials, leaving, preview cancellation and stale rows using the [house fixtures](../evidence/houses-and-instances.md#regression-fixtures). |
 | Portal Nexus 19 and 17 | [W6](#w6-portal-nexus) owns configuration, selection and travel. |
 | Tele Other 326 | [W4](#w4-tele-other) owns the two-account offer and reply checks. |
 

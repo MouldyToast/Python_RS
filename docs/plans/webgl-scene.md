@@ -1,20 +1,18 @@
 # Python_RS WebGL scene architecture and performance plan
 
-**29 December 2026 · rev243_pure_python · Planning only · Stage 0 has not started**
+**30 December 2026 · rev243_pure_python · Planning only · Stage 0 has not started**
 
 Build a browser-native version of the RuneLite revision 243 client and its enabled GPU renderer. Preserve their existing optimisations, processing order and ownership wherever WebGL permits. Judge success by **time to the first correct interactive frame**, sustained rendering cost, frame pacing and bounded resources across repeated edits, travel and login.
 
-**Before 0A, establish the accepted instance build.** The owner accepted
-[instance Stage 3](../evidence/houses-and-instances.md) on 29 December 2026.
+**Next action — [Stage 0A](#stage-0), reference controls.**
+[Instance Stage 3](../evidence/houses-and-instances.md) is accepted and closed.
+No further hardware checks or separate playtested SHA are required.
+
 Use [52d0d375](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
-as the implementation control. No separate tested SHA was supplied.
-Keep the [original, accepted 2E and pre-house controls](../evidence/houses-and-instances.md#inputs-and-references)
-and reconcile all intervening changes before using a newer build.
-Retain the [Windows and in-game comparisons](../evidence/houses-and-instances.md#windows-and-in-game-checks-still-open)
-and complete the review before 0A. Record which SHA the acceptance covers
-and repeat affected controls. Scenery sign-off and instance acceptance
-do not establish hardware performance. Once authorised, 0A stops at the
-control manifest.
+as the Instance Stage 3 implementation control. Record the current branch head
+separately and review intervening changes against the
+[original, accepted 2E and pre-house controls](../evidence/houses-and-instances.md#inputs-and-references).
+Stop after documenting the control manifest, affected retests and coverage gaps.
 
 This is the single roadmap for WebGL scene architecture and performance. Numbers below belong to this plan only. Earlier WebGL stages, instance stages and player investigation numbers are historical labels. Use the feature documents for their evidence and regression details.
 
@@ -79,7 +77,7 @@ Investigation only. No production changes or retirement. For each measurement ke
 
 | ID · trace | Requires | Work and fixtures | Stop with |
 |---|---|---|---|
-| 0A · A–G | Accepted instance SHA | Refresh both branches, diff against the pins, verify client flags, manifest, record formats, settings, storage lineage, worker counts and available probe markers. Inspect `browser_probe.py` and the house evidence. | A reproducible control manifest, affected retests and coverage gaps only. No timed run or 0B. |
+| 0A · A–G | Instance Stage 3 accepted (satisfied) | Refresh both branches, diff against the pins, verify client flags, manifest, record formats, settings, storage lineage, worker counts and available probe markers. Inspect `browser_probe.py` and the house evidence. | A reproducible control manifest, affected retests and coverage gaps only. No timed run or 0B. |
 | 0B · A B C | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Establish whether duplicate work or stale output reproduces. |
 | 0C · B C F | 0B | Attribute complete, loc-only, door, mixed and boundary batches. Track pre-match, match, post-match, transfer, upload and next draw separately. | A reconciled time and byte breakdown including bypasses, actual lighting, retained buffers and reversals. No storage choice. |
 | 0D · A F G | 0A | Run the Windows route, collision and spread schedules, first login, clean and edited returns, two resets and evictions. Compare local, sparse and missing groups. | Paired queue, acquisition, save, restore, grid, pose and input baselines with the last known blocker per visit. |
@@ -160,7 +158,7 @@ These are audits of the selected paths in A–G. Each starts from the preceding 
 | ID | Requires | Evidence and stopping point |
 |---|---|---|
 | 5A · Functional | Decisions for stages 1–4 | Repeat the full matrix and both clients. Stop with expected versus actual results, coverage and first divergence for each failure. |
-| 5B · Performance | 5A | Repeat matched Windows pairs for edits, crowds, travel and login against accepted predecessors, Stage 0, accepted instance and relevant historical controls. Stop with per-condition decisions, including regressions. |
+| 5B · Performance | 5A | Repeat matched Windows pairs for edits, crowds, travel and login against accepted predecessors, Stage 0, the Instance Stage 3 implementation and relevant historical controls. Stop with per-condition decisions, including regressions. |
 | 5C · Lifetime | 5B | Repeat long movement, rebuilds, actor churn, loss, eviction, logout and returns. Stop with bounded CPU, storage and GPU trends or a named leak owner. |
 | 5D · Retirement | 5C | Search registrations, imports, alternate callers and resource releases against the chosen paths. Stop with removal evidence, justified fallbacks and unresolved differences. No parallel production experiments. |
 | 5E · Acceptance | 5D | Record full SHAs, traces, limitations, owner decisions and remaining checks. Close only accepted outcomes. Stop without creating another roadmap. |
@@ -234,7 +232,7 @@ Use the same walkable tile, north then east, mid and grazing angles, fixed poses
 | Raft sleeve and helms | Open report at maximum zoom facing the player's front, lowest pitch, unequipped then Torva platebody. Record actual zoom, pitch mode, yaw, heading and frame. Isolate player-only self-occlusion from oar, helm and scene depth. Protect Bandos grab 13340 frames 12–13 and hold 13341 frames 6–7, faces 867–868, steering model 58197 sequences 13335/13336. Include all authored frames 13340–44, 13351–55 and 13362–66, independent clocks and non-cardinal headings. No inferred cause. |
 | Sailing | Port Sarim raft, skiff and sloop, first click, grab, hold, turn, trim, coasting, exit and reboard. Check all 16 headings, preview, confirmation and expiry via world and minimap. Cross raft and sloop from both riders and shore. Keep priority, tint, water, hidden interaction exclusion, saved marker return, delayed meshes, ID reuse and shipyard cancellation. |
 | Minimap | [Bridge cutouts](../reference/minimap-camera.md#bridge-cutouts-and-linked-scenery) at (2885,3556,0) retain shape-9 wall 1911 as `[5,36,9,17]` on the ground floor through edits and restore. Opaque decks hide it. [Landmark order](../reference/minimap-camera.md#landmark-order-across-map-squares) at (3186,2368,0) across (49,36)/(49,37) at 2 and 3 px/tile, both arrival orders, turn across Y=2368. Also (2171,3326,0), (1756,3071,0). Test missing sprites, warming, promoted planes, zoom, walls, dots, hints, markers and floor changes. |
-| Instances | Repeat the [full house and encounter route](../evidence/houses-and-instances.md#windows-and-in-game-checks-still-open). Rotate previews, cancel, confirm once, remove, edit paired doors, cross floors, interrupt, log out and reuse slots. Check 13×13 zones, independent clipping, no holes, correct origin and owner isolation. Vorkath pitch 235, script zoom 128, yaws 2004/980, entry, combat, sustained FPS and exit. Repeat both KBD levers and paid entry, Fight Caves resume, both Zulrah routes and recovery, party ToA rooms with late follower, death, rewards and exit. Keep older zoom-48 captures separate. |
+| Instances | Use the [house and encounter fixtures](../evidence/houses-and-instances.md#regression-fixtures). Rotate previews, cancel, confirm once, remove, edit paired doors, cross floors, interrupt, log out and reuse slots. Check 13×13 zones, independent clipping, no holes, correct origin and owner isolation. Vorkath pitch 235, script zoom 128, yaws 2004/980, entry, combat, sustained FPS and exit. Repeat both KBD levers and paid entry, Fight Caves resume, both Zulrah routes and recovery, party ToA rooms with late follower, death, rewards and exit. Keep older zoom-48 captures separate. |
 | Failure and lifetime | Missing groups, bad records, disabled storage, startup failure, queued and running aborts, stale actor messages, logout during upload, interrupted instance swap, eviction and repeated reconnect. Check retry, no wrong-session interaction, no retained invalid maps, orphaned buffers, URLs or duplicate listeners. |
 
 ### Required comparisons by checkpoint
@@ -278,4 +276,4 @@ For actors run `python -m tools.profile_player_poses` locally and with `--observ
 - **Inconclusive** when an important trace, fixture or matched comparison is missing or noisy. Repeat the affected condition. Document an already-correct case and skip speculative changes.
 - **Fail** on reproducible regression, including worse tails hidden by a better median. Locate the first divergence, correct or revert within the checkpoint, then repeat it and adjacent controls. Bring unresolved correctness and performance trade-offs to the owner with paired evidence.
 
-Record full SHAs, input order, cache lineage, settings, trace locations, screenshots, paired results, remaining uncertainties, retired callers and justified exceptions. Compare each candidate with its accepted predecessor and the fixed Stage 0 baseline. Keep the accepted instance build separately when different.
+Record full SHAs, input order, cache lineage, settings, trace locations, screenshots, paired results, remaining uncertainties, retired callers and justified exceptions. Compare each candidate with its accepted predecessor and the fixed Stage 0 baseline. Keep the Instance Stage 3 implementation control separate from the Stage 0 baseline.
