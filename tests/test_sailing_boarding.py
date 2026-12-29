@@ -681,7 +681,9 @@ class BoatSelectionPackets(unittest.TestCase):
         self.assertEqual(player.varps.get_varp(varps.sailing_boat_selection_current_dock), -1)
         self.assertEqual(player.varps.get_varbit(varbits.minimap_state), 2)
         output = self.contexts()
-        self.assertEqual(output.count("CS2_2158"), count)
+        # Logout still tears down inventory subscriptions but has no chat to restore.
+        self.assertEqual(output.count("CS2_2158"), count if player.logged_in else count - 1)
+        self.assertFalse(player.ui.keyboard_owners)
         for inv in (95, 963, 964, 965, 966, 967):
             self.assertEqual(output.count(f"UPDATE_INV_STOPTRANSMIT(inv={inv})"), count)
 

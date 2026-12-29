@@ -122,6 +122,8 @@ class InterfaceState:
         self.top_level = -1
         self.overlays = {}      # {packed_target: sub_interface_id}
         self.overlay_data = {}
+        self.keyboard_owners = set()
+        self.chat_restore_pending = False
         self.modals = {}        # {packed_target: sub_interface_id}
         self.events = {}        # {sub_interface_id: {packed_component: {slot: mask}}}
 
@@ -222,6 +224,8 @@ class InterfaceState:
         self.top_level = -1
         self.overlays.clear()
         self.overlay_data.clear()
+        self.keyboard_owners.clear()
+        self.chat_restore_pending = False
         self.modals.clear()
         self.events.clear()
 

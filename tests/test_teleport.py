@@ -1097,6 +1097,17 @@ class TeleportTests(unittest.TestCase):
                     expected = 0 if mounted and (op, sub) == (1, -1) else 1
                     self.assertEqual(player.varps.get_varbit(selected), expected)
 
+    def test_nexus_keyboard_belongs_to_picker_only(self):
+        player = self.player()
+        for op, group in ((3, 19), (2, 17)):
+            self.click_loc(player, 33408, op)
+            self.assertEqual(player.open_modal_ifaces, [group])
+            self.assertEqual(player.ui.keyboard_owners, {17} if op == 2 else set())
+            self.send(player, client_encoders.close_modal())
+            self.assertFalse(player.ui.keyboard_owners)
+        output = [c.kwargs["context"] for c in player.packet_writer.send_raw.call_args_list]
+        self.assertEqual(output.count("CS2_2158"), 1)
+
     def test_nexus_picker_requires_open_modal_and_uses_visible_rows(self):
         for child in (13, 8):
             with self.subTest(child=child):

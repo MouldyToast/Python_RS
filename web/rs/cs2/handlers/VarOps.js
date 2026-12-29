@@ -102,6 +102,7 @@ export function registerVarOps(handlers) {
         const capacity = ctx.popInt(), length = ctx.popInt(), typeCode = ctx.popInt();
         ctx.pushString(createTypedArrayFromCode(typeCode, length, capacity));
     });
+    handlers.set(Opcodes.ARRAY_RESIZE, ctx => popArray(ctx).resize(ctx.popInt()));
     handlers.set(Opcodes.ARRAY_PUSH, ctx => {
         const value = popValue(ctx, ctx.popInt());
         popArray(ctx).push(value);

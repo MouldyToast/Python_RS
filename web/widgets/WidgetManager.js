@@ -131,6 +131,7 @@ export class WidgetManager {
     }
 
     async setRootInterface(groupId, runOnLoad = true, transfers) {
+        const previous = [...this.groups.keys()];
         const retained = new Map();
         const dimensions = new Map();
         const keep = (target, parent) => {
@@ -203,6 +204,10 @@ export class WidgetManager {
         }
         if (this.rootRequest !== rootRequest) return;
         if (retained.size) await this.triggerOnSubChange();
+        for (const id of previous) {
+            if (this.rootRequest !== rootRequest) return;
+            if (!this.groups.has(id)) await this.onInterfaceClose?.(id);
+        }
         if (this.rootRequest !== rootRequest) return;
         return instance;
     }

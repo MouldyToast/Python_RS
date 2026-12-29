@@ -905,6 +905,44 @@ class SettingsSidePackets(BankPacketTestCase):
                     self.assertEqual(self.output.count(run_client_script(2158)), 1)
                     self.assertNotIn(134, self.player.ui.events)
 
+    def test_cache_keyboard_onload_main_and_floater(self):
+        for group in (17, 72, 156, 558, 608, 879, 888, 952, 953):
+            for target in (ui_api.MAINMODAL, ui_api.FLOATER):
+                with self.subTest(group=group, target=target):
+                    self.output.clear()
+                    if target == ui_api.MAINMODAL:
+                        ui_api.if_open_main_modal(self.player, group)
+                    else:
+                        ui_api.if_open_floater(self.player, group)
+                    self.assertEqual(self.player.ui.keyboard_owners, {group})
+                    ui_api.if_close_sub(self.player, target)
+                    ui_api.if_close_sub(self.player, target)
+                    self.assertEqual(self.output.count(run_client_script(2158)), 1)
+                    self.assertFalse(self.player.ui.keyboard_owners)
+
+    def test_settings_and_main_modal_release_only_the_last_owner(self):
+        for first, last in ((ui_api.FLOATER, ui_api.MAINMODAL), (ui_api.MAINMODAL, ui_api.FLOATER)):
+            with self.subTest(first=first):
+                self.open_search(161)
+                ui_api.if_open_main_modal(self.player, 458, keyboard=True)
+                self.assertEqual(self.player.ui.keyboard_owners, {134, 458})
+                ui_api.if_close_sub(self.player, first)
+                self.assertNotIn(run_client_script(2158), self.output)
+                ui_api.if_close_sub(self.player, last)
+                self.assertEqual(self.output.count(run_client_script(2158)), 1)
+                self.assertFalse(self.player.ui.keyboard_owners)
+
+    def test_settings_close_during_quantity_dialog_waits_for_prompt(self):
+        self.open_search(161)
+        callback = Mock()
+        ui_api.count_dialog(self.player, "How many?", callback)
+        ui_api.if_close_sub(self.player, ui_api.FLOATER)
+        self.assertNotIn(run_client_script(2158), self.output)
+        ui_api.resume_input(self.player, "count", 27)
+        callback.assert_called_once_with(27)
+        self.assertEqual(self.output.count(run_client_script(2158)), 1)
+        self.assertFalse(self.player.ui.chat_restore_pending)
+
     def test_reopen_after_frame_change_leaves_only_one_settings_panel(self):
         self.open_search(548)
         self.button((116, 40), 1, 2)

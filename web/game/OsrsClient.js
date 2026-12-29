@@ -80,6 +80,7 @@ import { Cs2Vm, createScriptEvent } from "../rs/cs2/Cs2Vm.js";
 import { clearChathead, setNpcHead, setPlayerHeadSelf } from "../rs/cs2/handlers/WidgetOps.js";
 import { getAppearance } from "../rs/config/player/PlayerAppearance.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
+import { ChatKeyboard, RESTORE_CHAT_INPUT } from "./widgets/input/ChatKeyboard.js";
 import { escapeLeavesSidePanel, prepareWidgetKeyListeners, processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
@@ -253,6 +254,7 @@ export class OsrsClient {
         this.resetTransmitCycles();
         if (this.cs2Vm) {
             // A pending JS5 listener belongs to the old session, including its batch and notifications.
+            this.chatKeyboard = new ChatKeyboard(this);
             this.cs2Vm = new Cs2Vm({
                 ...this.cs2Vm.context,
                 varManager: this.createVarManager(this.cs2Types?.varBitTypeLoader ?? this.varBitTypeLoader),
@@ -636,6 +638,7 @@ export class OsrsClient {
     }
 
     initCs2(factory, spriteCache) {
+        this.chatKeyboard = new ChatKeyboard(this);
         const widgetManager = this.widgetManager;
         const fonts = new Map();
         for (const [id, font] of this.loginRenderer?.fonts ?? []) {
@@ -653,6 +656,8 @@ export class OsrsClient {
         this.cs2Vm = new Cs2Vm({
             widgetManager,
             loadScript: id => this.clientScripts.load(id),
+            onScriptPre: (id, caller) => this.chatKeyboard.scriptStarted(id, caller),
+            onScriptFinished: id => this.chatKeyboard.scriptFinished(id),
             getEnumOverride: id => this.gamemodeContentStore.getEnumOverride(id),
             getDeviceOption: id => id === DEVICE_OPTION_INTERFACE_SCALING
                 ? getOsrsInterfaceScalingPercent(this.isMobileUiZoom()) : this.deviceOptions.get(id) ?? 0,
@@ -746,7 +751,7 @@ export class OsrsClient {
             this.runWidgetListener(widget, widget.onDialogAbort, undefined, undefined, "onDialogAbort");
         widgetManager.onSubChangeListener = (_, widget) =>
             this.runWidgetListener(widget, widget.onSubChange, undefined, undefined, "onSubChange");
-        widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
+        widgetManager.onInterfaceClose = groupId => this.chatKeyboard.onInterfaceClosed(groupId);
     }
 
     isMobileUiZoom() {
@@ -1096,6 +1101,7 @@ export class OsrsClient {
         }
         if (payload.action === "run_script") {
             if (payload.promptId != null) this.promptId = payload.promptId;
+            if (payload.scriptId === RESTORE_CHAT_INPUT) return this.chatKeyboard.serverRestore();
             if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === CLIENT_SETUP_ONLOGIN) {
                 // Login and saved-setting resync run after toplevel_init (901).
                 // 876 resets the panel varc without changing the mounted tab.

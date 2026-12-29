@@ -152,6 +152,146 @@ assert.equal(vm.popInt(), latest);
             finally:
                 browser.close()
 
+    def test_keyboard_owners_and_chat_draft_from_cache(self):
+        from playwright.sync_api import sync_playwright
+        from net import interface_codecs, interface_output
+        from net.script_codecs import run_client_script
+        from tools.profile_terrain_draw import cache_server
+
+        # Replay the revision-243 build packet shape for Big dead tree.
+        packets = [
+            ("if_open_sub", interface_codecs.open_sub(458, 161, 16, 0)),
+            ("run_client_script", run_client_script(1404, 1, 5880, 5, "1 x Bagged dead tree|", 1)[1]),
+            ("run_client_script", run_client_script(1406, 1, 0)[1]),
+            ("if_set_events_v2", interface_codecs.set_events(458, 2, 1, 1, 1)),
+            ("run_client_script", run_client_script(2158)[1]),
+            ("if_close_sub", interface_output.close_sub(161, 16)[1]),
+        ]
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                                                 args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/")
+                result = page.evaluate("""async packets => {
+                    const {OsrsClient} = await import("/game/OsrsClient.js");
+                    const {processWidgetKeyboardInput} = await import("/game/widgets/input/widgetKeyboardInput.js");
+                    const client = new OsrsClient();
+                    client.localPlayerName = "Builder";
+                    await client.initCache(await (await fetch("/scene/manifest.json")).json(),
+                        {initCache() {}, queueLoad() {}});
+                    client.startClientTickLoop = () => {};
+                    const manager = client.widgetManager;
+                    manager.resize(1000, 640);
+                    await client.handleWidgetPayload({action:"set_root", groupId:161});
+                    const vars = client.cs2Vm.varManager;
+                    vars.setVarbit(4608, 1);
+                    vars.setVarbit(8119, 1);
+                    const main = (161 << 16) | 16, floater = (161 << 16) | 18;
+                    const open = (groupId, targetUid = main, mode = 0) =>
+                        client.handleWidgetPayload({action:"open_sub", groupId, targetUid, mode});
+                    await open(162, (161 << 16) | 96, 1);
+                    const chat = manager.getWidgetByUid(162 << 16);
+                    const type = char => processWidgetKeyboardInput(client, [{keyTyped:-1, keyPressed:char.charCodeAt(0)}]);
+                    const state = () => [vars.getVarcInt(11), chat.onKey?.[0] ?? null, vars.getVarcString(335)];
+                    const results = {};
+                    const send = i => client.applyServerPacket(packets[i]);
+                    const build = async () => { for (let i = 0; i < 4; i++) await send(i); };
+                    const picks = [];
+                    client.sendResumePauseButton = (...args) => picks.push(args);
+                    await type("z");
+                    await build();
+                    await type("1");
+                    results.menu = [state(), picks];
+                    await send(4);
+                    await send(5);
+                    await type("a");
+                    results.pick = state();
+                    await build();
+                    await client.runClientScript(29, []);  // Local IF_CLOSE, before the server echo.
+                    await type("b");
+                    results.local = state();
+                    await send(4);
+                    await send(5);
+                    results.echo = state();
+                    await build();
+                    await open(212);
+                    await type("c");
+                    results.replace = state();
+                    await send(5);
+                    await open(17);
+                    results.nexus = state();
+                    await manager.closeSubInterface(main);
+                    await type("d");
+                    results.nexusClosed = state();
+                    await build();
+                    await open(134, floater);
+                    vars.setVarbit(16074, 1);
+                    await client.runClientScript(2157, []);
+                    await manager.closeSubInterface(main);
+                    await send(4);
+                    await type("e");
+                    results.search = state();
+                    vars.setVarbit(16074, 0);
+                    await manager.closeSubInterface(floater);
+                    await type("f");
+                    results.searchClosed = state();
+                    await build();
+                    await client.runClientScript(108, ["How many?"]);
+                    await manager.closeSubInterface(main);
+                    await send(4);
+                    await type("2");
+                    results.prompt = [state(), vars.getVarcInt(5), vars.getVarcString(359)];
+                    await client.handleWidgetPayload({action:"trigger_ondialogabort"});
+                    await type("g");
+                    results.promptClosed = state();
+                    results.restored = [];
+                    for (const [id, script, args] of [
+                        [590, 1685, [3, "Jewellery Box", 15]], [187, 217, ["Choose", "One|Two", 1]],
+                        [947, 9142, [1, -1, 0, 0, "Choose", "One|Two"]], [934, 8621, []],
+                        [952], [953], [608], [879], [72], [888], [156], [558],
+                    ]) {
+                        if (id === 952 || id === 953) vars.setVarbit(20259, Number(id === 952));
+                        await open(id);
+                        if (script) await client.runClientScript(script, args);
+                        const stopped = vars.getVarcInt(11) === 1 && !chat.onKey;
+                        await manager.closeSubInterface(main);
+                        if (stopped && vars.getVarcInt(11) === 0 && chat.onKey?.[0] === 73) results.restored.push(id);
+                    }
+                    results.searches = [];
+                    for (const [id, child] of [[134, 11], [621, 78], [716, 2], [657, 45]]) {
+                        vars.setVarbit(16073, 0);
+                        vars.setVarbit(16074, 0);
+                        await open(id, floater);
+                        const field = manager.getWidgetByUid((id << 16) | child);
+                        // The non-league fixture has no task list. Bind its cache
+                        // search operation with the same components as proc 3204.
+                        if (id === 657) {
+                            const resize = manager.getWidgetByUid(id << 16).onResize;
+                            await client.executeScriptListener(field, [2441, ...resize.slice(2, -1), 0xffffff, 0]);
+                        }
+                        await client.executeScriptListener(field, field.onOp, {opIndex:1}, undefined, "onOp");
+                        const stopped = vars.getVarcInt(11) === 1 && !chat.onKey;
+                        await manager.closeSubInterface(floater);
+                        if (stopped && vars.getVarcInt(11) === 0 && chat.onKey?.[0] === 73) results.searches.push(id);
+                    }
+                    results.errors = [...client.widgetListenerErrors];
+                    return results;
+                }""", [dict(type=name, bytes=b64encode(data).decode()) for name, data in packets])
+                self.maxDiff = None
+                self.assertEqual(result, {
+                    "menu": [[1, None, "z"], [[458 << 16 | 2, 1]]],
+                    "pick": [0, 73, "za"], "local": [0, 73, "zab"], "echo": [0, 73, "zab"],
+                    "replace": [0, 73, "zabc"], "nexus": [1, None, "zabc"],
+                    "nexusClosed": [0, 73, "zabcd"], "search": [1, None, "zabcd"],
+                    "searchClosed": [0, 73, "zabcdf"], "prompt": [[0, None, "zabcdf"], 7, "2"],
+                    "promptClosed": [0, 73, "zabcdfg"], "errors": [],
+                    "searches": [134, 621, 716, 657],
+                    "restored": [590, 187, 947, 934, 952, 953, 608, 879, 72, 888, 156, 558],
+                })
+            finally:
+                browser.close()
+
     def test_incoming_messages_rebuild_without_full_layout(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server

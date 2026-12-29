@@ -8,8 +8,8 @@ from api.music.music_system import select_mode
 from api.player_output.interfaces import IfEvent
 from api.player_output.output import _flush_varps
 from api.player_output.ui_api import (
-    current_toplevel, if_close_modals, if_open_floater, if_open_main,
-    if_set_events, run_client_script,
+    claim_keyboard, current_toplevel, if_close_modals, if_open_floater, if_open_main,
+    if_set_events, release_keyboard, run_client_script,
 )
 from content.interfaces.gameframe import GAMEFRAME_BY_MODE, move_gameframe
 from engine.events.event_bus import PluginScript
@@ -22,7 +22,6 @@ logger = logging.getLogger("rsprox.tabs")
 
 IFACE = interfaces.all_settings
 CHATDEFAULT_STOPINPUT_SCRIPT = 2157
-CHATDEFAULT_RESTOREINPUT_SCRIPT = 2158
 ALL_SETTINGS_LAST_SLOT = 511
 CATEGORY_ENUM = 422
 CHAT_SETTINGS_ENUM = 1561
@@ -263,7 +262,7 @@ def end_settings_search(session):
     session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 0)
     if getattr(session, "logged_in", True):
         _flush_varps(session)
-        run_client_script(session, CHATDEFAULT_RESTOREINPUT_SCRIPT)
+    release_keyboard(session, IFACE)
 
 
 def select_setting(session, setting_id):
@@ -448,6 +447,7 @@ class SettingsPlugin(PluginScript):
             session.varps.set_varbit(varbits.floater_is_searching, 1)
             session.varps.set_varbit(varbits.floater_search_listen_for_keyboard, 1)
             _flush_varps(session)
+            claim_keyboard(session, IFACE)
             run_client_script(session, CHATDEFAULT_STOPINPUT_SCRIPT)
         on_modal_button(bus, components.settings_searchbar_image, (IFACE,), start_settings_search)
 
