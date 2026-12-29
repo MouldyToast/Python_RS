@@ -190,7 +190,7 @@ export function createPlayerRenderer({
         }
     }
 
-    function drawGroup(base, sample, integerPose = false) {
+    function drawGroup(base, sample, sortedPlayer = false) {
         if (!sample || !base?.models) return;
         const primary = loadSample(sample);
         if (!primary) return;
@@ -200,8 +200,8 @@ export function createPlayerRenderer({
             primary.sequence.baseId !== overlay.sequence.baseId) overlay = undefined;
         if (primary.sequence && !overlay && !base.models.some(model => model.hasBoneWeights ||
             primary.sequence.alphaCurves.some(([labels]) => labels.some(label => model.faceLabels[label]?.length)))) return;
-        const key = [base.appearance, primary.key, overlay?.key].join("|") + (integerPose ? "|integer" : "");
-        return { ...primary, key, base, overlay, integerPose, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
+        const key = [base.appearance, primary.key, overlay?.key].join("|") + (sortedPlayer ? "|sorted" : "");
+        return { ...primary, key, base, overlay, sortedPlayer, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
     }
 
     function loadSample(sample) {
@@ -219,7 +219,8 @@ export function createPlayerRenderer({
 
     function poseFor(group) {
         const { key, base, frame } = group;
-        if (group.integerPose || !base.rig || !frame || group.overlay?.sequence) return;
+        // Sorting needs the final posed vertices, even when GPU labels are available.
+        if (group.sortedPlayer || !base.rig || !frame || group.overlay?.sequence) return;
         if (poseCache.has(key)) {
             const cached = poseCache.get(key);
             poseCache.delete(key);
@@ -255,7 +256,7 @@ export function createPlayerRenderer({
             skeletal = { matrices: pose.matrices, alphas: [] };
         }
         const meshes = base.models.map(model => {
-            const animated = copyAnimated(model, !group.integerPose && !base.appearance.startsWith("action-"));
+            const animated = copyAnimated(model, base.npcType === undefined);
             if (skeletal) animated.animateSkeletal(skeletal);
             if (sequence && overlay?.frame) {
                 const selected = group.masks?.length ? new Set(group.masks) : undefined;
@@ -267,13 +268,13 @@ export function createPlayerRenderer({
             }
             return animated.finish();
         });
-        const options = { ...base.lighting, sortedPlayer: group.integerPose, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
+        const options = { ...base.lighting, sortedPlayer: group.sortedPlayer, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
         const {geometry, opaqueEnd} = base.npcType !== undefined
             ? buildNpcGeometry(meshes, base.scale, options, transparentTextures)
             : {geometry: actorGeometry(meshes, base.scale, undefined, options)};
         // CPU poses already contain final positions. Only the rest model
         // needs GPU animation labels. Sort each instance in its own deck view.
-        const faces = group.integerPose ? playerFaces(meshes) : undefined;
+        const faces = group.sortedPlayer ? playerFaces(meshes) : undefined;
         const pose = { ...uploadGeometry(geometry, undefined, opaqueEnd, base.npcType), faces,
             appearance: base.appearance, bytes: geometry.byteLength + (faces?.bytes ?? 0) };
         geometryCache.set(key, pose);
@@ -325,8 +326,8 @@ export function createPlayerRenderer({
                     player.path.rotation !== player.path.targetRot : now < player.ends || now < player.turnEnds;
                 const unanimated = shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, !!action,
                     sample?.seqId, player.anim?.[0] ?? 808);
-                const integerPose = (player.onWorldEntity || (player.worldViewId ?? -1) >= 0) && HELM_ACTION_SEQUENCES.has(action?.seqId);
-                const group = drawGroup(base, unanimated ? undefined : sample, integerPose);
+                const sortedPlayer = (player.onWorldEntity || (player.worldViewId ?? -1) >= 0) && HELM_ACTION_SEQUENCES.has(action?.seqId);
+                const group = drawGroup(base, unanimated ? undefined : sample, sortedPlayer);
                 if (!group) {
                     if (base) result.set(player, base);
                     continue;

@@ -1,8 +1,9 @@
 // Static OSRS scenery uses full-ground, weighted-ground and upper-plane contours.
 export class Model {
-    static copyAnimated(model) {
+    static copyAnimated(model, fractional = false) {
+        const copy = values => fractional ? Float32Array.from(values) : values.slice();
         return Object.assign(new Model(), model, {
-            verticesX: model.verticesX.slice(), verticesY: model.verticesY.slice(), verticesZ: model.verticesZ.slice(),
+            verticesX: copy(model.verticesX), verticesY: copy(model.verticesY), verticesZ: copy(model.verticesZ),
         });
     }
 
@@ -19,10 +20,12 @@ export class Model {
         const sin = Math.trunc(65536 * Math.sin(angle * Math.PI / 1024));
         const cos = Math.trunc(65536 * Math.cos(angle * Math.PI / 1024));
 
+        const fractional = this.verticesX instanceof Float32Array;
         for (let i = 0; i < this.verticesCount; i++) {
-            const temp = (sin * this.verticesZ[i] + cos * this.verticesX[i]) >> 16;
-            this.verticesZ[i] = (cos * this.verticesZ[i] - sin * this.verticesX[i]) >> 16;
-            this.verticesX[i] = temp;
+            const x = sin * this.verticesZ[i] + cos * this.verticesX[i];
+            const z = cos * this.verticesZ[i] - sin * this.verticesX[i];
+            this.verticesX[i] = fractional ? x / 65536 : x >> 16;
+            this.verticesZ[i] = fractional ? z / 65536 : z >> 16;
         }
 
         this.invalidate?.();
@@ -51,7 +54,8 @@ export class Model {
             map[left][top] === sceneHeight && map[right][top] === sceneHeight) return this;
 
         const model = Object.assign(Object.create(Object.getPrototypeOf(this)), this);
-        const ys = model.contourVerticesY = new Int32Array(this.verticesCount);
+        const ys = model.contourVerticesY = this.verticesY instanceof Float32Array
+            ? new Float32Array(this.verticesCount) : new Int32Array(this.verticesCount);
         const lit = !!this.faceColors1;
         const divisor = lit ? minY : Math.min(minY, 0);
         const count = type === 4 ? this.usedVertexCount : this.verticesCount;

@@ -151,7 +151,7 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     renderer.dispose();
 });
 
-test("raft helm actions draw cached integer poses while a land action can use GPU labels", async () => {
+test("raft helm actions draw cached float poses while a land action can use GPU labels", async () => {
     const turn = {baseId: 1, types: [2], labels: [[0]], transforms: [[0, [0, 16, 0]]]};
     const {renderer, uploads, finish} = rendererFixture({
         preparePoses: poses => new Map([...poses.keys()].map(key => [key, 0])),
@@ -170,7 +170,14 @@ test("raft helm actions draw cached integer poses while a land action can use GP
     assert.equal(poses.get(rider).poseRow, undefined);
     assert.equal(poses.get(land).poseRow, 0);
     const geometry = uploads.find(upload => upload.buffer === poses.get(rider).buffer).geometry;
-    assert.deepEqual([geometry[0], geometry[2]], [-42 / 128, -18 / 128]);
+    // fq.on rotates (-32, 0, -32) by 16 frame units with a float sine and cosine.
+    assert.deepEqual([geometry[0], geometry[2]], [-0.3266407251358032, -0.13529901206493378]);
+    const {positions, corners} = poses.get(rider).faces;
+    for (const [i, vertex] of corners.entries()) {
+        for (let axis = 0; axis < 3; axis++) {
+            assert.equal(geometry[9 * i + axis], positions[3 * vertex + axis] / 128);
+        }
+    }
     assert.equal(renderer.preparePoses(actors, 40).get(rider), poses.get(rider));
     for (const seqId of [13340, 13342, 13343, 13344]) {
         rider.path.actionPose = {...action, seqId};

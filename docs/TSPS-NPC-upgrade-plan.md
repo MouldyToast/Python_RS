@@ -158,9 +158,11 @@ skin-colour test and raft-only pose and lift rules have been removed.
    and the matching deck location animation. The player update and browser
    snapshot feed [PlayerAnimController](../web/game/PlayerAnimController.js).
    Keep the two clocks separate. The deck track uses the tick timestamp.
-2. [PlayerRenderer](../web/render/player/PlayerRenderer.js) uses integer
-   animation for these actions on deck. Sequence opcode 16 supplies a signed
-   vertical offset of 8 cache units in all 15 cases. Drawing and picking use
+2. [PlayerRenderer](../web/render/player/PlayerRenderer.js) selects a sorted
+   CPU pose on deck. [ModelAnimation](../web/rs/model/ModelAnimation.js)
+   uses float32 pivots, rotations and scaling for players. Both the sorter
+   and the draw buffer receive the same final positions. Sequence opcode 16
+   supplies a signed offset of 8 cache units for all 15 actions. Drawing and picking use
    the same offset. Releasing the helm returns the player to ordinary poses.
 3. [PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) keeps the
    original priorities and posed positions. For each local or observed player,
@@ -174,14 +176,23 @@ skin-colour test and raft-only pose and lift rules have been removed.
    skips equipment bias, decal ranks and floor projection for these sorted
    poses. Other player batches, ordinary equipment and NPC ordering retain
    their existing paths.
+5. [LocModelLoader](../web/rs/config/loctype/LocModelLoader.js) preserves
+   fractional positions for classic animation in float instance buffers,
+   including the steering models. Keep this independent of frame smoothing.
+   [Picking](../web/game/scene/SceneRaycaster.js) uses the same precision
+   for the authored frame and separates cached meshes from ordinary packed
+   scenery. Skeletal locs keep their own rounding.
 
 **Reference.** Use the injected 1.13.10 client for revision 243. In the
 direct decompilation follow `od.java` (sequence offset), `da.java` and
-`eu.java` (placement), `fq.java` method `ud` (integer frame transforms)
-and `cz.java` (sorted render mode). The RuneLite GPU plugin supplies the
+`eu.java` (placement) and `cz.java` (sorted render mode).
+[Remove vertex snapping](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/GpuPluginConfig.java#L224-L233)
+defaults to enabled. `GpuPlugin.setupGpuFlags` sets flag `0x8`, so `fq.dc`
+calls `fq.on` for float transforms. Disabling that setting selects the
+integer path `fq.ud`. The RuneLite GPU plugin supplies the
 [face ordering](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/ModelUploader.java)
-and [draw passes](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/GpuPlugin.java).
-The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/9c2019779b19b95aa76f5b721ecfcccd8094042e/client/render/shaders/player.vert.glsl)
+and [draw passes](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/VAO.java#L141-L174).
+The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/ef8926d2b354b8eb6c5764ff982534fb67fa74d5/client/render/shaders/player.vert.glsl)
 uses equipment priority bias. That bias can pull the far hand through the
 helm in the browser.
 
@@ -193,39 +204,33 @@ these measured positions in the comparison. Forcing all players onto
 the helm tile puts the sloop rider outside the boat. These are test inputs,
 never offsets to add in the renderer.
 
-An isolated Chromium 149 / SwiftShader run on the local server followed
-those routes, triggered the steering and trim handlers and turned the
-camera on each boat. All 15 player sequences reached the sorted draw
-path. The sampled lift was 8, release cleared the sorted pose on every
-boat and the WebGL probes reported no errors. The observer check used
-the renderer fixture. A second live account and hardware GPU comparison
-remain untested.
+**Precision regression.** With the default male kits, raft hold 13341
+frame 8, idle 13424 cycle 17, yaw 225° and pitch 0.4, sleeve face 242
+(priority 10) must draw before torso face 143 (priority 3). With snapped
+vertices the sleeve bucket was −24 against the 3/4 mean of −22. With
+float transforms it is −20 against −21. The strict comparison now inserts
+the sleeve first. The torso covers it at (414, 205) in the 974 × 640
+reference view even with the oar removed.
 
-**Comparison.** A Java harness ran the rev243 integer transform and the
-tagged GPU uploader's sorting logic using the same merged cache vertices
-and cameras as Python_RS. Across 252 keyframes and three appearances
-(default male, recoloured female and equipped male), all 250,992 vertex
-positions matched. Eight views per pose gave 6,048 matching triangle
-orders. In isolated 240 × 240 WebGL2 captures, triangle IDs and player versus
-helm coverage matched in all 6,048 views. A control using the former masks
-and lift with integer poses fixed changed 1,747 raft, 4,244 skiff and 6,859
-sloop player-versus-helm pixels across 72 hold views per boat. These are
-aggregate pixel counts. The comparison covers opaque geometry and uses
-the same animated helm on both sides. It does not establish full-scene
-colour, transparent equipment or plugin-setting parity with a live RuneLite
-session.
+**Scope.** The Java transform comparison holds composition order fixed.
+The earlier integer comparison used a shared player mesh and steering
+model. It could not establish parity with the default GPU configuration.
+Keep composition-slot order, shared vertex ownership and original face
+order as separate Stage 2 checks. Live hardware, transparent equipment
+and a second live account still need visual verification.
 
 **Regression checks.** Run
 `python -m tools.verify tests.test_web_helm_rendering tests.test_web_scene_depth tests/test_web_player_actions.mjs tests/test_web_worn_player.mjs`.
-The cache test compares local and observed hold frame 6 with a digest of the
-Java triangle orders for eight views per boat, then checks release
-and the land control. The shader test checks unbiased depth at both priority
+The cache test checks float positions for all 252 player and 147 steering
+action frames against injected-client digests. It also checks the raft
+shoulder case, local and observed hold frame 6, Java triangle orders for
+eight views per boat, release and the land control. The shader test checks unbiased depth at both priority
 extremes and reads the contact pixel with both faces behind the helm,
 one in front, then two in front. A separate test distinguishes genuine
 transparency from opaque equipment decals. Keep raw cache assets and the
 reference client outside the repo.
 
-A Node 24.24.0 microbenchmark rotated through the eight cameras using
+Before the precision change, a Node 24.24.0 microbenchmark rotated through the eight cameras using
 cached hold frame 6 for 1,000 iterations after 100 warmups. The median
 and p95 for ordering one default raft rider were 0.024 and 0.099 ms.
 For four simultaneous sorts (default raft, recoloured skiff, equipped

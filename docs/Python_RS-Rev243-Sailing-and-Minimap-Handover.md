@@ -160,48 +160,28 @@ steep terrain, roof edges and hand or helm occlusion while moving.
 
 ## 1 · Accurate player rendering priority and occlusion
 
-**Implemented in [579d0f3f](https://github.com/MouldyToast/Python_RS/commit/579d0f3f67d0b8443987712c177ff2b5540d9045).** Whole-player depth testing and face ordering replaced the limb masks and raft-only adjustments. See [verification and limits](https://github.com/MouldyToast/Python_RS/blob/579d0f3f67d0b8443987712c177ff2b5540d9045/docs/TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion).
+**Stage 1 · Animation precision.** Keep the whole-player depth passes
+and face ordering from [579d0f3f](https://github.com/MouldyToast/Python_RS/commit/579d0f3f67d0b8443987712c177ff2b5540d9045).
+The default RuneLite GPU setting selects `fq.on` through `fq.dc`. Retain
+float positions through player sorting and upload, instance steering
+animation, rotation and picking. Preserve both clocks, their original
+frame lengths and the authored lift. See [verification and limits](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion).
 
-<details>
-<summary>Original review at dc29f7d5, before the player rendering fix</summary>
+**Next player rendering step · Stage 2.** Compare `PlayerModelLoader` with
+`ld.au` and `eb.ck` using independently assembled cache parts. Verify
+multipart equipment, first-owner skin labels at coincident vertices,
+original face order and priority expansion. Include female kits and a
+Bandos chestplate with bare hands. A slot-order change can renumber the
+current test faces. Match by source model and face before updating the
+fixtures. The raft regression uses sleeve 26632 face 47 and torso 28515
+face 2.
 
-**Original goal** — Match how RuneLite rev243 draws a player holding the helm from either side. A hand in front of the helm should cover it. When the hand passes behind the helm, the helm should cover the hand. Preserve the correct layering of clothing, equipment and transparent faces as the camera moves. Replace the hand-tuned exceptions with verified rendering behaviour.
-
-### Separate pose, position and draw order
-
-| Question | Evidence and next check |
-|---|---|
-| Are the player and helm at the right animation frames? | Preserve the existing shared timing. The earlier raft test in `docs/TSPS-NPC-upgrade-plan.md` matched 13,158 player vertices over 51 frames against RuneLite 1.13.9. That establishes a pose baseline. It leaves pixel visibility and the other boats to verify against 1.13.10. |
-| Is the player at the correct height? | Cache 2796, index 2 group 12, gives an offset of 8 model units for all 15 helm actions. Python_RS uses 8 for the raft and defaults to 10 on the skiff and sloop. Trace the active sequence, ground sampling, elevation and picking before changing the lift. Measure the actual world-space result and avoid applying the offset twice. |
-| Which surface wins at a contact point? | Check player face order separately from the depth test against the helm. Keep camera, boat transform, player appearance and both animation frames fixed while testing each change. |
-
-### Exceptions present at the original review
-
-| Vessel | Player sequences | Current depth exception |
-|---|---|---|
-| Raft | 13340–13344 | Left hand and sleeve, plus right foot |
-| Skiff | 13351–13355 | Left hand and sleeve |
-| Sloop | 13362–13366 | Left hand and sleeve |
-
-- `web/render/player/PlayerRenderer.js` selects `playerHelmDepthMask`, raft-only integer poses and `playerRaftHelmLift`. Preserve the verified integer pose and timing unless a replacement matches their results.
-- `web/render/player/LabelPose.js` uses animation labels and skin classification to tag whole triangles. `web/scene.js` treats masked players separately from ordinary batches and also applies the lift to picking.
-- `web/render/render/init/shaders.js` removes depth bias and bypasses floor projection for those tagged faces. Audit equipment ranks, priority bias and scene depth together. Earlier A/B tests showed that simply switching off the exceptions exposed the far hand through the oar and drew the boot over its base.
-
-### Reference path to follow
-
-1. In the supplied direct client, trace sequence opcode 16 through `od.java:1202`, `da.java:176–205` and `eu.java:3272–3273`. Check which sequence wins during grab, hold, trim and release. Follow the player render mode through `cz.java:314`, `fh.java` and `er.java:461`. The player selects mode 2, `RENDERMODE_SORTED_NO_DEPTH`.
-2. Compare the matching RuneLite **1.13.10 GPU plugin** separately from the injected client. [GpuPlugin.java](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/GpuPlugin.java#L1287-L1344) dispatches players to the sorted path. [ModelUploader.java](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/ModelUploader.java#L275-L470) orders faces using camera distance and 12 priority groups, with special handling for groups 10 and 11. Preserve the distinction between face priority, face bias and transparency.
-3. Check [VAO.java](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/VAO.java#L160-L169). For the opaque sorted player range, RuneLite keeps depth testing enabled against existing scene geometry. It draws colour with depth writes disabled, then redraws depth with colour writes disabled. Trace the helm's own draw order and translucent faces separately. Compare projection and depth conventions before porting any bias constants. Record the plugin and settings used for reference captures.
-
-### Verification and removal criteria
-
-1. Reproduce the Port Sarim raft test with player/helm frame pairs (0, 0), (6, 3) and (11, 5). Capture matched RuneLite rev243 and Python_RS views from front and rear quarters, then sweep the camera across the point where the hand changes sides. Include the far hand, sleeve, boot and oar base in the comparison.
-2. Repeat grab, hold, trim and release on raft, skiff and sloop. Include both character body types, default and recoloured sleeves, gloves, boots and layered equipment. Check a nearby observer's view, turning, deck motion, picking, disembarking and ordinary on-land poses.
-3. Compare the current build, the proposed rendering path with each workaround disabled individually, and the final combined result against the same reference frames. Add regression coverage for contact pixels, pose alignment, height and equipment layering. Check frame cost in a multi-player scene.
-4. **Remove each guessed workaround once the comparison verifies it is redundant.** Delete its obsolete tags, masks, shader branches, uniforms, batch exceptions and special cases wherever they are no longer used. Replace tests that merely assert mask values with tests for the verified behaviour. Preserve shared animation labels and legitimate sequence data. Avoid new per-limb or per-boat tuning.
-5. Record evidence for every removal. If an exception still prevents a visible regression or matched RuneLite evidence is missing, retain it temporarily and document the exact unresolved case. Keep step 1 open until the outstanding cases are verified. Update the rendering documentation and stop before step 2.
-
-</details>
+For a live check, board at Port Sarim and rotate through the hand/oar
+crossing on raft, skiff and sloop. Include grab, hold, trim, release,
+turning, deck motion, disembarking, a nearby observer and ordinary land
+poses. Check gloves, boots, recolours and layered equipment. Keep the
+player-only comparison separate from the scene-depth check against the
+helm. Record the GPU settings and avoid per-limb adjustments.
 
 ## 2 · 3D navigation while steering
 

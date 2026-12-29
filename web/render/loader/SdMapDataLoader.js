@@ -253,6 +253,9 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
     const skeletal = sequence.skeletalId >= 0;
     const count = skeletal ? sequence.skeletalDuration : sequence.frameIds?.length;
     if (!count) return;
+    // Instance tracks use Float32 source corners. Ordinary SD scenery
+    // stores whole cache units in packed vertex words.
+    const fractional = !sceneBuf.vertexBuf;
     const frames = [], framesAlpha = [];
     const doubleSided = isRoofLocModelType(entity.type);
     function append(model) {
@@ -282,7 +285,7 @@ async function addLocAnimationFrames(sceneBuf, loader, entity, type, signal, smo
                 continue;
             }
             const model = await loader.getModelAnimated(type, entity.type, entity.rotation, entity.seqId, frame,
-                contour, cycle / length, next);
+                contour, {blend: cycle / length, nextFrame: next, fractional});
             signal?.throwIfAborted();
             if (model && frameId !== undefined) poses.set(frameId, frames.length);
             append(model);
