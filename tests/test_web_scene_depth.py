@@ -7,7 +7,7 @@ from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class SceneDepthTests(unittest.TestCase):
-    def test_view_depth_and_player_decals(self):
+    def test_view_depth_player_decals_and_house_floors(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
@@ -19,10 +19,11 @@ class SceneDepthTests(unittest.TestCase):
             try:
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
-                samples = page.evaluate("""async () => {
+                capture = page.evaluate("""async () => {
                     const {makeSceneProgram} = await import("/render/render/init/shaders.js");
                     const {cameraView} = await import("/camera.js");
-                    const gl = document.createElement("canvas").getContext("webgl2");
+                    const canvas = Object.assign(document.createElement("canvas"), {width: 300, height: 150});
+                    const gl = canvas.getContext("webgl2", {antialias: false});
                     const program = makeSceneProgram(gl, false);
                     gl.transformFeedbackVaryings(program, ["gl_Position", "opacity"], gl.INTERLEAVED_ATTRIBS);
                     gl.linkProgram(program);
@@ -31,7 +32,11 @@ class SceneDepthTests(unittest.TestCase):
                     const u = name => gl.getUniformLocation(program, name);
                     const a = name => gl.getAttribLocation(program, name);
                     const view = cameraView({yaw: 0, pitch: 0, distance: 6}, [0, 0, 0], 1);
-                    gl.uniformMatrix4fv(u("viewProjection"), false, view.matrix);
+                    function bindCamera(camera) {
+                        gl.uniformMatrix4fv(u("viewMatrix"), false, camera.viewMatrix);
+                        gl.uniformMatrix4fv(u("projectionMatrix"), false, camera.projectionMatrix);
+                    }
+                    bindCamera(view);
                     gl.uniform2f(u("facing"), 1, 0);
                     gl.uniform2f(u("projectilePitch"), 1, 0);
                     gl.uniform1i(u("textures"), 1);
@@ -87,11 +92,69 @@ class SceneDepthTests(unittest.TestCase):
                     words[6] |= 32;
                     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
                     draw(0, 3, 0, 0, true);
-                    return results;
+
+                    // Basic wood POH at (6432,32), entered from the Rimmington area.
+                    // Plane 1 ground and plane 0 basement caps both have layer 1.
+                    // Their physical separation is just one cache unit.
+                    gl.disable(gl.RASTERIZER_DISCARD);
+                    gl.enable(gl.DEPTH_TEST);
+                    gl.depthFunc(gl.LEQUAL);
+                    gl.uniform1f(u("u_brightness"), 1);
+                    gl.uniform1f(u("u_colorBanding"), 255);
+                    gl.uniform1f(u("sceneDepthLayer"), 1);
+                    gl.uniform3f(u("offset"), 3488, 0, -3168);
+                    words[6] = 1;
+                    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
+                    const {VertexBuffer} = await import("/render/buffer/VertexBuffer.js");
+                    const grid = new VertexBuffer(2048);
+                    for (const basement of [false, true]) {
+                        // Packed scenery is centred, terrain is relative to the map corner.
+                        const origin = basement ? 32 : 0;
+                        for (let x = 46; x < 58; x++) for (let z = 38; z < 50; z++) {
+                            for (const [dx, dz] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) {
+                                grid.addVertex((x + dx - origin) * 128, basement ? 192 - 479 : -480,
+                                    (z + dz - origin) * 128, basement ? 12 : 110, 255, 0, 0, -1, false);
+                            }
+                        }
+                    }
+                    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+                    gl.bufferData(gl.ARRAY_BUFFER, grid.words, gl.STATIC_DRAW);
+                    gl.vertexAttribIPointer(0, 3, gl.UNSIGNED_INT, 12, 0);
+                    gl.enableVertexAttribArray(0);
+                    function surface(basement) {
+                        gl.uniform1i(u("u_drawIdOffset"), Number(basement));
+                        gl.drawArrays(gl.TRIANGLES, basement ? grid.count / 2 : 0, grid.count / 2);
+                    }
+                    const pixels = new Uint8Array(32 * 32 * 4);
+                    function darkPixels() {
+                        gl.readPixels(canvas.width / 2 - 16, canvas.height / 2 - 16,
+                            32, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                        if (gl.getError()) throw Error("Failed to read house floor");
+                        let dark = 0;
+                        for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 128) dark++;
+                        return dark;
+                    }
+                    let leaks = 0;
+                    for (let i = 0; i < 36; i++) {
+                        const camera = cameraView({yaw: i * Math.PI / 18, pitch: 0.75, distance: 25},
+                            [3508.5, 3, -3155.5], 2);
+                        bindCamera(camera);
+                        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+                        surface(false);
+                        if (darkPixels()) throw Error("Ground did not cover the sample");
+                        surface(true);
+                        leaks += darkPixels();
+                    }
+                    gl.clear(gl.DEPTH_BUFFER_BIT);
+                    surface(true);
+                    if (darkPixels() !== 1024) throw Error("Missing basement control");
+                    return {results, leaks};
                 }""")
             finally:
                 browser.close()
 
+        self.assertEqual(capture["leaks"], 0)
+        samples = capture["results"]
         # Player equipment and complete floor covers change depth alone.
         self.assertEqual(len(samples), 10)
         for i, (bias, (z, w, opacity)) in enumerate(zip(

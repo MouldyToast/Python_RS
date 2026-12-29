@@ -461,7 +461,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     uploadActor(avatarBuffer, avatar);
-    const cameraUniform = gl.getUniformLocation(program, "viewProjection");
+    const viewUniform = gl.getUniformLocation(program, "viewMatrix");
+    const projectionUniform = gl.getUniformLocation(program, "projectionMatrix");
     const actorKindUniform = gl.getUniformLocation(program, "actorKind");
     const playerHelmDepthUniform = gl.getUniformLocation(program, "playerHelmDepthMask");
     const actorPlaneUniform = gl.getUniformLocation(program, "actorPlane");
@@ -595,7 +596,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const transform = renderer.worldEntityAnimator.getTransform(id);
         if (activeTransform === transform) return;
         activeTransform = transform;
-        gl.uniformMatrix4fv(cameraUniform, false, transform?.matrix ?? view.matrix);
+        gl.uniformMatrix4fv(viewUniform, false, transform?.modelView ?? view.viewMatrix);
         gl.uniform3fv(cameraEyeUniform, transform?.eye ?? frameEye);
     }
 
@@ -1010,7 +1011,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.depthFunc(gl.LEQUAL);
         const {cullTile, renderDistance, lodDistance} = prepareWorldFrame(renderer, gl, frameDistance);
         const {x: playerX, y: playerZ} = cullTile;
-        gl.uniformMatrix4fv(cameraUniform, false, view.matrix);
+        gl.uniformMatrix4fv(projectionUniform, false, view.projectionMatrix);
+        gl.uniformMatrix4fv(viewUniform, false, view.viewMatrix);
         gl.uniform3fv(cameraEyeUniform, eye);
         frameEye = eye;
         activeTransform = undefined;

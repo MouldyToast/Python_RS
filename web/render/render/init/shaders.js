@@ -1,4 +1,3 @@
-import { PROJECTION_DEPTH_OFFSET, PROJECTION_DEPTH_SCALE } from "../../../camera.js";
 import { MULTI_DRAW_GLSL } from "../../shaders/includes/multi-draw.js";
 import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
 
@@ -25,7 +24,8 @@ in float vertexLabel;
 in vec4 playerPlacement;
 in vec3 playerGrounding;
 uniform highp float u_brightness;
-uniform mat4 viewProjection;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
 uniform vec3 offset;
 uniform int locGroundLayer;
 uniform float sceneDepthLayer;
@@ -129,16 +129,17 @@ void main() {
             vec2 localXZ = (oriented.xz + actorOffset.xz - mapOrigin.xz) * 128.0;
             oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;
         }
-        gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
-        // TSPS main.vert and projectile.vert shift view Z before projection.
-        // Here W is positive forward distance. Apply the projection's Z column
-        // after the combined matrix, including any moving deck transform.
+        // Keep the large world translation out of projection. TSPS uses
+        // negative view Z, while our forward distance is positive.
+        vec4 viewPos = viewMatrix * vec4(oriented + actorOffset, 1.0);
         float bias = actorKind == 3 ? priorityBias(priority) : (modelLayer + priority) * 0.001;
-        // A replacement floor must keep the terrain's projected edges.
-        if (floorCover) {
-            if (gl_Position.w > bias) gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
-        } else {
-            gl_Position.zw -= vec2(${PROJECTION_DEPTH_SCALE}, 1.0) * bias;
+        float distanceBeforeBias = viewPos.z;
+        if (!floorCover || viewPos.z > bias) viewPos.z -= bias;
+        gl_Position = projectionMatrix * viewPos;
+        // Full-tile covers share the original terrain edges. Only change depth.
+        if (floorCover && gl_Position.w > 0.0) {
+            gl_Position.z *= distanceBeforeBias / gl_Position.w;
+            gl_Position.w = distanceBeforeBias;
         }
     } else {
         vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
@@ -146,10 +147,8 @@ void main() {
         vec3 localPos = oriented * 128.0 + vec3(tilePos.x, 0.0, tilePos.y);
         localPos.y += getActorFootprintHeight(tilePos, plane, footprint)
             + groundOffset + elevation;
-        vec3 worldPos = mapOrigin + localPos / 128.0;
+        vec4 viewPos = viewMatrix * vec4(mapOrigin + localPos / 128.0, 1.0);
         vec3 eye = (cameraEye - mapOrigin) * 128.0;
-        // Clip W is forward view distance in this perspective camera.
-        vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
         float bias = priorityBias(priority);
         float rank = mod(faceBits, 256.0);
         if (actorKind == 1 && rank >= 1.0 && rank <= 3.0) {
@@ -158,16 +157,19 @@ void main() {
         }
         bool geometricDepth = actorKind == 1 && ((int(vertexLabel) >> 9) & playerHelmDepthMask) != 0;
         if (geometricDepth) bias = 0.0;
-        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
         if (actorKind == 2) {
-            // NPC priority changes view-space Z before tracing from the grounded vertex.
-            // Move the ray's effective eye by the opposite shift in cache units.
-            worldPos -= depthOffset;
-            eye += depthOffset * 128.0;
+            // NPCs move along view Z. Trace the floor from the corresponding
+            // eye in model space, including the active deck orientation.
+            bias += float(plane) * 0.01;
+            viewPos.z -= bias;
+            vec3 forward = vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z);
+            eye += forward * (bias * 128.0);
         }
         vec3 floorPos = geometricDepth ? localPos : actorFloorViewPos(localPos, eye, plane, groundOffset);
-        vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
-        gl_Position = viewProjection * vec4(worldPos, 1.0);
+        vec4 depthPos = viewMatrix * vec4(mapOrigin + floorPos / 128.0, 1.0);
+        depthPos.z -= bias;
+        vec4 depthClip = projectionMatrix * depthPos;
+        gl_Position = projectionMatrix * viewPos;
         if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
     }
     // Float scenery and actors retain their existing colour attributes.

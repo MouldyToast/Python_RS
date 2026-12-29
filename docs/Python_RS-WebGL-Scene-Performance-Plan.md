@@ -12,6 +12,71 @@
 
 **Start after the three-stage instance plan passes.** Its accepted build becomes the first control. Reproduce the findings below on that build before editing. If it already resolves one, retain the proof and regression case and omit the redundant change. The first trace is a scenery update arriving immediately before [setMapManager](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/WebGLOsrsRenderer.js#L197).
 
+## Scene depth precision
+
+The camera keeps separate view and projection matrices for WebGL. A combined
+matrix rounded to 32 bits can lose the depth difference between nearby
+surfaces after a long teleport. A house at (6432, 32) illustrates the problem.
+In cache 2796 the basic wood basement cap on loc 13051 reaches 479 model
+units. The lawn and parlour floor sit at 480. Both draws have priority layer
+one. Changing the camera angle used to expose the basement through both.
+
+[Camera follow](../web/render/render/camera2.js) still selects the player or
+helm target. [cameraView](../web/camera.js) supplies both matrices.
+[The draw loop](../web/scene.js) uploads projection once per frame and
+switches the view and eye together for each moving deck.
+[WorldEntityAnimator](../web/render/WorldEntityAnimator.js) includes placement
+and idle motion in the deck's model-view matrix. Returning to the root restores
+the camera view. CPU culling, sorting and overlays still use the combined
+matrix. Picking keeps the camera ray and deck transform.
+
+The [scene shader](../web/render/render/init/shaders.js) follows TSPS
+[frame uniforms](https://github.com/RSPSApp/tsps/blob/3a30f1d58723eb9a093615397bb66c626e5b4d95/client/render/render/frame/render.ts#L673-L675)
+and [main.vert.glsl](https://github.com/RSPSApp/tsps/blob/3a30f1d58723eb9a093615397bb66c626e5b4d95/client/render/shaders/main.vert.glsl#L155-L178).
+It transforms positions into view space, subtracts the depth bias because
+Python_RS uses positive forward Z, then projects. Projectiles use their own
+priority bands. NPCs shift before floor tracing. Player equipment changes
+only the depth of the grounded position. Masked vertices in sailing helm poses retain
+their geometric depth. Full-tile covers keep the original clip W to preserve their edges.
+
+### Verification
+
+Run `python -m tools.verify tests.test_web_scene_depth` with cache 2796.
+The [shader test](../tests/test_web_scene_depth.py) checks actor and scenery
+priorities and draws two packed grids with the house's one-unit separation.
+Across 36 angles the old shader exposed 2,213 basement pixels in the central
+32 × 32 samples. The separate transforms exposed zero. Clearing depth and
+drawing the basement alone verifies that it covers the sample.
+
+A separate Chromium 149 SwiftShader check drew cache-backed scenes at
+640 × 400. For each of 12 headings at 30° intervals, compare the same
+camera, time and geometry with the scene origin near the player and far
+away. Use pitch 0.75 radians and distance 11 tiles for ordinary maps,
+25 for the house. The distant origin was (3200, 3200) for ordinary maps
+and (2944, 3200) for the house. The table counts pixels differing by at
+least 25 in any RGB channel, summed across the 12 pairs per build.
+
+| Location | Surface | Combined | Separate |
+|---|---|---:|---:|
+| House (6484, 76, 1) | Lawn and parlour | 58,882 | 1,201 |
+| (3311, 6068, 2) | Upper floor | 1,374 | 559 |
+| (3312, 6064, 2) | Floor near the railing | 1,217 | 608 |
+| (1699, 9983, 0) | Waterline and gem wall | 6,561 | 1,293 |
+| (1759, 3790, 0) | Yellow path trim | 15,391 | 1,818 |
+
+These counts measure sensitivity to the render origin. They include edge
+rounding and other scenery. The house pattern disappeared. Some differences
+remain on the gem wall and yellow trim. For example, loc 27658 has overlapping
+plank and trim faces at the same height with face priorities zero and one.
+Keep the TSPS priority values. Recheck these locations during camera motion
+on hardware before declaring all flicker resolved.
+
+The [terrain profiler](../tools/profile_terrain_draw.py) passed 80 floor-cover
+views, both shoreline controls and instance replacement and exit. A separate
+raft and sloop check at headings 0, 256, 512 and 1024 verified each deck's
+model-view uniform and restoration of the root view. Suppressing either deck
+changed the visible frame. Restoring both reproduced the original pixels.
+
 ## Full-tile floor coverings
 
 Renderer correction independent of the performance stages. TSPS
