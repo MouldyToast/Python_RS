@@ -2,7 +2,13 @@
 
 **Revision 243, cache 2796.** Widget 1338 paints terrain, walls and map-scene
 sprites into one north-up surface at the selected zoom. It rotates and masks
-the result, then draws landmark icons, dots and markers. Use rev243 `client.rh → hg/si → ud` for the dynamic surface and
+the result, then draws landmark icons, dots and markers.
+
+Start with `Client.drawMinimap` and `Client.drawMinimapOverlays` in
+`named/src/` inside `r243.zip`. Use the [client reference guide](../AGENTS.md#client-and-rendering-references)
+to check the original calls. For example, `drawMinimap` maps to
+`client.rh(Llw;II)V`, one of three `rh` overloads in `direct/client.java`.
+Verify `client.rh → hg/si → ud` for the dynamic surface and
 `nz → lo, jc, pp, qt, zx` for landmark, item, NPC, child-view and player
 order before hints and the destination. The projection still uses fixed-point rotation.
 Player motion and camera retain fractional coordinates. The minimap rounds
@@ -87,7 +93,8 @@ distance before rotation. Clicks use the fine focus described below.
 
 ## Bridge cutouts and linked scenery
 
-The supplied rev243 direct source defines the following order.
+Start with `Scene.setLinkBelow` and `Client.buildMapRenderTileData`.
+The original revision 243 callbacks in `direct/` establish this order.
 
 1. `eu.ar` and `eu.wh` preserve the original ground tile with its scenery,
    then shift planes 1–3 down at columns with bit 2 on plane 1. The browser
@@ -492,7 +499,8 @@ live membership data.
 
 ## Sailing and nested world views
 
-Use rev243 `client.qt`, `mm` and `fo(df,int,int)` for hidden views, rotated
+Start with `Client.drawWorldEntityDots`. Check the original rev243
+`client.qt`, `mm` and `fo(df,int,int)` for hidden views, rotated
 ship sprites and projection. [Player and NPC rendering](Python_RS-WebGL-Actor-Rendering.md)
 covers the separate 3D pose, priority and depth decisions.
 
@@ -766,7 +774,8 @@ Use rev243 integer arithmetic for scaling and distance. Regressions cover
 
 **Input and script readback.** [Orbit controls](../web/camera.js) keep
 one requested angle in radians. A full turn is 16384 camera units or
-2048 script units. In the supplied direct tree, trace `np.bs` (5504–5506),
+2048 script units. Start at `Interpreter.handleCameraOpcodes` and
+`Client.setCameraAngles`. In `direct/`, verify `np.bs` (5504–5506),
 the injected `client.ov(yaw, pitch)`, `client.uk(long)`, `client.zu` and
 `gz.aq`. On a write convert eight camera units per script unit. On a read
 round the float product with 2607.5945, mask to 14 bits and shift right

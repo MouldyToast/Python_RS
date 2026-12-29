@@ -21,7 +21,7 @@ This is the single roadmap for WebGL scene architecture and performance. Numbers
 
 | Authority | Apply it this way |
 |---|---|
-| RuneLite revision 243 client | Start with `handoff_rev243_deob.md` and `rev243-deob-bundle.zip`. Trace `direct/client.java` through the actual packet, world view, scene, terrain, model, animation, camera, visibility and interaction callers. Include CPU caches, skipped work and execution order. Resolve overloads with `classes.tsv` and `direct-methods.tsv`. Use `deob/` for readability. Check disputed branches and omitted bridges against `input/injected-client-1.13.10.jar`. |
+| RuneLite revision 243 client | Search `named/src/` in `r243.zip` first. Check `named/mapping/` and [verify the original path](../AGENTS.md#client-and-rendering-references) in `direct/`. Trace the actual packet, world view, scene, terrain, model, animation, camera, visibility and interaction callers. Include CPU caches, skipped work and execution order. Resolve disputed branches and omitted bridges against `input/injected-client-1.13.10.jar`. |
 | [RuneLite GPU 1.13.10](https://github.com/runelite/runelite/tree/06b65dc29131b8e3eb831b4443fb9ab1bb90ee8f) | Follow the enabled callbacks into `runelite-gpu-1.13.10.zip` for uploads, persistent storage, invalidation, overlap reuse, projection, clipping, passes, sorting, depth, bias and disposal. When software drawing differs, the active GPU path wins. Distinguish flags actually enabled from optional hooks. |
 | [OpenRS2 cache 2796](../web/game-cache.json) | Decode actual definitions, model parts, sequences, skeletons, textures, sprites, terrain and placements. Record selectors, parent and selected IDs, rotation, plane, neighbours and live overrides. Derive expected models independently of the browser's merged mesh. |
 | [TSPS main](https://github.com/RSPSApp/tsps/tree/f5332eeacfcd48290db03c80527a28994f505de9/client) | Compare browser techniques for WebGL, typed arrays, workers, IndexedDB, compatibility and cleanup. A TSPS approximation cannot override a verified client or GPU decision. Java provides no browser scheduling or persistent-store policy. |
@@ -49,7 +49,7 @@ Retain [player evidence](Python_RS-WebGL-Actor-Rendering.md#steering-and-player-
 
 ## Source traces
 
-Each checkpoint names the traces it inherits. These are source observations and comparison points. Their performance impact requires measurement. Paths below are relative to Python_RS `web/` unless rooted at server directories. Client class methods mean `direct/<class>.java`. GPU classes live in `runelite-client/src/main/java/net/runelite/client/plugins/gpu/` with shaders under the corresponding `resources/` path. TSPS paths start at `client/`.
+Each checkpoint names the traces it inherits. These are source observations and comparison points. Their performance impact requires measurement. Paths below are relative to Python_RS `web/` unless rooted at server directories. For each client trace, locate the readable method first. The short names and line numbers below identify verification points in `direct/<class>.java`. For example, `Scene.drawInternal` maps to `eu.kg(ILvg;Lvg;IIIIIIJIIZ)V`. GPU classes live in `runelite-client/src/main/java/net/runelite/client/plugins/gpu/` with shaders under the corresponding `resources/` path. TSPS paths start at `client/`.
 
 | Trace | Start here | Main decision |
 |---|---|---|

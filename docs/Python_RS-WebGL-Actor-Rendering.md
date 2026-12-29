@@ -1,7 +1,10 @@
 # WebGL player and NPC rendering
 
-Revision 243, packed cache 2796. For client decisions use the supplied
-`direct/` tree and injected JAR. For the active GPU path follow RuneLite
+Revision 243, packed cache 2796. Start with `Actor`, `Player` and `Model`
+in `named/src/` inside `r243.zip`. Follow the
+[client reference guide](../AGENTS.md#client-and-rendering-references)
+to verify the mapped calls in `direct/` and resolve discrepancies against
+the injected JAR. For the active GPU path follow RuneLite
 1.13.10. [The scene plan](Python_RS-WebGL-Scene-Performance-Plan.md)
 owns architecture, performance measurements and future changes.
 [Camera, decks and navigation](Python_RS-Minimap.md) covers the views
@@ -67,7 +70,8 @@ startup and worn players through [PlayerModelLoader](../web/rs/config/player/Pla
   precedes hair 403 at the neck. Bandos part 28826 precedes bare hands
   176 at the wrists. Include the female Bow-sword offset.
 - GPU `GpuPlugin.setupGpuFlags` with the default remove-vertex-snapping
-  setting enables bit 8. For classic transforms `fq.dc` selects `fq.on`
+  setting enables bit 8. For classic transforms `fq.dc` selects
+  `Model.applyTransformFloat` (`fq.on`)
   over the integer `fq.ud`. [ModelAnimation](../web/rs/model/ModelAnimation.js)
   keeps fractional player positions, including pivots, rotations and scale.
   [LocModelLoader](../web/rs/config/loctype/LocModelLoader.js) preserves
@@ -259,7 +263,9 @@ along-raft view. An isolated image understated the reported difference.
 
 `WorldEntityAnimator.compose` multiplies the idle root into the
 camera-transformed placement and compensates about the projected hull
-centre. In the supplied client `sd.at` supplies the root, and `eu.kg`
+centre. See `READABLE-NAMES.md` in the archive for the helm mappings.
+In the client, `WorldEntity.applyDrawState` (`sd.at`) supplies the root.
+`Scene.drawInternal` (`eu.kg`)
 via `vr.ls` and `vp.ve` applies centring and scale, root, heading and
 parent placement, saves `ga`, then applies the camera for `li`.
 The order differs. Its contribution to the live symptom and the residual

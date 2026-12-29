@@ -32,6 +32,10 @@ matched Python_RS measurements for acceptance. The plan tracks the
 [house verification still required](docs/Python_RS-Stage-3-Evidence.md#windows-and-in-game-checks-still-open)
 and distinguishes it from renderer checks.
 
+For client research, start with the readable Java in `named/src/` inside
+`r243.zip`. Follow the [client reference guide](AGENTS.md#client-and-rendering-references)
+to check mappings and original behaviour. Running Python_RS does not require this archive.
+
 See [players and NPCs](docs/Python_RS-WebGL-Actor-Rendering.md) for
 equipment, animation, combat overlays and the unresolved low-pitch raft
 comparison. See [minimap, sailing and camera](docs/Python_RS-Minimap.md)

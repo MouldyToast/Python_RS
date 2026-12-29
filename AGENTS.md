@@ -96,10 +96,27 @@ read-only during comparison. Use the same helper with `tsps` when available.
 
 ## Client and rendering references
 
-- Trace the supplied RuneLite rev243 client from `direct/` through the active
-  callbacks. It governs scene state, models, animation, camera, visibility,
-  world views, interaction and execution order. Resolve uncertain decompilation
-  against the injected JAR. Use packed OpenRS2 cache 2796 for actual game data.
+For RuneLite revision 243 client work, use `r243.zip`. Check project files
+and the Python Rs folder in Library. Read or extract only the entries
+needed for the task, outside Git. Paths start at the ZIP root. The archive
+already includes the original bundle and readable sources. Follow this
+lookup order even where the original notes start with `direct/`.
+
+1. Search `named/src/` first for readable classes and methods. See
+   `READABLE-NAMES.md` for examples. Names inferred from revision 241 can
+   be wrong. Check confidence, evidence and the original owner, member
+   and JVM descriptor in `named/mapping/`. Static methods can move.
+2. Confirm the live callers and callbacks in `direct/`. For missing or
+   ambiguous matches use `classes.tsv` and `direct-methods.tsv`. The
+   cleaned `deob/` tree can omit hooks. Resolve discrepancies against
+   `input/injected-client-1.13.10.jar`.
+3. For revision comparisons use `named/changes.tsv` as leads and check
+   both builds. Reserve matcher inputs, work files and rebuild tools for
+   regeneration or upgrade work. See the [upgrade notes](web/README.md#updating-the-cache-snapshot).
+
+- The verified client governs scene state, models, animation, camera,
+  visibility, world views, interaction and execution order. Use packed
+  OpenRS2 cache 2796 for actual game data.
 - Follow RuneLite GPU 1.13.10 for the enabled rendering path, including
   ownership, reuse, invalidation, projection, culling, sorting, depth, passes
   and resource lifetime. Its active path takes precedence over software drawing.

@@ -4,6 +4,11 @@ The standalone page connects to Python_RS over a local WebSocket and renders the
 
 Follow the [WebGL scene performance plan](../docs/Python_RS-WebGL-Scene-Performance-Plan.md) for architecture, evidence and outstanding checks. The port follows RuneLite rev243 for client logic and RuneLite GPU 1.13.10 for active drawing and resource ownership. Use packed cache 2796 for data, TSPS for browser techniques and matched Python_RS results for acceptance.
 
+For client logic, search `named/src/` in `r243.zip` first. Use the
+[client reference guide](../AGENTS.md#client-and-rendering-references) to
+verify each path against the original callbacks. Keep the client archive
+outside the repository and separate from the runtime game cache.
+
 ## Run locally
 
 Run the browser launcher from the Python_RS repository root, alongside `main.py`. Follow the [cache setup instructions](../README.md#game-cache) first.
@@ -20,6 +25,15 @@ On first launch, Python_RS downloads the configured OpenRS2 disk cache and valid
 ### Updating the cache snapshot
 
 The active client revision, OpenRS2 cache ID, and reference hashes live in `web/game-cache.json`.
+
+Keep `r243.zip` as the baseline and prepare the new revision separately.
+Its `named/changes.tsv` compares 241 to 243 only. Recheck names, descriptors
+and [packet layouts](../docs/protocol-diff.md) against the target build.
+For a clean rebuild of the 243 mappings, see `named/README.md` and
+`named/tool/setup.sh` in the archive. They also require the external
+r241 source checkout, Gradle dependencies, Python 3 and JDKs 17 and 21+.
+After verifying the new build, update the archive, GPU and cache references together.
+
 When upgrading revisions, compare RuneLite’s latest [regions.txt](https://github.com/runelite/runelite/blob/master/runelite-client/src/main/resources/net/runelite/client/plugins/gpu/regions/regions.txt) with the importer’s pin. Review the changes, update the [importer pin](scripts/runelite/import-map-areas.mjs) and [BSD notice](render/LICENSE-mapAreas.txt) together, then run `node web/scripts/runelite/import-map-areas.mjs` from the repository root. Repeat with `--check` to compare against the pin.
 Extract the new disk cache and generate the replacement JSON from the repository root.
 

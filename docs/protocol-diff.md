@@ -19,6 +19,12 @@ A review can supply `--alias server_to_client NPC_INFO_SMALL_V5 NPC_INFO_SMALL_V
 
 The current probes compare five packet layouts. The Python source probes and frozen vectors cover movement, opening a sub-interface, setting event ranges and large varps. A Python source refactor or a new decoder layout can require another probe. The minimap probe verifies Python's movement prefix, and its additional telemetry remains for review. All other codec rows point to a likely decoder or its directory for manual review. A catalogue match alone leaves those rows open. Review those cases with pinned rsprox and RsProt before changing production bindings.
 
+For manual revision 243 client checks, search `named/src/` in `r243.zip`
+first. Follow the [client reference guide](../AGENTS.md#client-and-rendering-references)
+to verify field order, widths, byte order, transforms and masks in the live
+encoder or decoder. The archive's `named/changes.tsv` compares 241 with 243.
+Even a `same` row can hide a layout change. Use the pinned probes for 239 → 243.
+
 The pinned 239 audit identifies the old layout for all five probes, while the pinned 243 audit identifies the target layout. In the offline regression a seven-byte IF_OPENSUB with opcode 1 and the old transform order is still flagged for a codec port.
 
 ## Include cache references in the same report
