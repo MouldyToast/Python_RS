@@ -4,6 +4,9 @@ Revision 243, cache 2796. A menu can consume keyboard shortcuts while chat
 keeps its draft. When the last such menu closes, the next typed character
 should extend that draft. A live amount or name prompt keeps its own input.
 
+For the chat listener, scrolling, click-through and outgoing messages, see
+[chat and keyboard input](Python_RS-WebGL-Interfaces.md#chat-and-keyboard-input).
+
 ## The Big Tree Space path
 
 1. In building mode, Build on loc 15362 resolves to `BIG_TREE_SPACE`.

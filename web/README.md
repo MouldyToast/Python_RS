@@ -9,6 +9,9 @@ For client logic, search `named/src/` in `r243.zip` first. Use the
 verify each path against the original callbacks. Keep the client archive
 outside the repository and separate from the runtime game cache.
 
+The [interface guide](../docs/Python_RS-WebGL-Interfaces.md) traces
+login, widget loading, CS2, input validation and outstanding interactions.
+
 ## Run locally
 
 Run the browser launcher from the Python_RS repository root, alongside `main.py`. Follow the [cache setup instructions](../README.md#game-cache) first.

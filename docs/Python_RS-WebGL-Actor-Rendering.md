@@ -186,6 +186,13 @@ slot for OPNPC1–5 from the type for Examine. Check pinned spawn identity,
 visible operations and hidden views. Hover feeds the minimenu scripts
 4725–4728 and 161:37. Follow uses player option 3. [Server dispatch](../engine/interact/interaction_dispatcher.py)
 reports trading (4) and reporting (8) unavailable by default.
+
+[Item use](Python_RS-WebGL-Interfaces.md#world-input) sends the inventory slot
+and item ID with the current NPC or player index, or the visible ground item
+and tile. The relay checks the backpack and visible target before forwarding
+`OPNPCT_V2`, `OPPLAYERT_V2` or `OPOBJT_V2`. Check target replacement through arrival.
+Spell targeting still needs its own evidence.
+
 Historical cache 2777 controls include Examine
 3107, attack and retaliation 3108 and Sigmund 991's icon.
 

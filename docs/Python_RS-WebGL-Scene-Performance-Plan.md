@@ -280,6 +280,28 @@ Payloads exclude headers and framing. Both are 1×1 nonblocking, without transfo
 
 ### Graphics and gameplay
 
+For [world input](Python_RS-WebGL-Interfaces.md#world-input), compare the displayed
+frame and installed pick index after each edit. Preserve these controls for 1A–1D,
+1H and the existing scene publication checks.
+
+- Check pier rail 814 and decoration 799 at (3231,3261) from plane 1 on the
+  plane-0 bridge tile, loc ID 0, packed rotation and map plane overrides.
+  At Draynor use varbit 1766, parent 11355 → 11354, sequence 3174 frames 0 and 5.
+  Send Knife on Flower 1187 at (3208,3219) and Fireplace 24970 at (3205,3221)
+  before and after rotation into an instance. Reject a superseded asynchronous pick.
+- Follow zone packets 42/112, additions 4/43, deletion 15 and `LOC_ANIM` 26
+  through [world updates](../web/network/serverConnection/handlers/inboundWorld.js).
+  Test repeated add, full-zone reset then persistent replay before first installation,
+  same-shape template rotations, bypass of unmodified square records and linked planes.
+  Match animation by receipt slot without a loc ID. Test ropes 23131/23132 sequence
+  497, rest sentinel −1, loop replacement, finite expiry and forced 478 on the rotated
+  fireplace. Separate ordinary installation time from deck receipt and removal timers.
+- Historical cache-2777 worker controls used square (50,50), Door 1535 → 1536
+  and Tree 1276 → stump 1342. Repeat on 2796 and in the rotated destination at
+  (6431,3221) and (6417,3245). Keep the fireplace pose buffer and advancing time
+  on eligible partial refreshes. Check mixed groups, stale results after exit and
+  ownership of removed buffers. Worker-only evidence does not establish drawing.
+
 Use the same walkable tile, north then east, mid and grazing angles, fixed poses then moving views. For origin sensitivity repeat 12 headings at 30° intervals, pitch 0.75 radians, distance 11 tiles (25 for the house). Compare nearby origins with (3200,3200) or (2944,3200) for the house. Check live overrides and raw anchors before bridge adjustment. Retain these controls even when an optimisation touches only one path.
 
 | Area | Fixed cases and required result |

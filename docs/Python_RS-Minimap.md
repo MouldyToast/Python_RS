@@ -1158,6 +1158,16 @@ Never feed these rounded values back to the scene.
 
 ### Ground markers
 
+Shift-right-click a Walk here entry to mark its logical plane. The plugin keeps
+`groundMarker.region_*` records and adds sharing actions on the
+[world-map orb](Python_RS-WebGL-Interfaces.md#floating-world-map). Check labels,
+colour, confirmation and import/export separately from opening the map.
+[Scene geometry](../web/game/scene/SceneGeometry.js) samples bridge height on one
+plane for all four corners. Preserve transparent pick faces within player and
+roof limits and the visible-only exception for forced-ground overlays. In the
+cache-2796 Falador fixture, the angled ray picked (3042,3378) on transparent
+overlay 64. Rendered ground alone picked (3041,3378).
+
 The [RuneLite API at 68265e8](https://github.com/runelite/runelite/blob/68265e85b7606b917da51f5faed352f7a6274045/runelite-api/src/main/java/net/runelite/api/Perspective.java)
 and [GroundMarkerMinimapOverlay](https://github.com/runelite/runelite/blob/68265e85b7606b917da51f5faed352f7a6274045/runelite-client/src/main/java/net/runelite/client/plugins/groundmarkers/GroundMarkerMinimapOverlay.java)
 define the plugin projection. [Ground Markers](../web/game/plugins/groundmarkers/GroundMarkerPlugin.js)
