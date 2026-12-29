@@ -17,6 +17,7 @@ export const MenuOpcode = Object.freeze({
     WalkHere: 23,
     PlayerFirstOption: 44,
     PlayerEighthOption: 51,
+    SetHeading: 60,
     GameObjectFifthOption: 1001,
     ExamineObject: 1002,
     ExamineNpc: 1003,

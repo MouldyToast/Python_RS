@@ -506,6 +506,97 @@ and rotates with signed 16.16 shifts. `method2023` draws the white square
 at that offset. Player hints track the rider, world-entity hints track
 the boat, and both helm arrows retain their centre and radius.
 
+### 3D navigation arrows at the helm
+
+The white arrow previews the **Set heading** action under the pointer.
+The yellow arrow shows the last heading sent by a scene or minimap click.
+It lasts 30 client cycles (about 600 ms). A matching preview disappears
+until the confirmation expires. Moving the pointer to another bearing can
+show both arrows. Neither arrow tracks the current direction of travel.
+
+#### Input and control
+
+1. [sailing_helm.py](../content/skills/sailing/sailing_helm.py) sets the
+   default and root world to heading mode, the occupied deck to walking,
+   and the camera target to the boat. Release restores walking and the
+   player camera. The renderer requires the same live entity and controlled
+   view, so passengers and replacement boats cannot inherit an indicator.
+2. In RuneLite 1.13.10 rev243, `dp.java` projects a pointer ray onto the
+   horizontal plane through the boat. [Scene picking](../web/render/render/interact/check.js)
+   uses [pickSeaPoint](../web/render/render/worldEntityMotion.js) in root
+   coordinates for both hover and click, including picks over other decks.
+   Reject nearly parallel or backwards rays. Keep the occupied deck's
+   walk and facility actions. [HelmSteering](../web/game/sailing/HelmSteering.js)
+   converts the signed float angle `atan2(-dx, -dz)` to 2,048 units,
+   truncates, adds 64, wraps and divides by 128. The cardinal headings
+   are 0 south, 4 west, 8 north and 12 east.
+3. Store the bearing and boat on pinned menu action **60**. Hover only
+   reads the top action. [MenuAction](../web/ui/menu/MenuAction.js)
+   rechecks mode and entity when dispatching the stored bearing. A stale
+   walk action cannot turn into a steering command. Compare `client.java`
+   action 60 and `hu.java` for minimap input. [Minimap presses](../web/game/widgets/WidgetInputController.js)
+   retain their own pointer calculation. Both paths call `sendHelmHeading`
+   once and share the cycle-aligned `clientState.helmHeading` expiry.
+4. [The browser bridge](../net/browser_server.py) validates `set_heading`.
+   [The native client](../net/native_client_r243.py) writes packet 13
+   (`SET_HEADING`, one `p1_alt3` byte). The [decoder](../net/input_codecs.py)
+   reads `g1_alt3` through the handler registered by `sailing_gangplank.py`.
+   [handle_set_heading](../content/skills/sailing/sailing_boat.py) requires
+   the helm, navigating facility state 3 and a heading from 0 to 15.
+   It sets the target angle to the heading times 128 and applies the sail
+   setting. Confirmation represents the local send, independent of server
+   movement or acknowledgement.
+
+#### Models and projection
+
+[HeadingIndicators](../web/render/HeadingIndicators.js) follows `gm.java`
+through `uu.cp` (confirmation) and `mp.ck` (preview). Graphics defaults
+(index 17, group 3, opcode 5 in `abo.java`) supply models 57378 and 57379
+in preview, confirmation order. Cache 2796 contains 42 vertices and 61
+faces per model. Use the `an.java` and `eb.bl` lighting parameters
+`(128, 43690, 0, -1, 0)`. Preserve the opaque outline, translucent fill
+and baked 22-unit lift. Load once per scene on entering steering mode
+and release the buffers with the scene.
+
+[The scene](../web/scene.js) uses the interpolated hull position before
+camera smoothing and the root height at the hull (`client.nj/nb/nf`).
+For angle `heading × 128`, subtract the truncated sine and cosine products
+from fine X and Z, and rotate the model by that same angle. The radius is
+`max(512, trunc(1400 - 4 × zoom / (height / 334)))` fine units. As in
+`ng.ci`, projection zoom and viewport height use the same pixel units.
+The browser uses `trunc(view.focal × canvas.height / 2)` for zoom.
+Scene depth applies, so a sail or pier can obscure an arrow.
+
+Compared [TSPS browser input and rendering](https://github.com/RSPSApp/tsps/tree/3355bf762ce2cf4b3b2f6052db9d3b8970e8c33c/client)
+at `3355bf762ce2cf4b3b2f6052db9d3b8970e8c33c`. The refresh at
+`9c353961bc7c93f78a0f915cb9f40035ead5931c` had no changes under `client/`.
+The distinct menu action, rounding, models and projection follow rev243.
+
+#### Verification
+
+[Heading tests](../tests/test_web_heading_indicators.mjs) cover all 16
+bearings, boundaries, ray picking, action priority, expiry, control loss,
+reused IDs and asynchronous teardown. [The browser cache test](../tests/test_web_heading_models.py)
+checks the actual models, both render passes, colours and buffer lifetime.
+
+Two local Port Sarim runs used the native server and Chromium with
+SwiftShader. The harness boarded each boat, routed to its helm and invoked
+Navigate. Real pointer events exercised the scene and minimap. These
+are the recorded bearings in the second run.
+
+| Boat | World hover and click | Minimap confirmation | Concurrent world preview |
+| --- | ---: | ---: | ---: |
+| Raft | 7 | 14 | 8 |
+| Skiff | 9 | 1 | 9 |
+| Sloop | 12 | 3 | 12 |
+
+On each boat the hover sent no packet, each click sent once, matching
+arrows collapsed to the confirmation, and different bearings produced
+both model draws. Checked moving hulls, camera rotation, expiry and helm
+release. Captured browser frames before, during and after confirmation.
+The comparison used the supplied rev243 client code and cache. A paired
+live RuneLite capture and physical GPU comparison remain untested.
+
 ### Ship and helm pixels
 
 Revision 243 archive 72 selects five ship sprites, 7288–7292, in cache 2796.
@@ -677,7 +768,7 @@ Never feed these rounded values back to the scene.
   float32 product of float32 atan2(dy, dx) and 325.9493f. Subtract 512
   and the 11-bit yaw, add 64, wrap to 2048 and divide by 128. This sends
   one of sixteen headings directly, even near the centre. Scene steering
-  still uses the picked world position. Disabled interaction sends neither.
+  uses the ray at the hull height as described above. Disabled interaction sends neither.
 
 ### Ground markers
 

@@ -31,6 +31,7 @@ import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
 import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer, playerActionLift } from "./render/player/PlayerRenderer.js";
+import { HeadingIndicators } from "./render/HeadingIndicators.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
 import { ProjectileManager, resolveProjectileEndpoint } from "./render/projectiles/ProjectileManager.js";
 import { GfxManager } from "./render/gfx/GfxManager.js";
@@ -562,6 +563,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         geometry => uploadHost.createBuffer(geometry), releaseBuffer, scheduleDraw);
     const groundItems = new GroundItemMeshes({worker, signal, textureSize, assignMaterial, uploadMaterials,
         upload: geometry => uploadHost.createBuffer(geometry), release: releaseBuffer, scheduleDraw});
+    const headings = new HeadingIndicators(renderer.osrsClient, uploadHost);
     const projectileRenderer = new ProjectileRenderer(spotAnimCache);
     const gfxRenderer = new GfxRenderer(spotAnimCache);
 
@@ -924,7 +926,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const projectileEndpoint = (endpoint, cycle, actorOnly) =>
         resolveProjectileEndpoint(projectileEndpoints, endpoint, cycle, actorOnly);
 
-    function drawEffects(now, translucentDraws, level) {
+    function drawEffects(now, translucentDraws, level, target) {
         const gfxPlacement = {renderer, level, baseX, baseZ, groundY};
         function drawPass(visual, model, pose, offset, start, end, alphaPass, worldViewId) {
             bindWorldEntity(worldViewId);
@@ -937,6 +939,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform1i(actorKindUniform, 0);
             gl.uniform1i(actorAlphaPassUniform, 0);
             gl.uniform2f(projectilePitchUniform, 1, 0);
+        }
+        if (target) {
+            const ground = heightSampler.getTileHeightAtPlane(target.x / 128, target.z / 128, level);
+            headings.draw(now, target, ground, baseX, baseZ, view, canvas.height, translucentDraws, drawPass);
         }
         projectileRenderer.drawFrame(projectileManager, now, {
             resolve: projectileEndpoint, level, baseX, baseZ, heightOrigin: TERRAIN_Y_ORIGIN,
@@ -1235,7 +1241,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
         }
         bindWorldEntity(undefined);
-        drawEffects(now, translucentDraws, level);
+        drawEffects(now, translucentDraws, level, target);
         if (translucentDraws.length) {
             translucentDraws.sort((a, b) => b.depth - a.depth);
             gl.enable(gl.BLEND);
@@ -1542,6 +1548,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             combatOverlay.dispose();
             releaseBuffer(avatarBuffer);
             playerRenderer.dispose();
+            headings.dispose();
             spotAnimCache.dispose();
             groundItems.dispose();
             poseTexture.dispose();

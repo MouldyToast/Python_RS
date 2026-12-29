@@ -6,8 +6,7 @@ import { getNpcMenuActions, NPC_MENU_OPCODES } from "../../../game/menu/WorldMen
 import { buildPlayerActionEntries } from "./playerMenu.js";
 import { osrsTargetLabel, worldEntriesToSimple } from "../../../ui/menu/MenuBridge.js";
 import { menuAction } from "../../../ui/menu/MenuAction.js";
-import { isHeadingTile } from "../../../game/sailing/HelmSteering.js";
-import { INTERACTION_WORLD_ROOT, TileInteractionMode } from "../../../game/InteractionModes.js";
+import { canWalkHere, headingAction, isHeadingTile } from "../../../game/sailing/HelmSteering.js";
 import { locKey } from "../locs.js";
 
 const locOpcodes = [MenuOpcode.GameObjectFirstOption, MenuOpcode.GameObjectSecondOption,
@@ -121,17 +120,18 @@ function addWorldEntityMenuEntries(client, entries, id, currentDeck) {
     }
 }
 
-export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile, seaPoint) {
+export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile, aim) {
     const {selectedItem, selectedSpell} = client.clientState;
     const entries = [{option: "Cancel", opcode: MenuOpcode.Cancel, targetType: MenuTargetType.NONE}];
-    const heading = isHeadingTile(client, tile);
+
     const currentDeck = client.worldRenderer?.getControlledPlayerWorldViewId();
-    const tileMode = client.interactionModes?.tileMode(tile?.worldViewId ?? INTERACTION_WORLD_ROOT);
-    const canWalk = tileMode !== TileInteractionMode.Disabled &&
-        (tile?.worldViewId === undefined || tile.worldViewId === currentDeck);
-    if (showWalkHere && !selectedItem && !selectedSpell && (heading || canWalk)) {
-        entries.push({option: heading ? "Set heading" : "Walk here", opcode: MenuOpcode.WalkHere,
-            targetType: MenuTargetType.NONE, tile, swapPinned: heading, seaPoint});
+    if (showWalkHere && !selectedItem && !selectedSpell) {
+        if (aim && isHeadingTile(client, tile)) {
+            entries.push({option: "Set heading", opcode: MenuOpcode.SetHeading, tile,
+                targetType: MenuTargetType.NONE, swapPinned: true, ...aim});
+        } else if (canWalkHere(client, tile, currentDeck)) {
+            entries.push({option: "Walk here", opcode: MenuOpcode.WalkHere, targetType: MenuTargetType.NONE, tile});
+        }
     }
     const walk = entries.find(entry => entry.opcode === MenuOpcode.WalkHere);
     const locIds = new Set();
@@ -218,6 +218,13 @@ export function buildWorldMenuEntries(client, hits, tile, showWalkHere = !!tile,
     return normalizeMenuEntries(entries);
 }
 
+// Hover and click use the same ray at the hull's height, including root water.
+function pickHeading(host, client, tile, ray) {
+    if (!isHeadingTile(client, tile)) return;
+    const point = host.pickSeaPointAt?.(host.getControlledPlayerWorldViewId(), ray);
+    return headingAction(client, point);
+}
+
 export async function checkInteractions(host) {
     const input = host.inputManager;
     const click = input?.consumeInteraction();
@@ -235,8 +242,7 @@ export async function checkInteractions(host) {
     const ray = host.screenToRay(click.clientX, click.clientY);
     if (!ray) return;
     const tile = host.computeTileAt?.(ray);
-    const seaPoint = tile?.worldViewId !== undefined && isHeadingTile(client, tile)
-        ? host.pickSeaPointAt?.(host.getControlledPlayerWorldViewId(), ray) : undefined;
+    const aim = pickHeading(host, client, tile, ray);
     host.pendingInteractionClick = click;
     let hits;
     try {
@@ -246,7 +252,7 @@ export async function checkInteractions(host) {
         if (host.pendingInteractionClick === click) host.pendingInteractionClick = undefined;
     }
 
-    const entries = buildWorldMenuEntries(client, hits, tile, !!tile, seaPoint);
+    const entries = buildWorldMenuEntries(client, hits, tile, !!tile, aim);
     if (click.picked || (client.settings?.leftClickOpensMenu && entries.length > 2)) {
         const rows = worldEntriesToSimple(entries, client.localPlayerCombatLevel).map(entry => ({
             ...entry,
@@ -308,7 +314,8 @@ async function checkHover(host, input) {
             client.getOpenMenu?.() || client.clientState.selectedItem !== selectedItem ||
             client.clientState.selectedSpell !== selectedSpell) return;
         // The display-only Walk here row counts even when the ray has no destination tile.
-        const entries = buildWorldMenuEntries(client, hits, host.computeTileAt?.(ray), true);
+        const tile = host.computeTileAt?.(ray);
+        const entries = buildWorldMenuEntries(client, hits, tile, true, pickHeading(host, client, tile, ray));
         client.setWorldMenuEntries(worldEntriesToSimple(entries, client.localPlayerCombatLevel));
     } finally {
         if (host.pendingHover === pass) host.pendingHover = undefined;
