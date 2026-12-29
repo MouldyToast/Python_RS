@@ -32,6 +32,12 @@ matched Python_RS measurements for acceptance. The plan tracks the
 [house verification still required](docs/Python_RS-Stage-3-Evidence.md#windows-and-in-game-checks-still-open)
 and distinguishes it from renderer checks.
 
+See [players and NPCs](docs/Python_RS-WebGL-Actor-Rendering.md) for
+equipment, animation, combat overlays and the unresolved low-pitch raft
+comparison. See [minimap, sailing and camera](docs/Python_RS-Minimap.md)
+for steering, deck visibility, zoom and input limitations. The browser
+uses WebGL2. Hardware comparisons remain open for the cases listed there.
+
 ## Static world startup
 
 For normal WebGL startup on Windows with free-threaded CPython 3.15 installed, run the following from the repository root. `start.py` calls the same launcher as `python -m web`.

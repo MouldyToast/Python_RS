@@ -2,10 +2,20 @@
 
 **Revision 243, cache 2796.** Widget 1338 paints terrain, walls and map-scene
 sprites into one north-up surface at the selected zoom. It rotates and masks
-the result, then draws landmark icons, dots and markers. The surface and
-markers use the revision 239 zoom-enabled client's fixed-point rotation.
+the result, then draws landmark icons, dots and markers. Use rev243 `client.rh → hg/si → ud` for the dynamic surface and
+`nz → lo, jc, pp, qt, zx` for landmark, item, NPC, child-view and player
+order before hints and the destination. The projection still uses fixed-point rotation.
 Player motion and camera retain fractional coordinates. The minimap rounds
 sprite, pointer and plugin coordinates at their respective projection steps.
+
+**Reference scope.** Unqualified client decisions follow the supplied
+rev243 `direct/` source. The rev239 HTML replay, old method names and
+software measurements below are historical regression controls. In
+rev243 follow `client.mq` for masks, `ki` and eight-argument `ov` for
+tile sampling, `fl.pp → zk.eb` for diagonals and `zw.sy` for rotation.
+The supplied bundle's `tools/check_minimap.py` previously matched 2,816
+shape, rotation and size combinations (57,024 pixels) with shared masks.
+That isolates sampling from mask generation, compositing and clipping.
 
 ## From scene to widget
 
@@ -67,7 +77,7 @@ is 168 pixels, spanning 84 tiles at maximum zoom-out.
    and signed 16.16 inverse sampling at logical mask pixels. Rotation changes uniforms alone. The surface rebuilds
    when the projected grid, zoom, dimensions, floor, instance or records change.
 
-The reference is the right-hand zoom-enabled renderer in
+The historical rev239 comparison uses the right-hand zoom-enabled renderer in
 `RuneLite-Minimap-Comparison.html`. The injected client's `ek`, `vd`, `ne`,
 `ez`, `st`, `ra`, `yf.ed` and `yl.my` determine placement, scaling and sampling.
 Integer tile edges can move relative to the continuous camera projection.
@@ -110,7 +120,8 @@ Existing terrain stays resident. Instance edits replace the raw location
 lists so later palette or floor requests see removals too.
 
 At **(2885, 3556, 0)**, cache 2796 places object 1911 at (5, 36) in
-square (45, 55). Its non-interactive shape-9 wall has rotation 1. The
+square (45, 55). Its non-interactive shape-9 wall has rotation 1. Expect the linked record
+`[5, 36, 9, 17]` on floor 0 only. Opaque decks hide linked slots. The
 plane-1 shaped overlay has no underlay. Expect a light diagonal from
 north-west to south-east, including after a partial edit and a floor reload.
 [Widget 1338](../tests/test_web_minimap_scenery.py) checks its contribution
@@ -366,6 +377,13 @@ the whole masked widget at the Pandemonium seam with a single 104×104 scan.
 It reverses the input squares, crosses the seam and varies yaw, zoom and UI
 scale. [The draw sequence test](../tests/minimap-dot-alignment.test.mjs)
 also checks a same-square control, equal-X ties, edits and sprite readiness.
+The earlier order-only Chromium comparison used mask 1178 at 152 × 152,
+sharing sprite projection and clipping with the reference. With yaw zero
+and 100% UI scale the differing whole-widget pixels at 2/3/4 px per tile
+fell from 136/87/11 at (3186,2368), 53/21/0 at (2171,3326) and 20/0/0
+at (1756,3071) to zero. All nine fixed and 600 moving comparisons matched.
+On hardware turn across Y=2368 at 2 and 3 px/tile, checking both pairs
+against RuneLite at the same focus, scale and yaw. Repeat the other seams.
 The following older measurements cover projection separately.
 
 In Chromium 149 with SwiftShader, compare isolated icons against the zoom-enabled
@@ -392,7 +410,7 @@ still follow the ground.
 
 ## Live dots, destination and hints
 
-The revision 239 injected `client.pm` (`method2023`) draws live sprites after
+In rev243 follow `client.nz`, `bj` and `on`. The historical revision 239 injected `client.pm` (`method2023`) draws live sprites after
 the rotated map and landmarks. [Widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js)
 follows that order. [Scene publication](../web/render/render/minimap.js)
 passes the fractional view, player interpolation fraction and visible actors.
@@ -401,7 +419,7 @@ before multiplying by pixels per tile and truncating the result towards zero
 after division by 128. Rotate the integer pair with the landmark formula.
 Zoom changes the separation of markers. Their own sizes stay fixed.
 
-### Stage 1 — dots and flag
+### Dots and flag
 
 | Order in pm | Source and rendering rule |
 | --- | --- |
@@ -426,7 +444,7 @@ by texture. No live marker is baked into the north-up surface. In `qr` →
 and through 6400 the masked blit starts at the trimmed frame origin. For
 the 15 × 30 flag this shifts its ink one pixel left. Beyond 6400 it is culled.
 
-### Stage 2 — hint markers and arrows
+### Hint markers and arrows
 
 The packet decoder and [hint handler](../web/network/serverConnection/handlers/authTick.js)
 update [HintArrow](../web/game/HintArrow.js). Use the NPC packet index even
@@ -472,9 +490,13 @@ Check on a hardware GPU with a second player, overlapping item piles, an
 NPC changing form and a hint crossing the rim. Verify social colours with
 live membership data.
 
-## Stage 3 — sailing and nested world views
+## Sailing and nested world views
 
-In the supplied revision 239 injected client, `pm` calls `ly` between root
+Use rev243 `client.qt`, `mm` and `fo(df,int,int)` for hidden views, rotated
+ship sprites and projection. [Player and NPC rendering](Python_RS-WebGL-Actor-Rendering.md)
+covers the separate 3D pose, priority and depth decisions.
+
+In the earlier revision 239 injected client, `pm` calls `ly` between root
 NPCs and root players. Each visible world entity draws its ship sprite
 (`xg`), ground items (`pc`), NPCs (`tr`) and players (`mb`) in order. Flush
 queued dots before the next ship so that the next hull can cover them.
@@ -537,6 +559,37 @@ Tile hints resolve the deck before applying the sub-tile offset. The
 reference treats a walk flag separately. It stores build-local tiles and
 draws them from the root origin, so a deck walk need not show a flag over
 the moving deck. Heading mode supplies steering indicators.
+
+### Deck movement and interaction
+
+[WorldEntity](../web/game/worldview/WorldEntity.js) bases deltas on the newest
+target and plays the oldest step first. It buffers three cycles at startup
+and allows 30 client cycles per step. [Deck loading](../web/render/render/worldEntity.js)
+keeps the resident mesh during a loc rebuild. Test an interrupted replacement,
+timer cleanup, tracking loss and return. The
+[3D transform comparison](Python_RS-WebGL-Actor-Rendering.md#low-pitch-raft-report)
+remains open. Keep minimap projection independent of idle rocking.
+
+- [Boarding](../api/sailing/boarding.py) separates guest membership from
+  owned slots. Check Board-friend from the gangplank and 934:8 (script
+  109, RESUME_P_NAMEDIALOG), owner present at this dock, capacity 2/5/10,
+  refusal and guest return on owner departure. Check Board-previous with
+  the moored public hull and after reallocation. Let it coast to a stop,
+  then compare saved dock and fine pose. Test transfer to The Zenith
+  (definition 9, OPWORLDENTITY1) and return to the original deck or shore.
+- Pick in the deck's inverse rendered view. Preserve view, tile, plane
+  and option mask. At Port Sarim, hidden overlay 161 defines the raft's
+  plane-1 strip 32 units above water. A prior Chromium fixture had ten
+  pick faces and no visible terrain triangles. Walk (6435,36,1) →
+  (6435,35,1), then Take 17 coins (995, OPOBJ3_V2) without leaving the
+  deck. Compare sail, tile and attached graphics and projectiles to a
+  turning deck from another boat and shore.
+- Cross raft and sloop from four tiles apart in both boarding orders.
+  Watch both riders and shore. Rotate, move a root player through a hull,
+  separate, leave tracking range, return and reboard. Check both picks,
+  marker recovery, idle motion, water and silhouette tint on hardware.
+  Earlier Chromium crossings used controlled positions with native updates.
+  Repeat wall 1911 while moving and compare to a matched live client.
 
 ### Boat overlap in rev243
 
@@ -647,11 +700,10 @@ and passes both views to [resolveCameraFocusHeight](../web/render/render/camera2
 - Apply the vertical result immediately, converting to scene units once at
   128 units per tile. The horizontal 500-unit snap rule and fractional
   easing stay independent. The session supplies the current script
-  follow height. See the [handover](Python_RS-Rev243-Sailing-and-Minimap-Handover.md)
-  for the three-boat measurements.
+  follow height. See the [camera controls](#camera-regression-controls).
 
 The rider keeps their own deck path, footprint and picking plane.
-For [rev243 steering poses](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion),
+For [rev243 steering poses](Python_RS-WebGL-Actor-Rendering.md#steering-and-player-regressions),
 the renderer sorts the player at their own ground height. Drawing and picking
 use the active sequence's lift. Neither the lift nor renderer clearance
 affects camera height.
@@ -770,6 +822,35 @@ supplies the ownership and cadence in `render/CameraPitchFloor.ts`,
 `game/plugins/camera/CameraConfig.ts`. Use rev243's higher precision and
 injected relaxer formula. See [cycle and surface regressions](../tests/test_web_camera_follow.mjs)
 and [packed scripts and terrain](../tests/test_web_camera_follow.py).
+
+#### Camera regression controls
+
+C1 corrected the old root plane-1 sample (240 at Port Sarim). C2 uses
+script follow height and viewport scale. C3 applies the rendered pitch to
+distance and sightline. The following are historical native-server and
+Chromium 149 SwiftShader measurements with cache 2796. Use a 1000 × 640
+window, 974 × 640 scene, pitch 0.75 radians, yaw −3π/4 and zoom 512.
+Board and approach each helm normally. Measure rider → steering → release.
+
+| Control | Expected result |
+|---|---|
+| Raft, skiff and sloop vertical focus | Before C1 138 → 336 → 138, C1 136 → 96 → 136, C2/C3 115 → 75 → 115. Eye height 1249.9285 → 1209.9285 → 1249.9285. Switch immediately. |
+| Rider ground anchor before bobbing | Raft (436,299), skiff (415,251), sloop (418,222). At this zoom the sloop mast can exceed the viewport. |
+| Script 42 | 25 + trunc(25 × 512 / 256) = 75. Hull 0 + 75, rider 0 + 32 + 8 + 75. At sea −100 gives scale 185 and follow 16, 896 gives 2774 and 112. Restore 512. |
+| Wheel and land | One notch 512 → 487, scale 981 → 915, follow 75 → 72. Distance stays 1665. At 512 walk (3222,3218) → (3220,3218), focus 323 → 373.0625. |
+| Viewport scale at zoom 128 / 512 / 896 | 774 × 334 gives 181 / 512 / 1448 at distance 1332. 974 × 640 gives 346 / 981 / 2774 and 1174 × 720 gives 390 / 1103 / 3121 at distance 1665. |
+| Pitch and script | 0.75 reads 244. At height 640, trunc(640 × 512 / 334) = 981 and trunc((600 + 3 × 244) × 320 / 256) = 1665. Drag to both limits, disable expansion at 520 and expect 383. Script 143 sets 225, compass yaw 1536 preserves pitch. |
+| Roof edge | Roofs visible, Immersive Roofs off. Bridge (3240,3224) admits 3. Castle (3208,3218) stays 0 at 309 and 310. Outside (3222,3218), yaw 512, zoom 512, expect 0 then 3. |
+| Hill (3022,3416) | Rise 568 − 48 = 520. Ordinary target 784384, request 128 → rendered 382, distance 2186. Expanded target 532480, request 0 → 259, distance 1725. Integer settling can finish 23 below or 79 above target. |
+| Return to flat (3013,3449) | Normal request 128 returns to 128, distance 1230. Turning should preserve the low request on the hill. |
+
+The probe used script 2234 to set zoom and pointer events for wheel and
+steering. At zoom 512 retain 75 through trim, 115 after release while
+coasting and 323 on shore (3050,3193). Reboard and repeat both steering
+paths (observed headings 11 and 0). Confirm the top action over water
+after each zoom change. Keep the active root build base while aboard.
+Compare steep terrain, roof edges, full boarding UI and moving views
+on hardware alongside RuneLite. For contact checks use the actor guide.
 
 #### Minimap focus
 
@@ -954,7 +1035,7 @@ The original static sweep found gaps in 44.4% of sampled columns in Python_RS an
 at 2 pixels per tile. Bilinear sampling alone left 3.5%. Check the sampler at draw time.
 [TSPS drawTile](https://github.com/RSPSApp/tsps/blob/35dd3780e6e3ad86d1db6144cd8040c06cdfd83c/client/widgets/gl/MinimapRenderer.ts)
 selects nearest sampling even though the initial upload can use linear filtering. The TSPS
-comparison used `7686cb7c93dfee1fda56b4cde3ef976ea9a139cc`. The supplied revision 239 client
+comparison used `7686cb7c93dfee1fda56b4cde3ef976ea9a139cc`. The historical revision 239 client
 informed the raster experiment. The current zoom-enabled sampling path is documented above.
 
 ## What the four experiments established
@@ -996,6 +1077,27 @@ The companion reports are `Minimap-WebGL-comparison.html`, `Minimap-rasterisatio
 captures. The measurements above can be repeated without committing those files.
 
 ## Minimap clicks, plugin outlines and redraws
+
+### Input differences in rev243
+
+`hu.ak` (603–662) accepts button 1 or button 4 when mouse camera is off.
+`cc.java` opcode 3110 writes `il.hb`. In the browser
+[ClientOps](../web/rs/cs2/handlers/ClientOps.js) stores `mouseCam` on the
+script context, [widget input](../web/game/widgets/WidgetInputController.js)
+accepts left-click for movement and heading, and [orbit](../web/camera.js)
+takes middle drag independently. Middle-click parity remains open. Verify
+both settings on land and at the helm, inside and outside the mask,
+with a menu open and control disabled. A permitted press must send once
+without rotating. With mouse camera enabled, drag must orbit without
+walking or steering. Preserve right-click reset.
+
+`client.rh` chooses the fixed sprite only for `!ll && es == hr`. Otherwise
+it draws the dynamic surface. [OsrsClient](../web/game/OsrsClient.js)
+`setMinimapZoomable` resets zoom to 4. The wheel and script zoom setters
+are gated and the widget continues to use the dynamic renderer. This is
+a deliberate browser difference. Keep a fixed-path port conditional on
+a reproducible discrepancy. Compare rotation, edges, linked scenery,
+marker positions and click targets at 4 before and after toggling zoom.
 
 ### From a press to a route
 
@@ -1122,6 +1224,14 @@ reset. At the helm compare the pointer preview and sent heading while moving
 between the deck and shore. Check frame pacing on a high-refresh display.
 
 ## Regression checks
+
+With [cache and browser setup](../AGENTS.md#verification-and-delivery)
+run the focused checks from the repository root. Confirm browser cases ran.
+
+```sh
+node --test tests/minimap-*.test.mjs tests/ground-markers.test.mjs tests/teleport-boarding.test.mjs tests/test_web_camera_follow.mjs tests/test_web_camera_viewport.mjs tests/test_web_heading_indicators.mjs tests/test_web_world_entities.mjs tests/test_web_scene_streaming.mjs tests/test_web_shared_scene.mjs tests/test_web_completed_square.mjs tests/test_web_loc_updates.mjs tests/test_web_world_menu.mjs tests/test_web_scene_raycaster.mjs
+python -m tools.verify tests.test_web_camera_follow tests.test_web_browser_ticks tests.test_protocol_movement tests.test_web_minimap_scenery tests.test_web_minimap_icons tests.test_web_minimap_sailing tests.test_web_minimap_markers tests.test_web_heading_models
+```
 
 Run [the worker and widget checks](../tests/minimap-walls.test.mjs) and
 [the WebGL sweep](../tests/test_web_minimap_icons.py) with cache 2796. The landmark and

@@ -56,7 +56,7 @@ Open [http://localhost:8080](http://localhost:8080) and sign in with a test acco
 
 The browser streams ordinary 64×64 squares, keeps resident geometry and can restore compatible completed products from IndexedDB. It samples heights across loaded edges and publishes collision and picking with scenery changes. House templates and moving decks have separate owners.
 
-Players and NPCs use the server's observer sets. Local and nearby players use appearance kits, worn equipment, movement and action sequences. Each visible player has its own sorted face order. NPCs have separate pose and rendering rules. Check equipment, interactions, hitsplats and projectiles during travel and combat. Middle-drag to orbit and tilt, scroll to zoom and left-click loaded terrain to walk.
+Players and NPCs use the server's observer sets. Local and nearby players use appearance kits, worn equipment, movement and action sequences. Each visible player has its own sorted face order. See [actor rendering](../docs/Python_RS-WebGL-Actor-Rendering.md) for NPC modes and [minimap and camera](../docs/Python_RS-Minimap.md) for sailing controls. Check equipment, interactions, hitsplats and projectiles during travel and combat. Middle-drag to orbit and tilt, scroll to zoom and left-click loaded terrain to walk.
 
 To pre-export map squares, install Node.js 22 or newer and run the offline command after the first launch. No npm packages are needed.
 

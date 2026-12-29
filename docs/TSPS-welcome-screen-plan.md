@@ -1,6 +1,6 @@
 # TSPS post-login welcome screen
 
-Use revision 243 and cache 2777. The pinned reference is [TSPS 50f1ef12f](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22). Browser startup creates the widgets and CS2 loaders through `OsrsClient.initCache`. Interface and script groups and the VM's config definitions use the binary cache transport.
+Use revision 243 and cache 2796 for current work under [project instructions](../AGENTS.md). Cache 2777 and the TSPS comparisons below describe historical fixtures. The original browser reference was [TSPS 50f1ef12f](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22). Browser startup creates the widgets and CS2 loaders through `OsrsClient.initCache`. Interface and script groups and the VM's config definitions use the binary cache transport.
 
 ## Call chain
 
@@ -84,7 +84,7 @@ Instance scenery targets use the rebuilt map's destination placement, as in TSPS
 
 ## Stock resizable side frame and tab handover
 
-Use revision 243, cache 2777 and [TSPS 50f1ef12f](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22). Root 161 now runs the cache's complete side-frame lifecycle and renders the stock two-row side panel. The native packet order and the default group for each tab are documented below.
+The earlier tab checks used revision 243, cache 2777 and [TSPS 50f1ef12f](https://github.com/RSPSApp/tsps/tree/50f1ef12fb128611b8d75fec26337095021cef22). Root 161 now runs the cache's complete side-frame lifecycle and renders the stock two-row side panel. The native packet order and the default group for each tab are documented below.
 
 | Path | Pinned TSPS caller and consumer | Python_RS revision-243 path |
 | --- | --- | --- |
@@ -176,21 +176,16 @@ Forced root-world animation follows `inboundWorld.ts` → `OsrsClient.onLocAnim`
 
 Ordinary animation overrides reuse decoded square placements. A finite override gets its playback window from WebGL installation because the browser can finish cache reads and geometry asynchronously after the packet. Instance overrides use the existing instance rebuild path. The byte fixtures cover the native producer's field order and the -1 sentinel. Focused tests cover exact prepared slot matching, one-shot expiry, and overrides on the placed multiloc before its form is resolved. Chromium with cache 2777 verified sequence 497 on a spawned rope 23131 without a square rebuild, stopping and restoring Fireplace 24970 at (3205, 3221), and forcing sequence 478 on the rotated Fireplace in an instance.
 
-Open parity gaps for this path
+[House scenes](Python_RS-Stage-3-Evidence.md) use a combined destination. [Deck updates](../web/render/render/worldEntity.js) own child locs and animations. Keep full spans, rotated wall and decoration models, cross-boundary footprints and playback under the [scene plan](Python_RS-WebGL-Scene-Performance-Plan.md#regression-matrix).
 
-- Port instance ownership through `doInstanceSceneBuild` and `replaceSceneWithInstance`. Instance metadata currently travels through the existing 64-tile sections. Verify the full instance span, wall and decoration models, cross-boundary footprints, and animation carry-over in the replacement path.
-- Route deck world entity locs and their animations through their owning scenes.
-- Add actor and ground-item menu entries, spell targeting, fog and distance filtering, and specialised loc submenus and warp actions.
-
-
-Item use on NPCs, players and ground items remains open. Tab-specific actions, other root layouts and the shared tooltip display remain open.
+[Actor and item menus](Python_RS-WebGL-Actor-Rendering.md#npcs-interaction-and-combat) and the shared mouseover now have live callers. `check.js` and `MenuAction.js` include item-use entries for NPCs, players and ground items. Verify the actual server grant per target. Selected spells still suppress ordinary entries in these branches. Check spell targeting, fog and distance filtering, specialised submenus and warp actions separately. Keep [tab and layout coverage](../Python_RS-WebGL-Interfaces.md#3-coverage-still-needed) open.
 
 Door and gathering content call `engine/game/loc_world.py:swap_loc`. The browser receives the ordered delete and add through the zone stream. In pinned TSPS, `locs.ts:scheduleLocGeometryUpdate` selects the door or scenery group, `locs2.ts:scheduleLocReload` versions the square request, and `streaming2.ts` sends the selected groups to the loader. `map.ts:loadMapData` commits them to the existing `WebGLMapSquare` through its geometry refresh methods. Ordinary Python_RS squares follow that path. A mixed batch refreshes both groups. The resident terrain and NPC resources stay installed, and unchanged scenery keeps its prepared animation buffers and playback position. Picking data is committed with the new geometry.
 
 Cache 2777 worker checks rotated Door 1535 and replaced Tree 1276 with stump 1342 in Lumbridge square (50, 50). They checked the updated placements, the absence of a terrain payload, and reuse of Fireplace 24970's animation geometry. Focused tests verify the newest request wins and the fireplace time continues across both update paths. Verification ran without drawing.
 
 
-Instance swaps follow pinned TSPS `instance.ts:scheduleInstanceLocUpdate` through `streaming2.ts`, `SdMapDataLoader.ts` and the existing `WebGLMapSquare` geometry refresh methods. A door-only refresh reads template placements without loading their ordinary models. A loc-only refresh keeps neighbour lighting and reuses resident animation poses. The instance keeps its terrain, height map, NPC ownership and other geometry group during either refresh. Mixed groups and updates during a pending full build use TSPS's deferred full rebuild path. Python_RS still partitions the 104-tile instance into resident 64-tile squares.
+[Instance updates](../web/render/render/instance.js) refresh an eligible door or loc group on the single 104 × 104 destination. A mixed group or pending build can defer a full rebuild. Preserve the displayed root during replacement and reject stale replies after exit. Deck overrides retain receipt time independently of the finite removal timer.
 
 A cache-2777 worker check transplanted rotated Lumbridge chunks to an instance, replaced Door 1535 with 1536 at (6431, 3221) and Tree 1276 with stump 1342 at (6417, 3245), and checked the installed loc table and buffer ownership without drawing. Fireplace 24970 kept its pose buffer and advanced across both swaps. Focused tests exercise superseded worker results, exit during a reload, and release of removed animation groups.
 
@@ -227,25 +222,9 @@ Chatbox commands follow TSPS script 73 → `ChatOps.DOCHEAT` (5020) → `sendCha
 
 ## Revision 243 resizable minimap
 
-| Stage | Pinned TSPS caller and owner | Python_RS integration |
-| --- | --- | --- |
-| Rasterize | `game/worker/RenderDataWorker.ts` constructs `MinimapImageRenderer`. `render/loader/SdMapDataLoader.ts` asks `game/worker/MinimapData.ts` for a cropped, opaque PNG after building scene geometry. | The matching worker modules use cache 2777 tile flags, blended underlay HSL, overlay shapes and rotations, secondary colours and texture average HSL. `rs/map/MinimapImageRenderer.js` draws walls and cache map-scene sprites. The terrain cache stores the PNGs with the finished map square. |
-| Install | `render/render/map.ts` calls `render/render/minimap.ts` on map load. Ordinary location updates refresh map-function icons. Door-only builds leave the minimap resources in place. | The existing square install and loc refresh call `registerMinimapData`. Config group 35 and loc opcodes 68 and 82 supply the sprite and element definitions. |
-| Present | `widgets/gl/widgetsGl/renderWidgetTree.ts` handles content types 1338 and 1339. `widgets/gl/MinimapRenderer.ts` rotates terrain around the player, clips to the sprite mask and draws the upright markers. | Root 161's cache subtree `161:95` supplies frame 1177, map mask 1178 and compass mask 1179. The widget overlay uses native compass art, map-function sprites, actor and ground-item dots, and the destination flag. Transparent world areas remain outside pointer capture. |
-| Interact | `WidgetManager.ts` applies varbit 6719. The widget click path converts mask-relative coordinates back to tiles and calls `MenuOpcode.WalkHere`. `widgetMinimapWheelInput.ts` owns wheel zoom. | Varp 1021 drives map and compass visibility and clickability. Click-to-walk uses the existing revision-243 `MOVE_GAMECLICK` bridge. Compass operations run cache script 1050 through the widget action path. The native `SET_MAP_FLAG_V2` reset clears the destination. |
+See [the minimap guide](Python_RS-Minimap.md) for the current worker records, frame timing, masks, projection, sailing and input. The earlier cache-2777 PNGs (256 × 256 ordinary and 416 × 416 instance) and timed redraws are historical. The active widget paints the north-up surface at the selected zoom and publishes input geometry with the frame.
 
-Chromium with cache 2777 exercised the first login and Welcome → Play. The fixture checked a 256×256 worker PNG, clicked through the cache mask and observed the projected walk target, rejected the same click in state 1, and ran the compass menu and Look North. The Welcome root leaves the map prepared in the scene while the minimap is offscreen.
-
-The instance worker generates one image per plane at the instance scene origin. That image installs with the complete set of destination meshes. A cache 2777 Chromium fixture with a template chunk checked one 416×416 image per plane for the 104-tile scene. The data-orb behaviors beyond the world-map control still need parity work. Social dot variants depend on the player and social data supplied by the browser session and still need live verification.
-
-
-The revision-243 minimap update follows TSPS `88c79235cd` and OpenRS2 cache 2796. `renderWidgetTree` owns the draw order, the render and click masks, inverse click projection, and destination flag. `MinimapRenderer` owns the masked draw operations. The widget reads the current frame's interpolated player center and uses floor rounding when the inverse projection selects a tile.
-
-Ordinary cache-backed images paint a bordered scene before `MinimapData` crops the RGB PNG. The worker extracts map icons from the same logical floor decorations and applies current scenery vars. `OsrsClient.getMinimapImage` requests a missing plane through `GameRenderer`, `RenderDataWorkerPool`, and `SdMapDataLoader`. Location-only updates can replace icons while the resident raster stays in place.
-
-On a moving deck, the minimap uses the renderer's deck-to-world projection and floor 0. `WidgetsOverlay` compares the local and moving-dot signatures and asks `WidgetManager` to invalidate the minimap rectangle. Dot-only changes wait 100 ms and an idle map refreshes within 200 ms. The widget pass retains the HUD and recomposites intersecting widgets inside that rectangle. `renderWidgetTree` queues player, NPC and ground-item dots for `MinimapRenderer.flushDots`, which submits one batch per texture.
-
-Native revision-243 `HINT_ARROW` (opcode 92, six bytes) passes from the relay through `ServerBinaryDecoder` and `authTick` to `HintArrow`. The minimap paints the blinking target after the center marker and before the destination flag. Cache 2796 supplies `mapmarker,1` and `mapedge,0`. Wire layout follows rsprox `ff7f31d`. World-space hint overlays have their own TSPS draw path.
+Keep Welcome → Play and the hidden Welcome map, root 161:95, frame 1177, masks 1178/1179, varp 1021 and varbit 6719, rejection in state 1, compass script 1050, SET_MAP_FLAG_V2 reset and HINT_ARROW (92) as integration controls. Verify remaining data-orb actions and live social dot colours separately.
 
 The minimap's named markers use `TextureCache.getByNameToken` with the normalized cache sprite dimensions and offsets. Clientcode 1338 applies the widget's flips, outline and shadow to both its render and click masks. Clientcode 1339 takes its angle from `WidgetManager.updateCompassAngle` and draws the center-cropped compass through the mask. A disabled compass fills the horizontal spans from `widgetDrawRules.spriteMaskRows`.
 
