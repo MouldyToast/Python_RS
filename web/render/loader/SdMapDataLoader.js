@@ -10,7 +10,7 @@ import { EXCLUDED_SEQUENCES } from "../../game/plugins/animationsmoothing/exclus
 import { ModelHashBuffer, getModelHash, getModelSignature } from "../buffer/ModelHashBuffer.js";
 import { CHUNK_SIGNATURE_HEADER, CHUNK_SIGNATURE_WORDS, SceneChunkCache } from "./SceneChunkCache.js";
 import { VertexBuffer } from "../buffer/VertexBuffer.js";
-import { ContourGroundType, SceneBuffer, createModelInfoTextureData, geometryBounds, indexTerrain, countModelFaces, getModelFaces, isModelFaceTransparent } from "../buffer/SceneBuffer.js";
+import { ContourGroundType, SceneBuffer, createModelInfoTextureData, geometryBounds, indexTerrain, countModelFaces } from "../buffer/SceneBuffer.js";
 import { BuildSteps, finishBuild } from "../../common/utils/BuildSteps.js";
 import { resolveScenery, squareHeight } from "../../scene_geometry.js";
 import { embeddedWallDecorationShift, wallDecorationNudge, wallDecorationOffset } from "../../rs/scene/WallDecorationOffset.js";
@@ -749,14 +749,6 @@ function onlySingleCopyGroups(models) {
     return true;
 }
 
-function splitModelFaces(model, textures) {
-    const opaque = [], transparent = [];
-    for (const face of getModelFaces(model)) {
-        (isModelFaceTransparent(textures, face) ? transparent : opaque).push(face);
-    }
-    return {opaque, transparent};
-}
-
 function createModelGroups(groups, models, transparent) {
     for (const sm of models) {
         const plane = sm.planeCullLevel ?? sm.level;
@@ -811,7 +803,6 @@ export function* addSceneModels(hashBuffer, sceneBuf, sceneModels, minimizeDrawC
         const n = instances.length;
         const single = n > 1 && onlySingleCopyGroups(instances);
         const singleOpaque = [], singleTransparent = [];
-        let split;
         for (const transparent of [false, true]) {
             const count = transparent ? transparentCount : opaqueCount;
             if (transparent && !count) continue;
@@ -819,11 +810,10 @@ export function* addSceneModels(hashBuffer, sceneBuf, sceneModels, minimizeDrawC
                 createModelGroups(modelGroupMap, instances, transparent);
                 continue;
             }
-            split ??= splitModelFaces(first.model, textures);
             endFaces?.();
             const endWrite = globalThis.sceneProbe?.span("locBuffers");
             const offset = sceneBuf.indexByteOffset();
-            const local = sceneBuf.addSharedModel(first, transparent ? split.transparent : split.opaque);
+            const local = sceneBuf.addSharedModel(first, transparent);
             const elements = (sceneBuf.indexByteOffset() - offset) / 4;
             for (const group of groupByLevelAndPlane(instances, roofCutawayGeometry).values()) {
                 if (group.length === 1 && (!roofCutawayGeometry || group[0].planeCullLevel === 0)) {

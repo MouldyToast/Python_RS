@@ -77,10 +77,6 @@ function faceTransparencyToAlpha(value) {
     return Math.min(255, 256 - (value === -1 ? 253 : value & 255));
 }
 
-export function isModelFaceTransparent(textures, face) {
-    return face.alpha < 255 || (face.textureId !== -1 && textures.has(face.textureId));
-}
-
 const FACE_COUNTS = new Int32Array(2);
 
 // Consume both counts before counting another group.
@@ -119,6 +115,8 @@ export function getModelFacesFiltered(model, textures, transparent, scratch) {
         faces[count++] = face;
     }
     faces.length = count;
+    // Opaque scenery keeps cache order and uses depth, including signed face bias.
+    // Alpha draws blend in priority order, with cache order breaking ties.
     if (transparent && faces.some(face => (face.renderLayer ?? face.priority) !== (faces[0].renderLayer ?? faces[0].priority))) {
         faces.sort((a, b) => (a.renderLayer ?? a.priority) - (b.renderLayer ?? b.priority));
     }
@@ -460,7 +458,8 @@ export class SceneBuffer {
         this.addCommand(models[0], transparent, offset, elements, bounds, instances);
     }
 
-    addSharedModel(sm, faces) {
+    addSharedModel(sm, transparent) {
+        const faces = getModelFacesFiltered(sm.model, this.transparentTextures, transparent, this.faceScratch);
         const local = emptyBounds();
         this.addModel(sm.model, faces, undefined, true, undefined, sm.doubleSided, local, true);
         return local;

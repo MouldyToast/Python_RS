@@ -7,7 +7,7 @@ from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class SceneDepthTests(unittest.TestCase):
-    def test_cache_face_bias_survives_model_preparation(self):
+    def test_cache_face_bias_and_priority_survive_model_preparation(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
 
@@ -35,16 +35,57 @@ class SceneDepthTests(unittest.TestCase):
                     const writer = new SceneBuffer(new Set(), new Map());
                     const frame = writer.addModelAnimFrame(lit, false);
                     const {indices,faceBias} = writer.buildLocAnimationData({frames:[frame]});
-                    return [marked, Array.from(indices, i => faceBias[i])];
+                    const {addSceneModels} = await import("/render/loader/SdMapDataLoader.js");
+                    const {ModelHashBuffer} = await import("/render/buffer/ModelHashBuffer.js");
+                    const {finishBuild} = await import("/common/utils/BuildSteps.js");
+                    const locs = cache.getLocTypeLoader();
+                    await locs.init();
+                    function pack(model, copies, minimize) {
+                        const buffer = new SceneBuffer(new Set(), new Map());
+                        const placements = Array.from({length: copies}, (_, i) => ({
+                            model, sceneX: 64 + 128 * i, sceneZ: 64, sceneHeight: 0, priority: 1,
+                            level: 0, planeCullLevel: 0, chunk: [0, 0], contourGround: 0,
+                        }));
+                        finishBuild(addSceneModels(new ModelHashBuffer(), buffer, placements, minimize, () => [0, 0]));
+                        return buffer;
+                    }
+                    function corners(buffer, pass) {
+                        const {offset, elements, instanceCount} = buffer[pass].full[0].native;
+                        const {words, faceBias} = buffer.vertexBuf;
+                        const indices = buffer.indices.view(offset / 4, offset / 4 + elements);
+                        return [instanceCount, Array.from(indices, i => (words[3 * i + 2] >>> 6) & 7).join(""),
+                            Array.from(indices, i => faceBias?.[i] ?? 0).join("")];
+                    }
+                    // Kourend wall. SceneUploader.uploadStaticModel keeps opaque cache order.
+                    const wall = locs.load(28870);
+                    const gem = pack(models[5].light(64, 768, -50, -10, -50), 1, false);
+                    // Three sarcophagi exceed the shared draw threshold on the alpha pass only.
+                    const tomb = (await loader.getModel(37322)).light(64, 768, -50, -10, -50);
+                    const alpha = [false, true].map(minimize => corners(pack(tomb, 3, minimize), "alpha"));
+                    return [marked, Array.from(indices, i => faceBias[i]), wall.models[9],
+                        gem.alpha.full.length, corners(gem, "opaque"), alpha];
                 }""")
             finally:
                 browser.close()
-        marked, corners = result
+        marked, corners, wall_models, alpha_ranges, opaque, alpha = result
         expected = [[14, 15], list(range(10)), list(range(10)), [3, 4, 11, 12, 14, 15, 16, 19],
                     [48, 49, 50, 51, 61, 62, 63], [73, 74, 75, 83, 84, 85, 86, 87, 94, 95], [], [], []]
         self.assertEqual(marked, [[2 if i == 0 else 3, [[j, 2] for j in faces]] for i, faces in enumerate(expected)])
         # The middle, unbiased model still occupies its 56 faces in the merged array.
         self.assertEqual(corners, [2 if i in (14, 15) or 87 <= i < 97 else 0 for i in range(145) for _ in range(3)])
+
+        self.assertEqual(wall_models, [31584])
+        self.assertEqual(alpha_ranges, 0)
+        # The nine intersections are between backing faces 61–64 and facets 94–98.
+        # Only facets 94 and 95 of those five receive the cache depth adjustment.
+        backing = {7, 8, 9, 48, 49, 61, 62, 63, 64, 65}
+        self.assertEqual(opaque[0], 1)
+        self.assertEqual(opaque[1], "".join("333" if i in backing else "444" for i in range(109)))
+        self.assertEqual(opaque[2], "".join("222" if i in expected[5] else "000" for i in range(109)))
+        shared, merged = alpha
+        self.assertEqual([shared[0], merged[0]], [3, 1])
+        self.assertEqual(shared[1], "000" * 1208 + "222" * 112)
+        self.assertEqual(merged[1:], [stream * 3 for stream in shared[1:]])
 
     def test_view_depth_player_decals_and_house_floors(self):
         from playwright.sync_api import sync_playwright

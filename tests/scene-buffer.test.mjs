@@ -158,6 +158,25 @@ test("each pass applies 3000 independently, shares upper roof meshes and merges 
     }
 });
 
+test("shared draws keep opaque order and sort alpha stably across textures and face transparency", () => {
+    const m = model(8);
+    m.faceRenderPriorities = Int8Array.of(5, 4, 5, 4, 4, 5, 0, 1);
+    m.faceAlphas.set([0, 0, 64, 0, 64, 0, 64, 0]);
+    m.faceTextures[3] = m.faceTextures[5] = 8;
+    m.faceColors3[6] = -2;
+    m.faceBias = Int8Array.of(1, 2, 3, -4, 5, 6, 7, 8);
+    const buffer = new SceneBuffer(new Set([8]), new Map([[8, 0]]));
+    function write(transparent) {
+        const start = buffer.indices.length;
+        buffer.addSharedModel({model: m}, transparent);
+        return Array.from(buffer.indices.view(start), i => buffer.vertexBuf.faceBias[i]);
+    }
+    const corners = faces => faces.flatMap(v => [v, v, v]);
+    assert.deepEqual(write(false), corners([1, 2, 8]));
+    assert.deepEqual(write(true), corners([-4, 5, 3, 6]));
+    assert.deepEqual(write(false), corners([1, 2, 8]));
+});
+
 test("retained signatures prefix each lit array and preserve the exact Float32 UV tail", () => {
     const m = model(1), scratch = new ModelHashBuffer(0);
     m.uvs = new Float32Array(8).subarray(1, 7);

@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 65; // Shaped terrain now retains its triangle layout in the height texture.
+const TERRAIN_FORMAT = 66; // Shared scenery uses the same alpha face order as merged draws.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 14;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
