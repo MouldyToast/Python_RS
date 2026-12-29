@@ -390,3 +390,19 @@ test("a full resident refresh owns terrain, picks, support heights and tracks on
     }
     square.delete();
 });
+
+test("staged scenery reserves and uploads signed bias after the packed vertices in the same buffer", () => {
+    const {host, writes, released} = context();
+    const vertices = new Uint32Array(3 * 180000);
+    const faceBias = new Int8Array(180000).fill(-2);
+    const data = {nativeScenery: {vertices, indices: Uint32Array.of(0, 1, 2), faceBias}};
+    host.createBuffer = (bytes, packed, bias) => ({bytes, packed, bias});
+    while (!WebGLMapSquare.prepareLoad(host, data)) {}
+    const tail = writes.find(w => w.bytes.buffer === faceBias.buffer);
+    assert.equal(tail.buffer, writes[0].buffer);
+    assert.deepEqual(tail.buffer, {bytes: vertices.byteLength, packed: true, bias: faceBias});
+    assert.equal(tail.offset, vertices.byteLength);
+    assert.equal(tail.bytes[0], 254);
+    WebGLMapSquare.cancelPreparedLoad(data);
+    assert.equal(released.filter(b => b === tail.buffer).length, 1);
+});

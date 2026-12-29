@@ -232,6 +232,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const playerLabels = new Map();
     const playerBatchLayouts = new Map();
     const labelAttribute = gl.getAttribLocation(program, "vertexLabel");
+    const biasAttribute = gl.getAttribLocation(program, "faceBias");
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
 
@@ -243,9 +244,18 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         }
     }
 
-    function upload(target, data, packed = false) {
+    function upload(target, data, packed = false, faceBias) {
         gl.bindBuffer(gl.ARRAY_BUFFER, target);
-        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        // The optional signed stream follows the vertices in the same VBO.
+        // Numeric sizes reserve both ranges for the staged map uploader.
+        const bytes = typeof data === "number" ? data : data.byteLength;
+        if (faceBias) {
+            gl.bufferData(gl.ARRAY_BUFFER, bytes + faceBias.byteLength, gl.STATIC_DRAW);
+            if (typeof data !== "number") {
+                gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+                gl.bufferSubData(gl.ARRAY_BUFFER, bytes, faceBias);
+            }
+        } else gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
         if (!layouts.has(target)) {
             const layout = gl.createVertexArray();
             gl.bindVertexArray(layout);
@@ -253,6 +263,10 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 gl.enableVertexAttribArray(packedAttribute);
                 gl.vertexAttribIPointer(packedAttribute, 3, gl.UNSIGNED_INT, 12, 0);
             } else bindAttributes(target, attributes);
+            if (faceBias) {
+                gl.enableVertexAttribArray(biasAttribute);
+                gl.vertexAttribPointer(biasAttribute, 1, gl.BYTE, false, 0, bytes);
+            }
             gl.bindVertexArray(null);
             layouts.set(target, layout);
         }
@@ -312,11 +326,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const nextUpload = uploads.next;
     const uploadHost = {
         gl, mapManager, scheduleDraw, releaseBuffer, mapsToLoad: [], pendingStreamMapsByGeneration: new Map(), textureLayers: textureIdIndexMap,
-        createBuffer(data, packed = false) {
+        createBuffer(data, packed = false, faceBias) {
             const buffer = gl.createBuffer();
             if (!buffer) throw new Error("Could not allocate map geometry");
             try {
-                upload(buffer, data, packed);
+                upload(buffer, data, packed, faceBias);
                 return buffer;
             } catch (error) {
                 releaseBuffer(buffer);
@@ -564,7 +578,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         { assign: assignMaterial, upload: uploadMaterials, layers },
         geometry => uploadHost.createBuffer(geometry), releaseBuffer, scheduleDraw);
     const groundItems = new GroundItemMeshes({worker, signal, textureSize, assignMaterial, uploadMaterials,
-        upload: geometry => uploadHost.createBuffer(geometry), release: releaseBuffer, scheduleDraw});
+        upload: (geometry, faceBias) => uploadHost.createBuffer(geometry, false, faceBias), release: releaseBuffer, scheduleDraw});
     const headings = new HeadingIndicators(renderer.osrsClient, uploadHost);
     const projectileRenderer = new ProjectileRenderer(spotAnimCache);
     const gfxRenderer = new GfxRenderer(spotAnimCache);

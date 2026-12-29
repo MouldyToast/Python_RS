@@ -193,7 +193,8 @@ function sourceLayer(model, face, bands) {
     return model.faceRenderLayers?.[face] ?? bands?.[model.faceRenderPriorities[face] & 255] ?? 0;
 }
 
-function appendSourceCorner(target, model, face, corner, textureIds, x, y, z, ys, priority) {
+function appendSourceCorner(target, model, face, corner, textureIds, x, y, z, ys, priority, biases) {
+    if (biases) biases.push(model.faceBias?.[face] ?? 0);
     const vertex = (corner === 0 ? model.indices1 : corner === 1 ? model.indices2 : model.indices3)[face];
     const color = model.faceColors3[face] === -1 || !corner ? model.faceColors1[face] :
         corner === 1 ? model.faceColors2[face] : model.faceColors3[face];
@@ -209,7 +210,7 @@ function appendSourceCorner(target, model, face, corner, textureIds, x, y, z, ys
 }
 
 export class SceneBuffer {
-    addModelVertices(model, offsetX, height, offsetZ, vertices, alphaVertices, textureIds, doubleSided = false) {
+    addModelVertices(model, offsetX, height, offsetZ, vertices, alphaVertices, textureIds, doubleSided = false, biases) {
         const ys = model.contourVerticesY ?? model.verticesY;
         const bands = model.faceRenderPriorities && VertexBuffer.packedPriorities(model.faceRenderPriorities);
         for (const [transparent, target] of [[false, vertices], [true, alphaVertices]]) {
@@ -218,7 +219,7 @@ export class SceneBuffer {
                 const priority = sourceLayer(model, index, bands);
                 for (let i = 0; i < (doubleSided ? 6 : 3); i++) {
                     appendSourceCorner(target, model, index, i < 3 ? i : 5 - i, textureIds,
-                        offsetX - 4096, height + 192, offsetZ - 4096, ys, priority);
+                        offsetX - 4096, height + 192, offsetZ - 4096, ys, priority, transparent ? biases?.alpha : biases?.opaque);
                 }
             }
         }
@@ -344,47 +345,29 @@ export class SceneBuffer {
 
     appendFragment(fragment, models) {
         const vertexOffset = this.vertexBuf.count, indexOffset = this.indices.length;
-        this.vertexBuf.ensureSize(fragment.vertexCount);
-        this.vertexBuf.words.set(fragment.vertices, vertexOffset * 3);
-        this.vertexBuf.count += fragment.vertexCount;
+        this.vertexBuf.append(fragment.vertices, fragment.faceBias);
         this.indices.appendRebased(fragment.indices, vertexOffset - fragment.indexBase);
         const lists = this.placementCommands(fragment.commands, indexOffset * 4);
-        // Pre-depth-ordering fragments have zeroed rest headers. Reuse their
-        // geometry and recover just those commands from the matched placements.
-        for (const pass of ["opaque", "alpha"]) {
-            const ranges = lists[pass].ungrouped;
-            if (!ranges.length) continue;
-            let i = 0;
-            for (const loc of lists.animatedLocations) {
-                if (!(pass === "opaque" ? loc.opaqueCount : loc.translucentCount)) continue;
-                const {drawId} = ranges[i++].native;
-                const header = lists.sceneryCommands[drawId].instances[0];
-                if (header.priority) continue;
-                const {level, priority, planeCullLevel} = models[loc.index];
-                if (lists.sceneryCommands === fragment.commands.sceneryCommands) {
-                    lists.sceneryCommands = lists.sceneryCommands.slice();
-                }
-                lists.sceneryCommands[drawId] = {instances: [{...header, level, priority, planeCullLevel}]};
-            }
-        }
         this.appendCommands(lists, models);
         return {vertexOffset, vertexCount: fragment.vertexCount, indexOffset, indexCount: fragment.indices.length,
             commands: fragment.commands};
     }
 
-    // One compact pair for the retained span. Animated geometry preceding the
+    // Copy the retained span once. Animated geometry preceding the
     // first chunk stays out of the copy. Indices keep their original base.
     chunkFragments(chunks) {
         if (!chunks.length) return [];
         const first = chunks[0], last = chunks[chunks.length - 1];
         const vertices = this.vertexBuf.words.slice(first.vertexOffset * 3, (last.vertexOffset + last.vertexCount) * 3);
+        const biases = this.vertexBuf.faceBias?.slice(first.vertexOffset, last.vertexOffset + last.vertexCount);
         const indices = this.indices.slice(first.indexOffset, last.indexOffset + last.indexCount);
         return chunks.map(({vertexOffset, vertexCount, indexOffset, indexCount, commands}) => {
             const start = (vertexOffset - first.vertexOffset) * 3;
             const at = indexOffset - first.indexOffset;
-            return {vertices: vertices.subarray(start, start + vertexCount * 3), vertexCount,
+            const faceBias = biases?.subarray(start / 3, start / 3 + vertexCount);
+            return {vertices: vertices.subarray(start, start + vertexCount * 3), vertexCount, faceBias,
                 indices: indices.subarray(at, at + indexCount), indexBase: vertexOffset, commands,
-                byteLength: vertexCount * VertexBuffer.STRIDE + indexCount * 4};
+                byteLength: vertexCount * VertexBuffer.STRIDE + indexCount * 4 + (faceBias?.byteLength ?? 0)};
         });
     }
 
@@ -448,6 +431,7 @@ export class SceneBuffer {
     // Read them in place, including the original picking span.
     addStaticLoc(sm, transparent, bounds, segments) {
         const data = transparent ? sm.alpha : sm.vertices;
+        const biases = transparent ? sm.alphaBias : sm.faceBias;
         if (!data?.length) return;
         const start = transparent ? sm.alphaStart : sm.opaqueStart;
         segments.push({span: {start, count: data.length}, offset: this.indexByteOffset(), elements: data.length / 9});
@@ -459,7 +443,7 @@ export class SceneBuffer {
             const hsl = layer >= 0 ? Math.trunc(r * 128) : r < 0 ? -1 - r : OverlayFloorType.packedHsl(
                 (Math.round(r * 255) << 16) | (Math.round(data[i + 4] * 255) << 8) | Math.round(data[i + 5] * 255));
             this.indices.push(this.vertexBuf.addVertex(x * 128, -y * 128, z * 128, hsl,
-                255 - (attrs & 255), data[i + 6], data[i + 7], layer, true, attrs >> 8, true));
+                255 - (attrs & 255), data[i + 6], data[i + 7], layer, true, attrs >> 8, true, biases?.[i / 9]));
             extend(bounds, x, y, z);
             if (this.scrollingLayers?.has(layer)) extend(bounds.scroll ??= emptyBounds(), x, y, z);
         }
@@ -492,9 +476,8 @@ export class SceneBuffer {
 
     appendFarScenery(far) {
         const vertexOffset = this.vertexBuf.count, indexOffset = this.indexByteOffset();
-        this.vertexBuf.ensureSize(far.vertexBuf.count);
-        this.vertexBuf.words.set(far.vertexBuf.words.subarray(0, far.vertexBuf.count * 3), vertexOffset * 3);
-        this.vertexBuf.count += far.vertexBuf.count;
+        const {words, faceBias, count} = far.vertexBuf;
+        this.vertexBuf.append(words.subarray(0, count * 3), faceBias?.subarray(0, count));
         this.indices.appendRebased(far.indices.view(), vertexOffset);
         const drawBase = this.sceneryCommands.length;
         for (const command of far.sceneryCommands) this.sceneryCommands.push(command);
@@ -722,6 +705,7 @@ export class SceneBuffer {
 
     packLocFrames({indices, models}, anim) {
         const spans = new Map(models.map(span => [span.vertexOffset, span]));
+        const biases = models.some(span => span.model.faceBias) ? [] : undefined;
         const vertices = [];
         const textureIds = new Set();
         function pack(range) {
@@ -735,7 +719,7 @@ export class SceneBuffer {
                 const local = indices[i] - vertexOffset;
                 const face = faces[Math.floor(local / 3)], corner = local % 3;
                 appendSourceCorner(vertices, model, face, corner, textureIds, 0, 0, 0, model.contourVerticesY ?? model.verticesY,
-                    sourceLayer(model, face, bands));
+                    sourceLayer(model, face, bands), biases);
             }
             return [first, range[1]];
         }
@@ -749,7 +733,8 @@ export class SceneBuffer {
                 max[axis] = Math.max(max[axis], vertices[i+axis]);
             }
         }
-        return {vertices: Float32Array.from(vertices), textureIds, frames, durations, min, max, baseFrame: anim.baseFrame,
+        return {vertices: Float32Array.from(vertices), faceBias: biases && Int8Array.from(biases),
+            textureIds, frames, durations, min, max, baseFrame: anim.baseFrame,
             loopStart: Math.max(0, count - anim.frameStep), looping: anim.frameStep > 0 && anim.frameStep <= count};
     }
 
@@ -772,7 +757,8 @@ export class SceneBuffer {
             if ((b >>> 31) && scrollingLayers?.has(((b >>> 22) & 511) | ((c & 32) << 4))) usesScrollingTexture = true;
         }
         const ranges = anim.frames.map((opaque, i) => [opaque, anim.framesAlpha?.[i] ?? NULL_DRAW_RANGE]);
-        return {vertices, indices: new Uint32Array(this.indices.slice().buffer), ranges, bounds: {min, max}, usesScrollingTexture};
+        return {vertices, faceBias: this.vertexBuf.faceBias?.slice(0, this.vertexBuf.count),
+            indices: new Uint32Array(this.indices.slice().buffer), ranges, bounds: {min, max}, usesScrollingTexture};
     }
 
     indexByteOffset() {
@@ -815,7 +801,7 @@ export class SceneBuffer {
                 const v = indices[corner][index], at = index * 6 + corner * 2;
                 const vx = x + model.verticesX[v], vy = y + ys[v], vz = z + model.verticesZ[v];
                 this.triangle[corner] = this.vertexBuf.addVertex(vx, vy, vz, colors[flat ? 0 : corner][index] & 65535,
-                    vertexAlpha, uv?.[at] ?? 0, uv?.[at + 1] ?? 0, layer, reuseVertices, band ?? priority, band !== undefined);
+                    vertexAlpha, uv?.[at] ?? 0, uv?.[at + 1] ?? 0, layer, reuseVertices, band ?? priority, band !== undefined, model.faceBias?.[index]);
                 if (bounds) {
                     extend(bounds, vx / 128, -vy / 128, vz / 128);
                     if (scroll) extend(bounds.scroll ??= emptyBounds(), vx / 128, -vy / 128, vz / 128);

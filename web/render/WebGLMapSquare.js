@@ -2,7 +2,7 @@ import { CollisionMap } from "../rs/scene/CollisionMap.js";
 import { objSurfaceHeightAt } from "../rs/scene/ObjSurfaceHeights.js";
 import { LocAnimated } from "./loc/LocAnimated.js";
 import { animationTrack } from "../scene_actor.js";
-import { MapGeometryUpload, mapGeometrySources } from "./MapGeometryUpload.js";
+import { MapGeometryUpload, mapGeometrySources, uploadBytes } from "./MapGeometryUpload.js";
 import { getMapSquareId } from "../rs/map/MapFileIndex.js";
 import { HEIGHT_MAP_LAYERS } from "../game/scene/TileSurface.js";
 
@@ -85,13 +85,14 @@ export class WebGLMapSquare {
 
     static prepareLoad(host, data) {
         const sources = mapGeometrySources(data);
-        globalThis.sceneProbe?.upload(data, "prepare", {bytes: sources.reduce((n, source) => n + source.data.byteLength, 0)});
-        if (sources.reduce((bytes, source) => bytes + source.data.byteLength, 0) <= MapGeometryUpload.FRAME_BYTES) return true;
+        const bytes = sources.reduce((sum, source) => sum + uploadBytes(source), 0);
+        globalThis.sceneProbe?.upload(data, "prepare", {bytes});
+        if (bytes <= MapGeometryUpload.FRAME_BYTES) return true;
         let upload = this.pendingGeometry.get(data);
         if (!upload) {
             upload = new MapGeometryUpload(sources,
                 source => source.index ? host.createIndexBuffer(null, source.data.byteLength)
-                    : host.createBuffer(source.data.byteLength, true), host.writeBuffer, host.releaseBuffer);
+                    : host.createBuffer(source.data.byteLength, true, source.faceBias), host.writeBuffer, host.releaseBuffer);
             this.pendingGeometry.set(data, upload);
             if (globalThis.sceneProbe) upload.probeData = data;
         }
@@ -190,13 +191,13 @@ export class WebGLMapSquare {
     createSceneryGeometry(data, prepared) {
         if (!data) return;
         const {vertices, indices, modelTextureData} = data;
-        const buffer = takePreparedBuffer(prepared, vertices) ?? this.host.createBuffer(vertices, true);
+        const buffer = takePreparedBuffer(prepared, vertices) ?? this.host.createBuffer(vertices, true, data.faceBias);
         let indexBuffer;
         try {
             indexBuffer = this.host.createIndexBuffer(buffer, indices, takePreparedBuffer(prepared, indices));
             const modelInfoTexture = createModelInfoTexture(this.host.gl, modelTextureData);
             return {buffer, indexBuffer, modelInfoTexture,
-                bytes: vertices.byteLength + indices.byteLength + modelTextureData.byteLength};
+                bytes: vertices.byteLength + indices.byteLength + modelTextureData.byteLength + (data.faceBias?.byteLength ?? 0)};
         } catch (error) {
             if (indexBuffer) this.host.gl.deleteBuffer(indexBuffer);
             this.host.releaseBuffer(buffer);
@@ -389,8 +390,8 @@ export class WebGLMapSquare {
                 const geometry = track.geometry;
                 let group = track.group ?? groups.get(geometry);
                 if (!group) {
-                    const buffer = this.host.createBuffer(geometry.vertices, true);
-                    group = {buffer, bytes: geometry.vertices.byteLength + geometry.indices.byteLength};
+                    const buffer = this.host.createBuffer(geometry.vertices, true, geometry.faceBias);
+                    group = {buffer, bytes: geometry.vertices.byteLength + geometry.indices.byteLength + (geometry.faceBias?.byteLength ?? 0)};
                     groups.set(geometry, group);
                     group.indexBuffer = this.host.createIndexBuffer(buffer, geometry.indices);
                     bytes += group.bytes;
@@ -455,9 +456,9 @@ export class WebGLMapSquare {
                             if (texture >= 0) vertices[i] += (this.host.textureLayers.get(texture) ?? -1) - texture;
                         }
                     }
-                    buffer = this.host.createBuffer(vertices);
+                    buffer = this.host.createBuffer(vertices, false, packed.faceBias);
                     buffers.set(packed, buffer);
-                    bytes += packed.vertices.byteLength * 2;
+                    bytes += (packed.vertices.byteLength + (packed.faceBias?.byteLength ?? 0)) * 2;
                 }
                 const bounds = instanceLocBounds(packed, loc.offset);
                 const timeline = animationTrack(packed.durations, packed.loopStart, null, []);
@@ -477,7 +478,7 @@ export class WebGLMapSquare {
         for (const [packed, buffer] of this.locBuffers) {
             if (buffers.has(packed)) continue;
             this.host.releaseBuffer(buffer);
-            bytes -= packed.vertices.byteLength * 2;
+            bytes -= (packed.vertices.byteLength + (packed.faceBias?.byteLength ?? 0)) * 2;
         }
         this.locBuffers = buffers;
         this.locTracks = tracks;

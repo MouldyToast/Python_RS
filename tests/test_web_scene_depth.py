@@ -7,6 +7,45 @@ from tools.browser_test_config import CACHE_REQUIRED, TEST_CACHE
 
 @unittest.skipUnless(TEST_CACHE, CACHE_REQUIRED)
 class SceneDepthTests(unittest.TestCase):
+    def test_cache_face_bias_survives_model_preparation(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
+                result = page.evaluate("""async () => {
+                    const {loadClientManifest} = await import("/game/Caches.js");
+                    const {Dat2CacheLoaderFactory} = await import("/rs/cache/loader/Dat2CacheLoaderFactory.js");
+                    const {ModelData, renderMesh} = await import("/rs/model/ModelData.js");
+                    const {Model} = await import("/rs/model/Model.js");
+                    const {SceneBuffer} = await import("/render/buffer/SceneBuffer.js");
+                    const cache = new Dat2CacheLoaderFactory((await loadClientManifest()).indices);
+                    const loader = cache.getModelLoader();
+                    const ids = [289, 30261, 30258, 31602, 31606, 31584, 37730, 30257, 15582];
+                    const models = await Promise.all(ids.map(id => loader.getModel(id)));
+                    const marked = models.map(m => [m.version,
+                        Array.from(m.faceBias ?? []).flatMap((v,i) => v ? [[i,v]] : [])]);
+                    const parts = [models[0], models[6], models[1]].map(m => ModelData.fromMesh(renderMesh(m)));
+                    const merged = ModelData.merge(parts, parts.length);
+                    const lit = Model.copyAnimated(merged.light(64, 768, -50, -10, -50));
+                    const writer = new SceneBuffer(new Set(), new Map());
+                    const frame = writer.addModelAnimFrame(lit, false);
+                    const {indices,faceBias} = writer.buildLocAnimationData({frames:[frame]});
+                    return [marked, Array.from(indices, i => faceBias[i])];
+                }""")
+            finally:
+                browser.close()
+        marked, corners = result
+        expected = [[14, 15], list(range(10)), list(range(10)), [3, 4, 11, 12, 14, 15, 16, 19],
+                    [48, 49, 50, 51, 61, 62, 63], [73, 74, 75, 83, 84, 85, 86, 87, 94, 95], [], [], []]
+        self.assertEqual(marked, [[2 if i == 0 else 3, [[j, 2] for j in faces]] for i, faces in enumerate(expected)])
+        # The middle, unbiased model still occupies its 56 faces in the merged array.
+        self.assertEqual(corners, [2 if i in (14, 15) or 87 <= i < 97 else 0 for i in range(145) for _ in range(3)])
+
     def test_view_depth_player_decals_and_house_floors(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server
@@ -96,6 +135,16 @@ class SceneDepthTests(unittest.TestCase):
                     draw(4, 1, 0);
                     draw(4, 1, 7);
                     gl.uniform1i(u("actorKind"), 0);
+
+                    // A signed cache byte changes only projected depth on packed and float paths.
+                    words[6] = 3;
+                    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
+                    for (const value of [2, -1, 12]) {
+                        gl.vertexAttrib1f(a("faceBias"), value);
+                        draw(0, 3, 1, 0, true);
+                        draw(0, 3, 1);
+                    }
+                    gl.vertexAttrib1f(a("faceBias"), 0);
 
                     // Basic wood POH at (6432,32), entered from the Rimmington area.
                     // Plane 1 ground and plane 0 basement caps both have layer 1.
@@ -193,9 +242,15 @@ class SceneDepthTests(unittest.TestCase):
         self.assertEqual(capture["leaks"], 0)
         samples = capture["results"]
         # Player equipment and complete floor covers change depth alone.
-        self.assertEqual(len(samples), 12)
+        self.assertEqual(len(samples), 21)
+        for i, value in enumerate((2, -1, 12)):
+            for (z, w, opacity), layer in zip(samples[12 + 3*i:15 + 3*i], (4, 6, 4), strict=True):
+                expected_w = 6 - layer * .001
+                self.assertAlmostEqual(w, expected_w, places=5)
+                self.assertAlmostEqual(z / w, (160.25 - 80 / (expected_w - value * 2 / 128)) / 159.75, places=6)
+                self.assertEqual(opacity, 1)
         for i, (bias, (z, w, opacity)) in enumerate(zip(
-                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.003, 0.005, 0, 0], samples, strict=True)):
+                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.003, 0.005, 0, 0], samples[:12], strict=True)):
             with self.subTest(sample=i):
                 self.assertAlmostEqual(w, 6 if i in (6, 8) else 6 - bias, places=5)
                 self.assertAlmostEqual(z / w, (160.25 - 80 / (6 - bias)) / 159.75, places=5)

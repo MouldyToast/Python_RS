@@ -678,6 +678,7 @@ export function buildLocGeometryData(sceneBuf) {
     const {vertexBuf, indices, sceneryCommands, opaque, alpha, animatedLocations, opaqueLength, bounds, scrollBounds} = sceneBuf;
     const nativeScenery = sceneryCommands.length ? {
         vertices: vertexBuf.words.slice(0, vertexBuf.count * 3),
+        faceBias: vertexBuf.faceBias?.slice(0, vertexBuf.count),
         indices: new Uint32Array(indices.slice().buffer),
         modelTextureData: createModelInfoTextureData(sceneryCommands),
     } : undefined;
@@ -1009,7 +1010,8 @@ export function* addSceneModelsByChunk(modelHashBuf, sceneBuf, sceneModels, mini
     }
     signal?.throwIfAborted();
     const last = placed.at(-1)?.chunk;
-    const geometryBytes = !last ? 0 : (last.vertexOffset + last.vertexCount - placed[0].chunk.vertexOffset) * VertexBuffer.STRIDE +
+    const stride = VertexBuffer.STRIDE + Number(!!sceneBuf.vertexBuf.faceBias);
+    const geometryBytes = !last ? 0 : (last.vertexOffset + last.vertexCount - placed[0].chunk.vertexOffset) * stride +
         (last.indexOffset + last.indexCount - placed[0].chunk.indexOffset) * 4;
     if (!cache.fits(geometryBytes + signatureBytes)) {
         globalThis.sceneProbe?.count("chunk.oversize");
@@ -1510,12 +1512,13 @@ export async function projectInstance(scene, input, signal, textureLoader, trans
         }
         if (!models.length) continue;
         const vertices = [], alpha = [];
+        const biases = models.some(part => part.model.faceBias) ? {opaque: [], alpha: []} : undefined;
         const tex = sceneryTextures.get(key) ?? new Set();
         sceneryTextures.set(key, tex);
         const doubleSided = isRoofLocModelType(loc.type);
         for (const {model, part, sceneHeight} of models) {
             const [offsetX, offsetZ] = modelOrigin(loc, render, part, localX, localZ);
-            sceneBuf.addModelVertices(model, offsetX, sceneHeight, offsetZ, vertices, alpha, tex, doubleSided);
+            sceneBuf.addModelVertices(model, offsetX, sceneHeight, offsetZ, vertices, alpha, tex, doubleSided, biases);
         }
         if (!vertices.length && !alpha.length) continue;
         const {interactId, door: doorGeometry} = models[0];
@@ -1523,6 +1526,7 @@ export async function projectInstance(scene, input, signal, textureLoader, trans
         const lowDetail = isLowDetailInstanceLoc(scene, loc, type.squareType(), floorMaterials);
         const sceneModel = {
             prepacked: true, modelKey: loc.id, level: loc.heightLevel, interactId,
+            faceBias: biases && Int8Array.from(biases.opaque), alphaBias: biases && Int8Array.from(biases.alpha),
             roofTile: [localX, localZ], planeCullLevel: render.planeCullLevel,
             priority: render.priority, lowDetail, doubleSided,
             chunk: modelOrigin(loc, render, models[0].part, localX, localZ)

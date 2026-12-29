@@ -21,6 +21,7 @@ in vec3 color;
 in vec2 texCoord;
 in float texLayer;
 in float vertexLabel;
+in float faceBias;
 in vec4 playerPlacement;
 in vec3 playerGrounding;
 uniform highp float u_brightness;
@@ -132,13 +133,15 @@ void main() {
         // negative view Z, while our forward distance is positive.
         vec4 viewPos = viewMatrix * vec4(oriented + actorOffset, 1.0);
         float bias = actorKind == 3 ? priorityBias(priority) : (modelLayer + priority) * 0.001;
-        float distanceBeforeBias = viewPos.z;
-        if (!floorCover || viewPos.z > bias) viewPos.z -= bias;
+        if (!floorCover) viewPos.z -= bias;
         gl_Position = projectionMatrix * viewPos;
-        // Full-tile covers share the original terrain edges. Only change depth.
-        if (floorCover && gl_Position.w > 0.0) {
-            gl_Position.z *= distanceBeforeBias / gl_Position.w;
-            gl_Position.w = distanceBeforeBias;
+        // Rev243 fq.da and fq.bi adjust only the depth lookup by two cache
+        // units per signed face bias. Preserve XY, W and the floor boundary.
+        float depthOffset = (floorCover ? bias : 0.0) + faceBias * (2.0 / 128.0);
+        if (depthOffset != 0.0 && viewPos.z > 0.0 && viewPos.z > depthOffset) {
+            viewPos.z -= depthOffset;
+            vec4 depthClip = projectionMatrix * viewPos;
+            gl_Position.z = depthClip.z * (gl_Position.w / depthClip.w);
         }
     } else {
         vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
