@@ -1,14 +1,19 @@
 # Python_RS skills continuation plan
 
-`rev243_refactor` · Revision 243 · Cache 2796 · [Project instructions](AGENTS.md) · [Pinned OpenRune][or]
+`rev243_pure_python` · Revision 243 · Cache 2796 · [Project instructions](../../AGENTS.md) · [Pinned OpenRune][or]
 
 ## Current checkpoint
 
 **S10. Container transformations.** Start at `_water` in
-[Farming](content/skills/farming/farming.py). Trace the clicked slot,
+[Farming](../../content/skills/farming/farming.py). Trace the clicked slot,
 replacement and patch update. Compare [ProduceContainersScript] and
 [EssencePouchScript]. Check stale slots, full bags, overflow, partial
 withdrawals and rollback before sharing transfers.
+
+The finite can path still removes and adds by ID after a two-tick wait,
+then changes the patch. Preserve the infinite can and bottomless bucket
+exceptions. OpenRune selects slots in the produce transaction and replaces
+degraded pouches separately. These paths have different guarantees.
 
 A3 is paused. Work down S in order, one responsibility per session. Then
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
@@ -25,12 +30,12 @@ callers need the same guarantee. A reviewed difference can stay local.
 Keep revision 243, cache 2796, discovery, JSON saves, both clients and tick
 order. No parallel scheduler or generic skill hierarchy.
 
-**Execution order.** [Player main](engine/process/player_main_process.py)
+**Execution order.** [Player main](../../engine/process/player_main_process.py)
 runs queues, then `player_tick`, then timers before combat queue processing
-and interactions. [Player queues](engine/game/player_queue.py) run ordinary
+and interactions. [Player queues](../../engine/game/player_queue.py) run ordinary
 callbacks even under protection. Weak callbacks run afterwards, wait for
 access and count the requeue pass once. Absolute deadlines run at the
-registered listener. [Interaction processing](engine/interact/interaction_processor.py)
+registered listener. [Interaction processing](../../engine/interact/interaction_processor.py)
 checks delay and target liveness around movement. A production task checks
 its local position on tick.
 
@@ -43,7 +48,7 @@ Compare first and repeat ticks before moving callbacks. Preserve Python’s
 listener order and cancellation rules.
 
 **Completion rule.** For each item find callers, aliases, independent handlers,
-direct writes and tests across the repository. Follow [AGENTS.md](AGENTS.md)
+direct writes and tests across the repository. Follow [AGENTS.md](../../AGENTS.md)
 for the pre-edit map and verification. Close the item when equivalent callers
 share one owner and tests cover the exceptions, or record evidence for
 keeping the existing owners separate. Shared execution changes require full
@@ -51,38 +56,38 @@ Python and Node suites.
 
 ### Production
 
-- [x] **S1. Delayed step validation.** [Production tasks](api/skills/production_task.py) use `recheck_guard` to repeat the opening check before delayed payment, replacing local checks. Immediate and one-tick steps check once. Keep live smelting batches, churn sources and surface rules in content. [Replacement tests](tests/test_resumable_actions.py) protect the successor and [Lunar casts](tests/test_magic_content_discovery.py) keep runes on target loss.
+- [x] **S1. Delayed step validation.** [Production tasks](../../api/skills/production_task.py) use `recheck_guard` to repeat the opening check before delayed payment, replacing local checks. Immediate and one-tick steps check once. Keep live smelting batches, churn sources and surface rules in content. [Replacement tests](../../tests/test_resumable_actions.py) protect the successor and [Lunar casts](../../tests/test_magic_content_discovery.py) keep runes on target loss.
 
-- [x] **S2. Quantity from menu to run.** [Dialogs](api/player_output/dialogs.py) require a limit per slot. [Production start](api/skills/production_task.py) caps the selection or Make-X request against live stock, replacing local clamps. Content keeps refusals, pooled inputs and mould choice. [Partial sets](api/skills/recipe_definitions.py) round up. [Wine and loom tests](tests/test_recipe_exchanges.py) prevent restocks from expanding a run or reviving an empty offer.
+- [x] **S2. Quantity from menu to run.** [Dialogs](../../api/player_output/dialogs.py) require a limit per slot. [Production start](../../api/skills/production_task.py) caps the selection or Make-X request against live stock, replacing local clamps. Content keeps refusals, pooled inputs and mould choice. [Partial sets](../../api/skills/recipe_definitions.py) round up. [Wine and loom tests](../../tests/test_recipe_exchanges.py) prevent restocks from expanding a run or reviving an empty offer.
 
-- [x] **S3. Payment outcome and continuation.** [Inventory planning](engine/game/inv.py) and [skill products](api/skills/skilling_products.py) share `ExchangeResult`, replacing input rechecks and blanket space errors. Only an explicit `True` requests a [repeat](api/skills/production_task.py). Failed iron can continue and the final offering stops after XP. [Write failures](tests/test_sailing_workbench.py) preserve workbench XP before refresh. Clear paid grinder and bag claims before output to prevent replay.
+- [x] **S3. Payment outcome and continuation.** [Inventory planning](../../engine/game/inv.py) and [skill products](../../api/skills/skilling_products.py) share `ExchangeResult`, replacing input rechecks and blanket space errors. Only an explicit `True` requests a [repeat](../../api/skills/production_task.py). Failed iron can continue and the final offering stops after XP. [Write failures](../../tests/test_sailing_workbench.py) preserve workbench XP before refresh. Clear paid grinder and bag claims before output to prevent replay.
 
 ### Interactions and time
 
-- [x] **S4. Start and resume an interaction delay.** [action_due](api/skills/skill_plugin.py) replaces local clock checks and Farming’s separate repeat path for patches, bins, stalls, pickpockets, trap operations and altars. [Interaction state](engine/interact/interaction_state.py) owns the wait alongside the player cooldown. Tree chopping uses S5. Missed ticks restart. [Regression tests](tests/test_skill_interaction_delay.py) cover foreign cooldowns, replacement traps and both movement passes.
+- [x] **S4. Start and resume an interaction delay.** [action_due](../../api/skills/skill_plugin.py) replaces local clock checks and Farming’s separate repeat path for patches, bins, stalls, pickpockets, trap operations and altars. [Interaction state](../../engine/interact/interaction_state.py) owns the wait alongside the player cooldown. Tree chopping uses S5. Missed ticks restart. [Regression tests](../../tests/test_skill_interaction_delay.py) cover foreign cooldowns, replacement traps and both movement passes.
 
-- [x] **S5. Gathering attempts.** [Player](api/player/player.py) owns both deadlines. [Swings](api/skills/gathering_attempt.py) refresh on roll ticks. [Mining] rearms immediately and [TreeCutting] on the next pass. Farmed trees retain a single stump transition. [Fishing] replaces interaction polling with an interruptible weak queue. From tick zero, [tree rolls](tests/test_gathering_attempt.py) fall on 3, 7, 11 and [ordinary catches](tests/test_fishing_action.py) on 5, 9, 13 per [weak queue timing].
+- [x] **S5. Gathering attempts.** [Player](../../api/player/player.py) owns both deadlines. [Swings](../../api/skills/gathering_attempt.py) refresh on roll ticks. [Mining] rearms immediately and [TreeCutting] on the next pass. Farmed trees retain a single stump transition. [Fishing] replaces interaction polling with an interruptible weak queue. From tick zero, [tree rolls](../../tests/test_gathering_attempt.py) fall on 3, 7, 11 and [ordinary catches](../../tests/test_fishing_action.py) on 5, 9, 13 per [weak queue timing].
 
-- [x] **S6. Interruption and replacement.** [Production tasks](api/skills/production_task.py) track one active name per player. Shared bindings replace global registration and manual advancement. [Overlay close](api/player_output/ui_api.py) preserves the [Fishing queue](tests/test_fishing_action.py). Keep Degrime’s stages, [Alchemy’s deadline](content/skills/magic/alchemy.py), Hunter’s anchored refunds and Python’s ignition timing when comparing [BurnLogEvents]. [Replacement tests](tests/test_resumable_actions.py) verify listener order and recovery after exceptions. [Death and logout](tests/test_magic_content_discovery.py) prevent queued casts from paying.
+- [x] **S6. Interruption and replacement.** [Production tasks](../../api/skills/production_task.py) track one active name per player. Shared bindings replace global registration and manual advancement. [Overlay close](../../api/player_output/ui_api.py) preserves the [Fishing queue](../../tests/test_fishing_action.py). Keep Degrime’s stages, [Alchemy’s deadline](../../content/skills/magic/alchemy.py), Hunter’s anchored refunds and Python’s ignition timing when comparing [BurnLogEvents]. [Replacement tests](../../tests/test_resumable_actions.py) verify listener order and recovery after exceptions. [Death and logout](../../tests/test_magic_content_discovery.py) prevent queued casts from paying.
 
-- [x] **S7. Target and position at completion.** [Interactions](engine/interact/interaction_state.py) retain route and target identity. [Movement](engine/game/movement.py) replaces raw tile checks with deck-aware positions and keeps [PlayerMovementProcessor] walk cleanup. [Live placements](engine/game/loc_world.py) keep [CampfireEvents] extensions distinct from replacements. [Protected crossings](tests/test_agility_routes.py) can change floors. [Pit jumps](tests/test_step_away.py) remain interruptible and paid builds finish or refund at their anchor. [Facility edits](tests/test_placement_edit.py) reject a changed floor. Paid [teleports](tests/test_magic_content_discovery.py) recheck arrival as in [SpellTeleportScript].
+- [x] **S7. Target and position at completion.** [Interactions](../../engine/interact/interaction_state.py) retain route and target identity. [Movement](../../engine/game/movement.py) replaces raw tile checks with deck-aware positions and keeps [PlayerMovementProcessor] walk cleanup. [Live placements](../../engine/game/loc_world.py) keep [CampfireEvents] extensions distinct from replacements. [Protected crossings](../../tests/test_agility_routes.py) can change floors. [Pit jumps](../../tests/test_step_away.py) remain interruptible and paid builds finish or refund at their anchor. [Facility edits](../../tests/test_placement_edit.py) reject a changed floor. Paid [teleports](../../tests/test_magic_content_discovery.py) recheck arrival as in [SpellTeleportScript].
 
-- [x] **S8. Independent timers.** [Player queues](engine/game/player_queue.py) replace separate Magic and stamina clocks with named deadlines at their original listeners. [Farming](tests/test_farming_timers.py) replaces per-tick polling with [FarmingScript]’s login and ten-tick refresh. Saved growth catches up once. [WineEvents], [PrayerDrainScript] and supply refresh use the soft timing of [PlayerTimerProcessor]. Keep Hunter trap state, world expiry, combat drain and Sailing’s deck and trim order separate. [Reconnect tests](tests/test_recipe_exchanges.py) verify one wine award after a new batch.
+- [x] **S8. Independent timers.** [Player queues](../../engine/game/player_queue.py) replace separate Magic and stamina clocks with named deadlines at their original listeners. [Farming](../../tests/test_farming_timers.py) replaces per-tick polling with [FarmingScript]’s login and ten-tick refresh. Saved growth catches up once. [WineEvents], [PrayerDrainScript] and supply refresh use the soft timing of [PlayerTimerProcessor]. Keep Hunter trap state, world expiry, combat drain and Sailing’s deck and trim order separate. [Reconnect tests](../../tests/test_recipe_exchanges.py) verify one wine award after a new batch.
 
 ### Inventory, rewards and experience
 
-- [x] **S9. Gathering rewards.** [Skill products](api/skills/skilling_products.py) replace separate adds and XP in [scenery](api/skills/gathering_loc.py), [Fishing](content/skills/fishing/fishing.py), Farming and Thieving. Content shares [pet rolls](content/pets/pet.py) on eligible completions. Keep tree time, [side drops], empty thefts, Hunter ground returns and Sailing claims distinct. [Refused ore](tests/test_gathering_attempt.py), [capped catches](tests/test_fishing_action.py), [repeat picks](tests/test_gathering_rewards.py) and [incomplete laps](tests/test_skilling_pets.py) give no extra rolls.
+- [x] **S9. Gathering rewards.** [Skill products](../../api/skills/skilling_products.py) replace separate adds and XP in [scenery](../../api/skills/gathering_loc.py), [Fishing](../../content/skills/fishing/fishing.py), Farming and Thieving. Content shares [pet rolls](../../content/pets/pet.py) on eligible completions. Keep tree time, [side drops], empty thefts, Hunter ground returns and Sailing claims distinct. [Refused ore](../../tests/test_gathering_attempt.py), [capped catches](../../tests/test_fishing_action.py), [repeat picks](../../tests/test_gathering_rewards.py) and [incomplete laps](../../tests/test_skilling_pets.py) give no extra rolls.
 
 - [ ] **S10. Container transformations.**
-  Trace [Farming](content/skills/farming/farming.py) `_water`, `_compost`, `_bin_take` and `_bin_potion` through direct remove/add and patch state.
-  Compare Prayer clicked returns, Thieving `_open_pouches`, [essence pouches](content/skills/runecrafting/essence_pouch.py) and Sailing cargo.
+  Trace [Farming](../../content/skills/farming/farming.py) `_water`, `_compost`, `_bin_take` and `_bin_potion` through direct remove/add and patch state.
+  Compare Prayer clicked returns, Thieving `_open_pouches`, [essence pouches](../../content/skills/runecrafting/essence_pouch.py) and Sailing cargo.
   Reuse `inv_replace_one`, `inv_exchange` or a planned transfer where their guarantees fit.
   Keep slot identity, partial withdrawals, varbit counts and degradation distinct.
   Compare [ProduceContainersScript] and [EssencePouchScript].
   Check full bag, stale slot, stack overflow, rollback and no duplicated contents on reopen.
 
 - [ ] **S11. Builds and material payment.**
-  [BuildRequirements](api/skills/build_requirements.py) already aggregates materials and ignores zero rows.
+  [BuildRequirements](../../api/skills/build_requirements.py) already aggregates materials and ignores zero rows.
   Construction `_complete_build` and Sailing `_build_part` and `_facility_build_commit` check and remove materials locally.
   Compare with workbench `_prepare_craft` and [SkillingProducts] for the inventory portion only.
   Share fixed-cost validation and payment where equivalent.
@@ -90,15 +95,15 @@ Python and Node suites.
   Check duplicated rows, last nail, replaced site, teardown and reward order.
 
 - [ ] **S12. Spell costs and item conversion.**
-  In [Magic](content/skills/magic/magic.py) compare `_cast_superheat`, `_bolt_step`, `_orb_step`, pie baking and jewellery with [alchemy](content/skills/magic/alchemy.py), furnace and Crafting exchanges.
+  In [Magic](../../content/skills/magic/magic.py) compare `_cast_superheat`, `_bolt_step`, `_orb_step`, pie baking and jewellery with [alchemy](../../content/skills/magic/alchemy.py), furnace and Crafting exchanges.
   Inspect rune consumption, target slot and product together before combining any writes.
   Compare [AlchemyScript] target survival, [SpellAttackManager] and [SkillingProducts].
   Preserve cast failure rules, separate rune sources, partial bolt quantities and distinct cast and product XP.
   Test overlapping inputs, last rune, late target loss, failed add and interrupted repeats.
 
 - [ ] **S13. XP units and modifiers.**
-  [Skill XP](api/skills/skill_xp.py) applies rates and outfits before rounding to hundredths in [stats](api/stats/stats.py).
-  Magic, alchemy and [attacks](api/combat/attack_manager.py) repeat raw cast conversion.
+  [Skill XP](../../api/skills/skill_xp.py) applies rates and outfits before rounding to hundredths in [stats](../../api/stats/stats.py).
+  Magic, alchemy and [attacks](../../api/combat/attack_manager.py) repeat raw cast conversion.
   Superheat also grants modified Smithing XP.
   Compare [PlayerStatExtensions] and [SpellAttackManager].
   OpenRune routes cast XP through `statAdvance`.
@@ -106,22 +111,22 @@ Python and Node suites.
   Check fractional XP, non-unit rates, outfit bonuses, raw casts, per-batch versus per-item rounding and the skill cap.
 
 - [ ] **S14. Combat credit.**
-  Compare [ordinary attacks](api/combat/combat_scripts/combat_pvn.py), [specials](api/combat/combat_manager/special_attack_manager.py), spell and staff managers, Dark bow, crossbow and Scythe overrides.
-  They cap or pass damage at different points before [hit processing](api/combat/hit/npc_hit_processor.py).
+  Compare [ordinary attacks](../../api/combat/combat_scripts/combat_pvn.py), [specials](../../api/combat/combat_manager/special_attack_manager.py), spell and staff managers, Dark bow, crossbow and Scythe overrides.
+  They cap or pass damage at different points before [hit processing](../../api/combat/hit/npc_hit_processor.py).
   In OpenRune [SpecialAttackManager] delegates damage XP to [PlayerAttackManager].
   Establish one eligible damage calculation per equivalent hit before E1–E5.
   Keep cast XP separate.
-  [NPC death](api/combat/death/npc_death.py) invokes kill hooks and publishes `npc_death`.
+  [NPC death](../../api/combat/death/npc_death.py) invokes kill hooks and publishes `npc_death`.
   Slayer listens to the latter.
   Compare [SlayerNpcKillHook] before moving credit.
   Test overkill, simultaneous splats, target transformation, reused lives, logout and exactly one task decrement.
 
 ## A. Production and registration
 
-- [x] **A1. Fletching and Smithing comparison.** [Production tasks](api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
-- [x] **A2. Material availability.** [Recipe quantities](api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
-- [ ] **A3. Production and inventory ownership.** Paused at [Crafting](content/skills/crafting/crafting.py) `_on_leather_shield` through `_leather_shield_step`. Compare both held orders, live hammer, frame, hides and nails, interrupted repeats and refused output against the pinned [shield rows], [CraftingApi] and [CraftingWorker]. Then check remaining Crafting, Cooking, Smithing and Prayer paths against [SkillingProducts] and [PlayerQueueProcessor]. Reuse S results and review only unresolved differences.
-- [ ] **A4. Registration and definition ownership.** Follow revision 243 dumps and packed cache through [PluginScan](engine/events/plugin_scan.py), [SkillPlugin](api/skills/skill_plugin.py), [SkillRegistry](api/skills/skill_registry.py) and [Script DSL](api/script/script_dsl.py). Cooking binds a verb and direct item use. Smithing also binds interface buttons. Fletching, Crafting and Cooking combinations group held pairs independently. Compare [CraftingApi] pair grouping and [FarmingScript] location dispatch. Preserve generic fallback and explicit handler priority. Check missing symbols, duplicate or reversed keys and two boots with [definition tests](tests/test_recipe_definitions.py). Trace shipyard schematics through [learn_from_item](api/skills/recipe_unlocks.py) before sharing unlock checks.
+- [x] **A1. Fletching and Smithing comparison.** [Production tasks](../../api/skills/production_task.py) own interruptible runs, including the first anvil strike. [Skill products](../../api/skills/skilling_products.py) own payment and XP. Death now uses shared interface cleanup so stale anvil clicks cannot spend bars.
+- [x] **A2. Material availability.** [Recipe quantities](../../api/skills/recipe_definitions.py) replace fixed-cost divisions across skills and weapons. Keep pooled alternatives and stack eligibility in content. Staff replies respect the displayed cap from [EyeOfAyakCharging] and can shrink with live stock. Shadow requires full payment as in [TumekensShadowCharging]. Mixed stacks and stale replies are covered.
+- [ ] **A3. Production and inventory ownership.** Paused at [Crafting](../../content/skills/crafting/crafting.py) `_on_leather_shield` through `_leather_shield_step`. Compare both held orders, live hammer, frame, hides and nails, interrupted repeats and refused output against the pinned [shield rows], [CraftingApi] and [CraftingWorker]. Then check remaining Crafting, Cooking, Smithing and Prayer paths against [SkillingProducts] and [PlayerQueueProcessor]. Reuse S results and review only unresolved differences.
+- [ ] **A4. Registration and definition ownership.** Follow revision 243 dumps and packed cache through [PluginScan](../../engine/events/plugin_scan.py), [SkillPlugin](../../api/skills/skill_plugin.py), [SkillRegistry](../../api/skills/skill_registry.py) and [Script DSL](../../api/script/script_dsl.py). Cooking binds a verb and direct item use. Smithing also binds interface buttons. Fletching, Crafting and Cooking combinations group held pairs independently. Compare [CraftingApi] pair grouping and [FarmingScript] location dispatch. Preserve generic fallback and explicit handler priority. Check missing symbols, duplicate or reversed keys and two boots with [definition tests](../../tests/test_recipe_definitions.py). Trace shipyard schematics through [learn_from_item](../../api/skills/recipe_unlocks.py) before sharing unlock checks.
 
 ### Behaviour that shared changes must preserve
 
@@ -129,7 +134,7 @@ Python and Node suites.
 | --- | --- |
 | Skill products | Gems, potions, workbench sets, cocktails and soda ash already use the award operation. A refused exchange spends nothing. Workbench inventory refresh follows XP. Charge chemistry only on success. Cape mixes grant cleaning XP only. |
 | Crafting | Seaweed pays on Cooking surfaces and Firemaking fires at tick two without XP. Both furnace inputs use one glass recipe. Glass and bucket commit together at tick two before XP. Leather spends studs or Kebbit claws with the base item. Sewing uses a one-in-six thread roll and four ticks. Tanning closes only on success. |
-| Cooking | Cook and item use share a four-tick payment. Burns spend one raw without XP. Cake returns the tin on either outcome. Churn locks the source per cycle, returns a bucket only for milk and pays the XP difference after any of six exchanges. No pinned churn handler was found. Combinations select live alternatives with their containers. Garnish returns the shaker before or after heating. [Wine](content/skills/cooking/wine_creation.py) commits backpack and bank separately before rounding XP. |
+| Cooking | Cook and item use share a four-tick payment. Burns spend one raw without XP. Cake returns the tin on either outcome. Churn locks the source per cycle, returns a bucket only for milk and pays the XP difference after any of six exchanges. No pinned churn handler was found. Combinations select live alternatives with their containers. Garnish returns the shaker before or after heating. [Wine](../../content/skills/cooking/wine_creation.py) commits backpack and bank separately before rounding XP. |
 | Prayer | Burial and scattering pay the clicked slot and share a one-tick server delay that survives a failed refresh. Altars accept only bones and require an exchange or a live Chaos save before effects and XP, immediately and every four ticks. Slime pays immediately and every three stationary ticks. Only paid fills animate. Missing buckets end repeats silently. |
 | Ectofuntus | Grinding pays bone at load and pot at collection. Refusal allows retry. Stale recipes release the loader. Worship follows recipe order and pot XP, once per tick, returning both empties before effects, XP and credit. Preserve refused claims and clear paid credit before refresh to prevent replay. |
 | Smithing and Fletching | Recheck ore and ring at payment. Failed iron consumes ore once without a bar or XP. Keep batch cost and yield together, including six-unit ogre ammo and live partial sets. |
@@ -147,7 +152,7 @@ Review each skill end to end after S and A. Check content rules, integration and
 
 ## C. Gathering, timed resources and interactions
 
-- [ ] **C1. Mining** — Compare Woodcutting and Fishing. Start at MiningPlugin and GatheringLocPlugin. Check [tool selection](api/skills/gathering_tools.py) and [success rates](api/skills/success_rate.py). Verify pickaxe eligibility, boosts, success rolls, competing miners, depletion, respawn and side drops. Compare Mining and MiningSideDropsScript.
+- [ ] **C1. Mining** — Compare Woodcutting and Fishing. Start at MiningPlugin and GatheringLocPlugin. Check [tool selection](../../api/skills/gathering_tools.py) and [success rates](../../api/skills/success_rate.py). Verify pickaxe eligibility, boosts, success rolls, competing miners, depletion, respawn and side drops. Compare Mining and MiningSideDropsScript.
 - [ ] **C2. Woodcutting** — Compare Mining timers and rewards. Test two cutters, first swing, tree replacement, interruption, axe selection and restoration. Check TreeCutting and WoodcuttingRates. Retain tree-specific depletion rules.
 - [ ] **C3. Fishing** — Compare `_fish`, `_attempt_catch` and `_catch` with scenery gathering and Hunter. Test moving spots, NPC slot reuse, bait depletion, full inventory and catch selection. Compare [Fishing] and [FishingCatchLogic].
 - [ ] **C4. Hunter** — Compare stationary trap laying with Firemaking and anchored builds with Construction. Trace trap ownership, movement, expiry, catches and logout. Explain which work intentionally survives movement.
@@ -162,14 +167,16 @@ Review each skill end to end after S and A. Check content rules, integration and
 - [ ] **D3. Magic** — Compare alchemy, enchantment, offerings, item and scenery targets, teleport prompts and combat casting. Follow rune payment, charges, XP, delayed effects and target identity. Distinguish cast, arrival and impact. Check DarkLureSpell where applicable.
 - [ ] **D4. Slayer** — Compare slayer.py with dialogue, persistence, NPC death hooks and item effects. Verify assignment, cancellation, task credit, streaks, unlocks and reconnect. Compare SlayerTaskChoiceScript and bracelet scripts.
 - [ ] **D5. Construction** — Compare construction.py and rooms with the Sailing workbench, Smithing and Crafting. Trace tools, material totals, build selection, delayed edits, room identity, removal and house teardown. Preserve valid pending work and reject stale selections.
-- [ ] **D6. Sailing** — Review shipyard and workbench first, then boarding, cargo, helm, charting and task rewards. Compare shared construction and inventory operations, world versus deck positions, owner and guest effects, dock changes and logout. Track separate responsibilities under this entry.
-  - [x] **Dock departure.** [Boarding](api/sailing/boarding.py) keeps the public hull and [boat movement](api/sailing/boat_manager.py) brakes it against the normal collision map. This deliberately departs from the owner-only assumption in [TSPS](https://github.com/RSPSApp/tsps/blob/211e4ebda799d470b9d65b3c060da0710523482b/server/src/main/typescript/elvarg/game/content/sailing/Sailing.ts#L344-L353). [Boarding tests](tests/test_sailing_boarding.py) check both observers, reboarding at the saved position and private forced exits.
+- [ ] **D6. Sailing** — Review shipyard and workbench first, then boarding, cargo, helm, charting and task rewards. Compare shared construction and inventory operations, world versus deck positions, owner and guest effects, dock changes and logout. This entry owns the cross-skill review. The [sailing plan](sailing.md) owns feature delivery.
+  - [x] **Dock departure.** [Boarding](../../api/sailing/boarding.py) keeps the public hull and [boat movement](../../api/sailing/boat_manager.py) brakes it against the normal collision map. This deliberately departs from the owner-only assumption in [TSPS](https://github.com/RSPSApp/tsps/blob/211e4ebda799d470b9d65b3c060da0710523482b/server/src/main/typescript/elvarg/game/content/sailing/Sailing.ts#L344-L353). [Boarding tests](../../tests/test_sailing_boarding.py) check both observers, reboarding at the saved position and private forced exits.
 
 The pinned tree has no matching skill module for Agility, Construction, Hunter or Sailing. Use S6–S8 and S11 for equivalent operations. Verify any script found elsewhere before claiming gameplay parity. Keep Python-specific behaviour where no equivalent exists.
 
 ## E. Combat stats outside the skill folders
 
-Use S13 and S14 to follow the same hit from attack selection to landing and death. Check these splits in [stats](api/stats/stats.py) against [PlayerAttackManager].
+[Combat migration](combat.md) owns special payment and registration. This review owns XP and kill credit.
+
+Use S13 and S14 to follow the same hit from attack selection to landing and death. Check these splits in [stats](../../api/stats/stats.py) against [PlayerAttackManager].
 
 - [ ] **E1. Attack** — Verify accurate and shared-style XP, eligible damage and rounding.
 - [ ] **E2. Strength** — Verify aggressive and shared-style splits, special hits and zero damage.

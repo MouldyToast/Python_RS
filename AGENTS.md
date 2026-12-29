@@ -1,11 +1,10 @@
 # Python_RS agent instructions
 
-Read this guide and the roadmap for the requested task. Use the
-[skills roadmap](Python_RS-Skills-Refactor.md) for skills and their shared
-API or engine changes. Use the [WebGL scene plan](docs/Python_RS-WebGL-Scene-Performance-Plan.md)
-for rendering architecture and performance. For other work use the relevant
-feature guide and the requested scope. Documentation and review do not
-start implementation.
+Read this guide and the [documentation index](docs/README.md) first. Identify the plan,
+references, evidence and component READMEs for the requested responsibility.
+Read those documents in full before editing. Unrelated plans can stay closed.
+Respect the requested scope. Review and documentation work never start a
+checkpoint, change application files or imply implementation acceptance.
 
 ## One responsibility per session
 
@@ -55,7 +54,25 @@ duplicate code and registrations in this item. Keep gameplay choices in
 content. Retain distinct mechanisms when concrete behaviour requires them.
 Verify the affected gameplay paths and search again for bypasses.
 
-## Roadmap maintenance
+## Documentation maintenance
+
+- Keep project rules here and launch instructions in the root README.
+  Keep the index current whenever a document moves, appears or retires.
+- Give each implementation responsibility one status owner under `docs/plans/`.
+  Standalone manual checks can stay with their evidence when no plan owns them.
+  Link related plans to that owner. Reassess prose as well as checkboxes
+  when work changes, completes, is discovered or is superseded.
+- Update `docs/reference/` and component READMEs with the live callers,
+  state lifetime, protocol and reference differences when behaviour changes.
+  Link limitations to the plan. Keep continuation instructions out of references.
+- Preserve reproducible controls in `docs/evidence/` or small fixtures in the
+  relevant reference. Separate observed results, automated coverage, manual
+  checks and explicit owner decisions. Never infer hardware sign-off.
+- Retire finished plans after transferring durable knowledge and evidence.
+  Replace handovers in place. Verify affected paths, symbols, links, heading
+  anchors, the index and the complete diff before publication.
+
+### Checkpoint upkeep
 
 Keep one current checkpoint in the selected roadmap.
 Before every push that updates the roadmap, review the whole handover.
@@ -112,7 +129,11 @@ lookup order even where the original notes start with `direct/`.
    `input/injected-client-1.13.10.jar`.
 3. For revision comparisons use `named/changes.tsv` as leads and check
    both builds. Reserve matcher inputs, work files and rebuild tools for
-   regeneration or upgrade work. See the [upgrade notes](web/README.md#updating-the-cache-snapshot).
+   regeneration or upgrade work. See the [upgrade notes](docs/reference/revision-upgrade.md).
+   Use the archive handoff when present. In the full package the original
+   descriptor is inside `raw r243`. The separate descriptor is cleaned.
+   Check arithmetic and units against injected bytecode even for high-confidence
+   names. A successful rename check only compares with the cleaned snapshot.
 
 - The verified client governs scene state, models, animation, camera,
   visibility, world views, interaction and execution order. Use packed

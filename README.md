@@ -2,17 +2,32 @@
 
 © 2026 MouldyToast. The [BSD 2-Clause License](LICENSE) applies to original Python_RS code. See [third-party credits and licences](#third-party-credits-and-licences) for other components.
 
-## Server keys on the experimental Python branch
+Python_RS is a Python game server for revision 243, with native connections
+through RSProx and a local WebGL2 client. Both use OpenRS2 cache 2796 and
+the same server for movement, combat, skills and saved characters. Browser
+coverage varies by interface and gameplay path. See the [documentation index](docs/README.md)
+for supported routes, limitations and verification.
 
-Each checkout keeps its server files in `rsprox-py/` beside `config.py`, regardless of the launch directory. On startup the server loads an existing unencrypted PKCS #1 or PKCS #8 `key.pem` there, or generates a new PKCS #8 key if absent. It writes the matching public modulus to `rsprox-py/modulus.txt`. Keep the private key out of Git.
+## Run locally
 
-The server no longer searches the old home-directory location. A fresh checkout generates its own key. Update any external proxy or client that uses a fixed modulus. Replace any key that was previously committed. The integrated WebGL client receives the modulus automatically.
+Use Python 3.12 or newer from the repository root. Keep the bundled definitions
+and `data/osrs-dumps` in place. For browser play, install the WebSocket dependency
+in the interpreter you will launch.
 
-Free-threaded Python can run independent RSA operations in parallel. The same code works serially when the GIL is enabled. This implementation uses input blinding and verifies the result of each private operation. Python integer arithmetic has variable timing, and this experimental implementation has not been independently reviewed for side-channel resistance.
+```sh
+python -m pip install "websockets>=15,<17"
+python start.py
+```
+
+Open [localhost:8080](http://localhost:8080) in a WebGL2 browser. The equivalent
+command is `python -m web`. See [browser options](web/README.md#run-locally)
+for ports, free-threaded Windows setup and offline exports.
+
+For a native connection run `python main.py` instead and select the
+`rsprox-py` target in RSProx. The native server binds to `0.0.0.0:43594`.
+Keep the two launchers separate as they use the same game port.
 
 ## Game cache
-
-Run `python start.py` or `python -m web` for [WebGL](web/README.md). Run `python main.py` for the native server with RSProx.
 
 On first launch, Python_RS downloads the configured OpenRS2 disk archive, extracts it into temporary storage and validates it before installing it in `cache/`. Subsequent launches validate the local files without contacting OpenRS2. Git ignores the packed files.
 
@@ -20,76 +35,23 @@ Pass `--cache PATH` to use an existing directory without downloading or changing
 
 For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(CACHE_DOWNLOAD_URL)"` to see the download link. Copy the extracted `main_file_cache.dat2` and `main_file_cache.idx*` files directly into `cache/`.
 
-[web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](web/README.md#updating-the-cache-snapshot) when changing revisions.
+[web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](docs/reference/revision-upgrade.md) when changing revisions.
 
-## WebGL scene architecture
+## Server keys
 
-The [WebGL scene performance plan](docs/Python_RS-WebGL-Scene-Performance-Plan.md)
-guides the browser port. RuneLite rev243 defines client behaviour and
-RuneLite GPU 1.13.10 defines the active rendering path. OpenRS2 cache 2796
-provides game data. Use TSPS for browser implementation techniques and
-matched Python_RS measurements for acceptance. The plan tracks the
-[house verification still required](docs/Python_RS-Stage-3-Evidence.md#windows-and-in-game-checks-still-open)
-and distinguishes it from renderer checks.
+Each checkout keeps its server files in `rsprox-py/` beside `config.py`, regardless of the launch directory. On startup the server loads an existing unencrypted PKCS #1 or PKCS #8 `key.pem` there, or generates a new PKCS #8 key if absent. It writes the matching public modulus to `rsprox-py/modulus.txt`. Keep the private key out of Git.
 
-For client research, start with the readable Java in `named/src/` inside
-`r243.zip`. Follow the [client reference guide](AGENTS.md#client-and-rendering-references)
-to check mappings and original behaviour. Running Python_RS does not require this archive.
+The server no longer searches the old home-directory location. A fresh checkout generates its own key. Update any external proxy or client that uses a fixed modulus. Replace any key that was previously committed. The integrated WebGL client receives the modulus automatically.
 
-See [players and NPCs](docs/Python_RS-WebGL-Actor-Rendering.md) for
-equipment, animation, combat overlays and the unresolved low-pitch raft
-comparison. See [minimap, sailing and camera](docs/Python_RS-Minimap.md)
-for steering, deck visibility, zoom and input limitations. The browser
-uses WebGL2. Hardware comparisons remain open for the cases listed there.
+Free-threaded Python can run independent RSA operations in parallel. The same code works serially when the GIL is enabled. This implementation uses input blinding and verifies the result of each private operation. Python integer arithmetic has variable timing, and this experimental implementation has not been independently reviewed for side-channel resistance.
 
-See [WebGL interfaces and input](docs/Python_RS-WebGL-Interfaces.md) for
-Welcome, gameframe tabs, chat, banking, the world map and remaining browser gaps.
+## Diagnostics
 
-## Static world startup
-
-For normal WebGL startup on Windows with free-threaded CPython 3.15 installed, run the following from the repository root. `start.py` calls the same launcher as `python -m web`.
-
-```powershell
-py -V:3.15t start.py
-```
-
-Both server launchers prepare the revision-243 world before accepting players. One coordinator reads the cache and publishes results in archive order. All terrain finishes before scenery. The cursor decoder produces temporary per-square placements. The loader retains packed scenery and collision, plus water bitsets. Instances copy prepared zones locally. Gameplay rebuilds should never load static maps.
-
-With the GIL disabled and at least two logical CPUs available to the process, Python_RS uses up to four preparation threads. It uses sequential loading if the GIL is enabled or CPU capacity is unknown or limited to one. All preparation threads exit before gameplay.
-
-Leave `PYTHON_RS_WORLD_WORKERS` unset for automatic selection. To override it, set an integer from `0` to `64` before launch. Zero forces sequential preparation. Positive values request that many threads even with the GIL enabled. Invalid values stop startup. The startup log shows the effective count and its source, for example `Static world preparation workers=4 source=automatic`.
-
-For example, set `$env:PYTHON_RS_WORLD_WORKERS = '6'` in PowerShell before launch to try six threads on a higher-capacity machine. Use `Remove-Item Env:PYTHON_RS_WORLD_WORKERS` to return to automatic selection.
-
-The WebGL launcher's `--asset-workers` option controls a separate pool for browser asset delivery (default 2). Changing it leaves server world preparation unchanged. Browser-side workers also build rendering assets on demand.
-
-### Verify startup and gameplay
-
-Run the desired command from the repository root with an existing cache. Each prints the path to its report under `rsprox-py/logs`. Normal startup runs without profiling.
-
-| Purpose | Windows command |
-|---|---|
-| Sequential world preparation, coverage and checksums | `py -V:3.15t gc_probe.py world --cache cache` |
-| World preparation with four threads | `py -V:3.15t gc_probe.py world --cache cache --workers 4` |
-| Consolidated worker comparison | `py -V:3.15t gc_probe.py world --cache cache --compare-workers` |
-| Five repeats of collision and routing workloads after preparation | `py -V:3.15t gc_probe.py world --cache cache --collision-runs 5` |
-| WebGL browser scene baseline | `py -V:3.15t browser_probe.py` |
-| Server timing during WebGL gameplay | `py -V:3.15t gc_probe.py web --cache cache` |
-| Native server gameplay | `py -V:3.15t gc_probe.py main --cache cache` |
-
-Offline world runs use their own worker counts. The [worker comparison](gc_probe.py) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
-
-For the [Windows browser route](docs/Python_RS-WebGL-Scene-Performance-Plan.md#windows-browser-route), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Upload the printed `browser-scene-*-compact.json` for review and keep the matching `*-full.json.gz` locally. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
-
-Both `gc_probe.py` gameplay modes use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
-
-### Outstanding static world checks
-
-Server startup through Stage 7E and the automatic four-worker cap were accepted. The following manual checks remain open. Use the gameplay probes above on the original routes with normal worker selection. Keep server build-area timings separate from login preparation, instance creation and browser draw times.
-
-- [ ] Repeat the original cold visits and warm returns. The first-visit targets are below 100 ms for the two 12-decode controls (ticks 41 and 48, originally 286.05 and 248.29 ms) and below 50 ms for the nine-decode control (tick 84, originally 109.16 ms). Preserve warm performance (tick 67, 0.28 ms). Use the original routes to identify visits even when tick numbers change. Check login, boundary walking and teleports.
-- [ ] Time instance creation, rebuild and reclamation separately. The old 0.81 ms at tick 91 covered rebuild only. Check rotation, entry, exit, teardown, slot reuse, re-entry and correct collision and scenery after reuse. Use the remaining true copies for rotation and slot checks after encounter migration.
-- [ ] Exercise sailing, construction, doors, gates, stairs, bridges, water, roofs, routefinding, projectile blocking, overlapping actors, NPC behaviour, combat and simultaneous transitions. Confirm every cumulative static-map counter above stays at zero throughout gameplay.
+[Server startup and gameplay probes](docs/evidence/server-startup.md) cover
+automatic world preparation, overrides, checksums and tick timing.
+Use `python browser_probe.py` for the [Windows browser route](docs/plans/webgl-scene.md#windows-browser-route).
+For client research follow [AGENTS.md](AGENTS.md#client-and-rendering-references).
+Running the server does not require a deobfuscated client.
 
 ## Third-party credits and licences
 

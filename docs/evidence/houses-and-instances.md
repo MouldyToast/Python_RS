@@ -1,8 +1,15 @@
-# Stage 3 · House scenes and final checks
+# House scenes and instance verification
 
-28 December 2026 · Revision 243 · Extracted cache 2796
+Revision 243 · cache 2796 · measurements from 28 December 2026
 
-**Decision.** The Linux results below cover implementation and regression checks. Stage 3 remains open for owner review and matched Windows measurements. Stage 2E acceptance applies to [0aad93e](https://github.com/MouldyToast/Python_RS/commit/0aad93e21efc0035114b23048f81a3512a59b213). The [acceptance note](https://github.com/MouldyToast/Python_RS/commit/a9c562c057c8acd9e5c59b696d2a6b60903860f2) adds no timing evidence.
+**Instance Stage 3 accepted by the owner on 29 December 2026.** The
+[house implementation](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
+identifies the change under review. The decision did not specify a separate
+tested SHA or supply Windows traces. Preserve the [remaining comparisons](#windows-and-in-game-checks-still-open).
+See the [original test and file review](https://github.com/MouldyToast/Python_RS/blob/ee82339a5e7a22feb12d48e907de097adc3f0f52/docs/Python_RS-Stage-3-Evidence.md#file-review)
+for the historical change inventory. The [scene plan](../plans/webgl-scene.md) has its own stage numbers.
+
+Stage 2E acceptance applies to [0aad93e](https://github.com/MouldyToast/Python_RS/commit/0aad93e21efc0035114b23048f81a3512a59b213). The [acceptance note](https://github.com/MouldyToast/Python_RS/commit/a9c562c057c8acd9e5c59b696d2a6b60903860f2) adds no timing evidence.
 
 ## Inputs and references
 
@@ -14,14 +21,14 @@
 
 | Route | Current owner and result |
 |---|---|
-| Portal, teleport, options and room dialogue | [ConstructionPlugin](../content/skills/construction/construction.py) maps saved coordinates into a centred yard. The owner keeps the current allocation during temporary edits. A new allocation version forces one packet after a committed change even if the allocator reuses the slot. The friend portal still gives its explicit unsupported message. Two simultaneous owners have separate allocations. |
-| Layout, doors and collision | [InstanceRegionManager](../api/instances/instance_region.py) allocates a 13 by 13 zone root. Basement and grass, blocked upper blanks, style bank, source level, room rotations and roofs are resolved before publication. Only masked terrain is shared during composition. Each destination gets independent storage. Merge preserves cross-zone wall flags. Rotated live locs regenerate directional clipping. Furniture and windows replace template hotspots, then normal mode strips the remaining hotspots and places doors. Door settings remove displaced leaves before placing the new pairs. Both settings and physical clicks use live zone edits. |
+| Portal, teleport, options and room dialogue | [ConstructionPlugin](../../content/skills/construction/construction.py) maps saved coordinates into a centred yard. The owner keeps the current allocation during temporary edits. A new allocation version forces one packet after a committed change even if the allocator reuses the slot. The friend portal still gives its explicit unsupported message. Two simultaneous owners have separate allocations. |
+| Layout, doors and collision | [InstanceRegionManager](../../api/instances/instance_region.py) allocates a 13 by 13 zone root. Basement and grass, blocked upper blanks, style bank, source level, room rotations and roofs are resolved before publication. Only masked terrain is shared during composition. Each destination gets independent storage. Merge preserves cross-zone wall flags. Rotated live locs regenerate directional clipping. Furniture and windows replace template hotspots, then normal mode strips the remaining hotspots and places doors. Door settings remove displaced leaves before placing the new pairs. Both settings and physical clicks use live zone edits. |
 | Preview and cancellation | [TSPS previewObjects](https://github.com/RSPSApp/tsps/blob/974b0710b06d2f1afd76b15a9f2025fc6f7ddf55/server/plugins/skills/construction/Instance.Construction.js#L668) sends temporary hotspots and edge-facing preview walls. Python uses per-viewer loc additions and matching removals. A live screenshot exposed 64 solid dungeon filler models hiding the furniture. The owner now receives temporary shape-10 removals on plane zero. Cancellation resets the affected 8 × 8 zone and replays persistent scenery and items. Verified visible furniture on preview and restored filler after cancellation. Removed the plane-zero zone swap, temporary collision changes and forced build-centre invalidation. Dialogue cleanup also runs on interruption. The committed room and its clipping become visible in the same server turn. |
-| Wire and replay | [PlayerBuildAreaProcessor](../engine/process/player_build_area_processor.py) pins both centre zones to `(allocationBase + 52) >> 3`. [Revision 243](../net/rebuild_r243.py) writes the native reload flag, centre, unique map count and plane/X/Z bits. The relay passes them to [ServerBinaryDecoder](../web/network/packet/ServerBinaryDecoder.js) and [OsrsClient](../web/game/OsrsClient.js). No TSPS key suffix is appended. Rebuild clears visibility before NPC and zone replay. The browser waits for the delivered allocation before closing its loading overlay. Exit invalidates the root, frees the zone and loc indexes and returns to ordinary delivery. |
-| Full build | [TSPS instance.ts](https://github.com/RSPSApp/tsps/blob/974b0710b06d2f1afd76b15a9f2025fc6f7ddf55/client/render/render/instance.ts#L237) and [SdMapDataLoader](https://github.com/RSPSApp/tsps/blob/974b0710b06d2f1afd76b15a9f2025fc6f7ddf55/client/render/loader/SdMapDataLoader.ts) informed the single owner. [RenderDataWorker](../web/game/worker/RenderDataWorker.js) runs SceneBuilder, projects the full indexed terrain, locs, textures, animation tracks, collision, heights, picks and minimap. [instance.js](../web/render/render/instance.js) passes one product through the existing frame upload queue. Old buffers stay live until swap. New identities abort earlier ones. A same-template result can make progress until a later sequence has actually applied. |
+| Wire and replay | [PlayerBuildAreaProcessor](../../engine/process/player_build_area_processor.py) pins both centre zones to `(allocationBase + 52) >> 3`. [Revision 243](../../net/rebuild_r243.py) writes the native reload flag, centre, unique map count and plane/X/Z bits. The relay passes them to [ServerBinaryDecoder](../../web/network/packet/ServerBinaryDecoder.js) and [OsrsClient](../../web/game/OsrsClient.js). No TSPS key suffix is appended. Rebuild clears visibility before NPC and zone replay. The browser waits for the delivered allocation before closing its loading overlay. Exit invalidates the root, frees the zone and loc indexes and returns to ordinary delivery. |
+| Full build | [TSPS instance.ts](https://github.com/RSPSApp/tsps/blob/974b0710b06d2f1afd76b15a9f2025fc6f7ddf55/client/render/render/instance.ts#L237) and [SdMapDataLoader](https://github.com/RSPSApp/tsps/blob/974b0710b06d2f1afd76b15a9f2025fc6f7ddf55/client/render/loader/SdMapDataLoader.ts) informed the single owner. [RenderDataWorker](../../web/game/worker/RenderDataWorker.js) runs SceneBuilder, projects the full indexed terrain, locs, textures, animation tracks, collision, heights, picks and minimap. [instance.js](../../web/render/render/instance.js) passes one product through the existing frame upload queue. Old buffers stay live until swap. New identities abort earlier ones. A same-template result can make progress until a later sequence has actually applied. |
 | Frame, movement and interaction | The root origin is `(centreZone - 6) * 8` on each axis. The mesh covers 104 tiles per side with zero padding. Ordinary 64-tile maps still use their six-tile height border. The fixed 32-tile vertex offset is the existing model coordinate convention. Bounds, culling, roof masks, LOD, bridge samples, object surfaces, actors, collision and picking use the owning dimensions. NPCs are rehomed at replacement. The minimap retains its own origin and four layers. |
 | Narrow edits and cancellation | One resident owner can replace just doors or scenery and interaction data. Mixed, missing or pending geometry schedules the 100 ms fallback. Replay already in the initial snapshot is consumed once. Stale replies and queued uploads cannot replace a newer owner. A failed initial load permits retry. Exit cancels timers, releases buffers and clears map references. |
-| Retired and retained callers | Removed `instanceTerrainSquares`, the root serial `installSquare` loop, the per-destination reload helper and `queueTerrainLoad`. [Streaming](../web/render/render/streaming2.js) still handles ordinary cache maps, exported and non-cache terrain. [World entities](../web/render/render/worldEntity.js) still use local sources and prepared deck geometry for transforms, riders, changes and shipyard previews. Only that path needs deck subdivision. The three diagnostic commands keep their explicit copy, free and managed leave roles. |
+| Retired and retained callers | Removed `instanceTerrainSquares`, the root serial `installSquare` loop, the per-destination reload helper and `queueTerrainLoad`. [Streaming](../../web/render/render/streaming2.js) still handles ordinary cache maps, exported and non-cache terrain. [World entities](../../web/render/render/worldEntity.js) still use local sources and prepared deck geometry for transforms, riders, changes and shipyard previews. Only that path needs deck subdivision. The three diagnostic commands keep their explicit copy, free and managed leave roles. |
 | Prior stages | [Stage 2E restoration review](https://github.com/MouldyToast/Python_RS/blob/4aef0648cddac7ee41ec20434e12e4ec4c0994e8/docs/Python_RS-Stage-2E-Evidence.md#stage-2e-restoration-review) still applies. Damage tracking, optional reclamation, deferred initial spawning, timers and NPC replacement remain supported. No retired descriptions, loot multiplier, region metadata, zone constant or region ID helper was reintroduced. No general scenery or door 26624 changes. |
 
 ## Decoded palette
@@ -34,20 +41,15 @@ Decoded the emitted packet with the browser decoder. Independently populated the
 
 Used CPython 3.12.16, Node 24.24.0 and Chromium 149.0.7827.0 with SwiftShader. Both cache variables pointed to the same extracted cache. All integration accounts and price files were temporary. The connected route used the production server, the revision-243 test client and a browser over the normal localhost relay. Test instrumentation wrapped the served modules in memory. The workload used server actions, including direct teleports for floor and encounter transitions. It does not measure human menu time, network latency to a remote server or encounter completion.
 
-### Automated checks
-
-- Focused `python -m tools.verify` passed **709 Python and 124 Node tests** with zero skips. Included construction, magic teleports, zoned allocation and cleanup, encounter scenes, instance menus and scenery, swaps, doors, KBD, Jad, Zulrah, sailing, shipyard and browser actor, NPC, terrain, height, raycasting, held frames, gaps, animation, world entities, minimap and shared scene tests. The first selection used two nonexistent encounter filename patterns. The encounter scene suite and full discovery cover those routes. Fixed a test fixture that treated the collision zone count property as a function.
-- Final `python -m tools.verify --full` with `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` set to the extracted cache passed **545 Node tests** (4.8 s), **2,554 Python discovery tests** (173.2 s) and **one separate live login sequence** (150.9 s). Zero failures, errors or skips. The live run covered first entry, returning Play, Escape, mobile bypass, ordinary travel, scenery, logout and re-entry.
-
 ### Correctness and adjacent routes
 
-- [Construction](../tests/test_construction.py) checks three levels and all four rotations. The tests snapshot all 64 collision values and the template lookup before placement, after placement and on cancellation. No dynamic rebuild on either preview step. Confirmation sends one packet, replaces the allocation, charges once and releases the old indexes. Additional tests cover roof bank selection, stairs, door pairs, interruptions, late selections, logout, visitor refusal and isolated collision storage across seams.
-- [Worker and frame tests](../tests/test_web_instance_terrain.mjs) use the real frame queue with recorded texture releases. They exercise first-load failure, same-template progress, late older results, interrupted upload, immediate re-entry, repeated clear, animated replacements, missing owner and mixed fallback. [Scene tests](../tests/test_web_shared_scene.mjs) include the far edge of the zero-border root. The first full integration run timed out at a test lookup using the retired square key. Updated the live assertions and terrain diagnostic to find the displayed owner and derive local coordinates from its origin. Kept the original deadlines and checks for visible and clickable scenery.
+- [Construction](../../tests/test_construction.py) checks three levels and all four rotations. The tests snapshot all 64 collision values and the template lookup before placement, after placement and on cancellation. No dynamic rebuild on either preview step. Confirmation sends one packet, replaces the allocation, charges once and releases the old indexes. Additional tests cover roof bank selection, stairs, door pairs, interruptions, late selections, logout, visitor refusal and isolated collision storage across seams.
+- [Worker and frame tests](../../tests/test_web_instance_terrain.mjs) use the real frame queue with recorded texture releases. They exercise first-load failure, same-template progress, late older results, interrupted upload, immediate re-entry, repeated clear, animated replacements, missing owner and mixed fallback. [Scene tests](../../tests/test_web_shared_scene.mjs) include the far edge of the zero-border root. The live assertions and terrain diagnostic derive local coordinates from the displayed owner’s origin.
 - In the two-account run the native and WebGL owners received different house allocations. Native entry used opcode 99 with 1,268 payload bytes. The WebGL player’s door action followed by hidden, open and closed settings produced four individual door updates. Tracked scene bytes returned to 43,826,312. The sampled screen grid gave 63 tile hits in each of nine views. The subsequent separate dungeon visual check caught and corrected the filler issue described above.
 - Re-entered a house and went directly into Vorkath. Returned to public terrain after each encounter. The two simultaneous sessions entered independent Vorkath, KBD, Fight Caves, Zulrah and Tombs of Amascut areas. Each used ordinary terrain, no identity copies, no native opcode 99 and no browser template jobs. Checked Nexus, Crondis, Zebak, Scabaras, Kephri, Het, Akkha, Apmeken, Ba-Ba, Wardens 1 and 2, and Tomb. Used the managed leave handler after each route. These observations cover scene ownership and delivery. Combat, rewards, recovery, shared party behaviour and failure branches rely on the regression suites.
 - Repeated `::inst 9033 0` and `::instfree` twice. The explicit diagnostic copy still used a 300-byte dynamic payload. Both players boarded the same raft, entity 1024 anchored at (3053,3193,0). The first browser click at (485,370) picked (6435,35) and moved the player there from (6435,36). Both ride references cleared on departure and the owner returned to (3050,3193). Deck worker jobs remain separate from the root counts. Moving transforms, deck edits, shipyard previews and static ships have automated fixture coverage.
 
-The cache-backed terrain profiler found two additional problems. At exit the public map could be ready before the next draw restored the lookup used by picking. Teardown now points the map manager at ordinary terrain immediately. A cold login at (6436,36) also failed when the cache supplied only a texture ID. Both worker paths now use the existing lazy pixel fetch and mip chain builder. The [worker regression](../tests/test_web_shared_scene.mjs) transfers both mip levels of an initially unloaded test texture.
+The cache-backed terrain profiler found two additional problems. At exit the public map could be ready before the next draw restored the lookup used by picking. Teardown now points the map manager at ordinary terrain immediately. A cold login at (6436,36) also failed when the cache supplied only a texture ID. Both worker paths now use the existing lazy pixel fetch and mip chain builder. The [worker regression](../../tests/test_web_shared_scene.mjs) transfers both mip levels of an initially unloaded test texture.
 
 Ran `python -m tools.profile_terrain_draw` against the extracted cache and Chromium. The final pass covered ordinary and rotated tile and loc suppression and restoration, equipment, two different fireplace poses with the same start time after replacement, roof visibility on entry, replacement and re-entry, NPC ownership 12593 → 12593 → unowned → 12593, exit during replacement, a cold template login and exit, 80 Stronghold views and two shoreline checks. The cold scene used the real login UI and a fixture socket.
 
@@ -216,66 +218,8 @@ The single-scene requirement is verified on these Linux house routes. The matche
 Run each build from its own clean checkout with **copies** of the same saves and cache 2796. Use [the measurement rules](https://github.com/MouldyToast/Python_RS/blob/4aef0648cddac7ee41ec20434e12e4ec4c0994e8/docs/Python_RS-Instance-Implementation-Plan.md#measure-and-decide) and record the SHA, Edge version, Windows build and CPU/GPU. Match the review PC where available, including CPython 3.15.2 free-threaded with the GIL disabled, 12 logical CPUs, RTX 3060 Ti, High, 240 FPS cap, effective distance 25, DPR 1, four automatic world workers, two asset workers and three browser workers. Use the same window, foreground focus, camera, settings and player equipment throughout.
 
 1. From the repository root run `py -V:3.15t browser_probe.py`. Open the localhost address it prints in Edge. Stop with Ctrl+C after each capture and keep both the full trace and the compact report. For the native server run `py -V:3.15t main.py` with RSProx and use the same account state. Keep native, Edge and Linux results separate.
-2. Use the save described above. Face north at pitch 235, yaw 2004 and zoom 48. Use `::poh enter`, click the closed double door twice, then cycle house options through no doors, open and closed. Verify both leaves, clipping, player presence, floors, portal, furniture and minimap. Select build mode or use `::poh build`. Walk the footprint, cross room boundaries and use stairs on a save with connected floors. From a vacant doorway preview a parlour, rotate clockwise four times, turn back once, cancel, then reopen and build. Repeat in the dungeon and upstairs. Confirm a single charge and that no preview objects or holes survive cancellation. Use `::poh leave`, return immediately and repeat while the replacement is loading. Log out inside and log back in.
+2. Use the save described above. Match the historical north view at pitch 235 and yaw 2004. Record the effective script zoom. The old zoom 48 predates the current land minimum of 128. Keep those series separate and repeat at matched supported zoom. Use `::poh enter`, click the closed double door twice, then cycle house options through no doors, open and closed. Verify both leaves, clipping, player presence, floors, portal, furniture and minimap. Select build mode or use `::poh build`. Walk the footprint, cross room boundaries and use stairs on a save with connected floors. From a vacant doorway preview a parlour, rotate clockwise four times, turn back once, cancel, then reopen and build. Repeat in the dungeon and upstairs. Confirm a single charge and that no preview objects or holes survive cancellation. Use `::poh leave`, return immediately and repeat while the replacement is loading. Log out inside and log back in.
 3. At Port Sarim board the same raft with a second player. Click a neighbouring deck tile as soon as it appears, then turn, move, stop and disembark. Check both players' feet and the dock. Open the shipyard, change the preview twice, cancel and leave. Run `::inst 9033 0`, `::instfree`, then copy another known square at a populated level and free it. Use `::instleave` inside a managed encounter.
 4. Repeat Vorkath climb, wake, combat, death or return at yaws 2004 and 980. Compare the original public source and copied entry with the current private view. Check both KBD levers and paid entry, Fight Caves entry, wave, logout, resume and reward, and both Zulrah boarding paths, phases, death, recovery and exit. Keep another session active to check isolation. Repeat party ToA with a late follower through Nexus, Crondis, Zebak, Scabaras, Kephri, Het, Akkha, Apmeken, Ba-Ba, both Wardens rooms and Tomb. Include retry, reward and departure. Record intentional fades separately.
 5. Test public to private and back on the same tile, between floors, directly from a template to a private area and back to ordinary travel. Walk a map boundary and a bridge. Open, close and reverse scenery changes across the boundary. Include first and returning login, logout and reconnect during a pending load.
 6. Start with five alternating A/B pairs for each condition against both historical controls and the starting tip, plus unchanged A/A repeats. Reset the save after payment. Separate cold, resident and returning-cache visits. Mark input, server transition, packet, worker start and completion, upload, first eligible frame, and first correct interactive frame with player and required NPCs. Count accepted, stale, cancelled and released products separately. Capture early and settled frame and tick distributions, missed refreshes, retained CPU and GPU buffers after repeated exits, eviction counts and any failures. Compare opaque, alpha, actor and effect submissions and GPU time if tails worsen. Exclude disjoint GPU samples. Keep the gate open for unexplained differences.
-
-## File review
-
-Staged changes against the publishing parent, from `git diff --cached --name-status -M` and `git diff --cached --numstat -M`. A indicates an addition and M a modification.
-
-| Group | Files | Added | Removed | Net |
-|---|---:|---:|---:|---:|
-| Production | 26 | +537 | −469 | +68 |
-| Tests | 9 | +320 | −116 | +204 |
-| Diagnostics | 1 | +10 | −8 | +2 |
-| Documentation | 2 | +299 | −7 | +292 |
-| Data | 0 | +0 | −0 | +0 |
-
-<details>
-<summary>Changes by file</summary>
-
-| Status | Path | Added | Removed |
-|---|---|---:|---:|
-| M | `api/instances/instance_region.py` | 14 | 18 |
-| M | `content/skills/construction/construction.py` | 119 | 139 |
-| M | `content/skills/construction/construction_defs.py` | 0 | 5 |
-| M | `docs/Python_RS-Instance-Implementation-Plan.md` | 18 | 7 |
-| A | `docs/Python_RS-Stage-3-Evidence.md` | 281 | 0 |
-| M | `engine/process/player_build_area_processor.py` | 9 | 1 |
-| M | `engine/process/player_zone_update_processor.py` | 6 | 2 |
-| M | `engine/routefinder/collision_map.py` | 22 | 0 |
-| A | `tests/fixtures/instance.mjs` | 23 | 0 |
-| M | `tests/minimap-dot-alignment.test.mjs` | 7 | 13 |
-| M | `tests/test_construction.py` | 126 | 1 |
-| M | `tests/test_instance_region.py` | 19 | 0 |
-| M | `tests/test_magic_content_discovery.py` | 2 | 2 |
-| M | `tests/test_web_instance_terrain.mjs` | 100 | 94 |
-| M | `tests/test_web_scene_raycaster.mjs` | 12 | 0 |
-| M | `tests/test_web_shared_scene.mjs` | 26 | 1 |
-| M | `tests/test_web_welcome_login.py` | 5 | 5 |
-| M | `tools/profile_terrain_draw.py` | 10 | 8 |
-| M | `web/game/MapManager.js` | 4 | 0 |
-| M | `web/game/scene/BridgeHeightSampler.js` | 7 | 4 |
-| M | `web/game/scene/SceneRaycaster.js` | 4 | 2 |
-| M | `web/game/worker/RenderDataWorker.js` | 40 | 11 |
-| M | `web/render/WebGLMapSquare.js` | 3 | 3 |
-| M | `web/render/buffer/SceneBuffer.js` | 24 | 22 |
-| M | `web/render/loader/FarScene.js` | 2 | 1 |
-| M | `web/render/loader/HdTerrainGaps.js` | 11 | 9 |
-| M | `web/render/loader/SdMapDataLoader.js` | 123 | 81 |
-| M | `web/render/loader/SdMapLoaderInput.js` | 1 | 1 |
-| M | `web/render/loc/SceneLocs.js` | 4 | 3 |
-| M | `web/render/render/collision.js` | 1 | 1 |
-| M | `web/render/render/draw2.js` | 4 | 3 |
-| M | `web/render/render/draw3.js` | 5 | 1 |
-| M | `web/render/render/instance.js` | 94 | 93 |
-| M | `web/render/render/streaming2.js` | 3 | 9 |
-| M | `web/render/render/terrain/pick.js` | 5 | 4 |
-| M | `web/rs/scene/ObjSurfaceHeights.js` | 8 | 6 |
-| M | `web/rs/scene/SceneBuilder.js` | 2 | 3 |
-| M | `web/scene.js` | 22 | 47 |
-
-</details>
