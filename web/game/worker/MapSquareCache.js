@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 64; // Floor decorations fitted to the rendered tile faces.
+const TERRAIN_FORMAT = 65; // Shaped terrain now retains its triangle layout in the height texture.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 13;
+const CACHE_FORMAT = 14;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
 const terrainPrefix = `terrain:${gameCache.revision}:${gameCache.cache}:v${TERRAIN_FORMAT}:`;
 // Separate namespace. Legacy terrain records require an already decoded source.

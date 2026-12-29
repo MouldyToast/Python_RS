@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CameraPlugin } from "../web/game/plugins/camera/CameraPlugin.js";
+import { RuneLite } from "../web/runelite/client/RuneLite.js";
+import { CLIENT_TOKEN } from "../web/runelite/client/plugins/PluginInjector.js";
+import { CORE_PLUGINS } from "../web/runelite/client/plugins/index.js";
 import { CameraViewport, cameraDistance, viewportRect } from "../web/game/CameraViewport.js";
 import { projectOverlay } from "../web/ui/devoverlay/Overlay.js";
 import { Frustum } from "../web/game/Frustum.js";
-import { cameraView } from "../web/camera.js";
+import { cameraView, installOrbit } from "../web/camera.js";
 import { screenToRay } from "../web/render/render/interact/menu2.js";
 import { OsrsClient } from "../web/game/OsrsClient.js";
 import { Cs2Vm } from "../web/rs/cs2/Cs2Vm.js";
@@ -94,4 +98,64 @@ test("the viewport listener receives wheel input only below unblocked widgets", 
     assert.deepEqual(wheel(widget, panel).listeners, []);
     panel.onScroll = [100];
     assert.deepEqual(wheel(widget, panel).listeners.map(l => l.widget), [panel]);
+});
+
+
+test("the orbit reads back 14-bit pitch, and forcing an angle uses the same units", () => {
+    const controls = installOrbit(new EventTarget(), () => {});
+    assert.deepEqual(controls.getCameraAngles(), {pitch: 244, yaw: 256});
+    // The distance calculation rounds in 11 bits. CS2 shifts the 14-bit result.
+    controls.orbit.pitch = 244.75 * Math.PI / 1024;
+    assert.equal(controls.getCameraAngles().pitch, 244);
+    assert.equal(cameraDistance(controls.orbit.pitch, 256) * 128, 1335);
+    for (const [requested, expected] of [[0,128], [128,128], [225,225], [310,310], [383,383], [512,383]]) {
+        controls.setCameraAngles(requested, 1536);
+        assert.deepEqual(controls.getCameraAngles(), {pitch:expected, yaw:1536});
+        assert.ok(Math.abs(controls.orbit.pitch - expected * Math.PI / 1024) < 1e-7);
+    }
+    controls.setPitchRelaxed(true);
+    controls.setCameraAngles(0, 0);
+    assert.equal(controls.orbit.pitch, Math.fround(Math.PI / 8192));
+    controls.setCameraAngles(521, 1024);
+    assert.equal(controls.getCameraAngles().pitch, 520);
+    controls.setPitchRelaxed(false);
+    assert.deepEqual(controls.getCameraAngles(), {pitch:383, yaw:1024});
+    controls.dispose();
+});
+
+test("middle drag, plugin changes and disposal keep one requested pitch", async () => {
+    assert.ok(CORE_PLUGINS.includes(CameraPlugin));
+    const canvas = new EventTarget();
+    canvas.setPointerCapture = id => { canvas.captured = id; };
+    const controls = installOrbit(canvas, () => {});
+    const client = {renderer: controls};
+    const {configManager, pluginManager} = new RuneLite(client);
+    pluginManager.getInjector().provide(CLIENT_TOKEN, client);
+    pluginManager.loadCorePlugins([CameraPlugin]);
+    await new Promise(setImmediate);
+    const pointer = (type, clientY, pointerId = 1) =>
+        canvas.dispatchEvent(Object.assign(new Event(type), {button: 1, pointerId, clientX: 10, clientY}));
+    const pitch = () => controls.getCameraAngles().pitch;
+    pointer("pointerdown", 500);
+    assert.equal(canvas.captured, 1);
+    pointer("pointermove", 0, 2);
+    assert.equal(pitch(), 244);
+    pointer("pointermove", 0);
+    assert.equal(pitch(), 128);
+    pointer("pointermove", 10);
+    assert.equal(pitch(), 138);
+    pointer("pointermove", 500);
+    assert.equal(pitch(), 383);
+    configManager.setConfiguration("zoom", "relaxCameraPitch", "true");
+    pointer("pointermove", 750);
+    assert.equal(pitch(), 520);
+    await pluginManager.setPluginEnabled(CameraPlugin, false);
+    assert.equal(pitch(), 383);
+    pointer("lostpointercapture", 750);
+    pointer("pointermove", 0);
+    assert.equal(pitch(), 383);
+    controls.dispose();
+    pointer("pointerdown", 500);
+    pointer("pointermove", 0);
+    assert.equal(pitch(), 383);
 });

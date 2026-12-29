@@ -93,7 +93,8 @@ export class LocType {
                 if (string) b.readString();
                 else b.offset += 4;
             }
-        } else if ([69, 91, 95, 96].includes(op)) b.offset++;
+        } else if (op === 96) this.thickness = b.readUnsignedByte();
+        else if ([69, 91, 95].includes(op)) b.offset++;
         else if (op === 68) this.mapSceneId = b.readUnsignedShort();
         else if (op === 82) this.mapFunctionId = b.readUnsignedShort();
         else if ([61, 200].includes(op)) b.offset += 2;

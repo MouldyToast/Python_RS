@@ -30,10 +30,12 @@ export class WebGLOsrsRenderer extends GameRenderer {
     playerPosUni = new Float32Array(2);
     followCamFocalXSub = 0;
     followCamFocalZSub = 0;
+    cameraPitchPressure = 0;
     followCamFocalLastClientCycle = -1;
     followCamFocalInitialized = false;
 
     resetFollowFocal() {
+        this.cameraPitchPressure = 0;
         this.followCamFocalInitialized = false;
         this.followCamFocalLastClientCycle = -1;
     }

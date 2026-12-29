@@ -93,6 +93,15 @@ export function viewportRect(v, width, height) {
     return {x, y, width: Math.round((v.x + v.width) * sx) - x, height: Math.round((v.y + v.height) * sy) - y};
 }
 
+// client.oe/zu and vg.ae. Distance rounds independently in client.et.
+export function pitchRadians(units) {
+    return Math.fround(units * Math.fround(Math.PI / 8192));
+}
+
+export function pitchAngle(radians) {
+    return (Math.round(Math.fround(Math.fround(radians) * Math.fround(2607.5945))) & 16383) >> 3;
+}
+
 export function cameraDistance(pitch, zoom) {
     // client.et reads the rendered pitch here, independently of CAM_GETANGLE_XA.
     const angle = Math.round(Math.fround(Math.fround(pitch) * Math.fround(325.9493))) & 2047;

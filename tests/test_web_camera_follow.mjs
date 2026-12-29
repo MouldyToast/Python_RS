@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { followPitch, terrainRise } from "../web/render/CameraPitchFloor.js";
+import { WebGLOsrsRenderer } from "../web/render/WebGLOsrsRenderer.js";
 import { easeFollowFocal } from "../web/render/FollowFocal.js";
 import { HEIGHT_MAP_SIZE as size, SCENE_BORDER_SIZE as border } from "../web/render/loader/SdMapDataLoader.js";
-import { HEIGHT_MAP_LAYERS, TILE_SURFACE_PLAIN } from "../web/game/scene/TileSurface.js";
+import { HEIGHT_MAP_LAYERS, TILE_SURFACE_PLAIN, getTileSurfaceKind } from "../web/game/scene/TileSurface.js";
 import { resolveCameraFocusHeight, cameraFocusHeight, updateCameraFollow } from "../web/render/render/camera2.js";
 import { playerFootprint } from "../web/game/scene/ActorFootprint.js";
 import { cameraView } from "../web/camera.js";
+import { computeRoofPlaneLimit } from "../web/game/roof/RoofVisibility.js";
+import { cameraDistance, pitchAngle } from "../web/game/CameraViewport.js";
 import { INSTANCE_SIZE } from "../web/common/instance/InstanceTypes.js";
 
 const viewport = {width: 334, height: 334, scale: 256, zoom: 256};
@@ -72,8 +76,9 @@ test("the actual camera follow caller uses absolute fine coordinates, not the ma
     assert.deepEqual(view.matrix, cameraView({...orbit, distance: 1332 / 128}, target, viewport).matrix);
     assert.deepEqual(next, {x: 3200 + 4 / 128, z: 3200 + 4 / 128});
 
-    state.followCamFocalInitialized = false;
-    state.followCamFocalLastClientCycle = -1;
+    state.cameraPitchPressure = 583438;
+    WebGLOsrsRenderer.prototype.resetFollowFocal.call(state);
+    assert.equal(state.cameraPitchPressure, 0);
     updateCameraFollow(state, orbit, next, focusY, 3200, 3200, viewport, 2);
     assert.deepEqual(focal(state), [3200 * 128 + 68, 3200 * 128 + 68]);
 });
@@ -152,6 +157,7 @@ test("instance floors use the instance origin and no map-square border", () => {
     const actor = {meshes, position: {x: 6480, z: 110}, plane: 2, halfSize: 0};
     data[(2 * INSTANCE_SIZE + 78) * INSTANCE_SIZE + 80] = 12;
     assert.equal(cameraFocusHeight(meshes, 0, undefined, actor, 50), 50 + 8 + 24);
+    assert.equal(terrainRise({root: meshes, plane: 2}, 6480 * 128 + 64, 110 * 128 + 64), 72);
     actor.position.x = 6504;
     assert.equal(cameraFocusHeight(meshes, 0, undefined, actor, 50), 50 + 8);
 });
@@ -179,4 +185,99 @@ test("the camera keeps the appearance footprint during forced movement", () => {
     assert.equal(focus(), 83 + 89 * 89 / 128);
     player.npcTransformationId = 42;
     assert.equal(focus(), 83 + 115 * 115 / 128);
+});
+
+test("terrain changes the rendered orbit on whole cycles without moving the requested angle", () => {
+    const host = createState(), orbit = {pitch: Math.PI / 8, yaw: 0};
+    const data = new Int16Array(size * size * HEIGHT_MAP_LAYERS);
+    const root = new Map([["50,50", {x: 3200, z: 3200, heightMapTextureData: data}]]);
+    const terrain = {root, plane: 0, baseX: 3160, baseZ: 3160};
+    const frame = cycle => updateCameraFollow(host, orbit, {x: 3210, z: 3210}, 0, 3200, 3200,
+        viewport, cycle, undefined, terrain);
+    data[(border + 14) * size + border + 14] = 80;
+    frame(0);
+    for (let cycle = 1; cycle <= 32; cycle++) frame(cycle);
+    const view = frame(32.5);
+    let pressure = 0;
+    for (let i = 0; i < 32; i++) pressure += Math.trunc((784384 - pressure) / 24);
+    assert.equal(host.cameraPitchPressure, pressure);
+    assert.equal(view.pitch, Math.fround((pressure >> 8) * Math.fround(Math.PI / 8192)));
+    assert.equal(view.distance, cameraDistance(view.pitch, 256));
+    assert.ok(view.pitch > orbit.pitch);
+    // At a low requested pitch a roof on the sightline cuts away until
+    // the actual camera rises through 310. The player stays outside.
+    const map = {getLocalTileSpan: () => 64, getRenderBaseTileX: () => 3200,
+        getRenderBaseTileY: () => 3200, getTileRenderFlag: (_, x, y) => x === 9 && y === 9 ? 4 : 0};
+    const playerTile = {x: 3210, y: 3210};
+    const roof = pitch => computeRoofPlaneLimit({getMapForWorldTile: () => map}, 3, {
+        playerRawPlane: 0, cameraTile: {x: 3208, y: 3208}, playerTile, targetTile: playerTile,
+        cameraPitch: pitchAngle(pitch),
+    });
+    assert.equal(roof(view.pitch), 0);
+    const high = frame(64);
+    assert.equal(roof(high.pitch), 3);
+    assert.equal(roof(orbit.pitch), 0);
+    pressure = host.cameraPitchPressure;
+    data.fill(0);
+    frame(65);
+    assert.equal(host.cameraPitchPressure, pressure + Math.trunc((262144 - pressure) / 80));
+    for (let cycle = 66; cycle <= 800; cycle++) frame(cycle);
+    assert.equal(frame(800).pitch, Math.fround(Math.PI / 8));
+    assert.equal(orbit.pitch, Math.PI / 8);
+});
+
+test("a promoted corner across a square seam affects the 9 by 9 scan only inside scene bounds", () => {
+    const {meshes} = terrain([0]);
+    const {square} = terrain([0, 480], 1);
+    square.getTileRenderFlag = (plane, x, z) => plane === 1 && x === 0 && z === 8 ? 2 : 0;
+    meshes.set("1,0", square);
+    const area = {root: meshes, plane: 0, baseX: 0, baseZ: 0};
+    const rise = (x, z) => terrainRise(area, x * 128 + 64, z * 128 + 64);
+    assert.equal(rise(60, 4), 480);
+    assert.equal(rise(59, 4), 0);
+    assert.equal(rise(60, 3), 0);
+    assert.equal(rise(64, 8), 0); // promoted centre
+    area.plane = 3;
+    assert.equal(rise(60, 4), 0);
+    meshes.delete("1,0");
+    assert.equal(rise(60, 4), 0);
+});
+
+test("the pitch scan uses the centre surface and decoration thickness, not the actor footprint", () => {
+    const {meshes, square} = terrain([0]);
+    const data = square.heightMapTextureData;
+    const sw = (border + 8) * size + border + 8;
+    const area = {root: meshes, plane: 0, baseX: 0, baseZ: 0};
+    const rise = () => terrainRise(area, 1088, 1088);
+    data[sw + size + 1] = 16;
+    assert.equal(rise(), 96); // no model, bilinear centre at 32
+    data[4 * size * size + sw] = TILE_SURFACE_PLAIN;
+    assert.equal(rise(), 128); // painted tile, SE to NW diagonal
+    data[4 * size * size + sw] = getTileSurfaceKind(1, 1, true, true);
+    assert.equal(rise(), 64); // model 2 rotates the diagonal, unlike paint
+    data[4 * size * size + sw] = getTileSurfaceKind(2, 0, true, true);
+    assert.equal(rise(), 64); // shaped tile with the other diagonal
+    square.getLocTypeRotsAtLocal = () => [0, 22 | 64];
+    square.getLocIdsAtLocal = () => [12, 107];
+    area.locTypes = {load: id => id === 107 && {thickness: 5}};
+    assert.equal(rise(), 59);
+});
+
+test("the relaxer replaces the terrain target and easing still uses whole cycles", () => {
+    const {meshes, square} = terrain([0]);
+    const area = {root: meshes, plane: 0, baseX: 0, baseZ: 0};
+    const state = {followCamFocalXSub: 1088, followCamFocalZSub: 1088};
+    const orbit = {pitch: 0.01, relaxed: true};
+    square.heightMapTextureData[(border + 10) * size + border + 10] = 48;
+    assert.equal(followPitch(state, orbit, 0, area), 0.01);
+    followPitch(state, orbit, 1, area);
+    assert.equal(state.cameraPitchPressure, 384 * 1024 / 24);
+    const separate = {...state};
+    for (let i = 0; i < 30; i++) followPitch(separate, orbit, 1, area);
+    followPitch(state, orbit, 30, area);
+    assert.equal(state.cameraPitchPressure, separate.cameraPitchPressure);
+    square.heightMapTextureData.fill(0);
+    const before = state.cameraPitchPressure;
+    followPitch(state, orbit, 1, area);
+    assert.equal(state.cameraPitchPressure, before - Math.trunc(before / 80));
 });

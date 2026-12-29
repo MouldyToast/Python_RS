@@ -1,20 +1,21 @@
 # Python_RS · Rev243 sailing and minimap handover
 
-**29 December 2026 · C1 and C2 implemented · C3 next**
+**29 December 2026 · C1–C3 implemented · Section 3 next**
 
 ## What to fix next
 
-**C3 owns pitch conversion, limits and terrain response.** At the same
-rendered pitch and zoom, the browser now follows the correct surfaces and
-uses the script's follow height and projection. Keep these settings fixed
-while isolating pitch. Finish the camera checks before comparing overlapping boats.
+**Next action · Section 3 and 3a.** Start with the overlap decision in
+[minimapWorlds.js](../web/widgets/gl/minimapWorlds.js) and the draw mode
+from the server. Compare the direct rev243 placement and drawing paths in
+section 3 before changing rendering. Keep the C1–C3 camera checks as
+regressions. Overlap and ground marker suppression remain open.
 
 | Order | Work | Verification goal |
 |---|---|---|
 | C1 · Implemented | Follow the correct surface | Preserve the three-boat and land regressions below. |
 | C2 · Implemented | Apply script zoom, follow height and viewport projection | Preserve the viewport, wheel and three-boat checks below. |
-| C3 · Next | Correct pitch conversion, limits and terrain response | Compare the rendered angle, script values and roof visibility. |
-| 3 · High | Show the flattened, tinted outline of an overlapping boat in the 3D scene | A full-height second hull can obscure the occupied boat. The minimap already decides which deck to hide. Keep both boats tracked. |
+| C3 · Implemented | Correct pitch conversion, limits and terrain response | Compare the rendered angle, script values and roof visibility. |
+| 3 · Next | Show the flattened, tinted outline of an overlapping boat in the 3D scene | A full-height second hull can obscure the occupied boat. The minimap already decides which deck to hide. Keep both boats tracked. |
 | 3a · With overlap | Suppress ground marker outlines for a hidden deck | A marked tile can remain visible after its deck disappears from the minimap. Cover it in the same overlap tests. |
 | 4 · Medium | Restore eligible scenery below bridge cutouts | Real map data is lost. There is a reproducible wall to test in cache 2796. |
 | 5 · Lower | Draw landmark icons in scene-wide tile order | Affects which overlapping symbol is on top, mainly when zoomed out near a map-square boundary. |
@@ -59,8 +60,7 @@ See [zoom and viewport projection](Python_RS-Minimap.md#zoom-and-viewport-projec
 for the script chain, renderer and reference sources. The wheel reaches
 script 39, resize reaches 909 and both use 42. The scene uses the same
 session state as CS2. The fixed 96-unit addition, fixed lens and wheel
-distance multiplier have been retired. Pitch input and terrain response
-remain for C3.
+distance multiplier have been retired.
 
 **Measured in Python_RS.** Board at Port Sarim and walk to each helm.
 Leave the camera at pitch 0.75 radians, yaw −3π/4 and script zoom 512.
@@ -102,8 +102,7 @@ and reached 323 on shore at (3050, 3193). Raft reboarding also passed.
 The hull gives 0 + 75 = 75. The projection factor is 512 and the pixel
 scale is trunc(640 × 512 / 334) = 981. At 0.75 radians `client.et` gives
 244. The range 256–320 yields trunc((600 + 3 × 244) × 320 / 256) = 1665.
-Keep this rendered-angle calculation independent of the script angle under
-review in C3.
+Distance rounds the rendered angle independently of the script readback.
 
 **Evidence limits.** The native probe used server boarding and helm
 handlers, pointer input for wheel and steering, and script 2234 for
@@ -116,16 +115,49 @@ views on hardware. Static Chromium captures alone cannot establish those.
 
 ### C3 · Match pitch and terrain response
 
-- Compare `client.uk(long)`, `client.sy`, `vg.ae` and the terrain scan in `client.java` near lines 18140–18243. Distinguish requested pitch from the rendered pitch after the terrain minimum. Check the 9 × 9 neighbourhood, bridge promotion and different rise and fall rates.
-- The browser's drag limits span about 11.46°–81.36°. The normal reference limits are about 22.5°–67.32°. Test relaxed pitch separately and record the RuneLite plugin settings. Check the conversion between radians, 14-bit camera units and 11-bit script angles. At 0.75 radians the browser reported 249, while the reference conversion gives 244.
-- Verify mouse drag, scripted angles, wheel zoom, roof cutaways, buildings, bridges, hills and return to flat ground. Preserve yaw, minimap rotation, movement and the helm command's bearing.
+See [pitch and terrain response](Python_RS-Minimap.md#pitch-and-terrain-response)
+for the direct and injected paths, TSPS pin and regression cases. The
+orbit holds the requested pitch. Only the rendered angle receives the
+terrain minimum. Use that angle for the eye, sightline roof test, view
+matrix and rays. The old 128-offset conversion and arbitrary drag clamps
+are gone. Keep the browser's starting pitch of 0.75 radians.
 
-### C3 acceptance and stopping point
+**Measured in Chromium 149, cache 2796.** The starting angle reads 244
+(previously 249). Middle drag reached 128 and 383 with default settings.
+With Expand pitch limit on, dragging inside the scene reached 0 and 520.
+Turning it off brought 520 back to 383. Script 143 set 225. The compass changed yaw to 1536 while retaining 225.
+With roofs visible and Immersive Roofs off, the bridge at (3240, 3224)
+allowed plane 3. Inside the castle at (3208, 3218) the player's own tile
+kept the plane limit at 0 for both 309 and 310. Outside at (3222, 3218),
+yaw 512 and zoom 512, the limit switched from 0 at 309 to 3 at 310.
+The sightline crosses a roof and the player stands on an unflagged tile.
 
-- Add failing pitch cases first. Preserve [camera follow](../tests/test_web_camera_follow.mjs), [viewport and ray tests](../tests/test_web_camera_viewport.mjs) and [packed script coverage](../tests/test_web_camera_follow.py).
-- Repeat on raft, skiff and sloop, stationary and moving. Include trim, release, reboarding, camera reset, stale entity replacement and ordinary walking. Compare both close and distant zoom at multiple viewport sizes. Record the root and deck planes, sampled heights, follow height, focal point, camera eye, pitch, distance and screen position. Recheck player occlusion, picking and both heading arrows.
-- Match location, heading, camera yaw, pitch, zoom, viewport and plugins for paired captures where available. Distinguish browser measurements, source calculations and live reference evidence. Run `python -m tools.verify --full` with cache 2796 and Chromium. Report failures, skips and any unverified comparisons.
-- Update the camera documentation and this handover. Verify the remote commit after publishing and stop before section 3 (boat overlap).
+| Location | Expand pitch limit | Requested | Rendered | Distance in model units |
+|---|---|---:|---:|---:|
+| Hill (3022, 3416) | Off | 128 | 382 | 2186 |
+| Return to flat (3013, 3449) | Off | 128 | 128 | 1230 |
+| Hill (3022, 3416) | On | 0 | 259 | 1725 |
+
+On the hill, compass rotation preserved the low request and the higher
+rendered angle. At Port Sarim all three boats retained the C2 heights,
+eye distances and stationary rider anchors above. The same checks covered
+trim, release while moving, disembarking, raft reboarding, steering from
+both views and the two arrow models. Keep the active root scene base
+while aboard. The player's ordinary build base is then unavailable.
+
+**Reference calculation.** The default request gives
+round(0.75 × 2607.5945) >> 3 = 244. Camera limits are 1024–3064
+in a 16384-unit turn, or 1–4160 with the pitch relaxer. At (3022, 3416)
+cache 2796 gives 568 − 48 = 520 units of rise. The ordinary target caps
+at 784384. The optional relaxer targets 532480. Integer division can stop
+within 23 units below target or 79 above. Derive the actual angle from
+the accumulated value, then apply the user minimum.
+
+Keep the [packed camera checks](../tests/test_web_camera_follow.py),
+[terrain and roof checks](../tests/test_web_camera_follow.mjs) and
+[orbit checks](../tests/test_web_camera_viewport.mjs). A matched live
+RuneLite comparison on hardware is still needed for appearance, including
+steep terrain, roof edges and hand or helm occlusion while moving.
 
 ## 1 · Accurate player rendering priority and occlusion
 
@@ -269,4 +301,4 @@ Check the browser tests actually ran. They skip without a recognised cache. If s
 
 ### Suggested next-session prompt
 
-> Implement C3 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Independently verify the pitch mismatch using the supplied RuneLite rev243 direct source, injected JAR, GPU 1.13.10 and cache 2796. Use TSPS for browser integration. Trace script angles, input, terrain response, roof cutaways and rendering. Preserve C1 and C2, remove superseded logic and add regressions. Verify walking, sailing, picking and navigation arrows. Separate measured results, reference calculations and outstanding visual checks. Run full verification with cache 2796 and Chromium, update the docs and handover, push and confirm the remote files. Stop before section 3 (boat overlap).
+> Implement sections 3 and 3a only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Trace vessel placement, overlap, rendering, interaction, minimap suppression and ground markers against the supplied RuneLite rev243 direct source, GPU 1.13.10, cache 2796 and TSPS. Preserve C1–C3 and both navigation arrows. Remove superseded logic, test both boarding orders and viewpoints and run full verification with cache 2796 and Chromium. Separate measurements, reference calculations and outstanding visual checks. Update the docs, push and verify the remote commit. Stop before section 4.

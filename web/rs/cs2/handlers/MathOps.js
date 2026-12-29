@@ -67,6 +67,10 @@ export function registerMathOps(handlers) {
         ctx.pushInt((a / b) | 0);
     });
 
+    handlers.set(Opcodes.RANDOMINC, ctx => {
+        const bound = (ctx.intStack[--ctx.intStackSize] + 1) | 0;
+        ctx.pushInt((Math.random() * bound) | 0);
+    });
     handlers.set(Opcodes.INTERPOLATE, ctx => {
         ctx.intStackSize -= 5;
         const a = ctx.intStack[ctx.intStackSize];

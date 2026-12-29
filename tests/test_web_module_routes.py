@@ -25,7 +25,8 @@ class BrowserModuleHttpRoutes(unittest.IsolatedAsyncioTestCase):
 
             for path in ("game/OsrsClientApp.js", "render/WebGLOsrsRenderer.js",
                          "scene.js", "render/render/camera2.js",
-                         "render/FollowFocal.js", "game/CameraViewport.js", "camera.js"):
+                         "render/FollowFocal.js", "render/CameraPitchFloor.js",
+                         "game/plugins/camera/CameraPlugin.js", "game/CameraViewport.js", "camera.js"):
                 with self.subTest(path=path):
                     status, content_type, body = await asyncio.to_thread(fetch_module, path)
                     self.assertEqual(status, 200)

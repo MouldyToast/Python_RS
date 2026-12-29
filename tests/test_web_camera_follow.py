@@ -47,6 +47,36 @@ class CameraFollowTests(unittest.TestCase):
                     manager.resize(974, 640);
                     await client.handleWidgetPayload({action:"set_root", groupId:161});
                     client.stopClientTickLoop();
+                    const {installOrbit} = await import("/camera.js");
+                    const {terrainRise} = await import("/render/CameraPitchFloor.js");
+                    const controls = client.renderer = installOrbit(document.createElement("canvas"), () => {});
+                    const angles = [];
+                    const captureAngles = () => angles.push(Object.values(controls.getCameraAngles()));
+                    captureAngles();
+                    await client.runClientScript(143, [225, 1024]);
+                    captureAngles();
+                    client.cs2Vm.varManager.setVarbit(15323, 0);
+                    await client.runClientScript(1050, [2]);
+                    captureAngles();
+                    const random = Math.random;
+                    try {
+                        for (const roll of [0, 0.999999]) {
+                            Math.random = () => roll;
+                            await client.runClientScript(2734, [3]);
+                            captureAngles();
+                        }
+                    } finally {
+                        Math.random = random;
+                    }
+                    controls.dispose();
+                    client.renderer = undefined;
+                    const rises = [];
+                    // Flat centres with independently decoded surrounding corners.
+                    for (const [x,z] of [[3240,3224], [3205,3236], [3022,3416], [3013,3449]]) {
+                        const meshes = await terrain(x >> 6, z >> 6);
+                        rises.push(terrainRise({root:meshes, plane:0, baseX:x-48, baseZ:z-48}, x*128+64, z*128+64));
+                    }
+                    const thickness = client.locTypeLoader.load(107).thickness;
                     const camera = client.cameraViewport;
                     const listener = [...manager.root.widgets.values()].find(w => w.onScroll?.[0] === 39);
                     const settings = [];
@@ -111,18 +141,26 @@ class CameraFollowTests(unittest.TestCase):
                                 const focus = resolveCameraFocusHeight({client, root, viewId: id, player,
                                     deck: {meshes: deck}, position: {x: dx, z: dz}, target}, follow);
                                 const view = updateCameraFollow(state, orbit, position, -1.5 + focus / 128,
-                                    3008, 3136, viewport, cycle, target);
+                                    3008, 3136, viewport, cycle, target, {
+                                        root, plane: target ? 0 : player.level, baseX: 3000, baseZ: 3144,
+                                    });
+                                if (view.pitch !== orbit.pitch) throw new Error("Unexpected harbour pitch");
                                 heights.push(Math.round((view.ray(0, 0).eye[1] + 1.5 -
-                                    Math.sin(orbit.pitch) * view.distance) * 128));
+                                    Math.sin(view.pitch) * view.distance) * 128));
                             }
                         }
                         client.worldViewManager.removeWorldView(id);
                         return [sampleCameraHeight(root, 1, x / 128, 3193.5), ...heights];
                     });
-                    return {samples, settings};
+                    return {samples, settings, angles, rises, thickness};
                 }""")
             finally:
                 browser.close()
+        self.assertEqual(results["angles"][:3], [[244, 256], [225, 1024], [225, 1536]])
+        # 2734 increments a repeated 225, and RANDOMINC can reach 225 + 5.
+        self.assertEqual(results["angles"][3:], [[226, 512], [230, 512]])
+        self.assertEqual(results["rises"], [80, 224, 520, 0])
+        self.assertEqual(results["thickness"], 5)
         self.assertEqual(results["settings"], [
             [974, 640, 981, 75, 320], [974, 640, 915, 72, 320], [974, 640, 915, 72, 320],
             [974, 640, 346, 37, 320],

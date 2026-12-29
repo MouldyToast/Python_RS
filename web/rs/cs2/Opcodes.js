@@ -395,6 +395,7 @@ export const Opcodes = Object.freeze({
     SUB: 4001,
     MULTIPLY: 4002,
     DIV: 4003,
+    RANDOMINC: 4005,
     SETBIT: 4008,
     INVPOW: 4013,
     GETBIT_RANGE: 4029,

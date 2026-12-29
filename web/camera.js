@@ -1,3 +1,5 @@
+import { pitchAngle, pitchRadians } from "./game/CameraViewport.js";
+
 const NEAR = 0.25;
 const FAR = 160;
 export const PROJECTION_DEPTH_SCALE = (FAR + NEAR) / (FAR - NEAR);
@@ -35,7 +37,7 @@ export function cameraView(orbit, target, viewport) {
         projectionMatrix: new Float32Array([
             fx,0,0,0, 0,fy,0,0, 0,0,depthScale,1, 0,0,PROJECTION_DEPTH_OFFSET,0,
         ]),
-        viewport, distance,
+        viewport, distance, pitch,
         ray(x, y) {
             // The forward component is one, so distances are view-space depths.
             const direction = forward.map((value, i) => value + right[i] * x / fx + up[i] * y / fy);
@@ -46,9 +48,16 @@ export function cameraView(orbit, target, viewport) {
 
 const savedOrbits = new WeakMap();
 
-export function installOrbit(canvas, redraw) {
+// client.uk clamps the floating control angle. Terrain only affects the view.
+function clampPitch(pitch, relaxed) {
+    return Math.max(pitchRadians(relaxed ? 1 : 1024), Math.min(pitchRadians(relaxed ? 4160 : 3064), pitch));
+}
+
+export function installOrbit(canvas, redraw, relaxed = false) {
     const orbit = savedOrbits.get(canvas) ?? { yaw: -Math.PI * 0.75, pitch: 0.75 };
     savedOrbits.set(canvas, orbit);
+    orbit.relaxed = relaxed;
+    orbit.pitch = clampPitch(orbit.pitch, relaxed);
     const controller = new AbortController();
     const { signal } = controller;
     let drag;
@@ -61,7 +70,9 @@ export function installOrbit(canvas, redraw) {
     canvas.addEventListener("pointermove", event => {
         if (event.pointerId !== drag?.id) return;
         orbit.yaw += (event.clientX - drag.x) * 0.008;
-        orbit.pitch = Math.max(0.20, Math.min(1.42, orbit.pitch + (event.clientY - drag.y) * 0.008));
+        // cx doubles the vertical delta and uk halves it at default speed.
+        // Pointer events already carry displacements, independent of frame rate.
+        orbit.pitch = clampPitch(Math.fround(orbit.pitch + pitchRadians((event.clientY - drag.y) * 8)), orbit.relaxed);
         drag.x = event.clientX;
         drag.y = event.clientY;
         redraw();
@@ -73,13 +84,17 @@ export function installOrbit(canvas, redraw) {
     return {
         orbit,
         getCameraAngles() {
-            return {pitch: Math.floor(128 + orbit.pitch * 510 / Math.PI),
+            return {pitch: pitchAngle(orbit.pitch),
                 yaw: Math.round((orbit.yaw - Math.PI) * 1024 / Math.PI) & 2047};
         },
         setCameraAngles(pitch, yaw) {
-            const angle = Math.max(128, Math.min(383, pitch));
-            if (angle !== this.getCameraAngles().pitch) orbit.pitch = (angle - 128) * Math.PI / 510;
+            orbit.pitch = clampPitch(pitchRadians(pitch * 8), orbit.relaxed);
             orbit.yaw = Math.PI + (yaw & 2047) * Math.PI / 1024;
+            redraw();
+        },
+        setPitchRelaxed(enabled) {
+            orbit.relaxed = enabled;
+            orbit.pitch = clampPitch(orbit.pitch, enabled);
             redraw();
         },
         dispose() {

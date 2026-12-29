@@ -590,6 +590,67 @@ Use rev243 integer arithmetic for scaling and distance. Regressions cover
 [scaled framebuffers](../tests/test_web_scene_frame_hold.mjs) and
 [packed scripts with three decks](../tests/test_web_camera_follow.py).
 
+#### Pitch and terrain response
+
+**Input and script readback.** [Orbit controls](../web/camera.js) keep
+one requested angle in radians. A full turn is 16384 camera units or
+2048 script units. In the supplied direct tree, trace `np.bs` (5504–5506),
+the injected `client.ov(yaw, pitch)`, `client.uk(long)`, `client.zu` and
+`gz.aq`. On a write convert eight camera units per script unit. On a read
+round the float product with 2607.5945, mask to 14 bits and shift right
+three. Keep [the separate distance conversion](../web/game/CameraViewport.js)
+in `client.et`. At 244.75 script units the readback is 244 and distance uses 245.
+Cache 2796 scripts 143, 1050 and 2734 exercise forcing, retaining and
+changing pitch. Script 2734 uses `of.java` opcode 4005 (RANDOMINC) to select
+225–230, increments a repeat and calls 5048 to apply the heading. See
+[the math handler](../web/rs/cs2/handlers/MathOps.js) and TSPS
+`rs/cs2/handlers/MathOps.ts`. At default speed `client.cx` doubles vertical mouse motion
+and `uk` halves it. Middle drag uses the accumulated pointer displacement
+at one script unit per vertical pixel. Horizontal drag and minimap yaw are unchanged.
+
+| Setting | Requested limit in camera units | Script endpoints | Terrain target for a rise of h model units |
+|---|---:|---:|---|
+| Default | 1024–3064 | 128–383 | clamp(1536 × h, 262144, 784384) |
+| Camera → Expand pitch limit | 1–4160 | 0–520 | clamp(1024 × h, 0, 784384) |
+
+The [Camera plugin](../web/game/plugins/camera/CameraPlugin.js) uses
+`zoom.relaxCameraPitch`, off by default. Turning it off or stopping the
+plugin restores the ordinary clamp. This follows the injected
+`setCameraPitchRelaxerEnabled` and `client.px` in 1.13.10. The separate
+server flag `di` has only a false reset in the local spyglass path.
+
+**Rendered angle.** [Camera follow](../web/render/render/camera2.js)
+advances the [terrain minimum](../web/render/CameraPitchFloor.js) with
+the whole 20 ms cycles returned by the existing horizontal follow step.
+
+1. In `client.in(I)V` near lines 18152–18243, take the eased focal tile
+   in the root scene, on the followed entity's plane. Scan only for
+   local X and Z in 4–99. Resolve bridge bit 2 on plane 1 independently
+   at each of the 81 corners, promoting by one plane below plane 3.
+   The centre may be in a different square from the highest corner.
+2. For the centre use `in.cu → df.an`. Interpolate the painted or shaped
+   face with `aan.ae`, falling back to the signed shifts in `df.xl`.
+   [TileSurface](../web/game/scene/TileSurface.js) keeps shape and rotation
+   in the existing texture across worker and cache boundaries. Add floor
+   decoration thickness (shape 22, [loc opcode 96](../web/rs/config/loctype/LocType.js))
+   in positive-up coordinates. The rise is the largest positive raw corner
+   height minus this centre, or zero. Keep the C1 actor footprint and deck
+   adjustment out of this calculation.
+3. Starting at zero, add the truncated difference to the target divided
+   by 24 when rising or 80 when falling. Shift this accumulator right
+   eight for the minimum in camera units. Use the larger of the request
+   and this minimum for distance, eye, view, projection of actors and
+   overlays, and picking. `se.ce` checks the sightline below rendered
+   angle 310. The player's own roof check remains active at every angle.
+   Logout clears accumulated terrain pressure. A helm change preserves it.
+
+[TSPS browser reference](https://github.com/RSPSApp/tsps/tree/078b01b5c8f7762af0519035494850771ac4c5c3/client)
+supplies the ownership and cadence in `render/CameraPitchFloor.ts`,
+`render/render/camera2.ts`, `render/render/camera/roof.ts` and
+`game/plugins/camera/CameraConfig.ts`. Use rev243's higher precision and
+injected relaxer formula. See [cycle and surface regressions](../tests/test_web_camera_follow.mjs)
+and [packed scripts and terrain](../tests/test_web_camera_follow.py).
+
 #### Minimap focus
 
 In the earlier rev239 trace, type 2 reads the world entity position into

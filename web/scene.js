@@ -54,7 +54,7 @@ import { locUpdateGroup } from "./render/render/locs.js";
 import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./render/render/streaming2.js";
 import { beginLocReloadBatch, cancelLocReload, clearMaps as clearRendererMaps } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
-import { viewportRect } from "./game/CameraViewport.js";
+import { pitchAngle, viewportRect } from "./game/CameraViewport.js";
 import { installOrbit } from "./camera.js";
 import { resolveCameraFocusHeight, updateCameraFollow } from "./render/render/camera2.js";
 
@@ -514,7 +514,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.drawArrays(gl.TRIANGLES, start / 9, count / 9);
     }
 
-    const controls = installOrbit(canvas, scheduleDraw);
+    const controls = installOrbit(canvas, scheduleDraw, renderer.osrsClient.cameraPitchRelaxed);
     let view;
     let local = receiveUpdate(undefined, position, performance.now(), renderer.playerRenderState);
     let disposed = false;
@@ -1014,8 +1014,13 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             client: renderer.osrsClient, root: drawnMeshes(), rootPlane: level, viewId,
             deck: localDeck, player: local, position: localTile, target,
         }, cameraViewport.followHeight);
+        const rootBase = isDeckActor(local) ? worldViews().rootBase : undefined;
         view = updateCameraFollow(renderer, controls.orbit, position, TERRAIN_Y_ORIGIN + height / 128, baseX, baseZ,
-            viewport, frameCycle, target);
+            viewport, frameCycle, target, {
+                root: drawnMeshes(), plane: target ? level : local.level,
+                baseX: rootBase?.[0] ?? clientState.baseX, baseZ: rootBase?.[1] ?? clientState.baseY,
+                locTypes: renderer.osrsClient.locTypeLoader,
+            });
         const eye = view.ray(0, 0).eye;
         let squareReady = instanceHost.instance
             ? instanceHost.instance.applied > 0
@@ -1058,7 +1063,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const cameraTile = {x: Math.floor(eye[0] + baseX + 32), y: Math.floor(eye[2] + baseZ + 32)};
         const playerTile = {x: Math.floor(position.x + 0.5), y: Math.floor(position.z + 0.5)};
         const roofPlaneLimit = renderer.roofPlaneLimit = computeFrameRoofPlaneLimit(renderer, mapManager, {
-            playerRawPlane: level, cameraPitch: controls.getCameraAngles().pitch,
+            playerRawPlane: level, cameraPitch: pitchAngle(view.pitch),
             cameraTile, playerTile, targetTile: playerTile,
             roofPlayerTile: isDeckActor(local) ? undefined : playerTile,
         });
@@ -1390,6 +1395,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         get minimapView() { return renderer.minimapView; },
         getMinimapIcons: (mapX, mapY, level) => renderer.getMinimapIcons(mapX, mapY, level),
         getCameraAngles() { return controls.getCameraAngles(); },
+        setPitchRelaxed(enabled) { controls.setPitchRelaxed(enabled); },
         setCameraAngles(pitch, yaw) { controls.setCameraAngles(pitch, yaw); },
         setNpcOwnerClient(client) {
             instanceHost.osrsClient = client;

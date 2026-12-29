@@ -19,7 +19,7 @@ function sampleHeight(data, plane, x, z, triangulate = true) {
     const se = texel(data, plane, tx + 1, tz);
     const nw = texel(data, plane, tx, tz + 1);
     const ne = texel(data, plane, tx + 1, tz + 1);
-    if (triangulate && texel(data, plane + MAX_LEVELS, tx, tz) === TILE_SURFACE_PLAIN) {
+    if (triangulate && (texel(data, plane + MAX_LEVELS, tx, tz) & 3) === TILE_SURFACE_PLAIN) {
         return u + v <= 1 ? sw + (se - sw) * u + (nw - sw) * v :
             ne + (nw - ne) * (1 - u) + (se - ne) * (1 - v);
     }
