@@ -166,22 +166,25 @@ order. Apply body colours to the assembled model before lighting.
 
 `eb.ck` retains the first matching XYZ vertex's skin and weights. Keep face
 order, alpha, bias and fixed or per-face priorities through both merges.
-[TSPS](https://github.com/RSPSApp/tsps/blob/b9cb621a20facb2c5e3e4a1a1b0c9da6102f64fe/client/rs/config/player/PlayerModelLoader.ts#L243-L250)
+[TSPS](https://github.com/RSPSApp/tsps/blob/e07978c2a2978e801484435b52df8fd120bea111/client/rs/config/player/PlayerModelLoader.ts)
 uses slot order for vertices and a separate layer order for faces. The
-browser follows RuneLite for both and keeps ordinary layer and decal
-metadata attached to its source faces.
+browser follows RuneLite slot order for both. Keep original priorities
+0–11, including equipment, out of the packed NPC and effect bands.
 
 1. [Helm](../content/skills/sailing/sailing_helm.py) and
    [trim](../content/skills/sailing/sailing_trim.py) send the player sequence
    and the matching deck location animation. The player update and browser
    snapshot feed [PlayerAnimController](../web/game/PlayerAnimController.js).
    Keep the two clocks separate. The deck track uses the tick timestamp.
-2. [PlayerRenderer](../web/render/player/PlayerRenderer.js) selects a sorted
-   CPU pose on deck. [ModelAnimation](../web/rs/model/ModelAnimation.js)
-   uses float32 pivots, rotations and scaling for players. Both the sorter
-   and the draw buffer receive the same final positions. Sequence opcode 16
-   supplies a signed offset of 8 cache units for all 15 actions. Drawing and picking use
-   the same offset. Releasing the helm returns the player to ordinary poses.
+2. [PlayerRenderer](../web/render/player/PlayerRenderer.js) shares a
+   [geometry buffer and sorting inputs](../web/scene_geometry.js) per
+   appearance and pose. Both consume the same final vertices from
+   [ModelAnimation](../web/rs/model/ModelAnimation.js). Use float32 pivots,
+   rotations and scaling for players. Sort the startup avatar, last loaded
+   appearance, unanimated crowd idle and NPC-transformed players too.
+   Actual NPCs keep their own render paths. The helm sequence list only
+   controls placement. Sequence opcode 16 supplies 8 cache units for all
+   15 actions. Drawing and picking revert to normal clearance on release.
 3. [PlayerFaceOrder](../web/render/player/PlayerFaceOrder.js) takes the
    current deck model-view or root view matrix, standing height and heading
    per player. Apply orientation and translation in fine units. Divide
@@ -192,12 +195,17 @@ metadata attached to its source faces.
    only when the next bucket exceeds the integer mean for (1,2), (3,4)
    or (6,8) respectively. An empty pair has threshold zero. Finish the
    remaining special faces last.
-4. [The scene](../web/scene.js) tests the ordered opaque faces against
-   scenery with depth writes off, then writes depth with colour off. The
-   translucent pass reuses the order. [The shader](../web/render/render/init/shaders.js)
-   skips equipment bias, decal ranks and floor projection for these sorted
-   poses. Other player batches, ordinary equipment and NPC ordering retain
-   their existing paths.
+4. [The scene](../web/scene.js) passes the ordered indices to
+   [drawSortedActor](../web/render/DrawBackend.js). Test against the scene
+   with depth writes off, then replay with colour off. Match RuneLite's
+   reversed `GREATER` with forward `LESS` and restore the scene's `LEQUAL`.
+   Defer faces with nonzero transparency in the same order, with depth
+   writes disabled. Read the actual animated byte, including 1–3.
+   [The shader](../web/render/render/init/shaders.js) checks texture
+   cutouts at mip zero. RuneLite adds unsigned face bias divided by 128
+   to clip Z of 100. Apply the same fraction to WebGL's reciprocal depth
+   term. This is independent of face priority. Leave the signed scenery
+   stream, NPC floor projection and effect bias separate.
 5. [LocModelLoader](../web/rs/config/loctype/LocModelLoader.js) preserves
    fractional positions for classic animation in float instance buffers,
    including the steering models. Keep this independent of frame smoothing.
@@ -214,9 +222,15 @@ calls `fq.on` for float transforms. Disabling that setting selects the
 integer path `fq.ud`. The RuneLite GPU plugin supplies the
 [face ordering](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/ModelUploader.java)
 and [draw passes](https://github.com/runelite/runelite/blob/runelite-parent-1.13.10/runelite-client/src/main/java/net/runelite/client/plugins/gpu/VAO.java#L141-L174).
-The [TSPS player shader](https://github.com/RSPSApp/tsps/blob/d3c4e4b2223961a3c93faddcdca1de0a821b870c/client/render/shaders/player.vert.glsl)
-uses equipment priority bias. That bias can pull the far hand through the
-helm in the browser.
+The injected `er.getRenderMode` calls `vj`, which dispatches to
+`cz.az`. Its unconditional `fh.at` is 2, `RENDERMODE_SORTED_NO_DEPTH`.
+`GpuPlugin.drawTemp` uses that mode in root and sailing views.
+`Zone.flush` draws temporary alpha without depth writes.
+[TSPS main](https://github.com/RSPSApp/tsps/tree/e07978c2a2978e801484435b52df8fd120bea111)
+at `e07978c2a2978e801484435b52df8fd120bea111` uses
+[instanced placement and label matrices](https://github.com/RSPSApp/tsps/blob/e07978c2a2978e801484435b52df8fd120bea111/client/render/shaders/player.vert.glsl).
+Those draws share one triangle order and apply synthetic equipment
+bias. Python_RS shares uploads but orders each placement independently.
 
 **Projection reference.** Follow `GpuPlugin.drawTemp` and
 `ModelUploader.uploadSortedModel` through `ei.project`, `vp.dj` and `vp.aw`.
@@ -267,11 +281,13 @@ Bandos players and 147 steering frames against injected-client digests.
 It checks the female Bow-sword offset, animated raft shoulder case,
 local and observed hold frame 6, Java triangle orders for eight views per
 boat, all Bandos raft grab and hold frames in sixteen views, release and
-the land control. The shader test checks unbiased depth at both priority
-extremes and reads the contact pixel with both faces behind the helm,
-one in front, then two in front. A separate test distinguishes genuine
-transparency from opaque equipment decals. Keep raw cache assets and the
-reference client outside the repo.
+the land control. Idle 808 and walk 819 use all authored frames for the
+three appearances in sixteen views. Verify Java position and face-ID
+digests including hidden-face gaps. The shader test covers both
+priority extremes, signed scenery and unsigned player bias, helm
+contact, a second player behind or tied with replayed depth, low
+transparency, texture cutouts and restored depth state. Keep raw
+cache assets and the reference client outside the repo.
 
 Before the precision change, a Node 24.24.0 microbenchmark rotated through the eight cameras using
 cached hold frame 6 for 1,000 iterations after 100 warmups. The median

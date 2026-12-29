@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { actorGeometry } from "../web/scene_geometry.js";
-import { actorBounds } from "../web/scene.js";
+import { actorGeometry, buildPlayerGeometry } from "../web/scene_geometry.js";
 
 test("actor lighting honors NPC ambient and contrast and remains stable across poses", () => {
     const rest = { vertices: [0, 0, 0, 128, 0, 0, 0, 0, 128], faces: [0, 1, 2, 740] };
@@ -27,8 +26,6 @@ test("actor render layers survive pose changes without turning opaque faces tran
         restMeshes: [{ ...rest, renderLayer: 7 }],
     });
     assert.equal(animated[8], -1 + 7 / 8 + 128 / 2048);
-    assert.equal(actorBounds(npc).hasAlpha, false);
-    assert.equal(actorBounds(animated).hasAlpha, true);
 });
 
 test("fixed NPC model priorities become face priorities when merged models differ", () => {
@@ -66,7 +63,7 @@ test("nearby cache priorities get separate bands for NPCs and spot animations", 
     assert.deepEqual([geometry[8], geometry[35]], [-1 + 4/8, -1 + 5/8]);
 });
 
-test("top-layer equipment decals remain opaque and torso trim stays below the cape", async () => {
+test("equipment keeps authored priorities and alpha without synthetic material layers", async () => {
     const {PlayerModelLoader} = await import("../web/rs/config/player/PlayerModelLoader.js");
     const {ModelData} = await import("../web/rs/model/ModelData.js");
     const models = {getModel: () => ModelData.fromMesh({
@@ -76,15 +73,16 @@ test("top-layer equipment decals remain opaque and torso trim stays below the ca
     const items = {load: slot => ({wearPos: slot, maleModel: slot, resizeX: 128, resizeY: 128, resizeZ: 128})};
     const loader = new PlayerModelLoader({ids: () => []}, models, items);
     const mesh = await loader.buildStaticModelFromEquipment("0,1,-1,-1,4~0~-1");
-    assert.deepEqual([...mesh.faceRenderLayers], [7,7,7,7,7, 0,5,6,6,7, 0,1,2,2,3]);
-    assert.deepEqual([...mesh.faceDecalRanks], [0,1,2,3,3, 0,0,0,0,0, 0,0,0,0,0]);
-    const geometry = actorGeometry([mesh]);
-    assert.equal(actorBounds(geometry, true).hasAlpha, false);
-    assert.equal(geometry[3 * 27 + 8], -1 + 7 / 8 + 3 / 2048);
-    const posed = {...mesh, faceOpacities: {3: 127}};
-    const animated = actorGeometry([posed], undefined, undefined, {restMeshes: [mesh]});
-    assert.equal(animated[3 * 27 + 8], -1 + 7 / 8 + 128 / 2048);
-    assert.equal(actorBounds(animated, true).hasAlpha, true);
+    assert.equal(mesh.faceRenderLayers, undefined);
+    assert.equal(mesh.faceDecalRanks, undefined);
+    const {geometry, faces} = buildPlayerGeometry([mesh]);
+    assert.deepEqual([...faces.priority], Array(3).fill([1, 4, 5, 6, 7]).flat());
+    assert.equal(faces.hasAlpha, false);
+    assert.equal(geometry[3 * 27 + 8], -1);
+    const posed = {...mesh, faceAlphas: {3: 128}};
+    const animated = buildPlayerGeometry([posed], {restMeshes: [mesh]});
+    assert.equal(animated.geometry[3 * 27 + 8], -1 + 128 / 2048);
+    assert.equal(animated.faces.hasAlpha, true);
 });
 
 test("the fishing cape effect lifts only its water faces before animation", async () => {

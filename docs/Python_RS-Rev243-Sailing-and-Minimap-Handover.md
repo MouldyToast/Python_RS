@@ -184,10 +184,16 @@ covers raft grab 13340 frames 12–13 and hold 13341 frames 6–7 (zero-based),
 including chestplate faces 867–868 and the legs. Preserve the animated
 deck, non-cardinal headings and ordinary land controls.
 
-**Next player rendering step · Stage 4.** Review the remaining ordinary
-player path in [PlayerRenderer](../web/render/player/PlayerRenderer.js)
-against rev243 `cz` and `GpuPlugin.drawTemp`. Keep the existing land
-batches and helm regressions as controls until that review.
+**Stage 4 · Ordinary players.** The injected client's
+`er.getRenderMode → vj → cz.az → fh.at` selects mode 2 for every player.
+[PlayerRenderer](../web/render/player/PlayerRenderer.js) shares rest and
+posed geometry across players with the same appearance and frame.
+[The scene](../web/scene.js) orders each visible player separately, including
+startup, land, passengers, released helms and player transformations.
+Keep the authored helm lift separate from draw mode. Preserve the raw
+alpha and bias bytes and the strict scene test on both opaque passes and
+deferred alpha. See [ordinary and helm checks](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion).
+For a crowded scene, measure pose uploads, sorts and draw time together.
 
 For a live check, board at Port Sarim and rotate through the hand/oar
 crossing on raft, skiff and sloop. Include grab, hold, trim, release,

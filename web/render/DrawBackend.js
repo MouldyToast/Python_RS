@@ -101,3 +101,30 @@ class MultiDrawBackend extends SingleDrawBackend {
 export function createDrawBackend(gl, extension) {
     return extension ? new MultiDrawBackend(gl, extension) : new SingleDrawBackend(gl);
 }
+
+// VAO.draw paints opaque faces in order, then replays the same indices for
+// depth only. The deferred alpha pass already owns blending and depth masks.
+export function drawSortedActor(gl, count, {player = false, alpha = false} = {}) {
+    // RuneLite uses GREATER with reversed depth. Our scene uses forward depth.
+    if (player) gl.depthFunc(gl.LESS);
+    try {
+        if (alpha) {
+            gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+            return;
+        }
+        gl.enable(gl.BLEND);
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+        gl.depthMask(true);
+        gl.colorMask(false, false, false, false);
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+    } finally {
+        if (!alpha) {
+            gl.colorMask(true, true, true, true);
+            gl.depthMask(true);
+            gl.disable(gl.BLEND);
+        }
+        if (player) gl.depthFunc(gl.LEQUAL);
+    }
+}

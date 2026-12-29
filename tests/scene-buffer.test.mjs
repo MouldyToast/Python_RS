@@ -186,7 +186,7 @@ test("retained signatures prefix each lit array and preserve the exact Float32 U
     assert.equal(sign(), original, "base colours participate in grouping, not the SD fragment signature");
     for (const name of ["faceColors1", "faceColors2", "faceColors3", "verticesX", "verticesY", "verticesZ",
         "contourVerticesY", "indices1", "indices2", "indices3", "faceAlphas", "faceRenderPriorities",
-        "faceRenderLayers", "faceDecalRanks", "faceTextures"]) {
+        "faceRenderLayers", "faceTextures"]) {
         const data = m[name];
         m[name] = data ? [data[0] + 1, ...data.slice(1)] : [];
         assert.notEqual(sign(), original, name);

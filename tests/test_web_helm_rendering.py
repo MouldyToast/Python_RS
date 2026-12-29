@@ -1,4 +1,4 @@
-"""Compare browser steering poses to RuneLite 1.13.10 with cache 2796."""
+"""Compare browser player poses to RuneLite 1.13.10 with cache 2796."""
 import hashlib
 import json
 import os
@@ -19,7 +19,7 @@ class HelmRenderingTests(unittest.TestCase):
             try:
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
-                orders, poses, steering, shoulder, bow_sword, bandos_orders = page.evaluate("""async () => {
+                orders, poses, steering, shoulder, bow_sword, bandos_orders, ordinary = page.evaluate("""async () => {
                     const {loadClientManifest} = await import("/game/Caches.js");
                     const {Dat2CacheLoaderFactory} = await import("/rs/cache/loader/Dat2CacheLoaderFactory.js");
                     const {LocModelLoader} = await import("/rs/config/loctype/LocModelLoader.js");
@@ -45,7 +45,6 @@ class HelmRenderingTests(unittest.TestCase):
                         worker: {queueLoad: async (_, {equipment}) => ({meshes: meshes.get(equipment), textures: [], textureScrolls: []})},
                         signal: new AbortController().signal, createBuffer: () => ({}),
                         uploadActor() {}, releaseBuffer() {}, async uploadMaterials() {}, scheduleDraw() {},
-                        poseTexture: {preparePoses: poses => new Map([...poses.keys()].map(key => [key, 0]))},
                     });
                     const players = [1, 2, 3].map(id => ({id, path: {queue: []}, worldViewId: id === 3 ? -1 : id}));
                     const [local, nearby, land] = players;
@@ -131,7 +130,7 @@ class HelmRenderingTests(unittest.TestCase):
                         await frames.load(frameId);
                         for (const player of players) player.path.actionPose = {seqId, sequence, frame, frameId};
                         const models = draw(), pose = models.get(local);
-                        if (!pose?.faces || pose !== models.get(nearby) || models.get(land)?.poseRow !== 0)
+                        if (!pose?.faces || pose !== models.get(nearby) || pose !== models.get(land))
                             throw Error("Unexpected pose sharing for " + seqId);
                         const lift = playerActionLift(local, local.worldViewId, 10);
                         if (lift !== 8) throw Error("Unexpected cache lift");
@@ -141,17 +140,52 @@ class HelmRenderingTests(unittest.TestCase):
                         }));
                         for (const player of players) player.path.actionPose = undefined;
                         const released = draw();
-                        if (players.some(p => !released.has(p) || released.get(p).faces ||
+                        if (players.some(p => !released.get(p)?.faces || released.get(p) === models.get(p) ||
                             playerActionLift(p, p.worldViewId, 10) !== 10)) throw Error("Stale steering pose");
+                    }
+                    // Ordinary idle and walk share uploads across root and deck
+                    // views. Face order still depends on the individual draw.
+                    const ordinary = subjects.map(() => []);
+                    for (const p of subjects) p.worldViewId = -1;
+                    for (const seqId of [808, 819]) {
+                        const sequence = seq.load(seqId);
+                        for (const [frame, frameId] of sequence.frameIds.entries()) {
+                            await frames.load(frameId);
+                            for (const p of players) p.path.movementPose = {seqId, sequence, frame, frameId};
+                            const poses = renderer.preparePoses(players, 0, players.length, local);
+                            if (poses.get(local) !== poses.get(nearby) || poses.get(local) !== poses.get(land))
+                                throw Error("Unshared ordinary pose");
+                            subjects.forEach((p, i) => {
+                                const {faces} = poses.get(p);
+                                ordinary[i].push(...faces.positions);
+                                for (const {modelView, facing} of views) {
+                                    const indices = playerFaceOrder(faces, modelView, facing, 0, 10/128, 0);
+                                    ordinary[i].push(indices.length / 3);
+                                    for (let j = 0; j < indices.length; j += 3) {
+                                        const face = indices[j] / 3;
+                                        ordinary[i].push(p === bandos ? sourceFaces[face] : face);
+                                    }
+                                }
+                            });
+                            renderer.endFrame();
+                        }
                     }
                     renderer.dispose();
                     const bowSword = await loader.buildStaticModelFromEquipment("-1,-1,-1,6818~1~-1,-1,-1,-1,-1,-1,-1");
                     return [result, await Promise.all(positions.map(digest)), steering, shoulder,
-                        await digest(bowSword.vertices), await digest(bandosOrders)];
+                        await digest(bowSword.vertices), await digest(bandosOrders), await Promise.all(ordinary.map(digest))];
                 }""")
             finally:
                 browser.close()
 
+        # Java eb/fq, injected projection and GPU uploader for 808 and 819.
+        # Each frame starts with its XYZ floats, then the count and original
+        # face IDs for each of the 16 views. All values are float32 LE.
+        self.assertEqual(ordinary, [
+            "74dcf73d2c8ae126b75205fa582f8fbf236ee29f3b6e2b5de1af838f588da81a",
+            "e8b9b7b3fdf0bdbbbb2489a3f8c481800e388d40cb554e3a83d46b711cfaceef",
+            "83491e02b2b277a12fd3e51a3b62dd2db77e2dc0c0a396a2ace7b519aff2333b",
+        ])
         # Original injected vp.dj + GPU 1.13.10 ModelUploader. Float32 LE
         # counts followed by face IDs for every raft grab/hold frame and view.
         self.assertEqual(bandos_orders, "9199faeea7d215063a77505a10de09677989427c2c3f8b2c090b84998fe0ab1b")

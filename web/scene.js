@@ -19,7 +19,8 @@ import {
 import { isGeometryMapVisible } from "./render/render/frame/render2.js";
 import { NpcInstanceFlushController } from "./game/npc/NpcInstanceFlushController.js";
 import { playerFaceOrder, playerFacing } from "./render/player/PlayerFaceOrder.js";
-import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "./render/npc/NpcPriorityPass.js";
+import { drawSortedActor } from "./render/DrawBackend.js";
+import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices } from "./render/npc/NpcPriorityPass.js";
 import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
 import { locPriority } from "./render/loc/SceneLocs.js";
 import { sceneryBatchVisibility, sceneryRangeInArea, sceneryRangeVisible } from "./render/SceneryVisibility.js";
@@ -29,7 +30,6 @@ import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
 import { tickWorldEntities, updateAnimatedLocs } from "./render/render/tick.js";
 import { shouldRenderNpcFromMap, shouldRenderPlayerIndex } from "./render/render/tick2.js";
 import { resolveUnbatchedNpcGeometry } from "./render/render/anim/npc2.js";
-import { createPlayerDrawBatch } from "./render/player/PlayerDrawBatch.js";
 import { createPlayerRenderer, playerActionLift } from "./render/player/PlayerRenderer.js";
 import { HeadingIndicators } from "./render/HeadingIndicators.js";
 import { ProjectileRenderer } from "./render/projectiles/ProjectileRenderer.js";
@@ -104,20 +104,15 @@ export async function loadScene(renderer, position, requestSignal, sceneryVars, 
     }
 }
 
-export function actorBounds(geometry, player = false) {
+function actorBounds(geometry) {
     let radiusSquared = 0, bottom = Infinity, top = -Infinity;
-    let hasAlpha = false;
     for (let i = 0; i < geometry.length; i += 9) {
         const x = geometry[i], y = geometry[i + 1], z = geometry[i + 2];
         radiusSquared = Math.max(radiusSquared, x * x + z * z);
         bottom = Math.min(bottom, y);
         top = Math.max(top, y);
-        const material = geometry[i + 8];
-        const transparency = ((material - Math.floor(material)) * 2048) % 256;
-        // TSPS reserves the first three player transparency values for opaque decals.
-        hasAlpha ||= transparency > (player ? 3 : 0);
     }
-    return { radius: Math.sqrt(radiusSquared), bottom, top, hasAlpha };
+    return { radius: Math.sqrt(radiusSquared), bottom, top };
 }
 
 export function actorInFrustum(planes, [offsetX, offsetY, offsetZ], first, second = first) {
@@ -177,7 +172,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const textureScrolls = new Float32Array(512);
     let textureScrollsDirty = false;
     const { manifest: clientManifest, seqTypeLoader, cacheAnimationLoaders } = renderer.osrsClient;
-    const { gl, avatar, avatarBuffer, program, poseTexture, drawBackend, textureIdIndexMap, texture, repeatSampler, foliageSampler } =
+    const { gl, avatar, avatarBuffer, program, drawBackend, textureIdIndexMap, texture, repeatSampler, foliageSampler } =
         takeSceneResources(renderer, assets);
     const combatOverlay = renderer.startupOverlay ??
         createOverlay(gl, signal, scheduleDraw, renderer.osrsClient.getSpriteCache(clientManifest), renderer.overlayDefinitions);
@@ -227,9 +222,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const actorBufferBounds = new WeakMap();
     const npcGeometry = new WeakMap();
     const displayedNpcPoses = new WeakMap();
-    const playerLabels = new Map();
-    const playerBatchLayouts = new Map();
-    const labelAttribute = gl.getAttribLocation(program, "vertexLabel");
     const biasAttribute = gl.getAttribLocation(program, "faceBias");
     const attributes = [["point", 3, 0], ["color", 3, 12], ["texCoord", 2, 24], ["texLayer", 1, 32]]
         .map(([name, size, offset]) => [gl.getAttribLocation(program, name), size, offset]);
@@ -244,7 +236,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
 
     function upload(target, data, packed = false, faceBias) {
         gl.bindBuffer(gl.ARRAY_BUFFER, target);
-        // The optional signed stream follows the vertices in the same VBO.
+        // The optional face bias stream follows the vertices in the same VBO.
         // Numeric sizes reserve both ranges for the staged map uploader.
         const bytes = typeof data === "number" ? data : data.byteLength;
         if (faceBias) {
@@ -263,60 +255,26 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             } else bindAttributes(target, attributes);
             if (faceBias) {
                 gl.enableVertexAttribArray(biasAttribute);
-                gl.vertexAttribPointer(biasAttribute, 1, gl.BYTE, false, 0, bytes);
+                const type = faceBias instanceof Uint8Array ? gl.UNSIGNED_BYTE : gl.BYTE;
+                gl.vertexAttribPointer(biasAttribute, 1, type, false, 0, bytes);
             }
             gl.bindVertexArray(null);
             layouts.set(target, layout);
         }
     }
 
-    function bindPlayerLabels(labelBuffer) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, labelBuffer);
-        gl.enableVertexAttribArray(labelAttribute);
-        gl.vertexAttribPointer(labelAttribute, 1, gl.UNSIGNED_SHORT, false, 0, 0);
-    }
-
-    function playerBatchLayout(buffer) {
-        let layout = playerBatchLayouts.get(buffer);
-        if (layout) return layout;
-        layout = gl.createVertexArray();
-        gl.bindVertexArray(layout);
-        bindAttributes(buffer, attributes);
-        const labels = playerLabels.get(buffer);
-        if (labels) bindPlayerLabels(labels);
-        playerBatchLayouts.set(buffer, layout);
-        return layout;
-    }
-
     let painterBuffer, uploadedPainterIndices;
-    function uploadActor(buffer, geometry, labels, opaqueEnd, npcType) {
+    function uploadActor(buffer, {geometry, opaqueEnd, faceBias}, npcType) {
         const painter = usesNpcPriorityPass(npcType) && opaqueEnd > 0 ? getNpcPriorityGeometry(geometry, opaqueEnd) : undefined;
-        actorBufferBounds.set(buffer, { ...actorBounds(geometry, npcType === undefined && opaqueEnd === undefined), opaqueEnd, painter });
+        actorBufferBounds.set(buffer, { ...actorBounds(geometry), opaqueEnd, painter });
         if (npcType !== undefined) npcGeometry.set(buffer, geometry);
-        upload(buffer, geometry);
-        if (labels) {
-            const labelBuffer = gl.createBuffer();
-            playerLabels.set(buffer, labelBuffer);
-            gl.bindVertexArray(layouts.get(buffer));
-            gl.bindBuffer(gl.ARRAY_BUFFER, labelBuffer);
-            gl.bufferData(gl.ARRAY_BUFFER, labels, gl.STATIC_DRAW);
-            bindPlayerLabels(labelBuffer);
-            gl.bindVertexArray(null);
-        }
+        upload(buffer, geometry, false, faceBias);
     }
 
     function releaseBuffer(buffer) {
         npcGeometry.delete(buffer);
         gl.deleteVertexArray(layouts.get(buffer));
         layouts.delete(buffer);
-        if (playerBatchLayouts.has(buffer)) {
-            gl.deleteVertexArray(playerBatchLayouts.get(buffer));
-            playerBatchLayouts.delete(buffer);
-        }
-        if (playerLabels.has(buffer)) {
-            gl.deleteBuffer(playerLabels.get(buffer));
-            playerLabels.delete(buffer);
-        }
         gl.deleteBuffer(buffer);
     }
 
@@ -504,8 +462,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     const facingUniform = gl.getUniformLocation(program, "facing");
     const projectilePitchUniform = gl.getUniformLocation(program, "projectilePitch");
     gl.uniform2f(projectilePitchUniform, 1, 0);
-    const playerPoseRowUniform = gl.getUniformLocation(program, "playerPoseRow");
-    const playerDrawBatch = createPlayerDrawBatch(gl, program);
     const actorAlphaPassUniform = gl.getUniformLocation(program, "actorAlphaPass");
     const textureScrollUniform = gl.getUniformLocation(program, "textureScrolls[0]");
     const texturePhaseUniform = gl.getUniformLocation(program, "texturePhase");
@@ -536,7 +492,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         uploadPose(geometry, opaqueEnd, type) {
             const buffer = gl.createBuffer();
             try {
-                uploadActor(buffer, geometry, undefined, opaqueEnd, type);
+                uploadActor(buffer, {geometry, opaqueEnd}, type);
             } catch (error) {
                 gl.deleteBuffer(buffer);
                 throw error;
@@ -565,10 +521,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
     }
 
     const playerRenderer = createPlayerRenderer({
-        worker, signal, seqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer: { buffer: avatarBuffer, count: avatar.length },
+        worker, signal, seqTypeLoader, cacheAnimationLoaders, textureSize,
+        defaultPlayer: { buffer: avatarBuffer, count: avatar.geometry.length, faces: avatar.faces },
         createBuffer: () => gl.createBuffer(), uploadActor, releaseBuffer,
         transparentTextures: new Set(clientManifest.transparentTextureIds),
-        assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement: npcPoses.getResident,
+        assignMaterial, uploadMaterials, scheduleDraw, getResidentNpcMovement: npcPoses.getResident,
     });
     const projectileManager = clientState?.projectileManager ?? new ProjectileManager();
     const gfxManager = clientState?.gfxManager ?? new GfxManager();
@@ -612,15 +569,16 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         gl.uniform3fv(cameraEyeUniform, transform?.eye ?? frameEye);
     }
 
-    function drawActor(actor, now, buffer, count, offset, planes, npcMesh, translucentDraws,
-        poseRow = -1, { slot, alphaOnly = false, faces } = {}) {
-        const grounding = slot ?? actorGrounding(actor, offset,
-            footprintHalf(npcMesh ? npcFootprint(actor) : playerFootprint(actor, now)));
+    function drawActor(actor, now, model, offset, planes, translucentDraws, grounding) {
+        let {buffer, count} = model;
+        const {faces} = model;
+        const npcMesh = faces ? undefined : model;
+        if (npcMesh) grounding = actorGrounding(actor, offset, footprintHalf(npcFootprint(actor)));
         if (!grounding) return;
         const { square, plane, halfSize, elevation } = grounding;
         const lift = npcMesh ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS
             : playerActionLift(actor, square.worldViewId, ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
-        const heading = slot?.heading ?? actorHeading(actor, now);
+        const heading = actorHeading(actor, now);
         const facing = faces ? playerFacing(heading) : undefined;
         function inView(planes, buffer) {
             return !planes || actorInFrustum(planes, offset, actorBufferBounds.get(buffer));
@@ -631,8 +589,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.uniform2f(facingUniform, facing?.cos ?? Math.cos(heading), facing?.sin ?? Math.sin(heading));
             bindWorldEntity(square.worldViewId);
             bindActorSquare(square);
-            gl.uniform1i(actorKindUniform, npcMesh ? 2 : faces ? 4 : 1);
-            gl.uniform1i(playerPoseRowUniform, poseRow);
+            gl.uniform1i(actorKindUniform, npcMesh ? 2 : 1);
             gl.uniform1ui(actorPlaneUniform, plane);
             gl.uniform1f(footprintHalfUniform, halfSize);
             gl.uniform1f(elevationUniform, elevation + lift - ACTOR_GROUND_CLEARANCE_MODEL_UNITS);
@@ -644,8 +601,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW);
                     uploadedPainterIndices = indices;
                 }
-                if (alpha) gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
-                else drawNpcPriorityPass(gl, indices.length);
+                drawSortedActor(gl, indices.length, {player: !!faces, alpha});
             } else {
                 gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);
             }
@@ -663,7 +619,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                 playerIndices = playerFaceOrder(faces, modelView, facing, offset[0], y, offset[2]);
                 if (!playerIndices.length) return;
             }
-            const splitAlpha = opaqueEnd === undefined ? (faces?.hasAlpha ?? bounds.hasAlpha) : opaqueEnd < count;
+            const splitAlpha = faces ? faces.hasAlpha : opaqueEnd < count;
             if (splitAlpha) {
                 const matrix = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
                 const depth = matrix[3] * offset[0] + matrix[7] * offset[1] + matrix[11] * offset[2] +
@@ -677,7 +633,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     },
                 });
             }
-            if (alphaOnly || opaqueEnd === 0) return;
+            if (opaqueEnd === 0) return;
             if (splitAlpha && opaqueEnd === undefined) gl.uniform1i(actorAlphaPassUniform, 1);
             const painter = npcMesh && usesNpcPriorityPass(actor.baseType ?? actor.modelType) &&
                 (actor.worldViewId ?? -1) < 0 ? bounds.painter : undefined;
@@ -685,8 +641,12 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             drawGroundedPose(layout, 0, opaqueEnd ?? count, indices);
             if (splitAlpha) gl.uniform1i(actorAlphaPassUniform, 0);
         }
+        if (faces) {
+            drawPose(layouts.get(buffer), buffer);
+            return;
+        }
         const name = actor.movementName;
-        if (npcMesh && actor.sequenceTrack && !actor.sequenceTrack.delay) {
+        if (actor.sequenceTrack && !actor.sequenceTrack.delay) {
             const action = playerRenderer.npcActions.getFrameGeometry(actor, now);
             if (action && inView(planes, action.buffer)) {
                 playerRenderer.npcActions.rememberActionShown(actor, action, now);
@@ -698,16 +658,15 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             return;
         }
-        const movement = npcMesh && resolveUnbatchedNpcGeometry(actor, npcMesh);
+        const movement = resolveUnbatchedNpcGeometry(actor, npcMesh);
         if (!movement) {
-            const fallback = npcMesh && playerRenderer.npcActions.getMovementFallback(actor, actor.movementTrack, now);
+            const fallback = playerRenderer.npcActions.getMovementFallback(actor, actor.movementTrack, now);
             if (fallback) {
                 buffer = fallback.buffer;
                 count = fallback.count;
                 npcPoses.touch(buffer);
             }
-            // A GPU pose can extend outside the rest geometry's CPU bounds.
-            if (buffer && inView(poseRow >= 0 ? undefined : planes, buffer)) {
+            if (buffer && inView(planes, buffer)) {
                 drawPose(layouts.get(buffer), buffer);
             }
             return;
@@ -730,61 +689,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         count = fallback?.count ?? npcPoses.getResident(pose)?.count ?? count;
         npcPoses.touch(pose);
         drawPose(layouts.get(pose), pose);
-    }
-
-    function drawNearbyPlayers(visiblePlayers, models, now, planes, translucentDraws, projectActorOverlay, icons) {
-        const batches = new Map();
-        for (const player of visiblePlayers) {
-            const model = models.get(player);
-            if (!model) continue;
-            const at = actorPosition(player, now);
-            const halfSize = footprintHalf(playerFootprint(player, now));
-            const offset = [at.x - baseX - 31.5, groundY(at.x, at.z, halfSize, player.level, actorDeck(player)), at.z - baseZ - 31.5];
-            if (!isDeckActor(player) && model.poseRow === undefined &&
-                !actorInFrustum(planes, offset, actorBufferBounds.get(model.buffer))) continue;
-            const grounding = actorGrounding(player, offset, halfSize);
-            if (!grounding) continue;
-            const { square } = grounding;
-            appendPlayerPrayer(icons, player, h => projectActorOverlay(offset, h, square.worldViewId),
-                actorBufferBounds.get(model.buffer)?.top ?? 200 / 128);
-            if (model.faces) {
-                drawActor(player, now, model.buffer, model.count, offset, undefined, undefined,
-                    translucentDraws, model.poseRow, {faces: model.faces});
-                continue;
-            }
-            let bySquare = batches.get(model);
-            if (!bySquare) batches.set(model, bySquare = new Map());
-            let slots = bySquare.get(square);
-            if (!slots) bySquare.set(square, slots = []);
-            slots.push({ player, offset, heading: actorHeading(player, now), ...grounding });
-        }
-        for (const [model, bySquare] of batches) {
-            const { buffer, count, poseRow = -1 } = model;
-            const { hasAlpha } = actorBufferBounds.get(buffer);
-            for (const [square, slots] of bySquare) {
-                if (slots.length === 1) {
-                    const [slot] = slots;
-                    drawActor(slot.player, now, buffer, count, slot.offset, undefined, undefined,
-                        translucentDraws, poseRow, { slot });
-                    continue;
-                }
-                bindWorldEntity(square.worldViewId);
-                bindActorSquare(square);
-                gl.uniform1i(actorKindUniform, 1);
-                gl.uniform1i(playerPoseRowUniform, poseRow);
-                if (hasAlpha) gl.uniform1i(actorAlphaPassUniform, 1);
-                playerDrawBatch.drawPlayerSlots(playerBatchLayout(buffer), slots, count / 9);
-                gl.uniform1i(actorKindUniform, 0);
-                if (hasAlpha) {
-                    gl.uniform1i(actorAlphaPassUniform, 0);
-                    for (const slot of slots) {
-                        // Preserve terrain and actor depth ordering in the shared alpha pass.
-                        drawActor(slot.player, now, buffer, count, slot.offset, undefined, undefined,
-                            translucentDraws, poseRow, { slot, alphaOnly: true });
-                    }
-                }
-            }
-        }
     }
 
     function getSquareNpcBundles(scene, worldViewId) {
@@ -867,7 +771,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             }
             if (!current()) return;
             entry.buffer = gl.createBuffer();
-            uploadActor(entry.buffer, geometry, undefined, opaqueEnd, type);
+            uploadActor(entry.buffer, frame, type);
             globalThis.sceneProbe?.event("actorReady", {bundled: !!built, animated: !!entry.animationReady, bytes: geometry.byteLength});
             scheduleDraw();
         } catch (error) {
@@ -1235,24 +1139,26 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         const visiblePlayers = playerRenderer.selectRenderPlayers(
             nearbyPlayers.filter(player => shouldRenderPlayerIndex(selection, player)), local, now,
         );
-        const playerModels = playerRenderer.preparePoses([local, ...visiblePlayers], now, players.size + 1, local);
+        const renderPlayers = [local, ...visiblePlayers];
+        const playerModels = playerRenderer.preparePoses(renderPlayers, now, players.size + 1, local);
         const npcTexts = [], overheadPrayers = [];
         const projectActorOverlay = (offset, height, id) => projectOverlay(animator.getTransform(id)?.matrix ?? view.matrix,
             offset[0], offset[1] + height, offset[2], output.width, output.height);
-        const localModel = playerModels.get(local);
-        if (localModel) {
-            const localHalf = footprintHalf(playerFootprint(local, now));
-            const ground = groundY(localTile.x, localTile.z, localHalf, local.level, localDeck);
-            const offset = [localTile.x - baseX - 31.5, ground, localTile.z - baseZ - 31.5];
-            drawActor(local, now, localModel.buffer, localModel.count,
-                offset, undefined, undefined, translucentDraws, localModel.poseRow, {faces: localModel.faces});
-            if (!isDeckActor(local) || localDeck?.meshes?.size) {
-                appendPlayerPrayer(overheadPrayers, local, h => projectActorOverlay(offset, h, localDeck?.view.id),
-                    actorBufferBounds.get(localModel.buffer)?.top ?? 200 / 128);
-            }
+        for (const player of renderPlayers) {
+            const model = playerModels.get(player);
+            if (!model) continue;
+            const at = player === local ? localTile : actorPosition(player, now);
+            const halfSize = footprintHalf(playerFootprint(player, now));
+            const ground = groundY(at.x, at.z, halfSize, player.level, actorDeck(player));
+            const offset = [at.x - baseX - 31.5, ground, at.z - baseZ - 31.5];
+            const bounds = actorBufferBounds.get(model.buffer);
+            if (player !== local && !isDeckActor(player) && !actorInFrustum(planes, offset, bounds)) continue;
+            const grounding = actorGrounding(player, offset, halfSize);
+            if (!grounding) continue;
+            drawActor(player, now, model, offset, undefined, translucentDraws, grounding);
+            appendPlayerPrayer(overheadPrayers, player, h => projectActorOverlay(offset, h, grounding.square.worldViewId),
+                bounds.top);
         }
-        drawNearbyPlayers(visiblePlayers, playerModels, now, planes, translucentDraws,
-            projectActorOverlay, overheadPrayers);
         const npcTypeLoader = renderer.osrsClient.npcTypeLoader;
         for (const entry of visibleMaps) {
             const {source, deck} = entry;
@@ -1267,7 +1173,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
                     const x = at.x + center + (deck?.view.baseX ?? 0);
                     const z = at.z + center + (deck?.view.baseY ?? 0);
                     const offset = [x - baseX - 31.5, groundY(x, z, footprintHalf(npcFootprint(npc)), npc.level, deck), z - baseZ - 31.5];
-                    drawActor(npc, now, mesh.buffer, mesh.count, offset, deck ? undefined : planes, mesh, translucentDraws);
+                    drawActor(npc, now, mesh, offset, deck ? undefined : planes, translucentDraws);
                     const state = npcEcs.actors.get(npc.id);
                     if (state && state.spawn === npc.spawn) {
                         const pose = displayedNpcPoses.get(npc.spawn) ?? mesh.buffer;
@@ -1591,8 +1497,6 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             headings.dispose();
             spotAnimCache.dispose();
             groundItems.dispose();
-            poseTexture.dispose();
-            playerDrawBatch.dispose();
             if (painterBuffer) gl.deleteBuffer(painterBuffer);
             for (const entry of npcMeshes.values()) releaseNpc(entry);
             npcMeshes.clear();

@@ -781,8 +781,6 @@ export class SceneBuffer {
         const colors = [model.faceColors1, model.faceColors2, model.faceColors3];
         for (const face of faces) {
             const {index, textureId, priority, alpha} = face;
-            const rank = model.faceDecalRanks?.[index];
-            const vertexAlpha = alpha === 255 && rank ? 255 - rank : alpha;
             const band = face.renderLayer ?? bands?.[priority & 255];
             const layer = this.textureIdIndexMap.get(textureId) ?? -1;
             const flat = model.faceColors3[index] === -1;
@@ -792,7 +790,7 @@ export class SceneBuffer {
                 const v = indices[corner][index], at = index * 6 + corner * 2;
                 const vx = x + model.verticesX[v], vy = y + ys[v], vz = z + model.verticesZ[v];
                 this.triangle[corner] = this.vertexBuf.addVertex(vx, vy, vz, colors[flat ? 0 : corner][index] & 65535,
-                    vertexAlpha, uv?.[at] ?? 0, uv?.[at + 1] ?? 0, layer, reuseVertices, band ?? priority, band !== undefined, model.faceBias?.[index]);
+                    alpha, uv?.[at] ?? 0, uv?.[at + 1] ?? 0, layer, reuseVertices, band ?? priority, band !== undefined, model.faceBias?.[index]);
                 if (bounds) {
                     extend(bounds, vx / 128, -vy / 128, vz / 128);
                     if (scroll) extend(bounds.scroll ??= emptyBounds(), vx / 128, -vy / 128, vz / 128);

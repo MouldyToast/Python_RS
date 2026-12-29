@@ -249,7 +249,6 @@ export function fitFloorDecoration(model, x, z, height, tile) {
     fitted.faceRenderTypes = model.faceRenderTypes && bySource(model.faceRenderTypes);
     fitted.faceRenderPriorities = bySource(model.faceRenderPriorities);
     fitted.faceRenderLayers = model.faceRenderLayers && bySource(model.faceRenderLayers);
-    fitted.faceDecalRanks = model.faceDecalRanks && bySource(model.faceDecalRanks);
     fitted.faceAlphas = bySource(model.faceAlphas);
     fitted.textureCoords = bySource(model.textureCoords);
     fitted.faceTextures = model.faceTextures && bySource(model.faceTextures);

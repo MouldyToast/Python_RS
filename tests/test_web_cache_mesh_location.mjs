@@ -50,7 +50,7 @@ test("signed alpha distinguishes flat translucent and hidden model faces", () =>
     assert.equal(hidden.faceOpacities, undefined);
 });
 
-test("default player kits retain their draw layers and order torso faces by priority", async () => {
+test("default player kits retain torso priorities in composition order", async () => {
     const loader = new PlayerModelLoader({
         load: async part => ({modelIds: part === 2 ? [2, 7] : [part], recolors: [], retextures: []}),
     }, {
@@ -62,7 +62,7 @@ test("default player kits retain their draw layers and order torso faces by prio
     });
     const mesh = await loader.buildStaticModelFromEquipment("default~0~0,1,2,3,4,5,6");
     // Torso (two models), arms, legs, hair, hands, feet and jaw.
-    assert.deepEqual([...mesh.faceRenderLayers], [0, 3, 7, 0, 7, 7, 0, 7]);
+    assert.equal(mesh.faceRenderLayers, undefined);
     assert.deepEqual([...mesh.facePriorities], [2, 4, 2, 2, 2, 2, 2, 2]);
 });
 
@@ -88,7 +88,8 @@ test("worn models use kit coverage, ordered recolors, transforms and cape priori
 
     const mesh = await loader.buildStaticModelFromEquipment("-1,101,102,-1,100~0~0,1,2,3,4,5,6");
     assert.deepEqual(loaded.sort((a, b) => a - b), [0, 1, 4, 5, 6, 100, 101, 102]);
-    assert.deepEqual([...mesh.faceRenderLayers], [7, 5, 0, 0, 7, 7, 0, 7]);
+    assert.equal(mesh.faceRenderLayers, undefined);
+    assert.equal(mesh.facePriorities[0], 5);
     assert.equal(mesh.faces[2 * 4 + 3], 33);
     const bodyVertex = mesh.faces[2 * 4] * 3;
     assert.deepEqual(mesh.vertices.slice(bodyVertex, bodyVertex + 3), [-4, 2, 0]);
@@ -122,7 +123,7 @@ test("the earliest composition slot owns shared vertices, weights and face order
     assert.deepEqual(mesh.faceSkins, [0, 0, 9, 0]);
     assert.deepEqual(mesh.faceAlphas, [10, 11, 12, 13]);
     // Merging fixed priorities into an array must not invent ordinary trim layers.
-    assert.deepEqual([...mesh.faceRenderLayers], [0, 0, 0, 7]);
+    assert.equal(mesh.faceRenderLayers, undefined);
     assert.deepEqual([...mesh.facePriorities], [6, 7, 8, 9]);
     assert.deepEqual([...mesh.faceBias], [0, 1, 2, 3]);
     assert.deepEqual(Object.values(mesh.materials).map(m => m[0]), [6, 6, 6, 5]);

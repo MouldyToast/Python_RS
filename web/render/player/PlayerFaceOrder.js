@@ -1,7 +1,13 @@
 const f32 = Math.fround;
 
+// ModelUploader uses the raw transparency byte, including animated alpha.
+// The legacy 256-based opacity conversion loses the first translucent step.
+export function playerFaceTransparency(mesh, face) {
+    return (mesh.faceAlphas?.[face] ?? (255 - (mesh.faceOpacities?.[face] ?? 255))) & 255;
+}
+
 // RuneLite 1.13.10 ModelUploader.uploadSortedModel. Use the original cache
-// priorities before the ordinary equipment shader reduces them to eight bands.
+// priorities for every player, independently of equipment and action.
 // Keep the same triangle order (and hidden-face gaps) as actorGeometry.
 export function playerFaces(meshes) {
     const xyz = [], triangles = [], priorities = [];
@@ -21,7 +27,7 @@ export function playerFaces(meshes) {
             if (faceCount++ >= 8192) break;
             const face = i / 4;
             if (mesh.hiddenFaces?.[face]) continue;
-            hasAlpha ||= mesh.faceOpacities?.[face] < 255;
+            hasAlpha ||= playerFaceTransparency(mesh, face) !== 0;
             triangles.push(base + mesh.faces[i], base + mesh.faces[i + 1], base + mesh.faces[i + 2]);
             priorities.push(mesh.facePriorities?.[face] ?? mesh.priority ?? 0);
         }
@@ -75,8 +81,8 @@ export function playerFaceOrder(faces, modelView, {cos, sin}, x, y, z) {
     }
 
     const depth = new Int32Array(priority.length);
-    const groups = Array.from({length: 12}, () => []);
-    const sums = new Int32Array(10);
+    const visible = [];
+    let min = Infinity, max = -Infinity;
     for (let f = 0; f < priority.length; f++) {
         const a = corners[f * 3] * 3, b = corners[f * 3 + 1] * 3, d = corners[f * 3 + 2] * 3;
         const p = projected;
@@ -85,19 +91,37 @@ export function playerFaceOrder(faces, modelView, {cos, sin}, x, y, z) {
         if (p[a] !== -5000 && p[b] !== -5000 && p[d] !== -5000 &&
             f32(f32(p[a] - p[b]) * f32(p[d + 1] - p[b + 1])) <=
             f32(f32(p[d] - p[b]) * f32(p[a + 1] - p[b + 1]))) continue;
-        const band = priority[f];
-        depth[f] = radius + Math.trunc((p[a + 2] + p[b + 2] + p[d + 2]) / 3);
-        groups[band].push(f);
-        if (band < 10) sums[band] += depth[f];
+        const bucket = radius + Math.trunc((p[a + 2] + p[b + 2] + p[d + 2]) / 3);
+        depth[f] = bucket;
+        min = Math.min(min, bucket);
+        max = Math.max(max, bucket);
+        visible.push(f);
     }
-    for (const faces of groups) faces.sort((a, b) => depth[b] - depth[a]);
-    // Stable sorting preserves source order within a bucket. An empty
-    // threshold is bucket zero, so a special face at zero must wait.
+    if (!visible.length) return new Uint32Array(0);
+    // ModelUploader's depth buckets, bounded by the visible range. Prepend
+    // backwards so equal depths retain source order. Zero ends each list.
+    const heads = new Uint16Array(max - min + 1);
+    const links = new Uint16Array(priority.length);
+    for (let i = visible.length - 1; i >= 0; i--) {
+        const f = visible[i], bucket = depth[f] - min;
+        links[f] = heads[bucket];
+        heads[bucket] = f + 1;
+    }
+    const groups = Array.from({length: 12}, () => []);
+    const sums = new Int32Array(10);
+    for (let bucket = max; bucket >= min; bucket--) {
+        for (let f = heads[bucket - min] - 1; f >= 0; f = links[f] - 1) {
+            const band = priority[f];
+            groups[band].push(f);
+            if (band < 10) sums[band] += bucket;
+        }
+    }
+    // An empty threshold is bucket zero, so a special face at zero must wait.
     function average(a, b) {
         const count = groups[a].length + groups[b].length;
         return count ? Math.trunc((sums[a] + sums[b]) / count) : 0;
     }
-    const result = new Uint32Array(corners.length);
+    const result = new Uint32Array(visible.length * 3);
     let offset = 0;
     function emit(face) {
         result[offset++] = face * 3;
@@ -117,5 +141,5 @@ export function playerFaceOrder(faces, modelView, {cos, sin}, x, y, z) {
         for (const face of groups[i]) emit(face);
     }
     above(-Infinity);
-    return result.subarray(0, offset);
+    return result;
 }

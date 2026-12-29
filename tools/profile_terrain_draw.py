@@ -146,9 +146,9 @@ def renderer_probe(route):
         for (const track of square.locTracks) {
             if (track.id === 24970 && window.hideFire) continue;
         """)
-    marker = "const grounding = slot ?? actorGrounding(actor, offset,"
+    marker = "const npcMesh = faces ? undefined : model;"
     assert source.count(marker) == 1
-    source = source.replace(marker, "if (npcMesh && actor.id === 7 && window.hideNpc) return;\n" + marker)
+    source = source.replace(marker, marker + "\n        if (npcMesh && actor.id === 7 && window.hideNpc) return;")
     marker = "function draw(now, level) {"
     assert source.count(marker) == 1
     source = source.replace(marker, """

@@ -167,7 +167,7 @@ export function copyAnimated(base, fractionalAnimation = true) {
             }
         },
         finish() {
-            return { ...mesh, vertices, faces, faceOpacities };
+            return { ...mesh, vertices, faces, faceAlphas, faceOpacities };
         },
     };
 }

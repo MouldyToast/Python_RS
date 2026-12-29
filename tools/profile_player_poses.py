@@ -37,7 +37,7 @@ async def observe(route):
                     (['attack', 'block', 'skilling'].includes(p.phase) && pos.action?.seqId === p.seq)) p.start = receivedAt;
             }
         """)
-        marker = "function positionKey("
+        marker = "function handleGameMessage("
         source = instrument(source, marker, """
             window.probeWalk = (dx, ctrl) => connection.send(JSON.stringify({
                 type: "walk", x: currentPosition.x + dx, z: currentPosition.z, ctrl
@@ -62,30 +62,23 @@ async def observe(route):
                         firstGroup: `/scene/cache/__CACHE_ID__/${skeletal ? 22 : 0}/${groupId}.dat2`};
                 }
             }
-            """.replace("__CACHE_ID__", str(CACHE_ID)) + marker + """
+            """.replace("__CACHE_ID__", str(CACHE_ID)) + marker)
+        marker = "if (base) result.set(player, group ? dynamicUpdateBuffersFor(group) : base);"
+        source = instrument(source, marker, """
             if (stage && group && (!["equip", "unequip"].includes(p.phase) || group.base.appearance === getCacheKey(player))) {
                 stage.ready ??= performance.now();
-                p.group = {key: group.key, stage};
             }
-        """)
-        marker = "for (const player of group.players) result.set(player, model);"
-        source = instrument(source, marker, marker + """
-            const p = window.probe;
-            if (p?.group?.key === group.key && group.players.includes(p.target) &&
-                (model.poseRow !== undefined || model.bytes > 0)) p.draw = {model, stage: p.group.stage};
-        """)
-        source = instrument(source, "const groups = new Map();", """
-            if (window.probe) window.probe.group = window.probe.draw = undefined;
-            const groups = new Map();
+            """ + marker + """
+            if (stage?.ready !== undefined && group && result.get(player)?.faces)
+                p.draw = {model: result.get(player), stage};
         """)
     else:
         marker = "const playerModels = playerRenderer.preparePoses"
-        source = instrument(source, marker, "if (window.probe) window.probe.target = window.probe.remoteId ? players.get(window.probe.remoteId) : local; " + marker)
-        marker = "gl.drawArrays(gl.TRIANGLES, start / 9, (end - start) / 9);"
+        source = instrument(source, marker, "if (window.probe) { window.probe.draw = undefined; window.probe.target = window.probe.remoteId ? players.get(window.probe.remoteId) : local; } " + marker)
+        marker = "drawSortedActor(gl, indices.length, {player: !!faces, alpha});"
         source = instrument(source, marker, """
             const p = window.probe;
-            const model = actor === p?.target && p.draw?.model;
-            const query = model && !p.result && model.buffer === buffer && (model.poseRow ?? -1) === poseRow
+            const query = actor === p?.target && p.draw?.model === model && !p.result && faces && !alpha
                 && !document.querySelector("#session").hidden && gl.createQuery();
             if (query) gl.beginQuery(gl.ANY_SAMPLES_PASSED, query);
             """ + marker + """
@@ -96,7 +89,7 @@ async def observe(route):
                 const poll = () => {
                     if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return requestAnimationFrame(poll);
                     if (gl.getQueryParameter(query, gl.QUERY_RESULT) && elapsed < (p.result?.ms ?? Infinity))
-                        p.result = {ms: elapsed, poseRow, seq, firstSeq: p.firstSeq, toFirstSample: p.firstSample - p.start,
+                        p.result = {ms: elapsed, triangles: indices.length / 3, seq, firstSeq: p.firstSeq, toFirstSample: p.firstSample - p.start,
                             firstSampleToSelection: selected - p.firstSample,
                             selectionToReady: ready - selected, readyToDraw: elapsed - (ready - p.start)};
                     gl.deleteQuery(query);

@@ -1,3 +1,4 @@
+import { playerFaces, playerFaceTransparency } from "./render/player/PlayerFaceOrder.js";
 import { tileDrawPlane } from "./game/scene/TileRenderFlags.js";
 import { Scene } from "./rs/scene/Scene.js";
 import { getLocAnimationOverride, locOverridesBySlot } from "./rs/scene/LocOverride.js";
@@ -50,13 +51,35 @@ function litModelColor(packed, light) {
 
 const actorLights = new WeakMap();
 
+// Keep the exact same posed meshes and hidden-face gaps for upload and sorting.
+// Only NPCs and effects need priority bands packed into the material.
+export function buildPlayerGeometry(meshes, options) {
+    const geometry = actorGeometry(meshes, undefined, undefined, {...options, player: true});
+    let faceBias;
+    if (meshes.some(mesh => mesh.faceBias)) {
+        let vertex = 0;
+        for (const mesh of meshes) {
+            for (let i = 0; i < mesh.faces.length / 4; i++) {
+                if (mesh.hiddenFaces?.[i]) continue;
+                const bias = mesh.faceBias?.[i];
+                if (bias) {
+                    faceBias ??= new Uint8Array(geometry.length / 9);
+                    faceBias.fill(bias, vertex, vertex + 3);
+                }
+                vertex += 3;
+            }
+        }
+    }
+    return {geometry, faces: playerFaces(meshes), faceBias};
+}
+
 export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
-    ambient = 0, contrast = 0, restMeshes = meshes, layers, sortedPlayer = false,
+    ambient = 0, contrast = 0, restMeshes = meshes, layers, player = false,
 } = {}) {
     const vertices = [];
     // TSPS ModelData.merge expands fixed priorities only when the merged
     // model needs per-face ordering.
-    const mergedFacePriorities = restMeshes.some(mesh => mesh.facePriorities != null ||
+    const mergedFacePriorities = !player && restMeshes.some(mesh => mesh.facePriorities != null ||
         (mesh.priority ?? 0) !== (restMeshes[0].priority ?? 0));
     // Match the bands of the merged model. Live NPCs and effects already
     // have one merged mesh, so they reuse the cached table across poses.
@@ -86,16 +109,17 @@ export function actorGeometry(meshes, scale = [128, 128], recolor = {}, {
         for (let i = 0; i < mesh.faces.length; i += 4) {
             if (mesh.hiddenFaces?.[i / 4]) continue;
             const color = mesh.faces[i + 3];
-            const opacity = mesh.faceOpacities?.[i / 4] ?? 255;
             const face = i / 4;
-            const cachePriority = rest.facePriorities ? rest.facePriorities[face] ?? 0 : rest.priority ?? 0;
-            const renderLayer = rest.faceRenderLayers?.[face] ?? rest.renderLayer;
-            const priority = renderLayer === undefined ? (bands?.[cachePriority & 255] ?? 0)
-                : Math.max(0, Math.min(7, renderLayer));
+            let priority = 0;
+            if (!player) {
+                const cachePriority = rest.facePriorities?.[face] ?? rest.priority ?? 0;
+                const renderLayer = rest.faceRenderLayers?.[face] ?? rest.renderLayer;
+                priority = renderLayer === undefined ? (bands?.[cachePriority & 255] ?? 0)
+                    : Math.max(0, Math.min(7, renderLayer));
+            }
             const definition = rest.materials?.[face];
             const layer = definition ? layers?.get(definition[0]) ?? -1 : -1;
-            // Face order already resolves coplanar decals for sorted players.
-            const transparency = !sortedPlayer && opacity === 255 ? rest.faceDecalRanks?.[face] ?? 0 : 255 - opacity;
+            const transparency = player ? playerFaceTransparency(mesh, face) : 255 - (mesh.faceOpacities?.[face] ?? 255);
             const material = layer + (priority & 7) / 8 + transparency / 2048;
             const uvs = layer < 0 ? undefined : textureCoordinates(rest.vertices,
                 [mesh.faces[i] * 3, mesh.faces[i + 1] * 3, mesh.faces[i + 2] * 3], definition.slice(1), false);

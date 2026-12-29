@@ -30,53 +30,6 @@ function mergePlayerModels(models) {
     return ModelData.merge(models, models.length);
 }
 
-function capeLayerByPriority(priorities) {
-    const upper = [...new Set(priorities)].filter(p => p > 2).sort((a, b) => a - b);
-    const first = upper.length === 3 ? 4 : upper.length > 3 ? 5 : 6;
-    return new Map(upper.map((p, i) => [p, upper.length === 1 ? 7 :
-        Math.round(first + i * (7 - first) / (upper.length - 1))]));
-}
-
-function bodyLayers(priorities) {
-    const ordered = [...new Set(priorities)].sort((a, b) => a - b);
-    return new Map(ordered.map((p, i) => [p, i === ordered.length - 1 ? 3 : Math.min(i, 2)]));
-}
-
-// Ordinary poses still use equipment layers. They never determine merge order.
-function renderLayers(model, slot, layer) {
-    const priorities = model.faceRenderPriorities;
-    const layers = new Uint8Array(model.faceCount);
-    if (priorities && (slot === 1 || slot === 4)) {
-        const bands = slot === 1 ? capeLayerByPriority(priorities) : bodyLayers(priorities);
-        return layers.map((_, i) => bands.get(priorities[i]) ?? 0);
-    }
-    return layers.fill(layer);
-}
-
-function applyRenderLayers(mesh, parts, faceCount) {
-    mesh.faceRenderLayers = new Uint8Array(faceCount);
-    let offset = 0;
-    // Worn layers and decals are relative to each source model. Torso kits
-    // share a single priority range across their constituent models.
-    for (const {model, sources, slot, layer} of parts) {
-        for (const source of sources ?? [model]) {
-            mesh.faceRenderLayers.set(renderLayers(source, slot, layer), offset);
-            const priorities = source.faceRenderPriorities;
-            if (sources && layer === 7 && slot !== 1 && priorities) {
-                const ordered = [...new Set(priorities)].sort((a, b) => a - b);
-                if (ordered.length > 1) {
-                    mesh.faceDecalRanks ??= new Uint8Array(faceCount);
-                    const ranks = new Map(ordered.map((p, rank) => [p, Math.min(rank, 3)]));
-                    for (let f = 0; f < source.faceCount; f++) {
-                        mesh.faceDecalRanks[offset + f] = ranks.get(priorities[f]);
-                    }
-                }
-            }
-            offset += source.faceCount;
-        }
-    }
-}
-
 export class PlayerModelLoader {
     constructor(idkTypeLoader, modelLoader, objTypeLoader) {
         this.idkTypeLoader = idkTypeLoader;
@@ -90,19 +43,19 @@ export class PlayerModelLoader {
             if (!model) throw new Error("Missing player model " + id);
             return model;
         }));
-        return {model: models.length === 1 ? models[0] : mergePlayerModels(models), sources: models};
+        return models.length === 1 ? models[0] : mergePlayerModels(models);
     }
 
-    async kitPart(id, slot) {
+    async kitPart(id) {
         const kit = await this.idkTypeLoader.load(id);
         if (!kit?.modelIds.length) return;
-        const {model} = await this.loadPart(kit.modelIds);
+        const model = await this.loadPart(kit.modelIds);
         for (const [from, to] of kit.recolors) model.recolor(from, to);
         for (const [from, to] of kit.retextures) model.retexture(from, to);
-        return {model, slot, layer: slot === 4 ? 3 : slot === 7 || slot === 10 ? 0 : 7};
+        return model;
     }
 
-    async wornPart(obj, slot, gender) {
+    async wornPart(obj, gender) {
         const [primary, second, third] = gender ? [obj.femaleModel, obj.femaleModel1, obj.femaleModel2]
             : [obj.maleModel, obj.maleModel1, obj.maleModel2];
         if (!(primary >= 0)) return;
@@ -112,12 +65,12 @@ export class PlayerModelLoader {
             if (third >= 0) ids.push(third);
         }
         // rev243 or.ab translates the assembled wearable, independently of inventory scale.
-        const {model, sources} = await this.loadPart(ids);
+        const model = await this.loadPart(ids);
         const offset = gender ? obj.femaleOffset : obj.maleOffset;
         if (offset) model.translate(0, offset, 0);
         for (const [i, from] of (obj.recolorFrom ?? []).entries()) model.recolor(from, obj.recolorTo[i]);
         for (const [i, from] of (obj.retextureFrom ?? []).entries()) model.retexture(from, obj.retextureTo[i]);
-        return {model, sources, slot, layer: [4, 7, 10].includes(slot) ? 0 : slot === 2 ? 5 : 7};
+        return model;
     }
 
     async buildStaticModelFromEquipment(key) {
@@ -138,15 +91,13 @@ export class PlayerModelLoader {
         // ld.au visits resolved slots in order, including sequence hand overrides.
         // Promise.all preserves that order even when cache requests finish out of order.
         const slots = await Promise.all(kitPartBySlot.map((part, slot) => {
-            if (objects[slot]) return this.wornPart(objects[slot], slot, gender);
-            if (!hidden.has(slot) && kits[part] >= 0) return this.kitPart(kits[part], slot);
+            if (objects[slot]) return this.wornPart(objects[slot], gender);
+            if (!hidden.has(slot) && kits[part] >= 0) return this.kitPart(kits[part]);
         }));
-        const parts = slots.filter(Boolean);
-        const merged = mergePlayerModels(parts.map(part => part.model));
+        const merged = mergePlayerModels(slots.filter(Boolean));
         applyBodyColors(merged, colors);
         const mesh = renderMesh(merged, true);
         if (!merged.faceRenderPriorities && merged.priority > 0) mesh.priority = merged.priority;
-        applyRenderLayers(mesh, parts, merged.faceCount);
         return mesh;
     }
 }

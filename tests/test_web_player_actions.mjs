@@ -4,8 +4,7 @@ import test from "node:test";
 import { createPlayerAnimController } from "../web/game/PlayerAnimController.js";
 import { playerActionLift } from "../web/render/player/PlayerRenderer.js";
 import { playerFaces, playerFaceOrder, playerFacing } from "../web/render/player/PlayerFaceOrder.js";
-import { restMeshLabels } from "../web/render/player/LabelPose.js";
-import { actorGeometry } from "../web/scene_geometry.js";
+import { buildPlayerGeometry } from "../web/scene_geometry.js";
 import { moveActor } from "../web/scene_actor.js";
 
 test("all deck helm actions use the authored lift, including zero and signed offsets", () => {
@@ -24,10 +23,16 @@ test("all deck helm actions use the authored lift, including zero and signed off
     assert.equal(playerActionLift({}, 5, 10), 10);
 });
 
-test("rest labels contain only animation indices for every body part", () => {
+test("player skin labels cannot override original face order or authored depth bias", () => {
     const skins = [22, 28, 28, 19, 27, 27, 32, 45, 48, 38, 46, 47, 255, -1, 59];
     const faces = skins.flatMap((_, i) => i % 3 ? [] : [i, i+1, i+2, 0]);
-    assert.deepEqual([...restMeshLabels([{skins, faces}])], skins.map(label => label + 1));
+    const mesh = {skins, faces, vertices: skins.map((_, i) => [i, i, i]).flat(),
+        facePriorities: [0, 1, 10, 11, 3], hiddenFaces: [false, true], faceBias: Int8Array.of(0, 2, -1, 1, 0)};
+    const frame = buildPlayerGeometry([mesh, triangle(3, 6)]);
+    assert.deepEqual([...frame.faces.priority], [0, 10, 11, 3, 6]);
+    assert.equal(frame.faceBias.length, frame.geometry.length / 9);
+    assert.deepEqual([...frame.faceBias], [0,0,0, 255,255,255, 1,1,1, 0,0,0, 0,0,0]);
+    assert.equal(buildPlayerGeometry([triangle(3, 6)]).faceBias, undefined);
 });
 
 function triangle(z, priority, hidden = false) {
@@ -91,17 +96,15 @@ test("uploader limits apply to source faces before hidden-face removal and to th
     assert.deepEqual(order([triangle(3000, 1)]), []);
 });
 
-test("sorted players remove opaque decal ranks without losing genuine transparency", () => {
-    const mesh = {...triangle(0, 1), faceDecalRanks: [3]};
-    const transparency = geometry => Math.round(geometry[8] * 2048) & 255;
-    const sorted = {sortedPlayer: true};
-    assert.equal(transparency(actorGeometry([mesh])), 3);
-    assert.equal(transparency(actorGeometry([mesh], undefined, undefined, sorted)), 0);
-    assert.equal(playerFaces([mesh]).hasAlpha, false);
-    const sheer = {...mesh, faceOpacities: [253]};
-    assert.equal(transparency(actorGeometry([sheer], undefined, undefined, sorted)), 2);
-    assert.equal(playerFaces([sheer]).hasAlpha, true);
-    assert.equal(playerFaces([{...sheer, hiddenFaces: [true]}]).hasAlpha, false);
+test("all low player transparency bytes survive upload and enable the deferred pass", () => {
+    const mesh = triangle(0, 1);
+    for (const alpha of [0, 1, 2, 3, 127, 255]) {
+        const sheer = {...mesh, faceAlphas: Int8Array.of(alpha)};
+        const {geometry, faces} = buildPlayerGeometry([sheer]);
+        assert.equal(Math.round(geometry[8] * 2048) & 255, alpha);
+        assert.equal(faces.hasAlpha, alpha !== 0);
+        assert.equal(playerFaces([{...sheer, hiddenFaces: [true]}]).hasAlpha, false);
+    }
 });
 
 test("the Venator bow uses its imported turn and sideways walk sequences", () => {
