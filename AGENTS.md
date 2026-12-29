@@ -1,9 +1,11 @@
 # Python_RS agent instructions
 
-Read this guide and the [skills roadmap](Python_RS-Skills-Refactor.md) before
-work. Use the skills roadmap as the active refactor checkpoint, including
-for shared API and engine changes arising from a skills review.
-Editing documentation or discussing the plan does not start implementation.
+Read this guide and the roadmap for the requested task. Use the
+[skills roadmap](Python_RS-Skills-Refactor.md) for skills and their shared
+API or engine changes. Use the [WebGL scene plan](docs/Python_RS-WebGL-Scene-Performance-Plan.md)
+for rendering architecture and performance. For other work use the relevant
+feature guide and the requested scope. Documentation and review do not
+start implementation.
 
 ## One responsibility per session
 
@@ -15,10 +17,10 @@ Editing documentation or discussing the plan does not start implementation.
    responsibility from callers through API and engine to state changes,
    interruption, failure and cleanup. Search the whole repository for
    equivalent handling, including registrations, callbacks, inheritance,
-   aliases, direct state access and tests. Compare real scripts and processors
-   at the pinned OpenRune revision. Identify what OpenRune lets us simplify
-   at each stage. Put a brief working map, decisions and ordered plan in
-   the current checkpoint before editing code or tests.
+   aliases, direct state access and tests. For gameplay, compare real scripts and
+   processors at the pinned OpenRune revision and identify simplifications.
+   Put a brief working map, decisions and ordered plan in the current
+   checkpoint before editing code or tests.
 3. **Consolidate.** Follow the selected responsibility across files. Reuse
    existing operations. Keep gameplay in content, reusable operations in the
    API and shared execution in the engine. Migrate every affected caller and
@@ -38,7 +40,7 @@ dependency injection frameworks, Kotlin module layouts, Gradle, code generation,
 database services, `or-cache` and YAML. Obtain approval for a new subsystem
 or top-level package.
 
-## Gameplay review for every roadmap item
+## Gameplay review for every item affecting gameplay
 
 Before editing, trace both callers of the shared operation and gameplay that
 implements the same behaviour independently. Search by behaviour across
@@ -55,7 +57,7 @@ Verify the affected gameplay paths and search again for bypasses.
 
 ## Roadmap maintenance
 
-Keep one current checkpoint in [the skills roadmap](Python_RS-Skills-Refactor.md).
+Keep one current checkpoint in the selected roadmap.
 Before every push that updates the roadmap, review the whole handover.
 
 - Replace the working map and plan with the next open responsibility,
@@ -81,15 +83,36 @@ Before every push that updates the roadmap, review the whole handover.
 Reuse the checkout, dependencies and references. Prefer `/workspace/Python_RS`,
 then search the workspace. Clone the target branch from
 [Python_RS](https://github.com/MouldyToast/Python_RS) only if missing.
-Check origin, branch and working tree. Fetch `origin rev243_refactor`,
-compare heads and fast-forward when safe. Preserve concurrent work.
+Check origin, branch and working tree. Fetch `origin rev243_pure_python`,
+compare heads and fast-forward when safe. Follow an explicitly requested
+branch throughout. Preserve concurrent work.
 Do not add worktrees or rewrite history.
 
 Verify [OpenRune](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
 at `8151c2e9709c64511d3fbdf4f476b2b48786c338` before comparison.
 Use `sh /workspace/references/sync-reference.sh openrune` when available
 or verify directly upstream. Check the full HEAD and keep references
-read-only during comparison. Use the same helper with `tsps` for browser work.
+read-only during comparison. Use the same helper with `tsps` when available.
+
+## Client and rendering references
+
+- Trace the supplied RuneLite rev243 client from `direct/` through the active
+  callbacks. It governs scene state, models, animation, camera, visibility,
+  world views, interaction and execution order. Resolve uncertain decompilation
+  against the injected JAR. Use packed OpenRS2 cache 2796 for actual game data.
+- Follow RuneLite GPU 1.13.10 for the enabled rendering path, including
+  ownership, reuse, invalidation, projection, culling, sorting, depth, passes
+  and resource lifetime. Its active path takes precedence over software drawing.
+- Investigate both implementations' existing optimisations first. Preserve
+  their behaviour, order and reuse when adapting to WebGL. Refresh
+  [TSPS](https://github.com/RSPSApp/tsps) main before relevant browser changes,
+  record its full SHA and compare actual `client/` callers with `web/`.
+  Use TSPS for browser techniques (WebGL, workers, typed arrays, storage and
+  fallbacks). Verified client and GPU behaviour takes precedence.
+- Document browser constraints and deliberate differences. Preserve proven
+  equivalent optimisations. Use matched Python_RS correctness checks and
+  measurements to justify changes. Verify packet producers, masks, byte order
+  and decoders where relevant.
 
 ## Project constraints
 
@@ -104,10 +127,6 @@ read-only during comparison. Use the same helper with `tsps` for browser work.
 - Keep renderer and data work separate. For cache-backed changes trace
   definitions from `data/osrs-dumps` to runtime consumers. Verify missing or
   ambiguous data and decoder changes against the packed cache.
-- For browser work refresh [TSPS](https://github.com/RSPSApp/tsps) main
-  before each relevant change and record its full SHA. Follow the actual
-  `client/` paths, symbols, ownership and execution order in `web/`. Verify
-  packet producers, masks, byte order and decoders where relevant.
 
 ## Verification and delivery
 
@@ -162,8 +181,9 @@ Avoid redundant runs. Rerun invalidated checks and investigate failures,
 empty selections and skips. Preserve assertions, scenarios and timeouts.
 
 Fetch before publishing. Commit verified work with its checkpoint only to
-`rev243_refactor`. Never force-push or overwrite concurrent changes. Fetch
-again and compare the remote commit and files. Report decisions, checks,
+`rev243_pure_python` unless another branch was requested. Never force-push or
+overwrite concurrent changes. Fetch again and compare the remote commit
+and files. Report decisions, checks,
 failures, skips and remaining gaps. For implementation include caller
 migrations, automated versus manual coverage and per-file changes from
 `git diff --name-status -M` and `git diff --numstat -M`. Separate production

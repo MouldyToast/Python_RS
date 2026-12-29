@@ -22,14 +22,15 @@ For offline setup, run `python -c "from config import CACHE_DOWNLOAD_URL; print(
 
 [web/game-cache.json](web/game-cache.json) defines the revision, cache ID and reference hashes. See [updating the snapshot](web/README.md#updating-the-cache-snapshot) when changing revisions.
 
-## Instance and WebGL plans
+## WebGL scene architecture
 
-The two plans run in order on `rev243_pure_python`. All six stages are open.
-
-1. [Instance implementation](docs/Python_RS-Instance-Implementation-Plan.md) covers private areas, encounter migration and template rendering.
-2. [WebGL scene performance](docs/Python_RS-WebGL-Scene-Performance-Plan.md) covers scenery updates, worker and cache behaviour, and returning login. Start from the accepted instance build.
-
-The [investigation and verification checklist](docs/Python_RS-WebGL-Investigation-and-Replacement-Plan.md#outstanding-windows-verification) keeps the historical measurements and outstanding Windows checks. Record each decision in the relevant plan. A documentation change does not close a performance or gameplay check.
+The [WebGL scene performance plan](docs/Python_RS-WebGL-Scene-Performance-Plan.md)
+guides the browser port. RuneLite rev243 defines client behaviour and
+RuneLite GPU 1.13.10 defines the active rendering path. OpenRS2 cache 2796
+provides game data. Use TSPS for browser implementation techniques and
+matched Python_RS measurements for acceptance. The plan tracks the
+[house verification still required](docs/Python_RS-Stage-3-Evidence.md#windows-and-in-game-checks-still-open)
+and distinguishes it from renderer checks.
 
 ## Static world startup
 
@@ -65,7 +66,7 @@ Run the desired command from the repository root with an existing cache. Each pr
 
 Offline world runs use their own worker counts. The [worker comparison](gc_probe.py) launches fresh interpreters with 0, 1, 2, 4, 6, 8 and 12 workers. It checks coverage and all three hashes before ranking results. Append `--repeat 3` for alternating order and median timings.
 
-For the [Windows browser route](docs/Python_RS-WebGL-Investigation-and-Replacement-Plan.md#windows-browser-route), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Upload the printed `browser-scene-*-compact.json` for review and keep the matching `*-full.json.gz` locally. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
+For the [Windows browser route](docs/Python_RS-WebGL-Scene-Performance-Plan.md#windows-browser-route), open the printed URL in your usual browser. Keep the same origin and settings. Play through a square boundary, return and log back in. Leave the tab open and press Ctrl+C once in the terminal. Upload the printed `browser-scene-*-compact.json` for review and keep the matching `*-full.json.gz` locally. It includes client settings, coordinates, cache outcomes, worker and asset activity, uploads and frame timing. The probe runs only through its own launcher.
 
 Both `gc_probe.py` gameplay modes use normal worker selection. Stop with Ctrl+C after playing. The report includes the worker count and source, tick work and intervals, GC pauses, build-area rebuilds and instance timing. Check for `static map calls since first tick scan=0 square=0 terrain=0 tiles=0 locs=0 place=0`.
 
