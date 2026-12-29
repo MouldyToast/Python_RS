@@ -1,439 +1,134 @@
 # Python_RS WebGL scene performance plan
 
-**Plan 2 of 2 · 27 December 2026 · Revision 243 · Cache 2796 · Planning only**
+**Plan 2 of 2 · 29 December 2026 · Revision 243 · Cache 2796 · Planning only**
 
-**Goal** — Make scenery changes visible sooner, recover usable geometry after worker loss and reach an interactive world sooner on return. Follow TSPS through each operation, including the order of work and the conditions under which it does nothing. Measure from the player's action through the first correct frame.
+Reduce the time from a scenery change, a return visit or login to the first correct frame the player can interact with. Use **RuneLite rev243 and the packed cache** to decide what the client should display and **TSPS** to compare how a browser can deliver it. Measure the result in Python_RS.
 
-| Status | Stage | Required outcome |
+| Stage | Status | Decision required |
 |---|---|---|
-| Open | 1 · Scenery construction and updates | One installation for unchanged initial input. Correct, faster edits and reversals with TSPS placement and lighting. |
-| Open | 2 · Worker execution and caching | TSPS square scheduling and compatible restoration. The first edit after a return benefits from stored geometry. |
-| Open | 3 · Login and scene reconstruction | Workers retain the active cache through session changes. Correct initial and returning scenes reach visible, interactive play without duplicate work. |
+| [0 · Establish the baseline](#stage-0--establish-the-baseline) | Pending instance sign-off | Which problems still reproduce, what do they cost and which changes would address them? |
+| [1 · Scenery construction and updates](#stage-1--scenery-construction-and-updates) | Open | Can one initial build handle replay and can edits and reversals reach correct lighting and interaction sooner? |
+| [2 · Worker execution and caching](#stage-2--worker-execution-and-caching) | Open | Can independent squares progress together and can the first edit reuse restored geometry? |
+| [3 · Login and scene reconstruction](#stage-3--login-and-scene-reconstruction) | Open | Can returning sessions retain valid cache access and reach visible actors and working input sooner? |
 
-**Start after the three-stage instance plan passes.** Its accepted build becomes the first control. Reproduce the findings below on that build before editing. If it already resolves one, retain the proof and regression case and omit the redundant change. The first trace is a scenery update arriving immediately before [setMapManager](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/WebGLOsrsRenderer.js#L197).
-
-## Scene depth precision
-
-The camera keeps separate view and projection matrices for WebGL. A combined
-matrix rounded to 32 bits can lose the depth difference between nearby
-surfaces after a long teleport. A house at (6432, 32) illustrates the problem.
-In cache 2796 the basic wood basement cap on loc 13051 reaches 479 model
-units. The lawn and parlour floor sit at 480. Both draws have priority layer
-one. Changing the camera angle used to expose the basement through both.
-
-[Camera follow](../web/render/render/camera2.js) still selects the player or
-helm target. [cameraView](../web/camera.js) supplies both matrices.
-[The draw loop](../web/scene.js) uploads projection once per frame and
-switches the view and eye together for each moving deck.
-[WorldEntityAnimator](../web/render/WorldEntityAnimator.js) includes placement
-and idle motion in the deck's model-view matrix. Returning to the root restores
-the camera view. CPU culling, sorting and overlays still use the combined
-matrix. Picking keeps the camera ray and deck transform.
-
-The [scene shader](../web/render/render/init/shaders.js) follows TSPS
-[frame uniforms](https://github.com/RSPSApp/tsps/blob/3a30f1d58723eb9a093615397bb66c626e5b4d95/client/render/render/frame/render.ts#L673-L675)
-and [main.vert.glsl](https://github.com/RSPSApp/tsps/blob/3a30f1d58723eb9a093615397bb66c626e5b4d95/client/render/shaders/main.vert.glsl#L155-L178).
-It transforms positions into view space, subtracts the depth bias because
-Python_RS uses positive forward Z, then projects. Projectiles use their own
-priority bands. NPCs shift before floor tracing. Player equipment changes
-only the depth of the grounded position. Masked vertices in sailing helm poses retain
-their geometric depth. Full-tile covers keep the original clip W to preserve their edges.
-
-### Verification
-
-Run `python -m tools.verify tests.test_web_scene_depth` with cache 2796.
-The [shader test](../tests/test_web_scene_depth.py) checks actor and scenery
-priorities and draws two packed grids with the house's one-unit separation.
-Across 36 angles the old shader exposed 2,213 basement pixels in the central
-32 × 32 samples. The separate transforms exposed zero. Clearing depth and
-drawing the basement alone verifies that it covers the sample.
-
-A separate Chromium 149 SwiftShader check drew cache-backed scenes at
-640 × 400. For each of 12 headings at 30° intervals, compare the same
-camera, time and geometry with the scene origin near the player and far
-away. Use pitch 0.75 radians and distance 11 tiles for ordinary maps,
-25 for the house. The distant origin was (3200, 3200) for ordinary maps
-and (2944, 3200) for the house. The table counts pixels differing by at
-least 25 in any RGB channel, summed across the 12 pairs per build.
-
-| Location | Surface | Combined | Separate |
-|---|---|---:|---:|
-| House (6484, 76, 1) | Lawn and parlour | 58,882 | 1,201 |
-| (3311, 6068, 2) | Upper floor | 1,374 | 559 |
-| (3312, 6064, 2) | Floor near the railing | 1,217 | 608 |
-| (1699, 9983, 0) | Waterline and gem wall | 6,561 | 1,293 |
-| (1759, 3790, 0) | Yellow path trim | 15,391 | 1,818 |
-
-These counts measure sensitivity to the render origin. They include edge
-rounding and other scenery. The house pattern disappeared. Some differences
-remain on the gem wall and yellow trim. For example, loc 27658 has overlapping
-plank and trim faces at the same height with face priorities zero and one.
-Keep the TSPS priority values. Recheck these locations during camera motion
-on hardware before declaring all flicker resolved.
-
-The [terrain profiler](../tools/profile_terrain_draw.py) passed 80 floor-cover
-views, both shoreline controls and instance replacement and exit. A separate
-raft and sloop check at headings 0, 256, 512 and 1024 verified each deck's
-model-view uniform and restoration of the root view. Suppressing either deck
-changed the visible frame. Restoring both reproduced the original pixels.
-
-## Full-tile floor coverings
-
-Renderer correction independent of the performance stages. TSPS
-[`b9517810372b169fcb917151fa8b0aec111146eb`](https://github.com/RSPSApp/tsps/blob/b9517810372b169fcb917151fa8b0aec111146eb/client/render/loader/FarScene.ts)
-draws terrain cells and orders model layers in the vertex shader. On uneven
-ground, a contoured decoration can intersect the two terrain triangles.
-Increasing the global bias also moves projected edges.
-
-For ordinary ground-level scenes, [FloorCover](../web/render/loader/FloorCover.js)
-requires a static, opaque, untextured sheet over a plain tile. Its projected
-faces must cover the tile once and its four outer edges must meet the actual
-terrain corners. Only the matching visible full-detail command may select the
-shorter terrain index range. Preserve clip W for this draw. Keep the full
-range for culling, detail changes and mismatched scenery refreshes. Picking,
-ground heights, collision, the minimap and instance templates retain their
-existing data. Terrain format 58 rebuilds cached geometry automatically.
-
-On revision 243, cache 2796, the static scan and renderer agreed on 1,646
-tiles, all on the War floor. Of these, 208 had a physical intersection.
-[Regression tests](../tests/floor-cover.test.mjs) cover eligibility and
-fallbacks. The [terrain profiler](../tools/profile_terrain_draw.py) checks
-both a touching tile and a sloped tile. For Windows acceptance, rotate near
-(1860, 5242, 0) and (1859, 5243, 0), zoom from 5 to 48 and walk across the
-detail transition in both directions. Check that terrain stays visible
-when scenery drops out and the pattern returns without cracks.
-
-## Weighted animated scenery
-
-**28 December 2026 · Renderer correction on `rev243_pure_python`.** The
-control `acfe2cf` applied the full terrain slope to every vertex of animated
-opcode 81 models. [TSPS Model.contourGround](https://github.com/RSPSApp/tsps/blob/e1821266fa7d304ae803071fb47089303bf4a06c/client/rs/model/Model.ts)
-supports height weighting on the CPU. The GPU choice in
-[PR 11061](https://github.com/RSPSApp/tsps/pull/11061) still has only two modes.
-
-Ordinary and instance animation builders now pass the destination terrain
-to the existing model loader for type 2. It applies the visible definition's
-weight after posing and rotation. Each placement keeps its own local vertex
-heights, including rest frames. The draw adds the centre height once and
-picking uses the same contour. Rigid and full slope models retain shared
-poses. Older transformed animation tracks rebuild once while static
-fragments remain reusable. No shader or cache data edits are required.
-
-**Checks against cache 2796.** The 63,934 definitions yielded 24 visible
-weighted parent and model combinations with a default sequence. Six select
-cactus 1396 (parameter 20,480). Six Bloodwood trees each select three
-variants 40798–40800 (parameter 256).
-
-- Compared the same posed coordinates and heights with the TSPS CPU method.
-  All 384 poses matched over 71,070 used vertices, including a flat cactus
-  control. Checked the picking meshes and 390,690 indexed WebGL corners.
-- Captured 28 paired views in Chromium 149 with SwiftShader. Checked the
-  first pose at all 12 placements in all four instance rotations, plus
-  cache upgrade, warm restore, eviction and rebuild at (3211, 2953, 0).
-- The full suite passed with 531 Node and 2,548 Python tests including
-  live login. No skips. The pyramid door retained its draw counts and
-  buffer sizes through animation override, clear and restore.
-
-**Next check.** Inspect the cactus near (3211, 2953, 0) and Bloodwood
-trunks near (2596, 7779, 0) and (2700, 7824, 0) on a hardware GPU.
-The captures set selectors directly and cover software WebGL.
-
-## Animated scenery contouring
-
-Independent renderer correction against
-`a9c562c057c8acd9e5c59b696d2a6b60903860f2` on `rev243_pure_python`.
-
-The southern pyramid door at (3288, 2789, 0) already rises 240 cache units
-along its east edge. On the control, the animation track for parent 26624
-and visible variant 20987 had offset `[25, 0, 38]` and ground plane 0.
-Terrain rose from 80 to 320 along the same edge, doubling the slope.
-The corrected track uses `[25, 152/128, 38]` with no vertex height sampling.
-The sill and upper frame are visible at the original rotation.
-
-**Intentional TSPS difference.** At
-[`1af6fe8a98e5107a55cc04ff1fe371627e95240e`](https://github.com/RSPSApp/tsps/tree/1af6fe8a98e5107a55cc04ff1fe371627e95240e),
-[SceneLocs](https://github.com/RSPSApp/tsps/blob/1af6fe8a98e5107a55cc04ff1fe371627e95240e/client/render/loc/SceneLocs.ts#L209-L241)
-chooses the parent's GPU mode and
-[addLocEntities](https://github.com/RSPSApp/tsps/blob/1af6fe8a98e5107a55cc04ff1fe371627e95240e/client/render/loader/SdMapDataLoader.ts#L1431-L1472)
-copies it after resolving the model. The revision 243 trace from RuneLite
-injected client 1.13.10 shows `dc.ag` resolving the composition before
-`oa.we` tests its contour flag. Python_RS now uses that order in
-[sceneryAnimations](../web/render/loader/SdMapDataLoader.js) for shared
-builds, exported squares and animation refreshes. Both draw passes and
-culling bounds use the same track. The parent still owns placement,
-selector and packet identity. Rest poses already use the selected model.
-Instance tracks retain their own centre height and local coordinate system.
-
-**Scope.** Scanning the 63,934 definitions in cache 2796 found 1,740
-distinct parent/variant pairs with a model, a default sequence on either
-definition and opposite contour flags. Of these, 25 select rigid models,
-1,709 select full contouring and six select the same weighted cactus
-(1396). These counts describe definitions. Actual placement varies by map.
-
-**Storage.** Both finished mesh caches can bypass track construction.
-Unmarked entries containing an animated transform are rebuilt once on
-a full read, even when the old and new flags happen to agree. The cache
-keeps untransformed entries, source squares and fragment-only reads.
-The resident geometry key already includes the resolved ID, plane and
-offset. No per-frame validation or manual cache clear is needed.
-
-**Verification.** Chromium 149 with SwiftShader, revision 243, cache 2796.
-
-- [Pyramid regression](../tests/test_web_pyramid_doors.py) drives selectors
-  2371–2374 through 0 → 1 → 2 → 0 → 3 → 0 in one browser scene. All twelve
-  visible forms stayed rigid. North and east used 272 units, south and west
-  152. Raycasts returned Search on all closed doors and Enter on the open
-  west door, with Search on the other open doors. Opening and absent
-  forms had no action. Selector 3 removed all four tracks.
-- At (3288, 2788, 0), 800×600, camera distance 5, pitch 0.45 and yaws
-  π, π + 0.6 and π + 1.2, the twelve unrelated tracks on square (51, 43)
-  kept their IDs, offsets, bounds and buffer sizes. Reported square bytes
-  matched at 16,530,802 closed or open, 16,607,386 opening and 16,486,834
-  absent. An IndexedDB record from the control rebuilt on the next visit.
-  Fresh workers restored the corrected track and rebuilt it after eviction.
-  The saved square held 64 fragments. A separate single-chunk instance
-  retained a rigid 20987 in each of four template rotations.
-- [Synthetic placements](../tests/test_web_scenery_animation.mjs) cover
-  the inverse contour, matching flags, a rotated unequal footprint, bridge
-  picks, explicit overrides, bounds and resident reuse. Ordinary animation
-  still treats all positive contour types as vertex sampling. Weighted
-  opcode 81 on animated models and changing the placement footprint to
-  the variant's dimensions would be separate rendering changes.
-
-**Animation and workload.** With one browser worker, both builds submitted
-one map job for the pyramid square, none for the unchanged draw and one
-per replayed `LOC_ANIM` packet. The default 4339 loop allowed a random
-start. A packet for 4338 selected eight frames and a rest pose, −1
-removed the animation track and explicit 4339 restored the 18-frame
-loop without a random start. Packet precedence stays unchanged. The
-RuneLite trace starts shape 10 with the parent's 4338, so compare opening
-playback separately before changing defaults.
-
-At yaw π + 0.6 both warm draws issued seven `drawElements` and two
-`drawArrays` calls, with no `bufferData` or `bufferSubData` calls during
-that draw. Six eight-draw GPU queries gave per-draw medians of 22.14 ms
-(range 18.30–30.77) on the control and 21.98 ms (16.38–23.77) after the
-change. These software measurements do not establish a speedup.
-
-The full suite passed 529 Node tests, 2,547 regular Python tests and
-the live four-login sequence with no skips. The terrain profiler passed
-all 24 Stronghold floor views, ordinary and rotated templates, fireplace
-replacement, roof visibility, NPC ownership, interrupted replacement,
-cold instance entry and exit, and shoreline checks.
-
-**Remaining checks.** Compare the four entrances in Windows gameplay at
-different pitches and LOD boundaries, including the opening sequence.
-Follow the matched Windows measurements below and revisit the Stronghold
-floor at (1860, 5242, 0) and ordinary and rotated house floors. The browser
-fixtures drive selectors directly. They do not establish live quest
-progression, RuneLite playback parity or hardware performance.
-
-## Scene depth ordering
-
-Renderer checkpoint independent of the performance stages. Control
-`dddc6cbfc3d415828d5b0256dee886eb6f428ad0`, TSPS
-[`ed7412a75651ac54c7fec90a9773fac13285fbd8`](https://github.com/RSPSApp/tsps/blob/ed7412a75651ac54c7fec90a9773fac13285fbd8/client/render/shaders/main.vert.glsl#L157-L179).
-
-The comparison used revision 243 and cache 2796. Stage 2E landed as
-`688cd1bb41d417ac759652cd485d621e0b94e33d` during verification, with no
-renderer changes. The full suite includes that commit.
-
-| Draw | Depth rule |
-|---|---|
-| Terrain | Use the draw level, including linked and VIS_BELOW surfaces. Keep source planes for heights, LOD and picks. Only coalesce compatible ranges. |
-| Scenery and ground items | Move view Z towards the camera by `0.001 × (plane + (model priority & 7) + face band)`. Floor decorations use 3, wall decorations and item stacks use 10, other locs use 1. Items use the bridge-aware sample plane. |
-| Effects | Use the [projectile bias](https://github.com/RSPSApp/tsps/blob/ed7412a75651ac54c7fec90a9773fac13285fbd8/client/render/shaders/includes/priority-depth.glsl) of 0.015 per band plus 0.01 for band 7. The fishing cape water surface uses layer 1. |
-| Actors | NPCs keep their plane and floor treatment. Players retain screen position, with ordered torso trim and up to three additional opaque decal ranks on worn equipment. Preserve the [sailing helm occlusion exception](TSPS-NPC-upgrade-plan.md) for hands, sleeves and feet. |
-
-Python_RS combines its view and projection matrices. Subtracting the projected
-view-depth shift from clip Z and W handles decks and the main world alike.
-Both passes read packed placement headers directly. Separate draws select
-the layer per batch, animation or stack, including after alpha sorting.
-Instance and ground-item vertices use the same per-model face bands as
-packed scenery. Older completed animations retain the shape and plane in
-their key. Recovered 8×8 fragments with empty rest-pose headers take the
-layer from the matched placement without changing their vertex or index
-buffers. No cache version change, new worker job or geometry invalidation
-is needed for depth ordering.
-
-### Depth verification
-
-- Chromium 149 with SwiftShader, 24-bit depth, 512×512 isolated geometry,
-  eight yaws and three pitches. At (1860, 5242, 0) terrain won 15,208
-  covered samples in 20 of 24 control views and zero in the candidate.
-  Both builds had zero at the sampled house grass decoration (1804, 5699, 0).
-- In the full scene, standing at (1860, 5241, 0), suppressing only the two
-  terrain triangles under decoration 20655 changed 16,836 pixels across
-  21 of 24 control views. The candidate changed zero pixels in all 24.
-  Every restored frame matched. The cache-2796 profiler also passed with smooth terrain enabled.
-  Index counts, buffer sizes and per-view scenery submissions matched.
-  Five eight-draw GPU timer samples after warmup ranged from 14.64 to
-  18.08 ms (median 17.60) on the control and 13.02 to 23.15 ms (median
-  15.67) on the candidate. The candidate had the slower worst sample.
-- Direct cache comparisons of all face layers and decal ranks matched TSPS
-  for 12 player appearances, including helm and cape together, Lederhosen
-  trim, a shield and a banner. The WebGL regression reads clip coordinates
-  and opacity from the linked production shader using transform feedback.
-- `python -m tools.verify --full` passed 527 Node tests, 2,535 regular
-  Python tests and the live login sequence, with zero skips.
-- `python -m tools.profile_terrain_draw` used the same updated draw hook,
-  raw player plane and return-to-world readiness checks on both builds.
-  All 11 captures kept identical index ranges, upload sizes and indexed
-  scenery submission counts. Checks covered ordinary and rotated scenes,
-  fireplace animation, roof toggles, NPC ownership, interrupted replacement,
-  cold instance entry and exit, shorelines and equipment reversal.
-- Each timing below is one eight-draw GPU query on a software renderer.
-  Ordinary, rotated and cold instance timings in ms went from 54.46 to 50.19,
-  2.97 to 3.08 and 6.44 to 5.43 respectively. These samples do not establish
-  a performance improvement or Windows acceptance.
-- Windows follow-up covers camera rotation at the Stronghold floor and the
-  reported house floor, the south Pyramid Plunder door at (3288, 2789, 0),
-  deck equipment, bridges and LOD boundaries. The door keeps its cache
-  orientation. The sampled grass did not reproduce the reported house issue.
+**Next action.** The [instance plan](Python_RS-Instance-Implementation-Plan.md) records Stage 3 implementation with [Windows checks and owner review](Python_RS-Stage-3-Evidence.md#windows-and-in-game-checks-still-open) outstanding. Record the accepted instance commit before starting Stage 0. If the branch has advanced, identify intervening changes and repeat the affected controls on the proposed starting build. Start with fire 2732 immediately before and after [renderer attachment](../web/render/WebGLOsrsRenderer.js). Stage 0 is investigation only.
 
 ## Reference and boundaries
 
-The original [WebGL investigation](Python_RS-WebGL-Investigation-and-Replacement-Plan.md) supplies the scenery and login evidence in §§5–6, shared responsibilities and unresolved causes in §§7–8, remaining work in §9 and acceptance rules in §10. [Instance implementation](Python_RS-Instance-Implementation-Plan.md) owns encounter routing, full template construction and the deck path. Retest those paths here whenever shared work changes.
+| Question | Evidence and decision rule |
+|---|---|
+| What does the client do? | Trace the supplied `rev243-deob-bundle.zip` from the packet or scene caller through `direct/`. Use `classes.tsv` and `direct-methods.tsv` to resolve names and overloads. Compare `deob/` for readability. Check disputed branches against the injected class bytecode and identify RuneLite hooks separately. A missing cleaned method cannot establish that a behaviour is absent. |
+| What data drives that result? | Resolve the actual cache 2796 placement, object definition, selector values, model, textures, animation and terrain at the tested tile. Record parent and selected IDs, shape, rotation, plane and neighbours. Check decoded values against the packed archives. Cache values alone cannot establish execution order. |
+| How should the browser implement it? | Trace TSPS `client/` through dispatch, scene loading, workers, storage, GPU publication and cleanup. Compare equivalent Python_RS callers and failure paths. Allow different batching and data structures when they preserve the verified result. Document deliberate differences and the fixture that justifies each. |
+| Does it help players? | Compare the same workload in Python_RS on Windows. A queue trace identifies work. Only a matched gameplay measurement establishes the effect on the player. |
 
-- **Python_RS baseline** — [rev243_pure_python at 96c1f87e](https://github.com/MouldyToast/Python_RS/commit/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221). Record the actual post-instance commit separately.
-- **TSPS reference** — [main at f5c93c7c](https://github.com/RSPSApp/tsps/commit/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac). The [diff from the instance audit](https://github.com/RSPSApp/tsps/compare/7188f32436c94ee2ea534e70b695fd0f3bc1c78a...f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac) leaves the cited WebGL implementation and producer paths unchanged. Source links below pin this review. Refresh both branches before each stage, inspect relevant changes and record full SHAs. Keep each measurement pair on a single reference revision.
-- **Implementation rule** — Compare the actual producer, caller, worker, consumer, fallback and disposal path. Port missing TSPS behaviour and correct ordering in the same stage as its callers. Preserve equivalent behaviour. Remove superseded paths after checking direct, inherited and late callers. Keep revision 243 decoding, cache transport, save compatibility, both clients, existing commands and the four-worker server startup path. Document unavoidable native integration differences with traces and tests. Do not introduce a second scheduler, cache, rendering service or launcher.
+**Review snapshot, separate from the eventual performance baseline**
 
-## Acceptance rules for all three stages
+- Python_RS [6ff0c3e1898c6b261bfc06517fd6c2b6d8c66211](https://github.com/MouldyToast/Python_RS/commit/6ff0c3e1898c6b261bfc06517fd6c2b6d8c66211) on `rev243_pure_python` and TSPS [a8bc382223092ff86594b4915491de254daaeb75](https://github.com/RSPSApp/tsps/tree/a8bc382223092ff86594b4915491de254daaeb75/client) on `main`. Refresh both before each stage, review the relevant diff and keep each measurement pair on one reference revision.
+- The supplied `input/injected-client-1.13.10.jar` has SHA-256 `61a4e006b3f830073fd4a5830faa7f430cc1d8bba4ea4b40e9822cb105c22a94`. Check the revision argument in `direct/client.java` at 31863 and its storage in `direct/uu.java`. See `handoff_rev243_deob.md` for decompiler limitations. Keep reference files external to the repository.
+- The supplied OpenRS2 cache matched [the five reference hashes](../web/game-cache.json) for archives 2, 5, 7, 8 and 9. Recheck an extracted cache with `python -m web.cache_transport --cache <directory> --cache-id 2796` and compare the output with the manifest. Record other fixture inputs independently.
 
-**No regression can be passed to the next stage.** Capture all three workloads before Stage 1. For each subsequent comparison retain the original baseline, the accepted instance build and the immediately preceding accepted build. Track pre-existing findings separately from changes introduced during the stage. If a change crosses a stage boundary, resolve every consequence before accepting that change.
+Where the references disagree, reproduce the smallest affected case. Follow the revision 243 client with the same data and state, then compare TSPS and Python_RS outputs. Flag unresolved injection, GPU or decompilation differences. Do not infer a JavaScript worker policy from Java or a gameplay rule from TSPS server code.
+
+Keep encounter routing, house construction and deck ownership with the instance plan. Preserve both clients, revision 243 decoding, cache transport, JSON saves, gameplay timing, commands and automatic server startup. Trace server producers to explain delivered input. Keep performance changes within existing loaders, queues, caches and renderers.
+
+## Stage 0 — Establish the baseline
+
+Use the [original investigation](Python_RS-WebGL-Investigation-and-Replacement-Plan.md) for historical context and its [shared Windows route](Python_RS-WebGL-Investigation-and-Replacement-Plan.md#outstanding-windows-verification) for repeatable controls. Record the accepted instance build, the actual starting SHA and the browser storage history. Capture all three workloads before changing production behaviour.
+
+### Reproduce the findings
+
+| Control | Evidence at the review snapshot | What Stage 0 must establish |
+|---|---|---|
+| Early scenery replay | In a focused Node check with worker replies held, adding fire 2732 just before manager attachment dispatched two map requests for (50, 50). Adding it just after attachment dispatched one. Both retained the placement. | Repeat in the browser with an unloaded square, a build in progress, a prepared upload and a resident square. Count dispatches, cancellations, actual installations, draws and correct clicks separately. Vary the arrival time across the flush and repeat with a newer edit. |
+| Construction and lighting | Python_RS merges normals across a tile before converting its models. The injected client's `eu.bb` converts during traversal. | Compare model and face outputs, then time construction, merging, lighting, extraction and upload separately. Establish whether the order affects these fixtures or costs measurable time. |
+| Queue contention | In a three-worker test, full builds for (50, 50), (51, 49) and (49, 51) selected one worker. Two workers were idle. | Replay those coordinates, a spread across workers and a real teleport. Record owner, queue wait, start, finish and the square that blocks visible play. |
+| Restored geometry | A synthetic record with a string signature passed `validCompleted` but failed `SceneChunkCache.restore`. | Inspect actual current writes and reads across two independent worker resets. Distinguish malformed input from records users can reach. Count the fragments reused by the next edit. |
+| Returning login | Startup supplies cache files when available. [Subsequent scene loads](../web/scene.js) call `initCache` without that argument. | Trace actual worker identities, file availability, sparse coordination and group requests on first login and return. Separately identify the last unmet condition between installation and interaction. |
+
+Derive expected fragment counts and request totals from fresh builds. Use the current paired controls for timing decisions. Reconstruct an old record only when it can still reach a current reader or provides a deliberate invalid-input test.
 
 ### Matched Windows measurements
 
-Use the [shared Windows route and fixture matrix](Python_RS-WebGL-Investigation-and-Replacement-Plan.md#outstanding-windows-verification) for both control and candidate. Stage 1 owns the outstanding visual edits and warm comparisons, Stage 2 owns worker, cold-build, restoration and retention evidence, and Stage 3 owns returning publication and final travel checks. Repeat shared checks immediately wherever a stage changes their inputs or consumers. Verify [server static-map counters](../README.md#outstanding-static-world-checks) during gameplay.
+1. Set `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache directory. From the repository root run `py -V:3.15t browser_probe.py`. Keep the full trace and compact report. Use separate copies of identical saves and reproduce the intended IndexedDB state for each pair. Keep cold, warm, restored, modified and evicted visits separate.
+2. Match the review machine where available. Record Windows and Edge versions, CPython 3.15.2 free-threaded with GIL off, 12 logical CPUs, RTX 3060 Ti, High, 240 FPS cap, DPR 1, effective distance 25, four automatic world workers, two asset workers and three browser workers. Record actual values, including viewport, render size, refresh, focus, zoom, camera, LOD, actor mix and map grid. Investigate any discrepancy between the selected distance and the loaded area.
+3. Repeat an unchanged control to estimate noise. Then run at least five alternating matched pairs per primary condition. Keep visits together. Report individual paired deltas, sample count, median, range, interquartile spread and worst case. Expand noisy or ambiguous comparisons. Five visits cannot establish a latency tail.
+4. Follow the action or login through server change, packet, revision, queue, worker, transfer, upload, installation, first correct draw and first successful interaction. Correlate attempt IDs with actual map mutations. Count cancelled, failed, stale and superseded work separately. Use elapsed timestamps for overlapping tasks.
+5. Capture three early and ten settled seconds per view. Compare FPS, frame spacing (median, p95, p99, maximum), missed refresh intervals, CPU, server ticks, worker occupancy, draws, GPU time, uploads and retained memory after repeated returns. Use valid asynchronous GPU queries or an Edge GPU trace. Record missing coverage explicitly. Recheck suspicious results without instrumentation.
 
-Use the existing [browser probe](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/browser_probe.py) from the repository root.
-
-```powershell
-py -V:3.15t browser_probe.py
-```
-
-Match the investigation environment where possible. Record Windows 11, CPython 3.15.2 free-threaded with GIL off, 12 logical CPUs, Edge version, RTX 3060 Ti, High, 240 FPS cap, effective distance 25, DPR 1, four automatic world-preparation workers, two asset workers and three browser workers. Pin viewport, render dimensions, refresh rate, focus, zoom, camera, LOD, quality, actor mix, server state and archive contents. Record deviations. The old settings showed 25 while ordinary grid traces recorded 90. Verify the effective workload on both sides and keep historical 90 observations separate.
-
-| Repeatable control | What to capture |
-|---|---|
-| Scenery | Square (50, 50), same ordered placement list and neighbours. Perform the same action and reversal. Separate warm, unchanged, cold, compatible restored, legacy, modified nonresident and evicted inputs. Capture each affected square through its first correct draw and click. |
-| Worker and cache | Repeat uncontended and busy queues. Compare fresh fill, compatible restore, first subsequent edit, two worker-state losses, eviction, travel and return. Preserve input order, cache lineage, variables, worker identity and storage state. |
-| Login | Match first and second login at (50, 50) with identical replay and cache class. Separately run clean restored, edited return, superseded revision, complete local files, sparse input and genuine fallback. Preserve replay order relative to renderer attachment. |
-| Shared gameplay | Check ordinary movement, boundary crossing, bridge and door, minimap, actor poses and interaction. Repeat Plan 1's Vorkath entry and exit, settled combat, ToA room change, rotated house build and edit, and deck boarding and first click. Use pitch 235, zoom 48, yaws 2004 and 980 for matched Vorkath views. |
-
-- Begin with an unchanged-control repeat to estimate noise, then five alternating matched pairs per primary condition. Keep repeats within a visit together. Report individual results, paired differences, sample count, median, range, interquartile spread and worst case. Expand ambiguous conditions. Five entries cannot establish a reliable latency tail.
-- Trace action → server change → packet receipt → affected revisions → enqueue → worker start and finish → transfer → upload → installation → first correct visible frame and interaction. Include failed, cancelled, superseded and abandoned attempts separately. Use timestamps on the critical path. Timers may overlap or nest. Preserve established attempt IDs and confirm installation against actual map mutations.
-- Measure three early and ten settled seconds per view. Record FPS, median, p95, p99 and maximum frame spacing, gaps beyond one and two refresh intervals, CPU and server tick work, draw groups, worker queues, mesh counts, retained bytes and actual heap/GPU memory where available. Distinguish released bytes from net retention. Use asynchronous GPU queries, discarding disjoint samples, or an Edge GPU trace. Label missing evidence unknown. Confirm suspicious effects without instrumentation.
-- Set `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache. Run the focused suites listed for each stage, then `python -m tools.verify --full`. Exercise native and browser integration and compare real reference fixtures. Record skipped coverage, visual differences and unavailable captures. Local timings diagnose costs. Windows gameplay determines performance acceptance.
-
-**Pass** requires TSPS-equivalent results, repeatable improvement in the targeted slow workload and no reproducible regression in any affected control, including cold costs, tails, resource retention and graphical fidelity. Already-resolved cases require demonstrated parity. Faster component timers, fewer jobs or one good median are insufficient.
-
-**Stop** if required evidence is missing, a result is ambiguous, or any regression appears. Repeat the matched control, locate the first divergence, compare TSPS and its downstream consumers, fix or revert the responsible change, then repeat the failed case, primary workload and adjacent controls. A revert leaves an unmet goal open. Escalate a demonstrated unavoidable fidelity or performance conflict with paired evidence. Never lower detail, alter gameplay timers, hide a delayed frame or relax readiness to pass.
+**Exit.** For each finding record the replay steps, expected result and source, observed result, cost, trace location and decision. Carry reproduced problems into their owning stage. Keep a regression check for equivalent or already-correct behaviour and skip redundant changes. Repeat unresolved controls before proceeding. A correctness defect can warrant a fix even when its timing effect is small. Report it separately from any speed claim.
 
 ## Stage 1 — Scenery construction and updates
 
-**Owns** replay, admission, placement, model work, lighting and correct publication. A loc is a placed scenery object. A resident square is one already installed in the renderer. Only a resident square can receive an in-place edit.
+**First trace.** At (3222, 3218, 0) in square (50, 50), build the whole square, request a cold scenery-only build, repeat unchanged, add fire 2732 (shape 10, rotation 0), then remove it. Use all four planes, smoothing off, identical neighbours and no NPC models for the loader comparison. Record ordered placements, model inputs and selector reads. Repeat with real actors in gameplay.
 
-### Establish the controls
+### Check the client result
 
-Use the [historical Stage 10 build](https://github.com/MouldyToast/Python_RS/commit/73f2773e7a51b751d6f3ae0a20bc111fc8731498) and Stage 13 as anchors. The table shows historical Windows request durations in milliseconds for installed loc-only updates at (50, 50), with 64 matched fragments and one rebuilt. The broad row is a median. A and B are individual observations.
+- Follow [zone packets](../net/zone_codecs.py) through [placement reconciliation](../web/render/render/locs.js), [reload scheduling](../web/render/render/locs2.js), [streaming](../web/render/render/streaming2.js) and [installation](../web/render/render/map.js). Compare the corresponding rev243 packet and scene operations. Test duplicate adds, late discovery of the original object, unknown IDs, rotation, suppression, removal and replay. Separate server deletion from removal of a temporary replacement.
+- Trace cache-backed models through [SceneBuilder](../web/rs/scene/SceneBuilder.js), [LocModelLoader](../web/rs/config/loctype/LocModelLoader.js), [ModelData](../web/rs/model/ModelData.js), [Scene.light](../web/rs/scene/Scene.js) and [SD extraction](../web/render/loader/SdMapDataLoader.js). In the bundle start at `direct/dr.java:358` and `direct/eu.java:9037`. The call `bb(-50, -10, -50)` precedes bridge linking. Follow `eu.ir` and `eu.wn` for neighbours, `eb.qs` → `eb.al` for shared normals and `eb.he` → `eb.dw` for conversion. Check both wall halves, each object footprint and the floor decoration in order.
+- Compare the Java trace with [TSPS Scene](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/rs/scene/Scene.ts) and Python_RS on identical input. Inspect shared arrays, face visibility, vertex normals, lit colours, texture coordinates, rotation, contour and bounds. Test large objects, upper planes, bridges and corners of the 64 × 64 browser square with six tiles of source padding. Distinguish the actual lighting border from the data needed to key a build. Compare incremental results with a clean build and independently with the client reference.
 
-| Original workload | Stage 10 | Stage 13 | Observed increase |
-|---|---:|---:|---:|
-| Zero first model misses, broad subset | 191.485 | 211.340 | 19.855 |
-| A · local counts 4,3,0 · one first miss | 205.510 | 252.880 | 47.370 |
-| B · local counts 5,3,0 · zero first misses | 191.485 | 202.100 | 10.615 |
+### Change only the work established in Stage 0
 
-Recover matching payloads and repeat A and B. Counts alone cannot establish identical input. Preserve differences in timer definitions across the old builds. Compare total request and action-to-visible times, including reversal. Report an unavailable historical match explicitly and keep that comparison open.
+1. Compare [TSPS reload admission](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/render/render/locs2.ts) with both attachment orders. Keep early overrides and revisions. Give the ordinary initial load responsibility for an absent square. Recheck running work, cancel obsolete prepared uploads and retry discarded results when required. Schedule an in-place edit only for an installed square. Preserve the separate instance and moving-deck paths.
+2. Keep door-only, other scenery, mixed and animation-only changes distinct. Validate target, generation, revision, selectors and partial type through upload. On a mismatch recover through the existing full-build path. Release obsolete buffers and preserve the previous valid frame.
+3. Optimise measured model and lighting costs without dropping surrounding geometry. Record outer elapsed time separately from nested operations. If emitted geometry or compatibility changes, handle the affected persistent format and prove recovery in this stage.
+4. Repeat paired doors and gates in both directions, depletion and respawn of trees and rocks, a fire expiring over paving, and an edit at a boundary followed by travel and return. Check orientation, collision, timed reversal after a newer edit, animation, minimap, menus and next-frame picking.
 
-For the controlled loader comparison use revision 243, square (50, 50), plane 0 with all levels, smoothing off, identical archives, empty overrides and no NPC models. Run whole build → cold loc-only → warm unchanged → add fire 2732 at (3222, 3218), shape 10, rotation 0 → remove. Record ordered placement and model tuples, model misses, tile visits, merge attempts, conversions, signature matches, changed bytes and retained output. Separately test real actors in gameplay.
-
-### Trace each change through its reversal
-
-| Gameplay | TSPS → Python_RS | Checks |
-|---|---|---|
-| Doors and gates | [Doors](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/server/plugins/objects/Doors.plugin.js) → [door mechanics](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/content/generic/locs/door_mechanics.py) and [state](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/api/locs/door_state.py#L36) | Both directions, orientation, partner slot, clipping, manual reversal and timed restoration after a newer edit. |
-| Gathering | [Woodcutting](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/server/plugins/skills/Woodcutting.plugin.js#L1409) and [Mining](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/server/plugins/skills/Mining.plugin.js#L762) → [gathering completion](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/api/skills/gathering_loc.py#L254) | Distinguish reward from depletion. Replace only a live tree or rock, then restore the right placement on respawn. |
-| Temporary fire | [Firemaking](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/server/plugins/skills/firemaking/Logs.Firemaking.js#L324) → [fires](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/content/skills/firemaking/fires.py#L4) | Add, expire, drop ashes, reveal paving, preserve a differently rotated surface on the same tile. |
-| Generic changes and revisit | [ObjectManager](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/server/src/main/typescript/elvarg/game/entity/impl/object/ObjectManager.ts) and [PacketSender](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/server/src/main/typescript/elvarg/net/packet/PacketSender.ts#L1415) → [loc_world](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/engine/game/loc_world.py#L326), [zone processing](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/engine/process/player_zone_update_processor.py) and [codecs](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/net/zone_codecs.py) | Add, delete, replace, revert, re-enter and replay. Separate transient removal from suppression of a cache object. |
-
-### Implementation order
-
-1. **Reconcile before scheduling.** Follow [TSPS packet dispatch](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/network/serverConnection/handlers/inboundWorld.ts), [loc changes](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/locs.ts#L525) and [reconciliation](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/locs2.ts#L195) through [Python_RS dispatch](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/network/serverConnection/handlers/inboundWorld.js), [locs](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/render/locs.js#L114) and [locs2](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/render/locs2.js#L99). Match known slots by tile, level, shape and rotation. Preserve replaced IDs, unknown-ID and instance rules, late discovery and unchanged replay. Apply the [border rule](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/scene/SceneNormals.js#L7) at edges and corners. The loc border extends to local −5 through 68. Cache keys also account for the full six-tile source padding.
-2. **Give initial loading one owner.** Match [GameRenderer](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/GameRenderer.ts#L280) and [scheduleLocReload](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/locs2.ts#L425). Keep early overrides and revisions even without a manager. Cancel prepared obsolete uploads. Retry a discarded completed nonresident load when needed. Let an in-flight ordinary build recheck its version. Queue a timed edit only for a resident. Preserve the existing flush, group changes by door, other loc or mixed full build, promote conflicting work and keep animation-only changes on their valid live track. Remove the detached timer path. Stage 3 must reuse this rule.
-3. **Match model construction and lighting.** Follow [SceneBuilder](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/rs/scene/SceneBuilder.ts) → [getModel](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/rs/config/loctype/LocModelLoader.ts#L202) → [copy](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/rs/model/ModelData.ts#L2286), [mergeNormals](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/rs/model/ModelData.ts#L143) and [light](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/rs/model/ModelData.ts#L2895) → [tile traversal](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/rs/scene/Scene.ts#L985) → [SD extraction](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/loader/SdMapDataLoader.ts#L2168). Compare [Python_RS construction](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/scene/SceneBuilder.js#L251), [loader](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/config/loctype/LocModelLoader.js#L19), [model data](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/model/ModelData.js#L1842), [scene lighting](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/scene/Scene.js#L132) and [output](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/loader/SdMapDataLoader.js#L1253). Match aliases, mutable face types, normals, texture mapping, native UVs, bounds, contouring, rotation and immediate per-tile merge then conversion. Replace proven generic-copy and reconstructed occupancy differences with the reference operations and retire redundant work together.
-4. **Preserve surrounding data.** Build the 64 × 64 core with six tiles per side across four planes. Retain neighbour and upper-plane lighting, large-object footprints, wall pairs and floor decorations. Use the door-only base path where eligible. Ordinary loc edits still require surrounding models. Light the base, link bridges, apply live extras and relight when required. Preserve selector reads, animation, exported models, typed geometry, minimap and picking. Fragment matches occur after placement and lighting.
-5. **Publish safely.** Compare [streaming](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/streaming2.ts#L252) and [batch resolution](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/map.ts#L193) with [Python_RS streaming](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/render/streaming2.js) and [installation](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/render/map.js#L104). Validate intended resident, source, revision and partial type. Resolve in map order. Recover with a whole build on mismatch. Keep the last valid view during upload. Release temporary buffers on failure, supersession, travel and logout. Check colour, animation, collision, bridge height, next-frame pick IDs, menus, textures and minimap against clean construction.
-
-**Stage 1 gate**
-
-- [ ] Replay fire 2732 immediately before and after manager attachment. The audit reproduced three requests and two `addMap` calls before attachment, versus one of each afterward. Require one current installation for unchanged input in both orders. Test newer valid revisions, missing residents, partial failure and replacement during upload.
-- [ ] Explain merge and conversion cost under matched input. Earlier warm runs counted 9,144 merges and 2,347 conversions on both clients, yet outer `Scene.light` medians were 79.03 ms in Python_RS and 32.09 ms in TSPS. Recheck with an outer timer and separate nested profiling. Matching counts alone cannot close the gap.
-- [ ] Demonstrate faster warm edits and reversals, close the matched historical A/B deficit and verify unchanged 65/65 reuse. Recheck restored edits, all shared controls and both attachment orders. If output changes invalidate records, handle versioning and recovery **here** before acceptance.
-- [ ] Run `test_loc_transitions`, `test_zone_loc_map`, `test_web_loc_updates`, `test_web_shared_scene`, `test_web_scene_normals`, `test_web_ordinary_locs`, `test_web_scene_streaming` and the common verification. Compare [TSPS native lighting order](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/loc-normals-native-order.test.ts) and [model equivalence](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/model-merge-normals-equivalence.test.ts).
+**Exit.** One current installation for identical initial input in either attachment order. A newer edit must win. Demonstrate correct output through reversal, a repeatable reduction in the targeted delay and no loss of warm reuse or cold performance. Keep any unproven lighting difference open.
 
 ## Stage 2 — Worker execution and caching
 
-**Owns** square scheduling, persistent compatibility, fragment recovery and transfer to the renderer. Establish the order of work with actual worker IDs. A completed mesh can display correctly while the next edit rebuilds every fragment.
+Use the [TSPS pool](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/game/worker/RenderDataWorkerPool.ts), [square keys](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/game/worker/MapSquareCache.ts), [pending saves](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/game/worker/SquareSaves.ts) and [worker](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/game/worker/RenderDataWorker.ts) as browser references. Retain the Stage 1 correctness fixtures.
 
-### Follow the TSPS worker and record lifecycle
+1. **Scheduling.** Compare [queueLoad](../web/game/worker/RenderDataWorkerPool.js) with `runSquare`, `queueSquare` and `runPinned`. Test serial execution per square, reuse of the last owner for scenery-only edits, idle-owner preference for full loads and use of another free worker when busy. Check the eligibility of full, distant, door-only, minimap, template, deck and overridden-position requests. Include one worker, competing player squares, NPC poses, queued and running aborts, worker loss and failure cleanup.
+2. **Identity.** At review, [Python_RS](../web/game/worker/MapSquareCache.js) uses source format 12, terrain format 62 and completed prefix v1 with the terrain format inside the key. TSPS uses its own format 39. Derive compatibility from the actual data read and written. Check settings, reference hashes, definition changes, NPC inputs, selectors, ordered placements, moved objects, padded neighbours and region replacements. Keep partial results from overwriting a clean base. Assess modified and distant whole-square reuse separately.
+3. **Recovery.** Follow [loadCompletedSquare](../web/game/worker/RenderDataWorker.js) through [chunk validation](../web/render/loader/SceneChunkCache.js), transfer and upload. Compare the whole-record path with Python_RS's independent fragment lookup. Verify typed signatures, offsets, indices, commands, shared buffers, minimap layers, collision, textures and refreshed actors. A valid displayed mesh may have no reusable fragments. Keep or retire the extra lookup based on the first edit after eviction and correctness under changed input.
+4. **Persistence.** Test a fresh fill followed by two separate losses of worker state. After each restore run an unchanged edit, a changed edit and its reversal. Count eligible, restored, matched and rebuilt fragments against the actual fixture. Repeat with a malformed record, changed selector, edit during a pending save, aborted transfer and genuine sparse failure. Confirm safe fallback, bounded retention and recovery on the next visit. Version only incompatible outputs. No manual database clear or larger cache budget.
 
-1. **Schedule eligible work.** Compare [TSPS runSquare, queueSquare and runPinned](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/RenderDataWorkerPool.ts#L169) with [Python_RS queueLoad](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/RenderDataWorkerPool.js#L194). Replace the fixed coordinate hash for eligible builds. Serialise the same square. A loc-only repeat stays with its last owner when known. A full build reuses an idle owner or takes an available worker. Preserve the bounded owner history, square priority, exclusive worker reservation, release after failure and cancellation. Recheck both queued and started aborts.
-2. **Respect eligibility.** Follow TSPS's multi-worker SD loader predicate with integer coordinates. Exclude instances, overridden render positions, door-only and minimap-only requests. Far-only work is excluded unless loc-only. Keep the moving deck separate. Compare full builds, immediate edits, contention, worker loss, minimap, poses and travel. Match [worker input holding](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/WorkerInputUpdates.ts), sparse retries and [cleanup](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/RenderDataWorker.ts#L486). Retain decoded models for ordinary loc-only repeats and clear as TSPS does after other work. Keep scene builder state exclusive.
-3. **Version emitted results.** Follow [TSPS format and key rules](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/MapSquareCache.ts#L25) in [MapSquareCache.js](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/MapSquareCache.js#L3). Python's terrain format 54 admitted earlier layouts across historical Stages 11–13. TSPS format 35 is its own namespace. Apply the version rule to the affected Python format on geometry, lighting, signature or layout incompatibility. Retire legacy signature acceptance for the current format. No per-record migration, manual database clear, additional cache or increased retention.
-4. **Separate cacheability from scheduling.** Match [sceneChanges and isCacheable](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/MapSquareCache.ts#L67) for whole squares. Include relevant padded edits, move destinations, region replacements, sorted lookups and ordered placements. Reject unlocatable changes. Verify cache identity, definition epoch, settings, NPC type set, selector reads and far-only keys. Keep partial, minimap, template, override-position and extra-NPC exclusions. Python currently excludes additional cases. Trace each difference, including pending changes, without assuming it explains the measured latency.
-5. **Restore usable data.** Follow [SquareSaves](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/SquareSaves.ts), [worker read and write](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/worker/RenderDataWorker.ts#L456) and [geometryView](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/loader/SceneChunkCache.ts#L44). Settle relevant saves, validate variable reads, restore matching chunks, refresh NPC positions and skip textures already loaded. Store complete, decodable eligible builds with all required textures and compatible geometry views where TSPS supplies them. Far-only records omit those views. Keep on-demand minimap floors working.
-6. **Audit native publication.** Trace [loadCompletedSquare](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/RenderDataWorker.js#L343), [chunk validation](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/loader/SceneChunkCache.js#L121) and [transfer](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/RenderDataWorker.js#L680). Verify typed signatures, vertex and index ranges, offsets, command lists, selector reads, collision, bridge heights, actors, icons, materials and menus. Check structured cloning and transfer for detachment, incorrect aliases or excess backing storage. Compare the independent [stripped partial seed](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/RenderDataWorker.js#L391) with TSPS's matching whole-record restoration. Remove the extra lookup when callers follow the reference. If a valid native use case then regresses, resolve it here or stop with paired evidence.
-
-### Restoration matrix
-
-| Input at (50, 50) | Required observation |
-|---|---|
-| Historical Stage 12 record with incompatible chunks | Reproduce the old repeated acceptance and 65 rebuilds on each fresh worker. The candidate must miss the incompatible layout, safely rebuild once and subsequently use the new compatible record. |
-| Fresh current fill → fresh worker A → fresh worker B | Read the same stored record after each independent loss of resident state. Verify all 65 eligible fixture fragments restore and match on an unchanged loc-only build. Check the first changed edit separately with the known 64 + 1 workload. |
-| Selector change, modified square or moved object | Reject stale geometry. Compare output to clean construction. A partial update cannot overwrite the clean base. A matching completed result alone cannot prove chunk reuse. |
-| Eviction, pending write, transfer interruption, sparse failure or worker error | Check safe recovery, cancellation, order, resource release and absence of repeated incompatible reads. Include actual browser storage, full travel returns and repeated warm edits. |
-
-**Stage 2 gate**
-
-- [ ] Show a repeatable improvement on the first edit after compatible restoration. Recheck Stage 1 A/B, unchanged warm edits, cold population, properly keyed modified returns, door and neighbour edits, post-eviction recovery and worker contention. Report the cost and bytes of repopulating a new namespace separately.
-- [ ] Measure queue waits, owner changes, build and upload times, player-square blocking, NPC pose latency, memory and retained geometry. The audit's 261 incompatibility observations count events. Establish actual record identities before assigning causes. No new tail, cold-start, travel or login regression is acceptable.
-- [ ] Run `test_web_completed_square`, `test_web_terrain_cache`, `test_web_scene_streaming`, `test_web_asset_workers`, Stage 1 cases and common checks. Use actual typed views in current fixtures and keep old layouts as deliberate stale inputs. Replace tests tied to the old hash or seed with scheduling and output assertions. Compare TSPS [format](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/map-square-cache-format.test.ts), [cache](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/map-square-cache.test.ts), [chunks](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/scene-chunk-cache.test.ts) and [saves](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/square-saves.test.ts).
+**Exit.** Demonstrate reduced blocking under contention and faster first edits where compatible data exists. Compare clean population cost, travel, warm repeats, NPC poses, retained bytes and post-eviction recovery. Require the same visible and interactive result as fresh construction.
 
 ## Stage 3 — Login and scene reconstruction
 
-**Owns** application cache lifetime, session reset, initial attachment, returning resource acquisition and the last delay before visible play. Preserve Stage 1's admission rule and Stage 2's storage contract.
+Trace [application startup and closeSession](../web/game/OsrsClientApp.js), [initWorkerCache](../web/game/OsrsClient.js), [loadScene and disposal](../web/scene.js) and [worker binding](../web/game/worker/RenderDataWorker.js). Compare [TSPS client lifetime](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/game/OsrsClient.ts) and [session cleanup](https://github.com/RSPSApp/tsps/blob/a8bc382223092ff86594b4915491de254daaeb75/client/render/render/session.ts). Use the rev243 packet sequence and cache-backed scene state for the expected world.
 
-### Follow the complete application and session lifecycle
-
-| Boundary | Required work |
+| Boundary | Verify |
 |---|---|
-| Application startup | Match [TSPS app pool lifetime](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/OsrsClientApp.tsx#L247) and [cache initialization](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/OsrsClient.ts#L7369). Trace [Python_RS startup](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/OsrsClientApp.js#L92) and [initWorkerCache](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/OsrsClient.js#L479). Bind the loaded cache to the application and cache generation. Retire the repeated [four-argument initialization](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/scene.js#L86) that omits files on return. Preserve world-map variable setup, palette, index metadata, transparent textures, config groups and NPC inputs. |
-| Session teardown | Match [resetWorld](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/game/OsrsClient.ts#L9548), [clearSessionCaches](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/session.ts#L194), [clearMaps](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/map.ts#L429) and [renderer cleanup](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/session.ts#L305) at their respective lifetimes. Check [closeSession](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/OsrsClientApp.js#L368) and [scene disposal](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/scene.js#L1514). Cancel old sockets, callbacks, uploads and stale generations. Clear transient overrides, region replacements, actors, pose jobs, interactions, sound, UI, minimap URLs, loader state and GPU objects at the correct boundary. Preserve valid application files and sparse coordination. |
-| True worker or cache replacement | Inspect [pool initialization](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/RenderDataWorkerPool.js#L94) and [worker binding](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/worker/RenderDataWorker.js#L194). Supply the current files, index metadata, sparse availability and coordinator before accepting work. Check exactly one live subscriber, cache switches, late old chunks, worker loss and application teardown. Track descriptor and worker identity. An initialization event alone cannot prove a new worker exists. |
-| Input replay and admission | Trace [login and showPosition](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/OsrsClientApp.js#L199), [renderer attachment](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/scene.js#L1336) and [TSPS streaming](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/render/render/streaming2.ts#L279). Reapply current variables, position, players, NPCs, ground items, scenery and template state in the reference order. Consume matching early teleport results only for eligible normal streams. Check definition epoch, neighbour region replacements, generation, reload and placement revisions through upload. Reject a revision-42 restore superseded by 49. Reuse Stage 1's resident rule for both attachment orders. |
-| Resource delivery | Follow [DAT2 loader](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/cache/loader/Dat2CacheLoaderFactory.js), [CacheIndex](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/cache/CacheIndex.js#L38), [model acquisition](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/config/loctype/LocModelLoader.js#L19) and [decode](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/rs/model/ModelLoader.js#L3). Keep native HTTP fallback for genuinely unavailable groups, sparse range loading, retry and recovery. Distinguish archive lookup, fetch, decompression, splitting and decode. If a wait persists, correlate the slow browser request with server queue, asset worker, read and response timestamps. |
-| First visible play | Trace [enterWhenReady](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/game/OsrsClientApp.js#L127), [waitForInitialWorld](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/scene.js#L1402), [map publication](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/render/map.js#L104) and [frame hold](https://github.com/MouldyToast/Python_RS/blob/96c1f87e6e741b81c99a4242ece7b4fb9e5ab221/web/render/render/frame/render.js#L45). Measure materials ready, upload queue, player square, last required neighbour, grid publication, Welcome mask, held frame, player and NPC assets, poses, first eligible draw and first visible interactive frame separately. Identify the final unmet condition. Preserve a correct held frame, readiness checks and stale-result rejection. Avoid speculative preloading or a new upload scheduler. |
+| Application and cache | Keep valid files, indices, palette, config groups, texture information and sparse coordination available to live workers. On real cache replacement or worker loss, bind the correct generation before dispatch. Check one live subscriber and rejection of late chunks. |
+| Session | Cancel old sockets, callbacks, poses and uploads. Clear transient placements, actors, minimap resources, UI, audio, interactions and GPU state at the appropriate lifetime. Replay delivered variables, position, templates, players, NPCs, ground items and scenery. Reuse Stage 1 admission and Stage 2 compatibility checks. |
+| Input delivery | Compare complete local files, normal sparse operation and genuinely missing groups. Trace [CacheIndex](../web/rs/cache/CacheIndex.js) through lookup, range or group fetch, decompression, split and decode. Verify zero avoidable group requests for locally available data. Preserve real fallback and retry. Correlate slow requests with server queue and response times. |
+| Visible play | Timestamp player square, last required neighbour, material upload, grid publication, Welcome dismissal, [frame hold](../web/render/render/frame/render.js), actor assets and poses, first correct draw and first working click. Record the last unmet condition. Separate deliberate user wait from client delay. |
 
-### Reproduce and resolve the two separate waits
+**Exit.** Compare first login, clean return and edited return under matched cache conditions. Also supersede an in-flight restore, log out during upload, reconnect after failure, switch caches and replace a worker. Show a faster edited return through visible actors and working input with clean and initial logins preserved. Reject stale meshes, actors, interactions and callbacks. Measure the remaining delay after the last required upload even if all avoidable requests disappear.
 
-- **Getting the correct scene installed.** Replay full files / omitted files / omitted files / full files in four fresh worker states, same (50, 50) whole build, empty model state, no edits or NPCs. The historical local test saw 383 first misses each time and 0 / 422 / 422 / 0 individual group requests, including 354 model groups in each omitted run. Confirm zero avoidable per-group requests in the complete local case. Check real returning sessions and sparse fallback separately. This count does not predict elapsed time.
-- **Getting from installation to play.** Historical initial and edited returning player installs took 403.000 and 2,801.330 ms under different cache conditions. Last-required-install to eligible-view gaps were 2,060.420 and 980.455 ms. Replay matched inputs. Check whether neighbour (49, 49) waits behind the player square despite ready materials. Resolve persistent delays through the first correct actor frame. Model lookup includes acquisition, and group requests overlap. Neither subtracting decode nor summing HTTP durations identifies the cause.
+## Shared regression checks
 
-**Stage 3 and final gate**
+Keep the [earlier renderer evidence and measurements](https://github.com/MouldyToast/Python_RS/blob/6ff0c3e1898c6b261bfc06517fd6c2b6d8c66211/docs/Python_RS-WebGL-Scene-Performance-Plan.md#scene-depth-precision) for comparison. The following controls cover the current behaviour and outstanding hardware checks. Repeat affected cases within the stage that touches them.
 
-- [ ] Compare first login, clean return, edited return, newer revision during restore, before/after attachment, aborted upload, sparse retry, actual cache switch, worker loss, connection failure, logout during load and late old replies. Assert one live consumer, one installation per unchanged initial input and no stale actor, mesh or interaction.
-- [ ] Run `test_web_cache_startup`, `test_web_sparse_dat2`, `test_web_asset_workers`, `test_web_scene_streaming`, `test_web_completed_square`, `test_web_scene_frame_hold`, `test_web_welcome_login`, actor and pose cases plus the common checks. Compare TSPS [early scene use](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/early-scene-loads.test.ts), [readiness](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/near-player-scene-readiness.test.ts) and [slow worker startup](https://github.com/RSPSApp/tsps/blob/f5c93c7cd4cfa2936aab42b51d40f7e0a51c16ac/client/tests/render-worker-slow-start.test.ts).
-- [ ] Prove a faster matched edited return through visible actors and working input. Preserve initial and clean restored login. Resolve material post-install delay within this stage. Repeat the complete Stage 1 and 2 matrices, ordinary travel and Plan 1 controls against both the predecessor and project baselines. A transport fix alone cannot close this stage.
-
-## Evidence required to close the plan
-
-For every stage retain build and reference SHAs, exact input sequence, cache lineage, client and settings, trace locations, automated and in-game results, individual paired measurements, correctness comparisons, resource trends, retired paths and justified native differences. Record **pass**, **failed** or **inconclusive** with the supporting evidence. Only a pass advances the plan.
-
-| Original investigation responsibility | Closure evidence |
+| Area | Replay and inspect |
 |---|---|
-| §5 and §9.2 items 1–3 · gameplay, residency, model and tile work | Stage 1 attachment regression, ordered placement and lighting comparisons, matched A/B changes and reversals. |
-| §5 and §9.2 items 4–5 · workers, records and publication | Stage 2 worker traces, format transition, two fresh restorations, correct next edit, native metadata and transfer checks. |
-| §6 and §9.3 items 1–3 · cache, teardown and reveal | Stage 3 binding and transport controls, revision checks, last required upload through visible actors. Stage 1 owns the duplicate-admission fix. |
-| §§7–8, 10–11 · shared risks, unresolved evidence and sequencing | Accepted Plan 1 baseline, immediate adjacent checks, matched Windows runs and final cumulative comparison. No unresolved regression, unexplained material delay or missing decisive check is carried into a later plan. |
+| Ordinary travel | Follow the [Windows route and permanent fixtures](Python_RS-WebGL-Investigation-and-Replacement-Plan.md#windows-browser-route) before and after edits. For minimap differences follow `direct/client.java` terrain and scenery passes `hg` and `si`, wall drawing `ud`, then overlays `nz` and world entities `qt`. Check bridge 12696, roofs, linked planes, distant detail, [map visibility](Python_RS-Hide-Unrelated-Maps.md), [minimap walls, sprites and sailing](Python_RS-Minimap.md), actor poses, menus and clicks. Verify [static world counters](../README.md#outstanding-static-world-checks). |
+| Encounters and houses | Repeat Vorkath entry, combat and exit at pitch 235, zoom 48 and yaws 2004 and 980. Include both KBD routes, Fight Caves resume, Zulrah, a ToA room change and interrupted travel. Rotate a house preview, cancel, build, edit doors, change floor, exit and re-enter. Check instance isolation, local coordinates and restoration of the ordinary world. |
+| Sailing | Board a raft, skiff and sloop. Test the first click, helm grip, hold, turn, trim, stop and disembark. Check player and equipment occlusion, deck motion, root camera restoration, minimap and picking. Compare fixed poses and moving views. Treat any body-part exception as a browser workaround to verify against client and cache evidence. |
+| Scene depth precision and ordering | Preserve separate view and projection in the WebGL draw path. Compare near and distant origins while rotating at house (6484, 76, 1), (3311, 6068, 2), (3312, 6064, 2), (1699, 9983, 0) and (1759, 3790, 0). Check basement bleed, gem wall, yellow trim, terrain, actor and projectile priority. Some software captures still differed. Verify on hardware. |
+| Full-tile floor coverings | At (1860, 5242, 0) and (1859, 5243, 0), rotate and zoom from 5 to 48. Cross detail boundaries both ways. Inspect the [cover fallback](../web/render/loader/FloorCover.js), cracks, terrain visibility, heights and picks. |
+| Animated scenery | Trace `direct/dc.java:640–676` through the selected composition to `oa.we`. Check the four pyramid entrances near (3288, 2789, 0), parent 26624 and variant 20987, opening, removal, animation override and restore. Check weighted cactus 1396 near (3211, 2953, 0) and Bloodwood near (2596, 7779, 0) and (2700, 7824, 0). Compare pose, bounds, contour and picking in ordinary and rotated scenes. Verify live playback separately from forced selectors. |
+
+## Verification and acceptance
+
+Use [project verification](../AGENTS.md#verification-and-delivery). These are starting suites for future implementation. Stage 0 records the existing coverage and gaps.
+
+| Stage | Focused checks under `tests/` |
+|---|---|
+| 1 | `test_loc_transitions.py`, `test_zone_loc_map.py`, `test_web_loc_updates.mjs`, `test_web_shared_scene.mjs`, `test_web_scene_normals.mjs`, `test_web_ordinary_locs.mjs`, `test_web_scene_streaming.mjs` |
+| 2 | `test_web_completed_square.mjs`, `scene-chunk-cache.test.mjs`, `test_web_terrain_cache.mjs`, `test_web_scene_streaming.mjs`, `test_web_asset_workers.py` and Stage 1 replay |
+| 3 | `test_web_cache_startup.py`, `test_web_sparse_dat2.mjs`, `test_web_asset_workers.py`, `test_web_scene_frame_hold.mjs`, `test_web_welcome_login.py`, `test_web_npc_animation_cache.mjs` and both earlier workloads |
+| Shared | `test_web_scene_depth.py`, `floor-cover.test.mjs`, `test_web_scenery_animation.mjs`, `test_web_pyramid_doors.py`, `test_web_instance_terrain.mjs`, `test_web_minimap_scenery.py`, `test_web_minimap_sailing.py` and `python -m tools.profile_terrain_draw` |
+
+For implementation, add regression coverage for confirmed defects. Follow producers, callers, workers, consumers, fallback and disposal together. Remove superseded paths after checking all callers. Run focused checks, `python -m tools.verify --full` and the affected native and browser integrations. Report skipped checks, failures and missing hardware evidence.
+
+Compare each candidate with its accepted predecessor and the Stage 0 baseline. Keep the accepted instance build as a control if different. Before closure repeat all three workloads and the shared route. Record full SHAs, cache lineage, settings, input order, trace paths, visual comparisons, paired measurements, resource trends, retired paths and justified differences.
+
+- **Pass** when the verified client result is preserved or corrected, the targeted performance gain is repeatable and adjacent controls show no reproducible regression. Document already-correct cases with evidence. Keep hardware performance acceptance with the owner.
+- **Inconclusive** when a decisive fixture, trace or matched measurement is missing or noisy. Repeat the affected case and keep it open.
+- **Fail** on a reproducible regression. Identify the first divergence, fix or revert it and repeat the failed and neighbouring controls before advancing. Preserve detail, visibility, gameplay timers and readiness throughout.
