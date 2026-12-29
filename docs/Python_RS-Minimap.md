@@ -435,8 +435,8 @@ To [check boarding](../tests/minimap-worlds.test.mjs), board a raft and
 a sloop four tiles apart in both orders. Check both viewpoints with the
 second mesh ready before the other boat returns and with loading delayed.
 Both decks and both minimap hulls should appear after re-entry. At a shared
-berth, the minimap can hide an overlapping mode-1 hull. It should become
-visible as soon as the boats separate, without a rebuild.
+berth, the minimap omits the overlapping mode-1 hull while the world shows
+its flattened silhouette. Both views recover on separation without a rebuild.
 
 [Deck projection](../web/widgets/gl/minimapWorlds.js) follows `client.da`,
 `class374.method9531`, `class476.method11430` and `class539.method12821`.
@@ -457,11 +457,50 @@ reference treats a walk flag separately. It stores build-local tiles and
 draws them from the root origin, so a deck walk need not show a flag over
 the moving deck. Heading mode supplies steering indicators.
 
-For overlap mode 1, `class51.method1053` tests the deck against root players,
-NPCs with actions and already placed ships. Actor overlap uses the nearest
-of sixteen hull orientations and the inset actor footprint. Ship overlap
-uses axis-aligned bounds at the current heading. The occupied vessel takes
-priority. A hidden hull suppresses its entire nested dot pass.
+### Boat overlap in rev243
+
+[WORLDENTITY_INFO](../net/worldentity_codecs.py) writes the priority byte
+after the entity index. The rider receives 2 and [observers](../net/worldentity_info.py)
+receive 1. [The decoder](../web/network/packet/ServerBinaryDecoder.js) reads
+it as `drawMode`. [OsrsClient](../web/game/OsrsClient.js) preserves packet
+order and interpolates positions. After interpolation, [the scene](../web/scene.js)
+calls [placeWorldEntities](../web/render/render/worldEntityPlacement.js).
+The renderer, picker and minimap consume one result even if the minimap
+widget is closed or a deck mesh is loading. The widget still projects
+corners with its own float arithmetic and builds fresh dot lists per paint.
+
+- Direct `gm.cb`, `ky` and `ih.cq` give the occupied scene precedence, then
+  process priorities 2 and 0 before 1. Each priority-1 vessel tests earlier
+  placements, including flattened boats. A shore observer can therefore
+  see a different winner from either rider.
+- `er.at` and `ve.ac` use the full heading, signed centre offsets, a maximum
+  extended by one fine unit and inclusive comparisons. `cc.cv` tests root
+  players and NPCs with actions against the nearest of sixteen orientations
+  with the actor rectangle inset by one fine unit. A passenger alone cannot
+  trigger overlap.
+- Cache 2796 index 2 group 72 gives raft, skiff and sloop bounds of
+  128 × 384, 256 × 640 and 384 × 1280 fine units. The sloop bounds centre
+  has a −256 longitudinal offset, independent of the deck attachment.
+  All 14 definitions use the default HSL 39188 from `oc`. None sets the
+  opcode 28 priority-0 option. The project sends priorities 1 and 2 here.
+- `gf.cj`, `sd.at` and `eu` (2877–2888) keep the child scenery and apply
+  −1200 before scaling by 0.01 on the positive-down axis. In
+  [WorldEntityAnimator](../web/render/WorldEntityAnimator.js), height
+  above the origin in positive-up fine units becomes `(height + 1200) × 0.01`
+  before idle motion. The movement transform, rider, camera and collision
+  coordinates stay independent. The retained mesh keeps its last appearance
+  during replacement and cannot contribute hits or suppress a new boat.
+- GPU 1.13.10 `GpuPlugin`, `VAO` and `vert.glsl` supply the
+  [shader](../web/render/render/init/shaders.js) comparison. Mix the
+  untextured vertex HSL toward the definition at strength 127/128. Preserve
+  textured lighting and face alpha. Restore normal height and clear the tint
+  on separation. [TSPS frame rendering](https://github.com/RSPSApp/tsps/blob/078b01b5c8f7762af0519035494850771ac4c5c3/client/render/render/frame/render2.ts#L339-L379)
+  guides per-world binding. Its passenger test and extra low-opacity draw
+  differ from the direct client's bounds test and vertical scale.
+- Hide child actors, attached effects and interaction targets while flattened.
+  Invalidate pending deck hits and menus on suppression or replacement.
+  `sd` (673, 860–863) and `client` (4174) skip the nested minimap pass.
+  The same decision controls [ground markers](#ground-markers).
 
 ### Sailing camera target
 
@@ -932,7 +971,10 @@ and [GroundMarkerMinimapOverlay](https://github.com/runelite/runelite/blob/68265
 define the plugin projection. [Ground Markers](../web/game/plugins/groundmarkers/GroundMarkerPlugin.js)
 translates saved template coordinates into each loaded copy. Deck points
 are cached by world-view object so replacing an ID cannot reuse its old
-templates. Filter by that view's bounds and plane. For each tile project
+templates. During overlap, [the minimap overlay](../web/game/plugins/groundmarkers/GroundMarkerOverlay.js)
+skips hidden decks before translating markers. The saved template point
+survives and its outline returns on separation. This plugin policy keeps
+outlines consistent with the visible decks. Filter by that view's bounds and plane. For each tile project
 SW, NW, NE and SE, transforming deck corners into the root independently.
 
 For each corner, reject squared fine distance greater than or equal to

@@ -162,6 +162,14 @@ test("minimap projects each deck corner on its own plane and drops replaced temp
         {zoom: 0.5, cos16: 65536, sin16: 0}, {width: 152, height: 152}, 0, 0, {baseX: 3103, baseY: 3152});
     overlay.draw({renderer});
     assert.deepEqual(calls, [[[75, 75], [77, 75], [77, 77], [75, 77]]]);
+    deck.hidden = true;
+    overlay.draw({renderer});
+    assert.equal(calls.length, 1);
+    assert.equal(plugin.getPoints(12850).length, 1);
+    deck.hidden = false;
+    overlay.draw({renderer});
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], calls[0]);
     deck.level = 0;
     overlay.draw({renderer});
     deck.level = 1;
@@ -169,7 +177,7 @@ test("minimap projects each deck corner on its own plane and drops replaced temp
     overlay.draw({renderer});
     decks.clear();
     overlay.draw({renderer});
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     await plugin.stop();
 });
 

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { crc32 } from "node:zlib";
 import { handleInboundSync } from "../web/network/serverConnection/handlers/inboundSync.js";
+import { placeWorldEntities } from "../web/render/render/worldEntityPlacement.js";
+import { getGfxPlacement } from "../web/render/render/draw.js";
+import { WorldEntityType } from "../web/rs/config/worldentitytype/WorldEntityType.js";
 import { sailingCameraTarget } from "../web/render/render/worldEntityMotion.js";
 import { updateCameraFollow } from "../web/render/render/camera2.js";
 import { getUiRenderMetrics, setOsrsInterfaceScalingPercent } from "../web/ui/UiScale.js";
@@ -330,4 +333,91 @@ test("a removed slot reused in the same update keeps its new deck", () => {
         assert.equal(client.clientState.gfxManager.world.size, 0);
         assert.equal(client.replacedWorldEntities.size, 0);
     }
+});
+
+test("a placement frame precedes widget paint and keeps packet order independent of mesh readiness", () => {
+    const {client, view, worlds, entity} = setup();
+    entity.drawMode = 1;
+    const other = worlds.getWorldEntity(3);
+    other.drawMode = 1;
+    other.setPosition(position);
+    client.activeWorldEntityIds = [7, 3];
+    const hidden = frame => [...frame.values()].filter(d => d.hidden).map(d => d.view.id);
+    const placements = placeWorldEntities(client, view);
+    assert.deepEqual(hidden(placements), [3]);
+    // The same frame can be painted more than once without accumulating dots.
+    const paint = () => minimapWorlds(client, {...view, placements}).decks;
+    paint().get(7).players = [1];
+    other.position.x += 512;
+    assert.deepEqual(hidden(paint()), [3]);
+    assert.equal(paint().get(7).players, undefined);
+    assert.deepEqual(hidden(placeWorldEntities(client, view)), []);
+    other.setPosition(position);
+    client.activeWorldEntityIds.reverse();
+    assert.deepEqual(hidden(placeWorldEntities(client, view)), [7]);
+    entity.drawMode = 2;
+    assert.deepEqual(hidden(placeWorldEntities(client, view)), [3]);
+    client.activeWorldEntityIds = [3]; // previous mesh can still be resident
+    assert.deepEqual(hidden(placeWorldEntities(client, view)), []);
+    assert.equal(placeWorldEntities(client, view).has(7), false);
+});
+
+test("cache 2796 sloop signed offset rotates with the hull and exact touching bounds count", () => {
+    const {client, view, worlds, entity} = setup();
+    const sloop = new WorldEntityType();
+    sloop.decode(Buffer.from("14095b020104ffc005000008018009050007ff0019347418011a1c7a00", "hex"));
+    assert.deepEqual([sloop.boundsWidth, sloop.boundsHeight, sloop.boundsY, sloop.sceneTintHsl],
+        [384, 1280, -256, 39188]);
+    client.worldEntityTypeLoader = {load: id => id === 3 ? sloop : raft};
+    worlds.getWorldView(3).configId = 3;
+    const other = worlds.getWorldEntity(3);
+    client.activeWorldEntityIds = [3, 7];
+    const hidden = (x, orientation) => {
+        other.setPosition({...position, x: position.x + x, orientation});
+        return [...placeWorldEntities(client, view).values()].filter(d => d.hidden).map(d => d.view.id);
+    };
+    other.drawMode = 1;
+    entity.drawMode = 2;
+    view.local = {level: 1, worldViewId: 7};
+    assert.deepEqual(hidden(512, 0), []);
+    assert.deepEqual(hidden(257, 0), [3]);
+    assert.deepEqual(hidden(258, 0), []);
+    assert.deepEqual(hidden(512, 512), []);
+    assert.deepEqual(hidden(512, 1536), [3]);
+    assert.deepEqual(hidden(0, 1024), [3]);
+    entity.drawMode = 1;
+    other.drawMode = 2;
+    view.local.worldViewId = 3;
+    assert.deepEqual(hidden(0, 1024), [7]);
+    assert.deepEqual(hidden(-512, 0), []);
+});
+
+test("only eligible root actors suppress a nearby mode-1 boat and its attached graphics", () => {
+    const {client, view, entity} = setup();
+    entity.drawMode = 1;
+    const npc = {level: 0, x: view.x - 0.5, z: view.z - 0.5, size: 1, modelType: 42};
+    const type = {actions: []};
+    client.npcEcs.npcTypeLoader = {load: () => type};
+    view.npcs.set(1, npc);
+    const renderer = {worldEntityOverlays: new Map([[7, {meshes: new Map([["100,0", {}]])}]]),
+        worldEntityAnimator: {getTransform: () => ({matrix: []})}};
+    const visible = () => {
+        renderer.interactionView = {placements: placeWorldEntities(client, view)};
+        return !!getGfxPlacement({renderer, baseX: 6400, baseZ: 0, groundY: () => 0}, 6456, 33, 1, 0, 7);
+    };
+    assert.equal(visible(), true);
+    type.actions.push("Talk-to");
+    assert.equal(visible(), false);
+    npc.worldViewId = 7;
+    assert.equal(visible(), true);
+    npc.worldViewId = -1;
+    npc.level = 1;
+    assert.equal(visible(), true);
+    npc.level = 0;
+    npc.x += 1; // adjacent to the raft's edge, outside the inset rectangle
+    assert.equal(visible(), true);
+    npc.x -= 1 / 128;
+    assert.equal(visible(), false);
+    entity.drawMode = 2;
+    assert.equal(visible(), true);
 });

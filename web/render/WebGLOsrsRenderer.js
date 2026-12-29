@@ -242,10 +242,24 @@ export class WebGLOsrsRenderer extends GameRenderer {
         this.clearSceneInteractions();
     }
 
-    clearSceneInteractions() {
+    setInteractionView(frame) {
+        const previous = this.interactionView;
+        for (const {worldViewId} of previous?.deckSquares ?? []) {
+            const next = frame.placements?.get(worldViewId);
+            if (!next || next.hidden || next.view !== previous.placements.get(worldViewId).view) {
+                // Cancel rays and menus from the previous deck. An unconsumed
+                // click will be picked against this frame's visible squares.
+                this.clearSceneInteractions(true);
+                break;
+            }
+        }
+        this.interactionView = frame;
+    }
+
+    clearSceneInteractions(keepQueuedClick = false) {
         this.interactionView = undefined;
         this.osrsClient.sceneGeometry = undefined;
-        this.inputManager?.clearInteraction();
+        if (!keepQueuedClick || this.inputManager?.consumed) this.inputManager?.clearInteraction();
         this.closeWorldMenu?.();
         this.pendingInteractionClick = undefined;
         this.pendingHover = undefined;

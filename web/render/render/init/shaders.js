@@ -3,10 +3,13 @@ import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
 
 export const ACTOR_GROUND_CLEARANCE_MODEL_UNITS = 10;
 
-const HSL_TO_RGB = `vec3 hslToRgb(highp int hsl) {
-    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
-    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
-    highp float lightness = float(hsl & 127) / 128.0;
+const HSL_TO_RGB = `highp vec3 unpackHsl(highp int hsl) {
+    return vec3(hsl >> 10, (hsl >> 7) & 7, hsl & 127);
+}
+vec3 hslToRgb(highp vec3 hsl) {
+    highp float hue = (hsl.x + 0.5) / 64.0;
+    highp float saturation = (hsl.y + 0.5) / 8.0;
+    highp float lightness = hsl.z / 128.0;
     highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
     return lightness - saturation * min(lightness, 1.0 - lightness) *
         clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
@@ -26,6 +29,7 @@ in vec4 playerPlacement;
 in vec3 playerGrounding;
 uniform highp float u_brightness;
 uniform mat4 viewMatrix;
+uniform vec4 entityTint;
 uniform mat4 projectionMatrix;
 uniform vec3 offset;
 uniform int locGroundLayer;
@@ -54,6 +58,12 @@ flat out float layer;
 flat out float opacity;
 flat out float alphaCutOff;
 ${HSL_TO_RGB}
+// GPU 1.13.10 vert.glsl mixes untextured HSL before palette conversion.
+// Textured faces retain their original lighting and alpha.
+vec3 sceneHsl(int packedColor) {
+    vec3 base = unpackHsl(packedColor);
+    return mix(base, entityTint.xyz, entityTint.w / 128.0);
+}
 
 // TSPS priority-depth.glsl, shared by projected effects and grounded actors.
 float priorityBias(float priority) {
@@ -183,17 +193,22 @@ void main() {
         }
     }
     // Float scenery and actors retain their existing colour attributes.
-    shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
+    shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(sceneHsl(int(-1.0 - color.r))) : color;
     if (layer < 0.0) shade = pow(max(shade, vec3(0.0)), vec3(u_brightness));
     hslScreen = vec2(-1.0, 1.0);
     uv = texCoord;
     if (isPacked) {
         bool textured = (b >> 31u) != 0u;
         layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
-        shade = textured ? vec3(float(hsl & 127) / 128.0) : hslToRgb(hsl);
-        if (!textured) shade = pow(max(shade, vec3(0.0)), vec3(u_brightness));
-        if (!sceneryPacked) {
-            hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
+        if (textured) {
+            shade = vec3(float(hsl & 127) / 128.0);
+        } else {
+            vec3 tinted = sceneHsl(hsl);
+            shade = pow(max(hslToRgb(tinted), vec3(0.0)), vec3(u_brightness));
+            if (!sceneryPacked) {
+                ivec3 parts = ivec3(tinted);
+                hslScreen = vec2(float((parts.x << 10) | (parts.y << 7) | parts.z), 1.0) * gl_Position.w;
+            }
         }
         uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
     }
@@ -235,7 +250,7 @@ void main() {
         if (actorAlphaPass == 3 && opacity < 0.01) discard;
         vec3 rgb = shade;
         if (hslScreen.x >= 0.0) {
-            if (!smoothTerrain) rgb = pow(max(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.0)), vec3(u_brightness));
+            if (!smoothTerrain) rgb = pow(max(hslToRgb(unpackHsl(int(hslScreen.x / hslScreen.y + 0.02))), vec3(0.0)), vec3(u_brightness));
         }
         pixel = vec4(round(rgb * banding) / banding, opacity);
     } else {

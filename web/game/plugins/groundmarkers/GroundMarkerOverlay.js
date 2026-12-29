@@ -203,7 +203,9 @@ export class GroundMarkerMinimapOverlay {
             }
         };
         project(points);
-        for (const deck of map.decks?.values() ?? []) project(plugin.pointsForDeck(deck.view), deck);
+        for (const deck of map.decks?.values() ?? []) {
+            if (!deck.hidden) project(plugin.pointsForDeck(deck.view), deck);
+        }
         this.strokes?.flush();
         return [];
     }

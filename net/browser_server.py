@@ -78,6 +78,7 @@ ASSETS = {
     "/rs/config/worldentitytype/WorldEntityType.js": ("rs/config/worldentitytype/WorldEntityType.js", "text/javascript; charset=utf-8"),
     "/rs/config/worldentitytype/WorldEntityTypeLoader.js": ("rs/config/worldentitytype/WorldEntityTypeLoader.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntityMotion.js": ("render/render/worldEntityMotion.js", "text/javascript; charset=utf-8"),
+    "/render/render/worldEntityPlacement.js": ("render/render/worldEntityPlacement.js", "text/javascript; charset=utf-8"),
     "/render/HeadingIndicators.js": ("render/HeadingIndicators.js", "text/javascript; charset=utf-8"),
     "/render/WorldEntityAnimator.js": ("render/WorldEntityAnimator.js", "text/javascript; charset=utf-8"),
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),

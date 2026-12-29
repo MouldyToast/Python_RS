@@ -213,6 +213,33 @@ test("a resident frame reads the synchronized player floor even with no valid pi
     assert.equal(render(host, 0), 0);
 });
 
+test("overlap and recycled views invalidate pending deck hits once without dropping a new click", () => {
+    const renderer = Object.create(WebGLOsrsRenderer.prototype);
+    renderer.osrsClient = {setWorldMenuEntries() {}};
+    let closes = 0;
+    renderer.closeWorldMenu = () => closes++;
+    const deck = {id: 7};
+    const next = (view, hidden) => renderer.setInteractionView({
+        placements: new Map([[7, {view, hidden}]]), deckSquares: hidden ? [] : [{worldViewId: 7}],
+    });
+    next(deck, false);
+    renderer.pendingHover = renderer.pendingInteractionClick = {};
+    next(deck, false);
+    assert.equal(closes, 0);
+    next(deck, true);
+    assert.equal(renderer.pendingInteractionClick, undefined);
+    assert.equal(renderer.pendingHover, undefined);
+    assert.deepEqual(renderer.interactionView.deckSquares, []);
+    next(deck, true);
+    next(deck, false);
+    assert.equal(closes, 1);
+    const click = {};
+    renderer.inputManager = {interaction: click, consumed: false, clearInteraction() { this.interaction = undefined; }};
+    next({...deck}, false);
+    assert.equal(renderer.inputManager.interaction, click);
+    assert.equal(closes, 2);
+});
+
 test("invalidating a floor drops stale world input without clearing streamed maps", () => {
     const renderer = Object.create(WebGLOsrsRenderer.prototype);
     const maps = new Map([["49,51", {}]]);

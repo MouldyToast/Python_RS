@@ -1,23 +1,22 @@
 # Python_RS · Rev243 sailing and minimap handover
 
-**29 December 2026 · C1–C3 implemented · Section 3 next**
+**29 December 2026 · C1–C3 and 3/3a implemented · Section 4 next**
 
 ## What to fix next
 
-**Next action · Section 3 and 3a.** Start with the overlap decision in
-[minimapWorlds.js](../web/widgets/gl/minimapWorlds.js) and the draw mode
-from the server. Compare the direct rev243 placement and drawing paths in
-section 3 before changing rendering. Keep the C1–C3 camera checks as
-regressions. Overlap and ground marker suppression remain open.
+**Next action · Section 4.** Start with `minimapScene` in
+[SdMapDataLoader.js](../web/render/loader/SdMapDataLoader.js). Reproduce
+the missing lower wall at (2885, 3556, 0) before changing bridge handling.
+Keep sailing, ground markers, camera and navigation as regression checks.
 
 | Order | Work | Verification goal |
 |---|---|---|
 | C1 · Implemented | Follow the correct surface | Preserve the three-boat and land regressions below. |
 | C2 · Implemented | Apply script zoom, follow height and viewport projection | Preserve the viewport, wheel and three-boat checks below. |
 | C3 · Implemented | Correct pitch conversion, limits and terrain response | Compare the rendered angle, script values and roof visibility. |
-| 3 · Next | Show the flattened, tinted outline of an overlapping boat in the 3D scene | A full-height second hull can obscure the occupied boat. The minimap already decides which deck to hide. Keep both boats tracked. |
-| 3a · With overlap | Suppress ground marker outlines for a hidden deck | A marked tile can remain visible after its deck disappears from the minimap. Cover it in the same overlap tests. |
-| 4 · Medium | Restore eligible scenery below bridge cutouts | Real map data is lost. There is a reproducible wall to test in cache 2796. |
+| 3 · Implemented | Share boat placement across the scene, picking and minimap | Each rider keeps their own hull. The competing silhouette and all suppressed children recover on separation. |
+| 3a · Implemented | Skip minimap ground markers on hidden decks | The saved point survives and the same outline returns. |
+| 4 · Next | Restore eligible scenery below bridge cutouts | Real map data is lost. There is a reproducible wall to test in cache 2796. |
 | 5 · Lower | Draw landmark icons in scene-wide tile order | Affects which overlapping symbol is on top, mainly when zoomed out near a map-square boundary. |
 
 **Already implemented.** Sections 1 and 2 record the player rendering and navigation work. Use them for regression checks. Keep the older numbering for overlap, bridges and landmarks.
@@ -232,22 +231,35 @@ Verified the model order through graphics defaults opcode 5 in `abo.java:93–95
 
 ## 3 · Overlapping boats and the shadow-like appearance
 
-### What is already working
+[Frame placement](../web/render/render/worldEntityPlacement.js) replaces
+the widget-only overlap test. See the [rev243 calculation and TSPS comparison](Python_RS-Minimap.md#boat-overlap-in-rev243).
+Preserve tracking, interpolated motion and replacement grace independently of
+the active packet list. `WorldEntityAnimator` flattens child scenery before
+idle animation. The shader applies the definition HSL to untextured vertices.
+The flattened deck contributes no child actors, attached effects or picks.
 
-The server sends priority 2 for the rider's own boat and 1 for observed boats in the normal boarding and tracking paths. Trace `net/worldentity_codecs.py`, `net/worldentity_info.py`, `web/network/packet/ServerBinaryDecoder.js` and `web/game/OsrsClient.js` through to `entity.drawMode`.
+### 3a · Ground markers
 
-The browser already computes temporary overlap for the minimap in `web/widgets/gl/minimapWorlds.js`. It accounts for the occupied deck, previously placed vessels and eligible root actors. `renderWidgetTree.js` skips the hidden hull and nested dots. The 3D renderer lacks the corresponding flattened and tinted presentation.
+[GroundMarkerMinimapOverlay](../web/game/plugins/groundmarkers/GroundMarkerOverlay.js)
+skips hidden decks with their nested minimap pass. Keep saved points and
+the per-view template cache. This is a project plugin decision. The
+gamepack establishes the scene and minimap behaviour.
 
-### Rev243 behaviour and implementation
+### Regression checks
 
-- `gm.java:560–609`, `ky.java` and `ih.java:58–203` establish placement order and overlap eligibility. `cc.cv` handles actor tests. Keep the occupied vessel visible. Do not hide every nearby boat or equate an overlap with a despawn.
-- `gf.java:60–136` passes the overlap result to the child scene and gates normal interaction and child drawing. `sd.java:178–196` sets vertical scale to 0.01, applies an offset of −1200 in the client transform, and sets a scene tint. The normal path restores scale 1, zero offset and clears tint. See `eu.java:2877–2888` for matrix order. Translate model units, axis signs and transform order to WebGL before applying these numbers.
-- `oc.java:285,359–360` and `web/rs/config/worldentitytype/WorldEntityType.js` supply the packed HSL tint from opcode 27, default 39188. Use the decoded `sceneTintHsl`. The shadow-like appearance comes from the transformed scene. Its exact appearance still needs a side-by-side visual check.
-- `sd.java:673,860–863` and `client.java:4174` connect the same overlap state to minimap suppression. Move the shared decision to a per-frame world calculation accessible to both views, even with the minimap closed. Keep visual flattening out of movement, collision, camera targeting and saved boat coordinates.
-- Review `web/render/WorldEntityAnimator.js` (`compose`), `web/scene.js` (`bindWorldEntity`, deck meshes, actors and overlays), `web/render/WebGLOsrsRenderer.js` and picking. Cover hull, deck scenery, occupants, overheads, effects and menu hits together. Ensure the effect clears immediately when the boats separate, without reloading the deck.
-- **3a · Ground markers** — `web/game/plugins/groundmarkers/GroundMarkerOverlay.js` projects every deck. A prior test using the existing marker fixture emitted one outline both before and after setting `deck.hidden`. Skip projection while hidden and keep the saved marker so it returns on separation. This is a consistency recommendation for the plugin. The gamepack alone does not establish RuneLite plugin policy.
-
-**Acceptance** — Use two clients with a raft and a sloop. Test both boarding orders and both viewpoints. Begin four tiles apart, approach, overlap, rotate, cross fully and separate. Each rider must retain a normal view of their own vessel. Only eligible competing boats take the overlap appearance and disappear from the minimap. Repeat with a shore observer, a nearby actor, delayed meshes, border re-entry, genuine replacement, coast and reboard. Check for lingering outlines, full-height passengers, stale hit targets and false disappearances. Capture the same scene from each client before, during and after crossing.
+- At Port Sarim, board a raft and sloop in both orders. Start four tiles
+  apart, approach, rotate, cross and separate. Both rider views retain
+  priority 2. From shore, priority 1 follows packet order. Move a root
+  player through one hull, then away. Check both deck picks and marker
+  return. Repeat across the tracking boundary, coast, disembark and reboard.
+- Keep the [placement tests](../tests/minimap-worlds.test.mjs),
+  [animation and delayed mesh checks](../tests/test_web_world_entities.mjs),
+  [interaction invalidation](../tests/test_web_scene_streaming.mjs) and
+  [marker tests](../tests/ground-markers.test.mjs). Verify a reused ID
+  cannot inherit an old menu or a template point from a different view.
+- The Chromium crossing used controlled boat positions with native updates.
+  Compare silhouette colour, water intersections and idle motion side by
+  side on hardware with matching RuneLite GPU settings.
 
 ## 4 · Bridge cutouts and linked scenery
 
@@ -290,7 +302,7 @@ Run from the repository root with a compatible Node release, Python, Playwright,
 node --test tests/test_web_camera_follow.mjs tests/test_web_camera_viewport.mjs tests/minimap-*.test.mjs tests/ground-markers.test.mjs \
   tests/teleport-boarding.test.mjs tests/test_web_shared_scene.mjs \
   tests/test_web_loc_updates.mjs tests/test_web_world_entities.mjs \
-  tests/test_web_world_menu.mjs
+  tests/test_web_world_menu.mjs tests/test_web_scene_streaming.mjs tests/test_web_scene_raycaster.mjs
 
 python -B -m unittest tests.test_web_camera_follow tests.test_web_browser_ticks tests.test_protocol_movement \
   tests.test_web_minimap_scenery tests.test_web_minimap_icons \
@@ -301,4 +313,4 @@ Check the browser tests actually ran. They skip without a recognised cache. If s
 
 ### Suggested next-session prompt
 
-> Implement sections 3 and 3a only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Trace vessel placement, overlap, rendering, interaction, minimap suppression and ground markers against the supplied RuneLite rev243 direct source, GPU 1.13.10, cache 2796 and TSPS. Preserve C1–C3 and both navigation arrows. Remove superseded logic, test both boarding orders and viewpoints and run full verification with cache 2796 and Chromium. Separate measurements, reference calculations and outstanding visual checks. Update the docs, push and verify the remote commit. Stop before section 4.
+> Implement section 4 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Trace the bridge cutout and linked scenery path against the supplied RuneLite rev243 direct source, cache 2796 and TSPS. Start with object 1911 at (2885, 3556, 0). Preserve sailing, camera, picking and marker behaviour. Remove superseded logic, run full verification with cache 2796 and Chromium, update the docs, push and verify the remote commit. Stop before section 5.

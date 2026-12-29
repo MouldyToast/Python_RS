@@ -164,3 +164,36 @@ test("deck rebuilds keep the resident mesh until the newest worker result is pub
     assert.deepEqual(released, ["initial", "latest", "replacement"]);
     assert.equal(host.worldEntityOverlays.has(5), false);
 });
+
+test("overlap compresses child height about sea level before idle and leaves movement unchanged", () => {
+    const animator = new WorldEntityAnimator();
+    const identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+    const view = {viewMatrix: identity, projectionMatrix: identity};
+    const movement = {x: 3053, z: 3193, centreX: 6436, centreZ: 36, cos: 0, sin: 1};
+    animator.setMovement(7, Object.freeze(movement));
+    const placements = new Map([[7, {hidden: true, type: new WorldEntityType()}]]);
+    const sea = -1.5;
+    const compose = () => {
+        animator.compose(view, [0, 8, 0], 3040, 3200, sea, placements);
+        return animator.getTransform(7);
+    };
+    const result = compose();
+    const height = y => (result.matrix[5] * (sea + y / 128) + result.matrix[13] - sea) * 128;
+    assert.ok(Math.abs(height(0) - 12) < 0.001);
+    assert.ok(Math.abs(height(500) - 17) < 0.001);
+    assert.equal(result.sceneTintHsl, 39188);
+    const rootTransform = Float32Array.from(identity);
+    rootTransform[13] = 5 / 128;
+    animator.entities.set(7, {ready: true, rootTransform});
+    compose();
+    assert.ok(Math.abs(height(500) - 22) < 0.001);
+    animator.entities.clear();
+    // A retired scene keeps drawing its previous hull until the new mesh arrives.
+    placements.clear();
+    assert.equal(compose().sceneTintHsl, 39188);
+    assert.ok(Math.abs(height(500) - 17) < 0.001);
+    placements.set(7, {hidden: false});
+    assert.equal(compose().sceneTintHsl, undefined);
+    assert.equal(height(500), 500);
+    assert.equal(animator.getMovement(7), movement);
+});
