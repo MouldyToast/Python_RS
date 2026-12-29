@@ -717,7 +717,7 @@ test("diagnostics separate legacy, draw layout, material, placement and lit mesh
     };
     check("miss");
     const first = getSceneChunkCache(loader).chunksOf(lumbridge).values().next().value;
-    assert.equal(first.signature.length, 31);
+    assert.equal(first.signature.length, 30);
     assert.deepEqual([...first.signature.slice(0,5)], [0,12329,12,0,0]);
     first.signature = "legacy";
     check("reject.legacy");

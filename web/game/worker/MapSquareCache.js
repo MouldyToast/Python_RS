@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 63; // Revision 243 scenery face bias.
+const TERRAIN_FORMAT = 64; // Floor decorations fitted to the rendered tile faces.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 13;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;

@@ -27,7 +27,7 @@ export function isMapWithinRenderDistance(map, tileX, tileZ, renderDistanceTiles
 
 // Coalesce adjacent visible terrain ranges with the same plane and uniforms.
 export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance = distance, roofPlaneLimit = 3, roofMask, area,
-    setDepthLayer, activeLevel = 0, covers) {
+    setDepthLayer, activeLevel = 0) {
     let offset = 0, elements = 0, batchKey, drawLevel;
     for (let i = 0; i < square.drawRanges.length; i++) {
         const full = square.drawRanges[i];
@@ -39,22 +39,18 @@ export function drawTerrain(gl, square, point, distance, inFrustum, lodDistance 
         // A bridge or VIS_BELOW surface can revisit a source plane at a
         // different draw level. TSPS addTerrainCell orders by the latter.
         const level = range.planeCullLevel ?? activeLevel;
-        // A loc-only edit can replace a chunk without rebuilding the terrain.
-        // If its exact covered tile set changed, keep the original ground.
-        const alt = !lod && range.uncovered;
-        const draw = alt && covers?.get(alt.chunk)?.key === alt.key ? alt : range;
-        if (!draw.elements) continue;
-        if (elements && (level !== drawLevel || range.batchKey !== batchKey || draw.offset !== offset + elements * 4)) {
+        if (!range.elements) continue;
+        if (elements && (level !== drawLevel || range.batchKey !== batchKey || range.offset !== offset + elements * 4)) {
             gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
             elements = 0;
         }
         if (!elements) {
-            offset = draw.offset;
+            offset = range.offset;
             batchKey = range.batchKey;
             drawLevel = level;
             setDepthLayer?.(level);
         }
-        elements += draw.elements;
+        elements += range.elements;
     }
     if (elements) gl.drawElements(gl.TRIANGLES, elements, gl.UNSIGNED_INT, offset);
 }

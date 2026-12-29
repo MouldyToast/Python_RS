@@ -117,7 +117,6 @@ export class WebGLMapSquare {
         this.floor = data.floor;
         this.drawRanges = data.drawRanges;
         this.drawRangesLod = data.drawRangesLod;
-        this.hasFloorCovers = data.drawRanges?.some(range => range.uncovered) ?? false;
         this.roofTerrainPlanes = data.roofTerrainPlanes;
         this.terrainPickTileOffsets = data.terrainPickTileOffsets;
         this.terrainPickTriangles = data.terrainPickTriangles;

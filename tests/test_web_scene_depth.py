@@ -129,8 +129,8 @@ class SceneDepthTests(unittest.TestCase):
                     draw(2, 1, 5);
                     draw(1, 1, 7, 3);
                     draw(0, 0, 0);
-                    // A complete covering keeps W and the same projected depth bias.
-                    words[6] |= 32;
+                    // An ordinary non-floor placement still uses the original priority shift.
+                    words[6] = 1;
                     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 1, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, words);
                     draw(0, 3, 0, 0, true);
 
@@ -243,17 +243,18 @@ class SceneDepthTests(unittest.TestCase):
         self.assertEqual(capture["contact"], [[0, 0, 255], [255, 0, 0], [0, 255, 0]])
         self.assertEqual(capture["leaks"], 0)
         samples = capture["results"]
-        # Player equipment and complete floor covers change depth alone.
+        # Player equipment and floor decorations keep their projected boundary.
         self.assertEqual(len(samples), 21)
         for i, value in enumerate((2, -1, 12)):
-            for (z, w, opacity), layer in zip(samples[12 + 3*i:15 + 3*i], (4, 6, 4), strict=True):
+            for (z, w, opacity), layer, floor in zip(samples[12 + 3*i:15 + 3*i], (0, 6, 4),
+                                                      (1/128 + .001, 0, 0), strict=True):
                 expected_w = 6 - layer * .001
                 self.assertAlmostEqual(w, expected_w, places=5)
-                self.assertAlmostEqual(z / w, (160.25 - 80 / (expected_w - value * 2 / 128)) / 159.75, places=6)
+                self.assertAlmostEqual(z / w, (160.25 - 80 / (expected_w - floor - value * 2 / 128)) / 159.75, places=6)
                 self.assertEqual(opacity, 1)
         for i, (bias, (z, w, opacity)) in enumerate(zip(
-                [0.003, 0.003, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.003, 0.005, 0, 0], samples[:12], strict=True)):
+                [0.003, 1/128, 0.005, 0.006, 0.115, 0.095, 0.160, 0, 0.001, 0.005, 0, 0], samples[:12], strict=True)):
             with self.subTest(sample=i):
-                self.assertAlmostEqual(w, 6 if i in (6, 8) else 6 - bias, places=5)
+                self.assertAlmostEqual(w, 6 if i in (1, 6) else 6 - bias, places=5)
                 self.assertAlmostEqual(z / w, (160.25 - 80 / (6 - bias)) / 159.75, places=5)
                 self.assertEqual(opacity, 1)

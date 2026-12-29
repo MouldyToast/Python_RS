@@ -1,4 +1,4 @@
-import { coversGround, plainGround } from "./FloorCover.js";
+import { fitFloorDecoration } from "../loc/FloorDecorationFit.js";
 import { compactFarMap } from "./FarMapData.js";
 import { getPaletteBrightness } from "../../rs/util/ColorUtil.js";
 import { CollisionFlag } from "../../common/CollisionFlag.js";
@@ -544,6 +544,16 @@ function centerHeight(x, z, height) {
     return (height(west, south) + height(east, south) + height(west, north) + height(east, north)) / 4;
 }
 
+function decorationTile(scene, level, x, z, height) {
+    const plane = scene.planes[level], i = x * (scene.size ?? MAP_SQUARE_SIZE) + z;
+    if (plane.present?.[i] === 0) return;
+    const [color, texture, shape = -1, rotation = 0] = plane.overlays?.[i] ?? [];
+    const y = (u, v) => -128 * height(u, v, level);
+    return {underlay: plane.colors?.[i] != null || plane.floorTextures?.[i] != null,
+        overlay: color != null || texture != null, shape, rotation,
+        corners: [y(x, z), y(x + 1, z), y(x + 1, z + 1), y(x, z + 1)]};
+}
+
 export function makeGeometry(...args) {
     return finishBuild(makeGeometrySteps(...args));
 }
@@ -622,19 +632,19 @@ export function* makeGeometrySteps(scene, level, layers, height, onlyPlacement =
             const roofTile = roofLocPlanes && planeCullLevel > 0 ? [x, z] : undefined;
             if (roofTile) markRoofGeometry(roofLocPlanes, {roofTile, planeCullLevel}, shape,
                 shape === 10 || shape === 11 ? width : 1, shape === 10 || shape === 11 ? length : 1);
-            for (const [i, {model, sceneHeight}] of record.parts.entries()) {
+            for (const [i, {model: source, sceneHeight}] of record.parts.entries()) {
                 const sceneX = i ? cx : cx + dx, sceneZ = i ? cz : cz + dz;
-                const floorCover = shape === 22 && mapLevel === 0 && planeCullLevel === 0 && lowDetail &&
-                    !animated && !instance && !worldEntity && !overrideRenderPos && !farOnly &&
-                    id === parent && record.parts.length === 1 && sceneX === x * 128 + 64 && sceneZ === z * 128 + 64 &&
-                    plainGround(scene, x, z, type) && coversGround(model, sceneHeight, x, z, height);
+                const model = shape === 22 && !animated
+                    ? fitFloorDecoration(source, sceneX - x * 128, sceneZ - z * 128, sceneHeight,
+                        decorationTile(scene, mapLevel, x, z, height))
+                    : source;
                 yield {
-                    floorCover, model, sceneX, sceneZ, sceneHeight, heightOffset: 0, level: mapLevel, planeCullLevel, roofTile,
+                    model, sceneX, sceneZ, sceneHeight, heightOffset: 0, level: mapLevel, planeCullLevel, roofTile,
                     animated, placementIndex: index, partCount: record.parts.length, lowDetail,
                     chunk: [Math.floor(sceneX / 1024) * 8, Math.floor(sceneZ / 1024) * 8],
                     interactId: id, interactType: 1, priority: locPriority(shape),
                     doubleSided: isRoofLocModelType(shape), groundConforming: type.groundConforming,
-                    forceMerge: floorCover || !!type.contourLimit || (type.groundConforming && !type.contourGround),
+                    forceMerge: model !== source || !!type.contourLimit || (type.groundConforming && !type.contourGround),
                     contourGround: type.contourGround ? ContourGroundType.VERTEX : ContourGroundType.CENTER_TILE,
                 };
             }
@@ -750,7 +760,7 @@ function splitModelFaces(model, textures) {
 function createModelGroups(groups, models, transparent) {
     for (const sm of models) {
         const plane = sm.planeCullLevel ?? sm.level;
-        const bits = (sm.floorCover ? 1 << 10 : 0) | Number(transparent) | (Number(sm.lowDetail) << 1) | (sm.level << 2) |
+        const bits = Number(transparent) | (Number(sm.lowDetail) << 1) | (sm.level << 2) |
             (sm.priority << 4) | (plane << 7);
         const tile = sm.roofTile ? ":" + sm.roofTile.join(":") : "";
         const key = `${bits}:${sm.chunk[0]}:${sm.chunk[1]}${tile}`;
@@ -975,7 +985,6 @@ export function* addSceneModelsByChunk(modelHashBuf, sceneBuf, sceneModels, mini
             sig[at++] = sm.roofTile ? 1 : 0; sig[at++] = sm.roofTile?.[0] ?? 0; sig[at++] = sm.roofTile?.[1] ?? 0;
             sig[at++] = sm.heightOffset; sig[at++] = sm.doubleSided ? 1 : 0; sig[at++] = sm.lowDetail ? 1 : 0;
             sig[at++] = sm.forceMerge ? 1 : 0; sig[at++] = sm.groundConforming ? 1 : 0; sig[at++] = sm.contourGround;
-            sig[at++] = Number(!!sm.floorCover);
             // Reserve the remaining slots for the HD profile and weather canopy.
             sig.fill(0, at, at + 5);
             at += 5;
@@ -1425,6 +1434,18 @@ async function projectTerrain(scene, instance, signal, textureLoader, locUpdate,
     return map;
 }
 
+// Instance edits do not rebuild projected terrain. Read the rotated source
+// at its height level on both initial and location-only builds.
+function instanceDecorationTile(scene, {heightLevel: level, x, y}, materials) {
+    if (!materials || x < 1 || y < 1 || x >= scene.sizeX - 1 || y >= scene.sizeY - 1) return;
+    const under = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
+    const over = materials.overlays[(scene.tileOverlays[level][x][y] & 32767) - 1];
+    const h = scene.tileHeights[level];
+    return {underlay: under?.[0] != null || under?.[1] != null, overlay: over?.[0] != null || over?.[1] != null,
+        shape: over ? scene.tileShapes[level][x][y] : -1, rotation: over ? scene.tileRotations[level][x][y] : 0,
+        corners: [h[x][y], h[x + 1][y], h[x + 1][y + 1], h[x][y + 1]]};
+}
+
 export async function projectInstance(scene, input, signal, textureLoader, transparentTextures, floorMaterials) {
     const {instance, locUpdate, worldEntity} = input;
     const originX = (instance.regionX - 6) * 8, originY = (instance.regionY - 6) * 8;
@@ -1516,8 +1537,11 @@ export async function projectInstance(scene, input, signal, textureLoader, trans
         const tex = sceneryTextures.get(key) ?? new Set();
         sceneryTextures.set(key, tex);
         const doubleSided = isRoofLocModelType(loc.type);
-        for (const {model, part, sceneHeight} of models) {
+        for (const {model: source, part, sceneHeight} of models) {
             const [offsetX, offsetZ] = modelOrigin(loc, render, part, localX, localZ);
+            const model = loc.type === 22 ? fitFloorDecoration(source,
+                offsetX - localX * 128, offsetZ - localZ * 128, sceneHeight,
+                instanceDecorationTile(scene, loc, floorMaterials)) : source;
             sceneBuf.addModelVertices(model, offsetX, sceneHeight, offsetZ, vertices, alpha, tex, doubleSided, biases);
         }
         if (!vertices.length && !alpha.length) continue;

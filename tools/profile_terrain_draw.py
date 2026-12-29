@@ -87,16 +87,6 @@ def renderer_probe(route):
     assert source.count(marker) == 1
     source = source.replace(marker, """
         const omit = window.omit;
-        if (omit?.floorTest && key === omit.key) {
-            const active = opaque?.some(command => command.floorCover?.chunk === omit.chunk &&
-                command.floorCover.tiles.includes(omit.tile));
-            if (!active) throw Error("Expected the covering floor in the opaque pass");
-            setDepthLayer(0);
-            if (omit.backing) gl.depthRange(0.99999, 1);
-            gl.drawElements(gl.TRIANGLES, omit.count, gl.UNSIGNED_INT, omit.indexOffsetBytes);
-            gl.depthRange(0, 1);
-            omit.drawn = true;
-        }
         const terrainGL = omit && !omit.loc && key === omit.key ? {
             TRIANGLES: gl.TRIANGLES, UNSIGNED_INT: gl.UNSIGNED_INT,
             drawElements(mode, count, type, offset) {
@@ -228,7 +218,7 @@ def renderer_probe(route):
             return {...loc, key, loc:true, first:square.terrainEnd/9 + loc.first,
                 nativeUploadBytes:square.nativeScenery?.bytes ?? 0};
         };
-        window.tileRange = ([x,y], waterFaces = 0) => {
+        window.tileRange = ([x,y], waterFaces = 0, plane) => {
             const square = mapManager.getMapForWorldTile(x, y);
             const key = [square.x >> 6, square.z >> 6].join(",");
             // Inspect the actual packed GPU buffers before suppressing a tile.
@@ -247,13 +237,18 @@ def renderer_probe(route):
             let water = 0;
             for (let i=0; i<end; i+=3) {
                 if (tile(i,0) !== x - square.x || tile(i,2) !== y - square.z) continue;
+                if (plane !== undefined && !square.drawRanges.some(r =>
+                    r.batchKey === plane && r.offset/4 <= i && i < r.offset/4 + r.elements)) continue;
                 if (waterFaces && vertices[indices[i]*3+1] >>> 31) water++;
                 else hits.push(i);
             }
             const expected = waterFaces ? 3 - waterFaces : 2;
             if (water !== waterFaces || hits.length !== expected || hits.some((start,i)=>start !== hits[0]+i*3))
                 throw Error("Tile faces: "+hits+"; textured: "+water);
-            if (waterFaces) Object.assign(controls.orbit, {yaw:0,pitch:1.56,distance:6});
+            if (waterFaces) {
+                renderer.osrsClient.cameraViewport.setZoom(128, 128);
+                Object.assign(controls.orbit, {yaw:0,pitch:1.56});
+            }
             window.traceKey = key;
             return {key, first:hits[0], count:hits.length*3, indexOffsetBytes:hits[0]*4,
                 batchIndices:square.indexCount, terrainUploadBytes:square.terrainBytes+square.indexCount*4};
@@ -333,35 +328,34 @@ def renderer_probe(route):
             gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
             return pixelsOnly ? pixels : {pixels, url: canvas.toDataURL()};
         };
-        // Restore the original terrain at the back of the depth range. Any
-        // visible difference exposes a seam. Drawing it at normal depth must
-        // still reproduce the intersection on the steep control tile.
-        window.checkStrongholdFloor = () => {
+        // Only omit the two terrain triangles on the decoration's own plane.
+        // A complete floor must give the same frame with and without them.
+        window.checkFittedFloors = ([tiles, plane, control]) => {
             let views = 0, reproduced = false;
-            for (const [x, z] of [[1860, 5242], [1859, 5243]]) {
-                const range = {...tileRange([x, z]), floorTest: true,
-                    chunk: ((x & 63) >> 3) * 8 + ((z & 63) >> 3), tile: (x & 7) * 8 + (z & 7)};
-                for (const [distance, pitch] of [[6, 0.5], [6, 1], [6, 1.4], [24, 0.33], [48, 0.5]]) {
-                    for (let i = 0; i < 8; i++) {
-                        Object.assign(controls.orbit, {yaw: i * Math.PI / 4, pitch, distance});
+            for (const [x, z] of tiles) {
+                const range = tileRange([x, z], 0, plane);
+                const cameras = control ? [[128, 1.4]] :
+                    [[128, 0.5], [128, 1], [128, 1.4], [512, 0.33], [896, 1.2]];
+                for (const [zoom, pitch] of cameras) {
+                    renderer.osrsClient.cameraViewport.setZoom(zoom, zoom);
+                    for (let i = 0; i < (control ? 1 : 8); i++) {
+                        Object.assign(controls.orbit, {yaw: i * Math.PI / 4, pitch});
                         const normal = captureTile(null, true);
-                        const control = {...range, backing: true};
-                        const backed = captureTile(control, true);
+                        const omit = {...range};
+                        const hidden = captureTile(omit, true);
                         const restored = captureTile(null, true);
-                        if (!control.drawn || control.suppressed) throw Error("Unexpected ground draw under floor");
+                        if (!omit.suppressed) throw Error("Missing backing terrain " + [x,z,plane]);
                         for (let j = 0; j < normal.length; j++) {
-                            if (normal[j] !== restored[j]) throw Error("Stronghold floor did not restore");
-                            if (normal[j] !== backed[j]) throw Error("Floor gap at " + [x,z,distance,pitch,i]);
-                        }
-                        if (distance === 6 && pitch === 1.4 && !i) {
-                            const exposed = captureTile(range, true);
-                            reproduced ||= normal.some((value, j) => value !== exposed[j]);
+                            if (normal[j] !== restored[j]) throw Error("Floor did not restore");
+                            if (normal[j] === hidden[j]) continue;
+                            if (!control) throw Error("Terrain visible at " + [x,z,plane,zoom,pitch,i]);
+                            reproduced = true;
                         }
                         views++;
                     }
                 }
             }
-            if (!reproduced) throw Error("Missing terrain intersection control");
+            if (control && !reproduced) throw Error("Missing terrain intersection control");
             return views;
         };
         """ + marker)
@@ -466,13 +460,16 @@ def capture_cold_instance(browser, port, output, requests, smooth_terrain):
     page.close()
 
 
-def open_terrain_page(browser, port, smooth_terrain, tile):
+def open_terrain_page(browser, port, smooth_terrain, tile, level=0, *, unfitted=False):
     page = browser.new_page()
     page.on("pageerror", lambda error: print(error, flush=True))
     page.on("console", lambda msg: print(msg.text, flush=True) if msg.type in ("error", "warning") else None)
     page.route("**/scene.js", renderer_probe)
+    if unfitted:
+        page.route("**/render/loc/FloorDecorationFit.js*", lambda route: route.fulfill(
+            content_type="text/javascript", body="export function fitFloorDecoration(model) { return model; }"))
     page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices&smoothTerrain={int(smooth_terrain)}")
-    page.evaluate("""async ([x,z]) => {
+    page.evaluate("""async ([x,z,level]) => {
         document.body.innerHTML = '<div id="game-host"></div>';
         const {OsrsClient} = await import('/game/OsrsClient.js');
         const {pickRendererType} = await import('/game/GameRenderers.js');
@@ -488,12 +485,12 @@ def open_terrain_page(browser, port, smooth_terrain, tile):
         Canvas(host, viewport);
         await client.initCache(await loadClientManifest());
         viewport.initCache();
-        const renderer = await viewport.loadScene({x,z,level:0}, new AbortController().signal, {});
+        const renderer = await viewport.loadScene({x,z,level}, new AbortController().signal, {});
         const load = renderer.loadInstanceScene.bind(renderer);
         renderer.loadInstanceScene = (...args) => window.pendingInstall = load(...args);
         client.setRenderer(renderer);
         await renderer.waitForInitialWorld();
-    }""", tile)
+    }""", [*tile, level])
     return page
 
 
@@ -695,11 +692,17 @@ def capture(cache, output, chromium, smooth_terrain=False):
         capture_tile(page, output, "cancelled-replacement-exit", [3212, 3202])
         page.close()
         capture_cold_instance(browser, port, output, requests, smooth_terrain)
-        page = open_terrain_page(browser, port, smooth_terrain, [1860, 5241])
-        views = page.evaluate("() => checkStrongholdFloor()")
-        assert views == 80
-        print(json.dumps(dict(strongholdFloorViews=views)), flush=True)
-        page.close()
+        for center, level, tiles in [
+            ([1860, 5241], 0, [[1860, 5242], [1859, 5243]]),
+            ([3311, 6066], 2, [[3311, 6068], [3312, 6064]]),
+            ([1759, 3790], 0, [[1759, 3789], [1759, 3790], [1759, 3791]]),
+        ]:
+            for control in (True, False):
+                page = open_terrain_page(browser, port, smooth_terrain, center, level, unfitted=control)
+                views = page.evaluate("args => checkFittedFloors(args)", [tiles, level, control])
+                assert views == len(tiles) * (1 if control else 40)
+                print(json.dumps(dict(floorTiles=tiles, plane=level, unfitted=control, views=views)), flush=True)
+                page.close()
         for tile, water_faces in [([3247, 3165], 2), ([3228, 3272], 1)]:
             page = open_terrain_page(browser, port, smooth_terrain, tile)
             capture_tile(page, output, f"shoreline-{tile[0]}-{tile[1]}", tile, water_faces=water_faces)

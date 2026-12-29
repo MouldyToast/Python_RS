@@ -22,7 +22,6 @@ import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpc
 import { squareVisibility, visibleMapArea } from "./render/MapAreas.js";
 import { locPriority } from "./render/loc/SceneLocs.js";
 import { sceneryBatchVisibility, sceneryRangeInArea, sceneryRangeVisible } from "./render/SceneryVisibility.js";
-import { floorCoverage } from "./render/loader/FloorCover.js";
 import { addLocAlphaDraws, createSceneryDraw, drawTerrain, filterSceneryRanges, isMapWithinRenderDistance } from "./render/render/draw2.js";
 import { createOverlay, projectOverlay } from "./ui/devoverlay/Overlay.js";
 import { ensureActorTileSelectionForFrame } from "./render/render/overlays4.js";
@@ -1143,8 +1142,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             gl.bindVertexArray(layouts.get(square.terrainBuffer));
             if (square.indexCount) drawTerrain(gl, square, moving ? {x: square.x, y: square.z} : cullTile,
                 moving ? Infinity : renderDistance, moving ? () => true : inFrustum,
-                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea, setDepthLayer, level,
-                square.hasFloorCovers && opaque ? floorCoverage(opaque) : undefined);
+                moving ? Infinity : lodDistance, planeLimit, roofMask, mixedArea, setDepthLayer, level);
             const drawNativeScenery = geometry => commands => {
                 const {buffer, modelInfoTexture} = geometry.nativeScenery;
                 if (commands.some(command => command.contoured)) bindActorSquare(square);

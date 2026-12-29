@@ -99,7 +99,8 @@ void main() {
 
     if (actorKind == 0 || actorKind == 3) {
         float modelLayer = sceneDepthLayer;
-        bool floorCover = false;
+        const float groundClearance = 1.0;
+        float floorDepth = 0.0;
         if (sceneryPacked) {
             int drawId = getDrawId() + u_drawIdOffset - 1;
             uint instanceOffset = texelFetch(u_modelInfoTexture, ivec2(drawId % 16, drawId / 16), 0).r;
@@ -107,8 +108,14 @@ void main() {
             uvec4 modelInfo = texelFetch(u_modelInfoTexture, ivec2(index % 16, index / 16), 0);
             vec2 tilePos = vec2(modelInfo.r & 0x3fffu, modelInfo.g & 0x3fffu);
             uint plane = modelInfo.r >> 14u;
-            modelLayer = float(plane + (modelInfo.b & 7u));
-            floorCover = (modelInfo.b & 32u) != 0u;
+            uint placement = modelInfo.b & 7u;
+            modelLayer = float(plane + placement);
+            // Shape 22 shares its tile edges. Apply the ground clearance to
+            // depth alone, keeping plane and per-face ordering independent.
+            if (placement == 3u) {
+                modelLayer = float(plane);
+                floorDepth = groundClearance / 128.0 + priority * 0.001;
+            }
             uint contourGround = modelInfo.g >> 14u;
             uint heightOffset = (modelInfo.b >> 8u) * 8u;
             oriented.xz += tilePos / 128.0;
@@ -120,7 +127,7 @@ void main() {
                 float y = oriented.y * 128.0 + getHeightInterp(contourGround == 0u ? tilePos : vertexPos, plane);
                 if ((modelInfo.b & 7u) > 0u && heightOffset == 0u && contourGround == 0u &&
                     abs(position.y * 128.0) <= 4.0) {
-                    y = max(y, getHeightInterp(vertexPos, plane) + 1.0);
+                    y = max(y, getHeightInterp(vertexPos, plane) + groundClearance);
                 }
                 oriented.y = y / 128.0 - 1.5;
             }
@@ -133,15 +140,15 @@ void main() {
         // negative view Z, while our forward distance is positive.
         vec4 viewPos = viewMatrix * vec4(oriented + actorOffset, 1.0);
         float bias = actorKind == 3 ? priorityBias(priority) : (modelLayer + priority) * 0.001;
-        if (!floorCover) viewPos.z -= bias;
+        viewPos.z -= floorDepth > 0.0 ? modelLayer * 0.001 : bias;
         gl_Position = projectionMatrix * viewPos;
         // Rev243 fq.da and fq.bi adjust only the depth lookup by two cache
         // units per signed face bias. Preserve XY, W and the floor boundary.
-        float depthOffset = (floorCover ? bias : 0.0) + faceBias * (2.0 / 128.0);
+        float depthOffset = floorDepth + faceBias * (2.0 / 128.0);
         if (depthOffset != 0.0 && viewPos.z > 0.0 && viewPos.z > depthOffset) {
-            viewPos.z -= depthOffset;
-            vec4 depthClip = projectionMatrix * viewPos;
-            gl_Position.z = depthClip.z * (gl_Position.w / depthClip.w);
+            // For clip Z = A*w + B, evaluate depth at w-offset with the
+            // original W. Adding the delta avoids a second projection.
+            gl_Position.z += projectionMatrix[3][2] * depthOffset / (viewPos.z - depthOffset);
         }
     } else {
         vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;

@@ -1,5 +1,5 @@
 export const CHUNK_SIGNATURE_HEADER = 5;
-export const CHUNK_SIGNATURE_WORDS = 26;
+export const CHUNK_SIGNATURE_WORDS = 25;
 
 let defaultMaxSquares = 4;
 let defaultMaxBytes = 128 << 20;
