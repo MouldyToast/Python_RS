@@ -1,13 +1,13 @@
 # Python_RS · Rev243 sailing and minimap handover
 
-**29 December 2026 · C1–C3 and 3/3a implemented · Section 4 next**
+**29 December 2026 · C1–C3 and sections 1–4 implemented · Section 5 next**
 
 ## What to fix next
 
-**Next action · Section 4.** Start with `minimapScene` in
-[SdMapDataLoader.js](../web/render/loader/SdMapDataLoader.js). Reproduce
-the missing lower wall at (2885, 3556, 0) before changing bridge handling.
-Keep sailing, ground markers, camera and navigation as regression checks.
+**Next action · Section 5.** Start with the landmark draw loop in
+[renderWidgetTree.js](../web/widgets/gl/widgetsGl/renderWidgetTree.js).
+Compare the scene-wide tile order with rev243 `kc` and `client.lo`.
+Keep the bridge, sailing, camera and navigation checks as regressions.
 
 | Order | Work | Verification goal |
 |---|---|---|
@@ -16,8 +16,8 @@ Keep sailing, ground markers, camera and navigation as regression checks.
 | C3 · Implemented | Correct pitch conversion, limits and terrain response | Compare the rendered angle, script values and roof visibility. |
 | 3 · Implemented | Share boat placement across the scene, picking and minimap | Each rider keeps their own hull. The competing silhouette and all suppressed children recover on separation. |
 | 3a · Implemented | Skip minimap ground markers on hidden decks | The saved point survives and the same outline returns. |
-| 4 · Next | Restore eligible scenery below bridge cutouts | Real map data is lost. There is a reproducible wall to test in cache 2796. |
-| 5 · Lower | Draw landmark icons in scene-wide tile order | Affects which overlapping symbol is on top, mainly when zoomed out near a map-square boundary. |
+| 4 · Implemented | Restore linked scenery through bridge cutouts | Wall 1911 survives edits and floor reload. Opaque decks hide the linked slots. |
+| 5 · Next | Draw landmark icons in scene-wide tile order | Affects which overlapping symbol is on top, mainly when zoomed out near a map-square boundary. |
 
 **Already implemented.** Sections 1 and 2 record the player rendering and navigation work. Use them for regression checks. Keep the older numbering for overlap, bridges and landmarks.
 
@@ -263,13 +263,23 @@ gamepack establishes the scene and minimap behaviour.
 
 ## 4 · Bridge cutouts and linked scenery
 
-**Reproduction from cache 2796** — At `(2885, 3556, 0)`, object 1911 is a shape-9 diagonal wall, rotation 1. The scene contains it. The plane-1 bridge flag is 2 and the upper shaped overlay has no underlay. The terrain retains the linked ground but the minimap wall list drops the wall. This is a data-level reproduction. Confirm the final visible pixels in-game.
+[The minimap projection](Python_RS-Minimap.md#bridge-cutouts-and-linked-scenery)
+keeps native planes and replaces the lossy level subtraction with a shared
+visibility decision for both passes. Preserve the independent linked,
+current and promoted slots, the raw instance placement lists and terrain
+format 67. The direct rev243 path is `eu.ar` → `client.ob` → `client.hg` →
+`client.si` → `client.ud`. The linked scenery pass goes beyond TSPS.
 
-- In `eu.java:493–546,3311` the client preserves the previous ground tile and its scenery. `client.ob:9092` checks plane 0, the bridge flag and zero packed base RGB. `client.hg:24942` and `client.si:32160` visit the linked, current and promoted layers in order during both passes. `client.ud:2999` draws eligible scenery.
-- In `web/render/loader/SdMapDataLoader.js`, `minimapScene` stores lower terrain in `below` but drops lower locations when subtracting the bridge flag produces level −1. `web/rs/map/MinimapImageRenderer.js` handles the terrain and only current/promoted scenery. Follow through to `web/widgets/gl/MinimapScenery.js` for slot ordering and border deduplication.
-- Preserve eligible lower scenery separately and apply the same visibility conditions as the reference. Avoid exposing everything underneath an opaque bridge. Check compact and shared scenes, instances, partial location updates, floor changes and cached data compatibility.
-
-**Acceptance** — Add a failing regression for the real tile plus synthetic lower walls, mapscene sprites and floor decorations. Include opaque bridges, cutouts, no bridge, promoted floors and removal. Check multiple zooms and rotations. Preserve 3D collision and location levels.
+- Keep the [cache 2796 widget regression](../tests/test_web_minimap_scenery.py)
+  at (2885, 3556, 0). Object 1911 contributes a light shape-9 diagonal on
+  the ground floor only. The worker emits `[5, 36, 9, 17]` for that wall.
+- Preserve [opaque and cutout cases](../tests/minimap-scenery.test.mjs),
+  [layer order and removal](../tests/minimap-walls.test.mjs) and
+  [completed cache validation](../tests/test_web_completed_square.mjs).
+  Linked floor decorations can draw map-scene sprites. They do not supply
+  additional landmark icons.
+- Chromium confirms the wall pixels against a controlled removal. A matched
+  live RuneLite hardware comparison during movement remains a visual check.
 
 ## 5 · Landmark overlap across map squares
 
@@ -300,7 +310,7 @@ Run from the repository root with a compatible Node release, Python, Playwright,
 
 ```sh
 node --test tests/test_web_camera_follow.mjs tests/test_web_camera_viewport.mjs tests/minimap-*.test.mjs tests/ground-markers.test.mjs \
-  tests/teleport-boarding.test.mjs tests/test_web_shared_scene.mjs \
+  tests/teleport-boarding.test.mjs tests/test_web_shared_scene.mjs tests/test_web_completed_square.mjs \
   tests/test_web_loc_updates.mjs tests/test_web_world_entities.mjs \
   tests/test_web_world_menu.mjs tests/test_web_scene_streaming.mjs tests/test_web_scene_raycaster.mjs
 
@@ -313,4 +323,4 @@ Check the browser tests actually ran. They skip without a recognised cache. If s
 
 ### Suggested next-session prompt
 
-> Implement section 4 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Trace the bridge cutout and linked scenery path against the supplied RuneLite rev243 direct source, cache 2796 and TSPS. Start with object 1911 at (2885, 3556, 0). Preserve sailing, camera, picking and marker behaviour. Remove superseded logic, run full verification with cache 2796 and Chromium, update the docs, push and verify the remote commit. Stop before section 5.
+> Implement section 5 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Trace landmark overlap across map squares against RuneLite rev243, cache 2796 and TSPS. Reproduce the ordering difference before editing. Preserve the section 4 linked scenery pass, sailing, camera and live markers. Remove superseded logic, run full verification with cache 2796 and Chromium, update the docs, push and verify the remote commit. Stop before deferred items.

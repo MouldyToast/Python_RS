@@ -135,18 +135,23 @@ export class SceneBuilder {
         await this.addLocsToBuiltScene(scene, overrides, baseX, baseY, locUpdate === "door", signal);
         return scene;
     }
+    static tileModelAt(scene, materials, level, x, y) {
+        const underlay = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
+        const overlayId = (scene.tileOverlays[level][x][y] & 32767) - 1;
+        const overlay = materials.overlays[overlayId];
+        if (!underlay && !overlay) return;
+        return {underlay, overlay, secondary: materials.secondaryColors?.[overlayId],
+            shape: scene.tileShapes[level][x][y], rotation: scene.tileRotations[level][x][y]};
+    }
+
     addTileModels(scene, materials) {
         scene.tileModels = scene.tileUnderlays.map((_, level) => {
             const blended = this.blendUnderlays(scene, level, materials.components);
             const tiles = new Map();
             for (let x = 1; x < scene.sizeX - 1; x++) {
                 for (let y = 1; y < scene.sizeY - 1; y++) {
-                    const underlay = materials.underlays[scene.tileUnderlays[level][x][y] - 1];
-                    const overlay = materials.overlays[(scene.tileOverlays[level][x][y] & 32767) - 1];
-                    if (!underlay && !overlay) continue;
-                    tiles.set(x * scene.sizeY + y, {underlay, overlay,
-                        secondary: materials.secondaryColors?.[(scene.tileOverlays[level][x][y] & 32767) - 1], shape: scene.tileShapes[level][x][y],
-                        rotation: scene.tileRotations[level][x][y]});
+                    const model = SceneBuilder.tileModelAt(scene, materials, level, x, y);
+                    if (model) tiles.set(x * scene.sizeY + y, model);
                 }
             }
             return {tiles, blended};

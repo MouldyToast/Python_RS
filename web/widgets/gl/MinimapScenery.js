@@ -103,7 +103,7 @@ function indexRows(maps, sprites) {
         for (let i = 0; i < (walls?.length ?? 0); i += 4) {
             const x = map.x + walls[i], z = map.z + walls[i + 1];
             const shape = walls[i + 2], flags = walls[i + 3];
-            const slot = (flags & 8 ? 3 : 0) + (shape === 9 ? 1 : 0);
+            const slot = (flags & 16 ? -3 : flags & 8 ? 3 : 0) + (shape === 9 ? 1 : 0);
             if (!rows.has(z)) rows.set(z, []);
             rows.get(z).push({x, slot, shape, direction: flags & 3, color: flags & 4 ? 0xff0000ee : 0xffeeeeee});
         }
@@ -114,7 +114,7 @@ function indexRows(maps, sprites) {
             const x = map.x + data[i + 1], z = map.z + data[i + 2], slot = data[i + 5];
             const inside = m => x >= m.x && z >= m.z && x < m.x + m.size && z < m.z + m.size;
             if (!inside(map) && maps.some(inside)) continue;
-            const key = (z * 65536 + x) * 8 + slot;
+            const key = (z * 65536 + x) * 9 + slot;
             if (seen.has(key)) continue;
             seen.add(key);
             if (!rows.has(z)) rows.set(z, []);

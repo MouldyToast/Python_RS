@@ -19,6 +19,7 @@ import { locPriority, isRoofLocModelType, isDoorLocType, isLowDetail, getLocPlan
 import { recordVarReads } from "../../game/worker/MapSquareCache.js";
 import { LocEntity } from "../../rs/scene/entity/LocEntity.js";
 import { preparedLocSequence, scenerySequence } from "../../rs/scene/LocPacketAnimation.js";
+import { minimapBridgeOffset } from "../../rs/map/MinimapImageRenderer.js";
 import { getMapSquareId } from "../../rs/map/MapFileIndex.js";
 import { npcOwnerMapId } from "../npc/NpcRenderTemplate.js";
 import { SceneBuilder, sceneryOrientations } from "../../rs/scene/SceneBuilder.js";
@@ -33,24 +34,29 @@ import { TILE_FLAG_BRIDGE, tileDrawPlane } from "../../game/scene/TileRenderFlag
 const MAP_SQUARE_SIZE = 64;
 const UNITS_TILE_HEIGHT_BASIS = 8;
 
-function extractMinimapIcons(plane, size, border, locTypes, elements, vars) {
-    const decorations = new Map();
-    for (const [id, x, y, type] of plane?.minimapLocs ?? plane?.locPlacements ?? []) {
-        if (type === 22 && x >= border && y >= border && x < size - border && y < size - border) {
-            decorations.set(x * size + y, id);
+function extractMinimapIcons({planes, size = MAP_SQUARE_SIZE}, border, locTypes, elements, vars) {
+    const floors = planes.map(() => new Map());
+    for (const [level, plane] of planes.entries()) {
+        for (const [id, x, y, type] of plane?.minimapLocs ?? plane?.locPlacements ?? []) {
+            if (type !== 22 || x < border || y < border || x >= size - border || y >= size - border) continue;
+            const tile = x * size + y;
+            // Landmarks use the shifted decoration slot only, never the linked copy.
+            floors[level - minimapBridgeOffset(planes, tile)]?.set(tile, id);
         }
     }
-    const icons = [];
-    for (const tile of [...decorations.keys()].sort((a, b) => a - b)) {
-        let loc = locTypes.load(decorations.get(tile));
-        if (loc?.transforms) loc = loc.transform(vars, locTypes);
-        if (!(loc?.mapFunctionId >= 0)) continue;
-        const element = elements.load(loc.mapFunctionId);
-        if (element?.minimapVisible && element.spriteId >= 0) {
-            icons.push({localX: Math.floor(tile / size) - border, localY: tile % size - border, spriteId: element.spriteId});
+    return floors.map(decorations => {
+        const icons = [];
+        for (const tile of [...decorations.keys()].sort((a, b) => a - b)) {
+            let loc = locTypes.load(decorations.get(tile));
+            if (loc?.transforms) loc = loc.transform(vars, locTypes);
+            if (!(loc?.mapFunctionId >= 0)) continue;
+            const element = elements.load(loc.mapFunctionId);
+            if (element?.minimapVisible && element.spriteId >= 0) {
+                icons.push({localX: Math.floor(tile / size) - border, localY: tile % size - border, spriteId: element.spriteId});
+            }
         }
-    }
-    return icons;
+        return icons;
+    });
 }
 
 export async function loadMinimapData(state, input, terrainMissing, signal, sharedScene) {
@@ -63,8 +69,7 @@ export async function loadMinimapData(state, input, terrainMissing, signal, shar
     const floors = instance || locUpdate || input.reuseMinimapTerrain
         ? scene.planes.map((_, i) => i) : terrainMissing ? [level] : [];
     const {result, reads} = recordVarReads(vars, tracked => {
-        const minimapIcons = scene.planes.map(plane =>
-            extractMinimapIcons(plane, scene.size ?? MAP_SQUARE_SIZE, border, locTypes, state.mapElementTypeLoader, tracked));
+        const minimapIcons = extractMinimapIcons(scene, border, locTypes, state.mapElementTypeLoader, tracked);
         endIcons?.();
         if (!floors.length) return {minimapIcons};
         const minimapLayers = [];
@@ -88,7 +93,7 @@ export async function loadMinimapData(state, input, terrainMissing, signal, shar
 async function loadMinimapScene(state, {scene, sceneLocUpdates, locUpdate}, signal, sharedScene) {
     if (sharedScene) {
         const end = globalThis.sceneProbe?.span("minimapScene");
-        const view = minimapScene(sharedScene, !!locUpdate);
+        const view = await minimapScene(state, sharedScene, locUpdate);
         globalThis.sceneProbe?.count("minimap.shared");
         end?.();
         return {scene: view, border: Scene.MAP_SQUARE_BORDER_SIZE};
@@ -96,7 +101,7 @@ async function loadMinimapScene(state, {scene, sceneLocUpdates, locUpdate}, sign
     if (!sceneLocUpdates) return {scene, border: 0};
     const materials = await state.floorMaterialsLoader.get(0);
     const bordered = await state.sceneBuilder.buildMinimapScene(...scene.square, materials, sceneLocUpdates, signal);
-    return {scene: minimapScene(bordered), border: Scene.MAP_SQUARE_BORDER_SIZE};
+    return {scene: await minimapScene(state, bordered), border: Scene.MAP_SQUARE_BORDER_SIZE};
 }
 
 export async function loadMinimap(state, input, signal) {
@@ -108,40 +113,52 @@ export async function loadMinimap(state, input, signal) {
     return {terrain, brightness, layer};
 }
 
-function minimapScene(scene, placementsOnly = false) {
+// Keep the original planes just like compact squares. Both minimap passes
+// resolve the column at the point of use. Instance edits replace raw loc lists.
+async function minimapScene(state, scene, placementsOnly) {
     const size = scene.sizeX;
     const planes = scene.tileRenderFlags.map(() => ({colors: [], overlays: {}, underlayCorners: [], renderFlags: {}, locPlacements: []}));
-    const bridge = (x, y) => Number(Boolean(scene.tileRenderFlags[1][x][y] & TILE_FLAG_BRIDGE));
+    const materials = placementsOnly && !scene.tileModels && await state.floorMaterialsLoader?.get(0);
     for (const [level, flags] of scene.tileRenderFlags.entries()) {
+        const plane = planes[level];
+        const writeModel = (index, model) => {
+            if (model.underlay) plane.colors[index] = model.underlay[0];
+            if (model.overlay) plane.overlays[index] = [...model.overlay, model.shape, model.rotation, model.secondary];
+        };
         for (let x = 0; x < size; x++) {
             for (let y = 0; y < size; y++) {
-                if (flags[x][y]) planes[level].renderFlags[x * size + y] = flags[x][y];
+                if (!flags[x][y]) continue;
+                const index = x * size + y;
+                plane.renderFlags[index] = flags[x][y];
+                // A placement-only edit needs just the deck's base, even when
+                // the door or instance build skipped tile models and blending.
+                if (placementsOnly && level === 1 && (flags[x][y] & TILE_FLAG_BRIDGE) &&
+                    x > 0 && y > 0 && x < size - 1 && y < size - 1) {
+                    const model = materials ? SceneBuilder.tileModelAt(scene, materials, level, x, y)
+                        : scene.tileModels?.[level].tiles.get(index);
+                    if (model) writeModel(index, model);
+                }
             }
         }
         if (placementsOnly) continue;
         const {tiles, blended} = scene.tileModels[level];
         for (const [index, model] of tiles) {
+            writeModel(index, model);
+            if (!model.underlay) continue;
             const x = Math.floor(index / size), y = index % size;
-            // Keep the linked ground under a bridge for holes in its tile model.
-            const target = planes[level - bridge(x, y)] ??
-                (planes[0].below ??= {colors: [], overlays: {}, underlayCorners: []});
-            if (model.underlay) {
-                target.colors[index] = model.underlay[0];
-                const hsl = blended[x][y];
-                if (hsl >= 0) target.underlayCorners[x * (size + 1) + y] = hsl;
-            }
-            if (model.overlay) target.overlays[index] = [...model.overlay, model.shape, model.rotation, model.secondary];
+            const hsl = blended[x][y];
+            if (hsl >= 0) plane.underlayCorners[index + x] = hsl;
         }
     }
     for (const {id, x, y, level, type, rotation} of scene.locations) {
-        planes[level - bridge(x, y)]?.locPlacements.push([id, x, y, type, rotation]);
+        planes[level].locPlacements.push([id, x, y, type, rotation]);
     }
     return {size, planes};
 }
 
 export async function loadInstanceMinimapData(state, scene, input) {
     const {regionX, regionY} = input.instance;
-    const source = minimapScene(scene, !!input.locUpdate);
+    const source = await minimapScene(state, scene, input.locUpdate);
     return {size: scene.sizeX, x: (regionX - 6) * 8, z: (regionY - 6) * 8, source,
         ...await loadMinimapData(state, {scene: source, instance: true, locUpdate: input.locUpdate,
             reuseMinimapTerrain: input.reuseMinimapTerrain, minimapVars: input.sceneryVars}, true)};

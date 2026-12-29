@@ -142,6 +142,77 @@ class MinimapSceneryTests(unittest.TestCase):
                         if (q===8 && (~wallCrc>>>0)!==0xf022ea1d) throw Error("2 px wall CRC");
                     }
                     if ((~wallCrc>>>0)!==0xde51ea07) throw Error("wall sweep CRC");
+                    // Cache 2796, (2885,3556). Check the worker paths and the final masked widget.
+                    async function bridgeCutout() {
+                        const {SceneBuilder} = await import("/rs/scene/SceneBuilder.js");
+                        const {loadFloorMaterials} = await import("/rs/config/floortype/FloorTypeLoader.js");
+                        const {ArchiveMapElementTypeLoader} = await import("/rs/config/meltype/MapElementTypeLoader.js");
+                        const {loadMinimapData, loadMinimap, SdMapDataLoader} = await import("/render/loader/SdMapDataLoader.js");
+                        const factory = new Dat2CacheLoaderFactory(manifest.indices);
+                        const types = factory.getLocTypeLoader(), files = factory.getMapFileLoader();
+                        const builder = new SceneBuilder(files, types);
+                        const materials = await loadFloorMaterials(factory.configIndex);
+                        const state = {sceneBuilder: builder, textureIds: [], floorMaterialsLoader: {get: () => materials},
+                            mapElementTypeLoader: new ArchiveMapElementTypeLoader(factory.configIndex),
+                            minimapImageRenderer: new MinimapImageRenderer(types, factory.getTextureLoader())};
+                        const signal = new AbortController().signal;
+                        const input = {scene: {square: [45,55]}, level: 0};
+                        const square = await new SdMapDataLoader().load(state, {mapX:45, mapY:55}, signal);
+                        await types.init(signal);
+                        builder.decodeLocs(square, await files.getLocData(45,55), manifest.indices[7]);
+                        const tile = 5*64+36;
+                        const present = square.planes[0].minimapLocs.some(([id,x,y,shape,turn]) =>
+                            id === 1911 && x === 5 && y === 36 && shape === 9 && turn === 1);
+                        if (!present || square.planes[1].renderFlags[tile] !== 2 ||
+                            square.planes[1].overlays[tile][2] !== 1 || square.planes[1].colors[tile] != null)
+                            throw Error("cache 2796 bridge fixture changed");
+                        const shared = async locUpdate => {
+                            const steps = builder.buildSceneSteps({square:[45,55], planes:Array.from({length:4},()=>({})),
+                                sourceTextureIds:[], textureIds:[]}, materials, {minimapOnly:true, locUpdate}, signal);
+                            let step;
+                            do { step = await steps.next(); } while (!step.done);
+                            const scene = step.value;
+                            const wall = scene.locations.find(l => l.id === 1911 && l.x === 11 && l.y === 42);
+                            const collision = scene.collisionMaps[0].getFlag(11,42);
+                            const data = await loadMinimapData(state, {...input,locUpdate}, !locUpdate, signal, scene);
+                            if (wall?.level !== 0 || collision !== scene.collisionMaps[0].getFlag(11,42))
+                                throw Error("minimap changed the scene");
+                            return data;
+                        };
+                        const initial = await shared();
+                        const late = await loadMinimap(state, {...input,sceneLocUpdates:{}}, signal);
+                        const compact = await loadMinimap(state, {...input,scene:square}, signal);
+                        const layers = [initial.minimapLayers[0], late.layer, compact.layer];
+                        for (const edit of ["door","loc"]) {
+                            const update = await shared(edit);
+                            if (update.minimapTerrain) throw Error("unexpected terrain on partial update");
+                            layers.push(update.minimapLayers[0]);
+                        }
+                        const atWall = (v,i,a) => a[i-i%4] === 5 && a[i-i%4+1] === 36;
+                        const actual = layers.map(l => l.walls.filter(atWall).join(","));
+                        if (actual.some(w => w !== "5,36,9,17")) throw Error("linked wall " + JSON.stringify(actual));
+                        const layer = layers[0];
+                        const without = {...layer, walls:layer.walls.filter((v,i,a) => !atWall(v,i,a))};
+                        floor.terrain = initial.minimapTerrain[0];
+                        Object.assign(map,{x:2880,z:3520,size:64});
+                        for (let q=8;q<=32;q++) for (const yaw of [0,683,2048,4096,12117]) {
+                            floor.layer = without;
+                            draw(q,yaw,5*128+64,36*128+64);
+                            const control = frame.slice();
+                            floor.layer = layer;
+                            draw(q,yaw,5*128+64,36*128+64);
+                            let changed = 0;
+                            for (let i=0; i<frame.length; i+=4) {
+                                if (frame[i]===control[i] && frame[i+1]===control[i+1] && frame[i+2]===control[i+2]) continue;
+                                if (frame[i]!==238 || frame[i+1]!==238 || frame[i+2]!==238 || frame[i+3]!==255)
+                                    throw Error("wrong diagonal colour");
+                                changed++;
+                            }
+                            if (!changed || (!yaw && q%4===0 && changed!==q/4)) throw Error("diagonal " + [q,yaw,changed]);
+                        }
+                        Object.assign(map,{x:3136,z:3136,size:104});
+                    }
+                    await bridgeCutout();
                     delete floor.terrain;
                     // One green sprite, with a transparent left quarter, crossing a
                     // two-tile white wall. Swap the order via upper-plane flag 8.

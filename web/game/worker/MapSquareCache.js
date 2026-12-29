@@ -1,6 +1,6 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 66; // Shared scenery uses the same alpha face order as merged draws.
+const TERRAIN_FORMAT = 67; // Linked bridge walls and signed minimap sprite slots.
 // Bump when decoded ordinary squares or their worker inputs change.
 const CACHE_FORMAT = 14;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
@@ -130,8 +130,16 @@ function validMinimapWalls(walls) {
     if (!(walls instanceof Uint8Array) || walls.length % 4) return false;
     for (let i = 0; i < walls.length; i += 4) {
         const shape = walls[i + 2];
-        if (walls[i] >= 64 || walls[i + 1] >= 64 || walls[i + 3] >= 16 ||
+        if (walls[i] >= 64 || walls[i + 1] >= 64 || walls[i + 3] >= 24 ||
             (shape !== 0 && shape !== 2 && shape !== 3 && shape !== 9)) return false;
+    }
+    return true;
+}
+
+function validMinimapSprites(sprites) {
+    if (!(sprites instanceof Int16Array) || sprites.length % 6) return false;
+    for (let i = 5; i < sprites.length; i += 6) {
+        if (sprites[i] < -3 || sprites[i] > 5) return false;
     }
     return true;
 }
@@ -185,7 +193,7 @@ export function validCompleted(entry, key, {square, textureSize}) {
             d.minimapTerrain.some(Boolean) && d.minimapTerrain.every((tiles, i) => !tiles ||
                 i < 4 && validMinimapTerrain(tiles) && Number.isFinite(d.minimapPalette[i]) &&
                 validMinimapWalls(d.minimapLayers[i].walls) &&
-                d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 6 === 0) &&
+                validMinimapSprites(d.minimapLayers[i].sprites)) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
             shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&

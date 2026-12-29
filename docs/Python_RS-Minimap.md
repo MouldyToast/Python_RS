@@ -9,32 +9,29 @@ sprite, pointer and plugin coordinates at their respective projection steps.
 
 ## From scene to widget
 
-[The map worker](../web/render/loader/SdMapDataLoader.js) resolves bridge links
-and floor flags before selecting boundary, game-object and floor-decoration slots.
-Shared and late builds use the same projection. The six-tile padding is removed
-once at export. Each signed 16-bit sprite record holds sprite ID, local X,
-local Z, definition width and depth, and slot (0–2 current, 3–5 upper). The
-104-tile instance uses destination coordinates after rotating template chunks.
-The sprite dimensions still come from the definition in its original orientation.
+[The map worker](../web/render/loader/SdMapDataLoader.js) retains raw map
+planes for compact squares, padded scenes and rotated instance destinations.
+[MinimapImageRenderer](../web/rs/map/MinimapImageRenderer.js) uses the same
+column and visibility rules for terrain and scenery. The six-tile padding is
+removed once at export. Each signed 16-bit sprite record holds sprite ID,
+local X, local Z, definition width and depth, and slot. Linked slots are
+−3 through −1, current slots 0 through 2 and promoted slots 3 through 5.
+A 104-tile instance uses destination coordinates after chunk rotation.
+Sprite dimensions retain the definition's original orientation.
 
-[MinimapImageRenderer](../web/rs/map/MinimapImageRenderer.js) resolves the
-revision 243 blended underlay and overlay colours. Secondary colour takes
-priority over average texture HSL, then primary colour. The injected client's
-`class111.method4454`, `method4105`, `jx` and `vd` determine floor selection.
-For a bridge on plane 0, draw the linked ground first if the current base
-colour is zero. Draw the current tile unless flags include `0x18`, then the
-next plane if flag 8 is set. A solid paint of zero leaves the previous pixel
-alone. Shaped tiles retain transparent underlays and clamp overlay RGB to
-at least 1.
+The renderer resolves the revision 243 blended underlay and overlay colours.
+Secondary colour takes priority over average texture HSL, then primary
+colour. A solid paint of zero leaves the previous pixel alone. Shaped tiles
+retain transparent underlays and clamp overlay RGB to at least 1.
 
 Each floor has two unsigned 32-bit words per tile in rows from the south-west,
 X first. The high byte of the first word holds shape × 4 + rotation and the
 low 24 bits hold the base colour, red in the low byte. Solid paints use shape
 zero. The second word holds the shaped overlay colour with alpha. Ordered
 triples after the grid hold tile index and both words for overlapping surfaces.
-The worker transfers the arrays directly. [Cache format 62](../web/game/worker/MapSquareCache.js)
-invalidates terrain and completed-square entries with old View B strokes. Source
-format 12 is unchanged. The client retains up to 128 floors (64 on touch
+The worker transfers the arrays directly. [Terrain format 67](../web/game/worker/MapSquareCache.js)
+invalidates old terrain and completed-square results that lack linked
+scenery. Decoded source format 14 is unchanged. The client retains up to 128 floors (64 on touch
 devices). A late reply must still match its source and palette.
 
 [OsrsClient](../web/game/OsrsClient.js) loads the indexed frames from the
@@ -78,15 +75,56 @@ Over 145 positions at each zoom, using X = 3222.5 + 13i/128 and Z = 3196.5 − i
 the player's tile corner differed by at most 1.89 logical pixels in Euclidean
 distance before rotation. Clicks use the fine focus described below.
 
+## Bridge cutouts and linked scenery
+
+The supplied rev243 direct source defines the following order.
+
+1. `eu.ar` and `eu.wh` preserve the original ground tile with its scenery,
+   then shift planes 1–3 down at columns with bit 2 on plane 1. The browser
+   computes the offset at read time. It keeps heights, locations and 3D
+   collision independent of minimap selection.
+2. `client.ob` checks the low 24 bits of the shifted ground paint or
+   model underlay. On plane 0 a bridge with zero base RGB admits the
+   linked ground. The palette maps black to 1. A missing base stays
+   zero. A shaped overlay uses its underlay for this test. A solid
+   overlay replaces it, including a transparent paint.
+3. `client.hg` calls `client.si` twice, first for terrain and then for
+   `client.ud` scenery. Both passes visit linked ground first, then the
+   current tile if its flags exclude `0x18`, then the promoted tile if
+   the next plane has bit 8. Test flags at the display levels. The
+   linked decision is independent of those two flags.
+4. `client.ud` visits the boundary, the first game object anchored at the
+   tile, and the floor decoration in each layer. The widget sorts all
+   nine slots within the tile. Border copies cannot resurrect a removed
+   placement once the owning square is loaded. Landmark icons continue
+   to use the shifted floor decoration only.
+
+[TSPS Scene.setLinkBelow](https://github.com/RSPSApp/tsps/blob/ef8926d2b354b8eb6c5764ff982534fb67fa74d5/client/rs/scene/Scene.ts#L481-L540)
+preserves the original tile. Its
+[MinimapImageRenderer](https://github.com/RSPSApp/tsps/blob/ef8926d2b354b8eb6c5764ff982534fb67fa74d5/client/rs/map/MinimapImageRenderer.ts#L83-L174)
+uses linked terrain but collects only current and promoted scenery. Follow
+the direct client for the additional scenery pass and independent gating.
+For door and instance edits that omit terrain, read only the bridge deck
+materials through [SceneBuilder](../web/rs/scene/SceneBuilder.js).
+Existing terrain stays resident. Instance edits replace the raw location
+lists so later palette or floor requests see removals too.
+
+At **(2885, 3556, 0)**, cache 2796 places object 1911 at (5, 36) in
+square (45, 55). Its non-interactive shape-9 wall has rotation 1. The
+plane-1 shaped overlay has no underlay. Expect a light diagonal from
+north-west to south-east, including after a partial edit and a floor reload.
+[Widget 1338](../tests/test_web_minimap_scenery.py) checks its contribution
+against the same floor with only that wall removed. Compare its appearance
+with a live hardware client at matching zoom and yaw.
+
 ## Zoom-aware walls
 
-The injected client's `vd` visits tiles twice. Ground is complete before
-`ne` visits boundary, game-object and floor-decoration slots on each plane.
 A map-scene ID selects the sprite path (`ez`). Otherwise the worker keeps
 shapes 0, 2 and 3 from the boundary slot and shape 9 from the game-object
 slot. Each four-byte record holds local X, local Z, shape and flags. Bits
 0–1 hold rotation, bit 2 marks an interactive object and bit 3 selects the
-promoted plane. The replay fixes wall tints at `#eeeeee` and `#ee0000`.
+promoted plane. Bit 4 marks the linked ground. The two layer bits are
+mutually exclusive. The replay fixes wall tints at `#eeeeee` and `#ee0000`.
 Python_RS uses those values. The injected client randomises boundary tints
 slightly at startup.
 
@@ -115,8 +153,8 @@ and logout invalidate stale requests.
 [Worker checks](../tests/minimap-walls.test.mjs) cover border cropping,
 promoted planes, wall and sprite edits, slot order and ground items.
 [Instance checks](../tests/minimap-scenery.test.mjs) include four template
-turns and a shifted bridge in a 104-tile scene. On the nine Lumbridge squares
-all 2,691 wall records from cache 2796 matched the replay by tile, plane,
+turns and a shifted bridge in a 104-tile scene. In the earlier rev239 replay on the nine Lumbridge squares,
+all 2,691 current and promoted wall records from cache 2796 matched the replay by tile, plane,
 slot, shape, direction and tint. Removing, changing and restoring both gate
 halves (12986/12987) and door 1535 matched full builds without changing ground.
 

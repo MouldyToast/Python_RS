@@ -150,3 +150,23 @@ test("widget 1338 draws live item dots above walls and icons on the current floo
     view.npcs.clear();
     assert.deepEqual(draw(), ["composite", "icon"]);
 });
+
+test("linked wall pixels survive gaps in the current sprite and promoted wall", () => {
+    const image = renderer(), surface = new MinimapScenery(), index = 32 * 64 + 32;
+    const sprite = {width:4,height:4,frameWidth:4,frameHeight:4,x:0,y:0,pixels:new Uint8Array(64)};
+    sprite.pixels.set([0,255,0,255], 4 * 5);
+    const scene = {size:64, planes:[
+        {locPlacements:[[0,32,32,9,1]]},
+        {renderFlags:{[index]:10},locPlacements:[[2,32,32,22,0]]},
+        {locPlacements:[[1,32,32,3,0]]},
+    ]};
+    const draw = () => {
+        const {walls,sprites} = image.renderScenery(scene,0);
+        surface.prepare([{x:0,z:0,size:64,walls,data:sprites}], [sprite],
+            {x:32,z:32,level:0}, {width:152,height:152}, 4);
+        return [0,1,2,3].map(n => surface.pixels[(80+n)*168+84+n]);
+    };
+    assert.deepEqual(draw(), [0xff0000ee,0xff00ff00,0xffeeeeee,0xffeeeeee]);
+    scene.planes[0].locPlacements.length = 0;
+    assert.deepEqual(draw(), [0xff0000ee,0xff00ff00,0,0]);
+});

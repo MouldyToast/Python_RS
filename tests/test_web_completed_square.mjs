@@ -71,6 +71,21 @@ function fixture() {
     return completedRecord({key,data,resident,reads:[[0,6,1]],sceneryKey:"[]"});
 }
 
+test("completed minimaps retain linked slots and reject mixed layers or out-of-range orders", () => {
+    const row = structuredClone(fixture());
+    const layer = row.data.minimapLayers[0];
+    layer.walls = Uint8Array.of(5, 36, 9, 17);
+    layer.sprites = Int16Array.of(6, 5, 36, 1, 1, -3);
+    assert.ok(validCompleted(row, key, input));
+    layer.walls[3] |= 8;
+    assert.ok(!validCompleted(row, key, input));
+    layer.walls[3] = 17;
+    for (const invalid of [-4, 6]) {
+        layer.sprites[5] = invalid;
+        assert.ok(!validCompleted(row, key, input));
+    }
+});
+
 test("completed storage round trip retains grounding and rejects incomplete products", () => {
     const row = structuredClone(fixture());
     assert.ok(validCompleted(row,key,input));
