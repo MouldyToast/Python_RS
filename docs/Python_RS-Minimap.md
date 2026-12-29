@@ -302,11 +302,47 @@ square or combined instance origin to the local coordinates. It checks
 [WidgetsOverlay](../web/ui/devoverlay/WidgetsOverlay.js) budgets 2 ms per frame
 for ready sprites. The texture keeps its full canvas and trim offsets.
 
-[TSPS main](https://github.com/RSPSApp/tsps/blob/16b05db972bbf88c55eccc11cd29c7c1967fe13a/client/widgets/gl/widgetsGl/renderWidgetTree.ts)
-uses fractional overlay centres. An odd-sized sprite can keep the same opaque
-pixel count while its interior changes under nearest sampling. Python_RS uses
-the supplied client's `pm` → `ib` → `qr` → `bu.ap` (`class52.method1064`) for
-[landmarks](../web/widgets/gl/MinimapRenderer.js).
+### Landmark order across map squares
+
+The supplied rev243 client builds a single sequence in `kc.af`
+(`kc.java:141–175`). For each X in the 104×104 scene, it scans increasing Y,
+reads the floor decoration tag via `eu.bm`, and appends the sprite and tile
+for a visible map element. Both paths in `client.rh` call `client.nz` after
+the map surface. Its first overlay pass, `client.lo`, draws that sequence
+in insertion order. Thus a larger X draws later even when it lies south of
+an earlier tile. Equal X puts the northern symbol on top.
+
+[TSPS extraction](https://github.com/RSPSApp/tsps/blob/ae28502037458c57735e4adcdc53dec7ea2e1816/client/render/loader/SdMapDataLoader.ts#L471-L516)
+uses that order inside each square. The
+[TSPS widget](https://github.com/RSPSApp/tsps/blob/ae28502037458c57735e4adcdc53dec7ea2e1816/client/widgets/gl/widgetsGl/renderWidgetTree.ts#L2624-L2665)
+consumes one square at a time. Python_RS retains the worker lists and
+merges them by world tile at the widget. `drawLandmarks` reads one cursor
+per nonempty list from the [current view](../web/render/render/minimap.js),
+at most nine ordinary squares or one combined instance. It compares
+`map.x + localX`, then `map.z + localY`, before projection. It never sorts
+the resident map collection or retains a merged copy between paints.
+
+A missing sprite advances its cursor and queues the usual asynchronous
+load. The next repaint reads the current floor lists and texture readiness
+again. A delayed floor, replacement, removal or instance change therefore
+needs no extra invalidation state. Terrain visibility only gates the scenery
+pass. Landmarks retain their own distance check and mask, and live dots,
+ships, hints and destinations still draw above them.
+
+At Pandemonium, cache 2796 has the following two pairs straddling Y=2368.
+The worker follows location opcode 82 to config group 35, then uses the
+element's minimap flag and sprite ID to request index 8.
+
+| Earlier tile and symbol | Later tile and symbol | Sprite IDs in draw order |
+|---|---|---|
+| (3173, 2370) ledger | (3175, 2367) docking | 7283, 7285 |
+| (3184, 2368) task board | (3187, 2367) transport | 7281, 1504 |
+
+### Landmark projection
+
+The direct rev243 path is `client.lo` → `client.on` → `dp.ab`. The older
+rev239 comparison below remains useful for the integer projection in
+[MinimapRenderer](../web/widgets/gl/MinimapRenderer.js).
 
 1. For each axis subtract `floor(view × 128)` from `tile × 128 + 64`. The view
    already includes the player's half tile. Multiply by pixels per tile, divide
@@ -324,6 +360,13 @@ relative to the terrain during movement. Click conversion uses its own integer
 rotation and zoom calculation. Widget multisampling stays disabled.
 
 ### Landmark verification
+
+[The cache-backed overlap test](../tests/test_web_minimap_icons.py) compares
+the whole masked widget at the Pandemonium seam with a single 104×104 scan.
+It reverses the input squares, crosses the seam and varies yaw, zoom and UI
+scale. [The draw sequence test](../tests/minimap-dot-alignment.test.mjs)
+also checks a same-square control, equal-X ties, edits and sprite readiness.
+The following older measurements cover projection separately.
 
 In Chromium 149 with SwiftShader, compare isolated icons against the zoom-enabled
 right side of `RuneLite-Minimap-Comparison.html` at 1×. Use all 39 supplied sprite

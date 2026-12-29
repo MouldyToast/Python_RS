@@ -1,13 +1,12 @@
 # Python_RS · Rev243 sailing and minimap handover
 
-**29 December 2026 · C1–C3 and sections 1–4 implemented · Section 5 next**
+**29 December 2026 · C1–C3 and sections 1–5 implemented**
 
-## What to fix next
+## Checkpoint
 
-**Next action · Section 5.** Start with the landmark draw loop in
-[renderWidgetTree.js](../web/widgets/gl/widgetsGl/renderWidgetTree.js).
-Compare the scene-wide tile order with rev243 `kc` and `client.lo`.
-Keep the bridge, sailing, camera and navigation checks as regressions.
+The planned sailing and minimap corrections are complete. Keep the checks
+below for future changes. [Deferred items](#deferred-items) remain outside
+this checkpoint. Live hardware comparisons are listed beside each feature.
 
 | Order | Work | Verification goal |
 |---|---|---|
@@ -17,7 +16,7 @@ Keep the bridge, sailing, camera and navigation checks as regressions.
 | 3 · Implemented | Share boat placement across the scene, picking and minimap | Each rider keeps their own hull. The competing silhouette and all suppressed children recover on separation. |
 | 3a · Implemented | Skip minimap ground markers on hidden decks | The saved point survives and the same outline returns. |
 | 4 · Implemented | Restore linked scenery through bridge cutouts | Wall 1911 survives edits and floor reload. Opaque decks hide the linked slots. |
-| 5 · Next | Draw landmark icons in scene-wide tile order | Affects which overlapping symbol is on top, mainly when zoomed out near a map-square boundary. |
+| 5 · Implemented | Merge landmarks by scene tile X then Y | Splitting the scene across squares preserves every overlapping icon pixel at the Pandemonium seam. |
 
 **Already implemented.** Sections 1 and 2 record the player rendering and navigation work. Use them for regression checks. Keep the older numbering for overlap, bridges and landmarks.
 
@@ -282,17 +281,25 @@ format 67. The direct rev243 path is `eu.ar` → `client.ob` → `client.hg` →
 
 ## 5 · Landmark overlap across map squares
 
-`kc.java:141–175` scans the full 104×104 scene with X outermost and Y innermost. `client.lo:14456` draws in that order. `extractMinimapIcons` sorts within each square, but `getMinimapMaps` and `renderWidgetTree.js` draw one square at a time. Merge visible landmark lists by global tile X then Y. Preserve sprite trim, projection, clipping and ordering relative to dots, flags and hints. Avoid sorting the entire loaded world every frame.
+[Widget 1338](../web/widgets/gl/widgetsGl/renderWidgetTree.js) merges the
+current floor's ordered lists at paint time. The global tile X decides
+first and Y breaks ties. Keep the merge after scenery and before dots.
+See [landmark ordering](Python_RS-Minimap.md#landmark-order-across-map-squares)
+for the rev243 trace, cache examples and TSPS comparison.
 
-The earlier cache-backed Chromium comparison changed only the landmark ordering. Numbers are differing pixels between those two browser draw orders at yaw zero. They are useful test targets, not a live RuneLite screenshot comparison.
-
-| View centre, plane 0 | 2 px/tile | 3 px/tile | 4 px/tile |
-|---|---:|---:|---:|
-| 3186, 2368 | 75 | 55 | 11 |
-| 2171, 3326 | 53 | 21 | 0 |
-| 1756, 3071 | 20 | 0 | 0 |
-
-**Acceptance** — Test overlapping symbols in adjacent squares and a same-square control. Reverse loading order, cross the seam and verify rotation, zoom, interface scaling and icon updates. Preserve existing sprite warming and redraw behaviour.
+- [The widget regression](../tests/test_web_minimap_icons.py) compares
+  squares (49, 36) and (49, 37) with an independent 104×104 tile scan.
+  At (3186, 2368, 0), check the task board and transport symbol near
+  centre and the ledger and docking symbols farther west. The whole
+  widget contains both overlaps at 2 and 3 px/tile.
+- [The ordering tests](../tests/minimap-dot-alignment.test.mjs) cover
+  equal X, both arrival orders, an unavailable sprite, floor edits and
+  removal. Keep [sprite warming](../tests/minimap-icon-warm.test.mjs)
+  independent of terrain readiness.
+- For a hardware comparison, cross Y=2368 while turning at 2 px/tile.
+  Also check (2171, 3326, 0) and (1756, 3071, 0). Match the exact focus,
+  zoom, yaw and interface scale. Browser comparisons use the reference
+  order and do not establish live RuneLite pixel equality.
 
 ## Deferred items
 
@@ -319,7 +326,3 @@ python -B -m unittest tests.test_web_camera_follow tests.test_web_browser_ticks 
 ```
 
 Check the browser tests actually ran. They skip without a recognised cache. If server behaviour changes, add relevant sailing, tracking and packet tests. Report automated results, player-view evidence and remaining uncertainty separately.
-
-### Suggested next-session prompt
-
-> Implement section 5 only on the latest `rev243_pure_python`. Read AGENTS.md and the sailing handover. Trace landmark overlap across map squares against RuneLite rev243, cache 2796 and TSPS. Reproduce the ordering difference before editing. Preserve the section 4 linked scenery pass, sailing, camera and live markers. Remove superseded logic, run full verification with cache 2796 and Chromium, update the docs, push and verify the remote commit. Stop before deferred items.

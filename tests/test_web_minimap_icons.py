@@ -126,6 +126,104 @@ class MinimapIconTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_landmark_overlap_matches_one_scene_across_pandemonium_seam(self):
+        from playwright.sync_api import sync_playwright
+        from tools.profile_terrain_draw import cache_server
+
+        with cache_server(TEST_CACHE) as port, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("PYTHON_RS_CHROMIUM"),
+                args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+            )
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/scene/manifest.json?indices")
+                result = page.evaluate("""async () => {
+                    const {GLRenderer} = await import("/widgets/gl/renderer.js");
+                    const {MinimapRenderer} = await import("/widgets/gl/MinimapRenderer.js");
+                    const {renderWidgetTreeGL} = await import("/widgets/gl/widgetsGl/renderWidgetTree.js");
+                    const {TextureCache} = await import("/widgets/gl/texture-cache.js");
+                    const {CacheIndex} = await import("/rs/cache/CacheIndex.js");
+                    const {loadClientManifest} = await import("/game/Caches.js");
+                    const {Dat2CacheLoaderFactory} = await import("/rs/cache/loader/Dat2CacheLoaderFactory.js");
+                    const {SceneBuilder} = await import("/rs/scene/SceneBuilder.js");
+                    const {loadFloorMaterials} = await import("/rs/config/floortype/FloorTypeLoader.js");
+                    const {ArchiveMapElementTypeLoader} = await import("/rs/config/meltype/MapElementTypeLoader.js");
+                    const {loadMinimapData} = await import("/render/loader/SdMapDataLoader.js");
+                    const {indices} = await loadClientManifest();
+                    const factory = new Dat2CacheLoaderFactory(indices), types = factory.getLocTypeLoader();
+                    const builder = new SceneBuilder(factory.getMapFileLoader(), types);
+                    const state = {sceneBuilder: builder, mapElementTypeLoader: new ArchiveMapElementTypeLoader(factory.configIndex)};
+                    const signal = new AbortController().signal;
+                    await types.init(signal);
+                    const materials = await loadFloorMaterials(factory.configIndex);
+                    const maps = [];
+                    for (const my of [36, 37]) {
+                        const scene = await builder.buildMinimapScene(49, my, materials, {}, signal);
+                        const data = await loadMinimapData(state, {scene:{square:[49,my]}}, false, signal, scene);
+                        maps.push({x:3136, z:my*64, icons:data.minimapIcons[0]});
+                    }
+                    // Independent kc scan over a single scene, including both overlapping pairs.
+                    const origin = {x:3136, z:2316, size:104, icons:[]};
+                    const tiles = new Map();
+                    for (const map of maps) for (const icon of map.icons) {
+                        tiles.set([map.x + icon.localX, map.z + icon.localY].join(), icon.spriteId);
+                    }
+                    for (let x=0; x<104; x++) for (let y=0; y<104; y++) {
+                        const spriteId = tiles.get([origin.x+x, origin.z+y].join());
+                        if (spriteId != null) origin.icons.push({localX:x, localY:y, spriteId});
+                    }
+                    const canvas = document.createElement("canvas");
+                    const renderer = new GLRenderer(canvas), gl = renderer.gl;
+                    const minimapRenderer = new MinimapRenderer(renderer);
+                    const sprites = new CacheIndex(8, indices[8]);
+                    const textures = new TextureCache(renderer, {sprites}, () => {});
+                    textures.getWidgetSpriteMaskById(1178);
+                    const ids = new Set(tiles.values());
+                    for (const id of ids) textures.peekSpriteById(id);
+                    const start = performance.now();
+                    while (!textures.getWidgetSpriteMaskById(1178) || [...ids].some(id => !textures.peekSpriteById(id))) {
+                        if (performance.now() - start > 10000) throw Error("missing minimap sprites");
+                        await new Promise(requestAnimationFrame);
+                        textures.warmPendingSprites();
+                    }
+                    const widget = {contentType:1338, spriteId:1178, x:0, y:0, width:152, height:152};
+                    const manager = {isMinimapMapVisible:()=>true, isMinimapClickable:()=>false};
+                    const view = {x:3186, level:0, hidden:true, players:new Map(), npcs:new Map()};
+                    const client = {renderer:{minimapView:view, getMinimapIcons:(x,y) =>
+                        view.maps.find(m => (m.x>>6)===x && (m.z>>6)===y)?.icons},
+                        groundItems:{pilesByTile:new Map()}, clientState:{}, getMinimapFloor() {}};
+                    function frame(squares) {
+                        view.maps = squares;
+                        renderer.begin(152,152);
+                        renderWidgetTreeGL(renderer, widget, {client, manager, textures, minimapRenderer,
+                            hitRects:[], clip:{x0:0,y0:0,x1:152,y1:152}});
+                        const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+                        gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+                        return pixels;
+                    }
+                    let frames = 0;
+                    for (const scale of [1,1.25,2]) for (const zoom of [2,3,4]) {
+                        canvas.width = canvas.height = 152 * scale;
+                        client.minimapZoom = zoom;
+                        for (const [z,yaw] of [[2368,0],[2367.75,683],[2368.25,4096]]) {
+                            Object.assign(view, {z,angle:yaw*Math.PI/8192});
+                            const expected = frame([origin]);
+                            if (!expected.some(Boolean)) throw Error("empty reference");
+                            for (const split of [maps, maps.toReversed()]) {
+                                if (!frame(split).every((v,i) => v === expected[i]))
+                                    throw Error("landmark order " + [scale,zoom,z,yaw]);
+                                frames++;
+                            }
+                        }
+                    }
+                    return [frames, gl.getError(), [tiles.get("3173,2370"), tiles.get("3175,2367"),
+                        tiles.get("3184,2368"), tiles.get("3187,2367")]];
+                }""")
+                self.assertEqual(result, [54, 0, [7283, 7285, 7281, 1504]])
+            finally:
+                browser.close()
+
     def test_wall_coverage_mask_and_buffer_lifetime(self):
         from playwright.sync_api import sync_playwright
         from tools.profile_terrain_draw import cache_server

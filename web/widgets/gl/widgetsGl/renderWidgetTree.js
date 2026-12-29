@@ -120,6 +120,33 @@ function minimapTeam(player, loader) {
     return team;
 }
 
+// Rev243 kc scans X then Y across the whole scene. Merge the worker's
+// sorted lists for this view (at most nine squares or one instance).
+function drawLandmarks(renderer, view, minimap, textures) {
+    const lists = [];
+    for (const {x, z} of view.maps) {
+        const icons = renderer.getMinimapIcons(x >> 6, z >> 6, view.level);
+        if (icons?.length) lists.push({x, z, icons, index: 0});
+    }
+    for (;;) {
+        let next, x, z;
+        for (const list of lists) {
+            const icon = list.icons[list.index];
+            if (!icon) continue;
+            const tileX = list.x + icon.localX, tileZ = list.z + icon.localY;
+            if (!next || tileX < x || (tileX === x && tileZ < z)) {
+                next = list;
+                x = tileX;
+                z = tileZ;
+            }
+        }
+        if (!next) return;
+        const icon = next.icons[next.index++];
+        const sprite = textures.peekSpriteById(icon.spriteId);
+        if (sprite) minimap.drawLandmark(sprite, x, z, view);
+    }
+}
+
 function drawMinimapDots(client, view, minimap, textures) {
     const {level, players, npcs, now, playerFraction} = view;
     const frames = [];
@@ -327,15 +354,7 @@ function drawMinimap(renderer, {manager, textures, minimapRenderer, client, now}
     }
     minimapRenderer.flushLayers(view, client.mapScenes);
 
-    for (const map of maps) {
-        const icons = client.renderer.getMinimapIcons(map.x >> 6, map.z >> 6, level);
-        if (!icons) continue;
-        for (const icon of icons) {
-            const iconTex = textures.peekSpriteById(icon.spriteId);
-            if (!iconTex) continue;
-            minimapRenderer.drawLandmark(iconTex, map.x + icon.localX, map.z + icon.localY, view);
-        }
-    }
+    drawLandmarks(client.renderer, view, minimapRenderer, textures);
     drawMinimapDots(client, view, minimapRenderer, textures);
     drawHintArrow(textures, minimapRenderer, client, view, now);
 

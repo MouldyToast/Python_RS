@@ -61,6 +61,55 @@ test("landmarks, overlays and clicks round separately across a fractional square
     }
 });
 
+test("widget 1338 interleaves landmark columns across floors, square arrivals and edits", () => {
+    const host = world(), client = host.osrsClient;
+    const drawn = [], requested = [];
+    const gl = {clip() {}, setMask() {}, drawQuad(id) { drawn.push(id); }};
+    const minimapRenderer = new MinimapRenderer(gl);
+    let missing;
+    const textures = {
+        getWidgetSpriteMaskById: () => ({width: 128, height: 128}),
+        peekSpriteById(id) {
+            requested.push(id);
+            if (id !== missing) return {texture: id, width: 15, height: 15};
+        },
+    };
+    const manager = {isMinimapMapVisible: () => true, isMinimapClickable: () => false};
+    const south = {x: 3136, z: 2304}, north = {x: 3136, z: 2368}, east = {x: 3200, z: 2304};
+    const icon = (localX, localY, spriteId) => ({localX, localY, spriteId});
+    const top = [icon(58, 0, 1), icon(59, 1, 3), icon(62, 0, 5)];
+    const bottom = [icon(59, 63, 2), icon(61, 62, 4)];
+    const squares = new Map();
+    function draw(z, level = 0, reverse = false) {
+        drawn.length = requested.length = 0;
+        publishMinimapView(host, squares, {x: 3196, z}, level, 0, new Map(), new Map(), 0, undefined, {hidden: true});
+        if (reverse) host.minimapView.maps.reverse();
+        renderWidgetTreeGL(gl, {contentType: 1338, spriteId: 1, x: 0, y: 0, width: 128, height: 128},
+            {client, manager, textures, minimapRenderer, hitRects: [], clip: {x0: 0, y0: 0, x1: 128, y1: 128}});
+        return drawn;
+    }
+    for (const reverse of [false, true]) {
+        squares.clear();
+        const arrivals = [["49,36", south, bottom], ["49,37", north, top], ["50,36", east, [icon(0, 63, 6)]]];
+        for (const [key, square, icons] of reverse ? arrivals.reverse() : arrivals) {
+            squares.set(key, square);
+            host.registerMinimapData(square, {minimapIcons: [icons]});
+        }
+        // X=3195 ties across the seam. The southern icon must come first.
+        missing = 3;
+        assert.deepEqual(draw(2367.25, 0, reverse), [1, 2, 4, 5, 6]);
+        assert.deepEqual(requested, [1, 2, 3, 4, 5, 6]);
+        missing = undefined;
+        assert.deepEqual(draw(2367.75, 0, reverse), [1, 2, 3, 4, 5, 6]);
+        host.registerMinimapData(north, {minimapIcons: [[icon(60, 1, 7)], [icon(60, 1, 8)]]});
+        assert.deepEqual(draw(2367.75), [2, 7, 4, 6]);
+        assert.deepEqual(draw(2367.75, 1), [8]);
+        host.registerMinimapData(north, {minimapIcons: [[]]});
+        host.clearMinimapIconsForMap(50, 36);
+        assert.deepEqual(draw(2367.75), [2, 4]);
+    }
+});
+
 test("landmark distance uses truncated offsets and includes the 80-pixel boundary", () => {
     const calls = [];
     const minimap = new MinimapRenderer({setMask() {}, drawQuad(...args) { calls.push(args); }});
