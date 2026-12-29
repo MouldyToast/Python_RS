@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { easeFollowFocal } from "../web/render/FollowFocal.js";
-import { updateCameraFollow } from "../web/render/render/camera2.js";
+import { HEIGHT_MAP_SIZE as size, SCENE_BORDER_SIZE as border } from "../web/render/loader/SdMapDataLoader.js";
+import { HEIGHT_MAP_LAYERS, TILE_SURFACE_PLAIN } from "../web/game/scene/TileSurface.js";
+import { resolveCameraFocusHeight, cameraFocusHeight, updateCameraFollow } from "../web/render/render/camera2.js";
+import { playerFootprint } from "../web/game/scene/ActorFootprint.js";
 import { cameraView } from "../web/camera.js";
+import { INSTANCE_SIZE } from "../web/common/instance/InstanceTypes.js";
 
 const createState = () => ({
     followCamFocalXSub: 0, followCamFocalZSub: 0,
@@ -55,20 +59,21 @@ test("the actual camera follow caller uses absolute fine coordinates, not the ma
     const state = createState();
     const orbit = {yaw: 0.7, pitch: 0.75, distance: 25};
     const initial = {x: 3200, z: 3200};
-    const first = updateCameraFollow(state, orbit, initial, -1.5, 3200, 3200, 1, 0);
+    const focusY = -1.5 + (75 + 8) / 128;
+    const first = updateCameraFollow(state, orbit, initial, focusY, 3200, 3200, 1, 0);
     assert.deepEqual(focal(state), [3200 * 128 + 64, 3200 * 128 + 64]);
-    assert.deepEqual(first.matrix, cameraView(orbit, [-31.5, -0.75, -31.5], 1).matrix);
+    assert.deepEqual(first.matrix, cameraView(orbit, [-31.5, focusY, -31.5], 1).matrix);
 
     const next = {x: 3200 + 4 / 128, z: 3200 + 4 / 128};
-    const view = updateCameraFollow(state, orbit, next, -1.5, 3136, 3200, 1, 1);
+    const view = updateCameraFollow(state, orbit, next, focusY, 3136, 3200, 1, 1);
     assert.deepEqual(focal(state), [3200 * 128 + 64.25, 3200 * 128 + 64.25]);
-    const target = [32.5 + 0.25 / 128, -0.75, -31.5 + 0.25 / 128];
+    const target = [32.5 + 0.25 / 128, focusY, -31.5 + 0.25 / 128];
     assert.deepEqual(view.matrix, cameraView(orbit, target, 1).matrix);
     assert.deepEqual(next, {x: 3200 + 4 / 128, z: 3200 + 4 / 128});
 
     state.followCamFocalInitialized = false;
     state.followCamFocalLastClientCycle = -1;
-    updateCameraFollow(state, orbit, next, -1.5, 3200, 3200, 1, 2);
+    updateCameraFollow(state, orbit, next, focusY, 3200, 3200, 1, 2);
     assert.deepEqual(focal(state), [3200 * 128 + 68, 3200 * 128 + 68]);
 });
 
@@ -90,4 +95,87 @@ test("camera focal samples match the TSPS fixture at different render rates", ()
         close(state.followCamFocalXSub, expectedX);
         close(state.followCamFocalZSub, expectedZ);
     }
+});
+
+function terrain(heights, mapX = 0) {
+    const data = new Int16Array(HEIGHT_MAP_LAYERS * size * size);
+    heights.forEach((h, i) => data.fill(h / 8, i * size * size, (i + 1) * size * size));
+    const square = {x: mapX * 64, z: 0, heightMapTextureData: data};
+    return {square, meshes: new Map([[`${mapX},0`, square]])};
+}
+
+test("a helm switch drops the deck and actor adjustment, keeping one parent sample", () => {
+    const root = terrain([0, 240, 64, 400]);
+    const deck = terrain([0, 32], 2);
+    const hull = {x: 192, z: 256};
+    const rider = {meshes: deck.meshes, position: {x: 130, z: 3}, plane: 1, halfSize: 25};
+    const focus = (plane, actor, follow) => cameraFocusHeight(root.meshes, plane, hull, actor, follow);
+    for (const height of [0, 50, 75, 96]) {
+        assert.equal(focus(0, rider, height), height + 40);
+        assert.equal(focus(0, undefined, height), height);
+        assert.equal(focus(2, rider, height), height + 104);
+        assert.equal(focus(2, undefined, height), height + 64);
+    }
+    root.square.getTileRenderFlag = (level, x, z) => level === 1 && x === 1 && z === 2 ? 2 : 0;
+    assert.equal(focus(0, rider, 75), 355);
+    assert.equal(focus(3, undefined, 75), 475);
+    hull.x += 128;
+    assert.equal(focus(0, rider, 75), 115);
+    assert.equal(focus(0, {...rider, meshes: undefined}, 75), 83);
+});
+
+test("walking uses bilinear footprint samples and resolves bridges per point across square edges", () => {
+    const {meshes, square} = terrain([0, 240]);
+    const data = square.heightMapTextureData;
+    const sw = (border + 3) * size + border + 2;
+    data[4 * size * size + sw] = TILE_SURFACE_PLAIN;
+    data[sw + size + 1] = 16;
+    const actor = {meshes, position: {x: 2, z: 3}, plane: 0, halfSize: 0};
+    const focus = () => cameraFocusHeight(meshes, 0, undefined, actor, 75);
+    assert.equal(focus(), 83 + 32);
+    actor.halfSize = 25;
+    assert.equal(focus(), 83 + 89 * 89 / 128);
+    const next = terrain([0, 80], 1).square;
+    next.getTileRenderFlag = (level, x) => level === 1 && x === 0 ? 2 : 0;
+    meshes.set("1,0", next);
+    actor.position.x = 63.4;
+    assert.equal(focus(), 83 + 80);
+    actor.halfSize = 0;
+    assert.equal(focus(), 83);
+});
+
+test("instance floors use the instance origin and no map-square border", () => {
+    const data = new Int16Array(HEIGHT_MAP_LAYERS * INSTANCE_SIZE ** 2);
+    const instance = {x: 6400, z: 32, size: INSTANCE_SIZE, heightMapTextureData: data};
+    const meshes = new Map([["instance", instance]]);
+    const actor = {meshes, position: {x: 6480, z: 110}, plane: 2, halfSize: 0};
+    data[(2 * INSTANCE_SIZE + 78) * INSTANCE_SIZE + 80] = 12;
+    assert.equal(cameraFocusHeight(meshes, 0, undefined, actor, 50), 50 + 8 + 24);
+    actor.position.x = 6504;
+    assert.equal(cameraFocusHeight(meshes, 0, undefined, actor, 50), 50 + 8);
+});
+
+test("the horizontal 500-unit snap boundary leaves vertical changes immediate", () => {
+    const orbit = {yaw: 0, pitch: 0.75, distance: 25};
+    for (const dx of [500, 501]) {
+        const state = createState(), position = {x: 1, z: 1};
+        updateCameraFollow(state, orbit, position, 115 / 128, 0, 0, 1, 1);
+        const view = updateCameraFollow(state, orbit, position, 75 / 128, 0, 0, 1, 2,
+            {x: 192 + dx, z: 192});
+        close(state.followCamFocalXSub, 192 + (dx === 500 ? dx / 16 : dx));
+        close(view.ray(0, 0).eye[1] - Math.sin(orbit.pitch) * orbit.distance, 75 / 128);
+    }
+});
+
+test("the camera keeps the appearance footprint during forced movement", () => {
+    const {meshes, square} = terrain([0]);
+    const sw = (border + 3) * size + border + 2;
+    square.heightMapTextureData[sw + size + 1] = 16;
+    const player = {level: 0, forcedMove: {end: 100}};
+    const client = {worldViewManager: {}, npcTypeLoader: {load: id => id === 42 ? {size: 2} : undefined}};
+    const focus = () => resolveCameraFocusHeight({client, root: meshes, player, position: {x: 2, z: 3}}, 75);
+    assert.equal(playerFootprint(player, 50), 0);
+    assert.equal(focus(), 83 + 89 * 89 / 128);
+    player.npcTransformationId = 42;
+    assert.equal(focus(), 83 + 115 * 115 / 128);
 });

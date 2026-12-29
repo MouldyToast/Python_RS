@@ -1707,7 +1707,8 @@ export class OsrsClient {
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const frame = this.npcDecoders.get(view).decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) });
         const deck = this.worldViewManager.getWorldView(view);
-        if (deck) deck.level = packet.level;
+        if (view === -1) this.worldViewManager.rootLevel = packet.level;
+        else if (deck) deck.level = packet.level;
         this.applyNpcInfoFrame(frame, receivedAt, tick, view);
     }
 

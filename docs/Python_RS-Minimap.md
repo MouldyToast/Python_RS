@@ -466,9 +466,10 @@ priority. A hidden hull suppresses its entire nested dot pass.
 ### Sailing camera target
 
 [Helm.Sailing.js](https://github.com/RSPSApp/tsps/blob/33a434b5467cf6842a92cee36b8eecabd459b8fe/server/plugins/skills/sailing/Helm.Sailing.js)
-defines when to switch targets. The revision 239 client and injected
-bytecode define how the selected target and rider are drawn. Python_RS
-uses revision 243 packets, entity definitions and cache 2796 throughout.
+provides the server comparison. The supplied rev243 direct client defines
+the camera calculation. The browser follows TSPS
+[frame order](https://github.com/RSPSApp/tsps/blob/8b35e877df31822ac35917025566b376da357edc/client/render/render/frame/render.ts)
+and [horizontal follow](https://github.com/RSPSApp/tsps/blob/8b35e877df31822ac35917025566b376da357edc/client/render/render/camera2.ts).
 
 | Event | Camera and minimap focus |
 | --- | --- |
@@ -489,16 +490,55 @@ and membership first. [The handler](../web/network/serverConnection/handlers/inb
 binds the positioned entity to its live allocation. Player restoration
 selects the controlled actor. These are the two targets sailing emits.
 
-After interpolation [the scene](../web/scene.js) uses the hull’s fine
-coordinates for horizontal follow and samples height at that point on the
-occupied plane. The fractional frame clock and follow easing remain intact.
+#### Vertical focus in rev243
+
+In the direct source, `client.java:34621` reads `jo.dd` through `ze.ej` and
+`ze.ft`. Follow `client.ih` → `nu` → `ca(long)` at line 25195 after entity
+interpolation. The tick near line 18242 omits the frame's actor adjustment.
+`ll` locates the view and `mf` resolves the target. The actor supplies its
+own level through `da.al`. The hull uses the parent view's active plane
+through `sd.ea` → `sd.al`, independent of the rider's plane and hull Y.
+
+[Root position](../engine/process/player_build_area_processor.py) supplies
+the ride's parent level. [Actor updates](../engine/process/player_post_tick_process.py)
+and [tick packets](../net/player_info.py) switch active worlds for each view.
+The relay carries each level with NPC info. [OsrsClient](../web/game/OsrsClient.js)
+keeps the root level separately from deck levels. After entity interpolation,
+[the scene](../web/scene.js) checks the [live target](../web/render/render/worldEntityMotion.js)
+and passes both views to [resolveCameraFocusHeight](../web/render/render/camera2.js).
+
+| Target | Vertical focus in positive-up model units |
+| --- | --- |
+| Player on land | Root footprint on the player's plane + 8 + follow height |
+| Rider on deck | Root surface at the hull + deck footprint on the rider's plane + 8 + follow height |
+| Hull while steering | Root surface at the interpolated hull + follow height |
+
+- [Point sampling](../web/game/scene/BridgeHeightSampler.js) follows `client.qp`
+  at line 22360. Resolve the owning square and plane at each sample. Plane 1
+  flag 2 promotes the plane by one up to plane 3. Interpolate the four
+  heights bilinearly, including on triangulated floors. Outside the grid
+  the sample is zero.
+- `client.ix` at line 39485 samples the centre, corners and interior points
+  spaced 128 units from the low edge in both axes. The packed heights already
+  face up, so use the maximum and add 8 for an actor. The direct client takes
+  the minimum and subtracts 8. [Appearance size](../web/game/scene/ActorFootprint.js)
+  comes from `cz.ac` and `cz.getFootprintSize` (51 units, half-width 25 for
+  a normal player). Forced movement affects the standing footprint separately.
+- Apply the vertical result immediately, converting to scene units once at
+  128 units per tile. The horizontal 500-unit snap rule and fractional
+  easing stay independent. The C1 caller supplies the existing 96-unit
+  follow height. See the [handover](Python_RS-Rev243-Sailing-and-Minimap-Handover.md)
+  for measurements and the remaining C2 script connection.
+
 The rider keeps their own deck path, footprint and picking plane.
 For [rev243 steering poses](TSPS-NPC-upgrade-plan.md#sailing-player-priority-and-occlusion),
-the 3D renderer sorts the player at that deck position. Drawing and picking
-both use the active sequence's height offset. Keep this vertical adjustment
-out of the minimap's horizontal focus and marker projection.
+the renderer sorts the player at their own ground height. Drawing and picking
+use the active sequence's lift. Neither the lift nor renderer clearance
+affects camera height.
 
-In the client focus switch, type 2 reads the world entity position into
+#### Minimap focus
+
+In the earlier rev239 trace, type 2 reads the world entity position into
 `field1051` and `field871`. [The minimap](../web/widgets/gl/minimapWorlds.js)
 uses that immediate focus for the raster, hull, overlays and clicks.
 `method1905` projects the player separately, truncates both scaled deltas

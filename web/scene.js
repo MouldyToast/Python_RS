@@ -56,13 +56,15 @@ import { mapNeighbors, needsBorderUpdate, queueLoadMap, readSquare } from "./ren
 import { beginLocReloadBatch, cancelLocReload, clearMaps as clearRendererMaps } from "./render/render/map.js";
 import { MapManager } from "./game/MapManager.js";
 import { installOrbit } from "./camera.js";
-import { updateCameraFollow } from "./render/render/camera2.js";
+import { resolveCameraFocusHeight, updateCameraFollow } from "./render/render/camera2.js";
 
 const TEXTURES_PER_UPLOAD = 4;
 const MAX_NPC_MODEL_REQUESTS = 3;
 const NPC_MODEL_RETRY_MS = 3000;
 const TREE_FOLIAGE_TEXTURE = 8;
 const TERRAIN_Y_ORIGIN = -1.5;
+// Preserve the existing orbit's follow height until C2 connects the script value.
+const FOLLOW_HEIGHT = 96;
 
 export async function loadScene(renderer, position, requestSignal, sceneryVars, npcEcs, clientState) {
     requestSignal.throwIfAborted();
@@ -641,10 +643,7 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             let playerIndices;
             if (faces) {
                 const matrix = renderer.worldEntityAnimator.getTransform(square.worldViewId)?.matrix ?? view.matrix;
-                // The camera can follow a different point from the rider.
-                const x = offset[0] + baseX + 31.5, z = offset[2] + baseZ + 31.5;
-                const ground = groundY(x, z, halfSize, actor.level, actorDeck(actor));
-                const y = ground + (elevation + lift - (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS : 0)) / 128;
+                const y = offset[1] + (elevation + lift - (halfSize > 0 ? ACTOR_GROUND_CLEARANCE_MODEL_UNITS : 0)) / 128;
                 playerIndices = playerFaceOrder(faces, matrix, heading, offset[0], y, offset[2]);
                 if (!playerIndices.length) return;
             }
@@ -986,7 +985,8 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
         interactionTime = now;
         const localTile = actorPosition(local, now);
         const localDeck = actorDeck(local);
-        const target = sailingCameraTarget(renderer.osrsClient, local.worldViewId ?? localDeck?.view.id);
+        const viewId = local.worldViewId ?? localDeck?.view.id;
+        const target = sailingCameraTarget(renderer.osrsClient, viewId);
         const projection = target ?? (localDeck && projectDeckToWorld(renderer, localDeck.view.id,
             (localTile.x + 0.5) * 128, (localTile.z + 0.5) * 128));
         const position = projection ? {x: projection.x / 128 - 0.5, z: projection.z / 128 - 0.5} :
@@ -996,11 +996,11 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             : position;
         const presentMinimap = () => publishMinimapView(renderer, drawnMeshes(), minimapPosition, projection ? 0 : level, Math.PI - controls.orbit.yaw,
             players, npcs, now, instanceHost.instanceTerrain?.minimapMap, local);
-        // The camera samples a point at the hull on the occupied plane.
-        // Actor grounding still uses the rider's footprint on the deck.
-        const y = target ? groundY(position.x, position.z, 0, local.level) :
-            groundY(localTile.x, localTile.z, footprintHalf(playerFootprint(local, now)), local.level, localDeck);
-        view = updateCameraFollow(renderer, controls.orbit, position, y, baseX, baseZ,
+        const height = resolveCameraFocusHeight({
+            client: renderer.osrsClient, root: drawnMeshes(), rootPlane: level, viewId,
+            deck: localDeck, player: local, position: localTile, target,
+        }, FOLLOW_HEIGHT);
+        view = updateCameraFollow(renderer, controls.orbit, position, TERRAIN_Y_ORIGIN + height / 128, baseX, baseZ,
             canvas.width / canvas.height, frameCycle, target);
         const eye = view.ray(0, 0).eye;
         let squareReady = instanceHost.instance
@@ -1204,7 +1204,9 @@ function drawScene(renderer, center, assets, position, readSquare, signal, worke
             offset[0], offset[1] + height, offset[2], canvas.width, canvas.height);
         const localModel = playerModels.get(local);
         if (localModel) {
-            const offset = [localTile.x - baseX - 31.5, y, localTile.z - baseZ - 31.5];
+            const localHalf = footprintHalf(playerFootprint(local, now));
+            const ground = groundY(localTile.x, localTile.z, localHalf, local.level, localDeck);
+            const offset = [localTile.x - baseX - 31.5, ground, localTile.z - baseZ - 31.5];
             drawActor(local, now, localModel.buffer, localModel.count,
                 offset, undefined, undefined, translucentDraws, localModel.poseRow, {faces: localModel.faces});
             if (!isDeckActor(local) || localDeck?.meshes?.size) {
