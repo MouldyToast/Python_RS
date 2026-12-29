@@ -1,9 +1,9 @@
 # WebGL interface work
 
-**Next transaction — deposit box 192.** Start with the [storage matrix](#storage-and-commerce).
-It decodes and has native handlers. Trace one authorised click through
-[dispatch](../reference/webgl-interfaces.md#action-dispatch) before changing a gate.
-Keep the other cases independent unless the same owner or decoder is involved.
+**Next — [W1, shared IF1 decoding](#w1-shared-if1-decoding).**
+Work in order, one authorised checkpoint at a time. W1–W6 cover
+widget compatibility. W7 resumes the existing transaction backlog with
+deposit box 192. Do not start a later checkpoint automatically.
 
 ## Completion criteria
 
@@ -24,13 +24,178 @@ map behaviour after every transfer. Check desktop assumptions such as 161:16, 74
 
 ## Widget decoding
 
-- **IF1 missing.** Reproduce all [61 groups](../reference/webgl-interfaces.md#complete-group-scan)
-  through `WidgetLoader.decodeWidget`. Compare `lm.gc` → `lw.ax` and TSPS
-  `WidgetLoader.decodeIf1`. Keep 324 and 326 blocked until real groups,
-  layout and interactions work. Preserve every currently decoded IF3 group.
-- **IF3 length mismatch.** Compare raw offsets through `lw.aj` in all four
-  failing models. Keep the byte-count guard. Group 17 is a passing control
-  for 19. Validate dynamic and static children independently.
+Use the [complete group scan](../reference/webgl-interfaces.md#complete-group-scan)
+on revision 243, cache 2796. Compare individual files **and** complete groups
+by ID. One failed child prevents the whole group from loading.
+
+| Decode milestone | Nonempty groups loaded | Files decoded independently | Remaining failures |
+|---|---:|---:|---|
+| Baseline | 929 / 994 | 25,272 / 27,208 | 61 IF1 groups and four IF3 model records |
+| W1 target | 990 / 994 | 27,204 / 27,208 | Only 19:19, 272:4, 415:70 and 428:4 |
+| W5 target | 994 / 994 | 27,208 / 27,208 | None |
+
+These targets measure decoding only. Include all 65 failing groups in the scan.
+Groups 324, 326 and 19 have confirmed gameplay callers. The other 62 need
+no new quest or minigame content here.
+
+### Verification for every checkpoint
+
+Follow [project verification](../../AGENTS.md#verification-and-delivery).
+Record the Python_RS SHA, cache, browser and refreshed TSPS main SHA.
+Compare the [revision 243 callers](../reference/webgl-interfaces.md#reference-and-evidence)
+and check relevant server behaviour against pinned OpenRune. The browser
+comparison starts with [TSPS WidgetLoader](https://github.com/RSPSApp/tsps/blob/a56b40d7e6a78795e2f49ee804486cd3a86911db/client/widgets/WidgetLoader.ts).
+
+- Reproduce the failure first. Add regressions through the shared owners.
+  Repeat the full scan after decoder changes, including a fresh load and
+  cached reopen. Reject skipped files, fabricated widgets, partial groups
+  and unexplained differences in previously passing definitions.
+- Run the [focused checks](../reference/webgl-interfaces.md#verification)
+  for affected paths. For shared execution or client compatibility run
+  `python -m tools.verify --full` and relevant native and browser integrations.
+  Protect Welcome and gameframe transfer, bank, chat, production and sailing.
+- Apply the [completion criteria](#completion-criteria) to each interactive
+  case. Capture the rendered control, input, dispatch and before/after state.
+  Record automated results, live checks and owner acceptance separately.
+  Keep a checkpoint unchecked if evidence is missing. Record the exact gap,
+  update the next action and stop. Close only after verifying equivalent
+  callers and retiring any superseded routes in the same change.
+
+### W1 Shared IF1 decoding
+
+- [ ] **Implement the legacy format in [WidgetLoader.decodeWidget](../../web/widgets/WidgetLoader.js).**
+  Follow `lm.gc` → `lw.ax` and TSPS `decodeIf1`. Retain IF3 for a leading
+  0xff. Trace index 3 through `loadWidgetGroup` to
+  [WidgetManager.loadGroupInstance](../../web/widgets/WidgetManager.js).
+
+**Verify** all 61 IF1 groups and 1,932 files, including every type present
+(0, 3, 4, 5, 6 and 8). Compare decoded fields with independent client
+fixtures for parent IDs, sentinels, bounds, CS1 conditions and instructions,
+assets, text, button types and flags. Check exact byte consumption, truncated
+input and invalid lengths. A malformed child must never publish a partial group.
+
+**Accept** at the W1 target with all 156 tanning and 115 Tele Other widgets
+intact, unchanged IF3 controls and only the four identified IF3 failures.
+Leave layout, clicks and gameplay open.
+
+### W2 Shared IF1 rendering and interaction
+
+- [ ] **Follow the decoded groups through [layout](../../web/widgets/layout/WidgetLayout.js),
+  [painting](../../web/widgets/gl/widgetsOverlayFactory.js) and
+  [action dispatch](../reference/webgl-interfaces.md#action-dispatch).**
+  Reuse the existing widget lifecycle and permission checks.
+
+**Verify** real 324 and 326 mounts plus representative controls for each
+remaining IF1 type. Compare the same native and WebGL views for parent
+clipping, conditional visibility, hover text, sprites, models and text updates.
+Test primary action, overlapping menu choices, close, pause, resize, scale,
+hidden updates, replacement during load and reopen. Trace static and dynamic
+children separately. Check [keyboard release](../reference/webgl-interfaces.md#keyboard-ownership).
+
+**Accept** when painted and clickable bounds agree, each intended operation
+reaches the correct listener or packet once, and hidden, clipped, stale or
+unauthorised controls cannot act. Preserve IF3 behaviour. W3 and W4 own the
+live transaction decisions.
+
+### W3 Tanning
+
+- [ ] **Complete group 324 through a real tanner.** Trace
+  [`_on_tanner_npc` → `_prompt_tanning` / `_tan_leather`](../../content/skills/crafting/crafting.py),
+  [recipe prices](../../content/skills/crafting/crafting_defs.py) and
+  [`allows_action`](../../net/browser_widget_actions.py). Compare OpenRune
+  `LeatherTannerScript` and TSPS `Tanning.plugin.js`.
+
+**Verify** Trade at Ellis (3231). Check all eight rows at 100/108/116 + index
+for item, name and price. Exercise All/X/5/1 at 124/132/140/148 + index,
+including the owned modal, static slot −1 and op 1. Test absent hides,
+insufficient coins, partial quantities, cancelled X, replacement, stale replies
+and repeated opens.
+
+**Accept** when a WebGL Tan 5 with sufficient supplies consumes five cowhides
+(1739) and five coins for five soft leathers (1741), matching native inventory.
+Verify the other quantities and hard leather pricing independently. Only
+successful exchanges consume materials, exactly once. Check closure and chat
+restoration after the prompt.
+
+### W4 Tele Other
+
+- [ ] **Complete group 326 with two accounts.** Trace
+  [`_offer_teleother` → `_accept_teleother`](../../content/skills/magic/magic.py)
+  and [rune payment](../../api/combat/combat_manager/magic_rune_manager.py).
+  Compare TSPS `Teleother.plugin.js`, [native cases](../../tests/test_magic_content_discovery.py)
+  and [button and pause validation](../../tests/test_browser_modal_replies.py).
+
+**Verify** Lumbridge, Falador and Camelot with a WebGL recipient and a native
+control. Check caster and destination at 326:89/91 and Accept/Decline at 326:97/99.
+Record runes and XP before the offer, at display and after reply. The server
+currently consumes requirements and awards XP before opening the recipient's
+modal. Synthetic replies exercise protection and duplicate delivery. Exercise
+aid off, busy recipient, interrupted approach, missing runes, disappearing
+caster, close, walk, replacement, duplicate reply, logout and reconnect.
+
+**Accept** when a valid paid offer is visible and actionable, one accepted
+reply teleports the recipient once and decline or stale input cannot teleport.
+Verify protected replies, cleanup and recasting. Require no payment for
+failed preconditions and no second charge or XP award on reply. Compare
+post-offer cancellation with native behaviour separately.
+
+### W5 IF3 model records
+
+- [ ] **Resolve the shared length failure in `WidgetLoader.decodeIf3`.**
+  Trace `lw.aj(Lze;B)V` and `ze.dd(Lzi;B)I` against the injected client,
+  the revision-specific TSPS profile and the actual packed bytes.
+
+**Verify** 19:19, 272:4, 415:70 and 428:4. All four type 6 records have
+width/height modes 1/0. The browser consumes 72 of 74 bytes, leaving two
+zeros. Passing control 17:3 uses 2/1 and consumes 74 of 74. Compare offsets
+through the model ID, optional dimensions, flags, actions, listeners and
+triggers. Identify the first divergence. The common modes alone do not
+establish the cause. Compare all 4,861 IF3 model records and both static
+and dynamic child handling.
+
+**Accept** at the W5 target with independently verified field values and
+malformed-input rejection. Keep the final byte-count guard. Do not skip
+trailing bytes, special-case group IDs or change model ID width by guesswork.
+If the encoding remains unexplained, keep W5 open.
+
+### W6 Portal Nexus
+
+- [ ] **Complete configuration 19 and protect picker 17.** Start at
+  [`_op3_configuration` → `_save_config`](../../content/skills/construction/rooms/portal_nexus.py).
+  Compare TSPS `Nexus.Construction.js` and the
+  [native edit and teleport tests](../../tests/test_teleport.py).
+
+**Verify** button and drag support at 19:14/15/17/27/35/36/44. Both browser
+routes have gaps independent of the decode failure.
+Trace both drag endpoints, slot grants, temporary selections and the current
+house. Add, reorder, remove and set a left-click destination. Try duplicates,
+invalid slots, cancellation, stale destinations, replacement and teardown.
+Compare keyboard and mouse on 17:7/8/13/17 against the same filtered choices,
+including alternate requirements and granted main-modal pauses.
+
+**Accept** when confirmation commits once, cancellation of confirmation
+preserves only the pending edit, and abandoned edits cannot overwrite saved
+state. Verify the displayed loc, saved order, default destination and actual
+teleport after house re-entry and relog. Recheck chat ownership on both UIs.
+
+### W7 Deposit box and return to the backlog
+
+- [ ] **Resume with 192** using the [storage matrix](#storage-and-commerce).
+  The group already decodes. Trace one authorised click through dispatch
+  before changing a gate. Keep other cases independent unless they share
+  the same owner or decoder.
+
+**Verify** the backpack, worn and quantity cases below with a real browser
+and native control. Compare slots, metadata, bank totals and refusal paths.
+Replay the Varrock bank controls after any shared change.
+
+**Accept** the deposit transaction when each authorised transfer reconciles
+once and cancelled, stale and disallowed requests cannot move items. Keep
+unverified controls, including 192:32 and the lock panel, explicitly open.
+Choose one remaining responsibility below and stop before starting it.
+
+## Other CS2 and relay work
+
 - **Partial CS2 and relay.** Check 3189 sequence prefetch and visible 7040
   group highlighting in 6687 separately. Compare model V2, active NPC head,
   angle, position, colour, rotation speed and scroll packets with actual
@@ -67,11 +232,11 @@ before accepting any bank change. Verify metadata as well as slot and ID.
 |---|---|
 | [Smithing](../../content/skills/smithing/smithing.py) 312:3–38 | Static op 1 with slot −1 is admitted on the owned main modal. Make 5 updates `makexcrafting`. Verify bar selection, highlight, product, quantity, interrupted production and exactly one consumption. |
 | [Gold and silver](../../content/skills/crafting/crafting.py) 446:60–64 and 6:32–36 | Both are production groups. Gold Make X tests clamp 40 to 28 and reject stale prompts. Exercise both rendered mould and material paths through the final recipe. |
-| Tanning 324 | `_on_tanner_npc` emits item, name and price at 100/108/116 + index and binds 124/132/140/148 + index. Static input is eligible. Resolve the [decode failure](#widget-decoding) before testing cost, quantity and inventory in the browser. |
+| Tanning 324 | [W3](#w3-tanning) owns the tanner, quantity, cost and inventory checks. |
 | [Tools](../../content/skills/farming/leprechaun.py) 125:4–21, 126:1–12 | Native paired routes exist, but no matching WebGL action gate. Test quantities, noted variants, store, retrieve and Deposit-all. |
 | [Construction](../../content/skills/construction/construction.py) 212:4 and 458:2 | Both register modal selection with pause grants. A granted room test covers duplicate and protected replies. Verify keyboard and mouse selection, materials, leaving, preview cancellation and stale rows in the [house checks](../evidence/houses-and-instances.md#windows-and-in-game-checks-still-open). |
-| [Portal nexus](../../content/skills/construction/rooms/portal_nexus.py) | Picker 17:7/8/13/17 uses granted main-modal pauses. Compare key and mouse against the same filtered destinations, including alternate requirements. Configuration 19:14/15/17/27/35/36/44 has a decode failure and separate unsupported button and drag paths. Test confirm, cancel and stale destinations. |
-| [Tele Other](../../content/skills/magic/magic.py) 326:89/91/97/99 | Text updates and static button or pause validation are distinct from drawing. A synthetic confirmation tests protection and duplicate delivery. IF1 blocks live display. Verify acceptance, refusal, replacement and disappearing caster with two accounts. |
+| Portal Nexus 19 and 17 | [W6](#w6-portal-nexus) owns configuration, selection and travel. |
+| Tele Other 326 | [W4](#w4-tele-other) owns the two-account offer and reply checks. |
 
 - Verify quantity extremes, prompt replacement and portrait animation on
   Windows using [dialogue controls](../reference/webgl-interfaces.md#dialogues-and-production).
