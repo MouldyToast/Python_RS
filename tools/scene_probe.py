@@ -40,7 +40,7 @@ WALK_ROW = """(async () => {
         e.tile?.x === 3222 && e.tile.y === 3218 && e.tile.plane === 0 && e.tile.worldViewId === undefined);
     if (row < 0) return null;
     const point = [menu.x + menu.width / 2, menu.y + 25 + (row - menu.scroll) * 15];
-    return widgetMenuEntryAt(menu, ...point) === menu.entries[row] ? {row, point} : null;
+    return widgetMenuEntryAt(menu, ...point) === menu.entries[row] ? {row, point, opcode: menu.entries[row].opcode, plane: menu.entries[row].tile.plane} : null;
 })()"""
 
 
@@ -315,6 +315,7 @@ async def exercise(page, game, out, record):
             else:
                 await page.escape()
         pos = action(game, record, "position")
+        result["walkRange"] = [start, len(record["walks"])]
         await look(prefix + "postClick")
         result["walkConfirmed"] = bool(result.get("walkChoice") and len(record["walks"]) == start + 1
                                        and record["walks"][-1][1:] == list(TILE[:2]) and pos["pos"] == list(TILE))
@@ -469,10 +470,11 @@ def recovery_jobs(trace):
             (event.get("op") == "map" and event["type"] in ("queue", "send", "reply", "workerEnd", "queueEnd"))]
 
 
-async def capture(game, port, modulus, cache, out, record, profile=None):
+async def capture(game, port, modulus, cache, out, record, profile=None, *, probe=None):
     from net import browser_server
 
-    probe = BrowserProbe("edits")
+    if probe is None:
+        probe = BrowserProbe("edits")
     probe.environment.update(worldWorkers=game.world_workers, workerSource=game.world_worker_source,
                              assetWorkers=2, visit=out.name)
     hook = scene_hooks.hook(instrument_http(browser_server.handle_http), record["case"], record["target"],
@@ -587,7 +589,8 @@ def quality(data, visit):
             flags.append("review paving restoration")
         if not visit["actions"][-1]["ash"]:
             flags.append("missing ashes")
-    expected = [] if visit.get("group") in ("return", "paving", "transitions") else [visit["case"] != "before"]
+    forced = visit.get("group") not in ("return", "paving", "transitions") and visit["case"] != "natural"
+    expected = [visit["case"] != "before"] if forced else []
     if [e[2] for e in events if e[1] == "deliver"] != expected:
         flags.append("wrong delivery order")
     setup = next(e for e in events if e[1] == "setup")
@@ -605,7 +608,7 @@ def quality(data, visit):
                 installs=installs)
 
 
-async def run(cache, folder, info, temp):
+async def run(cache, folder, info, temp, *, probe=None):
     from api.grand_exchange import ge_price_manager
     from game_server import OsrsServer
     from net.crypto import get_modulus_hex
@@ -615,6 +618,10 @@ async def run(cache, folder, info, temp):
         server = OsrsServer(cache, host="127.0.0.1", port=0, rsa_key_path=temp / "key.pem")
         await server.start()
         try:
+            if probe is not None:
+                # B1 follows the normal web launcher's post-start GC policy.
+                gc.set_threshold(max(gc.get_threshold()[0], 100_000), *gc.get_threshold()[1:])
+                probe.environment["gameplayGC"] = gc.get_threshold()
             game = server.game
             world = game.loc_world
             port = server._server.sockets[0].getsockname()[1]
@@ -630,6 +637,12 @@ async def run(cache, folder, info, temp):
                 if group != "return":
                     game.character_repository.save_dir = str(temp / name)
                 old = world._changes.get((*TILE, 2))
+                if probe is not None:
+                    probe.environment["initialActors"] = dict(players=len(game._players),
+                                                              npcs=len(game.npc_world.npcs))
+                    probe.environment["initialSlot"] = world.live_loc_is(*TILE, FLOWERS)
+                    if old or probe.environment["initialSlot"] != (None, None):
+                        raise ValueError("Expected an empty benchmark tile")
                 if old and not old.get("deleted"):
                     world.remove_loc(*TILE, old["id"], old["shape"], old["angle"])
                     await asyncio.sleep(.8)
@@ -650,7 +663,10 @@ async def run(cache, folder, info, temp):
                     profile = retained_profile
                 if profile:
                     visit["profile"] = profile.name
-                data = await capture(game, port, modulus, cache, out, visit, profile)
+                if probe is not None:
+                    profile = temp / "profile"
+                    profile.mkdir()
+                data = await capture(game, port, modulus, cache, out, visit, profile, probe=probe)
                 result = quality(data, visit)
                 info["results"][name] = result
                 print("  " + (", ".join(result["flags"]) or "Recorded"), flush=True)

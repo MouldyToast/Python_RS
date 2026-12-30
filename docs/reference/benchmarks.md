@@ -107,6 +107,65 @@ Measure the [forced attachment orders](../evidence/webgl-measurements.md#automat
 from controlled delivery, separate from natural scheduling. Neither
 the forced start nor a driver wait substitutes for packet receipt.
 
+## B1 capture and replay
+
+The [runner](../../tools/benchmark.py) implements the
+[healthy edit control](#healthy-edit-control-v1). Use the
+[owner commands](../../README.md#b1-reproducible-edit-capture).
+Each visit runs once in the following order. The recipe selects commits
+by full SHA. None of the four slots is a candidate performance trial.
+
+| Slot | Runtime | Initial delivery |
+|---|---|---|
+| 1 and 2 | F, `6b8bca7e` | Observe the actual callback with no attachment wait or replay |
+| 3 | Healthy retry, `75aa1b2d` | Same natural path under the common driver |
+| 4 | Healthy retry, `75aa1b2d` | Original healthy diagnostic intervention, deliver after attachment |
+
+Preflight verifies the installed browser, interpreter on Windows, local
+port, disk, cache reference tables, packed data and index hashes and the
+two Git runtime inventories. Cache selection prefers the explicit path,
+then `OSRS_CACHE_2796`, then normal project discovery. No cache download.
+The runtime digest covers the recursive NUL-delimited Git tree listing
+for the selected code and data paths. Each extracted blob is checked
+against its Git ID. Exports omit owner profiles, saves and diagnostic
+sources. The driver takes one LF-normalised snapshot of the listed
+tools, collector and welcome fixture from the launching checkout and
+records the HEAD, individual hashes and local differences. Modified
+drivers are identified as previews.
+
+The parent holds the [shared browser lock](../../tools/verify.py).
+Each [child](../../tools/benchmark_capture.py) starts from its own export
+with an isolated server, key, price file, character and browser profile.
+It removes inherited data and worker overrides and uses the normal web
+GC threshold change after server startup. The same tab and world survive
+only within a visit. Before placement, record the server player and NPC
+counts and check the empty slot at the [packed fixture](../evidence/webgl-controls.md#fixture-identities).
+The child records project-relative imports and checks
+raw JavaScript responses against the export before diagnostic hooks.
+Served hashes replace the per-process collector path with a fixed marker.
+The [scene driver](../../tools/scene_probe.py) records the visible choice,
+packet range and position for each walk. The parent waits for shutdown
+before removing the temporary tree and starting another visit.
+
+The [offline reader](../../tools/benchmark_evidence.py) uses only the
+standard library. It reads ZIP members directly and never runs archived
+code. The manifest records the recipe, driver, ordered slots, failure
+phase and SHA-256 of each payload. Compare the separately printed ZIP
+digest before and after transfer. Each recorded slot carries the visit
+observations, source and import record, full browser report, frame window
+and selected stills. Replay checks the schedule and identities, display
+settings, starting population, imports, served routes, screenshot headers,
+publication sequence, explicit menu actions, fresh walks,
+server positions and worker rebound. It preserves collector flags.
+Missing or inconsistent evidence cannot yield a complete result.
+Pending slots and failures stay visible. A nonzero exit indicates an
+incomplete, flagged or unreadable run.
+
+B1 checks repeatability of the control. Existing hooks still perturb
+execution. The eligible draw is a proxy and lacks a verified end-of-frame
+timestamp, complete actor visibility and physical presentation. B1 does
+not estimate the primary edit effect or promote a baseline.
+
 ## Endpoint and evidence rules
 
 1. Identify the session, world generation, observer, action, tick, packet,

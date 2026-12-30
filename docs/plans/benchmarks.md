@@ -1,35 +1,33 @@
 # Python_RS benchmarking roadmap
 
-**rev243_pure_python · B0 complete · B1 next, not started**
+**rev243_pure_python · B0 complete · B1 verification open**
 
 This plan owns delivery of the benchmarking tools. The
 [WebGL scene plan](webgl-scene.md) owns all scene investigations, changes
 and acceptance decisions. A tooling checkpoint supplies evidence, never
 closes a scene row and never implies hardware acceptance. Keep the existing
-[diagnostics](../../README.md#diagnostics) available. No benchmark runner
-or timed original baseline exists at B0.
+[diagnostics](../../README.md#diagnostics) available. B1 exercises a control.
+The first timed original baseline belongs to B2.
 
 ## Current checkpoint
 
-**B1 · Reproducible runner, pending authorisation.** Start at
-[scene_probe.py](../../tools/scene_probe.py) in `main` and read the whole
-file. Compare the [healthy walk control](../evidence/benchmarks.md#healthy-retry)
-with the [measurement contract](../reference/benchmarks.md). The first
-target is reproducibility of one visit, without a speed verdict.
+**B1 · Reproducible runner.** The [runner](../../tools/benchmark.py)
+owns isolation, preflight, capture and packaging. It reuses the browser
+lock, scene driver and collector. Existing diagnostic commands retain
+their own scheduling and output. See the [recipe](../reference/benchmarks.md#b1-capture-and-replay)
+and [Linux control](../evidence/benchmarks.md#b1-linux-control).
 
-1. Trace `schedule` → `run` → `capture` → `exercise` → `quality` → `archive`,
-   including exceptions and cancellation. Follow [Edge and CDP](../../tools/scene_browser.py),
-   [response hooks](../../tools/scene_hooks.py), [welcome setup](../../tests/test_web_welcome_login.py),
-   [collection](../../browser_probe.py) and the shared browser lock.
-   Check the effective configuration, GC threshold timing, lifetime of
-   the world and profiles, revision lookup and what the ZIP omits.
-2. Use one pinned driver under existing tools, temporary clean exports
-   and one checked-in recipe. Keep the fixed runtime independent of the
-   checkout running the driver. Exercise the healthy edit, real menu walk
-   and same-tab return. Separate natural delivery from forced attachment.
-3. Verify B1's exit checks below, including interruption and independent
-   replay. Preserve the original diagnostic commands. Leave comparison,
-   calibration and baseline capture to B2.
+**Next check** — obtain one [Windows Edge run](../../README.md#b1-reproducible-edit-capture)
+from a clean driver on this branch. Keep the printed digest and transfer
+only the ZIP. On another machine start at
+[benchmark_evidence.py](../../tools/benchmark_evidence.py) in `replay`
+at the recorded driver SHA. Verify the transfer digest, inspect the
+manifest and compare the reconstructed summary with the owner run.
+Check both F repeats, the retry and the forced control against the
+[healthy retry](../evidence/benchmarks.md#healthy-retry). Review effective
+hardware, focus, raw and served identities, both walks, destination,
+reconnect and cleanup. Preserve failures. Keep B1 open until the hardware
+and independent replay checks pass. Stop before B2.
 
 ## Delivery checkpoints
 
@@ -41,7 +39,7 @@ does not require finishing this entire roadmap.
 | Row | Responsibility | Exit evidence |
 |---|---|---|
 | B0 · Complete | Define identities, workloads, endpoints, comparison units, exclusions and acceptance. | [Contract](../reference/benchmarks.md) and [classified controls](../evidence/benchmarks.md) distinguish forced order, explicit walks, losses, effective settings and missing endpoints. No changes to diagnostics or promotion of historical results. |
-| B1 | Isolated launch, input preflight, shared lock, automatic Edge visit, manifest, evidence ZIP and cleanup. | Repeat one build twice and compare two diagnostic revisions with identical production inputs. Verify served sources, menu, packet and destination. Demonstrate failed preflight, interruption, no profile or process leak and offline reconstruction on another machine. |
+| B1 · Verification open | Isolated launch, input preflight, shared lock, automatic Edge visit, manifest, evidence ZIP and cleanup. | Repeat one build twice and compare two diagnostic revisions with identical production inputs. Verify served sources, menu, packet and destination. Demonstrate failed preflight, interruption, no profile or process leak and offline reconstruction on another machine. |
 | B2 | Clock alignment, loss detection, comparison, calibration and historical readers. | Reproduce hand calculations from raw inputs. Detect missing events, stale hooks, wrong distance, order drift, a known delay, a tail-only regression and wrong output. No false win on unchanged controls. Establish first eligible fixed captures per supported condition. |
 | B3 | Reuse [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
 | B4 | Support edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |

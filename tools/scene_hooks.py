@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 
 def hook(base, case, target, group=None):
-    mode = case if case in ('before', 'running', 'prepare') else 'after'
+    mode = case if case in ('before', 'running', 'prepare', 'natural') else 'after'
 
     def serve(connection, request, *args):
         r = base(connection, request, *args)
@@ -41,7 +41,11 @@ window.key0='50,50';
                        "if(tile.x===3169&&tile.y===3487)note('pavingAdd',locId,shape,rotation,opFlags);")
                 insert('this.worldRenderer?.onLocDel(tile, level, shape, rotation);',
                        "if(tile.x===3169&&tile.y===3487)note('pavingDelete',shape,rotation);")
-            insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',"""
+            if mode == "natural":
+                insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',
+                       "if(tile.x===3222&&tile.y===3218)note('decoded',locId,shape,rotation,opFlags,!!this.worldRenderer?.mapManager);")
+            else:
+                insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',"""
             if(tile.x===3222&&tile.y===3218){
               note('decoded',locId,shape,rotation,opFlags,!!this.worldRenderer?.mapManager);
               if(!window.attached && locId===want){
@@ -65,7 +69,8 @@ window.key0='50,50';
             insert('const frameDistance = updateMapStreaming(', """window.frameNumber=(window.frameNumber??0)+1;""")
             insert('const {cullTile, renderDistance, lodDistance} = prepareWorldFrame',"""if(!window.cfg){window.cfg=true;note("cfg",devicePixelRatio,gl.drawingBufferWidth,gl.drawingBufferHeight,renderer.textureFramebuffer?.samples,worker.size)}""")
 
-            insert('return drawScene(renderer,',"        if(want){for(let i=0;i<300&&!window.replay;i++)await new Promise(r=>setTimeout(r,10));}")
+            if mode != "natural":
+                insert('return drawScene(renderer,',"        if(want){for(let i=0;i<300&&!window.replay;i++)await new Promise(r=>setTimeout(r,10));}")
             insert('renderer.setMapManager(mapManager, scheduleDraw, npcCandidates, playerCandidates);',"""
             window.R=renderer;window.M=mapManager;
             note('setup',position.x,position.z,worker.size,smoothTerrain,drawBackend.supportsMultiDraw,renderer.getRequestedMsaaSamples(),gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));

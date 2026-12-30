@@ -80,6 +80,37 @@ Use `python browser_probe.py` for the [Windows browser route](docs/plans/webgl-s
 For client research follow [AGENTS.md](AGENTS.md#client-and-rendering-references).
 Running the server does not require a deobfuscated client.
 
+### B1 reproducible edit capture
+
+Use this for the [benchmarking roadmap](docs/plans/benchmarks.md).
+It is independent of the Stage 0B reversal command above. Use a Windows
+checkout with Git history through `6b8bca7e`, a local cache 2796,
+Microsoft Edge and the usual free-threaded WebGL Python environment.
+Free port 8080. From the repository root in VS Code PowerShell run
+
+```powershell
+git switch rev243_pure_python
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t -m tools.benchmark run healthy-edit-v1
+```
+
+For a different cache append `--cache "C:\path\to\cache"`. If Git reports
+a missing historical commit in a shallow clone, fetch the missing history
+before retrying. No manual checkout between visits is required.
+
+Keep each temporary Edge window focused. Leave input to the runner.
+It runs four visits, checks the ZIP and prints its SHA-256 and path under
+`rsprox-py/logs`. To interrupt, press Ctrl+C once and allow time for cleanup.
+Keep the local folder and share **only the printed ZIP**, even for an
+interrupted or flagged run. There is no performance verdict.
+
+To [reconstruct a B1 result](docs/reference/benchmarks.md#b1-capture-and-replay)
+offline with Python 3.12+ and the same driver version, use the saved ZIP path
+
+```powershell
+py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B1-result.zip"
+```
+
 ## Third-party credits and licences
 
 Third-party code, data and assets retain their own licences and copyright notices, including those in individual source files.

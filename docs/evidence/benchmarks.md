@@ -82,3 +82,52 @@ LOD 23 and a finished run with no built-in flags. Use directory
 | Missing final trace, overflow or unknown frame presentation | Mark the dependent measurement unknown and the claim inconclusive. Keep independently verified facts. A finished manifest, a PNG or a missing sample cannot supply zero cost or a presentation timestamp. |
 | [Reconnect and paving](webgl-measurements.md#windows-reconnect-and-linked-paving-results) | A process restart cannot count as same-tab recovery. Matching meshes for 5249 and 49927 cannot prove identical menus or state. Check identity, actions and lifecycle independently. |
 | Synthetic arithmetic check, no capture | For A = 200 ms, B = 170 ms and F = 250 ms, B − A is −30 ms (−15%) and B − F is −80 ms (−32%). One such observation cannot establish improvement. A failed guard remains visible even when both deltas favour B. |
+
+## B1 Linux control
+
+Use [healthy-edit-v1](../reference/benchmarks.md#b1-capture-and-replay)
+with cache 2796. This is a functional test under Chromium 149 with
+SwiftShader, Linux, Python 3.12.16 and GIL enabled. The local driver
+preview was based on `f15b217dada4589b074439d9f577afe351ee7494`.
+Check the individual driver hashes in the manifest against the B1
+sources after normalising CRLF to LF. Keep the raw archive outside Git.
+
+- `benchmark-B1-20261230-210439-942899.zip`
+- ZIP SHA-256 `2b619423554f039d315c34070ecea7d2fd8249e0faace99464d0f08e06941bdb`
+- Replay stdout SHA-256 `4a460fce68b3bd389610d0fbae4805e99fd6e8969514a9b846d5137d3afb79e1` with LF endings
+
+| Slot | Delivery | Callbacks | Server destination ticks before and after reconnect |
+|---|---|---:|---|
+| 1 · F | Natural | 1,732 | 54 and 117 |
+| 2 · F | Natural | 1,729 | 52 and 115 |
+| 3 · Retry | Natural | 1,628 | 53 and 118 |
+| 4 · Retry | Forced after attachment | 1,699 | 51 and 115 |
+
+Each clean export verified 14,786 runtime files. Compare `imports`,
+`sources` and `environment` in each numbered `capture.json`. The four
+import maps matched (2,824 project modules), with 28,623 NPCs and
+no players before placement. All 466 raw JavaScript responses matched.
+With the collector URL normalised, only the forced visit changed the
+served bodies of `/game/OsrsClient.js` and `/scene.js`.
+
+In each `visit.json` both explicit walks selected row 0, opcode 23,
+produced one packet each and reached (3222,3218,0). No NPC option
+was sent. The target, duplicate, replacement, delete, return and
+reconnect samples used serials 1, 1, 2, 3, 4, 5. The worker epoch
+advanced from 4 to 5. Reconstruct from the packet bodies, decoded
+events, matching install and draw, menu rows, walk ranges and
+server samples. These draws cannot establish physical presentation.
+
+All 33 ZIP members passed integrity checks. The [replay command](../../README.md#b1-reproducible-edit-capture)
+gave identical summaries in the checkout and in a separate directory
+with only the ZIP, `tools/benchmark.py` and `tools/benchmark_evidence.py`
+under Python 3.13.5 with `-E -S -B`. Both interpreters ran on one host.
+
+Separate negative controls used an empty cache directory and a single
+interrupt during a live browser visit. Both returned nonzero and
+preserved readable partial ZIPs. The former left all slots pending.
+The latter marked the first interrupted, removed the profile and
+export, and released port 8080. [Regression fixtures](../../tests/test_benchmark.py)
+also cover changed inputs, callback suppression, unrelated private
+files, conflicting source hashes, damaged archives and false walk
+confirmations.
