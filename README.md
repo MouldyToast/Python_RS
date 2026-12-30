@@ -47,33 +47,28 @@ Free-threaded Python can run independent RSA operations in parallel. The same co
 
 ## Diagnostics
 
-For the [four additional Stage 0B checks](docs/evidence/webgl-measurements.md#reconnect-and-linked-paving),
+For the [Stage 0B healthy reconnect retry](docs/evidence/webgl-measurements.md#healthy-walk-retry),
 stop other local servers on port 8080. In the VS Code PowerShell terminal
 at the repository root, with your usual WebGL setup and cache 2796, run
 
 ```powershell
 git switch rev243_pure_python
 git pull --ff-only origin rev243_pure_python
-py -V:3.15t -m tools.scene_probe --only checks
+py -V:3.15t -m tools.scene_probe --only healthy
 ```
 
-Allow about five minutes. The probe uses installed Microsoft Edge and
-the WebSocket dependency from `start.py`. Keep the temporary browser
-windows visible and focused. Login, logout, travel and clicks are
-automatic. For a separate cache append `--cache "C:\path\to\cache"`
-to the Python command.
+Allow about two minutes. Keep the temporary Microsoft Edge window
+visible and focused. The probe uses the WebSocket dependency from
+`start.py`. It selects Walk here from the menu before and after
+reconnecting. Login, travel, clicks and logout are automatic. For a
+separate cache append `--cache "C:\path\to\cache"` to the Python command.
+Share **only** the ZIP printed at the end under `rsprox-py/logs`, even
+on a partial run. Keep the local folder.
 
-Visit 2 deliberately fails a worker. Let the probe continue if it shows
-stale scenery, a loading message or `reconnect closed`. Visit 3 restarts
-the browser on that temporary profile. Visit 4 waits about a minute for
-a campfire to expire. Share **only** the ZIP printed at the end under
-`rsprox-py/logs`, including on a partial run. Keep the local folder.
-
-Use `--only reconnect` or `--only paving` for isolated retries. Preserve
-the [33-visit baseline](docs/evidence/webgl-measurements.md#windows-edit-capture)
-and [11-visit follow-up](docs/evidence/webgl-measurements.md#windows-follow-up-results).
-Their original schedules remain available with no option and
-`--only followup`, respectively. The new checks skip those series.
+Preserve visits 2–4 of the [Windows checks](docs/evidence/webgl-measurements.md#windows-reconnect-and-linked-paving-results).
+The original schedules remain available with `--only checks` (four),
+`--only reconnect` (three), `--only paving` (one), `--only followup`
+(eleven) or no option (33). The healthy retry skips the other visits.
 
 [Server startup and gameplay probes](docs/evidence/server-startup.md) cover
 automatic world preparation, overrides, checksums and tick timing.

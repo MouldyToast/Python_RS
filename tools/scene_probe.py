@@ -31,6 +31,19 @@ PAVING_TILE = (3169, 3487, 0)
 PAVING, CAMPFIRE = 16010, 49927
 
 
+# Let the client resolve hits first. A terrain ray alone cannot predict the default action.
+WALK_ROW = """(async () => {
+    const {widgetMenuEntryAt} = await import(new URL('./widgets/gl/choose-option.js', location.href).href);
+    const menu = testWidgetsOverlay()?.menu;
+    if (!menu) return null;
+    const row = menu.entries.findIndex(e => e.option === 'Walk here' && e.opcode === 23 &&
+        e.tile?.x === 3222 && e.tile.y === 3218 && e.tile.plane === 0 && e.tile.worldViewId === undefined);
+    if (row < 0) return null;
+    const point = [menu.x + menu.width / 2, menu.y + 25 + (row - menu.scroll) * 15];
+    return widgetMenuEntryAt(menu, ...point) === menu.entries[row] ? {row, point} : null;
+})()"""
+
+
 class VisitPage(Page):
     def __init__(self):
         super().__init__()
@@ -72,8 +85,9 @@ def schedule(selection):
         yield from schedule("paving")
     if selection == "paving":
         yield "paving", "live", 0
-    if selection == "reconnect":
+    if selection in ("healthy", "reconnect"):
         yield "reconnect", "healthy", FLOWERS
+    if selection == "reconnect":
         yield "reconnect", "loss", FLOWERS
         yield "return", "empty", 0
     if selection == "followup":
@@ -270,6 +284,7 @@ async def exercise(page, game, out, record):
         await pick(expected, "target")
     if group == "picking":
         await fire_clicks(page, out, record)
+
     async def walk(result, prefix=""):
         start = len(record["walks"])
         point = await page.evaluate("""(() => {
@@ -287,12 +302,19 @@ async def exercise(page, game, out, record):
             await page.mouse(*point)
             await asyncio.sleep(.5)
             await look(prefix + "preClick")
-            await page.mouse(*point, "left")
-            await asyncio.sleep(3.6)
+            await page.mouse(*point, "right")
+            await asyncio.sleep(.6)
+            await look(prefix + "walkMenu")
+            choice = result["walkChoice"] = await page.evaluate(WALK_ROW)
+            if choice:
+                await page.mouse(*choice["point"], "left")
+                await asyncio.sleep(3.6)
+            else:
+                await page.escape()
         pos = action(game, record, "position")
         await look(prefix + "postClick")
-        result["walkConfirmed"] = bool(len(record["walks"]) > start and record["walks"][-1][1:] == [3222, 3218]
-                                       and pos["pos"] == list(TILE))
+        result["walkConfirmed"] = bool(result.get("walkChoice") and len(record["walks"]) == start + 1
+                                       and record["walks"][-1][1:] == list(TILE[:2]) and pos["pos"] == list(TILE))
 
     await walk(record)
     if case == "surface":
@@ -498,6 +520,8 @@ def quality(data, visit):
         flags.append("incomplete report")
     if visit.get("group") != "paving" and not visit.get("walkConfirmed"):
         flags.append("walk unconfirmed")
+    if visit.get("npcOptions"):
+        flags.append("unexpected NPC action")
     if visit["errors"]:
         flags.append("page error")
     if not observed["currentFocus"] or any(hidden or not focused for _, _, hidden, focused in observed["focusLog"]):
@@ -642,7 +666,7 @@ def archive(folder, info):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("all", "pilot", "series", "extra", "followup", "reconnect", "paving", "checks"), default="all")
+    parser.add_argument("--only", choices=("all", "pilot", "series", "extra", "followup", "healthy", "reconnect", "paving", "checks"), default="all")
     parser.add_argument("--cache", type=Path, default=config.default_cache_dir())
     args = parser.parse_args()
     folder = config.LOGS_DIR / f"scene-0B-{datetime.now():%Y%m%d-%H%M%S}"

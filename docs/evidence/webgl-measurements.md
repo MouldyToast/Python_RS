@@ -791,13 +791,14 @@ unmeasured. Three holds included 67 samples, longest 476.735 ms.
 
 ### Reconnect and linked paving
 
-Use [the four-visit command](../../README.md#diagnostics) for Windows.
+The four-visit Windows run used [the probe](../../README.md#diagnostics)
+with `--only checks`.
 Check the manifest and each visit's `visit.json`, compact report,
 frame window and PNGs. `manifest.results.*.installs` lists revision 1
 only. Use `observed.events` for all revisions. The loss flag is an
 observed outcome. Check the cause even if the command finishes.
-Retry only the affected group. Reconnect needs its three visits in
-order. Paving can run independently.
+The original reconnect group ran in order to preserve the failed profile.
+The healthy visit and paving can each run independently.
 
 **Software control.** `Python_RS-0B-Linux-checks-a66af522.zip`
 (SHA-256 `5af3bdbdd35cdead91561298b9b9c6eb2ffc8389e52a23b92cc25d5ba6d2fc31`)
@@ -834,8 +835,9 @@ choice was unrecorded, so leave the cause open. Visits 01–02 add
 coordinate is null. The default, outbound message and server position
 are recorded independently. The hook now reads `tile.y` from
 `computeTileAt`. A [focused test](../../tests/test_scene_probe.py)
-compares both coordinates with the actual outgoing walk. Check the
-corrected field on Windows.
+compares both coordinates with the actual outgoing walk. The
+[Windows run](#windows-reconnect-and-linked-paving-results) recorded
+both fields.
 
 **What the paving fixture measures.** Scan cache 2796 using
 [GameMapLoader](../../engine/map/map_loader.py) and `decode_locs`.
@@ -874,6 +876,114 @@ serials 2 and 5. They also matched between 3 and 4 despite different
 IDs and menus. Verify the IDs separately. No native pixels, hardware
 presentation, projectile test or subsequent ash despawn in this visit.
 
+#### Windows reconnect and linked paving results
+
+`scene-0B-20261230-200514.zip` (SHA-256
+`db56b4bef912bc5024387d9c2baad77f6e503bd1469eeebc33dbe2729a260be4`)
+ran on [97809f7cfabb0c7ae32ef6f7c406418254db6b06](https://github.com/MouldyToast/Python_RS/tree/97809f7cfabb0c7ae32ef6f7c406418254db6b06).
+The web tree and [reference inputs](webgl-controls.md#fixed-inputs)
+still match 0A. [TSPS main](https://github.com/RSPSApp/tsps/tree/04f5e85dd33eb67b57b567c9d179e7f00adf5535/client)
+at `04f5e85dd33eb67b57b567c9d179e7f00adf5535` has the same client
+tree as the 11-visit comparison. All 32 ZIP entries passed integrity
+checks, including 19 decoded PNGs. Four final reports, 28,687 frame
+records and one empty handshake close. No reported event loss,
+sequence gaps, open requests, open jobs, focus loss or page errors.
+The [previous Windows environment](#windows-follow-up-results) still
+applies, including Edge 159.0.4402.78 on the RTX 3060 Ti. Compare
+these single visits by outcome only.
+
+**01 healthy.** Both rays at screen point (545,300) intersected the
+intended terrain tile (3222,3218). In `visit.json` compare
+`checks.preClick` and `checks.retry-preClick` with `observed.events`.
+On frames 2738 and 7212, `consume` has the correct coordinates.
+Both `default` events chose Attack on NPC 3108 at (3221,3218).
+Walk here was fourth below Attack, Talk-to and Pickpocket. No walk
+was sent. Server samples at ticks 56 and 110 remained at (3220,3218,0).
+`replacement.png` shows combat. The old driver retained no outgoing
+NPC options, so the trace establishes the two choices only. Exclude
+both walks and any comparison requiring an idle character. The earlier
+software misses lack these markers and remain unattributed.
+
+Logout succeeded, the same pool rebound from epoch 4 to 5, and the
+empty revision 6 drew at serial 5, frame 7019 after Welcome. All 38
+requests ended with 38 sends and replies. The `review reconnect`
+flag reflects the missing second walk. Repeat this visit alone.
+
+**02 loss.** The initial click at the same point chose Walk here and
+reached the target at tick 159. Failure of worker 2 message 164 left
+revision 1 installed through travel with desired revisions 4 and 5.
+The server confirmed both destinations. The trace includes 1,440 held
+frames. All 27 requests ended. Twelve sends, eleven replies, one
+worker loss and fifteen unsent dispatches match Linux. The latter
+join to three failures on (50,50) and six deferrals each on (50,53)
+and (49,54). No sends followed their parent terminal. On login the
+same pool attempted reinitialisation at page ms 52202, failed at
+52247 and closed at 52249. See `retry-closed.png`. The login response
+requested Welcome but the scene could not start.
+
+**03 restart.** The same account and retained profile opened in a
+new browser. Storage usage was 140,009,984 bytes and eight meshes
+were accepted. The empty tile drew at frame 285. The walk reached
+(3222,3218,0) at tick 246. This verifies recovery after process restart
+for the controlled fault. In-place recovery remains a production gap.
+
+**04 paving.** The flags, target packets, shape, angle, menus,
+collision and paired hashes followed the [Linux sequence](#reconnect-and-linked-paving).
+Fire at tick 276, conversion at 281 and expiry at 383 took 531, 314
+and 371 ms respectively from browser decode to eligible draw. The
+observer saw Examine for each ID and Take for ashes 592. Serial 5
+restored serial 2's four mesh hashes and empty playable slot. The
+underlying paving stayed linked. These times exclude presentation.
+
+#### Healthy walk retry
+
+The [old driver](https://github.com/MouldyToast/Python_RS/blob/97809f7cfabb0c7ae32ef6f7c406418254db6b06/tools/scene_probe.py) chose a ground point
+with `tileAt` and left-clicked it. [checkInteractions](../../web/render/render/interact/check.js)
+casts a fresh ray. [chooseDefaultMenuEntry](../../web/ui/menu/MenuEngine.js)
+can prefer an NPC action even when the expected Walk here entry is
+present. [menuAction](../../web/ui/menu/MenuAction.js) sends different
+messages for these options. The [bridge](../../net/browser_server.py)
+routes `npc_interact` to `opnpc` and ordinary `walk` to `move_gameclick`.
+
+TSPS `render/render/interact/check.ts` also considers attack priority.
+In revision 243, `WidgetEventHandler.addSceneMenuOptions` (`dp.al(IIIIB)V`)
+adds Walk here and can call `Client.addNpcToMenu` (`dn.fu(Ldi;IIIII)V`).
+That path calls `Client.addNpcActionMenuEntries`
+(`os.gr(ILpv;IZLdi;Ljava/lang/String;IIIIB)V`) for ordinary and attack
+actions separately. In the injected JAR, `dp.al` calls
+`Client.addMenuEntry` (`zq.fy`) with opcode 23 at offset 516 and
+`dn.fu` at 2912, 3121 and 3455. The two `os.gr` calls are at 364
+and 1257 in `dn.fu`. Native default-action parity remains unmeasured.
+
+A local replay used archive 2, group 9, file 3108 from cache 2796
+(Man, level 2, Talk-to, Attack, Pickpocket). With the hit at (3221,3218),
+the captured terrain tile, combat level 3 and default priority,
+`InputManager` → `checkInteractions` reproduced both recorded six-row
+menus. The default click emitted NPC option 2. Selecting the fourth
+row through the menu emitted a walk to (3222,3218). The replay used
+a test NPC index and a recording socket. It does not recover the
+original outgoing NPC packets.
+
+Use the [single-visit command](../../README.md#diagnostics). The shared
+walk step now opens the context menu and matches Walk here, opcode 23,
+root tile (3222,3218,0). It validates the visible row with the client's
+[widgetMenuEntryAt](../../web/widgets/gl/choose-option.js) before sending
+a mouse click. A missing or offscreen row leaves the walk unconfirmed.
+Never fall back to the default action. The old left-click results remain
+a separate control. Explicit menu selection does not test the default.
+
+For each attempt match `checks.walkMenu` or `checks.retry-walkMenu` to
+the zero-based `walkChoice.row` on the visit or its `retry`. Require
+one new outbound walk to the exact tile and the corresponding server
+position each time. Reject unexpected `npcOptions`. Confirm the
+second login still rebinds and shows the empty tile. An NPC need
+not be present. The [test](../../tests/test_scene_probe.py) uses the
+observed Attack-first order, scrolling, clipped rows, wrong plane,
+wrong coordinates and missing menu. In the Linux Chromium 149
+SwiftShader retry `scene-0B-20261230-201434`, Walk here was first
+both times. Both messages and both positions matched, with no NPC
+options. The overlap case was tested separately from that live run.
+
 ### Evidence limits and decision
 
 The separate capture archive `Python_RS-WebGL-0B-software-traces-5086c1ea.zip`
@@ -899,10 +1009,10 @@ first, Play, Escape and mobile login sequence, with no skips. Both LF
 and CRLF versions of the new hooks passed JavaScript parsing. These
 Linux checks do not verify Edge or live RuneLite graphics.
 
-**0B remains partial.** Preserve both Windows archives and all production
-paths. The focused flowerbed repeats, selection, UID and travel checks
-are accounted for. Review the [four additional visits](#reconnect-and-linked-paving)
-on hardware. Keep the earlier missed walk unattributed. For the remaining
+**0B remains partial.** Preserve all three Windows archives and production
+paths. Keep the worker loss, restart and linked paving observations.
+Repeat only the [healthy walk](#healthy-walk-retry) on Windows.
+Keep the earlier software misses unattributed. For the remaining
 [matched controls](../plans/webgl-scene.md#matched-windows-measurements),
 align actor populations and phases, measure instrumentation overhead
 and GC separately and compare live RuneLite GPU through RSProx. Join

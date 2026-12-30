@@ -57,6 +57,8 @@ class Page:
         if method.endswith("Sent"):
             if message.get("type") == "walk":
                 self.record["walks"].append([stamp, message.get("x"), message.get("z")])
+            elif message.get("type") == "npc_interact":
+                self.record.setdefault("npcOptions", []).append([stamp, message.get("index"), message.get("op")])
             return
         if self.record.get("group") == "items" and "groundItems" in message:
             logs = [[s["uid"], s["x"], s["z"], s["count"]] for s in message["groundItems"]

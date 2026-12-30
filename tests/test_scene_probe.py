@@ -36,6 +36,42 @@ class SceneProbeTests(unittest.TestCase):
             ("reconnect", "healthy", 2732), ("reconnect", "loss", 2732),
             ("return", "empty", 0), ("paving", "live", 0)])
 
+    def test_healthy_only_repeats_the_two_walk_visit(self):
+        self.assertEqual(list(scene_probe.schedule("healthy")), [("reconnect", "healthy", 2732)])
+
+    def test_walk_uses_the_visible_menu_destination_even_with_attack_first(self):
+        import subprocess
+
+        script = """
+            import assert from 'node:assert/strict';
+            import {openChooseOption, widgetMenuEntryAt} from './widgets/gl/choose-option.js';
+            const location = new URL('./', import.meta.url);
+            const npc = {targetId:3108, tile:{x:3221,y:3218,plane:0}};
+            const walk = {option:'Walk here', opcode:23, tile:{x:3222,y:3218,plane:0}};
+            const entries = ['Attack','Talk-to','Pickpocket'].map(option => ({...npc,option}));
+            entries.push(walk, {...npc,option:'Examine'}, {option:'Cancel'});
+            const menu = openChooseOption({clientWidth:1000,clientHeight:640}, entries, null, 545, 300);
+            let overlay = {menu};
+            const testWidgetsOverlay = () => overlay;
+            const choose = () => """ + scene_probe.WALK_ROW + """;
+            const choice = await choose();
+            assert.equal(choice.row, 3);
+            assert.equal(widgetMenuEntryAt(menu, ...choice.point), walk);
+            menu.height = 36;
+            assert.equal(await choose(), null);
+            menu.scroll = 3;
+            assert.equal((await choose()).row, 3);
+            walk.tile.plane = 1;
+            assert.equal(await choose(), null);
+            walk.tile = {x:3221,y:3218,plane:0};
+            assert.equal(await choose(), null);
+            menu.entries.splice(3,1);
+            assert.equal(await choose(), null);
+            overlay = {};
+            assert.equal(await choose(), null);
+        """
+        subprocess.run(["node", "--input-type=module"], cwd="web", input=script.encode(), check=True)
+
     def test_same_page_retry_requires_new_walk_and_rebound(self):
         events = [[1, "setup", 3222, 3218, 3, False, True, 4, "3060 Ti"], [2, "deliver", True],
                   [3, "draw", [], None, 25, 23], [4, "reinit", True, 1], [5, "rebound", 2]]
@@ -135,6 +171,8 @@ class SceneProbeTests(unittest.TestCase):
               bytes=base64.b64encode(bytes.fromhex("289e")).decode())])
         self.assertEqual(record, dict(packets=[[1000, "loc_del", "289e"]], walks=[[1000, 3222, 3218]]))
 
+        frame("Sent", "1", type="npc_interact", index=12, op=2, extra="private")
+        self.assertEqual(record["npcOptions"], [[1000, 12, 2]])
         record["group"] = "items"
         frame("Received", "1", groundItems=[dict(uid=4, x=3209, z=3217, count=1, level=1, itemId=1511),
                                             dict(level=0, itemId=1511), dict(level=1, itemId=592)])
@@ -159,6 +197,8 @@ class SceneProbeTests(unittest.TestCase):
         page = dict(final=True, counts={})
         data = dict(pages=[page], errors=0)
         self.assertEqual(scene_probe.quality(data, visit)["flags"], [])
+        visit["npcOptions"] = [[1000, 12, 2]]
+        self.assertEqual(scene_probe.quality(data, visit)["flags"], ["unexpected NPC action"])
         page.update(final=False, lostFrames=1)
         visit.update(case="after", walkConfirmed=False)
         flags = scene_probe.quality(data, visit)["flags"]
