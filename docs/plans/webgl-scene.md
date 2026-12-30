@@ -13,7 +13,9 @@ installation and following draw. Compare the [flowerbed and real fire](#ordinary
 immediately before and after attachment against native live mutation and
 clean reconstruction. Separate newer revisions from duplicate work.
 Grid draw markers alone cannot establish per-edit output or a successful
-click. Stop with the 0B evidence before attribution or production edits.
+click. Record and verify the 0B evidence before attributing costs in 0C.
+Stop after 0B unless the [0B and 0C pairing conditions](#optional-checkpoint-pairs)
+are met. Stage 0 permits no production edits.
 
 [Instance Stage 3](../evidence/houses-and-instances.md) remains accepted and
 closed. Keep [52d0d375](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
@@ -74,11 +76,40 @@ Retain [player evidence](../reference/webgl-actors.md#steering-and-player-regres
 
 ## Checkpoint contract
 
-Each row defines one checkpoint. Work on only the authorised row. If its scope requires multiple sessions, record what remains and resume the same row. Its trace letters incorporate the current behaviour, exact source anchors, RuneLite optimisations and TSPS comparison in the [source traces](../reference/webgl-scene.md#source-traces). Read the starting file in full. Follow [project instructions](../../AGENTS.md) and record the working map and decision before edits. Trace every equivalent producer, dispatch, consumer, failure, abort, retry, stale reply, rollback, allocation, replacement and release. Include exports, minimap-only, far-only, templates, decks and non-cache inputs where applicable. Keep protocol, JSON saves, gameplay clocks, server decisions, both clients and automatic startup intact.
+Each of the 38 rows defines a separate checkpoint. Work on one authorised row at a time. If its scope requires multiple sessions, record what remains and resume the same row. Its trace letters incorporate the current behaviour, exact source anchors, RuneLite optimisations and TSPS comparison in the [source traces](../reference/webgl-scene.md#source-traces). Read the starting file in full. Follow [project instructions](../../AGENTS.md) and record the working map and decision before edits. Trace every equivalent producer, dispatch, consumer, failure, abort, retry, stale reply, rollback, allocation, replacement and release. Include exports, minimap-only, far-only, templates, decks and non-cache inputs where applicable. Keep protocol, JSON saves, gameplay clocks, server decisions, both clients and automatic startup intact.
 
 **Dependencies** name the minimum evidence needed. Finish the whole Stage 0 control set before production changes. Select subsequent work by measured cost or confirmed defect. Independent work such as 3A need not wait for unrelated graphics questions. Freeze admission policy during scheduler comparisons. Do not narrow invalidation with unresolved placement, lighting or animation dependencies, or change storage before its pass and visibility rules are known.
 
-**Stop at the last column of each row.** Apply the [measurement rules](#matched-windows-measurements), affected [fixtures](#regression-matrix) and [decision rules](#verification-and-acceptance) to every row. Remove the stated obsolete logic only after proving the replacement, in the **same checkpoint**, with all callers migrated and a fresh search for bypasses. Keep required fallbacks. Where no change is justified, retire nothing and record why. Update only the relevant status and one next action. Verify the remote after an authorised push. Never continue automatically into the next row.
+**Stop at the last column of each row.** Apply the [measurement rules](#matched-windows-measurements), affected [fixtures](#regression-matrix) and [decision rules](#verification-and-acceptance) to every row. Remove the stated obsolete logic only after proving the replacement, in the **same checkpoint**, with all callers migrated and a fresh search for bypasses. Keep required fallbacks. Where no change is justified, retire nothing and record why. Update only the relevant status and one next action. Verify the remote after an authorised push.
+
+### Optional checkpoint pairs
+
+One checkpoint per session is the default. A request covering both rows
+or explicitly allowing pairing may use **one** of the following pairs in
+the order shown. A narrower scope or explicit stop always wins.
+
+| First | Second | Before starting the second checkpoint |
+|---|---|---|
+| 0B | 0C | Verify that both attachment orders can be traced per edit through presentation and interaction. Distinguish duplicates from newer revisions before attributing time and bytes. |
+| 1D | 1E | Settle depth, bias and picking first. Hold that result fixed while comparing transparency and pass order. |
+| 2G | 2H | Verify face order and index lifetime through deferred draws. Confirm 1F–1H are complete. Hold 2G fixed for entity ordering and split the sessions if either row requires substantial corrections. |
+| 3C | 3D | Verify restore and first edits after both worker losses. Hold the selected format and restore behaviour fixed while measuring save scheduling. |
+| 4D | 4E | Require completed 4C and verified first, clean and edited login results from 4D. Separate post-install waits from restore and publication costs. |
+| 5D | 5E | Finish the retirement audit and obtain the owner's decisions for the outcomes being closed. Never infer hardware acceptance. |
+
+1. Finish the first row, including its evidence, decision, cleanup and
+   handover. Commit, push and verify it separately before starting the
+   second. A verified decision to keep existing behaviour qualifies.
+2. Recheck every dependency of the second row and refresh references.
+   Repeat the full checkpoint process, including remote verification.
+   Keep separate traces, measurements, test results, acceptance decisions
+   and commits. Compare against the verified predecessor and fixed Stage 0
+   controls where applicable. A combined result cannot establish either
+   checkpoint's contribution.
+3. Stop if evidence is missing or inconclusive, a regression or required
+   decision remains open, or there is too little time for full verification.
+   Leave unfinished work open with the exact next check. After the second
+   row, stop even if another pair is eligible.
 
 ## Stage 0
 

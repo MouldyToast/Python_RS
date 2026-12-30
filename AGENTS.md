@@ -8,6 +8,11 @@ checkpoint, change application files or imply implementation acceptance.
 
 ## One responsibility per session
 
+The only exception is an authorised [WebGL checkpoint pair](docs/plans/webgl-scene.md#optional-checkpoint-pairs).
+Work through the steps below separately for each checkpoint, in order.
+Keep one checkpoint active at a time. An explicit request to stop after
+one checkpoint always takes precedence.
+
 1. **Resume.** Check the branch and recent changes. Continue the active
    responsibility or take the first unchecked item in roadmap order.
    If all are complete, stop. Honour explicit review-only requests without
@@ -31,7 +36,8 @@ checkpoint, change application files or imply implementation acceptance.
    features for later. Raid features remain paused.
 5. **Verify and hand over.** Use the checks below. Update the roadmap with
    one next action using the maintenance rules below. Push verified changes,
-   verify the remote files and stop before starting another item.
+   verify the remote files and stop. Continue only to the second checkpoint
+   of an authorised WebGL pair when all roadmap conditions are met.
 
 Use OpenRune selectively. Prefer lightweight Python and require a live caller
 and a demonstrated gap for new APIs. Avoid parallel queues, synthetic actors,
