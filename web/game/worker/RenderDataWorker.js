@@ -316,12 +316,21 @@ function layerTransfers({minimapLayers = [], minimapTerrain = []}) {
         ...minimapTerrain.filter(Boolean).map(terrain => terrain.buffer)];
 }
 
+function addTrackBuffers(tracks, transfer) {
+    for (const {geometry} of tracks ?? []) {
+        if (!geometry) continue;
+        transfer.push(geometry.vertices.buffer, geometry.indices.buffer);
+        if (geometry.faceBias) transfer.push(geometry.faceBias.buffer);
+    }
+}
+
 function terrainTransfers(result, transfer, instance, retained) {
     transfer.push(...[result.terrainVertices, result.indices, result.floor, result.heightMapTextureData]
         .filter(Boolean).map(array => array.buffer));
     for (const data of [result.nativeScenery, result.doors?.nativeScenery]) {
         if (!data) continue;
         transfer.push(data.vertices.buffer, data.indices.buffer, data.modelTextureData.buffer);
+        if (data.faceBias) transfer.push(data.faceBias.buffer);
     }
     transfer.push(
         ...layerTransfers(result),
@@ -333,18 +342,18 @@ function terrainTransfers(result, transfer, instance, retained) {
         ...result.textures.flatMap(([, levels]) => levels.map(pixels => pixels.buffer)));
     // Instance source arrays can be reused for subsequent partial map refreshes.
     if (!instance) transfer.push(...(result.collisionDatas ?? []).map(map => map.flags.buffer));
-    transfer.push(...new Set(result.sceneryTracks?.flatMap(track => track.geometry
-        ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : [])));
+    addTrackBuffers(result.sceneryTracks, transfer);
     if (result.resident) {
         const {terrainBorder, terrainBorderBridges, planes} = result.resident;
         transfer.push(terrainBorder.buffer, terrainBorderBridges.buffer, ...planes.map(p => p.heights.buffer));
     }
-    // IDB recreates subarray aliases. Keep the packed pair backing worker
+    // IDB recreates subarray aliases. Keep the arrays backing worker
     // fragments attached for subsequent edits, transfer the other buffers.
     const buffers = new Set(transfer);
     if (retained?.size) {
         buffers.delete(result.nativeScenery.vertices.buffer);
         buffers.delete(result.nativeScenery.indices.buffer);
+        if (result.nativeScenery.faceBias) buffers.delete(result.nativeScenery.faceBias.buffer);
     }
     return [...buffers];
 }
@@ -490,7 +499,7 @@ export const renderDataWorker = {
         let result;
         let transfer = [];
         if (operation === "default-avatar") {
-            result = await workerState.playerModelLoader.buildStaticModel();
+            result = [await workerState.playerModelLoader.buildStaticModelFromEquipment("default")];
         } else if (operation === "ground-item") {
             const loader = workerState.objTypeLoader;
             const obj = await loader?.load(payload.id);
@@ -498,11 +507,12 @@ export const renderDataWorker = {
             const model = form && await workerState.objModelLoader.getModel(form);
             signal.throwIfAborted();
             if (model) {
-                const {geometry, opaqueEnd, textureIds} = buildGroundItemGeometry(model, transparentTextures);
+                const {geometry, faceBias, opaqueEnd, textureIds} = buildGroundItemGeometry(model, transparentTextures);
                 const {textures, textureScrolls} = await loadMaterials(textureIds);
                 const decoded = decodeActorTextures(textures, payload.textureSize);
-                result = {geometry, opaqueEnd, textures: decoded, textureScrolls};
+                result = {geometry, faceBias, opaqueEnd, textures: decoded, textureScrolls};
                 transfer = [geometry.buffer, ...decoded.flatMap(([, levels]) => levels.map(pixels => pixels.buffer))];
+                if (faceBias) transfer.push(faceBias.buffer);
             }
         } else if (operation === "spot-animation") {
             result = await workerState.gfxCache?.load(payload.id);
@@ -572,6 +582,7 @@ export const renderDataWorker = {
                 for (const plane of source.planes ?? []) transfer.push(plane.heights.buffer);
                 for (const track of locAnimations ?? []) {
                     if (track.packed) transfer.push(track.packed.vertices.buffer);
+                    if (track.packed?.faceBias) transfer.push(track.packed.faceBias.buffer);
                 }
                 for (const map of data.collisionDatas) transfer.push(map.flags.buffer);
                 transfer.push(...layerTransfers(minimapMap));
@@ -710,7 +721,7 @@ export const renderDataWorker = {
             }
             if (key && shouldStore(complete, result)) {
                 const chunks = getSceneChunkCache(state).geometryView(squareId,
-                    result.nativeScenery?.vertices, result.nativeScenery?.indices);
+                    result.nativeScenery?.vertices, result.nativeScenery?.indices, result.nativeScenery?.faceBias);
                 const {reads = [], heightMapTextureData, resident, sceneryKey, ...data} = result;
                 if (source || ordinary) data.heightMapTextureData = heightMapTextureData;
                 if (ordinary) {
@@ -728,8 +739,8 @@ export const renderDataWorker = {
                 reads: [...selectorReads, ...(result.reads ?? [])]});
         } else if (operation === "scenery-animations") {
             result = await mapDataLoader.sceneryAnimations(workerState, payload, payload.locations, signal);
-            transfer = [...new Set(result.flatMap(track => track.geometry
-                ? [track.geometry.vertices.buffer, track.geometry.indices.buffer] : []))];
+            addTrackBuffers(result, transfer);
+            transfer = [...new Set(transfer)];
         } else if (operation === "worn-player" || operation === "npc-model") {
             const { equipment, textureSize } = payload;
 

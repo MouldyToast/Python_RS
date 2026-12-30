@@ -113,7 +113,7 @@ async def observe(route):
         for token, stage in (
             ("void loadNpc(type, entry);", "bindRequested"),
             ("if (model?.skipped) return;", "bindReturned"),
-            ("uploadActor(entry.buffer, geometry, undefined, opaqueEnd, type);", "bindUpload"),
+            ("uploadActor(entry.buffer, frame, type);", "bindUpload"),
         ):
             source = instrument(source, token, f"""
                 if (window.poseProbe?.type === type && window.poseProbe.start !== undefined)
@@ -146,17 +146,15 @@ async def observe(route):
                 }
                 eligibility.selection = {linked: npcs.size, losingNpcs};
             }
-            """ + token)
-        token = "const at = actorPosition(npc, now);"
-        source = instrument(source, token, """
+            """ + token + """
             const ownerProbe = window.poseProbe;
             if (ownerProbe?.crossSquare && ownerProbe.slot === npc.id) {
-                const owner = square.square.join(",");
+                const owner = source.square.join(",");
                 (ownerProbe.owners ??= {})[owner] = true;
                 if (ownerProbe.frame === now) ownerProbe.duplicate = true;
                 ownerProbe.frame = now;
             }
-            """ + token)
+            """)
         token = "npcPoses.queue(actor, npcMesh, name, animation, movementTime, now);"
         source = instrument(source, token, """
             const timing = window.poseProbe;
@@ -178,7 +176,7 @@ async def observe(route):
                     (timing.demands ??= []).push({index, order, at: Math.round(performance.now() - timing.start)});
             }
             """)
-        token = "function draw(now) {"
+        token = "function draw(now, level) {"
         source = instrument(source, token, token + """
             if (window.poseProbe) window.poseProbe.drawStart = performance.now();
             """)
@@ -190,7 +188,7 @@ async def observe(route):
                 if (elapsed < 1200) (probeFrame.draws ??= []).push([Math.round(elapsed), name]);
             }
             """)
-        token = "function drawGroundedPose(layout, start = 0, end = count, painter)"
+        token = "function drawGroundedPose(layout, start = 0, end = count, indices, alpha = false)"
         source = instrument(source, token + " {", "let measuredPhase, measuredBuffer; " + token + """ {
             const culling = window.actorBackFaceCulling ??= {};
             const kind = npcMesh ? "npc" : "player";

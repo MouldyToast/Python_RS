@@ -53,10 +53,30 @@ export class VertexBuffer {
         const words = new Uint32Array(capacity * 3);
         words.set(this.words);
         this.words = words;
+        if (this.faceBias) {
+            const grown = new Int8Array(capacity);
+            grown.set(this.faceBias);
+            this.faceBias = grown;
+        }
         return true;
     }
 
-    addVertex(x, y, z, hsl, alpha, u, v, textureId, reuseVertex = true, priority = 0, priorityIsPacked = false) {
+    // Only scenery with biased faces needs this additional signed attribute.
+    // Keep all three SD words intact, including textured UVs and transparency.
+    append(words, faceBias) {
+        const count = words.length / 3;
+        this.ensureSize(count);
+        this.words.set(words, this.count * 3);
+        if (faceBias) {
+            this.faceBias ??= new Int8Array(this.words.length / 3);
+            this.faceBias.set(faceBias, this.count);
+        } else {
+            this.faceBias?.fill(0, this.count, this.count + count);
+        }
+        this.count += count;
+    }
+
+    addVertex(x, y, z, hsl, alpha, u, v, textureId, reuseVertex = true, priority = 0, priorityIsPacked = false, bias = 0) {
         if (textureId >= 1024) textureId = -1;
         const textured = textureId !== -1;
         if (textured) hsl = (hsl & 127) | ((textureId & 511) << 7);
@@ -66,7 +86,7 @@ export class VertexBuffer {
         priority = priorityIsPacked ? Math.max(0, Math.min(7, priority)) : VertexBuffer.compressPriority(priority);
         const c = ((position(z) << 17) | (alpha << 9) | ((priority & 7) << 6) | (((textureId >> 9) & 1) << 5) | (uPacked >> 6)) >>> 0;
         if (reuseVertex) {
-            let key = vertexHash(a, b, c);
+            let key = vertexHash(a, b, c) ^ bias;
             for (;;) {
                 const cached = this.vertexIndices.get(key);
                 if (cached === undefined) {
@@ -74,12 +94,15 @@ export class VertexBuffer {
                     break;
                 }
                 const k = cached * 3;
-                if (this.words[k] === a && this.words[k + 1] === b && this.words[k + 2] === c) return cached;
+                if (this.words[k] === a && this.words[k + 1] === b && this.words[k + 2] === c &&
+                    (this.faceBias?.[cached] ?? 0) === bias) return cached;
                 key = (key + 1) | 0;
             }
         }
         this.ensureSize(1);
         const index = this.count++;
+        if (bias && !this.faceBias) this.faceBias = new Int8Array(this.words.length / 3);
+        if (this.faceBias) this.faceBias[index] = bias;
         this.words[index * 3] = a;
         this.words[index * 3 + 1] = b;
         this.words[index * 3 + 2] = c;

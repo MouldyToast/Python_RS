@@ -16,6 +16,13 @@ const materials = {underlays: [[0x1234, 8]], overlays: [[0x5678, 9]], components
 const signal = new AbortController().signal;
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+// Check the complete texture including camera faces, then retain the original
+// byte-for-byte regression for the four height planes and actor categories.
+function actorHeightHash(texture) {
+    assert.equal(hash(texture), "202024bf82806585833499c7dc4808a7cf998354350aa34f912f5f421ed659e5");
+    return hash(texture.map((value, i) => i < 4 * 76 * 76 ? value : value & 3));
+}
+
 function terrain(rx, ry) {
     const data = [];
     for (let level = 0; level < 4; level++) {
@@ -78,7 +85,7 @@ test("Stage 2 reference terrain, bridge flags, shared corners, clipping and base
     assert.deepEqual(border.locations,[[1,-1,0,10,1,[3],1,0]]);
     const terrain = square.planes.map(({heights,underlayCorners,overlays,floorIds,renderFlags,shadowCorners}) =>
         [heights,underlayCorners,overlays,floorIds,renderFlags,shadowCorners]);
-    assert.deepEqual([hash(terrain),hash(square.terrainBorder),hash(collision.map(c => c.flags))], [
+    assert.deepEqual([hash(terrain),actorHeightHash(square.terrainBorder),hash(collision.map(c => c.flags))], [
         "6bd9596ecc9296c516f7c245b520f9bd0ef5f24b1526d43bdbf238c932273515",
         "80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8",
         "0ac88365592b02ed135c5aafb509872c786cb64f5eb6aa52185b43437e818ad7",
@@ -137,7 +144,7 @@ test("a failed or cancelled terrain attempt cannot leak into a clean retry", asy
     await assert.rejects(loader.load(state,input,controller.signal),{name:"AbortError"});
     files.getTerrainData = original;
     const retry = await loader.load(state,input,signal);
-    assert.equal(hash(retry.terrainBorder),"80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8");
+    assert.equal(actorHeightHash(retry.terrainBorder),"80a0b13bd5292aec3bfe312fbfa06ea5470d0284c041b54cbd8be96c7d24fda8");
     assert.ok(!("scene" in retry));
 });
 
@@ -292,7 +299,7 @@ async function products(f, square, border, padded) {
     const result = loader.buildGeometry(input,signal,new Set(),padded);
     f.state.mapElementTypeLoader = {async init(){}};
     const minimap = await loadMinimapData(f.state,input,false,signal,padded);
-    return [hash(result),hash(loader.buildHeightMapTexture(input)),hash(minimap)];
+    return [hash(result),actorHeightHash(loader.buildHeightMapTexture(input)),hash(minimap)];
 }
 
 test("Stage 3 terrain, lighting, indexed models, door, roof, pick, height and icon products",async () => {

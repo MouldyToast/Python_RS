@@ -20,8 +20,8 @@ function fixture() {
         renderer: {minimapView: {local: {x: 3200, z: 3200, level: 0}}},
         clientState: {baseX: 3152, baseY: 3152},
         sceneGeometry: {tileHeight: () => 0, worldToScreen: (x, h, y) => [x - 3100, y - 3100]},
-        minimapGeometry: createMinimapGeometry({plane: 0, scale: 1, worldX: center, worldY: center,
-            centerX: 50, centerY: 50, contains: () => true, project: (x, y) => ({x: 50 + x, y: 50 + y})}),
+        minimapGeometry: createMinimapGeometry({level: 0, x: center, z: center}, {zoom: 1, cos16: 65536, sin16: 0},
+            {width: 100, height: 100}, 0, 0, {baseX: 3152, baseY: 3152}),
     };
     const config = new ConfigManager({post() {}});
     config.setConfiguration("groundMarker", "drawOnMinimap", true);
@@ -61,12 +61,13 @@ test("Ground Markers registers, saves Shift-right-click tiles and draws through 
     const renderer = {clip() {}, drawPolyline: (points, width) => calls.push([points, width]), drawPolygon() {}};
     const overlay = new WidgetsOverlay({}, {}, renderer, {}, {}, client);
     const overlays = plugins.widgetOverlays();
+    overlays[1].strokes = {renderer, add: (points, color) => calls.push([points, color]), flush() {}};
     const options = {clip: {}, clampOverlayRect: rect => rect};
     overlay.drawWidgetOverlays(overlays, "below", options);
     overlay.drawWidgetOverlays(overlays, "above", options);
     assert.deepEqual(calls, [
         [[[100, 100], [101, 100], [101, 101], [100, 101]], 2],
-        [[[48, 52], [48, 48], [52, 48], [52, 52]], 1],
+        [[[48, 52], [48, 48], [52, 48], [52, 52]], 0xffffff00],
     ]);
     const orb = {uid: (160 << 16) | 55};
     assert.deepEqual(plugins.transformMenuEntries([], {surface: "widget", widget: orb}).map(row => row.option),
@@ -140,4 +141,60 @@ test("exact-plane sampling keeps native bilinear heights between bridge corners"
     assert.equal(sampleHeightAtExactPlane(square, 3200.5, 3200.5, 1), 2.5);
     assert.equal(sampleHeightAtExactPlane(square, 3201, 3201, 1), 4);
     assert.equal(sampleHeightAtExactPlane(square, 3201, 3201, 0), 0);
+});
+
+test("minimap projects each deck corner on its own plane and drops replaced templates and off-scene roots", async () => {
+    const {client, plugin} = fixture();
+    const template = (400 << 14) | (400 << 3) | (1 << 1);
+    const view = {id: 7, baseX: 6400, baseY: 32, sizeX: 8, sizeY: 8, level: 1,
+        mapRegions: [12850], templateChunks: [[], [[template]]]};
+    client.worldViewManager = {getWorldView: () => view};
+    await plugin.start();
+    plugin.transformMenuEntries([{option: "Walk here", tile: {x: 6400, y: 32, worldViewId: 7}}],
+        {surface: "world", shiftKey: true})[0].onClick();
+    assert.equal(plugin.getPoints(12850)[0].regionX, 7);
+    const calls = [], renderer = {};
+    const overlay = plugin.widgetOverlays()[1];
+    overlay.strokes = {renderer, add: points => calls.push(points), flush() {}};
+    const deck = {view, level: 1, project: (x, y) => ({x: 3200 + y - 32, z: 3201 - (x - 6400)})};
+    const decks = new Map([[7, deck]]);
+    client.minimapGeometry = createMinimapGeometry({level: 0, x: 3200.5, z: 3200.5, decks},
+        {zoom: 0.5, cos16: 65536, sin16: 0}, {width: 152, height: 152}, 0, 0, {baseX: 3103, baseY: 3152});
+    overlay.draw({renderer});
+    assert.deepEqual(calls, [[[75, 75], [77, 75], [77, 77], [75, 77]]]);
+    deck.hidden = true;
+    overlay.draw({renderer});
+    assert.equal(calls.length, 1);
+    assert.equal(plugin.getPoints(12850).length, 1);
+    deck.hidden = false;
+    overlay.draw({renderer});
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], calls[0]);
+    deck.level = 0;
+    overlay.draw({renderer});
+    deck.level = 1;
+    deck.view = {...view, templateChunks: [[], [[-1]]]};
+    overlay.draw({renderer});
+    decks.clear();
+    overlay.draw({renderer});
+    assert.equal(calls.length, 2);
+    await plugin.stop();
+});
+
+test("minimap marker requires all corners strictly inside the zoom-adjusted radius", async () => {
+    const {client, plugin} = fixture();
+    await plugin.start();
+    const overlay = plugin.widgetOverlays()[1];
+    const calls = [], renderer = {};
+    overlay.strokes = {renderer, add: points => calls.push(points), flush() {}};
+    for (const zoom of [2, 4, 8]) {
+        const r = 80 / zoom;
+        client.minimapGeometry = createMinimapGeometry({level: 0, x: 3200, z: 3200},
+            {zoom: zoom / 4, cos16: 65536, sin16: 0}, {width: 152, height: 152}, 0, 0, client.clientState);
+        plugin.points = [1, 2].map(n => ({worldPoint: {x: 3200 + r - n, y: 3200, plane: 0}}));
+        overlay.draw({renderer});
+        assert.equal(calls.length, 1);
+        assert.equal(calls.pop()[0][0], 156 - 2 * zoom);
+    }
+    await plugin.stop();
 });

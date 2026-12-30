@@ -2,10 +2,6 @@ import { LoadingMessageOverlay } from "./LoadingMessageOverlay.js";
 import { getUiRenderMetrics, widgetPoint } from "../UiScale.js";
 // Widget overlay lifecycle adapted from TSPS. See web/LICENSE-cache-model-reader.
 import { getPerformancePolicy } from "../../game/performance/PerformancePolicy.js";
-import { hintArrow } from "../../game/HintArrow.js";
-import {
-    MINIMAP_DOTS_MS, MINIMAP_REFRESH_MS, minimapSignature, minimapDotsSignature,
-} from "../../widgets/gl/minimapSignature.js";
 import { MinimapRenderer } from "../../widgets/gl/MinimapRenderer.js";
 import { renderWidgetTreeGL } from "../../widgets/gl/widgetsGl/renderWidgetTree.js";
 import { CHATBOX_GROUP_ID, CHATBOX_INPUT_UID, CHATBOX_PANE, PM_CHAT_PANE } from "../../widgets/gl/chatbox.js";
@@ -80,7 +76,6 @@ export class WidgetsOverlay {
             this.client.minimapGeometry = undefined;
             cancelAnimationFrame(this.frame);
             clearTimeout(this.drawTimer);
-            clearTimeout(this.minimapTimer);
             this.frame = undefined;
             this.hitRects = [];
         }
@@ -91,37 +86,28 @@ export class WidgetsOverlay {
         this.scheduleDraw();
     };
 
-    requestMinimapRender = (force = false) => {
+    requestMinimapRender = reason => {
         const manager = this.client.widgetManager;
-        if (!manager?.minimapWidget && !manager?.compassWidget) return;
-        if (force) manager.invalidateWidgetRect(manager.minimapWidget);
-        this.scheduleDraw();
+        if (this.canvas.hidden || !manager?.minimapWidget && !manager?.compassWidget) return;
+        const widget = manager.minimapWidget;
+        if (widget && !manager.isEffectivelyHidden(widget.uid) && manager.isMinimapMapVisible()) {
+            manager.invalidateWidgetRect(widget);
+        } else {
+            this.minimap.clickGeometry = this.client.minimapGeometry = undefined;
+        }
+        if (reason === "frame") {
+            // The scene has just finished. Present its widgets in the same
+            // browser frame, including any queued input or asset notifications.
+            cancelAnimationFrame(this.frame);
+            clearTimeout(this.drawTimer);
+            this.draw();
+        } else this.scheduleDraw();
     };
 
     scheduleDraw = () => {
         clearTimeout(this.drawTimer);
         if (!this.canvas.hidden && this.frame === undefined) this.frame = requestAnimationFrame(this.draw);
     };
-
-    updateMinimap(manager, now) {
-        clearTimeout(this.minimapTimer);
-        const view = this.client.renderer?.minimapView;
-        const maps = view?.maps;
-        const previous = this.minimapMaps;
-        this.minimapMaps = maps;
-        if (!view) return;
-        if (!previous || maps.length !== previous.length || maps.some((map, i) => map !== previous[i])) {
-            manager.invalidateWidgetRect(manager.minimapWidget);
-        }
-        manager.updateCompassAngle(this.client.renderer.getCameraAngles().yaw);
-        const activeHint = hintArrow.type !== 0;
-        const deadline = manager.updateMinimap(minimapSignature(this.client, view), now,
-            MINIMAP_REFRESH_MS, minimapDotsSignature(view), MINIMAP_DOTS_MS);
-        if (Number.isFinite(deadline)) {
-            const refreshAt = activeHint ? Math.min(deadline, (Math.floor(now / 200) + 1) * 200) : deadline;
-            this.minimapTimer = setTimeout(this.requestMinimapRender, Math.max(1, refreshAt - now));
-        }
-    }
 
     drawWidgetOverlays(overlays, phase, options, damage = options.clip) {
         for (const overlay of overlays ?? []) {
@@ -143,8 +129,21 @@ export class WidgetsOverlay {
         };
     }
 
+    // Perspective allows corners up to 80 pixels from the widget centre,
+    // including outside its sprite. Clear the previous outline as well.
+    widgetDamage(hit, options) {
+        if (hit.widget.contentType !== 1338) return hit;
+        const radius = Math.max(0, ...(options.overlays ?? []).map(o => o.minimapRadius ?? 0));
+        if (!radius) return hit;
+        const x = hit.x + (hit.widget.width >> 1), y = hit.y + (hit.widget.height >> 1);
+        return {x0: Math.max(0, Math.min(hit.x0, x - radius)), y0: Math.max(0, Math.min(hit.y0, y - radius)),
+            x1: Math.min(options.clip.x1, Math.max(hit.x1, x + radius + 1)),
+            y1: Math.min(options.clip.y1, Math.max(hit.y1, y + radius + 1))};
+    }
+
     redrawDirtyRects(manager, options, renderWidth, renderHeight) {
-        const dirtyRects = [...this.hitRects.filter(hit => manager.preciseDirtyWidgets.has(hit.widget)),
+        const dirtyRects = [...this.hitRects.filter(hit => manager.preciseDirtyWidgets.has(hit.widget))
+            .map(hit => this.widgetDamage(hit, options)),
             ...(options.overlayDamage ?? [])];
         for (const {x0, y0, x1, y1} of dirtyRects) {
             const damage = {x0, y0, x1, y1};
@@ -236,7 +235,7 @@ export class WidgetsOverlay {
         const pointer = this.client.widgetPointer;
         const mouse = pointer ? ((pointer.x | 0) << 16) | (pointer.y | 0) : undefined;
         const changed = this.presentedRoot !== root || mouse !== this.lastDrawMouse;
-        const urgent = changed || manager.isAnyRootDirty();
+        const urgent = changed || manager.isAnyRootDirty() || manager.preciseDirtyWidgets.has(manager.minimapWidget);
         const remaining = hudMaxHz > 0 ? 1000 / hudMaxHz - (now - (this.lastDrawAt ?? -Infinity)) : 0;
         if (!urgent && remaining > 0) {
             // Input uses WidgetInputController's persistent hit regions while drawing waits.
@@ -252,7 +251,7 @@ export class WidgetsOverlay {
         if (this.renderCanvas.height !== bufferHeight) this.renderCanvas.height = bufferHeight;
         manager.validateAllLayouts();
         if (this.textures.warmPendingSprites?.(2)) manager.invalidateWidgetRect(manager.minimapWidget);
-        this.updateMinimap(manager, now);
+        if (this.client.renderer?.minimapView) manager.updateCompassAngle(this.client.renderer.getCameraAngles().yaw);
         if (manager.childRebuilds.size) {
             manager.flushChildRebuilds(new Map(this.hitRects.map(hit => [hit.widget, hit])));
         }
@@ -292,7 +291,7 @@ export class WidgetsOverlay {
             const pending = new Set(manager.dirtyRoots);
             for (const hit of this.hitRects) {
                 const w = hit.widget;
-                if (manager.preciseDirtyWidgets.has(w)) include(hit);
+                if (manager.preciseDirtyWidgets.has(w)) include(this.widgetDamage(hit, options));
                 if (!pending.has(w.rootIndex) || manager.rootWidgets[w.rootIndex] !== w ||
                     w.type !== 0 || manager.isEffectivelyHidden(w.uid)) continue;
                 const origin = manager.getWidgetOffset(w);

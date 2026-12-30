@@ -87,6 +87,33 @@ class ConstructionPackets(MapTestCase):
         for _ in range(count):
             self.bus.publish_unbound("player_tick", session=self.player)
 
+    def test_big_tree_keyboard_released_once_on_each_exit(self):
+        self.room.kind = "GARDEN"
+        player = self.player
+        for action in ("close", "walk", "replace", "leave", "select"):
+            with self.subTest(action=action):
+                active = player.poh_active
+                self.click(15362)
+                self.assertEqual(player.ui.keyboard_owners, {458})
+                self.pick(458, 2, 0)  # Invalid option must leave the menu in control.
+                self.assertEqual(player.open_modal_ifaces, [458])
+                player.packet_writer.reset_mock()
+                if action == "close":
+                    self.send(client_encoders.close_modal())
+                elif action == "walk":
+                    self.send(encode_game_click(MoveGameClick(3214, 3212, 0)))
+                elif action == "replace":
+                    ui_api.if_open_main_modal(player, 212)
+                elif action == "leave":
+                    self.plugin._release_house(player, active)
+                    player.poh_active = active
+                else:
+                    self.pick(458, 2, 1)
+                self.assertFalse(player.ui.keyboard_owners)
+                self.send(client_encoders.close_modal())
+                output = [c.kwargs["context"] for c in player.packet_writer.send_raw.call_args_list]
+                self.assertEqual(output.count("CS2_2158"), 1)
+
     def test_build_progress_is_separate_from_production_timing(self):
         self.room.kind = "FORMAL_GARDEN"
         self.click(15375)

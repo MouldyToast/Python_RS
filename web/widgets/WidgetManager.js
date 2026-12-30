@@ -94,9 +94,8 @@ export class WidgetManager {
         this.dirtyRoots = new Set();
         this.globalDirty = true;
         this.minimapState = 0;
-        this.minimapWidget = this.compassWidget = undefined;
+        this.viewportWidget = this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets = new Set();
-        this.lastMinimapWidget = undefined;
     }
 
     setHidden(widget, hidden) {
@@ -131,25 +130,8 @@ export class WidgetManager {
         this.invalidateWidgetRect(widget);
     }
 
-    updateMinimap(signature, nowMs, refreshMs, dots, dotsMs) {
-        const widget = this.minimapWidget;
-        if (!widget || !this.isMinimapMapVisible() || this.isEffectivelyHidden(widget.uid)) {
-            this.lastMinimapWidget = undefined;
-            return Infinity;
-        }
-        if (widget === this.lastMinimapWidget && signature === this.lastMinimapSignature) {
-            const deadline = this.lastMinimapRedrawMs + (dots === this.lastMinimapDots ? refreshMs : dotsMs);
-            if (nowMs < deadline) return deadline;
-        }
-        this.lastMinimapSignature = signature;
-        this.lastMinimapDots = dots;
-        this.lastMinimapWidget = widget;
-        this.lastMinimapRedrawMs = nowMs;
-        this.invalidateWidgetRect(widget);
-        return nowMs + refreshMs;
-    }
-
     async setRootInterface(groupId, runOnLoad = true, transfers) {
+        const previous = [...this.groups.keys()];
         const retained = new Map();
         const dimensions = new Map();
         const keep = (target, parent) => {
@@ -173,7 +155,7 @@ export class WidgetManager {
         this.rootInterface = groupId;
         this.timerWidgetPaths = undefined;
         this.root = undefined;
-        this.minimapWidget = this.compassWidget = undefined;
+        this.viewportWidget = this.minimapWidget = this.compassWidget = undefined;
         this.preciseDirtyWidgets.clear();
         this.pendingInterfaceOpens.clear();
         this.interfaceParents.clear();
@@ -198,7 +180,8 @@ export class WidgetManager {
         if (this.rootRequest !== rootRequest || !instance) return;
         this.root = instance;
         for (const widget of instance.widgets.values()) {
-            if (widget.contentType === 1338) this.minimapWidget = widget;
+            if (widget.contentType === 1337) this.viewportWidget = widget;
+            else if (widget.contentType === 1338) this.minimapWidget = widget;
             else if (widget.contentType === 1339) this.compassWidget = widget;
         }
         instance.runOnLoad = runOnLoad;
@@ -222,6 +205,10 @@ export class WidgetManager {
         }
         if (this.rootRequest !== rootRequest) return;
         if (retained.size) await this.triggerOnSubChange();
+        for (const id of previous) {
+            if (this.rootRequest !== rootRequest) return;
+            if (!this.groups.has(id)) await this.onInterfaceClose?.(id);
+        }
         if (this.rootRequest !== rootRequest) return;
         return instance;
     }

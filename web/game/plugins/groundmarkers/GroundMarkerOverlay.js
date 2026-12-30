@@ -1,4 +1,5 @@
 // Adapted from TSPS 88c79235cd. See web/runelite/LICENSE-TSPS.
+import { MinimapStrokes } from "./MinimapStroke.js";
 import { drawWrappedTextGL, measureParagraphWidth } from "../../../widgets/components/TextRenderer.js";
 function argbToRgba(color) {
     return [
@@ -161,72 +162,51 @@ export class GroundMarkerOverlay {
     }
 }
 export class GroundMarkerMinimapOverlay {
-    plugin;
-    frame;
-    geometry;
-    constructor(plugin){
+    constructor(plugin) {
         this.plugin = plugin;
     }
+
+    // The minimap paint owns movement damage. Project after widget 1338 has
+    // supplied this frame's focus, including on partial redraws.
     signature() {
-        this.geometry = this.plugin.getClient().minimapGeometry;
-        this.frame = this.build();
-        return this.frame.signature;
-    }
-    draw(context) {
-        const frame = this.geometry === this.plugin.getClient().minimapGeometry
-            ? this.frame ?? this.build() : this.build();
-        this.frame = undefined;
-        return drawFrame(context, frame);
-    }
-    build() {
-        const frame = {
-            shapes: [],
-            texts: [],
-            signature: ""
-        };
         const plugin = this.plugin;
-        if (!plugin.config.drawTileOnMinimmap()) return frame;
-        const minimap = plugin.getClient().minimapGeometry;
-        const markers = markersOnPlane(plugin);
-        if (!minimap || markers.length === 0) return frame;
-        if (performance.now() - minimap.drawnAt >= 500 || minimap.plane !== plugin.playerPlane()) return frame;
-        const width = Math.max(1, minimap.scale);
-        for (const marker of markers){
-            const { x, y } = marker.worldPoint;
-            const corners = [
-                [
-                    x,
-                    y
-                ],
-                [
-                    x,
-                    y + 1
-                ],
-                [
-                    x + 1,
-                    y + 1
-                ],
-                [
-                    x + 1,
-                    y
-                ]
-            ];
-            const poly = [];
-            for (const [cx, cy] of corners){
-                const p = minimap.worldToMinimap(cx, cy);
-                if (!p) break;
-                poly.push([
-                    p[0],
-                    p[1]
-                ]);
+        return plugin.isStarted() && plugin.isLoggedIn() && plugin.config.drawTileOnMinimmap()
+            ? plugin.points : undefined;
+    }
+
+    get minimapRadius() {
+        return this.signature() ? 85 : 0;
+    }
+
+    draw(context) {
+        const plugin = this.plugin;
+        const map = plugin.getClient().minimapGeometry;
+        const points = this.signature();
+        if (!map || !points) return [];
+        const renderer = context.renderer;
+        const project = (markers, deck) => {
+            for (const marker of markers) {
+                const {x, y, plane} = marker.worldPoint;
+                if (plane !== (deck?.level ?? map.level)) continue;
+                if (deck) {
+                    const v = deck.view;
+                    if (x < v.baseX || y < v.baseY || x >= v.baseX + v.sizeX || y >= v.baseY + v.sizeY) continue;
+                } else if (!map.inScene(x, y)) continue;
+                const a = map.worldToMinimap(x, y, deck);
+                if (!a) continue;
+                const b = map.worldToMinimap(x, y + 1, deck);
+                const c = map.worldToMinimap(x + 1, y + 1, deck);
+                const d = map.worldToMinimap(x + 1, y, deck);
+                if (!b || !c || !d) continue;
+                if (this.strokes?.renderer !== renderer) this.strokes = new MinimapStrokes(renderer);
+                this.strokes.add([a, b, c, d], tileColor(plugin, marker));
             }
-            if (poly.length === 4) frame.shapes.push({
-                points: poly,
-                stroke: argbToRgba(tileColor(plugin, marker)),
-                width
-            });
+        };
+        project(points);
+        for (const deck of map.decks?.values() ?? []) {
+            if (!deck.hidden) project(plugin.pointsForDeck(deck.view), deck);
         }
-        frame.signature = frameSignature(frame);
-        return frame;
+        this.strokes?.flush();
+        return [];
     }
 }

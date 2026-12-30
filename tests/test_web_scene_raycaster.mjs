@@ -1,3 +1,4 @@
+import { CameraViewport } from "../web/game/CameraViewport.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SceneRaycaster } from "../web/game/scene/SceneRaycaster.js";
@@ -45,7 +46,7 @@ function model(x = -64, z = 0, hidden = false) {
 }
 
 test("screenToRay projects into world space without moving the renderer camera", () => {
-    const view = cameraView({yaw: 0, pitch: 0, distance: 25}, [1, 2, 3], 2);
+    const view = cameraView({yaw: 0, pitch: 0, distance: 25}, [1, 2, 3], new CameraViewport().shape(668, 334));
     const host = {
         canvas: {getBoundingClientRect: () => ({left: 10, top: 20, width: 200, height: 100})},
         interactionView: {view, baseX: 6400, baseZ: 64},
@@ -157,6 +158,24 @@ test("interaction plane uses the crossed tile, bridge surface and raw player pla
     square.bridgeSurfaceFlags[0][tile] = 1;
     square.interactionPlane = 1;
     assert.deepEqual(await hits(options), [[2, 1]]);
+});
+
+test("instance and packed scenery do not share pick meshes for the same animation frame", async () => {
+    const loc = {id: 1, isInteractive: 1, seqId: 13336};
+    const calls = [];
+    const {picker, square} = pickerFor(sourceScene([[1, 36, 38, 10, 0]]), {1: loc},
+        async (type, shape, rotation, seq, frame, contour, {fractional}) => {
+            calls.push(fractional);
+            return model();
+        });
+    const ray = {eye: [3236.5, -1, 3238], direction: [0, 0, 1], near: 0.25, far: 1};
+    await picker.raycast(ray, options);
+    square.instanceLocs = new Map([["36,38,0,1,10", {
+        groundY: -1.5, parts: [[36 * 128 + 64, 38 * 128 + 64, 0]],
+    }]]);
+    await picker.raycast(ray, options);
+    await picker.raycast(ray, options);
+    assert.deepEqual(calls, [false, true]);
 });
 
 test("instance picking uses the rendered origin and roof cutoff for a bridge loc", async () => {

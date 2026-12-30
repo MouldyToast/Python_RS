@@ -39,19 +39,3 @@ export function getPainterIndices(geometry, matrix, heading) {
     Object.assign(geometry, {x, y, z, indices});
     return indices;
 }
-
-export function drawNpcPriorityPass(gl, count) {
-    gl.enable(gl.BLEND);
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    try {
-        gl.depthMask(false);
-        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
-        gl.depthMask(true);
-        gl.colorMask(false, false, false, false);
-        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
-    } finally {
-        gl.colorMask(true, true, true, true);
-        gl.depthMask(true);
-        gl.disable(gl.BLEND);
-    }
-}

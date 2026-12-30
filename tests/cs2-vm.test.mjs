@@ -64,6 +64,21 @@ test("empty arrays keep their value type and reserved capacity stays outside the
     }
 });
 
+test("menu_new array resize clears discarded entries and respects the CS2 size limit", () => {
+    const vm = fixture();
+    const resize = script(1, [OLOAD, ILOAD, Opcodes.ARRAY_RESIZE, RETURN], [0, 0, 0, 0],
+        {localObjCount: 1, localIntCount: 1});
+    vm.run(script(2, [ICONST, ICONST, ICONST, ARRAY_NEW, RETURN], [115, 2, 2, 0, 0]));
+    const array = vm.popString();
+    array.setAt(0, "keep");
+    array.setAt(1, "drop");
+    vm.run(resize, [1], [array]);
+    assert.throws(() => array.getObject(1), /Invalid CS2 array index/);
+    vm.run(resize, [3], [array]);
+    assert.deepEqual(array.values, ["keep", "", ""]);
+    for (const length of [-1, 5001]) assert.throws(() => vm.run(resize, [length], [array]), /Invalid CS2 array length/);
+});
+
 test("enum keys, paired sort, range fill and counting share the same CS2 arrays", () => {
     const vm = fixture({getEnumOverride: id => id === 10 ? {keys: [4, 2, 4, 1]} : undefined});
     vm.run(script(1, [

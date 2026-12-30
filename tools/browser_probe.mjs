@@ -172,7 +172,7 @@ export class PageProbe extends Metrics {
             retainedBytes: [...m.retainedScenery].reduce((sum, key) => sum + (m.terrain.get(key)?.bytes ?? 0), 0),
             missing: grid.required.filter(k => m.invalidMapIds.has(k))});
     }
-    draw(m, ready, held, masked, instance, plane, controls, position) {
+    draw(m, ready, held, masked, instance, plane, controls, position, zoom) {
         this.frameState = held ? "held" : masked ? "masked" : "draw";
         if (held || masked || !ready || document.hidden) return;
         if (instance) {
@@ -195,7 +195,7 @@ export class PageProbe extends Metrics {
         }
         if (m.gridTransitionPending || !grid.required.every(present)) return;
         grid.done = true;
-        this.event("viewDraw", {id: grid.id, plane, ...controls.getCameraAngles(), zoom: controls.orbit.distance,
+        this.event("viewDraw", {id: grid.id, plane, ...controls.getCameraAngles(), zoom,
             resolutionScale: m.client.mobileEffectiveResolutionScale,
             residentBytes: m.terrainBytes, meshes: m.terrain.size, sources: m.recentSquares.size});
     }

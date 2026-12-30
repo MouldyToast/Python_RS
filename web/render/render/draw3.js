@@ -26,7 +26,7 @@ export class GroundItemMeshes {
                 const layer = this.assignMaterial(texture);
                 model.geometry[i] = layer === undefined ? -1 : layer + material - texture;
             }
-            entry.mesh = {buffer: this.upload(model.geometry), opaqueEnd: model.opaqueEnd, count: model.geometry.length};
+            entry.mesh = {buffer: this.upload(model.geometry, model.faceBias), opaqueEnd: model.opaqueEnd, count: model.geometry.length};
             this.scheduleDraw();
         } catch (error) {
             if (current()) {

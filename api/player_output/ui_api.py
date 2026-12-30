@@ -7,12 +7,13 @@ from engine.game.player_queue import clear_timer, has_action, is_delayed, queue_
 
 from net.protocol import encode_if_open_sub, encode_if_set_events, encode_varp
 from net.interface_codecs import pack_combined
-from api.config.refs import FRAME_TARGETS, client_scripts, components, varbits, varps
+from api.config.refs import FRAME_TARGETS, client_scripts, components, interfaces, varbits, varps
 from api.player_output.output import _flush_varps, _send as _send_now
 
 logger = logging.getLogger("rsprox.ui")
 
 __all__ = [
+    "claim_keyboard", "release_keyboard",
     "InputDialog", "cancel_input_dialog", "resume_input",
     "clear_main_input", "count_dialog", "held_item_reply", "held_count_dialog", "open_input_overlay", "confirm_overlay",
     "mes", "meslayer_close", "run_client_script", "start_buff_timers", "interface_inv_init", "shop_main_init",
@@ -129,6 +130,15 @@ def _runclientscript(session, script_id, *args):
               f"CS2_{script_id}")
 
 
+# These cache onLoad listeners always call chatdefault_stopinput. Conditional
+# menus and searches claim separately when their shortcut mode is enabled.
+_KEYBOARD_ON_LOAD = frozenset((
+    interfaces.bugreport, interfaces.canoe_map_dougne, interfaces.canoe_map_lum,
+    interfaces.fossil_mushtrees, interfaces.number_pad, interfaces.pendant_of_ates,
+    interfaces.sailing_menu, interfaces.tutorial_displayname,
+))
+
+
 def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None, busy=False):
     if (dest_if, dest_child) == components.chatbox_chatmodal:
         _clear_chat_input(session)
@@ -136,6 +146,10 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None,
             _claim_busy(session)
         if getattr(session, "ui", None) is not None:
             session.ui.open_modal(sub_if, dest_if, dest_child)
+    if (dest_if, dest_child) in (MAINMODAL, FLOATER):
+        nexus = sub_if == interfaces.telenexus_teleport and current_toplevel(session) != interfaces.toplevel_osm
+        if sub_if in _KEYBOARD_ON_LOAD or nexus:
+            claim_keyboard(session, sub_if)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     if send is None:
         send = partial(_send_now, session)
@@ -144,6 +158,27 @@ def _open_sub(session, sub_if, dest_if, dest_child, sub_type, ctx, *, send=None,
 
 
 MAIN_MODAL_SETUP = "main_modal_setup"
+
+
+def claim_keyboard(session, interface_id):
+    """Pair a cache chatdefault_stopinput with the lifetime of its interface."""
+    session.ui.keyboard_owners.add(interface_id)
+
+
+def release_keyboard(session, interface_id):
+    ui = session.ui
+    if interface_id not in ui.keyboard_owners:
+        return
+    ui.keyboard_owners.remove(interface_id)
+    if not ui.keyboard_owners:
+        _restore_chat_input(session)
+
+
+def _restore_chat_input(session):
+    ui = session.ui
+    ui.chat_restore_pending = getattr(session, "pending_input", None) is not None
+    if not ui.chat_restore_pending and not ui.keyboard_owners and getattr(session, "logged_in", True):
+        _runclientscript(session, client_scripts.chatdefault_restoreinput)
 
 
 def clear_main_input(session):
@@ -160,9 +195,15 @@ def clear_main_input(session):
     for inv_id in tuple(getattr(session, "main_modal_inventories", ())):
         hide_modal_inventory(session, inv_id)
     cleanup = getattr(session, "main_modal_cleanup", None)
-    if cleanup is not None:
-        session.main_modal_cleanup = None
-        cleanup(session)
+    mounted = getattr(session, "open_modal_ifaces", None)
+    try:
+        if cleanup is not None:
+            session.main_modal_cleanup = None
+            cleanup(session)
+    finally:
+        if mounted and ui is not None and getattr(ui, "keyboard_owners", None):
+            for interface in mounted:
+                release_keyboard(session, interface)
 
 
 def _close_sub(session, dest_if, dest_child, ctx):
@@ -179,14 +220,15 @@ def _close_sub(session, dest_if, dest_child, ctx):
         _clear_chat_input(session)
     dest_if, dest_child = translate_target(session, dest_if, dest_child)
     ui = getattr(session, "ui", None)
-    if ui is not None:
-        ui.close_at_target(pack_combined(dest_if, dest_child))
+    closed = ui.close_at_target(pack_combined(dest_if, dest_child)) if ui is not None else None
     _cancel_overlay_reply(session, target)
     _send_now(session, *interface_output.close_sub(dest_if, dest_child),
               f"IF_CLOSESUB({ctx} -> {dest_if}:{dest_child})")
 
     if target == FLOATER:
         clear_floater(session)
+        if closed is not None:
+            release_keyboard(session, closed)
 
 
 def _set_text(session, comp, text):
@@ -287,11 +329,13 @@ def if_open_main_side_pair(session, main_if, side_if,
 
 def if_open_main_modal(session, interface_id, colour=-1, transparency=-1,
                        defer_background=False, *, data=None, configure=None, on_close=None,
-                       busy=False, deferred_busy_if=None, inventory=None):
+                       busy=False, deferred_busy_if=None, inventory=None, keyboard=False):
     if not defer_background:
         _runclientscript(session, CS2_MAINMODAL_OPEN, colour, transparency)
     _open_modals(session, interface_id, data=data, on_close=on_close, inventory=inventory)
     opened = session.open_modal_ifaces
+    if keyboard:
+        claim_keyboard(session, interface_id)
     if busy:
         _claim_busy(session, MAINMODAL)
     elif deferred_busy_if is not None:
@@ -440,6 +484,9 @@ class InputDialog:
             if_close_sub(session, self.target)
         elif cancelled:
             _send_now(session, *interface_output.trigger_on_dialog_abort(), "abort input dialog")
+        ui = getattr(session, "ui", None)
+        if getattr(ui, "chat_restore_pending", False):
+            _restore_chat_input(session)
         return True
 
     def __call__(self, value):

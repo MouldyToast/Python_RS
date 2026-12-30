@@ -1,13 +1,18 @@
 export function mapGeometrySources(data) {
     const sources = [];
-    function add(vertices, indices) {
+    function add(vertices, indices, faceBias) {
         if (!vertices?.byteLength || !indices?.byteLength) return;
-        sources.push({data: vertices, index: false}, {data: indices, index: true});
+        sources.push({data: vertices, faceBias, index: false}, {data: indices, index: true});
     }
     add(data.terrainVertices, data.indices);
-    add(data.doors?.nativeScenery?.vertices, data.doors?.nativeScenery?.indices);
-    add(data.nativeScenery?.vertices, data.nativeScenery?.indices);
+    for (const mesh of [data.doors?.nativeScenery, data.nativeScenery]) {
+        if (mesh) add(mesh.vertices, mesh.indices, mesh.faceBias);
+    }
     return sources;
+}
+
+export function uploadBytes(source) {
+    return source.data.byteLength + (source.faceBias?.byteLength ?? 0);
 }
 
 export class MapGeometryUpload {
@@ -36,11 +41,14 @@ export class MapGeometryUpload {
                 buffer = this.create(source);
                 this.buffers.set(source.data, buffer);
             }
-            const size = Math.min(MapGeometryUpload.CHUNK_BYTES, remaining, source.data.byteLength - this.offset);
-            this.write(buffer, new Uint8Array(source.data.buffer, source.data.byteOffset + this.offset, size), this.offset);
+            const tail = this.offset >= source.data.byteLength;
+            const data = tail ? source.faceBias : source.data;
+            const offset = tail ? this.offset - source.data.byteLength : this.offset;
+            const size = Math.min(MapGeometryUpload.CHUNK_BYTES, remaining, data.byteLength - offset);
+            this.write(buffer, new Uint8Array(data.buffer, data.byteOffset + offset, size), this.offset);
             this.offset += size;
             copied += size;
-            if (this.offset === source.data.byteLength) {
+            if (this.offset === uploadBytes(source)) {
                 this.sourceIndex++;
                 this.offset = 0;
             }
@@ -59,7 +67,7 @@ export class MapGeometryUpload {
     }
 
     dispose() {
-        globalThis.sceneProbe?.upload(this.probeData, "abandoned", {bytes: this.sources.slice(0, this.sourceIndex).reduce((n, s) => n + s.data.byteLength, this.offset)});
+        globalThis.sceneProbe?.upload(this.probeData, "abandoned", {bytes: this.sources.slice(0, this.sourceIndex).reduce((n, s) => n + uploadBytes(s), this.offset)});
         for (const buffer of this.buffers.values()) this.release(buffer);
         this.buffers.clear();
         this.sources.length = 0;

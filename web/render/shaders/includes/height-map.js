@@ -49,9 +49,9 @@ float getHeightInterp(vec2 pos, uint plane) {
     return max(h0, h1);
 }
 
-// A tile's surface kind (TileSurface.ts), stored behind the four height layers.
+// Low two bits are the actor surface kind. Higher bits describe the camera triangles.
 int getTileSurface(int x, int z, uint plane) {
-    return heightMapTexel(ivec2(x, z), plane + 4u);
+    return heightMapTexel(ivec2(x, z), plane + 4u) & 3;
 }
 
 // The ground of one tile at offset (0-1 across it), from its corners (SW, SE, NW, NE), as the

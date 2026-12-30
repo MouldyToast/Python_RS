@@ -3,7 +3,6 @@ import test from "node:test";
 
 import { createPlayerRenderer } from "../web/render/player/PlayerRenderer.js";
 import { SkeletalSeq } from "../web/rs/model/skeletal/SkeletalSeq.js";
-import { actorBounds } from "../web/scene.js";
 import { moveActor } from "../web/scene_actor.js";
 
 test("stationary equipment swaps preserve the actor's movement and can clear the appearance", () => {
@@ -25,7 +24,7 @@ const mesh = {
 };
 
 const translatedFrame = {baseId: 1, types: [1], labels: [[0]], transforms: [[0, [16, 0, 0]]]};
-function rendererFixture(poseTexture, {sequences = {}, frame, skeletal} = {}) {
+function rendererFixture({sequences = {}, frame, skeletal} = {}) {
     const requests = new Map();
     const uploads = [];
     const released = [];
@@ -46,10 +45,10 @@ function rendererFixture(poseTexture, {sequences = {}, frame, skeletal} = {}) {
         },
         signal: new AbortController().signal,
         textureSize: 128, defaultPlayer, createBuffer: () => `mesh-${uploads.length}`,
-        uploadActor: (buffer, geometry, labels, opaqueEnd) => uploads.push({ buffer, geometry, labels, opaqueEnd }),
+        uploadActor: (buffer, frame) => uploads.push({buffer, ...frame}),
         transparentTextures: new Set([1]),
         releaseBuffer: buffer => released.push(buffer),
-        assignMaterial: () => 5, uploadMaterials() {}, scheduleDraw() {}, poseTexture,
+        assignMaterial: () => 5, uploadMaterials() {}, scheduleDraw() {},
     });
     function finish(equipment, model = mesh) {
         requests.get(equipment).resolve({ meshes: [model], textures: [[1, []]] });
@@ -82,8 +81,8 @@ test("local and observed players hold the last base through rapid swaps and shar
     await finish("second");
     const equipped = renderer.resolveRenderableAppearance(local);
     assert.equal(renderer.resolveRenderableAppearance(remote), equipped);
-    assert.equal(uploads[1].geometry[8], 5 + 7 / 8);
-    assert.equal(actorBounds(uploads[1].geometry).hasAlpha, false);
+    assert.equal(uploads[1].geometry[8], 5);
+    assert.equal(equipped.faces.hasAlpha, false);
 
     delete local.equipment;
     delete remote.equipment;
@@ -97,16 +96,35 @@ test("local and observed players hold the last base through rapid swaps and shar
     assert.equal(released.length, 2);
 });
 
-test("a streaming frame draws the new rest mesh, then shares a GPU or requested CPU pose", async () => {
+test("crowd idle suppression keeps a sorted rest model and resumes the shared pose", async () => {
+    const {renderer, uploads, finish, released} = rendererFixture({frame: () => translatedFrame});
+    const movementPose = {seqId: 808, frame: 0, frameId: 7 << 16};
+    const [local, observed, target] = [0, 1, 2].map(id => ({id, path: {queue: [], movementPose}}));
+    const actors = [local, observed, target];
+    local.combatTargetPlayerIndex = target.id;
+    renderer.update(local, new Map([[1, observed], [2, target]]));
+    await finish("default");
+    const draw = () => renderer.preparePoses(actors, 0, 500, local);
+    draw();
+    await new Promise(resolve => setImmediate(resolve));
+    const poses = draw();
+    assert.equal(poses.get(local), poses.get(target));
+    assert.equal(poses.get(local).faces.positions[0], -16);
+    assert.equal(poses.get(observed).faces.positions[0], -32);
+    observed.path.active = true;
+    assert.equal(draw().get(observed), poses.get(local));
+    observed.path.active = false;
+    observed.worldViewId = 1;
+    assert.equal(draw().get(observed), poses.get(local));
+    assert.equal(uploads.length, 2);
+    renderer.dispose();
+    assert.deepEqual(released, uploads.map(upload => upload.buffer));
+});
+
+test("a streaming frame draws the new rest mesh, then shares an ordered pose until the replacement loads", async () => {
     const pendingFrames = Promise.withResolvers();
     const requests = [];
-    const submittedRows = [];
     const { renderer, uploads, finish } = rendererFixture({
-        preparePoses(poses) {
-            submittedRows.push([...poses.values()]);
-            return new Map([...poses.keys()].map(key => [key, 0]));
-        },
-    }, {
         sequences: {808: {frameLengths: [10, 10], frameIds: [7 << 16, 8 << 16], frameStep: 1, maxLoops: null}},
         frame(id) { requests.push(id); return pendingFrames.promise; },
     });
@@ -127,35 +145,32 @@ test("a streaming frame draws the new rest mesh, then shares a GPU or requested 
     await new Promise(resolve => setImmediate(resolve));
     const posed = draw(40);
     assert.equal(posed.get(local), posed.get(remote));
-    assert.equal(posed.get(local).buffer, base.buffer);
-    assert.equal(posed.get(local).poseRow, 0);
-    assert.equal(submittedRows.at(-1).length, 1);
-    assert.notEqual(submittedRows.at(-1)[0][2], 0);
-    assert.equal(uploads.length, 1);
+    assert.notEqual(posed.get(local).buffer, base.buffer);
+    assert.notDeepEqual(posed.get(local).faces.positions, base.faces.positions);
+    assert.equal(posed.get(local).faces.hasAlpha, false);
+    assert.equal(uploads.length, 2);
 
     local.equipment = remote.equipment = "second";
     renderer.update(local, players);
-    assert.equal(draw(60).get(local).buffer, base.buffer);
+    assert.equal(draw(60).get(local), posed.get(local));
     await finish("second", { ...mesh, faceSkins: [1] });
     const posedCpu = draw(80);
     assert.equal(posedCpu.get(local), posedCpu.get(remote));
-    assert.equal(posedCpu.get(local).poseRow, undefined);
-    assert.equal(uploads.length, 3); // two rest meshes, one requested CPU pose
+    assert.equal(posedCpu.get(local).faces.hasAlpha, true);
+    assert.equal(uploads.length, 4); // two rest meshes, one shared pose each
     // A client cycle inside the same keyframe reuses the posed geometry.
     assert.equal(draw(100).get(local), posedCpu.get(local));
-    assert.equal(uploads.length, 3);
-    assert.equal(actorBounds(uploads.at(-1).geometry).hasAlpha, true);
+    assert.equal(uploads.length, 4);
+    assert.equal(Math.round(uploads.at(-1).geometry[8] * 2048) & 255, 80);
     assert.deepEqual(requests, [7 << 16]);
     draw(240);
     assert.deepEqual(requests.slice(1), [8 << 16]);
     renderer.dispose();
 });
 
-test("raft helm actions draw cached integer poses while a land action can use GPU labels", async () => {
+test("raft helm and land actions share exact uploaded positions across views", async () => {
     const turn = {baseId: 1, types: [2], labels: [[0]], transforms: [[0, [0, 16, 0]]]};
-    const {renderer, uploads, finish} = rendererFixture({
-        preparePoses: poses => new Map([...poses.keys()].map(key => [key, 0])),
-    }, {frame: () => turn});
+    const {renderer, uploads, finish} = rendererFixture({frame: () => turn});
     const action = {seqId: 13341, frame: 0, frameId: 7 << 16};
     const rider = {id: 0, name: "Rider", onWorldEntity: true, path: {queue: [], actionPose: action}};
     const otherRider = {id: 1, name: "Deck observer", worldViewId: 5, path: {queue: [], actionPose: action}};
@@ -167,14 +182,21 @@ test("raft helm actions draw cached integer poses while a land action can use GP
     await new Promise(resolve => setImmediate(resolve));
     const poses = renderer.preparePoses(actors, 20);
     assert.equal(poses.get(rider), poses.get(otherRider));
-    assert.equal(poses.get(rider).poseRow, undefined);
-    assert.equal(poses.get(land).poseRow, 0);
+    assert.equal(poses.get(land), poses.get(rider));
+    assert.equal(uploads.length, 2);
     const geometry = uploads.find(upload => upload.buffer === poses.get(rider).buffer).geometry;
-    assert.deepEqual([geometry[0], geometry[2]], [-42 / 128, -18 / 128]);
+    // fq.on rotates (-32, 0, -32) by 16 frame units with a float sine and cosine.
+    assert.deepEqual([geometry[0], geometry[2]], [-0.3266407251358032, -0.13529901206493378]);
+    const {positions, corners} = poses.get(rider).faces;
+    for (const [i, vertex] of corners.entries()) {
+        for (let axis = 0; axis < 3; axis++) {
+            assert.equal(geometry[9 * i + axis], positions[3 * vertex + axis] / 128);
+        }
+    }
     assert.equal(renderer.preparePoses(actors, 40).get(rider), poses.get(rider));
     for (const seqId of [13340, 13342, 13343, 13344]) {
         rider.path.actionPose = {...action, seqId};
-        assert.equal(renderer.preparePoses([rider], 60).get(rider).poseRow, undefined);
+        assert.ok(renderer.preparePoses([rider], 60).get(rider).faces);
     }
     renderer.dispose();
 });
@@ -184,11 +206,6 @@ test("skeletal movement samples stream independently and share their CPU geometr
     const pending = Promise.withResolvers();
     const requests = [];
     const { renderer, uploads, finish } = rendererFixture({
-        preparePoses(poses) {
-            assert.equal(poses.size, 0);
-            return new Map();
-        },
-    }, {
         sequences: {200: {skeletalId: id, skeletalDuration: 3, frameStep: 2, maxLoops: 2}},
         skeletal(key) { requests.push(key); return pending.promise; },
     });
@@ -218,7 +235,7 @@ test("skeletal movement samples stream independently and share their CPU geometr
     await new Promise(resolve => setImmediate(resolve));
     const posed = draw(20);
     assert.equal(posed.get(local), posed.get(remote));
-    assert.equal(posed.get(local).poseRow, undefined);
+    assert.equal(posed.get(local).faces.hasAlpha, true);
     assert.notEqual(posed.get(local).buffer, base.buffer);
     const geometry = uploads.at(-1).geometry;
     assert.equal(geometry[0], 0);
@@ -226,7 +243,7 @@ test("skeletal movement samples stream independently and share their CPU geometr
     assert.equal(geometry[2], -40 / 128);
     assert.ok(Math.abs(geometry[9] - (64 + 32 * 128 / 255) / 128) < 1e-6);
     assert.equal(geometry[20], 32 / 128);
-    assert.equal(actorBounds(geometry).hasAlpha, true);
+    assert.ok((Math.round(geometry[8] * 2048) & 255) > 0);
     draw(40);
     assert.equal(draw(60).get(local), posed.get(local)); // loop tail
     draw(80);
@@ -236,7 +253,7 @@ test("skeletal movement samples stream independently and share their CPU geometr
 });
 
 test("action hand models respect delay, cancellation and late base completion for both players", async () => {
-    const { renderer, finish, requests } = rendererFixture(undefined, {sequences: {
+    const { renderer, finish, requests } = rendererFixture({sequences: {
         621: {frameIds: [1], frameLengths: [4], frameStep: 0, maxLoops: null, leftHandItem: 0, rightHandItem: 815},
     }});
     const equipment = "-1,-1,-1,4151,-1,8844,-1,-1,-1,-1,-1,-1";
@@ -282,7 +299,7 @@ test("players with identical gear keep distinct designs during stationary update
 });
 
 test("transformed players animate server actions on the NPC base and ignore hand items", async () => {
-    const { renderer, finish, requests, uploads } = rendererFixture(undefined, {
+    const { renderer, finish, requests, uploads } = rendererFixture({
         sequences: {422: {frameIds: [7 << 16], frameLengths: [5], frameStep: 0, rightHandItem: 815}},
         frame: () => translatedFrame,
     });
@@ -297,6 +314,8 @@ test("transformed players animate server actions on the NPC base and ignore hand
     }
     const posed = draw();
     assert.equal(posed.get(players[0]), posed.get(players[1]));
+    assert.equal(posed.get(players[0]).faces.positions[0], -16);
+    assert.equal(uploads[1].opaqueEnd, undefined);
     assert.notDeepEqual(uploads[0].geometry, uploads[1].geometry);
     assert.deepEqual([...requests.keys()], ["default", "npc-3010"]);
     players[1].npcTransformationId = -1;
@@ -305,7 +324,7 @@ test("transformed players animate server actions on the NPC base and ignore hand
 });
 
 test("ordinary NPC combat poses belong to the attacking instance and expire after playback", async () => {
-    const { renderer, finish, uploads } = rendererFixture(undefined, {
+    const { renderer, finish, uploads } = rendererFixture({
         sequences: {5849: {frameIds: [7 << 16], frameLengths: [5], frameStep: 0, maxLoops: null}},
         frame: () => translatedFrame,
     });
@@ -334,7 +353,7 @@ test("ordinary NPC combat poses belong to the attacking instance and expire afte
 
 test("a masked NPC action waits for the requested movement partner", async () => {
     const pending = Promise.withResolvers();
-    const { renderer, finish, uploads } = rendererFixture(undefined, {
+    const { renderer, finish, uploads } = rendererFixture({
         frame: id => id === (8 << 16) ? pending.promise : translatedFrame,
     });
     const npc = { spawn: {}, modelType: 2790, movementSet: new Map([["idle", 5852]]),

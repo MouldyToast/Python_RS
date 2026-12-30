@@ -1,3 +1,6 @@
+const f32 = Math.fround;
+// rev243 fq.on uses float angles in units of 8 client rotation steps.
+const FLOAT_RADIANS = 8 * f32(0.0030679617);
 const RADIANS = Math.PI * 2 / 256;
 
 const SINE = Int32Array.from({ length: 256 }, (_, i) => Math.sin(i * RADIANS) * 65536);
@@ -24,7 +27,7 @@ export function animationModel(mesh) {
 // The TSPS Model CPU transform backend, using Python_RS's interleaved cache coordinates.
 export function copyAnimated(base, fractionalAnimation = true) {
     const { mesh, vertexLabels, faceLabels } = base;
-    const vertices = mesh.vertices.slice();
+    const vertices = fractionalAnimation ? Float32Array.from(mesh.vertices) : mesh.vertices.slice();
     const faceAlphas = mesh.faceAlphas?.slice() ?? [];
     let faces = mesh.faces;
     const faceOpacities = { ...mesh.faceOpacities };
@@ -87,9 +90,20 @@ export function copyAnimated(base, fractionalAnimation = true) {
             }
             if (type < 0 || type > 3) return;
             let xSum = 0, ySum = 0, zSum = 0, count = 0;
-            const sx = Math.sin(tx * RADIANS), cx = Math.cos(tx * RADIANS);
-            const sy = Math.sin(ty * RADIANS), cy = Math.cos(ty * RADIANS);
-            const sz = Math.sin(tz * RADIANS), cz = Math.cos(tz * RADIANS);
+            // The default GPU flag NO_VERTEX_SNAPPING selects fq.on. Round each
+            // product and sum as in Java, including pivots reused by later groups.
+            if (fractionalAnimation) {
+                tx = f32(tx);
+                ty = f32(ty);
+                tz = f32(tz);
+            }
+            let sx, cx, sy, cy, sz, cz;
+            if (type === 2 && fractionalAnimation) {
+                const rx = f32(tx * FLOAT_RADIANS), ry = f32(ty * FLOAT_RADIANS), rz = f32(tz * FLOAT_RADIANS);
+                if (tx) { sx = f32(Math.sin(rx)); cx = f32(Math.cos(rx)); }
+                if (ty) { sy = f32(Math.sin(ry)); cy = f32(Math.cos(ry)); }
+                if (tz) { sz = f32(Math.sin(rz)); cz = f32(Math.cos(rz)); }
+            }
             for (const label of labels) {
                 for (const vertex of vertexLabels[label] ?? []) {
                     const i = vertex * 3;
@@ -97,6 +111,11 @@ export function copyAnimated(base, fractionalAnimation = true) {
                         xSum += vertices[i];
                         ySum += vertices[i + 1];
                         zSum += vertices[i + 2];
+                        if (fractionalAnimation) {
+                            xSum = f32(xSum);
+                            ySum = f32(ySum);
+                            zSum = f32(zSum);
+                        }
                         count++;
                     } else if (type === 1) {
                         vertices[i] += tx;
@@ -104,28 +123,30 @@ export function copyAnimated(base, fractionalAnimation = true) {
                         vertices[i + 2] += tz;
                     } else {
                         let x = vertices[i] - ox, y = vertices[i + 1] - oy, z = vertices[i + 2] - oz;
-                        if (type === 2) {
-                            if (fractionalAnimation) {
-                                [x, y] = [sz * y + cz * x, cz * y - sz * x];
-                                [y, z] = [cx * y - sx * z, sx * y + cx * z];
-                                [x, z] = [sy * z + cy * x, cy * z - sy * x];
+                        if (fractionalAnimation) {
+                            x = f32(x);
+                            y = f32(y);
+                            z = f32(z);
+                            if (type === 2) {
+                                if (tz) [x, y] = [f32(f32(sz * y) + f32(cz * x)), f32(f32(cz * y) - f32(sz * x))];
+                                if (tx) [y, z] = [f32(f32(cx * y) - f32(sx * z)), f32(f32(sx * y) + f32(cx * z))];
+                                if (ty) [x, z] = [f32(f32(sy * z) + f32(cy * x)), f32(f32(cy * z) - f32(sy * x))];
                             } else {
-                                const sinX = SINE[tx & 255], cosX = COSINE[tx & 255];
-                                const sinY = SINE[ty & 255], cosY = COSINE[ty & 255];
-                                const sinZ = SINE[tz & 255], cosZ = COSINE[tz & 255];
-                                if (tz & 255) [x, y] = [(sinZ * y + cosZ * x) >> 16, (cosZ * y - sinZ * x) >> 16];
-                                if (tx & 255) [y, z] = [(cosX * y - sinX * z) >> 16, (sinX * y + cosX * z) >> 16];
-                                if (ty & 255) [x, z] = [(sinY * z + cosY * x) >> 16, (cosY * z - sinY * x) >> 16];
+                                x = f32(x * tx) / 128;
+                                y = f32(y * ty) / 128;
+                                z = f32(z * tz) / 128;
                             }
+                        } else if (type === 2) {
+                            const sinX = SINE[tx & 255], cosX = COSINE[tx & 255];
+                            const sinY = SINE[ty & 255], cosY = COSINE[ty & 255];
+                            const sinZ = SINE[tz & 255], cosZ = COSINE[tz & 255];
+                            if (tz & 255) [x, y] = [(sinZ * y + cosZ * x) >> 16, (cosZ * y - sinZ * x) >> 16];
+                            if (tx & 255) [y, z] = [(cosX * y - sinX * z) >> 16, (sinX * y + cosX * z) >> 16];
+                            if (ty & 255) [x, z] = [(sinY * z + cosY * x) >> 16, (cosY * z - sinY * x) >> 16];
                         } else {
-                            x *= tx / 128;
-                            y *= ty / 128;
-                            z *= tz / 128;
-                            if (!fractionalAnimation) {
-                                x = Math.trunc(x);
-                                y = Math.trunc(y);
-                                z = Math.trunc(z);
-                            }
+                            x = Math.trunc(x * tx / 128);
+                            y = Math.trunc(y * ty / 128);
+                            z = Math.trunc(z * tz / 128);
                         }
                         vertices[i] = x + ox;
                         vertices[i + 1] = y + oy;
@@ -134,18 +155,19 @@ export function copyAnimated(base, fractionalAnimation = true) {
                 }
             }
             if (type === 0) {
-                ox = tx + (count ? xSum / count : 0);
-                oy = ty + (count ? ySum / count : 0);
-                oz = tz + (count ? zSum / count : 0);
-                if (!fractionalAnimation && count) {
-                    ox = tx + Math.trunc(xSum / count);
-                    oy = ty + Math.trunc(ySum / count);
-                    oz = tz + Math.trunc(zSum / count);
+                const mean = fractionalAnimation ? f32 : Math.trunc;
+                ox = tx + (count ? mean(xSum / count) : 0);
+                oy = ty + (count ? mean(ySum / count) : 0);
+                oz = tz + (count ? mean(zSum / count) : 0);
+                if (fractionalAnimation) {
+                    ox = f32(ox);
+                    oy = f32(oy);
+                    oz = f32(oz);
                 }
             }
         },
         finish() {
-            return { ...mesh, vertices, faces, faceOpacities };
+            return { ...mesh, vertices, faces, faceAlphas, faceOpacities };
         },
     };
 }

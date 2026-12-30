@@ -1,0 +1,25 @@
+# Python_RS documentation
+
+Start with [project instructions](../AGENTS.md) and the row for your task.
+Read the linked plan, relevant reference and controls in full. Plans own open
+work and decisions. References explain the current code. Evidence records
+reproducible observations and the limits of each comparison.
+
+| Requested work | Start here | Implementation and controls |
+|---|---|---|
+| Continue skills or shared execution | [Skills roadmap](plans/Python_RS-Skills-Refactor.md) | [Gameplay comparison rules](../AGENTS.md#gameplay-review-for-every-item-affecting-gameplay) |
+| Review combat, NPCs or equipment | [Combat migration](plans/combat.md) | [Definitions](../data/definitions/README.md), [migration controls](evidence/combat-definitions.md), [boss content](../content/bosses/README.md) |
+| Investigate player or NPC rendering | [Actors](reference/webgl-actors.md) | [Raft helm](evidence/raft-helm.md), [crowds](evidence/webgl-measurements.md#crowded-player-controls), [historical replay](evidence/webgl-crowd-replay.md), [scene plan](plans/webgl-scene.md#stage-1) |
+| Improve rendering or browser performance | [Scene plan](plans/webgl-scene.md) | [Reference controls](evidence/webgl-controls.md), [source traces](reference/webgl-scene.md), [measurements](evidence/webgl-measurements.md), [browser](../web/README.md) |
+| Investigate minimap, camera or steering | [Minimap and camera](reference/minimap-camera.md) | [Raster experiments](evidence/minimap-raster.md), [scene checks](plans/webgl-scene.md#required-comparisons-by-checkpoint) |
+| Implement sailing gameplay | [Sailing plan](plans/sailing.md) | [Catalogues and gameplay](reference/sailing.md), [browser actions](plans/webgl-interfaces.md#sailing-interfaces) |
+| Fix widgets, chat, keyboard or banking | [Interface plan](plans/webgl-interfaces.md) | [Interfaces and input](reference/webgl-interfaces.md) |
+| Investigate houses or private encounters | [House and instance evidence](evidence/houses-and-instances.md) | [Transitions](reference/webgl-scene.md), [scene checks](plans/webgl-scene.md#stage-4) |
+| Upgrade revisions | [Revision upgrade](reference/revision-upgrade.md) | [Source hierarchy](../AGENTS.md#client-and-rendering-references), [cache manifest](../web/game-cache.json) |
+| Run or diagnose the server | [Setup and launch](../README.md) | [Startup, measurements and open checks](evidence/server-startup.md) |
+
+Use the verified RuneLite client for behaviour, the enabled GPU plugin for
+rendering and packed cache 2796 for data. Compare TSPS browser callers and
+retain task-specific gameplay pins. Use [pinned OpenRune](../AGENTS.md#setup-and-reference)
+for server comparisons. Only the running Python_RS paths establish current
+support. See [credits and licences](../README.md#third-party-credits-and-licences).

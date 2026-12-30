@@ -64,7 +64,7 @@ export class WorldEntityAnimator {
         }
     }
 
-    compose(view, eye, originX, originZ, groundY) {
+    compose(view, eye, originX, originZ, groundY, placements) {
         for (const [id, m] of this.movement) {
             const {cos, sin, x, z, centreX, centreZ} = m;
             const dx = originX - centreX, dz = originZ - centreZ;
@@ -76,7 +76,18 @@ export class WorldEntityAnimator {
                     modelView: new Float32Array(16)};
                 this.composed.set(id, result);
             }
-            result.placement.set([cos,0,-sin,0, 0,1,0,0, sin,0,cos,0, tx,0,tz,1]);
+            // sd.at -> eu: translate by -1200 in positive-down fine units,
+            // scale child Y, then animate. WebGL Y is positive up about groundY.
+            const deck = placements?.get(id);
+            // Keep the last appearance of a retiring mesh during replacement.
+            // It no longer participates in active placement or picking.
+            if (deck || !placements) {
+                result.hidden = !!deck?.hidden;
+                result.sceneTintHsl = result.hidden ? deck.type.sceneTintHsl : undefined;
+            }
+            const scale = result.hidden ? 0.01 : 1;
+            const lift = result.hidden ? groundY * (1 - scale) + scale * 1200 / 128 : 0;
+            result.placement.set([cos,0,-sin,0, 0,scale,0,0, sin,0,cos,0, tx,lift,tz,1]);
             result.eye.set([cos * (eye[0] - tx) - sin * (eye[2] - tz), eye[1],
                 sin * (eye[0] - tx) + cos * (eye[2] - tz)]);
             const bob = this.entities.get(id);

@@ -321,7 +321,7 @@ function decodeWorldEntityInfo(bytes, buildBase) {
         position.orientation &= 2047;
         newSpawns.push({entityIndex, configId, drawMode, sizeX: size >> 4, sizeZ: size & 15, position});
     }
-    return {oldCount, oldUpdates, newSpawns};
+    return {oldCount, oldUpdates, newSpawns, buildBase};
 }
 
 function decodeRebuildWorldEntity(bytes, {worldViewId, configId, sizeX, sizeZ}) {
@@ -362,6 +362,16 @@ function decodeHintArrow(bytes) {
 export function decodeServerPacket(type, bytes, context) {
     if (type === "world_entity_info") return {type, payload: decodeWorldEntityInfo(bytes, context.buildBase)};
     if (type === "rebuild_worldentity") return {type, payload: decodeRebuildWorldEntity(bytes, context)};
+    if (type === "camera_target") {
+        requireLength(bytes, 5);
+        const reader = new ByteBuffer(bytes);
+        const kind = -reader.readUnsignedByte() & 255;
+        return {type, payload: {kind, index: reader.data.getInt32(1, true)}};
+    }
+    if (type === "camera_reset") {
+        requireLength(bytes, 0);
+        return {type};
+    }
     if (type === "set_interaction_mode" || type === "reset_interaction_mode") {
         requireLength(bytes, type === "set_interaction_mode" ? 4 : 2);
         return {type, payload: {worldId: new ByteBuffer(bytes).readShort(), tileMode: bytes[2], entityMode: bytes[3]}};

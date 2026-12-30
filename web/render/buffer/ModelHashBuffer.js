@@ -54,8 +54,8 @@ export function getModelSignature(modelHashBuf, model) {
         model.indices3,
         model.faceAlphas,
         model.faceRenderPriorities,
+        model.faceBias,
         model.faceRenderLayers,
-        model.faceDecalRanks,
         model.faceTextures,
     ];
     let length = model.uvs?.length ?? 0;
@@ -86,6 +86,8 @@ export function getModelHash(modelHashBuf, model, authoredUvs = false) {
         // HD can render the unlit color and use opacity in authored face rules.
         model.faceColors,
         model.faceAlphas,
+        model.faceBias,
+        model.faceRenderPriorities,
         model.verticesX,
         model.verticesY,
         model.verticesZ,
@@ -97,15 +99,17 @@ export function getModelHash(modelHashBuf, model, authoredUvs = false) {
         const uvBits = uvs && new Int32Array(uvs.buffer, uvs.byteOffset, uvs.length);
         datas.push(model.indices1, model.indices2, model.indices3, model.textureCoords, uvBits);
     }
-    let dataLength = authoredUvs ? 1 : 0;
+    // Distinguish the optional bias and priority arrays even when their contents match.
+    let dataLength = authoredUvs ? 2 : 1;
     for (const data of datas) {
         dataLength += data?.length ?? 0;
     }
 
     modelHashBuf.ensureSize(dataLength);
 
-    let modelDataOffset = authoredUvs ? 1 : 0;
-    if (authoredUvs) modelHashBuf.ints[0] = model.hdUvOrientation;
+    let modelDataOffset = 1;
+    modelHashBuf.ints[0] = Number(!!model.faceBias) | (Number(!!model.faceRenderPriorities) << 1);
+    if (authoredUvs) modelHashBuf.ints[modelDataOffset++] = model.hdUvOrientation;
     for (const data of datas) {
         if (!data) continue;
         modelHashBuf.ints.set(data, modelDataOffset);

@@ -25,6 +25,7 @@
  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 import {adjustHslLight, HSL_RGB_MAP} from "../util/ColorUtil.js";
+import {TILE_FLAG_BRIDGE, TILE_FLAG_VIS_BELOW} from "../../game/scene/TileRenderFlags.js";
 import {Scene} from "../scene/Scene.js";
 import {OverlayFloorType} from "../config/floortype/OverlayFloorType.js";
 
@@ -32,6 +33,27 @@ const minimapRgb = hsl => hsl == null ? 0 : HSL_RGB_MAP[adjustHslLight(hsl, 96)]
 
 // Low three bytes in the widget's RGBA upload order.
 const bgr = rgb => ((rgb & 255) << 16) | (rgb & 0xff00) | (rgb >>> 16 & 255);
+
+export function minimapBridgeOffset(planes, tile) {
+    return Number(!!(planes[1]?.renderFlags?.[tile] & TILE_FLAG_BRIDGE));
+}
+
+// client.ob tests the low 24 bits of the deck. Every resolved palette
+// entry is nonzero, including black. Only a solid overlay replaces the base.
+function linkedVisible(deck, tile) {
+    const overlay = deck.overlays?.[tile];
+    if (!overlay || overlay[2]) return deck.colors?.[tile] == null;
+    const [primary, texture, , , secondary] = overlay;
+    return secondary == null && texture == null && (primary == null || primary === 0xff00ff);
+}
+
+// client.si visits the linked, current and promoted slots independently.
+// Flags stay on the display plane when a bridge shifts the column.
+function visible(planes, level, tile, layer) {
+    if (layer === -1) return level === 0 && linkedVisible(planes[1], tile);
+    if (layer === 0) return !(planes[level].renderFlags?.[tile] & 0x18);
+    return layer === 1 && (planes[level + 1]?.renderFlags?.[tile] & TILE_FLAG_VIS_BELOW);
+}
 
 export class MinimapImageRenderer {
     constructor(locTypeLoader, textureLoader) {
@@ -44,8 +66,8 @@ export class MinimapImageRenderer {
         const tiles = new Uint32Array(2 * width * width);
         const extra = [];
         const overlayColors = new Map();
-        const plane = square.planes[level], above = square.planes[level + 1];
-        for (const source of [plane?.below, plane, above]) {
+        const {planes} = square;
+        for (const source of planes.slice(level, level + 3)) {
             for (const overlay of Object.values(source?.overlays ?? {})) {
                 const [primary, texture, , , secondary] = overlay;
                 const key = `${primary},${texture},${secondary}`;
@@ -76,8 +98,6 @@ export class MinimapImageRenderer {
                     color = bgr(Math.max(1, over)) | 0xff000000;
                 }
             }
-            if (source.below && !(packed & 0xffffff)) write(source.below, tile, corner, index);
-            if (source === plane && (source.renderFlags?.[tile] & 0x18)) return;
             if (!packed) return;
             if (tiles[index]) extra.push(index / 2, packed, color);
             else {
@@ -89,8 +109,10 @@ export class MinimapImageRenderer {
             for (let x = 0; x < width; x++) {
                 const tile = (x + border) * size + z + border;
                 const corner = tile + x + border, index = (z * width + x) * 2;
-                if (plane) write(plane, tile, corner, index);
-                if (above?.renderFlags?.[tile] & 8) write(above, tile, corner, index);
+                const current = level + minimapBridgeOffset(planes, tile);
+                for (let raw = level; raw <= current + 1 && raw < planes.length; raw++) {
+                    if (visible(planes, level, tile, raw - current)) write(planes[raw], tile, corner, index);
+                }
             }
         }
         if (!extra.length) return tiles;
@@ -105,8 +127,9 @@ export class MinimapImageRenderer {
         const size = square.size ?? 64, walls = [], sprites = [];
         const collect = (source, dx, dy) => {
             const locations = new Map();
-            for (let upper = 0; upper <= 1; upper++) {
-                const plane = source.planes[level + upper];
+            const {planes} = source;
+            for (let raw = level; raw <= level + 2 && raw < planes.length; raw++) {
+                const plane = planes[raw];
                 for (const loc of plane?.minimapLocs ?? plane?.locPlacements ?? plane?.locations ?? []) {
                     const [, x, y, shape] = loc;
                     if (source !== square) {
@@ -115,17 +138,19 @@ export class MinimapImageRenderer {
                     }
                     const slot = shape <= 3 ? 0 : shape >= 9 && shape < 22 ? 1 : shape === 22 ? 2 : -1;
                     if (slot < 0) continue;
-                    const tile = x * size + y, flags = plane.renderFlags?.[tile] ?? 0;
-                    if (upper ? !(flags & 8) : flags & 0x18) continue;
+                    const tile = x * size + y;
+                    const layer = raw - level - minimapBridgeOffset(planes, tile);
+                    if (!visible(planes, level, tile, layer)) continue;
                     if (!locations.has(tile)) locations.set(tile, []);
-                    const slots = locations.get(tile), index = slot + upper * 3;
+                    const slots = locations.get(tile), index = slot + (layer + 1) * 3;
                     if (slot === 1) slots[index] ??= loc;
                     else slots[index] = loc;
                 }
             }
             // The widget orders walls and sprites across all visible squares.
             for (const tile of [...locations.keys()].sort((a, b) => a - b)) {
-                locations.get(tile).forEach(([id, x, y, shape, rotation], slot) => {
+                locations.get(tile).forEach(([id, x, y, shape, rotation], index) => {
+                    const slot = index - 3;
                     let loc = this.locTypeLoader.load(id);
                     if (loc?.transforms && vars) loc = loc.transform(vars, this.locTypeLoader);
                     if (!loc) return;
@@ -135,7 +160,7 @@ export class MinimapImageRenderer {
                     } else if (source === square && (shape === 0 || shape === 2 || shape === 3 || shape === 9) &&
                         x >= border && y >= border && x < size - border && y < size - border) {
                         // Unlike a sprite, a wall never extends outside its own tile.
-                        const flags = rotation | (loc.isInteractive !== 0 ? 4 : 0) | (slot >= 3 ? 8 : 0);
+                        const flags = rotation | (loc.isInteractive !== 0 ? 4 : 0) | (slot < 0 ? 16 : slot >= 3 ? 8 : 0);
                         walls.push(x - border, y - border, shape, flags);
                     }
                 });

@@ -27,13 +27,13 @@ export function registerMinimapData(host, square, mapData) {
     }
 }
 
-export function publishMinimapView(renderer, squares, position, level, angle, players, npcEcs, now, instanceMap, local) {
+export function publishMinimapView(renderer, squares, position, level, angle, players, npcs, now, instanceMap, local, placements) {
     const client = renderer.osrsClient;
     if (!client) return;
     const x = position.x + 0.5, z = position.z + 0.5;
     const maps = getMinimapMaps(squares, x, z, instanceMap);
     const hidden = Boolean(local.hidden);
-    renderer.minimapView = {x, z, level, angle, hidden, maps, instanceMap, players, npcEcs, local, now,
+    renderer.minimapView = {x, z, level, angle, hidden, maps, instanceMap, players, npcs, local, now, placements,
         playerFraction: local.renderState?.fraction};
-    client.onMinimapRender?.();
+    client.onMinimapRender?.("frame");
 }

@@ -1,7 +1,7 @@
 // Adapted from TSPS FarMapData. See web/runelite/LICENSE-TSPS.
 // SD vertices are three packed uint32 words. Command offsets are bytes.
 // Only freshly built horizon lists enter here, never shared chunk views.
-export function compactFarGeometry(vertices, indices, lists) {
+export function compactFarGeometry(vertices, indices, lists, faceBias) {
     const remap = new Int32Array(vertices.length / 3).fill(-1);
     const sources = new Uint32Array(remap.length);
     let size = 0;
@@ -24,11 +24,13 @@ export function compactFarGeometry(vertices, indices, lists) {
         return {...range, offset};
     }));
     const words = new Uint32Array(count * 3);
+    const biases = faceBias && new Int8Array(count);
     for (let i = 0; i < count; i++) {
+        if (biases) biases[i] = faceBias[sources[i]];
         const source = sources[i] * 3;
         for (let j = 0; j < 3; j++) words[i * 3 + j] = vertices[source + j];
     }
-    return {vertices: words, indices: packed, ranges};
+    return {vertices: words, indices: packed, ranges, faceBias: biases};
 }
 
 export function compactFarMap(data) {
@@ -43,8 +45,9 @@ export function compactFarMap(data) {
         // rows already correspond to these draw IDs, including alpha.
         const tiers = [data.sceneryDrawRanges, data.sceneryDrawRangesAlpha];
         const packed = compactFarGeometry(native.vertices, native.indices,
-            tiers.map(tier => tier.lod.map(range => range.native)));
+            tiers.map(tier => tier.lod.map(range => range.native)), native.faceBias);
         native.vertices = packed.vertices;
+        native.faceBias = packed.faceBias;
         native.indices = packed.indices;
         tiers.forEach((tier, i) => {
             tier.full = tier.lod = tier.lod.map((range, j) => ({...range, native: packed.ranges[i][j]}));

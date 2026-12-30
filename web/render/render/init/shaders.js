@@ -1,13 +1,15 @@
-import { PROJECTION_DEPTH_OFFSET, PROJECTION_DEPTH_SCALE } from "../../../camera.js";
 import { MULTI_DRAW_GLSL } from "../../shaders/includes/multi-draw.js";
 import { HEIGHT_MAP_GLSL } from "../../shaders/includes/height-map.js";
 
 export const ACTOR_GROUND_CLEARANCE_MODEL_UNITS = 10;
 
-const HSL_TO_RGB = `vec3 hslToRgb(highp int hsl) {
-    highp float hue = (float(hsl >> 10) + 0.5) / 64.0;
-    highp float saturation = (float((hsl >> 7) & 7) + 0.5) / 8.0;
-    highp float lightness = float(hsl & 127) / 128.0;
+const HSL_TO_RGB = `highp vec3 unpackHsl(highp int hsl) {
+    return vec3(hsl >> 10, (hsl >> 7) & 7, hsl & 127);
+}
+vec3 hslToRgb(highp vec3 hsl) {
+    highp float hue = (hsl.x + 0.5) / 64.0;
+    highp float saturation = (hsl.y + 0.5) / 8.0;
+    highp float lightness = hsl.z / 128.0;
     highp vec3 k = mod(vec3(0.0, 8.0, 4.0) + hue * 12.0, 12.0);
     return lightness - saturation * min(lightness, 1.0 - lightness) *
         clamp(min(k - 3.0, 9.0 - k), -1.0, 1.0);
@@ -21,11 +23,11 @@ in vec3 point;
 in vec3 color;
 in vec2 texCoord;
 in float texLayer;
-in float vertexLabel;
-in vec4 playerPlacement;
-in vec3 playerGrounding;
+in float faceBias;
 uniform highp float u_brightness;
-uniform mat4 viewProjection;
+uniform mat4 viewMatrix;
+uniform vec4 entityTint;
+uniform mat4 projectionMatrix;
 uniform vec3 offset;
 uniform int locGroundLayer;
 uniform float sceneDepthLayer;
@@ -34,11 +36,7 @@ uniform int u_drawIdOffset;
 ${MULTI_DRAW_GLSL}
 uniform vec2 facing;
 uniform vec2 projectilePitch;
-uniform highp sampler2D playerPoseTexture;
-uniform int playerPoseRow;
-uniform bool playerInstanced;
 uniform int actorKind;
-uniform int playerHelmDepthMask;
 uniform uint actorPlane;
 uniform vec3 mapOrigin;
 uniform vec3 cameraEye;
@@ -54,8 +52,14 @@ flat out float layer;
 flat out float opacity;
 flat out float alphaCutOff;
 ${HSL_TO_RGB}
+// GPU 1.13.10 vert.glsl mixes untextured HSL before palette conversion.
+// Textured faces retain their original lighting and alpha.
+vec3 sceneHsl(int packedColor) {
+    vec3 base = unpackHsl(packedColor);
+    return mix(base, entityTint.xyz, entityTint.w / 128.0);
+}
 
-// TSPS priority-depth.glsl, shared by projected effects and grounded actors.
+// TSPS priority-depth.glsl, shared by projected effects and NPCs.
 float priorityBias(float priority) {
     return priority * 0.015 + (priority == 7.0 ? 0.01 : 0.0);
 }
@@ -70,26 +74,10 @@ void main() {
         position = (vec3(a >> 17u, b & 32767u, c >> 17u) - 16384.0) / 128.0;
         if (!sceneryPacked) position -= vec3(32.0, 1.5, 32.0);
     }
-    int label = int(vertexLabel) & 511;
-    if (actorKind == 1 && playerPoseRow >= 0 && label > 0) {
-        int base = (label - 1) * 3;
-        vec4 r0 = texelFetch(playerPoseTexture, ivec2(base, playerPoseRow), 0);
-        vec4 r1 = texelFetch(playerPoseTexture, ivec2(base + 1, playerPoseRow), 0);
-        vec4 r2 = texelFetch(playerPoseTexture, ivec2(base + 2, playerPoseRow), 0);
-        // Label matrices use cache units with Y pointing down.
-        vec3 axes = vec3(128.0, -128.0, 128.0);
-        vec4 p = vec4(point * axes, 1.0);
-        position = vec3(dot(r0, p), dot(r1, p), dot(r2, p)) / axes;
-    }
-    vec3 actorOffset = playerInstanced ? vec3(playerPlacement.x, 0.0, playerPlacement.y) : offset;
-    vec2 actorFacing = playerInstanced ? playerPlacement.zw : facing;
-    uint plane = playerInstanced ? uint(playerGrounding.x) : actorPlane;
-    float footprint = playerInstanced ? playerGrounding.y : actorFootprintHalf;
-    float elevation = playerInstanced ? playerGrounding.z : actorElevation;
     position.yz = mat2(projectilePitch.x, projectilePitch.y,
                        -projectilePitch.y, projectilePitch.x) * position.yz;
-    vec3 oriented = vec3(position.x * actorFacing.x - position.z * actorFacing.y, position.y,
-                         position.x * actorFacing.y + position.z * actorFacing.x);
+    vec3 oriented = vec3(position.x * facing.x - position.z * facing.y, position.y,
+                         position.x * facing.y + position.z * facing.x);
     // Three priority bits followed by eight transparency bits fit within
     // the fractional layer even at the highest texture array index.
     layer = floor(texLayer);
@@ -99,7 +87,8 @@ void main() {
 
     if (actorKind == 0 || actorKind == 3) {
         float modelLayer = sceneDepthLayer;
-        bool floorCover = false;
+        const float groundClearance = 1.0;
+        float floorDepth = 0.0;
         if (sceneryPacked) {
             int drawId = getDrawId() + u_drawIdOffset - 1;
             uint instanceOffset = texelFetch(u_modelInfoTexture, ivec2(drawId % 16, drawId / 16), 0).r;
@@ -107,8 +96,14 @@ void main() {
             uvec4 modelInfo = texelFetch(u_modelInfoTexture, ivec2(index % 16, index / 16), 0);
             vec2 tilePos = vec2(modelInfo.r & 0x3fffu, modelInfo.g & 0x3fffu);
             uint plane = modelInfo.r >> 14u;
-            modelLayer = float(plane + (modelInfo.b & 7u));
-            floorCover = (modelInfo.b & 32u) != 0u;
+            uint placement = modelInfo.b & 7u;
+            modelLayer = float(plane + placement);
+            // Shape 22 shares its tile edges. Apply the ground clearance to
+            // depth alone, keeping plane and per-face ordering independent.
+            if (placement == 3u) {
+                modelLayer = float(plane);
+                floorDepth = groundClearance / 128.0 + priority * 0.001;
+            }
             uint contourGround = modelInfo.g >> 14u;
             uint heightOffset = (modelInfo.b >> 8u) * 8u;
             oriented.xz += tilePos / 128.0;
@@ -120,68 +115,75 @@ void main() {
                 float y = oriented.y * 128.0 + getHeightInterp(contourGround == 0u ? tilePos : vertexPos, plane);
                 if ((modelInfo.b & 7u) > 0u && heightOffset == 0u && contourGround == 0u &&
                     abs(position.y * 128.0) <= 4.0) {
-                    y = max(y, getHeightInterp(vertexPos, plane) + 1.0);
+                    y = max(y, getHeightInterp(vertexPos, plane) + groundClearance);
                 }
                 oriented.y = y / 128.0 - 1.5;
             }
         }
         if (locGroundLayer > 0) {
-            vec2 localXZ = (oriented.xz + actorOffset.xz - mapOrigin.xz) * 128.0;
+            vec2 localXZ = (oriented.xz + offset.xz - mapOrigin.xz) * 128.0;
             oriented.y += getHeightInterp(localXZ, uint(locGroundLayer - 1)) / 128.0;
         }
-        gl_Position = viewProjection * vec4(oriented + actorOffset, 1.0);
-        // TSPS main.vert and projectile.vert shift view Z before projection.
-        // Here W is positive forward distance. Apply the projection's Z column
-        // after the combined matrix, including any moving deck transform.
+        // Keep the large world translation out of projection. TSPS uses
+        // negative view Z, while our forward distance is positive.
+        vec4 viewPos = viewMatrix * vec4(oriented + offset, 1.0);
         float bias = actorKind == 3 ? priorityBias(priority) : (modelLayer + priority) * 0.001;
-        // A replacement floor must keep the terrain's projected edges.
-        if (floorCover) {
-            if (gl_Position.w > bias) gl_Position.z += ${PROJECTION_DEPTH_OFFSET} * bias / (gl_Position.w - bias);
-        } else {
-            gl_Position.zw -= vec2(${PROJECTION_DEPTH_SCALE}, 1.0) * bias;
+        viewPos.z -= floorDepth > 0.0 ? modelLayer * 0.001 : bias;
+        gl_Position = projectionMatrix * viewPos;
+        // Rev243 fq.da and fq.bi adjust only the depth lookup by two cache
+        // units per signed face bias. Preserve XY, W and the floor boundary.
+        float depthOffset = floorDepth + faceBias * (2.0 / 128.0);
+        if (depthOffset != 0.0 && viewPos.z > 0.0 && viewPos.z > depthOffset) {
+            // For clip Z = A*w + B, evaluate depth at w-offset with the
+            // original W. Adding the delta avoids a second projection.
+            gl_Position.z += projectionMatrix[3][2] * depthOffset / (viewPos.z - depthOffset);
         }
     } else {
-        vec2 tilePos = (actorOffset.xz - mapOrigin.xz) * 128.0;
+        vec2 tilePos = (offset.xz - mapOrigin.xz) * 128.0;
         float groundOffset = ${ACTOR_GROUND_CLEARANCE_MODEL_UNITS.toFixed(1)};
         vec3 localPos = oriented * 128.0 + vec3(tilePos.x, 0.0, tilePos.y);
-        localPos.y += getActorFootprintHeight(tilePos, plane, footprint)
-            + groundOffset + elevation;
-        vec3 worldPos = mapOrigin + localPos / 128.0;
-        vec3 eye = (cameraEye - mapOrigin) * 128.0;
-        // Clip W is forward view distance in this perspective camera.
-        vec3 forward = vec3(viewProjection[0].w, viewProjection[1].w, viewProjection[2].w);
-        float bias = priorityBias(priority);
-        float rank = mod(faceBits, 256.0);
-        if (actorKind == 1 && rank >= 1.0 && rank <= 3.0) {
-            opacity = 1.0;
-            bias += rank * 0.015;
-        }
-        bool geometricDepth = actorKind == 1 && ((int(vertexLabel) >> 9) & playerHelmDepthMask) != 0;
-        if (geometricDepth) bias = 0.0;
-        vec3 depthOffset = forward * (bias + (actorKind == 2 ? float(plane) * 0.01 : 0.0));
+        localPos.y += getActorFootprintHeight(tilePos, actorPlane, actorFootprintHalf)
+            + groundOffset + actorElevation;
+        vec4 viewPos = viewMatrix * vec4(mapOrigin + localPos / 128.0, 1.0);
+        // Players use the posed surface for both scene testing and depth replay.
         if (actorKind == 2) {
-            // NPC priority changes view-space Z before tracing from the grounded vertex.
-            // Move the ray's effective eye by the opposite shift in cache units.
-            worldPos -= depthOffset;
-            eye += depthOffset * 128.0;
+            // NPCs move along view Z. Trace the floor from the corresponding
+            // eye in model space, including the active deck orientation.
+            float bias = priorityBias(priority) + float(actorPlane) * 0.01;
+            viewPos.z -= bias;
+            gl_Position = projectionMatrix * viewPos;
+            vec3 forward = vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z);
+            vec3 eye = (cameraEye - mapOrigin) * 128.0 + forward * (bias * 128.0);
+            vec3 floorPos = actorFloorViewPos(localPos, eye, actorPlane, groundOffset);
+            vec4 depthPos = viewMatrix * vec4(mapOrigin + floorPos / 128.0, 1.0);
+            depthPos.z -= bias;
+            vec4 depthClip = projectionMatrix * depthPos;
+            if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
+        } else {
+            gl_Position = projectionMatrix * viewPos;
+            // RuneLite vert.glsl adds unsigned bias/128 to reversed clip Z
+            // (Mat4.projection gives 2*50). Scale our reciprocal depth term
+            // by the same ratio, leaving XY and W untouched.
+            gl_Position.z += projectionMatrix[3][2] * (faceBias / (128.0 * 100.0));
         }
-        vec3 floorPos = geometricDepth ? localPos : actorFloorViewPos(localPos, eye, plane, groundOffset);
-        vec4 depthClip = viewProjection * vec4(mapOrigin + floorPos / 128.0 - depthOffset, 1.0);
-        gl_Position = viewProjection * vec4(worldPos, 1.0);
-        if (depthClip.w > 0.0) gl_Position.z = depthClip.z * gl_Position.w / depthClip.w;
     }
     // Float scenery and actors retain their existing colour attributes.
-    shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(int(-1.0 - color.r)) : color;
+    shade = layer < 0.0 && color.r < 0.0 ? hslToRgb(sceneHsl(int(-1.0 - color.r))) : color;
     if (layer < 0.0) shade = pow(max(shade, vec3(0.0)), vec3(u_brightness));
     hslScreen = vec2(-1.0, 1.0);
     uv = texCoord;
     if (isPacked) {
         bool textured = (b >> 31u) != 0u;
         layer = textured ? float((hsl >> 7) | int((c >> 5u & 1u) << 9u)) : -1.0;
-        shade = textured ? vec3(float(hsl & 127) / 128.0) : hslToRgb(hsl);
-        if (!textured) shade = pow(max(shade, vec3(0.0)), vec3(u_brightness));
-        if (!sceneryPacked) {
-            hslScreen = vec2(float(hsl), 1.0) * gl_Position.w;
+        if (textured) {
+            shade = vec3(float(hsl & 127) / 128.0);
+        } else {
+            vec3 tinted = sceneHsl(hsl);
+            shade = pow(max(hslToRgb(tinted), vec3(0.0)), vec3(u_brightness));
+            if (!sceneryPacked) {
+                ivec3 parts = ivec3(tinted);
+                hslScreen = vec2(float((parts.x << 10) | (parts.y << 7) | parts.z), 1.0) * gl_Position.w;
+            }
         }
         uv = 16.0 - vec2(((a >> 11u) & 63u) | ((c & 31u) << 6u), a & 2047u) / 64.0;
     }
@@ -208,6 +210,7 @@ flat in float alphaCutOff;
 uniform highp sampler2DArray textures;
 uniform highp sampler2DArray foliageTextures;
 uniform float foliageLayer;
+uniform int actorKind;
 uniform int actorAlphaPass;
 uniform float u_colorBanding;
 uniform highp float u_brightness;
@@ -223,7 +226,7 @@ void main() {
         if (actorAlphaPass == 3 && opacity < 0.01) discard;
         vec3 rgb = shade;
         if (hslScreen.x >= 0.0) {
-            if (!smoothTerrain) rgb = pow(max(hslToRgb(int(hslScreen.x / hslScreen.y + 0.02)), vec3(0.0)), vec3(u_brightness));
+            if (!smoothTerrain) rgb = pow(max(hslToRgb(unpackHsl(int(hslScreen.x / hslScreen.y + 0.02))), vec3(0.0)), vec3(u_brightness));
         }
         pixel = vec4(round(rgb * banding) / banding, opacity);
     } else {
@@ -231,7 +234,14 @@ void main() {
         vec4 texel = layer == foliageLayer
             ? textureGrad(foliageTextures, vec3(uv, layer), uvDx, uvDy)
             : textureGrad(textures, vec3(uv, layer), uvDx, uvDy);
-        if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
+        if (actorKind == 1) {
+            // RuneLite frag.glsl tests cutouts at mip zero in both player
+            // passes. Filtered colour can come from a coarser mip.
+            vec3 coord = vec3(uv, layer);
+            float coverage = layer == foliageLayer ? textureLod(foliageTextures, coord, 0.0).a
+                                                   : textureLod(textures, coord, 0.0).a;
+            if (coverage < 1.0 || texel.a == 0.0) discard;
+        } else if (texel.a < (actorAlphaPass == 3 ? alphaCutOff : 0.5)) discard;
         vec3 paletteColor = round(shade * banding) / banding;
         vec3 texelRgb = pow(max(texel.rgb / texel.a, vec3(0.0)), vec3(u_brightness));
         pixel = vec4(texelRgb * paletteColor, actorAlphaPass == 3 ? texel.a * opacity : opacity);

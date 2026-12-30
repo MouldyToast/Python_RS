@@ -7,6 +7,7 @@ export class Cs2ArrayObject {
         capacity = Math.max(length, capacity);
         if (capacity > Cs2ArrayObject.MAX_LENGTH) throw new RangeError("Invalid CS2 array size");
         this.valueType = valueType;
+        this.defaultValue = defaultValue;
         this.values = new Array(capacity).fill(defaultValue);
         this._length = length;
     }
@@ -35,6 +36,13 @@ export class Cs2ArrayObject {
         this.checkIndex(index);
         this.ensureType(value);
         this.values[index] = value;
+    }
+
+    resize(length) {
+        if (length < 0 || length > Cs2ArrayObject.MAX_LENGTH) throw new RangeError("Invalid CS2 array length");
+        if (length > this.values.length) this.values.length = length;
+        this.values.fill(this.defaultValue, this._length, length);
+        this._length = length;
     }
 
     push(value) {

@@ -30,6 +30,17 @@ from net.worldentity_codecs import decode_world_entity_option
 
 
 class BrowserTickTests(unittest.IsolatedAsyncioTestCase):
+    def test_riders_keep_their_packet_world_when_deck_coordinates_are_reused(self):
+        rider = SimpleNamespace(cur_x=6435, cur_z=35, cur_level=1, player_info_state=SimpleNamespace())
+        for world in (1024, 1025):
+            rider.worldentity_ride = (world, 3053, 3193, 0)
+            for observer in (None, SimpleNamespace()):
+                position = browser_player_position(rider, 0, observer=observer)
+                self.assertEqual(position["worldViewId"], world)
+                self.assertTrue(position["onWorldEntity"])
+        rider.worldentity_ride = None
+        self.assertNotIn("worldViewId", browser_player_position(rider, 0))
+
     def test_deck_items_follow_tracked_worlds_and_take_requires_its_deck(self):
         from api.sailing.boat_manager import BoatRecord
         from net.worldentity_info import WorldEntityTracker
@@ -757,7 +768,9 @@ for (const [i, stream] of streams.entries()) {
             zone_lookup=lambda x, z, plane: (*raft.template_zone, plane, 0))
         base_x, base_z = raft.subscene_base
         deck_packet, deck_zone = full_header(base_x, base_z, base_x, base_z, 1)
-        events = [end, (info, encode_npc_info_we_add(slot, 42, 0, 0)),
+        events = [end, (ServerProt.SET_ACTIVE_WORLD_V2[0], bytes([0, 0, 2])),
+                  (info, encode_npc_info_we_add(slot, 42, 0, 0)),
+                  (93, bytes.fromhex("fe 06 00 00 00")),
                   (membership, encode_worldentity_info([], [boat(5), boat(6)], 400, 400))]
         for view in [5, 6]:
             loc_prot, loc_payload = build_loc_add_change(59550 + view, base_x + 3, base_z + 4, 10, 1)
@@ -809,12 +822,16 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
             assert.equal(loc.rotation, 1);
         }
     }
+    assert.equal(client.clientState.cameraTarget, i < 2 ? views.getWorldEntity(6) : undefined);
     assert.deepEqual(client.activeWorldEntityIds, [[5,6],[6],[]][i]);
     if (i === 0) {
         assert.deepEqual(tick.serverPackets.slice(0,2).map(p=>p.type),
             ["rebuild_worldentity","rebuild_worldentity"]);
         assert.deepEqual(views.getWorldEntity(6).position, {x:40000,y:0,z:30000,orientation:128});
         const deck = views.getWorldView(6);
+        assert.deepEqual(views.rootBase, tick.serverPackets[2].buildBase);
+        assert.equal(views.rootLevel, 2);
+        assert.equal(deck.level, 1);
         assert.deepEqual([deck.baseX,deck.baseY,deck.sizeX,deck.sizeY], [3840,6456,8,8]);
         assert.deepEqual(deck.mapRegions, [15460]);
         assert.equal(deck.templateChunks[1][0][0], (1 << 24) | (480 << 14) | (807 << 3));
@@ -840,7 +857,7 @@ for (const [i,tick] of JSON.parse(process.argv[1]).entries()) {
     assert.equal(decoders.size,actors.length);
     if (!i) { root=actors[0].spawn; secondBoat=actors[2].spawn; }
     assert.equal(actors[0].spawn,root);
-    assert.deepEqual([actors[0].x,actors[0].z,actors[0].level],[3200,3200,0]);
+    assert.deepEqual([actors[0].x,actors[0].z,actors[0].level],[3200,3200,2]);
     for (const actor of actors.slice(1)) {
         assert.deepEqual([actor.x,actor.z,actor.level,actor.baseType],[3,3,1,15186]);
         if (actor.worldViewId === 6) assert.equal(actor.spawn,secondBoat);

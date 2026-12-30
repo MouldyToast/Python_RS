@@ -717,7 +717,7 @@ test("diagnostics separate legacy, draw layout, material, placement and lit mesh
     };
     check("miss");
     const first = getSceneChunkCache(loader).chunksOf(lumbridge).values().next().value;
-    assert.equal(first.signature.length, 31);
+    assert.equal(first.signature.length, 30);
     assert.deepEqual([...first.signature.slice(0,5)], [0,12329,12,0,0]);
     first.signature = "legacy";
     check("reject.legacy");
@@ -763,7 +763,7 @@ test("VIS_BELOW keeps cached roof models and animated scenery visible across roo
     assert.equal(pack.mock.callCount(), 1);
 });
 
-test("a recovered legacy rest pose keeps both draw headers without repacking the fragment", t => {
+test("obsolete rest headers cannot seed a rebuild with the wrong depth layers", t => {
     const input = buildInput([[2, 2, 1]]);
     input.scene.planes[0].locations[0].push(2, 3);
     Object.assign(input, {allPlanes: true, scrollingLayers: new Set()});
@@ -772,7 +772,7 @@ test("a recovered legacy rest pose keeps both draw headers without repacking the
     const loader = new SdMapDataLoader();
     const pack = t.mock.method(SceneBuffer.prototype, "buildChunk");
     const mesh = loader.buildGeometry(input);
-    const chunks = getSceneChunkCache(loader).chunksOf(lumbridge);
+    const chunks = getSceneChunkCache(loader).geometryView(lumbridge, mesh.nativeScenery.vertices, mesh.nativeScenery.indices);
     function headers(data) {
         const words = data.nativeScenery.modelTextureData;
         return [data.sceneryDrawRanges, data.sceneryDrawRangesAlpha].map(tier => {
@@ -786,9 +786,29 @@ test("a recovered legacy rest pose keeps both draw headers without repacking the
             Object.assign(cmd.instances[0], {level: 0, priority: 0, planeCullLevel: 0});
         }
     }
-    const recovered = loader.buildGeometry(input);
+    const fresh = new SdMapDataLoader();
+    assert.equal(getSceneChunkCache(fresh).restore(lumbridge, chunks, mesh.nativeScenery), undefined);
+    const recovered = fresh.buildGeometry(input);
     assert.deepEqual(headers(recovered), headers(mesh));
     assert.deepEqual(recovered.nativeScenery.vertices, mesh.nativeScenery.vertices);
     assert.deepEqual(recovered.nativeScenery.indices, mesh.nativeScenery.indices);
-    assert.equal(pack.mock.callCount(), 1);
+    assert.equal(pack.mock.callCount(), 2);
+});
+
+test("cached triangles retain signed bias across a partial rebuild and reject mismatched views", () => {
+    const input = buildInput([[1, 1, 1], [2, 10, 1]]);
+    input.scene.models[1] = {...model, faceBias: Int8Array.of(2)};
+    const loader = new SdMapDataLoader();
+    const mesh = loader.buildGeometry(input).nativeScenery;
+    const chunks = getSceneChunkCache(loader).geometryView(lumbridge, mesh.vertices, mesh.indices, mesh.faceBias);
+    const copy = structuredClone({mesh, chunks});
+    const restored = new SdMapDataLoader();
+    assert.ok(getSceneChunkCache(restored).restore(lumbridge, copy.chunks, copy.mesh));
+    assert.deepEqual(restored.buildGeometry(input).nativeScenery.faceBias, mesh.faceBias);
+    input.scene.models[1].faceBias[0] = -3;
+    const changed = restored.buildGeometry(input).nativeScenery.faceBias;
+    assert.ok(changed.includes(-3) && !changed.includes(2));
+    const first = copy.chunks.values().next().value.fragment;
+    first.faceBias = first.faceBias.slice();
+    assert.equal(new SceneChunkCache().restore(lumbridge, copy.chunks, copy.mesh), undefined);
 });

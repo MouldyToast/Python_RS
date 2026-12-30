@@ -9,12 +9,10 @@ import { animationModel, copyAnimated } from "../../rs/model/ModelAnimation.js";
 import { animateFrame, animateInterleavedFrames } from "../../rs/model/seq/FrameInterpolation.js";
 import { createPlayerSequenceLoaders } from "../../rs/model/seq/SeqFrameLoader.js";
 import { buildNpcGeometry } from "../buffer/SceneBuffer.js";
-import { actorGeometry } from "../../scene_geometry.js";
-import { LabelPose, LabelRig, restMeshLabels } from "./LabelPose.js";
+import { buildPlayerGeometry } from "../../scene_geometry.js";
 
 const DEFAULT_APPEARANCE = "default";
 const BASE_CACHE_SIZE = 24;
-const MATRIX_CACHE_SIZE = 512;
 const POSE_CACHE_BYTES = 16 * 1024 * 1024;
 
 // Revision 243 player grip, hold and trim sequences for the raft, skiff and sloop.
@@ -24,22 +22,11 @@ const HELM_ACTION_SEQUENCES = new Set([
     13362, 13363, 13364, 13365, 13366,
 ]);
 
-// Raft helm actions share the native integer player pose with the
-// corresponding helm keyframes. GPU labels use fractional pivots and rotations.
-function isRaftHelmAction(seqId) {
-    return seqId >= 13340 && seqId <= 13344;
-}
-
-export function playerRaftHelmLift(player, worldViewId, defaultLift) {
+// Keep model placement and picking on the same authored sequence offset.
+export function playerActionLift(player, worldViewId, defaultLift) {
     const action = player.path?.actionPose;
-    return (worldViewId ?? -1) >= 0 && isRaftHelmAction(action?.seqId)
+    return (worldViewId ?? -1) >= 0 && HELM_ACTION_SEQUENCES.has(action?.seqId)
         ? action.sequence?.verticalOffset ?? defaultLift : defaultLift;
-}
-
-export function playerHelmDepthMask(player, worldViewId) {
-    const sequence = player.path?.actionPose?.seqId;
-    if ((worldViewId ?? -1) < 0 || !HELM_ACTION_SEQUENCES.has(sequence)) return 0;
-    return sequence <= 13344 ? 3 : 1; // Left hand and sleeve, plus the right foot on the raft.
 }
 
 export function shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, actionActive, movementSeqId, idleSeqId) {
@@ -60,13 +47,12 @@ export function getRenderPlayersForMap(players, controlledPlayer, playerPosition
 
 export function createPlayerRenderer({
     worker, signal, seqTypeLoader: archiveSeqTypeLoader, cacheAnimationLoaders, textureSize, defaultPlayer, createBuffer, uploadActor, releaseBuffer,
-    assignMaterial, uploadMaterials, poseTexture, scheduleDraw, getResidentNpcMovement, transparentTextures,
+    assignMaterial, uploadMaterials, scheduleDraw, getResidentNpcMovement, transparentTextures,
 }) {
     const appearanceBaseCache = new Map();
     const sampledAppearance = new Map();
     const lastRenderableAppearance = new Map();
     const geometryCache = new Map();
-    const poseCache = new Map();
     let geometryBytes = 0;
     const lifetime = new AbortController();
     const animationSignal = AbortSignal.any([signal, lifetime.signal]);
@@ -74,15 +60,20 @@ export function createPlayerRenderer({
     const npcActions = createNpcActionRenderer(ensureBaseForAppearance, drawGroup, dynamicUpdateBuffersFor, key => geometryCache.get(key) ?? getResidentNpcMovement?.(key));
     const animationController = createPlayerAnimController(seqTypeLoader);
 
-    function uploadGeometry(geometry, labels, opaqueEnd, npcType) {
+    function uploadGeometry(meshes, scale, npcType, options) {
+        const frame = npcType === undefined
+            ? buildPlayerGeometry(meshes, options)
+            : buildNpcGeometry(meshes, scale, options, transparentTextures);
         const buffer = createBuffer();
         try {
-            uploadActor(buffer, geometry, labels, opaqueEnd, npcType);
+            uploadActor(buffer, frame, npcType);
         } catch (error) {
             releaseBuffer(buffer);
             throw error;
         }
-        return { buffer, count: geometry.length };
+        const {geometry, faces, faceBias} = frame;
+        const bytes = geometry.byteLength + (faces?.bytes ?? 0) + (faceBias?.byteLength ?? 0);
+        return {buffer, count: geometry.length, faces, bytes};
     }
 
     function releasePose(key, pose) {
@@ -126,18 +117,10 @@ export function createPlayerRenderer({
             }
             const lighting = { ambient: model.ambient, contrast: model.contrast };
             const models = meshes.map(animationModel);
-            // At the pinned TSPS revision Model.calculateBounds() leaves xMid/zMid
-            // unset, so both centre offsets used by PlayerRenderer are zero.
-            const rig = !npcAction && models.length === 1 ? LabelRig.of(models[0]) : undefined;
-            const labels = !npcAction && restMeshLabels(meshes);
             const scale = npcAction ? model.scale : undefined;
-            const options = {layers, ...lighting};
-            const frame = npcAction ? buildNpcGeometry(meshes, scale, options, transparentTextures)
-                : {geometry: actorGeometry(meshes, scale, undefined, options)};
             const npcType = npcAction ? Number(key.slice(7)) : undefined;
-            entry.base = { ...uploadGeometry(frame.geometry, labels, frame.opaqueEnd, npcType),
-                scale, npcType,
-                appearance: key, models, layers, rig, lighting };
+            entry.base = { ...uploadGeometry(meshes, scale, npcType, {layers, ...lighting}),
+                scale, npcType, appearance: key, models, layers, lighting };
             scheduleDraw();
         } catch (error) {
             if (!current()) return;
@@ -200,7 +183,7 @@ export function createPlayerRenderer({
         }
     }
 
-    function drawGroup(base, sample, integerPose = false) {
+    function drawGroup(base, sample) {
         if (!sample || !base?.models) return;
         const primary = loadSample(sample);
         if (!primary) return;
@@ -210,8 +193,8 @@ export function createPlayerRenderer({
             primary.sequence.baseId !== overlay.sequence.baseId) overlay = undefined;
         if (primary.sequence && !overlay && !base.models.some(model => model.hasBoneWeights ||
             primary.sequence.alphaCurves.some(([labels]) => labels.some(label => model.faceLabels[label]?.length)))) return;
-        const key = [base.appearance, primary.key, overlay?.key].join("|") + (integerPose ? "|integer" : "");
-        return { ...primary, key, base, overlay, integerPose, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
+        const key = [base.appearance, primary.key, overlay?.key].join("|");
+        return { ...primary, key, base, overlay, masks: sample.masks, skeletalMasks: sample.skeletalMasks };
     }
 
     function loadSample(sample) {
@@ -227,24 +210,7 @@ export function createPlayerRenderer({
         return { key: `${sample.seqId}|${sample.frame}`, frame };
     }
 
-    function poseFor(group) {
-        const { key, base, frame } = group;
-        if (group.integerPose || !base.rig || !frame || group.overlay?.sequence) return;
-        if (poseCache.has(key)) {
-            const cached = poseCache.get(key);
-            poseCache.delete(key);
-            poseCache.set(key, cached);
-            return cached;
-        }
-        const pose = new LabelPose(base.rig);
-        animateInterleavedFrames(pose, group);
-        const matrices = pose.needsCpu ? undefined : pose.finish();
-        poseCache.set(key, matrices);
-        if (poseCache.size > MATRIX_CACHE_SIZE) poseCache.delete(poseCache.keys().next().value);
-        return matrices;
-    }
-
-    // TSPS dynamicUpdateBuffersFor: upload and cache only the requested CPU pose.
+    // Share one upload per appearance and frame. Each draw computes its own order.
     function dynamicUpdateBuffersFor(group) {
         const { key, base, sequence, tick, overlay, skeletalMasks } = group;
         const cached = geometryCache.get(key);
@@ -265,7 +231,7 @@ export function createPlayerRenderer({
             skeletal = { matrices: pose.matrices, alphas: [] };
         }
         const meshes = base.models.map(model => {
-            const animated = copyAnimated(model, !group.integerPose && !base.appearance.startsWith("action-"));
+            const animated = copyAnimated(model, base.npcType === undefined);
             if (skeletal) animated.animateSkeletal(skeletal);
             if (sequence && overlay?.frame) {
                 const selected = group.masks?.length ? new Set(group.masks) : undefined;
@@ -278,12 +244,7 @@ export function createPlayerRenderer({
             return animated.finish();
         });
         const options = { ...base.lighting, layers: base.layers, restMeshes: base.models.map(model => model.mesh) };
-        const {geometry, opaqueEnd} = base.npcType !== undefined
-            ? buildNpcGeometry(meshes, base.scale, options, transparentTextures)
-            : {geometry: actorGeometry(meshes, base.scale, undefined, options)};
-        const labels = base.npcType === undefined ? restMeshLabels(meshes) : undefined;
-        const pose = { ...uploadGeometry(geometry, labels, opaqueEnd, base.npcType),
-            appearance: base.appearance, bytes: geometry.byteLength + (labels?.byteLength ?? 0) };
+        const pose = { ...uploadGeometry(meshes, base.scale, base.npcType, options), appearance: base.appearance };
         geometryCache.set(key, pose);
         geometryBytes += pose.bytes;
         return pose;
@@ -318,7 +279,6 @@ export function createPlayerRenderer({
         },
         preparePoses(players, now, activePlayerCount = players.length, controlledPlayer) {
             const result = new Map();
-            const groups = new Map();
             for (const player of players) {
                 const action = (player.path ? player.path.actionPose : animationController.sampleAction(player, now)) ?? null;
                 const key = player.npcTransformationId === undefined
@@ -333,28 +293,8 @@ export function createPlayerRenderer({
                     player.path.rotation !== player.path.targetRot : now < player.ends || now < player.turnEnds;
                 const unanimated = shouldUseUnanimatedIdlePlayer(activePlayerCount, lowPriority, moving, !!action,
                     sample?.seqId, player.anim?.[0] ?? 808);
-                const integerPose = (player.onWorldEntity || (player.worldViewId ?? -1) >= 0) && isRaftHelmAction(action?.seqId);
-                const group = drawGroup(base, unanimated ? undefined : sample, integerPose);
-                if (!group) {
-                    if (base) result.set(player, base);
-                    continue;
-                }
-                const existing = groups.get(group.key);
-                if (existing) existing.players.push(player);
-                else groups.set(group.key, { ...group, players: [player] });
-            }
-            const matrices = new Map();
-            if (poseTexture) {
-                for (const group of groups.values()) {
-                    const pose = poseFor(group);
-                    if (pose) matrices.set(group.key, pose);
-                }
-            }
-            const rows = poseTexture?.preparePoses(matrices);
-            for (const group of groups.values()) {
-                const poseRow = rows?.get(group.key);
-                const model = poseRow === undefined ? dynamicUpdateBuffersFor(group) : { ...group.base, poseRow };
-                for (const player of group.players) result.set(player, model);
+                const group = drawGroup(base, unanimated ? undefined : sample);
+                if (base) result.set(player, group ? dynamicUpdateBuffersFor(group) : base);
             }
             return result;
         },
@@ -369,7 +309,6 @@ export function createPlayerRenderer({
             for (const [key, entry] of appearanceBaseCache) releaseBase(key, entry);
             sampledAppearance.clear();
             lastRenderableAppearance.clear();
-            poseCache.clear();
         },
     };
 }

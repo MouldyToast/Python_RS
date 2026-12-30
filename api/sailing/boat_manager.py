@@ -10,6 +10,7 @@ from api.instances.instance_region import get_region_manager, in_instance_area
 from api.instances.world_entity_scene import WorldEntityScene
 from api.player_output.output import _flush_varps
 from api.sailing.boat_movement import tick_boat
+from api.sailing.sailing_state import BoatLocation, get_sailing_state
 from engine.routefinder.collision_flags import BLOCK_WALK, LOC
 
 logger = logging.getLogger("rsprox.sailing.boat_manager")
@@ -159,14 +160,38 @@ def _update_rider_root(session, boat):
         session.pending_root_rebuild = (x, z)
 
 
+def _advance_mooring(session, record, tile_check):
+    """A docked owner can be ashore or visiting another deck."""
+    if record.rider_session is not None or get_live_boat(record.we_index) is not record:
+        return
+    if record.events_pending or record.events_ready:
+        record.events_ready, record.events_pending = record.events_pending, []
+    boat = record.state
+    if not boat.speed:
+        return
+
+    previous = boat.fine_x, boat.fine_z, boat.angle
+    tick_boat(boat, tile_check)
+    # Persist each step, including a partial last step against a jetty.
+    # The active slot may already have changed while the hull is slowing.
+    state = get_sailing_state(session)
+    saved = state.boats.get(session.sailing_moored_slot)
+    if saved and saved.location.kind == "docked" and saved.location.pose == previous:
+        pose = boat.fine_x, boat.fine_z, boat.angle
+        state.record(saved.slot, saved.type, BoatLocation("docked", saved.location.dock, pose), activate=False)
+
+
 def integrate_boats(active, tick, *, map_loader=None, after_move=None):
     """Advance live boats after player main and before observer encoding."""
     tile_check = partial(is_sailable, map_loader) if map_loader is not None else None
     for session in active:
-        boat = getattr(session, "sailing_boat", None)
-        if boat is None:
-            continue
         try:
+            moored = getattr(session, "sailing_moored_boat", None)
+            if moored is not None:
+                _advance_mooring(session, moored, tile_check)
+            boat = getattr(session, "sailing_boat", None)
+            if boat is None:
+                continue
             # Publish player-main events now. Events queued by after_move
             # stay pending until the next tick.
             record = get_live_boat(boat.we_index)

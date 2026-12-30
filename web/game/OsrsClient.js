@@ -14,6 +14,7 @@ import {
     saveScreenBrightness, WorkerPaletteSync,
 } from "../ui/ScreenBrightness.js";
 import { GamemodeContentStore } from "../common/gamemode/GamemodeContentStore.js";
+import { CameraViewport } from "./CameraViewport.js";
 import { clearHintArrow } from "./HintArrow.js";
 import { handleHintArrow } from "../network/serverConnection/handlers/authTick.js";
 import { WorldViewManager } from "./worldview/WorldViewManager.js";
@@ -80,6 +81,7 @@ import { Cs2Vm, createScriptEvent } from "../rs/cs2/Cs2Vm.js";
 import { clearChathead, setNpcHead, setPlayerHeadSelf } from "../rs/cs2/handlers/WidgetOps.js";
 import { getAppearance } from "../rs/config/player/PlayerAppearance.js";
 import { VarManager } from "../rs/config/vartype/VarManager.js";
+import { ChatKeyboard, RESTORE_CHAT_INPUT } from "./widgets/input/ChatKeyboard.js";
 import { escapeLeavesSidePanel, prepareWidgetKeyListeners, processWidgetKeyboardInput } from "./widgets/input/widgetKeyboardInput.js";
 import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor.js";
 import { BitmapFont, decodeFontMetrics } from "../rs/font/BitmapFont.js";
@@ -224,6 +226,7 @@ export class OsrsClient {
         this.gamemodeContentStore = new GamemodeContentStore();
         this.serverRootInterface = -1;
         this.cs2Session = Symbol();
+        this.cameraViewport = new CameraViewport();
         this.widgetPacketQueue = Promise.resolve();
         this.pendingWidgetPacket = undefined;
         this.chatHistory = new ChatHistoryStore(
@@ -253,8 +256,10 @@ export class OsrsClient {
         this.resetTransmitCycles();
         if (this.cs2Vm) {
             // A pending JS5 listener belongs to the old session, including its batch and notifications.
+            this.chatKeyboard = new ChatKeyboard(this);
             this.cs2Vm = new Cs2Vm({
                 ...this.cs2Vm.context,
+                cameraViewport: this.cameraViewport,
                 varManager: this.createVarManager(this.cs2Types?.varBitTypeLoader ?? this.varBitTypeLoader),
             });
             this.cs2Vm.onVarpChange = id => markVarTransmit(this.transmitCycles, id);
@@ -409,8 +414,8 @@ export class OsrsClient {
         this.onMinimapRender?.();
     }
 
-    applyMinimapWheelZoom(deltaY) {
-        this.setMinimapZoom((this.minimapZoom ?? 4) - Math.sign(deltaY) * 0.25);
+    applyMinimapWheelZoom(notches) {
+        this.setMinimapZoom((this.minimapZoom ?? 4) - notches * 0.25);
     }
 
     async initCache(manifest, worker, {renderer, showPhase, prepareWidgets, loadedCache} = {}) {
@@ -636,6 +641,7 @@ export class OsrsClient {
     }
 
     initCs2(factory, spriteCache) {
+        this.chatKeyboard = new ChatKeyboard(this);
         const widgetManager = this.widgetManager;
         const fonts = new Map();
         for (const [id, font] of this.loginRenderer?.fonts ?? []) {
@@ -653,6 +659,8 @@ export class OsrsClient {
         this.cs2Vm = new Cs2Vm({
             widgetManager,
             loadScript: id => this.clientScripts.load(id),
+            onScriptPre: (id, caller) => this.chatKeyboard.scriptStarted(id, caller),
+            onScriptFinished: id => this.chatKeyboard.scriptFinished(id),
             getEnumOverride: id => this.gamemodeContentStore.getEnumOverride(id),
             getDeviceOption: id => id === DEVICE_OPTION_INTERFACE_SCALING
                 ? getOsrsInterfaceScalingPercent(this.isMobileUiZoom()) : this.deviceOptions.get(id) ?? 0,
@@ -697,6 +705,7 @@ export class OsrsClient {
             getWidgetPointer: () => this.widgetPointer,
             getMinMenuSnapshot: () => minMenuSnapshot(this),
             isMinMenuOpen: () => !!this.getOpenMenu?.(),
+            cameraViewport: this.cameraViewport,
             getCameraAngles: () => this.renderer?.getCameraAngles(),
             setCameraAngles: (pitch, yaw) => this.renderer?.setCameraAngles(pitch, yaw),
             getMinimapZoom: () => this.minimapZoom ?? 4,
@@ -746,7 +755,7 @@ export class OsrsClient {
             this.runWidgetListener(widget, widget.onDialogAbort, undefined, undefined, "onDialogAbort");
         widgetManager.onSubChangeListener = (_, widget) =>
             this.runWidgetListener(widget, widget.onSubChange, undefined, undefined, "onSubChange");
-        widgetManager.onInterfaceClose = groupId => this.widgetInputController?.onInterfaceClosed(groupId);
+        widgetManager.onInterfaceClose = groupId => this.chatKeyboard.onInterfaceClosed(groupId);
     }
 
     isMobileUiZoom() {
@@ -1096,6 +1105,7 @@ export class OsrsClient {
         }
         if (payload.action === "run_script") {
             if (payload.promptId != null) this.promptId = payload.promptId;
+            if (payload.scriptId === RESTORE_CHAT_INPUT) return this.chatKeyboard.serverRestore();
             if (manager.rootInterface === RESIZABLE_GAMEFRAME_GROUP_ID && payload.scriptId === CLIENT_SETUP_ONLOGIN) {
                 // Login and saved-setting resync run after toplevel_init (901).
                 // 876 resets the panel varc without changing the mounted tab.
@@ -1600,11 +1610,22 @@ export class OsrsClient {
         else if (wasInInstance || this.renderer?.instanceActive === true) this.renderer?.clearInstance();
     }
 
-    handleWorldEntityInfo({oldCount, oldUpdates, newSpawns}) {
+    handleWorldEntityInfo({oldCount, oldUpdates, newSpawns, buildBase}) {
         const previous = this.activeWorldEntityIds;
         if (oldCount > previous.length) throw new RangeError("Invalid WORLDENTITY_INFO old count");
+        if (buildBase) this.worldViewManager.rootBase = buildBase;
+        // The relay has already rebuilt returning decks. Protect their new
+        // views before a ready replacement or timeout can retire the old ID.
+        for (const spawn of newSpawns) this.replacedWorldEntities.delete(spawn.entityIndex);
         this.finishReplacedWorldEntities();
         const despawn = id => {
+            if (this.clientState.cameraTarget?.worldViewId === id) this.clientState.cameraTarget = undefined;
+            if (this.clientState.helmHeading?.id === id) this.clientState.helmHeading = undefined;
+            // A slot can also be removed and reused in this same update.
+            if (newSpawns.some(spawn => spawn.entityIndex === id)) {
+                this.despawnWorldEntity(id, {keepView: true});
+                return;
+            }
             const replacements = this.replacementsFor(id, newSpawns);
             if (replacements.length) this.replacedWorldEntities.set(id, {replacements, until: Date.now() + 5000});
             else this.despawnWorldEntity(id);
@@ -1634,7 +1655,6 @@ export class OsrsClient {
         }
 
         for (const spawn of newSpawns) {
-            this.replacedWorldEntities.delete(spawn.entityIndex);
             const entity = this.worldViewManager.getWorldEntity(spawn.entityIndex);
             if (entity) {
                 entity.drawMode = spawn.drawMode;
@@ -1670,12 +1690,12 @@ export class OsrsClient {
         }
     }
 
-    despawnWorldEntity(entityIndex) {
+    despawnWorldEntity(entityIndex, {keepView = false} = {}) {
         this.interactionModes.reset(entityIndex);
         this.clearWorldViewNpcs(entityIndex);
         this.clientState.gfxManager.clearWorldView(entityIndex);
-        this.worldRenderer?.clearWorldEntityLocs(entityIndex);
-        this.worldViewManager.removeWorldView(entityIndex);
+        this.worldRenderer?.clearWorldEntityLocs(entityIndex, {keepView});
+        if (!keepView) this.worldViewManager.removeWorldView(entityIndex);
     }
 
     clearWorldViewNpcs(view) {
@@ -1690,6 +1710,9 @@ export class OsrsClient {
         if (!this.npcDecoders.has(view)) this.npcDecoders.set(view, new NpcUpdateDecoder());
         const bytes = Uint8Array.from(atob(packet.bytes), ch => ch.charCodeAt(0));
         const frame = this.npcDecoders.get(view).decode(bytes, { ...packet, clientCycle: Math.floor(receivedAt / 20) });
+        const deck = this.worldViewManager.getWorldView(view);
+        if (view === -1) this.worldViewManager.rootLevel = packet.level;
+        else if (deck) deck.level = packet.level;
         this.applyNpcInfoFrame(frame, receivedAt, tick, view);
     }
 

@@ -30,10 +30,12 @@ export class WebGLOsrsRenderer extends GameRenderer {
     playerPosUni = new Float32Array(2);
     followCamFocalXSub = 0;
     followCamFocalZSub = 0;
+    cameraPitchPressure = 0;
     followCamFocalLastClientCycle = -1;
     followCamFocalInitialized = false;
 
     resetFollowFocal() {
+        this.cameraPitchPressure = 0;
         this.followCamFocalInitialized = false;
         this.followCamFocalLastClientCycle = -1;
     }
@@ -73,7 +75,8 @@ export class WebGLOsrsRenderer extends GameRenderer {
     getRootPosition(actor) {
         if (!actor.onWorldEntity) return actor;
         const views = this.osrsClient.worldViewManager;
-        const view = views.findWorldViewAt(actor.x, actor.z);
+        const view = actor.worldViewId >= 0 ? views.getWorldView(actor.worldViewId) :
+            views.findWorldViewAt(actor.x, actor.z);
         const movement = view && getWorldEntityMovement(view, views.getWorldEntity(view.id));
         return movement ? {x: movement.x, z: movement.z, level: 0} : undefined;
     }
@@ -137,8 +140,8 @@ export class WebGLOsrsRenderer extends GameRenderer {
         scheduleWorldEntityLocRebuild(this, entityIndex);
     }
 
-    clearWorldEntityLocs(entityIndex) {
-        clearWorldEntityLocs(this, entityIndex);
+    clearWorldEntityLocs(entityIndex, options) {
+        clearWorldEntityLocs(this, entityIndex, options);
     }
 
     clearSceneFrame() {
@@ -239,10 +242,24 @@ export class WebGLOsrsRenderer extends GameRenderer {
         this.clearSceneInteractions();
     }
 
-    clearSceneInteractions() {
+    setInteractionView(frame) {
+        const previous = this.interactionView;
+        for (const {worldViewId} of previous?.deckSquares ?? []) {
+            const next = frame.placements?.get(worldViewId);
+            if (!next || next.hidden || next.view !== previous.placements.get(worldViewId).view) {
+                // Cancel rays and menus from the previous deck. An unconsumed
+                // click will be picked against this frame's visible squares.
+                this.clearSceneInteractions(true);
+                break;
+            }
+        }
+        this.interactionView = frame;
+    }
+
+    clearSceneInteractions(keepQueuedClick = false) {
         this.interactionView = undefined;
         this.osrsClient.sceneGeometry = undefined;
-        this.inputManager?.clearInteraction();
+        if (!keepQueuedClick || this.inputManager?.consumed) this.inputManager?.clearInteraction();
         this.closeWorldMenu?.();
         this.pendingInteractionClick = undefined;
         this.pendingHover = undefined;

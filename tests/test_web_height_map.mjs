@@ -1,8 +1,9 @@
+import { TILE_FACES } from "../web/rs/scene/SceneTileModel.js";
 import { sampleActorStandingHeightForWorldTile } from "../web/game/scene/BridgeHeightSampler.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-    HEIGHT_MAP_LAYERS, TILE_SURFACE_NONE, TILE_SURFACE_PLAIN, TILE_SURFACE_SHAPED,
+    getTileSurfaceKind, tileSurfaceFaces, HEIGHT_MAP_LAYERS, TILE_SURFACE_NONE, TILE_SURFACE_PLAIN, TILE_SURFACE_SHAPED,
 } from "../web/game/scene/TileSurface.js";
 import { SceneBuilder } from "../web/rs/scene/SceneBuilder.js";
 import { squareHeight } from "../web/scene_geometry.js";
@@ -34,7 +35,7 @@ test("height maps retain original height planes and use linked tile surfaces acr
     assert.equal(sample(0, 2, 3), -4);
     assert.equal(sample(1, 2, 3), 96);
     assert.equal(sample(4, 2, 3), TILE_SURFACE_NONE);
-    assert.equal(sample(5, 2, 3), TILE_SURFACE_SHAPED);
+    assert.equal(sample(5, 2, 3) & 3, TILE_SURFACE_SHAPED);
     assert.equal(sample(7, 2, 3), TILE_SURFACE_NONE);
     assert.equal(sample(0, 64, 3), 58);
     assert.equal(sample(4, 64, 3), TILE_SURFACE_PLAIN);
@@ -48,7 +49,9 @@ test("camera grounding follows the shader's plain-tile split and highest footpri
     const square = { x: 0, z: 0, heightMapTextureData: heights };
     assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 0), 0.5);
     assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 32), 0.75);
-    heights[4 * 76 * 76 + 6 * 76 + 6] = TILE_SURFACE_SHAPED;
+    heights[4 * 76 * 76 + 6 * 76 + 6] = getTileSurfaceKind(1, 1, true, true);
+    assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 0), 0.5);
+    heights[4 * 76 * 76 + 6 * 76 + 6] = getTileSurfaceKind(2, 0, true, true);
     assert.equal(sampleActorStandingHeightForWorldTile(square, 0, 0.5, 0.5, 0), 0.25);
 });
 
@@ -86,4 +89,15 @@ test("an ordinary cache square has the same shared edge before its neighbour str
     assert.notEqual(data.buffer, west.terrainBorder.buffer);
     const exported = {...west, terrainBorder: Array.from(west.terrainBorder)};
     assert.deepEqual(loadHeightMapTextureData(exported, new Map()), data);
+});
+
+test("the height texture retains shaped faces when the worker discards overlays", () => {
+    assert.equal(tileSurfaceFaces(TILE_SURFACE_NONE), undefined);
+    for (let shape = 1; shape < TILE_FACES.length - 1; shape++) {
+        for (let rotation = 0; rotation < 4; rotation++) {
+            const code = getTileSurfaceKind(shape, rotation, true, true);
+            assert.equal(code & 3, shape === 1 ? TILE_SURFACE_PLAIN : TILE_SURFACE_SHAPED);
+            assert.equal(tileSurfaceFaces(code), TILE_FACES[shape + 1][rotation]);
+        }
+    }
 });

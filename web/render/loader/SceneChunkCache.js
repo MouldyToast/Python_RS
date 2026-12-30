@@ -1,5 +1,5 @@
 export const CHUNK_SIGNATURE_HEADER = 5;
-export const CHUNK_SIGNATURE_WORDS = 26;
+export const CHUNK_SIGNATURE_WORDS = 25;
 
 let defaultMaxSquares = 4;
 let defaultMaxBytes = 128 << 20;
@@ -34,18 +34,21 @@ export class SceneChunkCache {
         return bytes <= this.maxBytes;
     }
 
-    // IndexedDB clones the two packed uploads once, including these views.
-    geometryView(squareId, vertices, indices) {
+    // Each fragment aliases the completed upload, including its optional bias stream.
+    geometryView(squareId, vertices, indices, faceBias) {
         const chunks = this.chunksOf(squareId);
         if (!chunks?.size || !vertices || !indices) return;
         const result = new Map();
         for (const [key, chunk] of chunks) {
             const {fragment, vertexOffset, indexOffset} = chunk;
             const start = chunk.vertexByteOffset / 4;
+            if (fragment.faceBias && !faceBias) return;
             if (start + fragment.vertices.length > vertices.length ||
                 indexOffset + fragment.indices.length > indices.length) return;
             result.set(key, {...chunk, fragment: {...fragment,
                 vertices: vertices.subarray(start, start + fragment.vertices.length),
+                faceBias: faceBias?.subarray(vertexOffset, vertexOffset + fragment.vertexCount),
+                byteLength: fragment.vertices.byteLength + fragment.indices.byteLength + (faceBias ? fragment.vertexCount : 0),
                 indices: indices.subarray(indexOffset, indexOffset + fragment.indices.length),
                 indexBase: vertexOffset,
             }});
@@ -84,6 +87,7 @@ export class SceneChunkCache {
             if (typeof signature === "string") size += signature.length * 2;
             else buffers.add(signature.buffer);
             buffers.add(fragment.vertices.buffer);
+            if (fragment.faceBias) buffers.add(fragment.faceBias.buffer);
             buffers.add(fragment.indices.buffer);
         }
         for (const buffer of buffers) size += buffer.byteLength;
@@ -116,13 +120,12 @@ export class SceneChunkCache {
     }
 }
 
-// Completed format-54 uploads remain usable even when the older fragment
-// metadata cannot be reused. Only accept exact views of this upload.
+// Only accept exact views of this upload and current draw headers.
 function validChunks(chunks, layout, mesh) {
     if (!(layout?.transparentTextures instanceof Set) ||
         !(layout.scrollingLayers instanceof Set) || typeof layout.allPlanes !== "boolean") return false;
-    const view = (array, whole, offset) => array instanceof Uint32Array && whole instanceof Uint32Array &&
-        array.buffer === whole.buffer && array.byteOffset === whole.byteOffset + offset * 4 &&
+    const view = (array, whole, offset, type = Uint32Array) => array instanceof type && whole instanceof type &&
+        array.buffer === whole.buffer && array.byteOffset === whole.byteOffset + offset * type.BYTES_PER_ELEMENT &&
         offset >= 0 && offset + array.length <= whole.length;
     let vertexEnd, indexEnd;
     for (const [id, chunk] of chunks) {
@@ -135,7 +138,9 @@ function validChunks(chunks, layout, mesh) {
             (vertexEnd !== undefined && (vertexOffset !== vertexEnd || indexOffset !== indexEnd)) ||
             !view(f.vertices, mesh.vertices, vertexOffset * 3) || f.vertices.length !== f.vertexCount * 3 ||
             !view(f.indices, mesh.indices, indexOffset) || f.indices.length % 3 ||
-            f.byteLength !== f.vertices.byteLength + f.indices.byteLength ||
+            (mesh.faceBias ? !view(f.faceBias, mesh.faceBias, vertexOffset, Int8Array) ||
+                f.faceBias.length !== f.vertexCount : !!f.faceBias) ||
+            f.byteLength !== f.vertices.byteLength + f.indices.byteLength + (f.faceBias?.byteLength ?? 0) ||
             !validCommands(f.commands, f.indices.length, (signature.length - CHUNK_SIGNATURE_HEADER) / CHUNK_SIGNATURE_WORDS)) return false;
         vertexEnd = vertexOffset + f.vertexCount;
         indexEnd = indexOffset + f.indices.length;
@@ -164,6 +169,7 @@ function validCommands(lists, count, models) {
                 const cmd = range?.native;
                 if (!cmd || !Number.isInteger(cmd.drawId) ||
                     lists.sceneryCommands[cmd.drawId]?.instances?.length !== cmd.instanceCount ||
+                    (tier === "ungrouped" && !lists.sceneryCommands[cmd.drawId].instances[0]?.priority) ||
                     !Number.isInteger(cmd.offset / 4) || cmd.offset < 0 ||
                     !Number.isInteger(cmd.elements) || cmd.elements <= 0 || cmd.elements % 3 ||
                     cmd.offset / 4 + cmd.elements > count) return false;

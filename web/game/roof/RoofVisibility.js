@@ -1,7 +1,7 @@
 import { TILE_FLAG_UNDER_ROOF, getTileRenderFlagAt } from "../scene/TileRenderFlags.js";
 import { clampPlane } from "../utils/PlaneUtil.js";
 
-/** Camera pitch (RS units, 128-383) below which the camera/line-of-sight roof checks apply. */
+/** Rendered pitch (11-bit RS units) below which the camera/line-of-sight roof checks apply. */
 const LINE_OF_SIGHT_MAX_PITCH = 310;
 
 const TOP_PLANE = 3;

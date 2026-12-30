@@ -40,7 +40,8 @@ def open_boat_selection(session, dock, server, on_select, *, purpose, on_board_f
         inv_send(session, get_inv(session, inv_id), force_full=True, other=True)
 
     selection = _Selection(dock, server, on_select, on_board_friend)
-    if_open_main_modal(session, _INTERFACE, transparency=-3, data=selection, on_close=_stop_selection)
+    if_open_main_modal(session, _INTERFACE, transparency=-3, data=selection, on_close=_stop_selection,
+                       keyboard=True)
     run_client_script(session, client_scripts.sailing_boat_selection_init)
     if_set_events(session, _SLOTS, 1, BOAT_SLOT_COUNT, IfEvent.PauseButton | IfEvent.Op1)
     if on_board_friend is not None:
@@ -54,7 +55,6 @@ def _stop_selection(session):
     session.varps.set_varp(varps.sailing_boat_selection_current_dock, -1)
     session.varps.set_varbit(varbits.minimap_state, 2)
     _flush_varps(session)
-    run_client_script(session, client_scripts.chatdefault_restoreinput)
 
 
 def _select(session, child, sub):

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices, drawNpcPriorityPass } from "../web/render/npc/NpcPriorityPass.js";
+import { drawSortedActor } from "../web/render/DrawBackend.js";
+import { usesNpcPriorityPass, getNpcPriorityGeometry, getPainterIndices } from "../web/render/npc/NpcPriorityPass.js";
 
 test("the opaque tray orders by packed priority, then far-to-near as camera or actor rotates", () => {
     assert.ok(usesNpcPriorityPass(6011));
@@ -38,8 +39,8 @@ test("the tray writes colour then depth and restores the opaque state even if a 
                 if (draws.length === failAt) throw Error("draw failed");
             },
         };
-        if (failAt) assert.throws(() => drawNpcPriorityPass(gl, 9), /draw failed/);
-        else drawNpcPriorityPass(gl, 9);
+        if (failAt) assert.throws(() => drawSortedActor(gl, 9), /draw failed/);
+        else drawSortedActor(gl, 9);
         assert.deepEqual(draws, [[9,false,true,true], [9,true,false,true]].slice(0, failAt || 2));
         assert.deepEqual([depth, colour, blend], [true,true,false]);
     }

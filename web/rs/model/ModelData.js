@@ -5,6 +5,14 @@ import { ByteBuffer } from "../io/ByteBuffer.js";
 import { Model } from "./Model.js";
 import { computeTextureCoords } from "./TextureMapper.js";
 
+// Revision 243 eb.ag / eb.iz. Older records end directly at the footer.
+// Keep the signed values separate from face render priorities (fq.cz).
+function readFaceBias(buffer, count, footer) {
+    if (buffer.offset === footer || buffer.readUnsignedByte() !== 1) return;
+    if (buffer.offset + count !== footer) throw new RangeError("Invalid model face bias length");
+    return new Int8Array(buffer.readUnsignedBytes(count));
+}
+
 export class ModelData extends Model {
     static copyFrom(source, shallowIndices, shallowVertices, shallowColors, shallowTextures) {
         const copy = new ModelData();
@@ -56,6 +64,7 @@ export class ModelData extends Model {
         data.indices3 = faces(2);
         data.faceColors = Uint16Array.from(faces(3));
         data.priority = mesh.priority ?? 0;
+        if (mesh.faceBias) data.faceBias = Int8Array.from({length: data.faceCount}, (_, i) => mesh.faceBias[i] ?? 0);
         if (mesh.facePriorities) data.faceRenderPriorities = Int8Array.from({length: data.faceCount},
             (_, i) => mesh.facePriorities[i] ?? 0);
         if (mesh.hasFaceSkins) data.faceSkins = new Int32Array(data.faceCount);
@@ -197,6 +206,7 @@ export class ModelData extends Model {
         let hasRenderTypes = false;
         let hasRenderPriorities = false;
         let hasAlphas = false;
+        let hasBias = false;
         let hasFaceSkins = false;
         let hasTextures = false;
         let hasTextureCoords = false;
@@ -222,6 +232,7 @@ export class ModelData extends Model {
 
                 hasRenderTypes ||= !!model.faceRenderTypes;
                 hasAlphas ||= !!model.faceAlphas;
+                hasBias ||= !!model.faceBias;
                 hasFaceSkins ||= !!model.faceSkins;
                 hasTextures ||= !!model.faceTextures;
                 hasTextureCoords ||= !!model.textureCoords;
@@ -244,6 +255,7 @@ export class ModelData extends Model {
             this.faceRenderPriorities = new Int8Array(this.faceCount);
         }
 
+        if (hasBias) this.faceBias = new Int8Array(this.faceCount);
         if(hasAlphas) {
             this.faceAlphas = new Int8Array(this.faceCount);
         }
@@ -290,6 +302,7 @@ export class ModelData extends Model {
             if(!model) {
                 continue;
             }
+            if (model.faceBias) this.faceBias.set(model.faceBias, this.faceCount);
             const vertices = new Int32Array(model.verticesCount).fill(-1);
             for(let f = 0; f < model.faceCount; f++) {
                 if(hasRenderTypes && model.faceRenderTypes && this.faceRenderTypes) {
@@ -757,6 +770,7 @@ export class ModelData extends Model {
             buf1.readUnsignedShort();
             buf1.readInt();
         }
+        this.faceBias = readFaceBias(buf1, faceCount, data.length - 26);
     }
 
     decodeV2(data) {
@@ -819,7 +833,7 @@ export class ModelData extends Model {
         var47 += var18;
         const var35 = var47;
         var47 += var19;
-        // const var10000 = var47 + var20;
+        const biasOffset = var47 + var20;
         this.verticesCount = vertexCount;
         this.faceCount = faceCount;
         this.textureFaceCount = texTriangleCount;
@@ -1008,6 +1022,8 @@ export class ModelData extends Model {
             }
         }
 
+        buf1.offset = biasOffset;
+        this.faceBias = readFaceBias(buf1, faceCount, data.length - 23);
         buf1.offset = var33;
 
         for(let i = 0; i < texTriangleCount; i++) {
@@ -1970,6 +1986,7 @@ export class ModelData extends Model {
 export function renderMesh(model, actor = false) {
     const mesh = { vertices: [], faces: [], materials: {} };
     if (actor) Object.assign(mesh, {skins: [], boneWeights: [], faceSkins: [], faceAlphas: []});
+    if (model.faceBias) mesh.faceBias = model.faceBias;
     if (model.faceRenderPriorities) mesh.facePriorities = actor ? model.faceRenderPriorities : {};
     else if (!actor && model.priority) mesh.priority = model.priority;
     if (!actor && model.faceSkins) mesh.hasFaceSkins = true;

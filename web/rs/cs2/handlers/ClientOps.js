@@ -105,23 +105,29 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.RUNWEIGHT_VISIBLE, ctx => ctx.pushInt(ctx.getWeight?.() ?? 0));
     handlers.set(Opcodes.RUNENERGY_VISIBLE, ctx => ctx.pushInt(Math.floor((ctx.getRunEnergy?.() ?? 10000) / 100)));
     handlers.set(Opcodes.VIEWPORT_GETEFFECTIVESIZE, ctx => {
-        // The world uses the full canvas in the resizable layout.
-        ctx.pushInt(ctx.canvasWidth);
-        ctx.pushInt(ctx.canvasHeight);
+        const widget = ctx.widgetManager.viewportWidget;
+        const v = widget && ctx.cameraViewport.shape(widget.width, widget.height);
+        ctx.pushInt(v?.width ?? -1);
+        ctx.pushInt(v?.height ?? -1);
     });
     handlers.set(Opcodes.VIEWPORT_CLAMPFOV, ctx => {
-        const zoomMax = ctx.popInt(), zoomMin = ctx.popInt();
-        const fovMax = ctx.popInt(), fovMin = ctx.popInt();
-        ctx.viewportClampFov = [fovMin, fovMax, zoomMin, zoomMax];
+        const maxRatio = ctx.popInt(), minRatio = ctx.popInt(), max = ctx.popInt();
+        ctx.cameraViewport.setClamp(ctx.popInt(), max, minRatio, maxRatio);
     });
     handlers.set(Opcodes.VIEWPORT_SETFOV, ctx => {
-        const high = ctx.popInt(), low = ctx.popInt();
-        ctx.viewportFov = [low, high];
+        const high = ctx.popInt();
+        ctx.cameraViewport.setFov(ctx.popInt(), high);
     });
     handlers.set(Opcodes.VIEWPORT_GETFOV, ctx => {
-        const [near, far] = ctx.viewportFov ?? [256, 256];
-        ctx.pushInt(near);
-        ctx.pushInt(far);
+        for (const value of ctx.cameraViewport.getFov()) ctx.pushInt(value);
+    });
+    handlers.set(Opcodes.VIEWPORT_SETZOOM, ctx => {
+        const high = ctx.popInt();
+        ctx.cameraViewport.setZoom(ctx.popInt(), high);
+    });
+    handlers.set(Opcodes.VIEWPORT_GETZOOM, ctx => {
+        ctx.pushInt(ctx.cameraViewport.zoomLow);
+        ctx.pushInt(ctx.cameraViewport.zoomHigh);
     });
     for (const [opcode, key] of [
         [Opcodes.SETSHOWMOUSEOVERTEXT, "showMouseOverText"],
@@ -146,8 +152,9 @@ export function registerClientOps(handlers) {
     handlers.set(Opcodes.CAM_GETANGLE_XA, ctx => ctx.pushInt(ctx.getCameraAngles?.()?.pitch ?? 128));
     handlers.set(Opcodes.CAM_GETANGLE_YA, ctx => ctx.pushInt(ctx.getCameraAngles?.()?.yaw ?? 0));
     handlers.set(Opcodes.CAM_SETFOLLOWHEIGHT, ctx => {
-        ctx.cameraFollowHeight = Math.max(0, ctx.popInt());
+        ctx.cameraViewport.followHeight = Math.max(0, ctx.popInt());
     });
+    handlers.set(Opcodes.CAM_GETFOLLOWHEIGHT, ctx => ctx.pushInt(ctx.cameraViewport.followHeight));
     // The desktop sidebar lives outside the canvas, as in TSPS.
     handlers.set(Opcodes.SIDEBAR_SETWIDTH, ctx => { ctx.intStackSize -= 2; });
     handlers.set(Opcodes.SIDEBAR_CLEARWIDTH, ctx => ctx.popInt());

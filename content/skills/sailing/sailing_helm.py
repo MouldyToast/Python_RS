@@ -3,7 +3,7 @@
 import logging
 
 from api.player_output.ui_api import run_client_script, mes
-from net import player_codecs as player_packets
+from net import effect_codecs, player_codecs as player_packets
 from api.sailing.boat_scene import (
     instance_coord as _instance_coord,
     sail_block as _we_sail_block,
@@ -114,7 +114,11 @@ def _navigate(session, info):
     if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) != 0:
         return  # already navigating
 
-    # T427 order: varbit first, then the two interaction modes.
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is None or ride[0] != boat.we_index:
+        return
+
+    # Set the steering modes and attach the camera on the grab tick.
     _set_varbit(session, VB_BOAT_FACILITY_LOCKEDIN,
                 FACILITY_LOCKEDIN_NAVIGATING)
     _flush_varps(session)
@@ -122,10 +126,8 @@ def _navigate(session, info):
                                TILE_MODE_HEADING, ENTITY_MODE_ALL)
     _send_set_interaction_mode(session, 0,
                                TILE_MODE_HEADING, ENTITY_MODE_ALL)
-    we_ride = getattr(session, "worldentity_ride", None)
-    if we_ride is not None:
-        _send_set_interaction_mode(session, we_ride[0],
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
+    _send_set_interaction_mode(session, ride[0], TILE_MODE_WALK, ENTITY_MODE_ALL)
+    _pkt(session, *effect_codecs.camera_target(ride[0], world_entity=True), "CAM_TARGET(boat)")
 
     boat_type = session.sailing_boat_type
     helm = boat_type.helm
@@ -315,6 +317,28 @@ def handle_sail_unset(session, dispatcher, info, **_):
     _adjust_sails(session, MOVE_MODE_STOPPED)
 
 
+def stow_for_mooring(session):
+    """Settle the deck even when the helmsman left the sails up."""
+    boat_type = session.sailing_boat_type
+    cancel_action(session, _SAIL_SETTLE)
+    ops = [("anim", boat_type.helm_tile, boat_type.helm.loc_inactive)]
+    sail = boat_type.sail
+    ops.append(_sail_cloth_op(sail, MOVE_MODE_STOPPED))
+    ops.extend(_sail_anim_ops(sail, sail.anim_down_idle))
+    _we_sail_block(session, session.sailing_region, ops)
+
+
+def restore_player_control(session):
+    """Restore both click routing and camera focus before detaching the deck."""
+    ride = getattr(session, "worldentity_ride", None)
+    if ride is not None:
+        _send_reset_interaction_mode(session, ride[0])
+    # Keep the captured duplicate default and explicit root override.
+    for world in (INTERACTION_WORLD_DEFAULT, INTERACTION_WORLD_DEFAULT, 0):
+        _send_set_interaction_mode(session, world, TILE_MODE_WALK, ENTITY_MODE_ALL)
+    _pkt(session, *effect_codecs.camera_target(session.player_index), "CAM_TARGET(player)")
+
+
 def _stop_navigating(session, info, *, transferring=False, charting=False):
     """Release the helm, retaining the normal r243 stop's one-tick delay."""
     boat = getattr(session, "sailing_boat", None)
@@ -331,13 +355,7 @@ def _stop_navigating(session, info, *, transferring=False, charting=False):
     cancel_trim(session)
     had_transition = cancel_action(session, _SAIL_SETTLE)
 
-    ride = getattr(session, "worldentity_ride", None)
-    if ride is not None:
-        _send_reset_interaction_mode(session, ride[0])
-    _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL)
-    _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL)
-    if not charting:
-        _send_set_interaction_mode(session, 0, TILE_MODE_WALK, ENTITY_MODE_ALL)
+    restore_player_control(session)
     _set_varbit(session, VB_BOAT_FACILITY_LOCKEDIN, 0)
     if charting:
         _set_varbit(session, VB_BUSY, 1)

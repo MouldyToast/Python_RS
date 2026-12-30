@@ -1,8 +1,8 @@
 import gameCache from "../../game-cache.json" with { type: "json" };
 // Bump the format when the worker's geometry or lighting output changes.
-const TERRAIN_FORMAT = 62; // Unmerged wall placements for the zoom-aware minimap.
+const TERRAIN_FORMAT = 67; // Linked bridge walls and signed minimap sprite slots.
 // Bump when decoded ordinary squares or their worker inputs change.
-const CACHE_FORMAT = 12;
+const CACHE_FORMAT = 14;
 const sourcePrefix = `square:${gameCache.revision}:${gameCache.cache}:v${CACHE_FORMAT}:`;
 const terrainPrefix = `terrain:${gameCache.revision}:${gameCache.cache}:v${TERRAIN_FORMAT}:`;
 // Separate namespace. Legacy terrain records require an already decoded source.
@@ -117,6 +117,8 @@ function recordShape({data, reads, chunks, sceneryKey}) {
     return JSON.stringify([Object.keys(data), Object.keys(data.doors ?? {}), reads, data.iconReads, sceneryKey, chunks?.size, data.textures.map(([id]) => id),
         data.minimapIcons.map(icons => icons.length), data.animatedLocations?.length,
         data.nativeScenery?.vertices.length, data.doors?.nativeScenery?.vertices.length,
+        data.nativeScenery?.faceBias?.length, data.doors?.nativeScenery?.faceBias?.length,
+        data.sceneryTracks?.map(track => track.geometry?.faceBias?.length),
         data.terrainVertices.length, data.indices.length, data.drawRanges.length, data.terrainPickVertices.length]);
 }
 
@@ -128,8 +130,16 @@ function validMinimapWalls(walls) {
     if (!(walls instanceof Uint8Array) || walls.length % 4) return false;
     for (let i = 0; i < walls.length; i += 4) {
         const shape = walls[i + 2];
-        if (walls[i] >= 64 || walls[i + 1] >= 64 || walls[i + 3] >= 16 ||
+        if (walls[i] >= 64 || walls[i + 1] >= 64 || walls[i + 3] >= 24 ||
             (shape !== 0 && shape !== 2 && shape !== 3 && shape !== 9)) return false;
+    }
+    return true;
+}
+
+function validMinimapSprites(sprites) {
+    if (!(sprites instanceof Int16Array) || sprites.length % 6) return false;
+    for (let i = 5; i < sprites.length; i += 6) {
+        if (sprites[i] < -3 || sprites[i] > 5) return false;
     }
     return true;
 }
@@ -149,7 +159,9 @@ export function validCompleted(entry, key, {square, textureSize}) {
         const {resident: r, data: d, reads, chunks} = entry;
         const four = (values, check) => Array.isArray(values) && values.length === 4 &&
             [0, 1, 2, 3].every(i => check(values[i], i));
-        const packed = mesh => !mesh || (mesh.vertices instanceof Uint32Array &&
+        const validBias = mesh => mesh.faceBias === undefined ||
+            (mesh.faceBias instanceof Int8Array && mesh.faceBias.length * 3 === mesh.vertices.length);
+        const packed = mesh => !mesh || (mesh.vertices instanceof Uint32Array && validBias(mesh) &&
             mesh.indices instanceof Uint32Array && mesh.modelTextureData instanceof Uint16Array);
         return !d.farOnly && !r.farOnly && entry.key === key && entry.shape === recordShape(entry) && typeof entry.sceneryKey === "string" &&
             r.compact && r.schema === 5 && r.revision === gameCache.revision && r.size === 64 &&
@@ -181,14 +193,15 @@ export function validCompleted(entry, key, {square, textureSize}) {
             d.minimapTerrain.some(Boolean) && d.minimapTerrain.every((tiles, i) => !tiles ||
                 i < 4 && validMinimapTerrain(tiles) && Number.isFinite(d.minimapPalette[i]) &&
                 validMinimapWalls(d.minimapLayers[i].walls) &&
-                d.minimapLayers[i].sprites instanceof Int16Array && d.minimapLayers[i].sprites.length % 6 === 0) &&
+                validMinimapSprites(d.minimapLayers[i].sprites)) &&
             d.textures.every(([id, levels]) => Number.isInteger(id) && levels.length === Math.log2(textureSize) + 1 &&
                 levels.every((pixels, i) => pixels instanceof Uint8Array && pixels.length === (textureSize >> i) ** 2 * 4)) &&
             shouldStore(true, d) && (d.sceneryTracks ?? []).every(track => ArrayBuffer.isView(track.geometry?.vertices) &&
-                ArrayBuffer.isView(track.geometry.indices) && track.durations?.length) &&
+                validBias(track.geometry) && ArrayBuffer.isView(track.geometry.indices) && track.durations?.length) &&
             (!chunks || chunks instanceof Map && [...chunks.values()].every(({signature, fragment}) =>
                 (typeof signature === "string" || signature instanceof Float64Array) &&
                 fragment.vertices.buffer === d.nativeScenery.vertices.buffer &&
+                fragment.faceBias?.buffer === d.nativeScenery.faceBias?.buffer &&
                 fragment.indices.buffer === d.nativeScenery.indices.buffer));
     } catch {
         return false;

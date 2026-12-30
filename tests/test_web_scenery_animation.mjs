@@ -367,3 +367,32 @@ test("weighted animation bakes opposite slopes per placement for ordinary and in
     }
     assert.equal(pose.contourVerticesY, undefined);
 });
+
+test("instance frames preserve fractional coordinates after rotation and packing, independently of smoothing", async () => {
+    const {LocEntity} = await import("../web/rs/scene/entity/LocEntity.js");
+    const {Scene} = await import("../web/rs/scene/Scene.js");
+    const {SceneBuffer} = await import("../web/render/buffer/SceneBuffer.js");
+    const {addLocEntities} = await import("../web/render/loader/SdMapDataLoader.js");
+    const mesh = ModelData.fromMesh({vertices: [1, -3, 5, 3, 0, 0, 0, 0, 3], faces: [0, 1, 2, 740]});
+    mesh.vertexSkins = new Int32Array(3);
+    const type = {id: 7, models: {10: [12]}};
+    const loader = new LocModelLoader({getModel: () => mesh}, {
+        seqTypeLoader: {get: async () => ({frameIds: [1], frameLengths: [4], frameStep: 1})},
+        seqFrameLoader: {load: async () => ({types: [3], labels: [[0]], transforms: [[0, [64, 64, 64]]]})},
+    });
+    const builder = {locTypeLoader: {load: () => type}, locModelLoader: loader};
+    const scene = new Scene(1, 10, 10);
+    scene.locations = [0, 1, 2, 3].map(turn => ({x: turn, y: 3, level: 0,
+        models: [new LocEntity(7, 10, turn, 0, turn, 3, 42, false)]}));
+    await addLocEntities(scene, builder);
+    const expected = [[0.5, 2.5], [2.5, -0.5], [-0.5, -2.5], [-2.5, 0.5]];
+    assert.equal(scene.locAnimatedGroups.length, 4);
+    for (const [turn, {anim}] of scene.locAnimatedGroups.entries()) {
+        const {vertices, durations} = new SceneBuffer().packLocFrames(scene.locAnimationGeometry, anim);
+        assert.deepEqual(durations, [80]);
+        assert.deepEqual(Array.from(vertices.slice(0, 3), n => n * 128), [expected[turn][0], 1.5, expected[turn][1]]);
+    }
+    const ordinary = await loader.getModelAnimated(type, 10, 0, 42, 0);
+    assert.deepEqual([ordinary.verticesX[0], ordinary.verticesY[0], ordinary.verticesZ[0]], [0, -1, 2]);
+    assert.equal(mesh.verticesX[0], 1);
+});

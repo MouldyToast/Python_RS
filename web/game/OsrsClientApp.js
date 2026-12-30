@@ -53,7 +53,7 @@ const osrsClient = new OsrsClient(undefined, {
     getOpenMenu: () => widgetsOverlay?.menu,
     onWidgetRootChanged: updateWidgetsOverlay,
     onWidgetRender: updateWidgetsOverlay,
-    onMinimapRender: force => widgetsOverlay?.requestMinimapRender(force),
+    onMinimapRender: reason => widgetsOverlay?.requestMinimapRender(reason),
 });
 const renderer = osrsClient.worldRenderer;
 const { canvas } = renderer;
@@ -367,6 +367,7 @@ function handleGameMessage(message, remember) {
 
 function closeSession(socket, failure) {
     if (connection !== socket) return;
+    osrsClient.clientState.cameraTarget = osrsClient.clientState.helmHeading = undefined;
     osrsClient.soundEffectSystem?.clear();
     osrsClient.clearMinimapFloors();
     osrsClient.resetWidgetSession();

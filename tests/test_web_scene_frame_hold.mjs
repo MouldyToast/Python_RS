@@ -84,40 +84,46 @@ test("WebGL resolves the scene once, reuses its texture while held, and invalida
         sceneFrameHold: new SceneFrameHold(),
     };
     const canvas = { width: 800, height: 600 };
-    assert.equal(beginSceneFrame(host, gl, canvas, "scene", true, 0), false);
-    finishSceneFrame(host, gl, "scene", true);
+    const viewport = {x: 0, y: 0, width: 800, height: 600, canvasWidth: 800, canvasHeight: 600};
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", true, 0, viewport), false);
+    finishSceneFrame(host, gl, "scene", true, viewport);
     const { sceneFramebuffer, textureFramebuffer, colorTexture } = host.textureFramebuffer;
     assert.ok(calls.some(call => call[0] === "bindFramebuffer" && call[2] === sceneFramebuffer));
     assert.equal(calls.filter(call => call[0] === "blitFramebuffer").length, 1);
     assert.equal(calls.filter(call => call[0] === "drawArrays").length, 1);
 
     calls.length = 0;
-    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 20), true);
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 20, viewport), true);
     assert.ok(calls.some(call => call[0] === "bindTexture" && call[2] === colorTexture));
     assert.equal(calls.filter(call => call[0] === "drawArrays").length, 1);
     assert.equal(calls.filter(call => call[0] === "blitFramebuffer").length, 0);
 
     host.samples = 0;
-    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 30), false);
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 30, viewport), false);
     assert.equal(host.textureFramebuffer.samples, 0);
     assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === textureFramebuffer));
 
     const resizedTarget = host.textureFramebuffer.textureFramebuffer;
     canvas.width = 900;
-    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 40), false);
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", false, 40, viewport), false);
     assert.ok(calls.some(call => call[0] === "deleteFramebuffer" && call[1] === resizedTarget));
     assert.equal(host.textureFramebuffer.heldFrameValid, false);
 
     calls.length = 0;
     host.samples = 4;
     host.scale = 0.5;
-    assert.equal(beginSceneFrame(host, gl, canvas, "scene", true, 50), false);
-    finishSceneFrame(host, gl, "scene", true, () => calls.push(["overlay"]));
+    assert.equal(beginSceneFrame(host, gl, canvas, "scene", true, 50, viewport), false);
+    finishSceneFrame(host, gl, "scene", true, viewport, () => calls.push(["overlay"]));
     const resolves = calls.filter(call => call[0] === "blitFramebuffer");
     assert.deepEqual(resolves, [
         ["blitFramebuffer", 0, 0, 450, 300, 0, 0, 450, 300, gl.COLOR_BUFFER_BIT, gl.NEAREST],
         ["blitFramebuffer", 0, 0, 450, 300, 0, 0, 900, 600, gl.COLOR_BUFFER_BIT, gl.LINEAR],
     ]);
     assert.deepEqual(calls[calls.findIndex(call => call[0] === "overlay") - 1], ["viewport", 0, 0, 900, 600]);
+    const inset = {x: 30, y: 10, width: 800, height: 500, canvasWidth: 900, canvasHeight: 600};
+    beginSceneFrame(host, gl, canvas, "scene", true, 60, inset);
+    assert.deepEqual(calls.filter(c => c[0] === "viewport").at(-1), ["viewport", 15, 45, 400, 250]);
+    finishSceneFrame(host, gl, "scene", true, inset, () => calls.push(["inset"]));
+    assert.deepEqual(calls[calls.findIndex(c => c[0] === "inset") - 1], ["viewport", 30, 90, 800, 500]);
     disposeFramebuffers(gl, host.textureFramebuffer);
 });

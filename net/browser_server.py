@@ -51,6 +51,7 @@ ASSETS = {
     "/render/render/camera/roofCutaway.js": ("render/render/camera/roofCutaway.js", "text/javascript; charset=utf-8"),
     "/render/render/terrain/pick.js": ("render/render/terrain/pick.js", "text/javascript; charset=utf-8"),
     "/game/plugins/gpu/GpuPlugin.js": ("game/plugins/gpu/GpuPlugin.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/camera/CameraPlugin.js": ("game/plugins/camera/CameraPlugin.js", "text/javascript; charset=utf-8"),
     "/render/MapAreas.js": ("render/MapAreas.js", "text/javascript; charset=utf-8"),
     "/render/mapAreas.json": ("render/mapAreas.json", "application/json; charset=utf-8"),
     "/game-cache.json": ("game-cache.json", "application/json; charset=utf-8"),
@@ -59,9 +60,9 @@ ASSETS = {
     "/rs/map/MinimapImageRenderer.js": ("rs/map/MinimapImageRenderer.js", "text/javascript; charset=utf-8"),
     "/render/render/minimap.js": ("render/render/minimap.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapRenderer.js": ("widgets/gl/MinimapRenderer.js", "text/javascript; charset=utf-8"),
+    "/widgets/gl/minimapWorlds.js": ("widgets/gl/minimapWorlds.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapScenery.js": ("widgets/gl/MinimapScenery.js", "text/javascript; charset=utf-8"),
     "/widgets/gl/MinimapTerrain.js": ("widgets/gl/MinimapTerrain.js", "text/javascript; charset=utf-8"),
-    "/widgets/gl/minimapSignature.js": ("widgets/gl/minimapSignature.js", "text/javascript; charset=utf-8"),
     "/rs/scene/ObjSurfaceHeights.js": ("rs/scene/ObjSurfaceHeights.js", "text/javascript; charset=utf-8"),
     "/game/data/ground/GroundItemStore.js": ("game/data/ground/GroundItemStore.js", "text/javascript; charset=utf-8"),
     "/render/render/draw.js": ("render/render/draw.js", "text/javascript; charset=utf-8"),
@@ -77,6 +78,8 @@ ASSETS = {
     "/rs/config/worldentitytype/WorldEntityType.js": ("rs/config/worldentitytype/WorldEntityType.js", "text/javascript; charset=utf-8"),
     "/rs/config/worldentitytype/WorldEntityTypeLoader.js": ("rs/config/worldentitytype/WorldEntityTypeLoader.js", "text/javascript; charset=utf-8"),
     "/render/render/worldEntityMotion.js": ("render/render/worldEntityMotion.js", "text/javascript; charset=utf-8"),
+    "/render/render/worldEntityPlacement.js": ("render/render/worldEntityPlacement.js", "text/javascript; charset=utf-8"),
+    "/render/HeadingIndicators.js": ("render/HeadingIndicators.js", "text/javascript; charset=utf-8"),
     "/render/WorldEntityAnimator.js": ("render/WorldEntityAnimator.js", "text/javascript; charset=utf-8"),
     "/render/render/locs2.js": ("render/render/locs2.js", "text/javascript; charset=utf-8"),
     "/rs/scene/LocOverride.js": ("rs/scene/LocOverride.js", "text/javascript; charset=utf-8"),
@@ -103,6 +106,7 @@ ASSETS = {
     "/game/scene/worldPoint.js": ("game/scene/worldPoint.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerConfig.js": ("game/plugins/groundmarkers/GroundMarkerConfig.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerOverlay.js": ("game/plugins/groundmarkers/GroundMarkerOverlay.js", "text/javascript; charset=utf-8"),
+    "/game/plugins/groundmarkers/MinimapStroke.js": ("game/plugins/groundmarkers/MinimapStroke.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerPlugin.js": ("game/plugins/groundmarkers/GroundMarkerPlugin.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/GroundMarkerSharingManager.js": ("game/plugins/groundmarkers/GroundMarkerSharingManager.js", "text/javascript; charset=utf-8"),
     "/game/plugins/groundmarkers/groundMarkerPoints.js": ("game/plugins/groundmarkers/groundMarkerPoints.js", "text/javascript; charset=utf-8"),
@@ -128,6 +132,7 @@ ASSETS = {
     "/common/instance/InstanceTypes.js": ("common/instance/InstanceTypes.js", "text/javascript; charset=utf-8"),
     "/game/GameRenderer.js": ("game/GameRenderer.js", "text/javascript; charset=utf-8"),
     "/game/GameRenderers.js": ("game/GameRenderers.js", "text/javascript; charset=utf-8"),
+    "/game/CameraViewport.js": ("game/CameraViewport.js", "text/javascript; charset=utf-8"),
     "/game/OsrsClient.js": ("game/OsrsClient.js", "text/javascript; charset=utf-8"),
     "/game/worldview/WorldEntity.js": ("game/worldview/WorldEntity.js", "text/javascript; charset=utf-8"),
     "/game/InteractionModes.js": ("game/InteractionModes.js", "text/javascript; charset=utf-8"),
@@ -192,6 +197,7 @@ ASSETS = {
     "/game/widgets/WidgetInputController.js": ("game/widgets/WidgetInputController.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetClickInput.js": ("game/widgets/input/widgetClickInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetInputSetup.js": ("game/widgets/input/widgetInputSetup.js", "text/javascript; charset=utf-8"),
+    "/game/widgets/input/ChatKeyboard.js": ("game/widgets/input/ChatKeyboard.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetKeyboardInput.js": ("game/widgets/input/widgetKeyboardInput.js", "text/javascript; charset=utf-8"),
     "/game/widgets/input/widgetHoldInput.js": ("game/widgets/input/widgetHoldInput.js", "text/javascript; charset=utf-8"),
     "/rs/config/meltype/MapElementType.js": ("rs/config/meltype/MapElementType.js", "text/javascript; charset=utf-8"),
@@ -366,8 +372,6 @@ ASSETS = {
     "/render/loader/SdMapLoaderInput.js": ("render/loader/SdMapLoaderInput.js", "text/javascript; charset=utf-8"),
     "/render/loader/SdMapDataLoader.js": ("render/loader/SdMapDataLoader.js", "text/javascript; charset=utf-8"),
     "/game/plugins/animationsmoothing/exclusions.js": ("game/plugins/animationsmoothing/exclusions.js", "text/javascript; charset=utf-8"),
-    "/render/player/PlayerDrawBatch.js": ("render/player/PlayerDrawBatch.js", "text/javascript; charset=utf-8"),
-    "/render/player/PlayerPoseTexture.js": ("render/player/PlayerPoseTexture.js", "text/javascript; charset=utf-8"),
     "/common/utils/BuildSteps.js": ("common/utils/BuildSteps.js", "text/javascript; charset=utf-8"),
     "/common/utils/Int32IndexMap.js": ("common/utils/Int32IndexMap.js", "text/javascript; charset=utf-8"),
     "/render/buffer/ModelHashBuffer.js": ("render/buffer/ModelHashBuffer.js", "text/javascript; charset=utf-8"),
@@ -376,7 +380,7 @@ ASSETS = {
     "/render/DrawRange.js": ("render/DrawRange.js", "text/javascript; charset=utf-8"),
     "/render/buffer/IndexBuffer.js": ("render/buffer/IndexBuffer.js", "text/javascript; charset=utf-8"),
     "/render/buffer/VertexBuffer.js": ("render/buffer/VertexBuffer.js", "text/javascript; charset=utf-8"),
-    "/render/player/LabelPose.js": ("render/player/LabelPose.js", "text/javascript; charset=utf-8"),
+    "/render/player/PlayerFaceOrder.js": ("render/player/PlayerFaceOrder.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc2.js": ("render/render/anim/npc2.js", "text/javascript; charset=utf-8"),
     "/render/render/textures/setup.js": ("render/render/textures/setup.js", "text/javascript; charset=utf-8"),
     "/render/render/anim/npc.js": ("render/render/anim/npc.js", "text/javascript; charset=utf-8"),
@@ -413,7 +417,7 @@ ASSETS = {
     "/render/render/tick.js": ("render/render/tick.js", "text/javascript; charset=utf-8"),
     "/render/render/misc.js": ("render/render/misc.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarScene.js": ("render/loader/FarScene.js", "text/javascript; charset=utf-8"),
-    "/render/loader/FloorCover.js": ("render/loader/FloorCover.js", "text/javascript; charset=utf-8"),
+    "/render/loc/FloorDecorationFit.js": ("render/loc/FloorDecorationFit.js", "text/javascript; charset=utf-8"),
     "/render/loader/FarMapData.js": ("render/loader/FarMapData.js", "text/javascript; charset=utf-8"),
     "/render/SceneryPolicy.js": ("render/SceneryPolicy.js", "text/javascript; charset=utf-8"),
     "/network/serverConnection/handlers/inboundSync.js": ("network/serverConnection/handlers/inboundSync.js", "text/javascript; charset=utf-8"),
@@ -422,6 +426,7 @@ ASSETS = {
     "/render/RoofCutaway.js": ("render/RoofCutaway.js", "text/javascript; charset=utf-8"),
     "/render/SceneryVisibility.js": ("render/SceneryVisibility.js", "text/javascript; charset=utf-8"),
     "/render/FollowFocal.js": ("render/FollowFocal.js", "text/javascript; charset=utf-8"),
+    "/render/CameraPitchFloor.js": ("render/CameraPitchFloor.js", "text/javascript; charset=utf-8"),
     "/render/render/camera2.js": ("render/render/camera2.js", "text/javascript; charset=utf-8"),
     "/render/render/camera/roof.js": ("render/render/camera/roof.js", "text/javascript; charset=utf-8"),
     "/render/render/draw2.js": ("render/render/draw2.js", "text/javascript; charset=utf-8"),
@@ -634,6 +639,7 @@ def browser_player_position(session, now, game=None, observer=None):
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None and in_instance_area(session.cur_x):
         position["onWorldEntity"] = True
+        position["worldViewId"] = ride[0]
     position["orientation"] = getattr(info, "active_face_angle", 0)
     if getattr(info, "active_face_entity", None) is not None:
         position["faceNpc"] = info.active_face_entity
@@ -720,6 +726,8 @@ _UI_PACKET_TYPES = {
     ServerProt.HIDENPCOPS[0]: "hide_npc_ops",
     ServerProt.HIDEOBJOPS[0]: "hide_obj_ops",
     ServerProt.SET_PLAYER_OP[0]: "set_player_op",
+    ServerProt.CAM_TARGET_V4[0]: "camera_target",
+    ServerProt.CAM_RESET[0]: "camera_reset",
     ServerProt.SET_INTERACTION_MODE[0]: "set_interaction_mode",
     ServerProt.RESET_INTERACTION_MODE[0]: "reset_interaction_mode",
     ServerProt.SET_MAP_FLAG_V2[0]: "set_map_flag_v2",
@@ -1272,7 +1280,16 @@ async def relay_input(ws, native, session, game, widget_actions=None):
         elif message.get("type") == "walk":
             x, z = message.get("x"), message.get("z")
             if type(x) is int and type(z) is int and 0 <= x < 16384 and 0 <= z < 16384:
-                await native.move_gameclick(x, z, ctrl=message.get("ctrl") is True)
+                ctrl = message.get("ctrl") is True
+                click = message.get("minimap")
+                if click is None:
+                    await native.move_gameclick(x, z, ctrl=ctrl)
+                elif isinstance(click, dict):
+                    fields = [click.get(k) for k in ("dx", "dy", "yaw", "fineX", "fineY")]
+                    limits = ((-128, 127), (-128, 127), (0, 2047), (0, 65535), (0, 65535))
+                    if all(type(v) is int and lo <= v <= hi for v, (lo, hi) in zip(fields, limits)):
+                        keys = 2 if ctrl and click.get("shift") is True else int(ctrl)
+                        await native.move_minimapclick(x, z, keys, *fields)
         elif message.get("type") == "take" and type(message.get("uid")) is int:
             item = visible_browser_obj(session, game, message["uid"], for_action=True)
             if item is None:

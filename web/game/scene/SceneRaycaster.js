@@ -388,7 +388,7 @@ export class SceneRaycaster {
                             const contour = animated?.contour && this.pickContour(square, animated.contour,
                                 tileCenterX - (baseX << 7), tileCenterZ - (baseZ << 7));
                             return {entityX: x, entityZ: z, groundY: contour ? -1.5 - contour.entityY / 128 : groundY,
-                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated, contour)};
+                                mesh: this.getLocModelMesh(locType, modelType, rotation, animated, contour, !!instanceLoc)};
                         };
                         const parts = instanceLoc ? instanceLoc.parts.map(([x, z, rotation]) =>
                             partAt((baseX << 7) + x, (baseZ << 7) + z, rotation)) : [partAt(entityX, entityZ, modelRotation)];
@@ -494,17 +494,18 @@ export class SceneRaycaster {
         return {heightMap: layer.heightMap, meshes: layer.meshes, entityX: x + pad, entityY, entityZ: z + pad};
     }
 
-    getLocModelMesh(locType, modelType, modelRotation, animated, contour) {
+    getLocModelMesh(locType, modelType, modelRotation, animated, contour, fractional = false) {
         const seqId = animated ? (animated.frame === -1 ? -1 : animated.seqId) : locType.seqId ?? -1;
         const seqFrame = seqId === -1 ? -1 : animated && !animated.skeletal ? animated.frame : 0;
         const cache = contour?.meshes ?? this.locModelMeshCache;
         let key = `${locType.id}|${modelType}|${modelRotation}|${seqId}|${seqFrame}`;
+        if (fractional && seqId !== -1) key += "|float";
         if (contour) key += `|${contour.entityX}|${contour.entityY}|${contour.entityZ}`;
         const cached = cache.get(key);
         if (cached) return cached;
         const loader = this.getInteractLocModelLoader();
         if (!loader) return;
-        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame, contour)
+        const request = loader.getModelAnimated(locType, modelType, modelRotation, seqId, seqFrame, contour, {fractional})
             .then(model => {
                 const mesh = this.buildLocModelMesh(model);
                 if (mesh) this.readyLocModelMeshes.set(request, mesh);

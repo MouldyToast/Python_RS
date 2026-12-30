@@ -6,6 +6,8 @@ import { IndexBuffer } from "../web/render/buffer/IndexBuffer.js";
 import { getModelHash, getModelSignature, ModelHashBuffer } from "../web/render/buffer/ModelHashBuffer.js";
 import { SceneBuffer, ModelFaceScratch, countModelFaces, getModelFacesFiltered } from "../web/render/buffer/SceneBuffer.js";
 import { VertexBuffer } from "../web/render/buffer/VertexBuffer.js";
+import { buildGroundItemGeometry } from "../web/render/ground/GroundItemMeshBuilder.js";
+import { compactFarGeometry } from "../web/render/loader/FarMapData.js";
 import { addSceneModels, buildLocGeometryData } from "../web/render/loader/SdMapDataLoader.js";
 
 test("index views support overlapping LOD reads, exact capacity, growth, truncation and transfer", () => {
@@ -156,6 +158,25 @@ test("each pass applies 3000 independently, shares upper roof meshes and merges 
     }
 });
 
+test("shared draws keep opaque order and sort alpha stably across textures and face transparency", () => {
+    const m = model(8);
+    m.faceRenderPriorities = Int8Array.of(5, 4, 5, 4, 4, 5, 0, 1);
+    m.faceAlphas.set([0, 0, 64, 0, 64, 0, 64, 0]);
+    m.faceTextures[3] = m.faceTextures[5] = 8;
+    m.faceColors3[6] = -2;
+    m.faceBias = Int8Array.of(1, 2, 3, -4, 5, 6, 7, 8);
+    const buffer = new SceneBuffer(new Set([8]), new Map([[8, 0]]));
+    function write(transparent) {
+        const start = buffer.indices.length;
+        buffer.addSharedModel({model: m}, transparent);
+        return Array.from(buffer.indices.view(start), i => buffer.vertexBuf.faceBias[i]);
+    }
+    const corners = faces => faces.flatMap(v => [v, v, v]);
+    assert.deepEqual(write(false), corners([1, 2, 8]));
+    assert.deepEqual(write(true), corners([-4, 5, 3, 6]));
+    assert.deepEqual(write(false), corners([1, 2, 8]));
+});
+
 test("retained signatures prefix each lit array and preserve the exact Float32 UV tail", () => {
     const m = model(1), scratch = new ModelHashBuffer(0);
     m.uvs = new Float32Array(8).subarray(1, 7);
@@ -165,7 +186,7 @@ test("retained signatures prefix each lit array and preserve the exact Float32 U
     assert.equal(sign(), original, "base colours participate in grouping, not the SD fragment signature");
     for (const name of ["faceColors1", "faceColors2", "faceColors3", "verticesX", "verticesY", "verticesZ",
         "contourVerticesY", "indices1", "indices2", "indices3", "faceAlphas", "faceRenderPriorities",
-        "faceRenderLayers", "faceDecalRanks", "faceTextures"]) {
+        "faceRenderLayers", "faceTextures"]) {
         const data = m[name];
         m[name] = data ? [data[0] + 1, ...data.slice(1)] : [];
         assert.notEqual(sign(), original, name);
@@ -261,4 +282,53 @@ test("ground items and static and animated instance sources keep TSPS face bands
     opaque.length = 0;
     buf.addModelVertices(mesh, 0, 0, 0, opaque, [], new Set());
     assert.deepEqual(bands(opaque), [0, 0], "a single model priority is not a face band");
+});
+
+test("biased corners stay distinct through vertex reuse, capacity growth and far remapping", () => {
+    const vertices = new VertexBuffer(1);
+    const add = bias => vertices.addVertex(10, 20, 30, 42, 128, 0.5, 1, 600, true, 7, true, bias);
+    assert.equal(add(0), 0);
+    assert.equal(vertices.faceBias, undefined);
+    assert.equal(add(12), 1);
+    assert.equal(add(-2), 2);
+    assert.equal(add(12), 1);
+    for (let i = 0; i < 250; i++) vertices.addVertex(i, 0, 0, 80, 255, 0, 0, -1);
+    assert.equal(add(-2), 2);
+    assert.deepEqual(vertices.words.slice(0, 3), vertices.words.slice(3, 6));
+    const far = compactFarGeometry(vertices.words, Uint32Array.of(2, 1, 2, 0, 1, 2),
+        [[{offset: 0, elements: 6}]], vertices.faceBias);
+    assert.deepEqual([...far.faceBias], [-2, 12, 0]);
+    assert.deepEqual([...far.indices], [0, 1, 0, 2, 1, 0]);
+});
+
+test("bias belongs to the face, independently of material, priority, pass, animation and instance packing", () => {
+    const m = model(4), hash = new ModelHashBuffer();
+    m.faceRenderPriorities = Int8Array.of(4, 4, 5, 4);
+    m.faceAlphas.set([0, 0, 128, 128]);
+    m.faceTextures.fill(8);
+    const key = getModelHash(hash, m), signature = getModelSignature(hash, m);
+    m.faceBias = Int8Array.of(0, 2, 12, -1);
+    assert.notEqual(getModelHash(hash, m), key);
+    assert.notEqual(getModelSignature(hash, m), signature);
+    const writer = new SceneBuffer(new Set(), new Map([[8, 600]]));
+    const deferred = new SceneBuffer();
+    const biases = {opaque: [], alpha: []}, vertices = [], alpha = [];
+    deferred.addModelVertices(m, 4096, -192, 4096, vertices, alpha, new Set(), true, biases);
+    const expected = [0, 2, -1, 12].flatMap(v => Array(6).fill(v));
+    assert.deepEqual(biases.opaque.concat(biases.alpha), expected);
+    const ground = buildGroundItemGeometry(m, new Set());
+    assert.deepEqual([...ground.faceBias], [0, 2, -1, 12].flatMap(v => Array(3).fill(v)));
+    const anim = buf => ({frames: [buf.addModelAnimFrame(m, false, undefined, true)],
+        framesAlpha: [buf.addModelAnimFrame(m, true, undefined, true)]});
+    const frames = anim(deferred);
+    const unpacked = deferred.packLocFrames({models: deferred.models, indices: deferred.indices.view()}, frames);
+    assert.deepEqual([...unpacked.faceBias], expected);
+    const geometry = writer.buildLocAnimationData(anim(writer));
+    assert.deepEqual(Array.from(geometry.indices, i => geometry.faceBias[i]), expected);
+    const instance = new SceneBuffer(new Set(), new Map([[8, 600]]));
+    const sm = {prepacked: true, vertices, alpha, textureIds: true, faceBias: biases.opaque,
+        alphaBias: biases.alpha, opaqueStart: 0, alphaStart: 0, chunk: [0, 0]};
+    for (const transparent of [false, true]) instance.addModelGroup({models: [sm], transparent});
+    const native = buildLocGeometryData(instance).nativeScenery;
+    assert.deepEqual(Array.from(native.indices, i => native.faceBias[i]), expected);
 });

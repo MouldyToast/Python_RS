@@ -1,9 +1,10 @@
 # Python_RS agent instructions
 
-Read this guide and the [skills roadmap](Python_RS-Skills-Refactor.md) before
-work. Use the skills roadmap as the active refactor checkpoint, including
-for shared API and engine changes arising from a skills review.
-Editing documentation or discussing the plan does not start implementation.
+Read this guide and the [documentation index](docs/README.md) first. Identify the plan,
+references, evidence and component READMEs for the requested responsibility.
+Read those documents in full before editing. Unrelated plans can stay closed.
+Respect the requested scope. Review and documentation work never start a
+checkpoint, change application files or imply implementation acceptance.
 
 ## One responsibility per session
 
@@ -15,10 +16,10 @@ Editing documentation or discussing the plan does not start implementation.
    responsibility from callers through API and engine to state changes,
    interruption, failure and cleanup. Search the whole repository for
    equivalent handling, including registrations, callbacks, inheritance,
-   aliases, direct state access and tests. Compare real scripts and processors
-   at the pinned OpenRune revision. Identify what OpenRune lets us simplify
-   at each stage. Put a brief working map, decisions and ordered plan in
-   the current checkpoint before editing code or tests.
+   aliases, direct state access and tests. For gameplay, compare real scripts and
+   processors at the pinned OpenRune revision and identify simplifications.
+   Put a brief working map, decisions and ordered plan in the current
+   checkpoint before editing code or tests.
 3. **Consolidate.** Follow the selected responsibility across files. Reuse
    existing operations. Keep gameplay in content, reusable operations in the
    API and shared execution in the engine. Migrate every affected caller and
@@ -38,7 +39,7 @@ dependency injection frameworks, Kotlin module layouts, Gradle, code generation,
 database services, `or-cache` and YAML. Obtain approval for a new subsystem
 or top-level package.
 
-## Gameplay review for every roadmap item
+## Gameplay review for every item affecting gameplay
 
 Before editing, trace both callers of the shared operation and gameplay that
 implements the same behaviour independently. Search by behaviour across
@@ -53,9 +54,27 @@ duplicate code and registrations in this item. Keep gameplay choices in
 content. Retain distinct mechanisms when concrete behaviour requires them.
 Verify the affected gameplay paths and search again for bypasses.
 
-## Roadmap maintenance
+## Documentation maintenance
 
-Keep one current checkpoint in [the skills roadmap](Python_RS-Skills-Refactor.md).
+- Keep project rules here and launch instructions in the root README.
+  Keep the index current whenever a document moves, appears or retires.
+- Give each implementation responsibility one status owner under `docs/plans/`.
+  Standalone manual checks can stay with their evidence when no plan owns them.
+  Link related plans to that owner. Reassess prose as well as checkboxes
+  when work changes, completes, is discovered or is superseded.
+- Update `docs/reference/` and component READMEs with the live callers,
+  state lifetime, protocol and reference differences when behaviour changes.
+  Link limitations to the plan. Keep continuation instructions out of references.
+- Preserve reproducible controls in `docs/evidence/` or small fixtures in the
+  relevant reference. Separate observed results, automated coverage, manual
+  checks and explicit owner decisions. Never infer hardware sign-off.
+- Retire finished plans after transferring durable knowledge and evidence.
+  Replace handovers in place. Verify affected paths, symbols, links, heading
+  anchors, the index and the complete diff before publication.
+
+### Checkpoint upkeep
+
+Keep one current checkpoint in the selected roadmap.
 Before every push that updates the roadmap, review the whole handover.
 
 - Replace the working map and plan with the next open responsibility,
@@ -81,15 +100,68 @@ Before every push that updates the roadmap, review the whole handover.
 Reuse the checkout, dependencies and references. Prefer `/workspace/Python_RS`,
 then search the workspace. Clone the target branch from
 [Python_RS](https://github.com/MouldyToast/Python_RS) only if missing.
-Check origin, branch and working tree. Fetch `origin rev243_refactor`,
-compare heads and fast-forward when safe. Preserve concurrent work.
+Check origin, branch and working tree. Fetch `origin rev243_pure_python`,
+compare heads and fast-forward when safe. Follow an explicitly requested
+branch throughout. Preserve concurrent work.
 Do not add worktrees or rewrite history.
 
 Verify [OpenRune](https://github.com/OpenRune/OpenRune-Server/tree/8151c2e9709c64511d3fbdf4f476b2b48786c338)
 at `8151c2e9709c64511d3fbdf4f476b2b48786c338` before comparison.
 Use `sh /workspace/references/sync-reference.sh openrune` when available
 or verify directly upstream. Check the full HEAD and keep references
-read-only during comparison. Use the same helper with `tsps` for browser work.
+read-only during comparison. Use the same helper with `tsps` when available.
+
+## Client and rendering references
+
+Use the latest complete RuneLite revision 243 archive supplied by the owner.
+It may replace `r243.zip` or have a versioned filename. Check its handoff
+and compare the injected JAR digest with the [upgrade notes](docs/reference/revision-upgrade.md#client-archive).
+Check project files and the Python Rs folder in Library. Read or extract
+only the entries needed for the task, outside Git. Paths start at the ZIP root. The archive
+already includes the original bundle and readable sources. Follow this
+lookup order even where the original notes start with `direct/`.
+
+In plans and references, put the verified readable name first and keep
+the original owner and member beside it, e.g. `Widget.decodeIf1` (`lw.ax(Lze;I)V`).
+Include the original descriptor for ambiguous overloads. When the archive
+changes, recheck the mapping against that build. For provisional entries in
+`named/mapping/candidates.tsv`, describe the operation and keep its raw
+identifier until verified. Keep historical traces tied to their own revision.
+
+1. Search `named/src/` first for readable classes and methods. See
+   `READABLE-NAMES.md` for examples. Names inferred from revision 241 can
+   be wrong. Check confidence, evidence and the original owner, member
+   and JVM descriptor in `named/mapping/`. Static methods can move.
+2. Confirm the live callers and callbacks in `direct/`. Where supplied,
+   use `audit/null-only.tsv` to exclude calls made only on null receivers
+   from evidence of live behaviour. For missing or ambiguous matches
+   use `classes.tsv` and `direct-methods.tsv`. The
+   cleaned `deob/` tree can omit hooks. Resolve discrepancies against
+   `input/injected-client-1.13.10.jar`.
+3. For revision comparisons use `named/changes.tsv` as leads and check
+   both builds. Reserve matcher inputs, work files and rebuild tools for
+   regeneration or upgrade work. See the [upgrade notes](docs/reference/revision-upgrade.md).
+   Use the archive handoff when present. In the full package the original
+   descriptor is inside `raw r243`. The separate descriptor is cleaned.
+   Check arithmetic and units against injected bytecode even for high-confidence
+   names. A successful rename check only compares with the cleaned snapshot.
+
+- The verified client governs scene state, models, animation, camera,
+  visibility, world views, interaction and execution order. Use packed
+  OpenRS2 cache 2796 for actual game data.
+- Follow RuneLite GPU 1.13.10 for the enabled rendering path, including
+  ownership, reuse, invalidation, projection, culling, sorting, depth, passes
+  and resource lifetime. Its active path takes precedence over software drawing.
+- Investigate both implementations' existing optimisations first. Preserve
+  their behaviour, order and reuse when adapting to WebGL. Refresh
+  [TSPS](https://github.com/RSPSApp/tsps) main before relevant browser changes,
+  record its full SHA and compare actual `client/` callers with `web/`.
+  Use TSPS for browser techniques (WebGL, workers, typed arrays, storage and
+  fallbacks). Verified client and GPU behaviour takes precedence.
+- Document browser constraints and deliberate differences. Preserve proven
+  equivalent optimisations. Use matched Python_RS correctness checks and
+  measurements to justify changes. Verify packet producers, masks, byte order
+  and decoders where relevant.
 
 ## Project constraints
 
@@ -104,10 +176,6 @@ read-only during comparison. Use the same helper with `tsps` for browser work.
 - Keep renderer and data work separate. For cache-backed changes trace
   definitions from `data/osrs-dumps` to runtime consumers. Verify missing or
   ambiguous data and decoder changes against the packed cache.
-- For browser work refresh [TSPS](https://github.com/RSPSApp/tsps) main
-  before each relevant change and record its full SHA. Follow the actual
-  `client/` paths, symbols, ownership and execution order in `web/`. Verify
-  packet producers, masks, byte order and decoders where relevant.
 
 ## Verification and delivery
 
@@ -162,8 +230,9 @@ Avoid redundant runs. Rerun invalidated checks and investigate failures,
 empty selections and skips. Preserve assertions, scenarios and timeouts.
 
 Fetch before publishing. Commit verified work with its checkpoint only to
-`rev243_refactor`. Never force-push or overwrite concurrent changes. Fetch
-again and compare the remote commit and files. Report decisions, checks,
+`rev243_pure_python` unless another branch was requested. Never force-push or
+overwrite concurrent changes. Fetch again and compare the remote commit
+and files. Report decisions, checks,
 failures, skips and remaining gaps. For implementation include caller
 migrations, automated versus manual coverage and per-file changes from
 `git diff --name-status -M` and `git diff --numstat -M`. Separate production

@@ -1,6 +1,14 @@
 // Adapted from TSPS. See web/runelite/LICENSE-TSPS.
 const FINE_UNITS_PER_TILE = 128;
 
+// Resolve after interpolation. A retained mesh or a recycled id cannot
+// take over a camera target from a previous WORLDENTITY_INFO allocation.
+export function sailingCameraTarget(client, worldViewId) {
+    const target = client.clientState?.cameraTarget;
+    if (target?.hasPosition && target.worldViewId === worldViewId &&
+        client.worldViewManager.getWorldEntity(worldViewId) === target) return target.position;
+}
+
 export function getWorldEntityMovement(view, entity, type) {
     if (!entity?.hasPosition) return;
     const {x, z, orientation} = entity.position;
@@ -36,13 +44,13 @@ export function projectDeckToWorld(host, id, fineX, fineZ) {
 
 export function pickSeaPoint(host, id, ray) {
     const boat = host.osrsClient.worldViewManager.getWorldEntity(id);
-    if (!boat?.hasPosition || Math.abs(ray.direction[1]) < 1e-6) return;
+    if (!boat?.hasPosition || Math.abs(ray.direction[1]) < 1e-5) return;
     const x = boat.position.x / FINE_UNITS_PER_TILE, z = boat.position.z / FINE_UNITS_PER_TILE;
     const square = host.mapManager?.getMapForWorldTile(x, z);
     if (!square) return;
     const y = host.sceneRaycaster.sampleHeightAtExactPlane(square, x, z, 0);
     const t = (y - ray.eye[1]) / ray.direction[1];
-    if (!(t > 0)) return;
+    if (!(t >= 0)) return;
     return {x: (ray.eye[0] + t * ray.direction[0]) * FINE_UNITS_PER_TILE,
         z: (ray.eye[2] + t * ray.direction[2]) * FINE_UNITS_PER_TILE};
 }

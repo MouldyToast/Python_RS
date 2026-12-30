@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EntityOps } from "../web/rs/config/EntityOps.js";
+import { headingAction } from "../web/game/sailing/HelmSteering.js";
 import { InputManager } from "../web/game/InputManager.js";
 import { InteractType } from "../web/render/InteractType.js";
 import { buildWorldMenuEntries, checkInteractions } from "../web/render/render/interact/check.js";
@@ -44,7 +45,9 @@ test("revision 243 helm modes pin Set heading above loc actions and retain walki
     client.applyServerPacket({type:"set_interaction_mode", bytes:"//4CAQ=="}, 0, 0);
     client.applyServerPacket({type:"set_interaction_mode", bytes:"BAABAQ=="}, 0, 0);
     const tile = {x: 3226, y: 3225};
-    const heading = chooseDefaultMenuEntry(buildWorldMenuEntries(client, [hit], tile), {});
+    client.clientState.cameraTarget = client.worldViewManager.getWorldEntity(boatId);
+    const aim = headingAction(client, {x: tile.x * 128 + 64, z: tile.y * 128 + 64});
+    const heading = chooseDefaultMenuEntry(buildWorldMenuEntries(client, [hit], tile, true, aim), {});
     assert.equal(heading.option, "Set heading");
     menuAction(heading, {client, socket}, false);
     assert.deepEqual(sent.pop(), {type: "set_heading", heading: 8});
@@ -57,11 +60,11 @@ test("revision 243 helm modes pin Set heading above loc actions and retain walki
     menuAction(rows[1], {client, socket}, false);
     assert.deepEqual(sent.pop(), {type: "walk", x: 6432, z: 33, ctrl: false});
     client.applyServerPacket({type:"reset_interaction_mode", bytes:"//4="}, 0, 0);
-    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile), {}).option, "Walk here");
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile, true, aim), {}).option, "Walk here");
     client.applyServerPacket({type:"set_interaction_mode", bytes:"AAACAQ=="}, 0, 0);
-    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile), {}).option, "Set heading");
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile, true, aim), {}).option, "Set heading");
     client.applyServerPacket({type:"reset_interaction_mode", bytes:"AAA="}, 0, 0);
-    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile), {}).option, "Walk here");
+    assert.equal(chooseDefaultMenuEntry(buildWorldMenuEntries(client, [], tile, true, aim), {}).option, "Walk here");
 });
 
 test("TSPS scenery options use cache indices, packet masks and opcode priority", () => {

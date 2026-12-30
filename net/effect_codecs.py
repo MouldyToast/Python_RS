@@ -97,6 +97,14 @@ def camera_unlock(unlock):
     return ServerProt.CAM_UNLOCK, buf.to_bytes()
 
 
+def camera_target(index, *, world_entity=False):
+    """Revision 243 actor target. RsProt calls opcode 93 CamTargetV3."""
+    buf = JagBuf(capacity=5)
+    buf.p1_alt2(2 if world_entity else 0)
+    buf.p4_alt1(index)
+    return ServerProt.CAM_TARGET_V4, buf.to_bytes()
+
+
 def camera_reset():
     return ServerProt.CAM_RESET, b""
 

@@ -19,10 +19,12 @@ export function getWidgetScrollWheelInput(client, hitRects, x, y) {
         const {widget, x0, y0, x1, y1, x: widgetX} = hitRects[i];
         if (x < x0 || x >= x1 || y < y0 || y >= y1 ||
             manager.getWidgetByUid(widget.uid) !== widget || manager.isEffectivelyHidden(widget.uid)) continue;
-        if (isVisibleSurface(widget)) blocked = true;
-        // Script 39 is the viewport wheel listener in TSPS. World zoom is handled by the scene canvas.
-        if (widget.onScroll?.[0] === 39) break;
+        // Cache script 39 owns world zoom and checks the user's zoom varbits.
+        const viewport = widget.onScroll?.[0] === 39;
+        if (viewport && (blocked || listeners.length)) break;
         if (widget.onScroll?.length) listeners.push({widget, mouseX: Math.trunc(x - widgetX)});
+        if (viewport) break;
+        if (isVisibleSurface(widget)) blocked = true;
         if (widget.noScrollThrough && widget.isIf3 !== false) {
             blocked = true;
             break;

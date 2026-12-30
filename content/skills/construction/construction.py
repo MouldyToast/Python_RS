@@ -1247,7 +1247,7 @@ class ConstructionPlugin(PluginScript, PersistenceSegment):
         x, z = info["x"], info["z"]
         shape, angle = self.server.loc_world.loc_angles.get((x, z, session.cur_level, info["id"]), (10, 0))
         site = _BuildSite(active, room, space_key, previous, x, z, shape, angle)
-        if_open_main_modal(session, FURNITURE_CONTENTS[0], data=(site, shown))
+        if_open_main_modal(session, FURNITURE_CONTENTS[0], data=(site, shown), keyboard=True)
         for index, key in enumerate(shown, 1):
             f = FURNITURE[key]
             run_client_script(session, CS_BUILD_MENU_ENTRY, index, f["row"], f["lvl"],

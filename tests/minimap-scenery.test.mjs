@@ -148,3 +148,81 @@ test("the combined instance keeps its floor for a scenery rebuild and replaces i
     clearInstance(host);
     assert.equal(client.minimapFloors.size, 0);
 });
+
+test("linked scenery depends on the deck base, independently of current and promoted flags", () => {
+    const tile = 2 * 6 + 3;
+    const image = new MinimapImageRenderer({load: () => ({isInteractive: 0})});
+    const ground = {renderFlags: {}, minimapLocs: [[1,2,3,9,1]]};
+    const deck = {renderFlags: {[tile]: 2}, minimapLocs: [[2,2,3,0,2]], colors: {}, overlays: {}};
+    const upper = {minimapLocs: [[3,2,3,2,3]]};
+    const walls = (level = 0) => [...image.renderScenery({size:6, planes:[ground, deck, upper]}, level).walls];
+    const linked = [2,3,9,17], current = [2,3,0,2], promoted = [2,3,2,11];
+    assert.deepEqual(walls(), [...linked, ...current]);
+    assert.deepEqual(walls(1), [2,3,2,3]);
+    assert.deepEqual(walls(2), []);
+    for (const [color, overlay, visible] of [
+        [null, [0x667788,null,1,0], true], [0, [0x667788,null,1,0], false],
+        [0, [0xff00ff,null,0,0], true], [null, [0,null,0,0], false],
+        [null, [null,null,0,0,0], false], [null, [null,0,0,0], false],
+        [null, [null,null,0,0], true], [0x445566, undefined, false],
+    ]) {
+        deck.colors[tile] = color;
+        deck.overlays[tile] = overlay;
+        assert.deepEqual(walls(), visible ? [...linked,...current] : current);
+    }
+    deck.colors[tile] = null;
+    ground.renderFlags[tile] = 16;
+    deck.renderFlags[tile] = 10;
+    assert.deepEqual(walls(), [...linked,...promoted]);
+    assert.deepEqual(walls(1), []);
+    ground.renderFlags[tile] = deck.renderFlags[tile] = 0;
+    assert.deepEqual(walls(), [2,3,9,1]);
+    assert.deepEqual(walls(1), current);
+});
+
+test("all nine slots survive border deduplication and a loaded owner supersedes old copies", () => {
+    const image = new MinimapImageRenderer({load: () => ({mapSceneId:0, sizeX:1, sizeY:1})});
+    const scene = {size:64, square:[1,1], planes:[0,1,2].map(level => ({
+        renderFlags:level === 1 ? {0:10} : {},
+        minimapLocs:[0,10,22].map(shape => [0,0,0,shape,0]),
+    }))};
+    // Adjacent linked boundary and preceding promoted decoration collide
+    // if the deduplication key still reserves just eight slots per tile.
+    scene.planes[1].renderFlags[64] = 2;
+    scene.planes[0].minimapLocs.push([0,1,0,0,0]);
+    const surface = new MinimapScenery(), view = {x:64,z:64,level:0};
+    const neighbor = (x,y) => ({x:x*64, z:y*64, size:64, data:image.renderScenery(
+        {size:64,square:[x,y],planes:[{},{}]}, 0, [scene]).sprites});
+    const copies = [neighbor(0,1),neighbor(1,0)];
+    const owner = {x:64,z:64,size:64,data:image.renderScenery(scene,0).sprites};
+    for (const maps of [copies,[...copies,owner],[owner,...copies]]) {
+        surface.prepare(maps,atlas,view,mask,4);
+        const row = surface.rows.get(64);
+        assert.deepEqual(row.map(p => p.slot), [-3,-2,-1,0,1,2,3,4,5,-3]);
+        assert.equal(row.at(-1).x,65);
+    }
+    surface.prepare([...copies,{...owner,data:new Int16Array()}],atlas,view,mask,4);
+    assert.equal(opaque(surface),0);
+});
+
+test("instance location-only edits keep cutouts and suppress opaque columns without rebuilding terrain", async () => {
+    const state = stateFor({async init(){}, load: id => ({mapSceneId:id, sizeX:1, sizeY:1})});
+    state.floorMaterialsLoader = {get: async () => ({underlays:[[0x334455,null]], overlays:[[0xabcdef,null]]})};
+    const scene = new Scene(4,104,104);
+    for (const x of [43,44]) {
+        scene.tileRenderFlags[1][x][41] = 2;
+        scene.tileOverlays[1][x][41] = 1;
+        scene.tileShapes[1][x][41] = 1;
+        scene.locations.push({id:1, x, y:41, level:0, type:22, rotation:0});
+    }
+    scene.tileUnderlays[1][44][41] = 1;
+    const refresh = async locUpdate => {
+        const map = await loadInstanceMinimapData(state, scene, {instance:{regionX:400,regionY:400}, locUpdate});
+        assert.equal(map.minimapTerrain, undefined);
+        assert.deepEqual(map.minimapIcons, [[],[],[],[]]);
+        return [...map.minimapLayers[0].sprites];
+    };
+    assert.deepEqual(await refresh("door"), [1,43,41,1,1,-1]);
+    scene.locations.shift();
+    assert.deepEqual(await refresh("loc"), []);
+});

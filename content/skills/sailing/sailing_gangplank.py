@@ -35,7 +35,6 @@ from api.sailing.boat_scene import (
     DeckSpaceExhausted,
     instance_coord as _instance_coord,
     dock_pose as _dock_pose,
-    send_we_zone_block as _send_we_zone_block,
     play_sail_anims as _play_sail_anims,
 )
 
@@ -74,8 +73,6 @@ from content.skills.sailing.sailing_defs import (
     CAMERA_ZOOM_SAILING, CAMERA_ZOOM_DEFAULT,
     CS2_SCRIPT8778,
     VB_BOAT_FACILITY_LOCKEDIN,
-    # Still used by _clear_boat_state (mid-navigate exit cleanup)
-    INTERACTION_WORLD_DEFAULT, TILE_MODE_WALK, ENTITY_MODE_ALL,
     # New varbits (skiff capture)
     VB_BOARDED_BOAT_TYPE, VB_PREV_BOAT_TYPE_ID,
     VP_SIDEPANEL_BOAT_ARMOUR,
@@ -431,11 +428,7 @@ def _board_owner(session, server):
     dock = session.sailing_dock
     slot = session.sailing_data_slot
     saved = get_sailing_state(session).boats.get(slot)
-    pose = None
-    if saved is not None and saved.location.docked_at(dock):
-        candidate = saved.location.pose
-        if candidate and pose_at_dock(dock, candidate[0], candidate[1], dock.level):
-            pose = candidate
+    pose = saved.location.pose if saved and saved.location.docked_at(dock) else None
     return _enter_boat(session, server, session.sailing_boat_type, dock, slot, pose)
 
 
@@ -445,6 +438,12 @@ def _enter_boat(session, server, boat_type, dock, slot, pose, *, restoring=False
     parts = content.boat_parts[type_id]
     fitted = parts.fitted(session.varps, slot)
     stats = fitted.stats()
+    if pose and not restoring:
+        # Disembark checks the ordinary range. A hull can finish braking
+        # beyond that edge, so allow its maximum stopping distance on return.
+        drift = sum(range(stats.base_speed - stats.acceleration, 0, -stats.acceleration))
+        if not pose_at_dock(dock, pose[0], pose[1], dock.level, drift=drift):
+            pose = None
     boat_type = parts.spec_for(boat_type, fitted)
     state = get_sailing_state(session)
     try:
@@ -603,34 +602,20 @@ def _disembark(session, info, server):
     run_movement(session, 3, leave)
 
 
-def _clear_boat_state(session):
+def _clear_boat_state(session, *, docked=False):
     if getattr(session, "sailing_guest_boat", None) is not None:
         _leave_guest(session)
         return
-    # SL2: a mid-Navigate exit must also unwind the interaction modes
-    # — a lingering default `heading` mode on shore turns ground
-    # clicks into SET_HEADING packets and walking breaks. Wire shape
-    # = the T604 stop restore. Read the varbit BEFORE clearing it.
-    if session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) != 0:
-        from content.skills.sailing.sailing_helm import (
-            _send_set_interaction_mode, _send_reset_interaction_mode,
-        )
-        # Interaction mode reset — match _stop_navigating's wire shape:
-        # RESET(entity), SET(default,walk), SET(default,walk) ×2,
-        # SET(world 0, walk).
-        _ride = getattr(session, "worldentity_ride", None)
-        if _ride is not None:
-            _send_reset_interaction_mode(session, _ride[0])
-        _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT,
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
-        _send_set_interaction_mode(session, INTERACTION_WORLD_DEFAULT,
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
-        _send_set_interaction_mode(session, 0,
-                                   TILE_MODE_WALK, ENTITY_MODE_ALL)
+    # A forced exit can bypass the usual helm release.
+    navigating = session.varps.get_varbit(VB_BOAT_FACILITY_LOCKEDIN) != 0
+    if navigating:
+        from content.skills.sailing.sailing_helm import restore_player_control
+        restore_player_control(session)
         # Navigation-specific cleanup also performed when leaving the helm.
         # cancel_trim must run before sailing_boat is set to None.
         from content.skills.sailing.sailing_trim import cancel_trim
         cancel_trim(session)
+    if docked or navigating:
         _set_varbit(session, VB_SIDEPANEL_MOVE_MODE, 0)
         _set_varbit(session, VB_SIDEPANEL_PLAYER_AT_HELM, 0)
         _set_varbit(session, VB_SIDEPANEL_SAIL_BUTTON, 0)
@@ -679,7 +664,7 @@ def _clear_boat_state(session):
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None and (record := get_live_boat(ride[0])) is not None:
         _return_guests(record, session.sailing_dock)
-        moor_boat(session, record)
+        moor_boat(session, record, docked=docked)
     detach_deck(session)
 
 
@@ -701,37 +686,18 @@ def _leave_owner_deck(session):
     msg = dock.disembark_message if dock else "You disembark."
     mes(session, msg)
 
-    # 1. Helm inactive anim in the entity context — BEFORE the state
-    #    clear (the zone block reads worldentity_ride for its index +
-    #    restore level). Explicit helm coords: the player can be
-    #    anywhere on deck (gangplank disembark fires from reach), so
-    #    cur coords are NOT the helm.
-    region = getattr(session, "sailing_region", None)
-    if region is not None and boat_type is not None:
-        from net.zone_codecs import partial_header, loc_anim
-        helm_x, helm_z = boat_type.helm_tile
-        helm_inactive = boat_type.helm.loc_inactive
-        hx, hz = _instance_coord(boat_type, region, helm_x, helm_z)
-        _send_we_zone_block(session, [
-            (*partial_header(region.base_x, region.base_z,
-                                   hx, hz, 1),
-             "WE_ZONE_HDR(helm)"),
-            (*loc_anim(hx, hz, 10, 0, helm_inactive),
-             f"WE_LOC_ANIM(helm,{helm_inactive})"),
-        ])
+    # The owner receives the final deck changes before the ride is cleared.
+    # Existing observers receive the same changes with the first coast step.
+    from content.skills.sailing.sailing_helm import stow_for_mooring
+    stow_for_mooring(session)
+    _clear_boat_state(session, docked=True)
 
-    # 2. Clear all boarding state (reduced varbit subset — see
-    #    _clear_boat_state), sequence -1, ride flag, instance free.
-    _clear_boat_state(session)
-
-    # 3. Teleport back to dock
     ret = dock.return_coords if dock else (3050, 3193, 0)
     telejump(session, ret[0], ret[1], ret[2])
 
-    # 4. Disembark sound (capture tick 33: synth 10754)
+    # Disembark sound (capture tick 33: synth 10754)
     _synth_sound(session, boat_type.synth_board if boat_type else 10754)
 
-    # 5. Combat tab / camera / hint / UI cleanup
     _restore_shore_ui(session)
 
 
@@ -884,10 +850,10 @@ def _logout_free_region(session):
     already computed the deck offset from the region), session state
     intact. Frees the raft instance; the logical aboard state lives in
     the save file."""
+    despawn_moored_boat(session)
     if getattr(session, "sailing_guest_boat", None) is not None:
         _leave_guest(session)
         return
-    despawn_moored_boat(session)
     ride = getattr(session, "worldentity_ride", None)
     if ride is not None and (record := get_live_boat(ride[0])) is not None:
         if record.rider_session is session:

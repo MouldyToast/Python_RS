@@ -286,6 +286,7 @@ export function registerWidgetOps(handlers) {
     for (const [ccOpcode, ifOpcode, property] of [
         [Opcodes.CC_SETVFLIP, Opcodes.IF_SETVFLIP, "flippedV"],
         [Opcodes.CC_SETHFLIP, Opcodes.IF_SETHFLIP, "flippedH"],
+        [Opcodes.CC_SETMODELORTHOG, Opcodes.IF_SETMODELORTHOG, "modelOrthog"],
     ]) {
         handlers.set(ccOpcode, (ctx, intOp) =>
             setProperty(ctx, getTargetWidget(ctx, intOp), property, ctx.popInt() === 1));
@@ -650,6 +651,13 @@ export function registerWidgetOps(handlers) {
     handlers.set(Opcodes.CC_CLEAROPS, (ctx, intOp) => clearOps(getTargetWidget(ctx, intOp)));
     handlers.set(Opcodes.IF_CLEAROPS, ctx => clearOps(getWidgetFromStack(ctx)));
 
+    handlers.set(Opcodes.IF_SETOPKEYRATE, ctx => {
+        const widget = getWidgetFromStack(ctx);
+        const delay = ctx.popInt(), rate = ctx.popInt(), opIndex = ctx.popInt();
+        if (widget && opIndex >= 1 && opIndex <= 10) {
+            (widget.opKeyRates ??= [])[opIndex - 1] = {rate, delay, opIndex};
+        }
+    });
     handlers.set(Opcodes.IF_SETOPKEY, ctx => {
         const widget = getWidgetFromStack(ctx);
         ctx.intStackSize -= 3;

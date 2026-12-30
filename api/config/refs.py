@@ -36,6 +36,7 @@ class interfaces:
     toplevel_osrs_stretch   = 161
     toplevel_fixed          = 548
     toplevel_osrs_modern    = 164
+    toplevel_osm            = 601
 
     all_settings            = 134
     autocast                = 201
@@ -92,12 +93,16 @@ class interfaces:
     bankside = 15
     chat_left = 231
     chat_right = 217
+    bugreport = 156
+    canoe_map_dougne = 952
+    canoe_map_lum = 953
     crafting_gold = 446
     fade_overlay = 174
     fairyrings = 398
     fairyrings_log = 381
     farming_tools = 125
     farming_tools_side = 126
+    fossil_mushtrees = 608
     ge_collect = 402
     ge_history = 383
     ge_offers = 465
@@ -107,9 +112,11 @@ class interfaces:
     itemsets = 451
     itemsets_side = 430
     notification_display = 660
+    number_pad = 888
     objectbox = 193
     omnishop_main = 819
     omnishop_side = 806
+    pendant_of_ates = 879
     poh_add_room = 212
     poh_furniture_creation = 458
     poh_loading = 71
@@ -121,6 +128,7 @@ class interfaces:
     sailing_boat_selection = 934
     sailing_customisation = 939
     sailing_log = 935
+    sailing_menu = 72
     sailing_sidepanel = 937
     sailing_spyglass = 936
     screenhighlight = 664
@@ -138,6 +146,7 @@ class interfaces:
     toa_hud = 481
     tournament_supplies = 100
 
+    tutorial_displayname = 558
     welcome_screen = 378
     ehc_worldhop = 896
     popout = 728

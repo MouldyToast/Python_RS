@@ -131,8 +131,7 @@ export class LocModelLoader {
         return model;
     }
 
-    async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo, blend = 0, nextFrame) {
-
+    async getModelAnimated(locType, type, rotation, seqId, frame, contourGroundInfo, animation = {}) {
         const key = (locType.id * 64 + type) * 8 + rotation;
         let model = this.cachedModel(this.modelCache, key, locType, type, rotation);
         if (!model) {
@@ -145,7 +144,7 @@ export class LocModelLoader {
         if (seqId !== -1 && frame !== -1) {
             const sequence = await this.seqTypeLoader.get(seqId);
             if (!sequence) return;
-            model = await this.transformModel(model, sequence, frame, rotation, blend, nextFrame);
+            model = await this.transformModel(model, sequence, frame, rotation, animation);
         }
         if (type === 10 && rotation > 3) {
             model = Model.copyAnimated(model);
@@ -155,7 +154,7 @@ export class LocModelLoader {
         return this.placeModel(model, locType, contourGroundInfo);
     }
 
-    async transformModel(base, sequence, frameIndex, rotation, blend, nextFrame) {
+    async transformModel(base, sequence, frameIndex, rotation, {blend = 0, nextFrame, fractional = false}) {
         const skeletal = sequence.skeletalId >= 0;
         const frame = skeletal
             ? (await this.skeletalSeqLoader.load(sequence.skeletalId))?.frameAt(frameIndex)
@@ -180,14 +179,17 @@ export class LocModelLoader {
             animationBase = {mesh, vertexLabels: groupLabels(bind.vertexSkins), faceLabels: groupLabels(bind.faceSkins)};
             this.animationBases.set(base, animationBase);
         }
-        const pose = copyAnimated(animationBase, false);
+        // Instance draws keep floating-point positions through upload. Skeletal
+        // animation still uses the existing bone transform and rounding path.
+        const floatPose = fractional && !skeletal;
+        const pose = copyAnimated(animationBase, floatPose);
         if (skeletal) pose.animateSkeletal(frame);
         else {
             const next = blend > 0 ? await this.seqFrameLoader.load(sequence.frameIds[nextFrame]) : undefined;
             animateFrame(pose, frame, next, blend);
         }
         const posed = pose.finish();
-        const model = Model.copyAnimated(base);
+        const model = Model.copyAnimated(base, floatPose);
         for (let i = 0; i < model.verticesCount; i++) {
             model.verticesX[i] = skeletal ? Math.round(posed.vertices[i * 3]) : posed.vertices[i * 3];
             model.verticesY[i] = skeletal ? -Math.round(-posed.vertices[i * 3 + 1]) : posed.vertices[i * 3 + 1];

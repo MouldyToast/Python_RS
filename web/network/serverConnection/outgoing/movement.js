@@ -1,5 +1,5 @@
-export function sendWalk(socket, tile, ctrl) {
-    socket.send(JSON.stringify({type: "walk", x: tile.x, z: tile.y, ctrl}));
+export function sendWalk(socket, tile, ctrl, minimap) {
+    socket.send(JSON.stringify({type: "walk", x: tile.x, z: tile.y, ctrl, minimap}));
 }
 
 export function sendSetHeading(socket, heading) {
