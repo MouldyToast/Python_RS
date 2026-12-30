@@ -1,10 +1,12 @@
 # Python_RS WebGL scene architecture and performance plan
 
-**30 December 2026 · rev243_pure_python · Stage 0 · 0A complete · 0B partial**
+**31 December 2026 · rev243_pure_python · Stage 0 · 0A complete · 0B partial**
 
 Build a browser-native version of the RuneLite revision 243 client and its enabled GPU renderer. Preserve their existing optimisations, processing order and ownership wherever WebGL permits. Judge success by **time to the first correct interactive frame**, sustained rendering cost, frame pacing and bounded resources across repeated edits, travel and login.
 
-**Next action — collect and review the [five Windows reversal visits](../../README.md#diagnostics).**
+**Resume 0B once [B2](benchmarks.md#delivery-checkpoints) is verified and closed.**
+Collect and review the [five Windows reversal visits](../../README.md#diagnostics)
+for paired doors, gate, tree, copper and the mixed reversal during travel.
 Start at [scene_transitions.exercise and review](../../tools/scene_transitions.py).
 Join packets and server edits to the first eligible draws and picks.
 Check whether the mixed reversal request was still running at departure.
@@ -94,13 +96,12 @@ Leave unfinished work open with the exact next check.
 
 ### Optional checkpoint pairs
 
-These six pairs are suggestions. A session may cover other related rows
+These five pairs are suggestions. A session may cover other related rows
 and continue beyond two checkpoints under the same contract. The checks
 below apply even when the rows run in separate sessions.
 
 | First | Second | Before starting the second checkpoint |
 |---|---|---|
-| 0B | 0C | Verify that both attachment orders can be traced per edit through presentation and interaction. Distinguish duplicates from newer revisions before attributing time and bytes. |
 | 1D | 1E | Settle depth, bias and picking first. Hold that result fixed while comparing transparency and pass order. |
 | 2G | 2H | Verify face order and index lifetime through deferred draws. Confirm 1F–1H are complete. Hold 2G fixed for entity ordering. Consider separate sessions for substantial corrections. |
 | 3C | 3D | Verify restore and first edits after both worker losses. Hold the selected format and restore behaviour fixed while measuring save scheduling. |
@@ -112,6 +113,15 @@ below apply even when the rows run in separate sessions.
 ### Reference controls and performance baselines
 
 Investigation only. No production changes or retirement. For each measurement keep input, expected result and source, observed result, cost, trace path, event loss and decision. Establish noise and missing coverage before drawing conclusions.
+
+Follow the [joint checkpoint order](benchmarks.md#joint-checkpoint-order).
+After B2, finish 0B before B3. Then coordinate B4 with 0C, B5 with 0D
+and B6 with 0E. Verify and accept each row separately. B7 follows repeated
+use across sessions and is outside the Stage 0 exit criteria.
+
+Carry the 0B evidence through B3. Before starting 0C, verify that both
+attachment orders can be traced per edit through presentation and interaction.
+Distinguish duplicates from newer revisions before attributing time and bytes.
 
 | ID · trace | Requires | Work and fixtures | Stop with |
 |---|---|---|---|

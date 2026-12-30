@@ -20,6 +20,25 @@ Check raw endpoints and losses before comparing unchanged controls,
 calibrating observers and identifying eligible F captures. Preserve old
 readers and keep unobserved endpoints unknown.
 
+## Joint checkpoint order
+
+Finish B2, then [resume WebGL 0B](webgl-scene.md) from its existing evidence.
+Complete 0B before starting B3. For each later pairing, verify the relevant
+tools and use them in the scene investigation. Keep each row's authorisation,
+evidence, commit and acceptance separate.
+
+| Order | Checkpoints | Work |
+|---|---|---|
+| 1 | B2 | Calibrate comparisons and establish which captures qualify as fixed baselines. |
+| 2 | 0B | Review the five Windows reversals and resolve the [remaining checks](../evidence/webgl-measurements.md#evidence-limits-and-decision). |
+| 3 | B3 | Establish server controls and investigate the [100.29 s Windows startup wait](../evidence/benchmarks.md#accepted-windows-b1-control). |
+| 4 | B4 with 0C | Use the verified 0B edit traces to account for time and bytes. |
+| 5 | B5 with 0D | Measure travel, cache reuse, recovery and login. |
+| 6 | B6 with 0E | Compare rendering, GPU work, actors and gameplay against the visual and live controls. |
+| 7 | B7 | Check reproducibility and maintenance after repeated use across sessions. |
+
+[Stage 0](webgl-scene.md#stage-0) can close without waiting for B7.
+
 ## Delivery checkpoints
 
 Work on one authorised row at a time under [project rules](../../AGENTS.md).
