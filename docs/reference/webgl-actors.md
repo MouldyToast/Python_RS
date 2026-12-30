@@ -87,15 +87,35 @@ startup and worn players through [PlayerModelLoader](../../web/rs/config/player/
   hull samples the local root separately. Classic float checks alone cannot
   establish skeletal precision or the correct deck transform.
 
-`resolveRenderableAppearance` can keep a last drawable base for the same
-player ID and name. Test the first equipped frame and the eventual pose.
+### Pose data and lifetime
+
+[Startup](../../web/render/render/init/cache.js) and streamed appearances
+can have different owners. Follow `update` and `ensureBaseForAppearance`
+through pending loads, cancellation, material upload and retry.
+`resolveRenderableAppearance` can retain the previous drawable base
+for the same player ID and name. Check the first equipped frame separately
+from eventual idle. Active and retained appearances can exceed the 24-base
+target. `releaseBase` also releases dependent poses. `dispose` aborts
+loads and drops appearance tracking.
+
 `drawGroup` keys poses by appearance, primary and overlay samples.
-`dynamicUpdateBuffersFor` shares the upload and [sorting inputs](../../web/scene_geometry.js).
-The base cache target is 24, with retained appearances protected.
-`endFrame` trims charged pose storage to 16 MiB. `releaseBase` releases
-dependent poses, and `dispose` aborts loads and drops appearance tracking.
-See [crowd controls](../evidence/webgl-measurements.md#crowded-player-controls)
-for observed churn and the limits of software measurements.
+`dynamicUpdateBuffersFor` refreshes a hit in insertion order. On a miss,
+`copyAnimated`, classic frames or skeletal masks and overlays produce
+the meshes for `uploadGeometry`. Check [interleaving](../../web/rs/model/seq/FrameInterpolation.js)
+and [appearance keys](../../web/rs/config/player/PlayerAppearance.js) when the primary or overlay changes. [Geometry preparation](../../web/scene_geometry.js)
+and `playerFaces` must agree on original face IDs, gaps and float positions.
+The charge includes expanded geometry, sorting inputs and bias. Track rest
+meshes, lighting, temporary arrays and GL allocations separately.
+The 16 MiB trim happens in [frame completion](../../web/render/render/frame/render.js)
+after drawing, so peak bytes can exceed the [retained charge](../evidence/webgl-measurements.md#crowded-player-controls). A shared
+pose still needs placement-specific sorting, bounds and grounding.
+
+[Animated NPC actions](../../web/render/render/anim/npc.js) call the same
+builder with their own precision and fallback history. Check both action
+and resident movement keys. Preserve the ability to finish deferred alpha
+and observe the last valid frame under load. A missing active pose cannot
+be counted as a successful reuse of rest geometry. Count releases on
+upload failure, removal, stale completion, logout and disposal.
 
 ## Placement, ordering and depth
 
@@ -144,6 +164,35 @@ and steering players, local and observed, on land and aboard.
    unsigned player bias using the GPU's clip Z of 100 plus bias/128.
    Priority, signed scenery bias and NPC floor adjustments are separate.
    Check equal depth, alpha index lifetime and restored colour and depth masks.
+
+### Temporary entity order and draw ranges
+
+Tile admission, entity submission and face sorting are three different
+decisions. [Traces D and E](webgl-scene.md#source-traces) cover the enabled
+callbacks. In revision 243 the relevant order is as follows.
+
+1. `Scene.drawGpuScene` (`eu.hu`) sorts 8×8 zones by ascending squared
+   horizontal distance from the camera to each adjusted zone centre
+   using `RuneLiteSceneZoneDistanceComparator.calculate` (`rl18.ji`).
+   It visits visible zones in reverse for temporary objects.
+2. `Scene.drawZoneTempGameObjects` (`eu.ug`) stably sorts each list by
+   descending integer projected origin depth. The projection depth
+   comparator's `getProjectedDepth` (`rl16.ct(Lfp;)I`) truncates first,
+   then subtracts 12 for `PlayerSlot.localPlayer` (`cf.iy`). This changes
+   the ordering key only. Leave geometry, bias and depth tests alone.
+3. GPU 1.13.10 `GpuPlugin.drawTemp` uses `rts[0]`. Follow
+   `ModelUploader.uploadSortedModel`, `VAOList.get` and `VAO.addRange`.
+   Within one VAO the last range extends for consecutive submissions
+   with the same projection object and render mode. Check capacity,
+   view, tint and pass boundaries. `GpuPlugin.drawPass` reaches `VAO.draw`.
+   Mode 2 draws opaque colour for the entire range before replaying its
+   depth. Trace temporary alpha separately through `Zone.addTempAlphaModel`
+   and `Zone.renderAlpha`.
+4. Python_RS draws the local player first in the player loop and replays
+   depth per actor. Delayed alpha closures can still need the indices
+   after another actor has replaced the shared element buffer. The
+   [overlap controls](../evidence/webgl-measurements.md#inter-player-overlap)
+   show why matching each model's order alone cannot validate a batch.
 
 ## NPCs, interaction and combat
 
@@ -273,6 +322,58 @@ The order differs. Its contribution to the live symptom and the residual
 skeletal precision difference need independent measurements. Compare
 local roots, matrices, model vertices, original face IDs and final pixels
 in sequence. Preserve shared hull, rider, effect and pick transforms.
+
+### Deck transform and skeletal precision
+
+The following is a comparison model for the [raft replay](../evidence/raft-helm.md).
+The cause of the reported visual defect and the exact float boundaries remain open.
+
+- **Root.** `WorldEntity.applyDrawState` (`sd.at(ZB)V`) resets the matrix
+  after selecting the active or fallback animation. With a valid skeletal
+  track, follow `MayaAnimation` (`tk`) into
+  `SkeletonTransforms.applyAnimationToSharedContext` (`ep.aj(Ltk;II)V`)
+  and bone zero's `SkeletonTransform.getSharedBaseTransform` (`sm.aj(B)Lvp;`).
+  Copy into `Scene.entityAnimationTransform` (`eu.bv`) and negate
+  `Matrix4f.m13` (`vp.sz`) once. Check timing, reset and hidden states.
+- **Coordinates.** For a visible, unit-scale deck the proposed column-vector
+  relation is `view × hullTranslation × heading × idleRoot × translate(−deckCentre)`.
+  Centre in compact deck-local fine units using signed attachment offsets.
+  Include child height adjustment and scale before the root where applicable
+  (flattened native offset −1200, scale 0.01). Retain parent height and
+  separate placement from camera composition. Check multiplication order
+  against the injected `Scene.drawInternal` (`eu.kg(ILvg;Lvg;IIIIIIJIIZ)V`)
+  calls reported at bytecode offsets 152, 161, 175 and 415.
+- **Axes.** For native positive-down Y to positive-up Y, test `D R D`
+  and `D t` with `D = diag(1, −1, 1)` after the client's sign adjustment.
+  Convert fine units to tiles once at the boundary. At cycle 60 the
+  diagnostic native −5.12 Y gives +5.12 up before camera rotation.
+  Compare identity, moving headings, pitch, near and distant origins
+  and wrap 239 → 0. Large cancelling translations can lose float precision.
+- **Arithmetic.** Compare cycle 206 first, then all 240 samples. Record
+  the first unequal float bits through [decoding](../../web/rs/model/skeletal/SkeletalSeqLoader.js),
+  [base defaults](../../web/rs/model/skeletal/SkeletalBase.js),
+  [curve sampling](../../web/rs/model/skeletal/Curve.js) and `localAt`.
+  Compare client quaternion construction with browser trigonometry,
+  rotation order, scale, translation and product grouping. Inspect
+  `poseAt`, masks, parent and inverse bind, alpha and other skeletal users.
+  Blanket rounding can change unrelated poses. Preserve frame reuse and
+  avoid repeated evaluation per actor.
+
+[World-entity loading](../../web/render/render/worldEntity.js) registers the
+idle sequence and guards asynchronous replacement. [Tick](../../web/render/render/tick.js)
+samples the root. [Physical motion](../../web/render/render/worldEntityMotion.js)
+supplies the signed centre and heading. [Composition](../../web/render/WorldEntityAnimator.js)
+publishes placement, model-view, projection product and eye. Follow
+`bindWorldEntity`, actor sorting, terrain, scenery, steering, NPCs, effects,
+projectiles, overlays, markers, culling and shaders in each view. Compare
+the shader eye against the full inverse. The current eye uses translation
+and heading, while [picking](../../web/render/WebGLOsrsRenderer.js)
+supplies the model-view to [inverseViewModelRay](../../web/game/math/Raycast.js)
+via [scene rays](../../web/game/scene/SceneRaycaster.js) and
+[deck rays](../../web/render/render/worldEntity2.js). Keep ray distances
+comparable. Preserve [camera and minimap semantics](minimap-camera.md#sailing-and-nested-world-views),
+physical navigation and collision independently of visual rocking.
+Check hidden views, retiring meshes, stale promises, removal and ID reuse.
 
 ## Focused checks
 

@@ -36,9 +36,32 @@ Historical player comparison `5378d0b3` → `4ce64228`, TSPS benchmark `2b38d394
 | 100 distinct close | 0.67 → 13.51 | 103.49 | 100 → 134 |
 | 100 ghostly | 0.52 → 3.76 | 7.42 | 102 → 300 |
 
-Logged-in Lumbridge scene medians for 99 and 199 repeated looks were 2.41 → 8.42 and 2.89 → 10.80. With 99–100 varied players the scene moved 2.75 → 24.51 (p95 80.76), player segment 1.01 → 22.52, selection/preparation 0.58 → 16.19. Cadence changes animation advancement. In the close control 100 poses were prepared for 67 visible players. At 201 idle, 200 movement animations were suppressed but 201 orders remained.
+| Logged-in Lumbridge scene | Selected | Player segment median, Stage 3 → 4 | Scene median, Stage 3 → 4 | Stage 4 scene p95 |
+|---|---:|---:|---:|---:|
+| Four repeated looks, nominal 100 | 99 | 0.54 → 6.08 | 2.41 → 8.42 | 20.71 |
+| Four repeated looks, nominal 200 | 199 | 1.09 → 8.98 | 2.89 → 10.80 | 17.92 |
+| Varied gear and colours, nominal 100 | 99–100 | 1.01 → 22.52 | 2.75 → 24.51 | 80.76 |
+
+Mixed selection and preparation rose from 0.58 to 16.19 ms at the median.
+Cadence changes animation advancement. In the close control 100 poses were prepared for 67 visible players. At 201 idle, 200 movement animations were suppressed but 201 orders remained.
+
+The [historical browser replay](webgl-crowd-replay.md) preserves the
+fixtures, sample definitions, scripts and limitations. Player Stage 3
+([5378d0b3](https://github.com/MouldyToast/Python_RS/commit/5378d0b385d460a9a6eabe4acd28b270f3ca525d))
+is a cost comparison only. Player Stage 4
+([4ce64228](https://github.com/MouldyToast/Python_RS/commit/4ce64228eaaa077c42f2f2c819a38d5f1ea03788))
+is the historical all-player sorted control. Compare the current build
+separately. The 100 players sharing four looks still needed 100 individual orders
+despite sharing poses. Distinct designs also stress construction and eviction.
 
 One 771-vertex, 1,408-face Bandos pose cost 152,064 geometry + 4,224 bias + 27,556 sorting = 183,844 charged bytes. At most 91 fit in 16 MiB before other entries. This excludes some JS and driver costs. In 96 frames with 100 designs, 72 rebuilt nine poses, eight rebuilt ten and 16 rebuilt all 100. At 60, 80 rebuilt none and 16 rebuilt all 60. Separate unchanged churn from synchronised spikes. Fixed-view unchanged inputs were 4,000/4,200 idle and 3,500/4,200 walking in place, zero for orbit, translation or heading changes. Staggered, mobile and live views require separate samples. No hardware FPS inference.
+
+The historical Stage 4 run reported 630 Node and 2,577 Python tests
+including the four-login sequence, plus eight scenarios per player
+profiler (local and observer). The equipment scenario waited for idle
+after skilling, leaving the first visible weapon frame unknown. The
+[scene checks](../plans/webgl-scene.md#verification-and-acceptance)
+separate order and raster evidence from live hardware acceptance.
 
 ### Inter-player overlap
 
@@ -47,3 +70,13 @@ face-order comparisons. Pixel ownership between actors differed in 0/48
 one-tile views, 12/48 views at 48 fine units and 48/48 at 8 fine units.
 Batching local-first changed 12/48 one-tile views. These synthetic results
 are controls for 2H and 2I. They do not settle live submission order.
+
+In the 100-player flat reconstruction, 100 distinct lists contained
+45,620 visible opaque triangles. At 24 bytes per packed RuneLite vertex,
+45,620 × 3 × 24 = 3,284,640 bytes fit in an empty 4 MiB VAO buffer.
+Two draws would suffice **if** this were one uninterrupted compatible
+mode-2 range. This is a capacity estimate. Verify actual range breaks,
+uploads, colour and depth, deferred alpha and GPU cost independently.
+The Stage 4 ghostly case uploaded the combined indices twice per player.
+No live RuneLite draw count or desktop RuneLite / TSPS FPS comparison
+was measured. See [submission order](../reference/webgl-actors.md#temporary-entity-order-and-draw-ranges).

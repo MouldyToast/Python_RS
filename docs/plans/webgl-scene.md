@@ -45,7 +45,11 @@ Keep supplied references outside Git. The injected JAR SHA-256 is `61a4e006b3f83
 files, callers and comparison points for every row. The [measurements](../evidence/webgl-measurements.md)
 include original review pins, edits, restores, login and [crowd controls](../evidence/webgl-measurements.md#crowded-player-controls).
 At the documentation audit, [TSPS main](https://github.com/RSPSApp/tsps/tree/2330a4a789d26d3327d142a141d1a5fc4830eb65/client)
-had the same client tree as the review snapshot. Refresh again for actual work.
+had the same client tree as the review snapshot. A later [TSPS comparison](https://github.com/RSPSApp/tsps/tree/2d1f03994014d58de86859c83b9e9fa00a8862d8/client)
+shows changes since the review in `WorldEntityAnimator.ts`, `WorldEntityOverlap.ts`,
+`PlayerRenderer.ts`, `ActorHeight.ts` and `SceneRaycaster.ts`. Compare flattened
+views, suppression, actor lift and picking across their callers. Refresh again
+for actual work. These historical comparisons do not establish Stage 0 controls.
 
 ### What changed since the investigation
 
@@ -81,7 +85,7 @@ Investigation only. No production changes or retirement. For each measurement ke
 | 0B · A B C | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Establish whether duplicate work or stale output reproduces. |
 | 0C · B C F | 0B | Attribute complete, loc-only, door, mixed and boundary batches. Track pre-match, match, post-match, transfer, upload and next draw separately. | A reconciled time and byte breakdown including bypasses, actual lighting, retained buffers and reversals. No storage choice. |
 | 0D · A F G | 0A | Run the Windows route, collision and spread schedules, first login, clean and edited returns, two resets and evictions. Compare local, sparse and missing groups. | Paired queue, acquisition, save, restore, grid, pose and input baselines with the last known blocker per visit. |
-| 0E · B D E G | 0A | Capture matched client and browser commands, geometry, pixels, depth and interaction for the visual matrix, houses and crowds. Include fixed and moving views. | A reference set separating accepted cases, observed differences and missing live evidence. Close Stage 0 only with 0B–0D accounted for. |
+| 0E · B D E G | 0A | Capture matched client and browser commands, geometry, pixels, depth and interaction for the visual matrix, houses and crowds. Include fixed and moving views, [both live raft looks and validated crowd controls](#required-comparisons-by-checkpoint). | A reference set separating accepted cases, observed differences and missing live evidence. Close Stage 0 only with 0B–0D accounted for. |
 
 ## Stage 1
 
@@ -96,7 +100,7 @@ Classify each case as equivalent, deliberately different with verified output, c
 | 1C · A B | 1A | Compare inactive, animated, transformed and overridden states on fire, pyramid doors and weighted fixtures. Track frame phase, geometry ownership, timer cancellation and preparation time. Follow textured rest → animation → rest through rotated instance replacement. Compare UVs, mirrored corners, alpha groups and playback. Identify a live nonzero texture mapping type before extending `TextureMapper`. | One eligible model and uninterrupted valid animation per identity. Remove redundant builds and stale timers. |
 | 1D · D E | 0E | Compare clip coordinates, screen coverage, bias, precision, equal-depth ties and pick rays at near and distant origins. Sweep accepted floor views and synthetic negative bias. Time GPU and CPU separately. | Record a coherent depth decision. Preserve accepted floor fitting and separate transforms. Remove only adjustments made unnecessary by proven parity. |
 | 1E · C D | 1D | Trace shared and merged opaque and translucent faces, texture cutouts, direct buffers, callback and native commands. Compare masks, blending, ordered face IDs and pixels across 16 tiles, zones, planes and tint. Count draws and GPU time. | Correct intersections without state leakage. Retire superseded queue rules only for migrated paths. |
-| 1F · D E | 0E, 1D–1E for pass changes | Protect all-player sorting. First capture both reported looks in the unchanged live WebGL client using the actor matrix below. Isolate deck composition from skeletal rounding, then compare cycle 206 and the controlled 3,840 orders. Compare independent cache vertices, face IDs, colour, depth and alpha, plus pose and sort cost. | Record first divergence or bounded non-reproduction. Retire only a demonstrated workaround. No general player rewrite or crowd optimisation here. |
+| 1F · D E | 0E, 1D–1E for pass changes | Protect all-player sorting. Confirm both [live captures](../evidence/raft-helm.md#live-reproduction) still match the unchanged baseline. Recapture if affected inputs changed. Isolate deck composition from skeletal rounding, then compare cycle 206 and the controlled 3,840 orders. Compare independent cache vertices, face IDs, colour, depth and alpha, plus pose and sort cost. | Record first divergence or bounded non-reproduction. Retire only a demonstrated workaround. No general player rewrite or crowd optimisation here. |
 | 1G · D E | 1E | Trace `NPC.getDrawMode` (`di.az`), 6011, rat, transformations, spot effects, projectiles and temporary models. Compare eligibility, order, intersections, CPU sort time and uploads. | Preserve each valid fast path. Remove the NPC exception only if general mode selection reproduces its pixels and cost is acceptable. |
 | 1H · D G | 0E | Compare client frustum, range bounds, roofs, linked planes, map filtering, minimap, nested tint and interaction with stationary and moving views. Count rejected indices, CPU cost and missed picks. | No visible holes or hidden targets. Keep implemented bridge, landmark and overlap results. Remove only proven redundant visibility tests. |
 
@@ -237,13 +241,64 @@ Use the same walkable tile, north then east, mid and grazing angles, fixed poses
 
 ### Required comparisons by checkpoint
 
+**Actor scope.** The [raft evidence](../evidence/raft-helm.md) and
+[crowd evidence](../evidence/webgl-measurements.md#crowded-player-controls)
+replace the separate handovers. Historical player Stages 5–9
+map to 2F–2J respectively. Player Stage 10 feeds 5A–5E. Preserve the
+all-player sorted control throughout. Follow each row's dependencies
+and stop point.
+
 - **0E and 1F** use the [raft replay](../evidence/raft-helm.md). Reproduce the
   visible defect in **both** full-scene appearances in the unchanged logged-in
-  client before any correction. If either case is missing, stay read-only,
-  record the exact missing capture and stop before implementation. Compare
+  client before any correction. For each appearance preserve the grab,
+  moving helm and at least two rocking loops with independent hold timing.
+  If either case is missing, stay read-only, record the exact missing
+  capture and stop before implementing or pushing a fix. Compare
   all 240 phases, origin shifts, identity without idle, all 3,840 lists with
   browser-computed roots, and the first divergent transform or skeletal
-  operation. Compare matched full-scene captures again after any change.
+  operation. Target 3,840 exact lists and explain each mismatch.
+  In 1F use the [transform trace](../reference/webgl-actors.md#deck-transform-and-skeletal-precision)
+  to isolate composition, coordinate precision and skeletal arithmetic.
+  Establish an independent regression that fails on the affected build.
+  [The raft idle test](../../tests/test_web_world_entities.mjs) currently
+  assumes constant lift in view Y. If the reference disproves it, check
+  physical and projected lift separately, retaining hull pivot, bow,
+  waterline and distance coverage. Preserve the 8-unit helm lift and the
+  authored clocks. Check drawing, picking, hidden decks, replacement,
+  interruption and teardown across all views. Retire only proven obsolete
+  pivot and sign compensation after migrating every consumer. Repeat
+  matched full-scene captures and report each look separately. A perfect
+  order checksum alone cannot close the visible report.
+- **0E crowd baseline.** Use the [crowd fixtures](../evidence/webgl-measurements.md#crowded-player-controls)
+  and [replay checks](../evidence/webgl-crowd-replay.md#checks-for-a-new-measurement).
+  Validate the hooks on each build. Measure isolated submission and
+  logged-in selection through drawing separately. Include single, shared,
+  distinct, close, translucent and 200/201 idle controls, plus 60/91/92/100
+  heavy designs. Separate repeated frames from synchronised and staggered
+  transitions. Record actual counts, pose keys, rebuild causes and releases,
+  sorting, uploads and retained and peak memory. Keep normal policy and
+  forced stress cases separate.
+- **2F** starts at [`dynamicUpdateBuffersFor`](../../web/render/player/PlayerRenderer.js).
+  Trace [pose lifetime](../reference/webgl-actors.md#pose-data-and-lifetime)
+  through default, previous and streamed bases, substitutions, transformations,
+  overlays, alpha, NPC action fallback and disposal. Count shared data once.
+  Exercise cold interleaving, deliberate overflow, recovery, cancellation and
+  logout. Verify original face gaps, float positions, submitted attributes and
+  colours against independently assembled parts. Keep per-actor order,
+  detail policy and pass boundaries fixed. Raising the cache limit or moving
+  the charge cannot establish a speedup.
+- **2G–2J** use [temporary ordering](../reference/webgl-actors.md#temporary-entity-order-and-draw-ranges)
+  and [overlap controls](../evidence/webgl-measurements.md#inter-player-overlap).
+  In 2G verify opaque and alpha index lifetimes through deferred draws.
+  In 2H compare stable ties and one-tile, 48- and 8-fine-unit separations
+  before combining draws. In 2I compare range boundaries, ownership of
+  overlapping pixels, upload cost and fallback. In 2J vary every effective
+  pose, projection and placement input, including moving decks. Reject
+  missing actors or stale lists even if draw count falls.
+- **5A–5E** repeat the eligible actor controls against the accepted
+  predecessor, fixed Stage 0 and historical all-player build. Include
+  staggered crowds, long sessions, mobile settings, physical GPU and
+  matched live RuneLite views. Record any gaps explicitly.
 - **0E and 1G** include the [NPC lifecycle](../reference/webgl-actors.md#npcs-interaction-and-combat).
   Force a cow miss then a lethal hit with a second cow and observer. Verify
   defend, movement, splat placement, bar expiry, death, despawn and slot reuse.
@@ -267,7 +322,7 @@ Use [project verification](../../AGENTS.md#verification-and-delivery). The follo
 | C F | `test_web_completed_square.mjs`, `scene-chunk-cache.test.mjs`, `test_web_terrain_cache.mjs`, `test_web_scene_streaming.mjs`, `test_web_asset_workers.py` and ordinary edit replay |
 | F G | `test_web_cache_startup.py`, `test_web_sparse_dat2.mjs`, `test_web_asset_workers.py`, `test_web_scene_frame_hold.mjs`, `test_web_welcome_login.py`, `test_web_npc_animation_cache.mjs` and both edit and restore workloads |
 | Shared | `test_web_helm_rendering.py`, `test_web_scene_depth.py`, `floor-cover.test.mjs`, `test_web_scenery_animation.mjs`, `test_web_pyramid_doors.py`, `test_web_instance_terrain.mjs`, `test_web_minimap_scenery.py`, `test_web_minimap_sailing.py` and `python -m tools.profile_terrain_draw` |
-| D E | `test_web_player_actions.mjs`, `test_web_worn_player.mjs`, `test_web_actor_lighting.mjs`, `test_web_npc_priority_pass.mjs`, `test_web_player_layers.py`, `scene-buffer.test.mjs`, `test_web_camera_viewport.mjs`, `test_web_camera_follow.mjs` |
+| D E | `test_web_player_actions.mjs`, `test_web_worn_player.mjs`, `test_web_actor_lighting.mjs`, `test_web_npc_priority_pass.mjs`, `test_web_player_layers.py`, `scene-buffer.test.mjs`, `test_web_camera_viewport.mjs`, `test_web_camera_follow.mjs`, `test_web_camera_follow.py`, `test_web_cache_mesh_location.mjs` |
 | D G | `test_web_terrain_gaps.mjs`, `test_web_world_entities.mjs`, `test_web_minimap_icons.py`, `minimap-dot-alignment.test.mjs`, `minimap-scenery.test.mjs`, `minimap-walls.test.mjs`, `ground-markers.test.mjs`, `test_web_scene_raycaster.mjs` |
 
 For actors run `python -m tools.profile_player_poses` locally and with `--observer`, plus `python -m tools.profile_npc_poses` for shared changes. Supply cache and Chromium paths. Recheck profiler hooks. Historical player checks matched 1,920 ordinary and 24,192 sailing orders, 640 translucent views and 132 raft hold/oar views. These comparisons do not establish live hardware equality.

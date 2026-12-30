@@ -1,36 +1,98 @@
 # Low-pitch raft helm comparison
 
-**Unresolved.** The following external measurements at Python_RS
-`0006e4c04c36dd19472507575802f0d639d5b85e`, TSPS
+**Unresolved.** The external investigation used Python_RS
+`e97b342e9728aa77dd2a93e5d019381580108a7c`, TSPS
 `f5332eeacfcd48290db03c80527a28994f505de9`, revision 243, GPU 1.13.10
-and cache 2796 are reproduction controls. They do not demonstrate the live
+and cache 2796. The renderer was unchanged at the handover commit
+`0006e4c04c36dd19472507575802f0d639d5b85e`. The 68 focused tests passed
+on the affected build. These controls do not demonstrate the live
 symptom or its cause. [Scene 1F](../plans/webgl-scene.md#required-comparisons-by-checkpoint)
 owns the decision. See [actor placement](../reference/webgl-actors.md#placement-ordering-and-depth)
 for self-occlusion versus scene depth.
 
 ## Live reproduction
 
-The reported in-game difference remains unresolved. Before a correction,
-capture the unchanged logged-in WebGL client at Port Sarim with maximum
-sailing zoom, facing the chest at minimum pitch, first unequipped and
-then with **only Torva platebody 26384** loaded (male model 49450, female 49454, hides slot 6). Keep normal materials,
-water, deck, oar and scenery through multiple rocking and hold loops.
-Record requested and rendered pitch, relaxer, yaw, hull heading, pose,
-root cycle and viewport. Match RuneLite settings and distinguish the
-along-raft view. An isolated image understated the reported difference.
+1. Record the clean build SHA, browser, GPU backend, viewport and render
+   scale. Using an isolated account on the unchanged logged-in client,
+   board the Port Sarim raft and select **Navigate** through the UI.
+   Keep the live target, production shaders, lighting, water, oar, deck
+   and surrounding scenery. The earlier isolated view understated the issue.
+2. Face the player's chest at maximum sailing zoom and minimum pitch.
+   Start fully unequipped. Repeat with **only Torva platebody 26384**
+   loaded (male 49450, female 49454, hides slot 6). Match route, kits,
+   colours, smoothing, projection and settings. For each look retain
+   full-viewport video or timestamped frames from grab through **at least
+   two complete rocking loops** and multiple hold loops, including movement.
+   Annotate time, affected surface and symptom per look before attributing
+   a cause. Crops supplement the full scene.
+3. Log zoom, requested and achieved pitch, relaxer, hull heading, movement,
+   relative yaw and, where observable, pose and root cycle. Vary yaw slightly.
+   Distinguish front of chest, turned chest and hull axis. Check both normal
+   and expanded pitch limits with natural timing before locking phases.
+   Label matched live RuneLite footage separately from reconstructions.
+   If a case remains unclear, check asset readiness, design, timing, camera
+   and backend. Report the missing view and settings with the captures.
+   A matched owner clip can help resolve it.
+4. For adjacent coverage include turn, trim, interruption, release,
+   disembark and a second observer. Check all three boats, gloves, boots,
+   layered and transparent gear and land controls. Separate player-only
+   rendering from contact with helm, deck and scenery. Never use recorded
+   orders, substituted roots, equipment exceptions or cycle overrides
+   as production fixes.
 
-Capture both normal and expanded pitch limits, grab, sustained hold,
-turn, trim, release, disembark and a second observer. Match kits, materials,
-animation smoothing, water, projection and GPU settings. Include all three
-boats, gloves, boots, layered and transparent gear and land controls.
-Separate the player-only draw from player versus helm, deck and scenery.
-Do not use substituted roots or recorded orders as production inputs.
+## Reconstructed comparisons
+
+The earlier diagnostic images in `Python_RS-Low-Pitch-Helm-Investigation.html`
+used controlled phases and diagnostic passes. Face colours and depth-only
+blockers can hide the reported symptom. The tables below preserve the
+observations independently of that external report.
 
 The external reconstruction used idle 13424 (skeletal 44040192, archive
 22 group 672 file 0, base 2502), 240 cycles, hold 13341 frame
 `floor(cycle / 5) % 12`, four yaws and two pitch limits for two looks.
-It reported 10/3,840 matching orders initially, 3,819 with compact deck
-coordinates and hull-space motion, and 3,840 with client roots substituted.
+The same reference supplied each row. A list can differ on invisible faces.
+
+| Diagnostic inputs | Exact lists / 3,840 | Samples with arm vs torso changes | Front Torva hand changes / 240 |
+|---|---:|---:|---:|
+| Historical browser path | 10 | 757 | 92 |
+| Recentered coordinates only, old rocking axes | 58 | 764 | 146 |
+| Hull-space motion with large offsets | 311 | 101 | 10 |
+| Hull-space motion, compact deck coordinates, browser root | 3,819 | 0 | 1 |
+| Same reconstruction with injected-client root | 3,840 | 0 | 0 |
+
+Only the last row used injected roots. It bounds the residual in this
+experiment. It gives no live result. Recentring alone improved list counts
+while increasing both visible-change counts. Separate visibility from
+order by freezing projected geometry and requiring both winning faces
+in both lists. Classify culling, silhouette motion and raster rounding
+separately.
+
+At normal minimum pitch the following counts record cycles with at least
+one changed winning pixel after varying order alone. Each row covers 240
+cycles and rows can overlap.
+
+| View and surfaces | Default male | Default male with Torva |
+|---|---:|---:|
+| Along the raft, hand against torso | 32 | 92 |
+| Along the raft, arm against torso | 15 | 0 |
+| Facing the chest, arm against torso | 79 | 196 |
+
+The cuff contains hand-slot geometry. Torva replaces slot 4 and suppresses the separate arm kit in slot 6. Its arm geometry is part of the platebody. The remaining hands come from slot 9. At expanded minimum pitch the exact along-raft hand difference disappeared, while the chest-facing angle still showed a strong difference. Distinguish these cases when comparing captures.
+
+Three appearances across all 84 raft grab, hold and trim frames each
+matched independently assembled geometry, priorities, bias and posed
+vertices. Submitted geometry agreed and equal matrices gave matching
+orders. The order changes persisted without the steering model and deck.
+A priority-10 bucket tied with the mean for groups 3 and 4 delays that face
+during opaque colour. Keep the [original priority rules](../reference/webgl-actors.md#placement-ordering-and-depth).
+
+After sign alignment, reported root coefficient differences across 240
+phases were below 1.9e−7 in rotation and 4.3e−6 fine units in translation.
+A small change can cross an integer depth boundary. Compare the
+[composition and skeletal trace](../reference/webgl-actors.md#deck-transform-and-skeletal-precision)
+against the first differing live frame, including any simplification in
+the reconstruction.
+
 At yaw 180°, normal minimum, cycle 206 frame 5, compare Torva chest
 203–205 against hand 889 and 891. For a numeric check, the browser's `localAt(206)` gives
 Y −3.2270898819 before sign conversion, versus +3.227087 reported after
