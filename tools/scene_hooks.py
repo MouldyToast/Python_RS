@@ -73,6 +73,8 @@ window.key0='50,50';
             }
             """)
             if group == "picking":
+                # The timer's closing marker spans two lines in the raw scene.js response.
+                s = s.replace("\r\n", "\n")
                 # Time only the consumed click's world pass. Never wait on GL or overlap queries.
                 insert("function draw(now, level) {", """
                     const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");

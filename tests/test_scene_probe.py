@@ -116,6 +116,25 @@ class SceneProbeTests(unittest.TestCase):
         flags = scene_probe.quality(data, visit)["flags"]
         self.assertTrue({"lostFrames", "incomplete report", "wrong delivery order", "walk unconfirmed"} <= set(flags))
 
+    def test_fire_timer_matches_windows_and_unix_scene_responses(self):
+        source = Path("web/scene.js").read_text(encoding="utf-8")
+        request = SimpleNamespace(path="/scene.js")
+
+        def render(case, newline):
+            def serve(_, request):
+                body = source.replace("\n", newline).encode()
+                return SimpleNamespace(status_code=200, body=body, headers={"Content-Length": str(len(body))})
+
+            hook = scene_hooks.hook(scene_probe.instrument_http(serve), case, 5249, "picking")
+            response = hook(None, request)
+            self.assertEqual(response.headers["Content-Length"], str(len(response.body)))
+            self.assertEqual(response.body.count(b"gl.endQuery(timer.TIME_ELAPSED_EXT)"), 1)
+            return response.body
+
+        for case in ("before", "after"):
+            with self.subTest(case=case):
+                self.assertEqual(render(case, "\r\n"), render(case, "\n"))
+
     def test_hooks_match_current_sources_and_fail_on_drift(self):
         def serve(_, request):
             body = Path("web", request.path[1:]).read_bytes()
