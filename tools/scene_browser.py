@@ -57,6 +57,9 @@ class Page:
         if method.endswith("Sent"):
             if message.get("type") == "walk":
                 self.record["walks"].append([stamp, message.get("x"), message.get("z")])
+            elif self.record.get("group") == "transitions" and message.get("type") == "loc_interact":
+                self.record.setdefault("locOptions", []).append(
+                    [stamp, message.get("id"), message.get("op"), message.get("x"), message.get("z")])
             elif message.get("type") == "npc_interact":
                 self.record.setdefault("npcOptions", []).append([stamp, message.get("index"), message.get("op")])
             return

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools import scene_browser, scene_hooks, scene_probe
+from tools import scene_browser, scene_hooks, scene_probe, scene_transitions
 
 
 class SceneProbeTests(unittest.TestCase):
@@ -151,6 +151,66 @@ class SceneProbeTests(unittest.TestCase):
         self.assertEqual(scene_probe.recovery_jobs(events),
                          [events[0], dict(type="queue", id=629, parent=628, key="50,53"), events[2]])
 
+    def test_transition_schedule_is_independent_and_selectable(self):
+        cases = ("doors", "gate", "tree", "copper", "mixed")
+        self.assertEqual(list(scene_probe.schedule("transitions")), [("transitions", c, 0) for c in cases])
+        for case in cases:
+            self.assertEqual(list(scene_probe.schedule(case)), [("transitions", case, 0)])
+
+    def test_transition_menu_requires_visible_exact_root_object(self):
+        import subprocess
+
+        script = """
+            import assert from 'node:assert/strict';
+            import {openChooseOption} from './widgets/gl/choose-option.js';
+            const location = new URL('./', import.meta.url);
+            const door = {option:'Open', opcode:3, targetId:1524, tile:{x:3243,y:3216,plane:0}};
+            const other = {...door, targetId:1521};
+            const menu = openChooseOption({clientWidth:1000,clientHeight:640}, [other,door], null, 355,275);
+            const testWidgetsOverlay=()=>({menu});
+            const choose = """ + scene_transitions.CHOOSE + """;
+            const target = ['Open',1524,3243,3216];
+            assert.equal((await choose(target)).row,1);
+            assert.equal((await choose(['Close', ...target.slice(1)])).point,undefined);
+            for (const override of [{worldViewId:0},{opcode:9},{tile:{...door.tile,plane:1}},
+                                    {tile:{...door.tile,x:3244}}]) {
+                menu.entries[1]={...door,...override};
+                assert.equal((await choose(target)).point,undefined);
+            }
+            menu.entries[1]=door;
+            menu.height=34;
+            assert.equal((await choose(target)).point,undefined);
+        """
+        subprocess.run(["node", "--input-type=module"], cwd="web", input=script.encode(), check=True)
+
+    def test_tree_swap_requires_both_wire_and_decode_before_departure(self):
+        events = [[2, "del", 3217, 3241, 0, 10, 1], [3, "add", 1342, 3217, 3241, 0, 10, 1, 31],
+                  [5, "del", 3217, 3241, 0, 10, 1], [6, "add", 1276, 3217, 3241, 0, 10, 1, 31],
+                  [7, "departRequested"]]
+        packets = [[0, "loc_del", "29ef"], [0, "loc_add_change_v3", "61803e051129"],
+                   [0, "loc_del", "29ef"], [0, "loc_add_change_v3", "6180fc041129"]]
+        visit = dict(packets=packets, observed=dict(events=events),
+                     checks=dict(base=dict(t=1), changed=dict(t=4), restored=dict(t=10)))
+        _, base, changed = scene_transitions.CASES["tree"]
+        self.assertTrue(scene_transitions.received(visit, base, changed))
+        packets[1], packets[3] = packets[3], packets[1]
+        self.assertFalse(scene_transitions.received(visit, base, changed))
+        packets[1], packets[3] = packets[3], packets[1]
+        events[3][0] = 9  # Only a persistent replay on return.
+        self.assertFalse(scene_transitions.received(visit, base, changed))
+        packets.pop()
+        self.assertFalse(scene_transitions.received(visit, base, changed))
+
+    def test_travel_must_overlap_the_actual_reverse_request(self):
+        events = [[1, "build", 1, 4, 4], [2, "send", 2, 6], [3, "build", 2, 8, 8]]
+        marker = [[7, "departRequested"]]
+        overlap = scene_transitions.reversal_in_flight
+        self.assertFalse(overlap(events + marker, 4))
+        events.extend([[4, "send", 1, 7], [5, "reply", 2, 7]])
+        self.assertTrue(overlap(events + marker, 4))
+        for end in ("abort", "reply"):
+            self.assertFalse(overlap(events + [[6, end, 1, 7]] + marker, 4))
+
     def test_packet_whitelist(self):
         record = dict(packets=[], walks=[])
         page = scene_browser.Page(None, record)
@@ -173,6 +233,9 @@ class SceneProbeTests(unittest.TestCase):
 
         frame("Sent", "1", type="npc_interact", index=12, op=2, extra="private")
         self.assertEqual(record["npcOptions"], [[1000, 12, 2]])
+        record["group"] = "transitions"
+        frame("Sent", "1", type="loc_interact", id=1524, op=1, x=3243, z=3216, extra="private")
+        self.assertEqual(record["locOptions"], [[1000, 1524, 1, 3243, 3216]])
         record["group"] = "items"
         frame("Received", "1", groundItems=[dict(uid=4, x=3209, z=3217, count=1, level=1, itemId=1511),
                                             dict(level=0, itemId=1511), dict(level=1, itemId=592)])
@@ -240,6 +303,9 @@ class SceneProbeTests(unittest.TestCase):
                                     ("render/render/interact/check.js", "reconnect", b'note("default"'),
                                     ("scene.js", "paving", b"49927),33,31,"),
                                     ("game/OsrsClient.js", "paving", b"pavingAdd"),
+                                    ("scene.js", "transitions", b"auditPicks"),
+                                    ("game/OsrsClient.js", "transitions", b"note('add'"),
+                                    ("render/render/map.js", "transitions", b"digest(data.doors"),
                                     ("scene.js", "items", b"logDraws"), ("scene.js", "picking", b"traceClick"),
                                     ("game/scene/SceneRaycaster.js", "picking", b"selectingFire"),
                                     ("render/render/interact/check.js", "picking", b"audit.consume")]:

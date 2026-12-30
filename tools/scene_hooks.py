@@ -22,6 +22,8 @@ def hook(base, case, target, group=None):
                 s = s.replace(marker, code + marker if before else marker + code)
 
         s = r.body.decode()
+        if group == "transitions":
+            s = s.replace("\r\n", "\n")
         if p == '/game/OsrsClient.js':
             s = """
 window.mode='%s';window.want=%d;window.ev=[];
@@ -29,6 +31,11 @@ window.note=(...args)=>{ev.push([Math.round(performance.now()),...args])};
 window.state0=(q)=>q?[q.locRevision,q.reloadVersion,Array.from(q.getLocIdsAtLocal(0,22,18)),Array.from(q.getLocTypeRotsAtLocal(0,22,18)),q.getCollisionFlag(0,22,18)]:null;
 window.key0='50,50';
 """ % (mode, target) + s
+            if group == "transitions":
+                insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',
+                       "note('add',locId,tile.x,tile.y,level,shape,rotation,opFlags);")
+                insert('this.worldRenderer?.onLocDel(tile, level, shape, rotation);',
+                       "note('del',tile.x,tile.y,level,shape,rotation);")
             if group == "paving":
                 insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',
                        "if(tile.x===3169&&tile.y===3487)note('pavingAdd',locId,shape,rotation,opFlags);")
@@ -80,6 +87,16 @@ window.key0='50,50';
             if group == "paving":
                 insert('t.key.startsWith("5249,22,18,")',
                        '/^(5249|49927),33,31,/.test(t.key)', replace=True)
+            if group == "transitions":
+                from tools.scene_transitions import FIRST_PICK
+                insert("window.last0=String(info);", FIRST_PICK, before=False)
+                insert("const q0=terrain.get(key0);", """
+                    if (squareReady && !renderer.worldImageMasked) {
+                        window.auditPosition=[position.x,position.z,level];
+                    }
+                """)
+                insert('if (mesh.x === 3200 && mesh.z === 3200)',
+                       'if ([mesh.x>>6,mesh.z>>6].join(",")===key0)', replace=True)
             if group == "reconnect":
                 insert("await worker.initCache(animationIndices,", """
                     note("reinit", worker === window.firstPool, worker.worldMapEpoch);
@@ -203,11 +220,19 @@ window.key0='50,50';
             insert('if (!installed) globalThis.sceneProbe?.upload(data, "discard");',"""if(key===key0&&!installed)note('discard',job?.batchId,version);""")
             insert('if (current()) throw error;',"""if(key===key0)note('error',version,error.message);""")
         elif p == '/render/render/map.js':
+            if group == "transitions":
+                hashes = """
+                  const digest=m=>m && Promise.all([m.vertices,m.indices,m.faceBias,m.modelTextureData]
+                      .map(v=>v == null ? null : sig(v)));
+                  sums.push(Promise.all([digest(data.nativeScenery),digest(data.doors?.nativeScenery),
+                      sig(square.heightMapTextureData)]));"""
+            else:
+                hashes = """
+                  const mesh=data.nativeScenery;
+                  sums.push(Promise.all([mesh.vertices,mesh.indices,mesh.faceBias,mesh.modelTextureData].map(sig)));"""
             insert('mapManager.addMap(key, square, scene, byteDelta);',"""if(key===key0){square.auditSerial=sums.length+1;note('install',state0(square),partial,square.selectorReads?.length,!!data.minimapTerrain,!!data.minimapLayers,window.frameNumber,square.auditSerial);
               const sig=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',v))).map(n=>n.toString(16).padStart(2,'0')).join('');
-              const mesh=data.nativeScenery;
-              sums.push(Promise.all([mesh.vertices,mesh.indices,mesh.faceBias,mesh.modelTextureData].map(sig)));
-            }""",False)
+            """ + hashes + "}", False)
             insert('uploadHost.mapsToLoad.push(ready);',"""if(key===key0)note('tagged',id);""")
         elif p == '/render/render/streaming.js':
             insert('export function discardQueuedMap(next) {', '''if(next.mapId===12850)note("cancelPrepared",WebGLMapSquare.pendingGeometry.get(next.data)?.buffers.size);''',False)

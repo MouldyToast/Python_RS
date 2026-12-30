@@ -907,7 +907,7 @@ software misses lack these markers and remain unattributed.
 Logout succeeded, the same pool rebound from epoch 4 to 5, and the
 empty revision 6 drew at serial 5, frame 7019 after Welcome. All 38
 requests ended with 38 sends and replies. The `review reconnect`
-flag reflects the missing second walk. Repeat this visit alone.
+flag reflects the missing second walk. See the [separate retry](#windows-healthy-walk-result).
 
 **02 loss.** The initial click at the same point chose Walk here and
 reached the target at tick 159. Failure of worker 2 message 164 left
@@ -964,7 +964,7 @@ row through the menu emitted a walk to (3222,3218). The replay used
 a test NPC index and a recording socket. It does not recover the
 original outgoing NPC packets.
 
-Use the [single-visit command](../../README.md#diagnostics). The shared
+The [single-visit command](../../README.md#diagnostics) uses `--only healthy`. The shared
 walk step now opens the context menu and matches Walk here, opcode 23,
 root tile (3222,3218,0). It validates the visible row with the client's
 [widgetMenuEntryAt](../../web/widgets/gl/choose-option.js) before sending
@@ -983,6 +983,206 @@ wrong coordinates and missing menu. In the Linux Chromium 149
 SwiftShader retry `scene-0B-20261230-201434`, Walk here was first
 both times. Both messages and both positions matched, with no NPC
 options. The overlap case was tested separately from that live run.
+
+#### Windows healthy walk result
+
+Both explicit selections worked in `scene-0B-20261230-202600.zip`, SHA-256
+`b844f6ee3c62b2c70b1ce0775b7c823e82dfbd4a3e3e5e3907169d5788f2a233`.
+The manifest and compact report agree on
+[75aa1b2d177d6094c2900ac70033f5705bd0633f](https://github.com/MouldyToast/Python_RS/tree/75aa1b2d177d6094c2900ac70033f5705bd0633f).
+The [Windows environment](#windows-follow-up-results) still applies.
+All 11 entries passed ZIP integrity checks, including seven decoded
+1000×640 PNGs. The single final page recorded 622 batches, 8,001 frames
+(7,138 draw, 504 held, 359 masked), zero empty handshake closes and no
+reported loss, gaps, missing terminals, open jobs, holds, exceptions or
+focus loss. Replaying `schedule("healthy")` and `quality` matched the manifest.
+
+| Attempt | Consumed frame / serial | Menu row / click point | Outbound walk, DevTools ms | Server position / tick |
+|---|---|---|---:|---|
+| First login | 2737 / 1 | 0 / (545.5,325) | 3434565 | (3222,3218,0) / 49 |
+| Same tab after Welcome | 7395 / 5 | 0 / (545.5,325) | 3468419 | (3222,3218,0) / 105 |
+
+For the first login, use the original 3 s and 10 s windows from
+`checks.first.t` and `checks.early.t`. Skip the first spacing in each
+window, take nearest ranks and include every draw for median CPU.
+Neither window had holds or masks.
+
+| Single visit | Draws | Draws/s | Spacing p50 / p95 / p99 / max ms | CPU median ms |
+|---|---:|---:|---|---:|
+| Early | 418 | 139.33 | 6.945 / 7.005 / 7.065 / 76.435 | 1.2925 |
+| Settled | 1440 | 144.00 | 6.945 / 7.025 / 7.070 / 7.145 | 0.845 |
+
+These are instrumented submissions. Display refresh, missed refreshes,
+GPU time and physical presentation remain unknown. There is no matched
+second-login pacing window or performance comparison here.
+
+In `visit.json` both attempts started at (3220,3218,0). The two
+`consume` events at (545,300) resolve to (3222,3218). Both hover lists
+and open menus show Walk here then Cancel. The stored choices pass the
+[opcode and visible-row guard](#healthy-walk-retry). Exactly one outgoing
+`walk` to those coordinates follows each `login_ok` (3412935 and 3462803
+DevTools ms), the first before the second login. No `default` event
+or outbound `npc_interact` was recorded. These are browser WebSocket
+messages and server samples. The ZIP has no raw native movement frames.
+This visit did not encounter the Attack-first ordering.
+
+The duplicate 2732 add left serial 1 unchanged. Replacement 1187 offered
+Examine Flower. Delete, the return from (3212,3428) and login replay
+each carried `2a 9e`. Each empty result had collision zero on the tile
+and identical four scenery digests. The three plane-one object surface heights went
+from 128/128/144 to zeros on replacement, remained zero after delete
+and recovered on travel back. Matching scenery hashes alone miss this.
+
+Successful logout closed the first scene. The same page recorded
+`retry`, `reinit(true,4)` at page ms 52884 and `rebound(5)` at 53279.
+[loadScene](../../web/scene.js) awaits the [pool](../../web/game/worker/RenderDataWorkerPool.js)
+policy and cache requests on all three workers before that marker.
+This checks reinitialisation, without proving local sparse binding
+retention. Welcome was dismissed. Revision 5 was scheduled at teardown
+without an install. Revision 6 installed at frame 7186 and first drew
+unmasked at 7201. The empty slot remained through the second walk.
+
+Joining each `recoveryJobs` request to its queue by parent, then by job
+ID, worker and message, gives 38 ordered sends and replies, 36 ready
+and two updated terminals. Square (50,50) used worker 2 (slot 1).
+Use the rounded page clock in `observed.events`, independent of DevTools.
+
+| Edit / revision | Message | Decode / install / eligible draw ms | Decode to draw ms | Frame |
+|---|---:|---|---:|---:|
+| 2732 held until after attachment / 1 | 10 | 3479 / 5875 / 6788 | 3309 | 322 |
+| 1187 replacement / 2 | 169 | 30422 / 30919 / 30948 | 526 | 3729 |
+| Delete / 3 | 173 | 33433 / 33715 / 33743 | 310 | 4129 |
+| Return replay / 4 | 219 | 44236 / 44729 / 44834 | 598 | 5718 |
+| Same-tab replay / 6 | 235 | 53298 / 55729 / 56514 | 3216 | 7201 |
+
+The longest recorded spacing, 3750.025 ms, spans 359 masked callbacks
+before frame 7201. Keep it with the reconnect journey. No fault was
+injected. This closes the two healthy walk checks only. Preserve the
+failed-pool result.
+
+### Ordinary reversals
+
+#### Controls and trace
+
+The [healthy Windows visit](#windows-healthy-walk-result) and the following
+software controls have the same production tree as [0A](webgl-controls.md#fixed-inputs).
+Rechecked the three archives, injected JAR, bundle verifier, GPU checksums,
+map areas, dat2 and all five cache reference tables. Refreshed
+[TSPS main](https://github.com/RSPSApp/tsps/tree/81d440840158bbe2003cbf70a3c2b1927939a533/client)
+to `81d440840158bbe2003cbf70a3c2b1927939a533`. Its client tree
+`e336d782ecd25540b2e60623eb17af623e75e8db` matches the four-visit
+pin, with 12 paths different from 0A. Compare `scheduleLocReload` in
+`client/render/render/locs2.ts` and `beginLocReloadBatch` and
+`refreshDoorGeometry` in `map.ts` for residency, restart and replacement.
+Keep `OsrsClient.ts` startup subscription separate from Python_RS
+[scene re-entry](../../web/scene.js) and its cache reinitialisation.
+
+In the supplied r243 client, follow `WorldView.addPendingSpawnToScene`
+through the named map and `direct/no.java`. In the injection,
+`no.ej(Ldf;IIIIIIIII)V` calls `eu.bq(III)V` and
+`eu.am(IIIILer;Ler;IIJI)V` at byte offsets 510 and 2483 for boundary
+removal and addition. Each shifts both tile coordinates right by three
+before `DrawCallbacks.invalidateZone` (offsets 199 and 482).
+[GpuPlugin](https://github.com/runelite/runelite/blob/06b65dc29131b8e3eb831b4443fb9ab1bb90ee8f/runelite-client/src/main/java/net/runelite/client/plugins/gpu/GpuPlugin.java#L1348-L1420)
+coalesces dirty zones for post-client-tick rebuild, freeing and replacing
+the affected zone. Include child views. The doors cross the zone
+edge at Z = 3216. Python_RS groups work by 64-tile square and geometry group.
+
+- [DoorPairScript](../../content/generic/locs/doors.py) delegates to
+  [DoorMechanics](../../content/generic/locs/door_mechanics.py).
+  [DoorState](../../api/locs/door_state.py) removes both outgoing leaves
+  before placing their replacements. Close cancels the scheduled revert,
+  forgets the pair and checks the live leaves before restoring either.
+  [GatheringLocPlugin](../../api/skills/gathering_loc.py) samples respawn
+  on depletion. [LocWorld](../../engine/game/loc_world.py) owns the live
+  check, timed swap and guarded restoration. Compare OpenRune
+  `8151c2e9709c64511d3fbdf4f476b2b48786c338` DoubleDoorScript's linked
+  roles and offsets and the Woodcutting and Mining `locRepo.change` calls
+  through EntityLifecycleProcess and LocRepository.processDurations.
+  Python_RS uses its own remembered pair and timed world edits.
+- [Zone delivery](../../engine/process/player_zone_update_processor.py)
+  distinguishes live changes from replay after travel. Match
+  [wire bodies](../../net/zone_codecs.py) to the
+  [decoder](../../web/network/packet/ServerBinaryDecoder.js) and
+  [world handler](../../web/network/serverConnection/handlers/inboundWorld.js).
+  Check little-endian add ID, flags 31, packed shape and rotation, negated
+  delete coordinate and absolute plane-zero anchors. Compare both directions
+  separately, excluding initial and return replay.
+- [Scheduling](../../web/render/render/locs2.js) batches edits for 25 ms.
+  [Dispatch](../../web/render/render/streaming2.js) selects door, loc or full
+  for mixed groups. [Geometry](../../web/render/loader/SdMapDataLoader.js)
+  rebuilds the tile index even for partial updates.
+  [Publication](../../web/render/render/map.js) registers minimap data
+  and [replaces](../../web/render/WebGLMapSquare.js) the selected geometry.
+  A missing mesh in the upload means that group was omitted. Hash only
+  supplied arrays, retaining nulls for missing groups and optional face bias.
+
+#### Linux software observations
+
+`Python_RS-0B-Linux-transitions-75aa1b2d.zip`, SHA-256
+`a6573e768caaaecdc0ace9145145dd88e3d9a72574e3536348ee7c86cb00f9ae`,
+preserves the JSON from `scene-0B-20261230-203725` with checksums.
+Run `python -m tools.scene_probe --only transitions --cache <directory>`
+with Chromium 149 SwiftShader. Python 3.12.16, three browser workers,
+distance 25, LOD 23. The manifest names the base commit, with the new
+diagnostic in the working tree. Preflight 203624 required an explicit
+cache path. Discarded pilot 203627 stopped while
+hashing an absent array. Replayed final quality checks on all five
+complete visits after tightening packet, pick and overlap checks.
+
+Fresh accounts and browser sessions share the running world. Initial
+replay varies. Compare only within a visit. All 82 map requests joined
+to queue, worker, message, reply and terminal (58 ready, 18 updated,
+6 aborted). An abort can terminate before its worker reply. No reported
+loss, extra walk or NPC option. Revision numbers apply to the whole square. Frames are first eligible draws of the changed
+and restored installations. The first four visits used exact opcode 3
+menu rows and one outbound option 1 per click.
+
+| Visit and selected IDs | Base / changed / restored server ticks | Revisions | Worker / messages for edits | Frames |
+|---|---|---|---|---|
+| Open 1524, Close 1522 | 23 / 28 / 33 | 0 / 4 / 8 | 1 / 219, 225 | 429 / 468 |
+| Open 12986, Close 12989 | 62 / 68 / 73 | 8 / 12 / 16 | 1 / 159, 189 | 503 / 562 |
+| Chop down 1276 with 1351 | 102 / 114 / 182 | 8 / 10 / 12 | 2 / 153, 218 | 564 / 1142 |
+| Mine 10943 with 1265 | 205 / 217 / 221 | 0 / 11 / 13 | 1 / 165, 169 | 612 / 683 |
+| Controlled door and tree | 246 / 248 / 270 on return | 8 / 12 / 41 | 2 / 142, 147, 149, 166 | 433 / 751 |
+
+The [fixture table and driver](../../tools/scene_transitions.py) give
+packed and changed IDs, coordinates, shape and rotation. Both leaves
+moved and returned in each pair. Minimap walls moved with them. Tree
+1276 → 1342 and copper 10943 → 11391 restored naturally after 68 and 4
+ticks. Minimap sprite indices went 0 → 6 → 0 and 144 → 12 → 144.
+Object surface heights went 290 → 20 → 290 and 84 → 89 → 84. These
+feed pile drawing and picking separately from terrain. Sampled floor
+flags, minimap terrain pairs and height texture hashes stayed stable.
+Movement and projectile clipping agreed across each 3×3 neighbourhood
+union (16, 18, 9, 9 and 21 tiles respectively, three samples each).
+Compare masks 0x1ff and 0x3fe00 separately. No live projectile was fired.
+
+The first eligible draw repeated the previous cursor ray in the four
+menu visits. All eight picks resolved within that frame. No removed
+target was hit. Both door rays missed. The gate hit 12988 then missed.
+The tree missed then returned 1276. The rock ray hit 11161 behind it
+and then both 10943 and 11161. A miss at the previous cursor position
+does not test the whole new silhouette.
+
+For the controlled mixed case, two server swaps in one turn changed
+1535 → 1536 and 1276 → 1342 in one full build. Reverse at tick 252,
+travel to (3212,3428) at 253. Worker 2 sent revision 16 at page ms
+16594. The departure marker followed at 16626. Abort at 17194 preceded
+the cancelled reply at 17196. Revision 32 installed as serial 4 without
+an eligible target draw before release. Return replay restored both
+anchors at serial 5. This tests travel requested during reversal.
+There was no gameplay click or cursor ray in this case.
+
+The refreshed vertex bytes differed from the starting bytes even on
+restoration in every visit. Compare `observed.hashes` by serial minus one
+(ordinary mesh, door mesh, height texture). Within a mesh the order is
+vertices, indices, face bias and model texture. Check model grouping in
+`addSceneModels` and command and instance order in
+[SceneBuffer](../../web/render/buffer/SceneBuffer.js) before assigning
+a cause. The hash difference does not establish a visible defect.
+Track counts returned to 112 on (50,50) and 12 on (50,49). Fireplace
+snapshots do not establish continuous advancement or buffer identity.
 
 ### Evidence limits and decision
 
@@ -1009,18 +1209,32 @@ first, Play, Escape and mobile login sequence, with no skips. Both LF
 and CRLF versions of the new hooks passed JavaScript parsing. These
 Linux checks do not verify Edge or live RuneLite graphics.
 
-**0B remains partial.** Preserve all three Windows archives and production
+For the reversals diagnostic, `python -m tools.verify --full` passed
+2,601 Python and 632 Node tests and the separate live first, Play,
+Escape and mobile journey with zero skips. Checked all seven hooked
+modules as both LF and CRLF and exercised missing arrays and partial
+uploads separately. Tests cover exact menu rows, packet filtering,
+replay exclusion and the travel overlap guard. Replaying the Windows
+retry and five Linux reports preserved the recorded outcomes. The
+[concurrent documentation change](https://github.com/MouldyToast/Python_RS/commit/1e1fe789c3eda6d193ec735c2ca031d2529c258e)
+left every runtime, diagnostic and test input unchanged.
+
+**0B remains partial.** Preserve all four Windows archives and production
 paths. Keep the worker loss, restart and linked paving observations.
-Repeat only the [healthy walk](#healthy-walk-retry) on Windows.
+Keep the [successful healthy walks](#windows-healthy-walk-result) separate from the earlier default clicks.
 Keep the earlier software misses unattributed. For the remaining
 [matched controls](../plans/webgl-scene.md#matched-windows-measurements),
 align actor populations and phases, measure instrumentation overhead
 and GC separately and compare live RuneLite GPU through RSProx. Join
 each publication to actor readiness, GPU work, actual presentation,
-pick state and successful input. Finish paired doors and gates in both
-directions, mixed batches, depletion and respawn of trees and rocks,
-and travel during reversal. Include floors, minimap, animation, collision,
-projectile and next-frame picks. Preserve the independent instance,
+pick state and successful input. Review the [five Windows visits](../../README.md#diagnostics)
+against both leaves, movement and projectile masks, floor, minimap,
+menu rows, first eligible rays, respawn timers and mixed dispatch.
+Require an outstanding reverse request at departure. Separate later
+replay, late replies, release and first draw back. Check the restored
+geometry differences, animation phase and buffer continuity, live
+projectile behaviour, mixed picks and the rotated destination controls.
+Preserve the independent instance,
 deck, far-only, export and minimap-only paths. No 0C attribution or
 hardware acceptance.
 

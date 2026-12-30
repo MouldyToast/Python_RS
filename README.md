@@ -47,28 +47,32 @@ Free-threaded Python can run independent RSA operations in parallel. The same co
 
 ## Diagnostics
 
-For the [Stage 0B healthy reconnect retry](docs/evidence/webgl-measurements.md#healthy-walk-retry),
+For the [Stage 0B Windows reversals](docs/evidence/webgl-measurements.md#ordinary-reversals),
 stop other local servers on port 8080. In the VS Code PowerShell terminal
 at the repository root, with your usual WebGL setup and cache 2796, run
 
 ```powershell
 git switch rev243_pure_python
 git pull --ff-only origin rev243_pure_python
-py -V:3.15t -m tools.scene_probe --only healthy
+py -V:3.15t -m tools.scene_probe --only transitions
 ```
 
-Allow about two minutes. Keep the temporary Microsoft Edge window
-visible and focused. The probe uses the WebSocket dependency from
-`start.py`. It selects Walk here from the menu before and after
-reconnecting. Login, travel, clicks and logout are automatic. For a
+Allow several minutes. Keep each temporary Microsoft Edge window
+visible and focused and leave the mouse and keyboard alone. The probe
+uses the WebSocket dependency from `start.py`. It opens and closes
+paired doors and a gate, chops a tree, mines copper, waits for both
+respawns and travels during a controlled door and tree reversal.
+It handles login, menus, clicks, travel and shutdown. For a
 separate cache append `--cache "C:\path\to\cache"` to the Python command.
 Share **only** the ZIP printed at the end under `rsprox-py/logs`, even
 on a partial run. Keep the local folder.
 
-Preserve visits 2–4 of the [Windows checks](docs/evidence/webgl-measurements.md#windows-reconnect-and-linked-paving-results).
-The original schedules remain available with `--only checks` (four),
-`--only reconnect` (three), `--only paving` (one), `--only followup`
-(eleven) or no option (33). The healthy retry skips the other visits.
+If one visit needs a retry, replace `transitions` with `doors`, `gate`,
+`tree`, `copper` or `mixed`. Keep prior results. The
+[healthy retry](docs/evidence/webgl-measurements.md#windows-healthy-walk-result)
+uses `--only healthy`. The original schedules remain available with
+`--only checks` (four), `--only reconnect` (three), `--only paving`
+(one), `--only followup` (eleven) or no option (33).
 
 [Server startup and gameplay probes](docs/evidence/server-startup.md) cover
 automatic world preparation, overrides, checksums and tick timing.

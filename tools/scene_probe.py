@@ -22,7 +22,7 @@ from websockets.exceptions import InvalidMessage
 import config
 from browser_probe import BrowserProbe, Page, revision
 from tests.test_web_welcome_login import instrument_http
-from tools import scene_browser, scene_hooks
+from tools import scene_browser, scene_hooks, scene_transitions
 from tools.verify import browser_slot
 
 TILE = (3222, 3218, 0)
@@ -80,6 +80,9 @@ def save(path, data):
 
 def schedule(selection):
     orders = ["before", "after"]
+    for case in scene_transitions.CASES:
+        if selection in ("transitions", case):
+            yield "transitions", case, 0
     if selection == "checks":
         yield from schedule("reconnect")
         yield from schedule("paving")
@@ -480,7 +483,9 @@ async def capture(game, port, modulus, cache, out, record, profile=None):
             async with browser_server.serve_browser(8080, port, modulus, game=game, cache_dir=cache, probe=probe):
                 async with scene_browser.browser(record, profile) as page:
                     try:
-                        if record["group"] == "paving":
+                        if record["group"] == "transitions":
+                            await scene_transitions.exercise(page, game, out, record, until)
+                        elif record["group"] == "paving":
                             await paving(page, game, port, modulus, out, record)
                         else:
                             await exercise(page, game, out, record)
@@ -495,7 +500,7 @@ async def capture(game, port, modulus, cache, out, record, profile=None):
                         for connection in list(probe.clients):
                             await connection.close()
     finally:
-        if record.get("group") in ("recovery", "reconnect") and len(probe.pages) == 1:
+        if record.get("group") in ("recovery", "reconnect", "transitions") and len(probe.pages) == 1:
             record["recoveryJobs"] = recovery_jobs(probe.pages[0].trace)
         save(out / "visit.json", record)
         with (out / "local.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
@@ -518,7 +523,7 @@ def quality(data, visit):
             flags.append(key)
     if not page["final"] or data["errors"]:
         flags.append("incomplete report")
-    if visit.get("group") != "paving" and not visit.get("walkConfirmed"):
+    if visit.get("group") not in ("paving", "transitions") and not visit.get("walkConfirmed"):
         flags.append("walk unconfirmed")
     if visit.get("npcOptions"):
         flags.append("unexpected NPC action")
@@ -582,7 +587,7 @@ def quality(data, visit):
             flags.append("review paving restoration")
         if not visit["actions"][-1]["ash"]:
             flags.append("missing ashes")
-    expected = [] if visit.get("group") in ("return", "paving") else [visit["case"] != "before"]
+    expected = [] if visit.get("group") in ("return", "paving", "transitions") else [visit["case"] != "before"]
     if [e[2] for e in events if e[1] == "deliver"] != expected:
         flags.append("wrong delivery order")
     setup = next(e for e in events if e[1] == "setup")
@@ -591,8 +596,13 @@ def quality(data, visit):
         flags.append("check graphics")
     if os.name == "nt" and "3060 ti" not in str(setup[-1]).lower():
         flags.append("check GPU")
+    if visit.get("group") == "transitions":
+        flags.extend(scene_transitions.review(visit))
+        installs = [e[-1] for e in events if e[1] == "install"]
+    else:
+        installs = [e[-1] for e in events if e[1] == "install" and e[2][0] == 1]
     return dict(flags=flags, workers=setup[4], gpu=setup[-1], distance=first[4], lod=first[5],
-                installs=[e[-1] for e in events if e[1] == "install" and e[2][0] == 1])
+                installs=installs)
 
 
 async def run(cache, folder, info, temp):
@@ -666,7 +676,9 @@ def archive(folder, info):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("all", "pilot", "series", "extra", "followup", "healthy", "reconnect", "paving", "checks"), default="all")
+    parser.add_argument("--only", default="all", choices=(
+        "all", "pilot", "series", "extra", "followup", "healthy", "reconnect", "paving", "checks",
+        "transitions", *scene_transitions.CASES))
     parser.add_argument("--cache", type=Path, default=config.default_cache_dir())
     args = parser.parse_args()
     folder = config.LOGS_DIR / f"scene-0B-{datetime.now():%Y%m%d-%H%M%S}"
