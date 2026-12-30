@@ -206,3 +206,37 @@ All 33 members passed integrity checks and all 16 stills decoded at
 one Linux machine. The original schema 1 ZIP retained its summary digest.
 Separate empty-cache and live interruption checks produced nonzero,
 replayable partial results and released the profile, server and port.
+
+## Accepted Windows B1 control
+
+The owner accepted B1 on 31 December 2026. Retain
+`benchmark-B1-20261231-070544-201903.zip` outside Git, SHA-256
+`4b39c6d8376c9bed2190062da2ec3351af58aaf53092b6b00cb8385a4149b097`.
+At driver `c13659234fb26710c411c9e9e6feecce244a1328` all 16 LF-normalised
+driver hashes matched. The [replay](../../README.md#b1-reproducible-edit-capture)
+on Linux with Python 3.12.16 and isolated 3.13.5 gave identical LF stdout
+SHA-256 `9461e2159eaabf499d8e5402efd7fa561f265862b8e3ae910ca386d2d347aea8`.
+All 33 members passed integrity checks and all 16 stills decoded at 1000×640.
+
+| Slot | World ticks | DevTools ms | Callbacks | Walk destination ticks |
+|---|---|---:|---:|---|
+| F natural | 0–114 | 422.2 | 8,070 | 57 and 113 |
+| F natural | 114–221 | 416.1 | 8,077 | 164 and 220 |
+| Retry natural | 221–335 | 363.7 | 8,051 | 278 and 334 |
+| Retry forced after | 335–441 | 568.5 | 7,926 | 384 and 440 |
+
+Windows 11 build 26300, Edge on RTX 3060 Ti D3D11 driver 32.0.16.2147,
+Python 3.15.2 GIL off, four automatic world workers, two asset workers
+and three browser workers. Distance/LOD 25/23. The four focused visits
+agreed on the 2,826 imports, 466 original routes and served hashes by
+delivery, empty fixture and final deletion. All eight explicit row-zero
+walks reached the tile. Each reconnect advanced the pool epoch 4 → 5.
+No flags, recorded loss or open jobs across 32,124 callbacks and 155
+request terminals. See the [shared world control](#shared-world-control)
+for separate failure and cleanup checks.
+
+Preflight took 1,677.2 ms. World readiness at 100,292.1 ms includes
+preflight. The longer wait precedes browser launch, unlike the subsequent
+364–569 ms connections. Neither the interrupted export nor Linux startup
+isolates a Windows cause. This functional acceptance establishes neither
+a startup improvement nor a timed F baseline.
