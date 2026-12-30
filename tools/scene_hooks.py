@@ -3,7 +3,7 @@
 from urllib.parse import urlsplit
 
 
-def hook(base, case, target):
+def hook(base, case, target, group=None):
     mode = case if case in ('before', 'running', 'prepare') else 'after'
 
     def serve(connection, request, *args):
@@ -71,6 +71,97 @@ window.key0='50,50';
                const info=[q0.auditSerial,q0.locRevision,q0.reloadVersion,a0?.frame];
                if(String(info)!==window.last0){window.last0=String(info);note('draw',state0(q0),a0?.frame,renderDistance,lodDistance,players.size,npcs.size,window.frameNumber,q0.auditSerial)}
             }
+            """)
+            if group == "picking":
+                # Time only the consumed click's world pass. Never wait on GL or overlap queries.
+                insert("function draw(now, level) {", """
+                    const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+                    let pendingTimer;
+                    function readTimer(trace, deadline) {
+                        const q = pendingTimer;
+                        if (gl.isContextLost()) trace.gpu = "lost";
+                        else if (gl.getParameter(timer.GPU_DISJOINT_EXT)) trace.gpu = "disjoint";
+                        else if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE))
+                            trace.gpu = {ns:gl.getQueryParameter(q, gl.QUERY_RESULT)};
+                        else if (performance.now() < deadline) {
+                            setTimeout(() => readTimer(trace, deadline), 16);
+                            return;
+                        } else trace.gpu = "timeout";
+                        gl.deleteQuery(q);
+                        pendingTimer = undefined;
+                    }
+                """)
+                insert("checkFrameInteractions(renderer);", """
+                    const trial = window.traceClick?.consume?.frame === frameNumber ? window.traceClick : null;
+                    if (trial) {
+                        trial.gpu = "unsupported";
+                        if (timer) {
+                            if (pendingTimer || gl.getQuery(timer.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) trial.gpu = "busy";
+                            else if (gl.getParameter(timer.GPU_DISJOINT_EXT)) trial.gpu = "disjoint";
+                            else if ((pendingTimer = gl.createQuery())) {
+                                trial.gpu = "pending";
+                                gl.beginQuery(timer.TIME_ELAPSED_EXT, pendingTimer);
+                            }
+                        }
+                    }
+                """, before=False)
+                insert("gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first);", """
+                    if (trial && square === terrain.get(key0) && track.key.startsWith("5249,22,18,"))
+                        trial.fireDraw = [square.auditSerial,index,first,count];
+                """, before=False)
+                insert("drawActor(player, now, model, offset, undefined, translucentDraws, grounding);", """
+                    if (trial && player === local) trial.localPose = [at.x,at.z,player.level];
+                """, before=False)
+                insert("combatOverlay.flush(program, output.width, output.height);\n        });", """
+                    if (trial?.gpu === "pending") {
+                        gl.endQuery(timer.TIME_ELAPSED_EXT);
+                        setTimeout(() => readTimer(trial, performance.now() + 400), 0);
+                    }
+                """, before=False)
+                insert("const info=[q0.auditSerial", """
+                    window.lastDraw = [frameNumber, q0.auditSerial, q0.locRevision, a0?.frame, performance.now()];
+                    if (window.traceClick?.consume && !traceClick.draw) traceClick.draw = lastDraw;
+                """)
+            if group == "items":
+                insert("gl.uniform3f(offsetUniform, offsetX, ground, offsetZ);", """
+                    if (stack.itemId === 1511 && rawPlane === 1) {
+                        window.logDraws ??= {};
+                        window.logDraws[stack.id] = {frame:frameNumber, serial:square.auditSerial,
+                            x, y, plane, surface, ground, opaque:mesh.opaqueEnd, count:mesh.count};
+                    }
+                """)
+        elif group == "picking" and p == "/render/render/interact/check.js":
+            insert("let hits;", """
+                const audit = window.traceClick;
+                if (audit) {
+                    const square = host.mapManager.terrain.get(key0);
+                    audit.consume = {t:performance.now(), frame:frameNumber, previous:window.lastDraw,
+                        serial:square?.auditSerial, revision:square?.locRevision, plane:host.getPlayerRawPlane(),
+                        point:[click.clientX, click.clientY], picked:click.picked,
+                        ray:[...ray.eye, ...ray.direction, ray.focalPx, ray.near, ray.far]};
+                    window.selectingFire = audit;
+                }
+            """)
+            insert("if (!isCurrent() || host.pendingInteractionClick !== click) return;", """
+                if (audit) {
+                    audit.resolved = performance.now();
+                    audit.current = isCurrent() && host.pendingInteractionClick === click;
+                    audit.hits = hits.map(h=>[h.interactId,h.tileX,h.tileY,h.locLevel,h.t]);
+                }
+            """)
+            insert("if (host.pendingInteractionClick === click) host.pendingInteractionClick = undefined;",
+                   "if (window.selectingFire === audit) window.selectingFire = undefined;")
+            insert("if (click.picked ||", """
+                if (audit) audit.entries = entries.map(e=>[e.option,e.targetId,e.tile?.x,e.tile?.y]);
+            """)
+            insert("host.openWorldMenu(client.clientPlugins?.transformMenuEntries(rows, context) ?? rows, click);",
+                   "if (audit) audit.opened = performance.now();", before=False)
+        elif group == "picking" and p == "/game/scene/SceneRaycaster.js":
+            # Candidate selection is synchronous. Release the marker before mesh promises yield to hover.
+            insert("const locHits = await Promise.all", "window.selectingFire = undefined;")
+            insert("const cache = contour?.meshes ?? this.locModelMeshCache;", """
+                if (window.selectingFire && locType.id === 5249)
+                    selectingFire.pose = [seqId, seqFrame, modelType, modelRotation];
             """)
         elif p == '/render/render/locs2.js':
             insert('const manager = host.mapManager;',"""if(key===key0)note('schedule',request.group,host.locMapRevisions.get(key),request.revision,!!host.mapManager,host.mapManager?.terrain.has(key));""")

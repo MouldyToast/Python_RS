@@ -3,10 +3,11 @@
 import argparse
 import asyncio
 from collections import deque
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime
 import gc
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -15,6 +16,8 @@ from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 import zipfile
+
+from websockets.exceptions import InvalidMessage
 
 import config
 from browser_probe import BrowserProbe, Page, revision
@@ -32,12 +35,44 @@ class VisitPage(Page):
         self.frames = deque(maxlen=120_000)
 
 
+@contextmanager
+def count_empty_handshakes(info):
+    """Keep zero-byte connection closes in the manifest without hiding malformed requests."""
+    logger = logging.getLogger("websockets.server")
+    info["emptyHandshakes"] = 0
+
+    def keep(record):
+        if record.msg == "opening handshake failed" and record.exc_info:
+            error = record.exc_info[1]
+            if (isinstance(error, InvalidMessage) and isinstance(error.__cause__, EOFError)
+                    and str(error.__cause__) == "connection closed while reading HTTP request line"):
+                cause = error.__cause__.__cause__
+                if isinstance(cause, EOFError) and str(cause) == "stream ends after 0 bytes, before end of line":
+                    info["emptyHandshakes"] += 1
+                    return False
+        return True
+
+    logger.addFilter(keep)
+    try:
+        yield
+    finally:
+        logger.removeFilter(keep)
+
+
 def save(path, data):
     path.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
 
 def schedule(selection):
     orders = ["before", "after"]
+    if selection == "followup":
+        # Preserve the original repeat and pair order. Only the later visits get extra instrumentation.
+        yield from list(schedule("series"))[:6]
+        for order in orders:
+            yield "picking", order, FIRE
+        yield "recovery", "loss", FLOWERS
+        yield "return", "empty", 0
+        yield "items", "surface", FLOWERS
     if selection in ("all", "pilot"):
         for target in (FLOWERS, FIRE):
             for order in orders:
@@ -88,6 +123,8 @@ def action(game, record, name):
     world = game.loc_world
     if name == "view":
         telejump(player, 3220, 3218, 0)
+    elif name == "away":
+        telejump(player, 3212, 3428, 0)
     elif name == "duplicate":
         world.place_loc(*TILE, FLOWERS, 10, 0)
     elif name == "replace":
@@ -106,24 +143,92 @@ def action(game, record, name):
     state = dict(action=name, tick=game.tick, wallMs=time.time_ns() // 1_000_000,
                  pos=[player.cur_x, player.cur_z, player.cur_level],
                  loc=world._changes.get((*TILE, 2)), ashes=ash and [ash.count, ash.despawn_tick])
+    if record.get("group") == "items":
+        state["logs"] = [[item.uid, item.x, item.z, item.count] for item in game.ground_objs._by_uid.values()
+                         if item.obj_id == 1511 and item.level == 1]
     record["actions"].append(state)
     return state
 
 
+def traced_phase(sample):
+    """Count a phase only when the selected pose and eligible draw can be joined to this input."""
+    pose, draw, consume = sample.get("pose"), sample.get("draw"), sample.get("consume")
+    if not (pose and draw and consume and sample.get("pointer") and sample.get("current") and sample.get("opened")
+            and sample.get("menu") and sample.get("focus")):
+        return None
+    if (pose[0] == 475 and pose[2:] == [10, 1] and consume["point"] == sample["pointer"][1:3]
+            and sample.get("fireDraw", [])[:2] == [consume["serial"], pose[1]]
+            and draw[:4] == [consume["frame"], consume["serial"], consume["revision"], pose[1]]):
+        return pose[1]
+
+
+async def fire_clicks(page, out, record):
+    """Aim at each pose without pausing animation. Keep every attempt, including late clicks."""
+    await page.evaluate("""
+        window.firePose = () => testCurrentScene().testLocAnimation(5249,3222,3218)?.frame;
+        addEventListener("pointerdown", e => {
+            if (window.traceClick) traceClick.pointer = [performance.now(),e.clientX,e.clientY,firePose(),frameNumber];
+        }, true);
+    """)
+    attempts = record["fireClicks"] = []
+    for label, x, y in (("edge", 586, 241), ("centre", 584, 263)):
+        missing = set(range(5))
+        lag = 0
+        await page.mouse(x, y)
+        await asyncio.sleep(.45)
+        for attempt in range(15):
+            desired = sorted(missing)[attempt % len(missing)]
+            aim = (desired - lag) % 5
+            await page.evaluate(f"window.traceClick = {{label:'{label}', desired:{desired}, aimFor:{aim}}}")
+            await page.evaluate("""(async () => {
+                const deadline = performance.now() + 1600;
+                while (firePose() !== traceClick.aimFor && performance.now() < deadline)
+                    await new Promise(resolve => setTimeout(resolve, 10));
+                traceClick.aim = [performance.now(),firePose(),frameNumber];
+            })()""")
+            await page.mouse(x, y, "right")
+            await asyncio.sleep(.6)
+            sample = await page.evaluate("""(() => {
+                const trace = window.traceClick;
+                window.traceClick = undefined;
+                trace.menu = testWidgetsOverlay()?.menu?.entries.map(e=>[e.option,e.targetId,e.tile?.x,e.tile?.y]);
+                trace.focus = document.hasFocus();
+                return trace;
+            })()""")
+            attempts.append(sample)
+            frame = traced_phase(sample)
+            # A slow renderer can consistently consume the event one pose later.
+            if frame is not None and sample["aim"][1] in range(5):
+                lag = (frame - sample["aim"][1]) % 5
+            if frame in missing:
+                missing.remove(frame)
+                await page.shot(out / f"{label}-{frame}.png")
+            await page.escape()
+            await asyncio.sleep(.18)
+            if not missing:
+                break
+
+
 async def exercise(page, game, out, record):
     case, target = record["case"], record["target"]
+    group = record.get("group")
 
     async def look(tag, photo=False):
         record["checks"][tag] = await page.evaluate("""(() => {
             const q = M.terrain.get(key0);
             return {
-                t:performance.now(), serial:q.auditSerial, tile:state0(q), desired:R.locMapRevisions.get(key0),
-                heights:[[1,9,17],[1,9,18],[1,13,16],[0,22,18]].map(a=>q.getObjSurfaceHeight(...a)),
+                t:performance.now(), serial:q?.auditSerial, tile:state0(q), desired:R.locMapRevisions.get(key0),
+                heights:[[1,9,17],[1,9,18],[1,13,16],[0,22,18]].map(a=>q?.getObjSurfaceHeight(...a)),
                 menu:testWidgetsOverlay()?.menu?.entries.map(e=>[e.option,e.targetId,e.tile?.x,e.tile?.y]),
                 hover:R.osrsClient.menuActiveSimpleEntries.map(e=>[e.option,e.targetId,e.tile?.x,e.tile?.y]),
                 focus:document.hasFocus(), masked:R.worldImageMasked, active:R.activeLocReloads.size,
                 batches:R.pendingLocReloadBatches.size};
         })()""")
+        if group == "items":
+            record["checks"][tag]["items"] = await page.evaluate("""({
+                frame:frameNumber, draws:window.logDraws,
+                stacks:[...R.osrsClient.groundItems.getAllStacks()].filter(s=>s.itemId===1511 && s.tile.level===1)
+            })""")
         if photo:
             await page.shot(out / f"{tag}.png")
 
@@ -136,11 +241,11 @@ async def exercise(page, game, out, record):
             await page.mouse(*point["point"], "right")
             await asyncio.sleep(.6)
         await look(tag, True)
-        for kind in ("keyDown", "keyUp"):
-            await page.call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
+        await page.escape()
 
     expected = 1187 if case in ("running", "prepare") else target
-    await page.wait(f"ev.some(e=>e[1]==='draw' && e[2][2].includes({expected}))")
+    if expected:
+        await page.wait(f"ev.some(e=>e[1]==='draw' && e[2][2].includes({expected}))")
     await look("first")
     await asyncio.sleep(3)
     await look("early")
@@ -148,7 +253,10 @@ async def exercise(page, game, out, record):
     await look("settled", True)
     action(game, record, "view")
     await asyncio.sleep(2.4)
-    await pick(expected, "target")
+    if expected:
+        await pick(expected, "target")
+    if group == "picking":
+        await fire_clicks(page, out, record)
     point = await page.evaluate("""(() => {
         const scene = testCurrentScene();
         for (let y=300; y>=90; y-=5) for (let x=260; x<675; x+=5) {
@@ -208,6 +316,14 @@ async def exercise(page, game, out, record):
             action(game, record, "return-upstairs")
             await asyncio.sleep(4.5)
             await look("upstairs-after", True)
+            if group == "items":
+                action(game, record, "position")
+        if group == "recovery":
+            for destination in ("away", "view"):
+                action(game, record, destination)
+                await asyncio.sleep(8)
+                action(game, record, "position")
+                await look("travel-" + destination, True)
     if case == "expiry":
         print("Waiting for fire and ashes to expire (about four minutes).", flush=True)
         await page.wait("ev.some(e=>e[1]==='draw' && e[2][0]>=2 && !e[2][2].length)", 160)
@@ -218,13 +334,22 @@ async def exercise(page, game, out, record):
         await look("after-ash", True)
 
 
+def recovery_jobs(trace):
+    """Retain map job IDs and their request terminals, without payloads or unrelated browser events."""
+    fields = ("t", "type", "id", "parent", "key", "worker", "message", "reason")
+    return [{k: event[k] for k in fields if k in event} for event in trace
+            if event["type"] in ("request", "terminal") or
+            (event.get("op") == "map" and event["type"] in ("queue", "send", "reply", "workerEnd", "queueEnd"))]
+
+
 async def capture(game, port, modulus, cache, out, record):
     from net import browser_server
 
     probe = BrowserProbe("edits")
     probe.environment.update(worldWorkers=game.world_workers, workerSource=game.world_worker_source,
                              assetWorkers=2, visit=out.name)
-    hook = scene_hooks.hook(instrument_http(browser_server.handle_http), record["case"], record["target"])
+    hook = scene_hooks.hook(instrument_http(browser_server.handle_http), record["case"], record["target"],
+                            record.get("group"))
     probe.start()
     try:
         with patch("browser_probe.Page", VisitPage), patch.object(browser_server, "handle_http", hook):
@@ -243,6 +368,8 @@ async def capture(game, port, modulus, cache, out, record):
                         for connection in list(probe.clients):
                             await connection.close()
     finally:
+        if record.get("group") == "recovery" and len(probe.pages) == 1:
+            record["recoveryJobs"] = recovery_jobs(probe.pages[0].trace)
         save(out / "visit.json", record)
         with (out / "local.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
             path = probe.finish(out)
@@ -272,9 +399,35 @@ def quality(data, visit):
         flags.append("review focus")
     if visit["case"] == "loss" and not any(e[1] == "injectedLoss" for e in events):
         flags.append("failure not delivered")
-    if not visit["packets"]:
+    if visit.get("group") == "return":
+        tile = visit["checks"]["postClick"]["tile"]
+        if not visit.get("welcome") or not tile or tile[2]:
+            flags.append("review returning account")
+    elif not visit["packets"]:
         flags.append("missing packets")
-    if [e[2] for e in events if e[1] == "deliver"] != [visit["case"] != "before"]:
+    if visit.get("group") == "picking":
+        for label in ("edge", "centre"):
+            samples = [c for c in visit["fireClicks"] if c["label"] == label]
+            phases = {traced_phase(c) for c in samples}
+            if phases != set(range(5)):
+                flags.append(f"review {label} poses")
+            for sample in samples:
+                hit = any(h[:4] == [FIRE, *TILE] for h in sample.get("hits", []))
+                examine = ["Examine", FIRE, *TILE[:2]] in (sample.get("menu") or [])
+                if hit != examine or (label == "centre" and not hit):
+                    flags.append(f"review {label} menu")
+                    break
+    if visit.get("group") == "items":
+        if not any(logs for _, logs in visit.get("logSnapshots", [])):
+            flags.append("missing item snapshots")
+        for tag in ("upstairs-before", "upstairs-after"):
+            check = visit["checks"][tag]
+            items = check["items"]
+            draws = (items.get("draws") or {}).values()
+            if len(items["stacks"]) != 3 or sum(d["frame"] == items["frame"] for d in draws) != 3:
+                flags.append(f"review {tag} draws")
+    expected = [] if visit.get("group") == "return" else [visit["case"] != "before"]
+    if [e[2] for e in events if e[1] == "deliver"] != expected:
         flags.append("wrong delivery order")
     setup = next(e for e in events if e[1] == "setup")
     first = next(e for e in events if e[1] == "draw")
@@ -306,16 +459,18 @@ async def run(cache, folder, info, temp):
                 out = folder / name
                 out.mkdir()
                 await until(lambda: not game._players)
-                game.character_repository.save_dir = str(temp / name)
+                # Reopen the loss account in a fresh browser after the server deletion.
+                if group != "return":
+                    game.character_repository.save_dir = str(temp / name)
                 old = world._changes.get((*TILE, 2))
                 if old and not old.get("deleted"):
                     world.remove_loc(*TILE, old["id"], old["shape"], old["angle"])
                     await asyncio.sleep(.8)
                 if target == FIRE:
                     await ignite(game, port, modulus)
-                else:
+                elif target == FLOWERS:
                     world.place_loc(*TILE, FLOWERS, 10, 0)
-                visit = dict(case=case, target=target, tick=game.tick, ttl=world.remaining_ticks(*TILE, 10),
+                visit = dict(group=group, case=case, target=target, tick=game.tick, ttl=world.remaining_ticks(*TILE, 10),
                              wallMs=time.time_ns() // 1_000_000, packets=[], walks=[], errors=[],
                              actions=[], menus=[], checks={})
                 data = await capture(game, port, modulus, cache, out, visit)
@@ -344,7 +499,7 @@ def archive(folder, info):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("all", "pilot", "series", "extra"), default="all")
+    parser.add_argument("--only", choices=("all", "pilot", "series", "extra", "followup"), default="all")
     parser.add_argument("--cache", type=Path, default=config.default_cache_dir())
     args = parser.parse_args()
     folder = config.LOGS_DIR / f"scene-0B-{datetime.now():%Y%m%d-%H%M%S}"
@@ -361,7 +516,7 @@ def main():
             raise RuntimeError("Start with py -V:3.15t -m tools.scene_probe")
         print("Preparing local world. Keep the browser in front and let the probe control it.", flush=True)
         gc.set_threshold(max(gc.get_threshold()[0], 100000), *gc.get_threshold()[1:])
-        with browser_slot(), TemporaryDirectory(prefix="scene0b-") as directory:
+        with browser_slot(), count_empty_handshakes(info), TemporaryDirectory(prefix="scene0b-") as directory:
             asyncio.run(run(args.cache, folder, info, Path(directory)))
         info["finished"] = True
     except (Exception, KeyboardInterrupt) as error:

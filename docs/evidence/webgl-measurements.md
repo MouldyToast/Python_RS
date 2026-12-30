@@ -477,6 +477,142 @@ test requires 5249 at (3222,3218). Counts in index order 0–4 were
   Windows misses are unresolved until the actual consumption frame is
   captured. Retain both points as controls.
 
+### Focused Windows follow-up
+
+Use the [PowerShell commands](../../README.md#diagnostics) with
+`--only followup`. Keep the original 33 visits intact. Use a fresh
+profile each time, including the second login to the one recovery
+account. Check the commit, actual GPU, dimensions, focus, scene and
+actor settings, event loss and every flag before using a measurement.
+Compare controls across sessions before pooling any timings.
+
+| Visits | Question and evidence |
+|---|---|
+| 01–06 | Two unchanged flowerbed visits then before/after and after/before. Replace only the comparisons affected by focus in 06, 07 and 09 of the original archive. The diagnostic JS responses for these controls are unchanged. |
+| 07–08 | Real fire before and after attachment. Keep the initial menu and walk. Between them sample (586,241) then (584,263) from (3220,3218,0) through five poses. Include every attempt, not just a successful menu. |
+| 09–10 | Fail the replacement worker, replay, delete, travel to (3212,3428,0) and back. Allow eight seconds at each stop. Close the browser and sign back in to the saved character with a fresh profile, dismiss Welcome and walk to the deleted tile. No new placement on return. |
+| 11 | Compare upstairs server UIDs, WebSocket snapshot, store and submitted mesh heights before and after the downstairs edits. |
+
+`manifest.json` counts empty connection closes during HTTP request-line
+parsing. The scoped log filter was checked with a working WebSocket
+alongside a connection closed without sending a byte. Partial requests
+and unrelated exceptions still log. `Recorded` means a visit ended
+without a built-in flag. It is not a correctness verdict.
+
+#### Fire selection and submission
+
+On the production web tree at
+[fab3f6b2](https://github.com/MouldyToast/Python_RS/tree/fab3f6b236e284417afa8cf52e361c3a1070e520),
+[scene.js](../../web/scene.js) calls `updateAnimatedLocs` immediately
+before `checkFrameInteractions`. The [click](../../web/render/render/interact/check.js)
+consumes the pending input and casts a new ray. The
+[raycaster](../../web/game/scene/SceneRaycaster.js) selects candidates
+and animation keys synchronously, can wait for model promises and
+rejects deleted squares. A stale click can also fail currency checks
+before the menu opens. A hover uses resident meshes. At the same
+[TSPS pin](https://github.com/RSPSApp/tsps/tree/5657cab769ac3251ede84d4e3b4941892d85f55c/client),
+`render/render/interact/check.ts` casts from the anchor using the raw
+plane. `game/scene/SceneRaycaster.ts` resolves the current ordinary
+sequence frame in `getLocModelMesh`. Neither hover nor the browser's
+clean reconstruction establishes live native click parity.
+
+Rechecked the named, mapped and direct client callbacks, null-only
+exclusions and injected 1.13.10 bytecode against the [0A pins](webgl-controls.md#fixed-inputs).
+For a live dynamic object, distinguish these GPU paths.
+
+- Without render threads, `Scene.drawDynamicTileObject`
+  (`eu.cy(Lfx;Ldc;Lnet/runelite/api/TileObject;IIIIJ)V`) invokes
+  `drawDynamic` at offset 122 then `Client.checkClickbox`
+  (`client.ot(Lfx;Lfx;Lfq;IIIIJ)V`) at 147 with the same model.
+- With render threads, the queue call at 51 leads to
+  `RuneLiteDynamicObjectRenderThread.renderTask` (`rl23.az(ILrl21;Lrl22;)V`)
+  and dynamic submission at 107. Separately,
+  `Scene.checkRenderableClickbox` (`eu.gj(Lfx;Lfx;Ler;IIIIJ)V`) obtains
+  `DynamicObject.getModelWithContext` (`dc.qa(Lrl21;)Lfq;`) at 80 and
+  calls the click check at 146. Do not assume a shared model instance.
+- The click check uses model bounds and either box or face testing
+  before `Client.addViewportEntityTag` (`client.yf(JI)V`, offsets 351
+  and 1026). RuneLite GPU 1.13.10 `GpuPlugin.java:1215` handles
+  submission separately, including callback filtering and buffer
+  availability. A tag alone cannot prove a visible draw. Keep the
+  [live mutation and clean build](#reproduction-and-observations)
+  comparison and native display check separate.
+
+For each entry in `visit.json` → `fireClicks`, compare `aim`, `pointer`,
+`consume` (point, ray, plane, serial, revision and previous eligible
+draw), `pose` (sequence, index, shape, rotation), `fireDraw` (serial,
+index, first byte, opaque index count), `localPose`, `draw`, `hits`,
+`entries` and the open `menu`. The probe adjusts the next aim by the
+last observed pose advance and stops at five distinct traced phases
+or 15 attempts per point. Animation never pauses. The PNG shows the
+later overlay, not necessarily the clicked pose. The optional asynchronous
+WebGL2 elapsed query starts after the interaction check and ends after
+`finishSceneFrame`. It excludes earlier setup and the following minimap.
+Use only available, non-disjoint results in ns. All other statuses
+are unknown. Neither this interval nor the draw marker proves physical
+presentation. Exclude these visits from paired timing.
+
+#### Software follow-up results
+
+These targeted checks used Linux Chromium 149 SwiftShader, High, cache
+2796 and the production web tree shared by the owner capture and
+`fab3f6b236e284417afa8cf52e361c3a1070e520`.
+The local runner evolved across three targeted captures. Their JSON
+and the projected recovery trace are preserved separately in
+`Python_RS-0B-Linux-evidence-fab3f6b2.zip` (SHA-256
+`52aafc1ea9dee3e021a4a8fac3329ae2acdcfefc2573d218096d0b6014283b61`).
+Use the six-digit suffix of each capture as its directory. All three
+archives passed integrity checks. The original owner ZIP remains the
+hardware control.
+
+| Software trace | Scope | Edge hits | Centre hits | Pointer pose differed from selection |
+|---|---|---:|---:|---:|
+| `145415.zip` visit 1 | Before | 3/7 | 6/6 | 7/13 |
+| `145415.zip` visit 2 | After, edge missed indices 1 and 3 | 6/15 | 14/14 | 21/29 |
+| `145559.zip` visit 1 | After, adjusted aim | 2/5 | 5/5 | 5/10 |
+
+Across these **52 attempts** the raycast pose matched the same frame's
+opaque fire submission (210 indices), the local player reached the draw
+path and the menu agreed with the hit. The edge hit only on indices 3
+and 4. The centre hit on every index. This reproduces a way to lose
+Examine Fire between point selection and a later click. The two old
+Windows clicks lack that trace and remain unattributed. All 52 software
+queries timed out. No GPU duration inferred. Earlier `145015.zip` visits
+1 and 5 predated the submission hook and are excluded from these totals.
+
+**Recovery.** In `145015.zip` visits 2–3, after the forced error on
+worker 2, message 170, revision 2 failed. Delete, departure and return
+failed at revisions 3, 4 and 5 without another target send. The server
+confirmed both destinations. The browser retained serial 1, revision 1,
+ID 2732. The away screenshot still showed the old scene with a loading
+message. The fresh profile received Welcome on the same account,
+installed an empty tile and completed the walk. This does not establish
+recovery within the failed pool or a same-profile reconnect.
+
+[Worker affinity](../../web/game/worker/RenderDataWorkerPool.js) maps
+(50,50), (50,53) and (49,54) to slot 1 of three. A stopped worker
+immediately rejects later requests. In the full local trace 27 map
+requests reached terminals, 20 map jobs sent, 19 replied and one ended
+on worker loss. The seven remaining queue entries were six for (50,53)
+and one for (49,54). All seven parents ended deferred. The
+[collector](../../tools/browser_probe.mjs) records a queue before
+`request`, while [openJobs](../../tools/browser_report.py) needs a
+closing event. These seven have no send or queue end. Do not count
+them as seven running workers or clear the flag. The follow-up retains
+the relevant IDs and terminals as `recoveryJobs`.
+
+**Upstairs.** In `145015.zip` visit 4, [browser ticks](../../net/browser_server.py)
+carried the same three log IDs on both visits upstairs. The
+[store](../../web/game/data/ground/GroundItemStore.js) held each UID
+at count one. At frames 712 and 967, serials 1 and 4 respectively, all
+three reached the opaque mesh path with unchanged counts. Heights
+128/128/144 became 0/0/0. The submitted vertical offsets fell from
+5/5/5.125 to 4/4/4, consistent with the [loader comparison](#reproduction-and-observations).
+The logs disappeared from the top of the chest without being removed.
+Exact pixel occlusion and native output remain unverified. Compare
+`actions[].logs`, `logSnapshots`, `checks.*.items.stacks` and `draws`
+by UID. Require the stored draw frame and serial to match the check.
+
 ### Evidence limits and decision
 
 The separate capture archive `Python_RS-WebGL-0B-software-traces-5086c1ea.zip`
@@ -502,9 +638,10 @@ archive as the controlled baseline. Complete the [matched comparisons](../plans/
 with focused repeats for the affected flowerbed pairs, matched actor and
 animation controls, native RuneLite GPU through RSProx, separate GC and
 instrumentation overhead checks. Link install serials, actor readiness,
-GPU work, presented frames, active picks and successful actions. Isolate
-the fire menu timing, earlier missed walk, upstairs ground-item delivery
-and worker recovery through travel and relogin. Finish paving, paired doors and gates both ways, mixed batches,
+GPU work, presented frames, active picks and successful actions. Check
+the [focused follow-up](#focused-windows-follow-up) on Windows, the
+earlier missed walk and same-profile worker recovery. Finish paving,
+paired doors and gates both ways, mixed batches,
 tree and rock depletion, respawn and travel during reversal. Include
 floor, minimap, animation, collision, projectile and next-frame picks
 throughout. Preserve the independent instance, deck, far-only, export

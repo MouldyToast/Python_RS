@@ -47,27 +47,30 @@ Free-threaded Python can run independent RSA operations in parallel. The same co
 
 ## Diagnostics
 
-For the [Stage 0B edit capture](docs/evidence/webgl-measurements.md#automated-edit-capture),
-stop other local servers on port 8080. In the VS Code PowerShell terminal
-at the repository root, with the usual WebGL setup and cache 2796 installed, run
+For the [Stage 0B follow-up](docs/evidence/webgl-measurements.md#focused-windows-follow-up),
+stop other local servers on port 8080. From the repository root in the
+VS Code PowerShell terminal, with the usual WebGL setup and cache 2796, run
 
 ```powershell
 git switch rev243_pure_python
 git pull --ff-only origin rev243_pure_python
-py -V:3.15t -m tools.scene_probe
+py -V:3.15t -m tools.scene_probe --only followup
 ```
 
-The probe uses the installed Microsoft
-Edge and the same WebSocket dependency as `start.py`. It opens and closes
-temporary browser windows. Keep them visible and focused. Leave the mouse
-and keyboard alone until the terminal finishes. No manual login or in-game
-steps are needed for this capture. Allow about half an hour, including a
-four-minute fire and ashes check. If your usual cache is elsewhere append
+Allow about 10 minutes for 11 visits. The probe uses installed Microsoft
+Edge and the WebSocket dependency from `start.py`. Leave its temporary
+windows visible and focused. No manual login, clicks or in-game steps
+are needed. If your usual cache is elsewhere append
 `--cache "C:\path\to\cache"` to the Python command.
 
-Share **only** the ZIP printed at the end under `rsprox-py/logs`, including
-on a partial run. The probe stops early on a flagged pilot. Keep the local
-folder for follow-up. Completion records evidence and leaves acceptance open.
+Visit 9 deliberately fails a worker. A loading message, stale scenery
+or `openJobs` can be part of the evidence. Let it continue. Share **only**
+the ZIP printed at the end under `rsprox-py/logs`, even on a partial run.
+Keep the local folder. Completion records evidence and leaves acceptance open.
+
+For a new [33-visit baseline](docs/evidence/webgl-measurements.md#automated-edit-capture)
+only, omit `--only followup`. That run takes about half an hour including
+natural fire and ash expiry and stops early on a flagged pilot.
 
 [Server startup and gameplay probes](docs/evidence/server-startup.md) cover
 automatic world preparation, overrides, checksums and tick timing.

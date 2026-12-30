@@ -4,17 +4,16 @@
 
 Build a browser-native version of the RuneLite revision 243 client and its enabled GPU renderer. Preserve their existing optimisations, processing order and ownership wherever WebGL permits. Judge success by **time to the first correct interactive frame**, sustained rendering cost, frame pacing and bounded resources across repeated edits, travel and login.
 
-**Next action — resume [0B](#stage-0) with a fire picking control.**
-Start at [the edit probe](../../tools/scene_probe.py) in `exercise` → `pick`.
-Follow point selection through [checkInteractions](../../web/render/render/interact/check.js)
-and [SceneRaycaster.raycast](../../web/game/scene/SceneRaycaster.js) to the
-active menu. Compare a point that hits throughout the animation with the
-edge point in [the Windows capture](../evidence/webgl-measurements.md#windows-edit-capture).
-Record frame, serial, ray and menu at actual interaction consumption in
-both orders. Compare with native live mutation and clean reconstruction.
-Refresh both heads against [0A](../evidence/webgl-controls.md). Retain
-the 33 visits and repeat only missing or confounded comparisons. Keep
-[remaining checks](../evidence/webgl-measurements.md#evidence-limits-and-decision)
+**Next action — review the [0B follow-up](../evidence/webgl-measurements.md#focused-windows-follow-up)
+from [one Windows command](../../README.md#diagnostics).**
+Start at [the probe](../../tools/scene_probe.py) in `quality` and
+`traced_phase`. Check the ZIP, build and graphics settings. Keep the
+[original 33 visits](../evidence/webgl-measurements.md#windows-edit-capture)
+and assess the new flowerbed controls separately before combining any
+pairs. Join fire clicks to the submitted model, hits and active menu
+in both orders. Check travel after failure, returning login and log
+elevation against the software controls. Refresh both heads against
+[0A](../evidence/webgl-controls.md). Keep [remaining checks](../evidence/webgl-measurements.md#evidence-limits-and-decision)
 open before 0C. Stage 0 permits no production edits.
 
 [Instance Stage 3](../evidence/houses-and-instances.md) remains accepted and
@@ -119,7 +118,7 @@ Investigation only. No production changes or retirement. For each measurement ke
 | ID · trace | Requires | Work and fixtures | Stop with |
 |---|---|---|---|
 | 0A · A–G · Complete | Instance Stage 3 accepted | [Reference controls](../evidence/webgl-controls.md) fix branch, archive, client, GPU, storage, worker and probe identities. Packed CRCs and resolver checks distinguish the reader and configuration gaps. | Evidence only. Existing owners and fallbacks retained. No timed baseline or retirement. |
-| 0B · A B C · Partial | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Windows reproduced duplicate installs, stale residency under forced loss and upstairs height changes. All 33 settled walks succeeded. Verify menu timing, presentation, recovery, native parity and remaining controls. |
+| 0B · A B C · Partial | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Windows reproduced duplicate installs, stale residency under forced loss and upstairs height changes. All 33 settled walks succeeded. Software traced pose-dependent picking, lower item draws and recovery on fresh login. Verify on Windows, then finish presentation, native parity and remaining controls. |
 | 0C · B C F | 0B | Attribute complete, loc-only, door, mixed and boundary batches. Track pre-match, match, post-match, transfer, upload and next draw separately. | A reconciled time and byte breakdown including bypasses, actual lighting, retained buffers and reversals. No storage choice. |
 | 0D · A F G | 0A | Run the Windows route, collision and spread schedules, first login, clean and edited returns, two resets and evictions. Compare local, sparse and missing groups. | Paired queue, acquisition, save, restore, grid, pose and input baselines with the last known blocker per visit. |
 | 0E · B D E G | 0A | Capture matched client and browser commands, geometry, pixels, depth and interaction for the visual matrix, houses and crowds. Include fixed and moving views, [both live raft looks and validated crowd controls](#required-comparisons-by-checkpoint). | A reference set separating accepted cases, observed differences and missing live evidence. Close Stage 0 only with 0B–0D accounted for. |

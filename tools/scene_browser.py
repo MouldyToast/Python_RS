@@ -58,6 +58,12 @@ class Page:
             if message.get("type") == "walk":
                 self.record["walks"].append([stamp, message.get("x"), message.get("z")])
             return
+        if self.record.get("group") == "items" and "groundItems" in message:
+            logs = [[s["uid"], s["x"], s["z"], s["count"]] for s in message["groundItems"]
+                    if s["itemId"] == 1511 and s["level"] == 1]
+            self.record.setdefault("logSnapshots", []).append([stamp, logs])
+        if message.get("type") == "login_ok":
+            self.record["welcome"] = message.get("welcomeScreen")
         for packet in message.get("serverPackets", []):
             if packet.get("type", "").startswith("loc_"):
                 self.record["packets"].append([stamp, packet["type"], base64.b64decode(packet["bytes"]).hex()])
@@ -132,7 +138,15 @@ class Page:
             document.querySelector('#password').value = 'local-0b-trial';
             document.querySelector('#login-form button[type=submit]').click();
         })()""")
+        if self.record.get("group") == "return":
+            await self.wait("window.testWidgetRoot?.() === 378 && !document.querySelector('#session').hidden", 90)
+            await self.escape()
+            await self.wait("window.testWidgetRoot?.() === 161", 60)
         await self.wait("window.ev?.some(e=>e[1]==='draw')", 90)
+
+    async def escape(self):
+        for kind in ("keyDown", "keyUp"):
+            await self.call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
 
 
 @asynccontextmanager
