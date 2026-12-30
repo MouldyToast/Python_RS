@@ -203,6 +203,12 @@ These are audits of the selected paths in A–G. Each starts from the preceding 
 
 ## Matched Windows measurements
 
+The [benchmarking roadmap](benchmarks.md) owns shared tooling.
+Apply the [measurement contract](../reference/benchmarks.md) to cross-commit
+comparisons alongside the controls below. This plan retains all scene
+decisions. Keep [historical captures](../evidence/benchmarks.md) separate
+from the first timed Stage 0 baseline.
+
 For owner captures, prefer one checked-in probe, ordered VS Code terminal
 commands and one upload per checkpoint. Automate repeatable inputs and
 collection. Review the output before requesting specific remaining manual
