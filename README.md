@@ -82,7 +82,7 @@ Running the server does not require a deobfuscated client.
 
 ### B1 reproducible edit capture
 
-Use this for the [benchmarking roadmap](docs/plans/benchmarks.md).
+Use this for the accepted [B1 control](docs/evidence/benchmarks.md#accepted-windows-b1-control).
 It is independent of the Stage 0B reversal command above. Use a Windows
 checkout with clean runtime files, Git history through `6b8bca7e`, cache 2796,
 Microsoft Edge and the usual free-threaded WebGL Python environment.
@@ -113,6 +113,38 @@ offline with Python 3.12+ and the same driver version, use the saved ZIP path
 
 ```powershell
 py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B1-result.zip"
+```
+
+### B2 Windows calibration
+
+For [B2](docs/plans/benchmarks.md#current-checkpoint) use the same clean
+checkout, history, cache, port and Edge prerequisites as B1. Use the
+RTX 3060 Ti, normal mains power and the same monitor and refresh setting
+throughout. Close other heavy work. From the repository root in VS Code
+PowerShell run
+
+```powershell
+git switch rev243_pure_python
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t -m tools.benchmark run healthy-edit-b2
+```
+
+Leave each window focused and let the runner handle all input. It prepares
+one world, opens 24 fresh Edge profiles in a fixed order and checks one
+ZIP under `rsprox-py/logs`. Allow about half an hour based on B1 visit
+lengths. Supply `--cache "C:\path\to\cache"` if needed. Keep the checkout
+unchanged. Ctrl+C once requests cleanup and a partial result. Share **only
+the printed B2 ZIP**, including on failure. Keep the original and printed
+SHA-256. Do not repeat individual visits or select a better run.
+
+For offline review of an existing ZIP, use the same driver. The
+[reader](docs/reference/benchmarks.md#b2-control-screen) also compares
+separate compatible B2 worlds when available. No extra capture is needed
+to produce the report.
+
+```powershell
+py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B2-result.zip"
+py -V:3.15t -m tools.benchmark compare "C:\path\to\first.zip" "C:\path\to\second.zip"
 ```
 
 ## Third-party credits and licences

@@ -1,5 +1,6 @@
 """Regression controls for the opt-in scene capture, without launching a browser."""
 
+import asyncio
 import base64
 import json
 import logging
@@ -7,13 +8,33 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import zipfile
 
 from tools import scene_browser, scene_hooks, scene_probe, scene_transitions
 
 
 class SceneProbeTests(unittest.TestCase):
+    def test_walk_range_includes_packet_drained_by_post_click_read(self):
+        record = dict(case="natural", target=0, checks={}, walks=[])
+        page = AsyncMock()
+
+        def read(script):
+            if "scene.tileAt" in script:
+                return [510, 300]
+            if script == scene_probe.WALK_ROW:
+                return {"point": [512, 310]}
+            if "walkChoice" in record:
+                record["walks"].append([100, 3222, 3218])
+            return {}
+
+        page.evaluate.side_effect = read
+        with patch.object(scene_probe, "action", return_value={"pos": list(scene_probe.TILE)}), \
+                patch.object(asyncio, "sleep", new_callable=AsyncMock):
+            asyncio.run(scene_probe.exercise(page, None, Path("."), record))
+        self.assertTrue(record["walkConfirmed"])
+        self.assertEqual(record["walkRange"], [0, 1])
+
     def test_schedule_keeps_pilot_and_unchanged_repeats_separate(self):
         plan = list(scene_probe.schedule("all"))
         self.assertEqual(len(plan), 33)

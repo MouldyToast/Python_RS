@@ -11,14 +11,18 @@ The first timed original baseline belongs to B2.
 
 ## Current checkpoint
 
-**B2 · measurement and comparison.** Start at
-[replay](../../tools/benchmark_evidence.py) and compare the
-[accepted Windows capture](../evidence/benchmarks.md#accepted-windows-b1-control)
-against the [contract](../reference/benchmarks.md#comparison-and-acceptance).
-Trace the runner through scene hooks, browser collection, drain and archive.
-Check raw endpoints and losses before comparing unchanged controls,
-calibrating observers and identifying eligible F captures. Preserve old
-readers and keep unobserved endpoints unknown.
+**B2 · open for hardware calibration and first eligible F.** Run the
+[Windows screen](../../README.md#b2-windows-calibration) once. Start review
+at [analyse](../../tools/benchmark_analysis.py) with the original ZIP
+and printed digest. Check the [controls](../evidence/benchmarks.md#b2-controls)
+and [screen contract](../reference/benchmarks.md#b2-control-screen).
+Compare unchanged production inputs in both orders. Review every exclusion,
+loss, walk and output, then assess minimal and detailed overhead, memory,
+behaviour and variability across compatible independent sessions. Preserve
+the first qualifying dated F per supported condition. Record scope, hashes,
+limitations and the owner's decision. Set limits and power before any
+confirmation. A shared world supplies one cluster. No fixed capture or
+performance conclusion has been accepted.
 
 ## Joint checkpoint order
 
@@ -50,7 +54,7 @@ does not require finishing this entire roadmap.
 |---|---|---|
 | B0 · Complete | Define identities, workloads, endpoints, comparison units, exclusions and acceptance. | [Contract](../reference/benchmarks.md) and [classified controls](../evidence/benchmarks.md) distinguish forced order, explicit walks, losses, effective settings and missing endpoints. No changes to diagnostics or promotion of historical results. |
 | B1 · Complete | Verified checkout, shared lock and world, isolated accounts and profiles, automatic Edge visits, manifest, ZIP and cleanup. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b1-control) all four controls and Linux replay. The runner removed per-visit exports and world starts for identical inputs. [Failure and reset checks](../evidence/benchmarks.md#controlled-title-setting) retained. |
-| B2 | Clock alignment, loss detection, comparison, calibration and historical readers. | Reproduce hand calculations from raw inputs. Detect missing events, stale hooks, wrong distance, order drift, a known delay, a tail-only regression and wrong output. No false win on unchanged controls. Establish first eligible fixed captures per supported condition. |
+| B2 · Open | [Shared-world screen and replay](../reference/benchmarks.md#b2-control-screen) cover alignment, loss, comparison, calibration and historical readers. Windows and F review pending. | Reproduce hand calculations from raw inputs. Detect missing events, stale hooks, wrong distance, order drift, a known delay, a tail-only regression and wrong output. No false win on unchanged controls. Establish first eligible fixed captures per supported condition. |
 | B3 | Reuse [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
 | B4 | Support edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |
 | B5 | Support 0D travel, worker collisions, storage, loss, instances, login and long runs. | Prove initial state and actual reuse, two independent resets, durable writes, eviction, last reveal blocker and recovery. Detect stale resources and cross-session leaks. |

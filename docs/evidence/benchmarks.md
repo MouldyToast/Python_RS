@@ -240,3 +240,105 @@ preflight. The longer wait precedes browser launch, unlike the subsequent
 364–569 ms connections. Neither the interrupted export nor Linux startup
 isolates a Windows cause. This functional acceptance establishes neither
 a startup improvement nor a timed F baseline.
+
+## B2 controls
+
+### Scope and independent checks
+
+The [screen](../reference/benchmarks.md#b2-control-screen) uses the fixed
+production tree above. In the Python browser path
+[the scheduler](../../web/game/render/Renderer.js) returns after
+[frame work](../../web/render/render/frame/render.js) that can install queued
+products after the draw. The serial at return can therefore refer to
+different work. Capture it inside the draw and use the later scheduler
+return only for time. The [reference inputs](webgl-controls.md#fixed-inputs)
+and TSPS main `60fd454a095ed9ae09413db4b5a00aef61b94c47`, client tree
+`99463f06f24ba5a615402bfe8e41f009faa0857c`, were checked separately.
+TSPS `client/render/render/frame/render.ts` separates composition and
+post-present work. Neither browser return establishes physical display.
+No production caller or scene checkpoint changed.
+
+The [arithmetic controls](../../tests/test_benchmark_analysis.py)
+reproduce the forced changes +537, +675 and +582 ms with inclusive IQR
+69 ms and median relative change 18.96%. The constructed decode at
+13,502 ms to return at 14,002 ms gives 500 ms, then 535 ms with a known
+35 ms delay. A negative lower wire bound suppresses the interval. A
+faster synthetic median (5 → 4 ms) with p99 rising 5 → 25 ms fails the
+5 ms example tail guard. These fixture limits have no hardware standing.
+The decision checks also cover a cumulative F breach, incorrect output,
+ties, missing calibration and insufficient samples. A simulated complete
+schedule balances each order three times, gives no unchanged win and
+rejects pooling repeated, incompatible, partial or preview evidence.
+
+Both B1 ZIPs retained their original LF replay digests on Linux under
+Python 3.12.16 and isolated 3.13.5. Checked the accepted Windows natural
+visits against the exact replacement state and four scenery digests.
+Across the four Windows traces the B2 job reader matched 870, 844,
+831 and 815 sends to replies, with 155 parent terminals including three
+aborts. The first three rounded handler-to-eligible spans were 518, 524
+and 546 ms. The fourth visit had forced delivery. B1 lacks the precise
+decoder and scheduler markers. No backdating.
+
+### Linux development controls
+
+Under Linux Chromium 149 SwiftShader, Python 3.12.16 and cache 2796,
+a development run stopped deliberately at the start of slot 9. The
+original preview ZIP `benchmark-B2-20261231-073555-244783.zip`
+(SHA-256 `3b1abb4fd8a2645d617b9b271a9379f6117703485f2cdda98bbc13384b40fe41`)
+is a pre-release diagnostic. Read its raw members separately from the
+final request. Both orders were exercised. Neither block qualified.
+
+- Slot 2 had no replacement pick point. Retain this observation even
+  though the mesh and walks agreed. Do not infer the cause.
+- Slot 7 recorded a first walk range [0,0] with a true confirmation.
+  The next CDP read drained the pending event. The
+  [regression test](../../tests/test_scene_probe.py) reproduced this
+  contradiction. The shared [walk check](../../tools/scene_probe.py)
+  now takes both values after that read without an extra wait.
+- Independently matching full source sequences and worker tuples in
+  slots 4 and 5 gave 4,447 and 4,420 events, 1,669 and 1,630 callbacks,
+  912 and 908 sends with matching replies and 38 terminals each. Slot 5
+  included a failed late map reply on job 718 after parent 717 aborted.
+  Preserve both outcomes. Neither a dropped event nor an active failure
+  is interchangeable with this case.
+- Separate mutations of copies of the raw slot 4 records detected missing
+  events, distance 90, missing drain, sequence and batch faults, open
+  hold and job, changed frame time, wrong reply owner, reordered scenery
+  hashes, wrong walk, forced delivery, wrong opcode, altered installation
+  serial and changed worker epoch. The original archive stayed unchanged.
+
+### Replayable Linux interruption
+
+With the range fix in place a fresh, deliberately partial run recorded
+one X F B D block. The original `benchmark-B2-20261231-074426-401797.zip`
+is retained outside Git. SHA-256
+`e2217851922a0e0554c6ea45c5bb5a85bc5044d07ee8513e541f81452ef166a9`.
+The preview used the checkout at
+`3d3a377ecedd3518011f49346f52fad68a39c6cb` with the 19 driver
+hashes in its manifest. On Linux, normal 3.12.16 and isolated 3.13.5
+both reproduced the report, LF stdout SHA-256
+`3cf3a8bcd8391d5d03b436f7921c1bcbdf3ead8445aaf755204c71c320fa32a9`.
+All 18 archive members passed integrity checks. Each of the four
+completed visits passed both explicit walks and reconnect. Interruption
+during visit 5 produced status 1, retained all slots, excluded blocks
+2–6 and gave no fixed candidate. Comparison refused the partial screen.
+
+| Slot | Task ms/s | Settled heap bytes | Decode ms | Render return ms | Proxy ms | Settled p99 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 X | 196.7061 | 88,209,816 | — | — | — | — |
+| 2 F | 193.5287 | 84,169,980 | 29,927.750 | 30,557.480 | 629.730 | 116.665 |
+| 3 B | 219.0066 | 87,592,192 | 29,864.240 | 30,641.580 | 777.340 | 99.995 |
+| 4 D | 210.9828 | 100,104,644 | 31,746.225 | 32,603.090 | 856.865 | 133.330 |
+
+Recalculated independently from each `visit.json`. In slot 2 subtract
+`timing.decodes[2][0]` from column 3 of the first row with column 5
+equal to the replacement serial (zero-based). The 191 within-window
+gaps give rank 190. All three wire bounds straddled zero and were
+withheld. Slot 4 had 4,132 ordered source events in 322 batches,
+1,487 callbacks, 842 matched worker sends and 38 request terminals.
+The additional detailed observer coincided with +79.525 ms proxy,
++12,512,452 heap bytes and −8.024 task ms/s against B. Minimum versus
+external task cost shifted −3.177 ms/s. The unchanged B − F proxy
+itself moved +147.610 ms. One software block cannot bound overhead,
+demonstrate a regression or support an improvement. Keep the
+[Windows review](../plans/benchmarks.md#current-checkpoint) separate.

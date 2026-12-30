@@ -146,6 +146,13 @@ class Page:
         await self.wait("document.querySelector('#play')?.getClientRects().length", 90)
         if not await self.evaluate("Array.isArray(window.focusLog) && document.hasFocus()"):
             raise RuntimeError("Could not initialise the focused browser profile")
+        if "observer" in self.record:
+            # Measure unladen callback cadence before world rendering starts.
+            self.record["cadence"] = await self.evaluate("""(async () => {
+                const stamps = [];
+                for (let i=0; i<32; i++) stamps.push(await new Promise(requestAnimationFrame));
+                return stamps;
+            })()""")
         await self.submit_login()
         if self.record.get("group") == "return":
             await self.dismiss_welcome()

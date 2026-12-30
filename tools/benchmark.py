@@ -1,4 +1,4 @@
-"""Run the healthy edit control on a verified checkout or replay a B1 ZIP."""
+"""Run the healthy edit control on a verified checkout or replay a benchmark ZIP."""
 
 import argparse
 import asyncio
@@ -15,16 +15,11 @@ from time import monotonic
 from unittest.mock import patch
 import zipfile
 
-from tools.benchmark_evidence import CACHE_DIGEST, FIXED, RETRY, PLAN, TREE_DIGEST, blob_id, pack, replay
+from tools.benchmark_evidence import CACHE_DIGEST, DRIVER, FIXED, RETRY, PLAN, TREE_DIGEST, blob_id, pack, replay
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ("api", "content", "engine", "web", "net", "data", "config.py", "main.py",
            "start.py", "game_server.py", "__init__.py")
-DRIVER = ("browser_probe.py", "tests/__init__.py", "tests/test_web_welcome_login.py",
-          "tools/__init__.py", "tools/browser_test_config.py", "tools/browser_probe.mjs",
-          "tools/browser_report.py", "tools/browser_summary.py", "tools/scene_hooks.py",
-          "tools/scene_browser.py", "tools/scene_transitions.py", "tools/scene_probe.py", "tools/verify.py",
-          "tools/benchmark_capture.py", "tools/benchmark_evidence.py", "tools/benchmark.py")
 
 
 def git(*args):
@@ -34,7 +29,7 @@ def git(*args):
 def inventory(revision, *, paths=False):
     tree = git("ls-tree", "-r", "-z", revision, "--", *RUNTIME)
     if sha256(tree).hexdigest() != TREE_DIGEST:
-        raise ValueError("Runtime tree differs from the checked-in B1 recipe")
+        raise ValueError("Runtime tree differs from the checked-in benchmark recipe")
     if not paths:
         return
     files = {}
@@ -49,7 +44,7 @@ def check_checkout(head):
     if git("rev-parse", "HEAD").decode().strip() != head:
         raise ValueError("Checkout changed during capture")
     if git("status", "--porcelain", "-uno", "--", *RUNTIME):
-        raise ValueError("B1 requires clean runtime files. Preserve local edits before retrying.")
+        raise ValueError("Benchmark requires clean runtime files. Preserve local edits before retrying.")
     if any(not row.startswith(b"H ") for row in git("ls-files", "-v", "-z", "--", *RUNTIME).split(b"\0") if row):
         raise ValueError("Cannot verify skipped or assume-unchanged runtime files")
     extra = git("ls-files", "--others", "-z", "--exclude=__pycache__/", "--exclude=data/cache/",
@@ -81,7 +76,7 @@ def preflight(cache, manifest):
     with socket.create_server(("127.0.0.1", 8080)):
         pass
     if shutil.disk_usage(ROOT).free < 512 << 20:
-        raise ValueError("Free at least 512 MiB for B1 results")
+        raise ValueError("Free at least 512 MiB for benchmark results")
     validate_cache_directory(cache)
     # Include every packed index, not only the five transport reference tables.
     hashes = {}
@@ -109,26 +104,30 @@ def preflight(cache, manifest):
     return files
 
 
-def run(cache):
+def run(cache, recipe="healthy-edit-v1"):
     # Keep ignored local caches and launcher overrides out of the measured inputs.
     with patch.dict(os.environ), patch.object(sys, "dont_write_bytecode", True):
         for key in ("DATA_DIR", "OSRS_DUMPS_PATH", "COMBAT_DATA_PATH", "MULTIWAY_JSON_PATH",
                     "NPC_SPAWNS_PATH", "PYTHON_RS_WORLD_WORKERS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             os.environ.pop(key, None)
-        return run_checked(cache)
+        return run_checked(cache, recipe)
 
 
-def run_checked(cache):
+def run_checked(cache, recipe):
     from config import LOGS_DIR, default_cache_dir
     from tools.verify import browser_slot
 
     cache = Path(cache or os.environ.get("OSRS_CACHE_2796") or default_cache_dir()).expanduser().resolve()
-    folder = LOGS_DIR / ("benchmark-B1-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    stage = "B2" if recipe == "healthy-edit-b2" else "B1"
+    folder = LOGS_DIR / (f"benchmark-{stage}-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
     manifest = dict(schema=2, recipe="healthy-edit-v1", created=datetime.now(timezone.utc).isoformat(),
                     mode="Edge" if os.name == "nt" else "software", runtime=TREE_DIGEST,
                     lifecycle="shared-world", visits=[dict(reference=sha, case=case, status="pending")
                                                       for sha, case in PLAN])
+    if stage == "B2":
+        from tools.benchmark_analysis import request, schedule
+        manifest.update(schema=3, recipe=recipe, request=request(), visits=schedule())
     phase = "preflight"
     try:
         with browser_slot(), patch.object(sys, "pycache_prefix", str(folder / "unused")):
@@ -136,7 +135,7 @@ def run_checked(cache):
             print("Checking cache 2796, both reference trees and this checkout...", flush=True)
             files = preflight(cache, manifest)
             manifest["preflightMs"] = round((monotonic() - started) * 1000, 1)
-            print(f"Verified in {manifest['preflightMs']/1000:.2f}s. Preparing one world for four visits.",
+            print(f"Verified in {manifest['preflightMs']/1000:.2f}s. Preparing one world for {len(manifest['visits'])} visits.",
                   flush=True)
             phase = "startup"
             from tools.benchmark_capture import capture
@@ -151,13 +150,13 @@ def run_checked(cache):
                 phase = "capture"
                 item["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
         manifest["failure"] = {"phase": phase, "type": type(exc).__name__}
-        print(f"B1 {phase} stopped ({type(exc).__name__}) {exc}", flush=True)
+        print(f"{stage} {phase} stopped ({type(exc).__name__}) {exc}", flush=True)
     path = pack(folder, manifest)
     try:
         summary = replay(path)
-        print(json.dumps(summary, indent=2))
+        print(json.dumps(summary.get("summary", summary), indent=2))
     except (OSError, ValueError, KeyError, TypeError, IndexError, zipfile.BadZipFile) as exc:
-        print(f"B1 archive verification failed ({exc}). Keep the local folder {folder}")
+        print(f"{stage} archive verification failed ({exc}). Keep the local folder {folder}")
         return 1
     with path.open("rb") as stream:
         print("SHA-256", file_digest(stream, "sha256").hexdigest())
@@ -169,16 +168,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     capture = sub.add_parser("run")
-    capture.add_argument("recipe", choices=("healthy-edit-v1",))
+    capture.add_argument("recipe", choices=("healthy-edit-v1", "healthy-edit-b2"))
     capture.add_argument("--cache", type=Path)
+    sub.add_parser("compare").add_argument("archives", nargs="+", type=Path)
     sub.add_parser("replay").add_argument("archive", type=Path)
     args = parser.parse_args()
     if args.command == "run":
-        return run(args.cache)
+        return run(args.cache, args.recipe)
     try:
-        summary = replay(args.archive)
+        if args.command == "compare":
+            from tools.benchmark_analysis import compare
+            summary = compare([replay(path) for path in args.archives])
+        else:
+            summary = replay(args.archive)
     except (OSError, ValueError, KeyError, TypeError, IndexError, zipfile.BadZipFile) as exc:
-        parser.error(f"Invalid B1 archive ({exc})")
+        parser.error(f"Invalid benchmark archive ({exc})")
     print(json.dumps(summary, indent=2))
     return 0 if summary["complete"] else 1
 

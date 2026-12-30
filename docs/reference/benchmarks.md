@@ -176,6 +176,132 @@ execution. The eligible draw is a proxy and lacks a verified end-of-frame
 timestamp, complete actor visibility and physical presentation. B1 does
 not estimate the primary edit effect or promote a baseline.
 
+## B2 control screen
+
+Use the [Windows command](../../README.md#b2-windows-calibration).
+Schema 3 freezes [the request and schedule](../../tools/benchmark_analysis.py)
+before launch. It inherits B1 preflight, natural delivery, account, title,
+profile, lock, world and reset rules. The identical production inputs at
+F = A and B allow one verified checkout. The historical B parent is
+`97809f7cfabb0c7ae32ef6f7c406418254db6b06`. A different production tree
+fails preflight. This recipe only calibrates the unchanged control.
+It cannot benchmark an arbitrary new runtime.
+
+Seed 2796 selects the initial direction. Six blocks alternate X F B D
+and D B F X. Each has four fresh visits in one continuous world. The
+180-second timeout covers the browser journey and player departure per
+visit. Record elapsed time including cleanup. Abort on execution failure.
+Keep all slots, failure phase, raw observations and flags. Exclude an
+incomplete or flagged block from matched summaries and disqualify the run
+from fixed selection. No retries, substitution or favourable subset.
+
+| Arm | Role | Observation |
+|---|---|---|
+| X | F | External CDP counters and common scene harness |
+| F | F and A | X plus decoder, scheduler, grid, serial and worker clock markers |
+| B | Retry | Same minimum observer as F |
+| D | Retry | B plus the existing detailed browser probe, event numbers and final counters |
+
+[Capture](../../tools/benchmark_capture.py) applies the
+[markers](../../tools/benchmark_observer.py) to in-memory responses.
+Each source marker must match once. Check pinned originals and stable
+served hashes within each observer. X still uses B1 automation, tile
+hashes, rounded handler and eligible draw markers. Common observer cost
+remains unknown. No timed screenshots, forced GC or synchronous readback.
+Use F − X for the extra minimum observer, D − B for extra detail and
+B − F for unchanged variation. These contrasts share controls. There is
+only one distinct runtime. A future changed build needs calibration on
+both distinct runtimes.
+
+For all arms, take CDP TaskDuration differences in ms per elapsed CDP
+second between first and settled polls. Record the actual denominator.
+Also compare task ms from duplicate to first replacement check, including
+polling and dwell, and settled JS heap bytes. Heap is a point sample.
+Inspect peak samples where available in D. Neither gauge measures retained
+process or GPU memory. Check natural attachment, worker outcomes,
+actor counts, both walks, replacement menu, packet order and the accepted
+B1 tile and scenery digests. The digests check repeatability at this pin.
+They cannot replace independent clean rebuilding, pixel or actor checks.
+
+### Clock and coverage limits
+
+Within one page, join the replacement decoder return marker to the first
+unmasked, ready draw of its installed serial. Read the serial at draw,
+before subsequent uploads. Stop at the return of the scheduler's render
+call. This is `proxyMs`. The rounded common handler-to-eligible span has
+different boundaries. Leave `primaryMs` unknown until independent actor,
+scene and interaction evidence establishes the first correct submission.
+Neither span proves GPU completion, presentation or click readiness.
+
+During the initial view before exercise and after the journey, take five
+round trips each from Python monotonic to page and CDP, and from the
+page to each timed worker on a private message port. Store origins,
+resolution, start, remote and end in milliseconds. For remote minus
+local offset, intersect [remote − end, remote − start] within each group
+and widen for precision. Report the change between groups as a range.
+Use the outer envelope only for bracketed measurements assuming no
+intervening clock excursion. Include ±0.5 ms for rounded CDP packets.
+Suppress wire-to-decode intervals that cross below zero or exceed 5 ms
+width. Worker invocation order and origin must persist. A rebound of the
+pool does not prove replacement of a worker. Keep unsupported joins unknown.
+
+Use 32 title callbacks for the median period. Flag a visit over 2% from
+the session median. This checks setup. Physical refresh remains unknown.
+Early and settled windows start at the first and early page checks,
+respectively, for 3 and 10 seconds. Use scheduler timestamps, half-open
+bounds and consecutive draw gaps entirely inside each window. Keep the
+whole callback journey separately, including intervals over masks and
+holds. Report render callback wall time separately from frame spacing.
+It is neither thread CPU nor GPU time.
+
+Reconcile callback starts, returns, ordered rows and the 120,000-row
+limit. In D compare the collector's prefix with the same callbacks through
+final drain. Rebuild frame-window rows, check batch and event sequences,
+drops, overflows, worker realms, request terminals, queues, sends, replies
+and open holds. Reconcile worker, message, operation and parent even for
+late replies. A failed reply after a named aborted request stays visible.
+An unmatched attempt still fails. Keep operation times from different
+clocks separate. No reuse of the detailed collector's derived cross-clock
+totals.
+
+### Reading the screen
+
+The [offline reader](../../tools/benchmark_evidence.py) checks the member
+inventory and hashes, reconstructs `report.json` from the raw visits and
+requires an exact match. Use the pinned analyser for that archive. Replay
+retains the B1 schema 1 and 2 summaries. Those archives lack the new
+endpoint and cannot enter `compare`. Older forced scene captures retain
+their [original classifications](../evidence/benchmarks.md#historical-inventory).
+
+Each comparison row gives block, reference, candidate, absolute change
+and percent change or null. Inspect the per-order breakdown as well as
+the pooled descriptive median. [Statistics](../../tools/benchmark_stats.py)
+use inclusive quartiles and nearest-rank tails. `compare` checks recipe,
+driver files, inputs, observers, machine, backend and cadence. Use only
+independent sessions. Duplicate session IDs or repeated sets of page
+origins fail. Each world contributes one paired median per metric.
+For each sorted sample of size n choose the largest k with
+`2 × family × P(Binomial(n, 0.5) < k) ≤ 0.05`. Report order statistics
+k and n + 1 − k, counting from one. Keep ties. With 18 contrasts fewer
+than ten worlds give no finite simultaneous interval. This mathematical
+minimum is not a power calculation or a suggested run count. A supported
+shift on unchanged inputs warns of bias or cost.
+
+`fixedCandidate` identifies a complete clean screen and `fixedSlots`
+identifies its minimal F visits. Retain the first qualifying archive for
+each supported condition with full driver SHA, date, ZIP digest, scope,
+limits and decision. Review comparability, residual overhead and output
+before accepting any scope. No automatic promotion. A fresh profile does
+not establish cold storage. Battery charging status and browser cadence
+do not identify a power plan or display mode. Require independent records
+when relevant. Keep software and Windows separate.
+
+The screen leaves confirmation size, margins, useful effect, overhead
+allowance and power unset. Its performance conclusion is inconclusive.
+The decision checks below apply to a separately frozen confirmation,
+including a cumulative F guard. A supported regression takes precedence.
+No number of reruns retroactively makes this screen a confirmation.
+
 ## Endpoint and evidence rules
 
 1. Identify the session, world generation, observer, action, tick, packet,

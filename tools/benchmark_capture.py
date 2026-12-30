@@ -1,7 +1,8 @@
-"""Run one B1 schedule in the scene probe world with per-visit browser isolation."""
+"""Run one benchmark schedule in the scene probe world with per-visit browser isolation."""
 
 import asyncio
 import gc
+import os
 from hashlib import sha256
 from pathlib import Path
 import shutil
@@ -23,8 +24,13 @@ from tools.benchmark_evidence import blob_id
 class CaptureProbe(BrowserProbe):
     """Check the runtime response before the diagnostic hooks and record what was served."""
 
-    def __init__(self, files, reference, index):
-        super().__init__("healthy-edit-v1")
+    def __init__(self, files, reference, index, observer=None):
+        super().__init__("healthy-edit-b2" if observer else "healthy-edit-v1")
+        self.observer = observer
+        if observer == "detailed":
+            from tools.benchmark_observer import collector
+            self.script = collector(self.script)
+            self.environment["collector"] = sha256(self.script.encode()).hexdigest()
         self.files = files
         self.environment.update(reference=reference, slot=index, gameplayGC=gc.get_threshold(),
                                 websockets=websockets.__version__)
@@ -40,6 +46,8 @@ class CaptureProbe(BrowserProbe):
             if blob_id(body) != self.files.get(name):
                 raise ValueError(f"Unexpected runtime response for {path}")
             self.sources[path] = {"source": sha256(response.body).hexdigest()}
+            if self.observer:
+                self.sources[path]["normalised"] = sha256(body).hexdigest()
             response.body = body
             if len(body) != int(response.headers["Content-Length"]):
                 del response.headers["Content-Length"]
@@ -47,7 +55,15 @@ class CaptureProbe(BrowserProbe):
         return response
 
     def instrument(self, path, response):
-        super().instrument(path, response)
+        if self.observer in ("minimal", "detailed") and path in self.sources and response.status_code == 200:
+            from tools.benchmark_observer import instrument
+            body = instrument(path, response.body.decode()).encode()
+            if body != response.body:
+                response.body = body
+                del response.headers["Content-Length"]
+                response.headers["Content-Length"] = str(len(body))
+        if self.observer in (None, "detailed"):
+            super().instrument(path, response)
         if path in self.sources and response.status_code == 200:
             # The collector URL is per-visit. Keep it out of the reproducibility key.
             body = response.body.replace(self.path.encode(), b"/browser-probe/RUN")
@@ -88,7 +104,7 @@ async def capture(cache, folder, manifest, files, started):
 
     thresholds = gc.get_threshold()
     scene_probe.prepare_gc()
-    manifest["startupGC"] = gc.get_threshold()
+    manifest["startupGC"] = list(gc.get_threshold())
     try:
         # Ignore the owner's derived pickle without writing a replacement.
         with (TemporaryDirectory(prefix="b1-") as work,
@@ -101,21 +117,28 @@ async def capture(cache, folder, manifest, files, started):
                 print(f"World ready after {manifest['worldReadyMs']/1000:.2f}s. Keep the browser focused.",
                       flush=True)
                 for index, item in enumerate(manifest["visits"], 1):
+                    visit_start = monotonic()
                     case = item["case"]
                     item["status"] = "running"
                     out = folder / str(index)
                     out.mkdir()
                     temp = root / str(index)
                     temp.mkdir()
-                    probe = CaptureProbe(files, item["reference"], index)
+                    probe = CaptureProbe(files, item["reference"], index, item.get("observer"))
+                    if probe.observer:
+                        probe.environment.update(observer=probe.observer, block=item["block"],
+                                                 arm=item["arm"], cores=os.cpu_count())
+                        case_label = f'{case} {item["arm"]} {probe.observer}'
+                    else:
+                        case_label = case
                     info = dict(plan=[("reconnect", case, scene_probe.FLOWERS)], results={})
-                    print(f"Visit {index}/{len(manifest['visits'])} {case}. Opening browser...", flush=True)
+                    print(f"Visit {index}/{len(manifest['visits'])} {case_label}. Opening browser...", flush=True)
                     try:
                         info["before"] = fixture(game, finished=False)
                         item["startTick"] = game.tick
                         with (scene_probe.count_empty_handshakes(info),
                               patch.object(browser_server, "handle_http", probe.raw)):
-                            async with asyncio.timeout(600):
+                            async with asyncio.timeout(manifest.get("request", {}).get("timeoutSeconds", 600)):
                                 await scene_probe.visits(*server, cache, out, info, temp, probe=probe)
                                 await scene_probe.until(lambda: not game._players)
                         info["after"] = fixture(game, finished=True)
@@ -123,6 +146,8 @@ async def capture(cache, folder, manifest, files, started):
                         info["imports"] = imports(files, manifest["driver"]["files"])
                         shutil.rmtree(temp)  # Browser and account have both closed.
                     finally:
+                        if probe.observer:
+                            item["elapsedMs"] = round((monotonic() - visit_start) * 1000, 1)
                         info.update(sources=probe.sources, environment=probe.environment)
                         scene_probe.save(out / "capture.json", info)
                     item["status"] = "recorded"

@@ -1,9 +1,16 @@
-"""B1 recipe and offline evidence checks. Never load or execute code from a ZIP."""
+"""Benchmark recipes and offline evidence checks. Never load or execute code from a ZIP."""
 
 import gzip
 from hashlib import sha1, sha256
 import json
 import zipfile
+
+DRIVER = ("browser_probe.py", "tests/__init__.py", "tests/test_web_welcome_login.py",
+          "tools/__init__.py", "tools/browser_test_config.py", "tools/browser_probe.mjs",
+          "tools/browser_report.py", "tools/browser_summary.py", "tools/scene_hooks.py",
+          "tools/scene_browser.py", "tools/scene_transitions.py", "tools/scene_probe.py", "tools/verify.py",
+          "tools/benchmark_capture.py", "tools/benchmark_evidence.py", "tools/benchmark.py",
+          "tools/benchmark_observer.py", "tools/benchmark_analysis.py", "tools/benchmark_stats.py")
 
 CACHE_DIGEST = "51380c194d671aea6f3bb26cc436f286d516d669d610db3d811ea95c5a76bd6c"
 FIXED = "6b8bca7e28efd729df045d7c4552d8cee1153404"
@@ -89,7 +96,8 @@ def pack(folder, manifest):
     path = folder.with_suffix(".zip")
     members = {}
     with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as bundle:
-        for index, (_, case) in enumerate(PLAN, 1):
+        for index, item in enumerate(manifest["visits"], 1):
+            case = item["case"]
             out = folder / str(index)
             visit = out / f"01-reconnect-{case}-2732"
             paths = [out / "capture.json", visit / "visit.json", visit / "frame-window.json"]
@@ -103,6 +111,11 @@ def pack(folder, manifest):
                 members[name] = sha256(data).hexdigest()
                 bundle.writestr(name, data)
         manifest["members"] = members
+        if manifest["schema"] == 3:
+            from tools.benchmark_analysis import analyse
+            report = json.dumps(analyse(bundle, manifest), indent=2, allow_nan=False).encode()
+            members["report.json"] = sha256(report).hexdigest()
+            bundle.writestr("report.json", report)
         bundle.writestr("manifest.json", json.dumps(manifest, indent=2))
     return path
 
@@ -111,6 +124,24 @@ def browser_record(bundle, index, environment):
     for tag in STILLS:
         with bundle.open(f"{index}/{tag}.png") as image:
             check(image.read(8) == b"\x89PNG\r\n\x1a\n", f"Missing screenshot at {tag}")
+    page, = read_report(bundle, index, environment)
+    window = json.loads(bundle.read(f"{index}/frame-window.json"))
+    check(page["final"] and window["frames"] and len(window["frames"]) == len(page["frames"]),
+          "Missing frame window")
+    if "fields" in window:
+        check(window["frames"] == [[e.get(k) for k in window["fields"]] for e in page["frames"]],
+              "Corrupted historical callback window")
+    for key in ("dropped", "lostTrace", "lostTransitions", "lostFrames", "openJobs", "openRequests", "openHold"):
+        check(not page.get(key), f"Historical collector: {key}")
+    for key in ("sequenceGaps", "correlationOverflow"):
+        check(not page.get("counts", {}).get(key), f"Historical collector: {key}")
+    check({g["distance"] for g in page["transitions"]} == {25}, "Wrong effective grid distance")
+    check(any(s["type"] == "settings" and s.get("fpsLimit") == 240 and s.get("dpr") == 1
+              and s.get("viewport") == [1000, 640] for s in page["settings"]), "Wrong display settings")
+    return len(page["frames"])
+
+
+def read_report(bundle, index, environment):
     names = [n for n in bundle.namelist() if n.startswith(f"{index}/browser-scene-")
              and n.endswith("-full.json.gz")]
     check(len(names) == 1, "Missing browser report")
@@ -119,14 +150,7 @@ def browser_record(bundle, index, environment):
     check(len(raw) <= 64 << 20, "Browser report too large")
     report = json.loads(raw)
     check(report["environment"] == environment and not report["errors"], "Wrong browser report")
-    page, = report["pages"]
-    window = json.loads(bundle.read(f"{index}/frame-window.json"))
-    check(page["final"] and window["frames"] and len(window["frames"]) == len(page["frames"]),
-          "Missing frame window")
-    check({g["distance"] for g in page["transitions"]} == {25}, "Wrong effective grid distance")
-    check(any(s["type"] == "settings" and s.get("fpsLimit") == 240 and s.get("dpr") == 1
-              and s.get("viewport") == [1000, 640] for s in page["settings"]), "Wrong display settings")
-    return len(page["frames"])
+    return report["pages"]
 
 
 def replay(path):
@@ -134,14 +158,20 @@ def replay(path):
     with zipfile.ZipFile(path) as bundle:
         names = bundle.namelist()
         check(len(names) == len(set(names)), "Duplicate ZIP member")
-        check(sum(i.file_size for i in bundle.infolist()) <= 256 << 20, "B1 archive too large")
+        check(sum(i.file_size for i in bundle.infolist()) <= 256 << 20, "Benchmark archive too large")
         manifest = json.loads(bundle.read("manifest.json"))
-        shared = manifest["schema"] == 2
-        check(manifest["schema"] in (1, 2) and manifest["recipe"] == "healthy-edit-v1"
-              and manifest["runtime"] == TREE_DIGEST, "Unknown measurement contract")
+        check(manifest["runtime"] == TREE_DIGEST, "Unknown runtime")
         check(set(names) == set(manifest["members"]) | {"manifest.json"}, "Member list differs")
         for name, digest in manifest["members"].items():
             check(sha256(bundle.read(name)).hexdigest() == digest, f"Damaged member {name}")
+        if manifest["schema"] == 3:
+            from tools.benchmark_analysis import analyse
+            result = analyse(bundle, manifest)
+            check(result == json.loads(bundle.read("report.json")), "Replayed report differs")
+            return result
+        shared = manifest["schema"] == 2
+        check(manifest["schema"] in (1, 2) and manifest["recipe"] == "healthy-edit-v1",
+              "Unknown measurement contract")
         role = "reference" if shared else "commit"
         check([(v[role], v["case"]) for v in manifest["visits"]] == PLAN, "Unexpected schedule")
         if shared:

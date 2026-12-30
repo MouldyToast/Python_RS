@@ -176,6 +176,8 @@ def action(game, record, name):
     if record.get("group") == "items":
         state["logs"] = [[item.uid, item.x, item.z, item.count] for item in game.ground_objs._by_uid.values()
                          if item.obj_id == 1511 and item.level == 1]
+    if "observer" in record:
+        state["monotonicMs"] = time.monotonic_ns() / 1e6
     record["actions"].append(state)
     return state
 
@@ -259,7 +261,10 @@ async def exercise(page, game, out, record):
                 frame:frameNumber, draws:window.logDraws,
                 stacks:[...R.osrsClient.groundItems.getAllStacks()].filter(s=>s.itemId===1511 && s.tile.level===1)
             })""")
-        if photo:
+        if "observer" in record and tag in ("first", "early", "settled", "duplicate", "replacement"):
+            from tools.benchmark_observer import metrics
+            record.setdefault("metrics", {}).setdefault(tag, await metrics(page))
+        if photo and "observer" not in record:
             await page.shot(out / f"{tag}.png")
 
     async def pick(loc_id, tag):
@@ -315,8 +320,9 @@ async def exercise(page, game, out, record):
             else:
                 await page.escape()
         pos = action(game, record, "position")
-        result["walkRange"] = [start, len(record["walks"])]
+        # The CDP read also drains walk packets delivered during the dwell.
         await look(prefix + "postClick")
+        result["walkRange"] = [start, len(record["walks"])]
         result["walkConfirmed"] = bool(result.get("walkChoice") and len(record["walks"]) == start + 1
                                        and record["walks"][-1][1:] == list(TILE[:2]) and pos["pos"] == list(TILE))
 
@@ -485,6 +491,9 @@ async def capture(game, port, modulus, cache, out, record, profile=None, *, prob
             async with browser_server.serve_browser(8080, port, modulus, game=game, cache_dir=cache, probe=probe):
                 async with scene_browser.browser(record, profile) as page:
                     try:
+                        if "observer" in record:
+                            from tools import benchmark_observer
+                            await benchmark_observer.begin(page)
                         if record["group"] == "transitions":
                             await scene_transitions.exercise(page, game, out, record, until)
                         elif record["group"] == "paving":
@@ -499,6 +508,9 @@ async def capture(game, port, modulus, cache, out, record, profile=None, *, prob
                         }))()""")
                         # Freeze the acknowledged final batch before page closure can emit a blur sample.
                         await probe.drain()
+                        if "observer" in record:
+                            from tools import benchmark_observer
+                            await benchmark_observer.finish(page)
                         for connection in list(probe.clients):
                             await connection.close()
     finally:
@@ -676,11 +688,17 @@ async def visits(game, port, modulus, cache, folder, info, temp, *, probe=None):
         if probe is not None:
             if Path(game.character_repository.save_dir).exists():
                 raise ValueError("Expected a fresh account directory")
+            if getattr(probe, "observer", None):
+                visit["observer"] = probe.observer
             visit["startup"] = {}
             profile = temp / "profile"
             profile.mkdir()
         data = await capture(game, port, modulus, cache, out, visit, profile, probe=probe)
-        result = quality(data, visit)
+        if visit.get("observer") in ("external", "minimal"):
+            # The B2 offline reader validates these controls without the detailed collector.
+            result = {"flags": ["unexpected collector"] if data["pages"] or data["errors"] else []}
+        else:
+            result = quality(data, visit)
         info["results"][name] = result
         print("  " + (", ".join(result["flags"]) or "Recorded"), flush=True)
         if group == "pilot" and result["flags"]:
