@@ -5,6 +5,11 @@
 Build a browser-native version of the RuneLite revision 243 client and its enabled GPU renderer. Preserve their existing optimisations, processing order and ownership wherever WebGL permits. Judge success by **time to the first correct interactive frame**, sustained rendering cost, frame pacing and bounded resources across repeated edits, travel and login.
 
 **Next action — resume [0B](#stage-0) with matched Windows captures.**
+Use the [automated edit capture](../../README.md#diagnostics) first.
+Follow the welcome harness through loopback login, two attachment orders,
+the existing browser collector, worker interruptions and verified archive
+delivery. Compare the pilot with the software observations before interpreting
+the alternating visits. Keep native, server-only and display checks separate.
 Refresh both heads against [0A](../evidence/webgl-controls.md). Start at
 [WebGLOsrsRenderer.setMapManager](../../web/render/WebGLOsrsRenderer.js)
 and repeat the [ordinary edit controls](#ordinary-edit-controls) in both
@@ -205,6 +210,11 @@ These are audits of the selected paths in A–G. Each starts from the preceding 
 | 5E · Acceptance | 5D | Record full SHAs, traces, limitations, owner decisions and remaining checks. Close only accepted outcomes. Stop without creating another roadmap. |
 
 ## Matched Windows measurements
+
+For owner captures, prefer one checked-in probe, ordered VS Code terminal
+commands and one upload per checkpoint. Automate repeatable inputs and
+collection. Review the output before requesting specific remaining manual
+checks. Keep independent runs and acceptance decisions separate.
 
 1. Set `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache directory. Run `py -V:3.15t browser_probe.py` from the repository root. Use copies of identical saves, the same origin and matched Edge profiles. Keep normal history intact. Separate fresh unsynced cold pairs, cold models, format repopulation, resident, restored, legacy, fragment-only, modified and observed post-eviction visits. Reload after settling for a distinct restore. Never infer cache state from travel alone.
 2. Record actual Windows and Edge versions, RTX 3060 Ti and driver, CPython 3.15.2 free-threaded with GIL off, 12 logical CPUs, four automatic world workers, two asset workers and three browser workers where available. Match High, 240 FPS cap, DPR 1, effective distance 25, LOD, viewport and render dimensions, refresh, focus, camera, interface scale, world, actors, gear, animation phase and map grid. Record plugin settings, AA and extension use. Record raw settings, effective grid distance and LOD separately. Verify [detected cores and actual pool size](../evidence/webgl-controls.md#selected-versus-effective-settings). Separate historical distance 90 runs.

@@ -47,6 +47,28 @@ Free-threaded Python can run independent RSA operations in parallel. The same co
 
 ## Diagnostics
 
+For the [Stage 0B edit capture](docs/evidence/webgl-measurements.md#automated-edit-capture),
+stop other local servers on port 8080. In the VS Code PowerShell terminal
+at the repository root, with the usual WebGL setup and cache 2796 installed, run
+
+```powershell
+git switch rev243_pure_python
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t -m tools.scene_probe
+```
+
+The probe uses the installed Microsoft
+Edge and the same WebSocket dependency as `start.py`. It opens and closes
+temporary browser windows. Keep them visible and focused. Leave the mouse
+and keyboard alone until the terminal finishes. No manual login or in-game
+steps are needed for this capture. Allow about half an hour, including a
+four-minute fire and ashes check. If your usual cache is elsewhere append
+`--cache "C:\path\to\cache"` to the Python command.
+
+Share **only** the ZIP printed at the end under `rsprox-py/logs`, including
+on a partial run. The probe stops early on a flagged pilot. Keep the local
+folder for follow-up. Completion records evidence and leaves acceptance open.
+
 [Server startup and gameplay probes](docs/evidence/server-startup.md) cover
 automatic world preparation, overrides, checksums and tick timing.
 Use `python browser_probe.py` for the [Windows browser route](docs/plans/webgl-scene.md#windows-browser-route).

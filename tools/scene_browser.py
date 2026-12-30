@@ -1,0 +1,172 @@
+"""Drive only the temporary Edge profile opened for the local edit probe."""
+
+import asyncio
+import base64
+from contextlib import asynccontextmanager, suppress
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+
+from websockets.asyncio.client import connect
+
+
+def executable():
+    if os.name == "nt":
+        for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            root = os.environ.get(key)
+            if root:
+                path = Path(root) / "Microsoft/Edge/Application/msedge.exe"
+                if path.is_file():
+                    return path
+        raise FileNotFoundError("Microsoft Edge was not found")
+    path = Path(os.environ.get("PYTHON_RS_CHROMIUM", ""))
+    if not path.is_file():
+        raise FileNotFoundError("Set PYTHON_RS_CHROMIUM for a software smoke test")
+    return path
+
+
+class Page:
+    """Serial DevTools requests on a single session. Keep only selected game events."""
+
+    def __init__(self, socket, record):
+        self.socket = socket
+        self.record = record
+        self.session = self.game = None
+        self.sequence = 0
+
+    def event(self, event):
+        if not self.session or event.get("sessionId") != self.session:
+            return
+        method = event.get("method")
+        data = event.get("params", {})
+        if method == "Runtime.exceptionThrown":
+            details = data["exceptionDetails"]
+            self.record["errors"].append(details.get("exception", {}).get("description", details["text"])[:300])
+        if method == "Network.webSocketCreated" and data["url"].endswith("/game"):
+            self.game = data["requestId"]
+        if not self.game or data.get("requestId") != self.game or method not in (
+                "Network.webSocketFrameReceived", "Network.webSocketFrameSent"):
+            return
+        frame = data["response"]
+        if frame["opcode"] != 1:
+            return
+        message = json.loads(frame["payloadData"])
+        stamp = round(data["timestamp"] * 1000)
+        if method.endswith("Sent"):
+            if message.get("type") == "walk":
+                self.record["walks"].append([stamp, message.get("x"), message.get("z")])
+            return
+        for packet in message.get("serverPackets", []):
+            if packet.get("type", "").startswith("loc_"):
+                self.record["packets"].append([stamp, packet["type"], base64.b64decode(packet["bytes"]).hex()])
+
+    async def call(self, method, **params):
+        self.sequence += 1
+        request = dict(id=self.sequence, method=method, params=params)
+        if self.session:
+            request["sessionId"] = self.session
+        async with asyncio.timeout(30):
+            await self.socket.send(json.dumps(request))
+            while True:
+                message = json.loads(await self.socket.recv())
+                if message.get("id") == self.sequence:
+                    if "error" in message:
+                        raise RuntimeError(f"{method} failed: {message['error']}")
+                    return message["result"]
+                self.event(message)
+
+    async def evaluate(self, expression):
+        result = await self.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in result:
+            raise RuntimeError(str(result["exceptionDetails"])[:500])
+        return result["result"].get("value")
+
+    async def wait(self, condition, seconds=30):
+        deadline = time.monotonic() + seconds
+        while not await self.evaluate(f"Boolean({condition})"):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Waiting for {condition}")
+            await asyncio.sleep(.1)
+
+    async def mouse(self, x, y, button=None):
+        await self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        if button:
+            for kind in ("mousePressed", "mouseReleased"):
+                await self.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button=button, clickCount=1)
+
+    async def shot(self, path):
+        image = await self.call("Page.captureScreenshot", format="png")
+        path.write_bytes(base64.b64decode(image["data"]))
+
+    async def login(self):
+        self.record["browser"] = await self.call("Browser.getVersion")
+        with suppress(RuntimeError):
+            gpu = (await self.call("SystemInfo.getInfo"))["gpu"]
+            self.record["devices"] = gpu["devices"]
+        targets = (await self.call("Target.getTargets"))["targetInfos"]
+        target = next((t["targetId"] for t in targets if t["type"] == "page" and t["url"] == "about:blank"), None)
+        if not target:
+            target = (await self.call("Target.createTarget", url="about:blank"))["targetId"]
+        self.session = (await self.call("Target.attachToTarget", targetId=target, flatten=True))["sessionId"]
+        await self.call("Runtime.enable")
+        await self.call("Page.enable")
+        await self.call("Network.enable")
+        await self.call("Emulation.setDeviceMetricsOverride", width=1000, height=640, deviceScaleFactor=1, mobile=False)
+        await self.call("Page.addScriptToEvaluateOnNewDocument", source="""
+            for (const [key, value] of Object.entries({mode:'high',drawDistance:25,fpsLimit:240}))
+                localStorage.setItem('rl.config.performance.'+key,value);
+            window.focusLog = [];
+            for (const name of ['blur','focus','visibilitychange'])
+                addEventListener(name, () => focusLog.push([performance.now(),name,document.hidden,document.hasFocus()]));
+        """)
+        await self.call("Page.navigate", url="http://localhost:8080/")
+        await self.call("Page.bringToFront")
+        await self.wait("document.querySelector('#play')?.getClientRects().length", 90)
+        if not await self.evaluate("Array.isArray(window.focusLog) && document.hasFocus()"):
+            raise RuntimeError("Could not initialise the focused browser profile")
+        await self.evaluate("""(() => {
+            document.querySelector('#play').click();
+            document.querySelector('#username').value = 'scene trial';
+            document.querySelector('#password').value = 'local-0b-trial';
+            document.querySelector('#login-form button[type=submit]').click();
+        })()""")
+        await self.wait("window.ev?.some(e=>e[1]==='draw')", 90)
+
+
+@asynccontextmanager
+async def browser(record):
+    with TemporaryDirectory(prefix="scene-browser-", ignore_cleanup_errors=True) as directory:
+        args = [f"--user-data-dir={directory}", "--remote-debugging-port=0", "--no-first-run",
+                "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--window-size=1160,820"]
+        if os.name != "nt":
+            args.extend(["--headless", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        process = await asyncio.create_subprocess_exec(str(executable()), *args, "about:blank",
+                                                       stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            active = Path(directory) / "DevToolsActivePort"
+            async with asyncio.timeout(30):
+                while True:
+                    if process.returncode is not None:
+                        raise RuntimeError("Browser exited during startup")
+                    if active.exists():
+                        lines = active.read_text().splitlines()
+                        if len(lines) == 2:
+                            break
+                    await asyncio.sleep(.1)
+            async with connect(f"ws://127.0.0.1:{int(lines[0])}{lines[1]}", proxy=None,
+                               max_size=32 << 20, ping_interval=None, close_timeout=2) as socket:
+                page = Page(socket, record)
+                try:
+                    await page.login()
+                    yield page
+                finally:
+                    with suppress(Exception):
+                        await socket.send(json.dumps({"id": 0, "method": "Browser.close"}))
+        finally:
+            try:
+                await asyncio.wait_for(process.wait(), 5)
+            except TimeoutError:
+                process.kill()
+                await process.wait()

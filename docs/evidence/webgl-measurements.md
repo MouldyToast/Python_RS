@@ -241,8 +241,72 @@ starts new height arrays and skips that group on loc-only work.
 [refreshLocSceneMetadata](../../web/render/WebGLMapSquare.js) replaces
 the height arrays even while door geometry stays resident. Ground-item
 drawing in `scene.js` adds the sampled height divided by 128. The control
-tile itself remained zero. A visible change to an item placed on the
-upstairs furniture has yet to be tested.
+tile itself remained zero. See the [automated edit capture](#automated-edit-capture) for the
+separate return with ground items.
+
+### Automated edit capture
+
+Use the [single Windows command](../../README.md#diagnostics) for the
+instrumented browser portion of 0B. The [runner](../../tools/scene_probe.py)
+validates the local cache, shares the verification browser lock and starts
+one temporary loopback world with isolated characters, prices and key.
+Each visit starts a fresh profile. The [browser driver](../../tools/scene_browser.py)
+connects through that profile's transient loopback DevTools endpoint.
+The [response hooks](../../tools/scene_hooks.py) build on the welcome test
+and the stock browser collector. They change only diagnostic responses.
+The normal launchers and `browser_probe.py --scenario edits` stay manual.
+
+| Part | Independent observations in order |
+|---|---|
+| Pilot | Flowerbed then real fire, each immediately before and after manager attachment. Stop on a flagged pilot and preserve the partial archive. |
+| Series | For each ID, two unchanged before visits then five alternating before/after pairs, reversing the order on even pairs. Keep the pilot separate. |
+| Extra | Newer client edit during build and prepared upload, controlled worker error during replacement, upper-floor logs over three furniture tiles, natural fire and ash expiry. The error event exercises the handler. It does not measure spontaneous loss. |
+
+For targeted repeats append `--only pilot`, `--only series` or `--only extra`.
+Keep runs separate. Check the manifest for order, platform, commit, completion
+and flags. In each visit use `visit.json` for location packets, walks, server
+actions, selected menus, time origin, focus and installation serials.
+Packet timestamps use DevTools monotonic milliseconds. Hook events use
+milliseconds from the page origin. Server actions use wall milliseconds and
+game ticks. Do not subtract times across these clocks without alignment.
+Correlate using packet order, tile, revision, serial and eligible draw.
+Use the compact collector report for gaps and job ownership, the frame
+window for early and settled samples and PNGs for visible state. The
+diagnostic extends the frame ring to 120,000. Full reports stay local.
+
+The probe uses the production tree of
+[6a53ff3f](https://github.com/MouldyToast/Python_RS/tree/6a53ff3fb9cb81a4448c68d1fcf19e91b1369054).
+The [TSPS refresh](https://github.com/RSPSApp/tsps/compare/b27c2a98e54bced27630afde365859e2ee26f30b...19e73a3b5553e5ab32c9f5c70ba0a3d3dceccc06)
+through `19e73a3b5553e5ab32c9f5c70ba0a3d3dceccc06` changed no `client/` files.
+
+In the software driver check on the same web tree, all four pilot
+visits had a final report, zero collector errors or dropped events and
+a matching walk request and server position. Both before visits installed
+revision 1 twice, both after visits once. Separately, firing the worker
+error in a microtask just after dispatch left installed revision 1 at
+desired revision 3 after deletion. The controlled error followed a send
+on worker 2 with no successful reply. A completed capture can contain a
+reproduced defect. These checks establish collection on Linux Chromium
+149 with SwiftShader only.
+
+For the furniture visit, [visible zones](../../engine/process/player_zone_update_processor.py)
+are limited to the observer's current plane. Waiting upstairs for a
+ground-floor replacement timed out. The corrected visit places three
+ordinary logs on plane 1, returns to plane 0, waits for subscription to
+zone (402,402,0), applies the edits and revisits the same furniture.
+The initial upstairs screenshot shows logs above the chest near the
+bottom centre. They are no longer visible there on return. The three
+heights were 128, 128, 144 at revision 1, already zero after downstairs
+replay at revision 3 with 2732 still installed, and zero after replacement
+and removal at 4 and 5. Do not attribute this change solely to 1187 or
+infer item deletion from pixels. Check item delivery, occlusion and
+matched native output separately.
+
+This run automates the two primary edit controls and selected interruptions.
+Review actual GPU, flags, interaction, actors, timing and installation results
+before treating any pair as matched. Keep uninstrumented, native GPU,
+separate server timing, remaining fixtures and presentation checks open.
+A missing walk or incomplete run is evidence. Retain it for diagnosis.
 
 ### Evidence limits and decision
 
