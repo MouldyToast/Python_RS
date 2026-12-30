@@ -6,7 +6,7 @@ and [minimap experiments](minimap-raster.md) for the independent workloads.
 
 ## Ordinary edit admission
 
-**Stage 0B · 30 December 2026 · partial software evidence**
+**Stage 0B · 30 December 2026 · partial Windows and software evidence**
 
 A single edit delivered immediately before manager attachment produced
 two installations of the same placement revision. Delivering it just
@@ -308,6 +308,175 @@ before treating any pair as matched. Keep uninstrumented, native GPU,
 separate server timing, remaining fixtures and presentation checks open.
 A missing walk or incomplete run is evidence. Retain it for diagnosis.
 
+### Windows edit capture
+
+**The duplicate install reproduced on the owner's RTX 3060 Ti.** In the
+28 primary visits (four pilots, four same-order controls, twenty paired
+visits), all 16 before-attachment deliveries installed revision 1 twice.
+All 12 after-attachment deliveries installed it once. The comparison
+forces both orders on one build. It cannot establish their frequency
+during normal play or the savings of a future change.
+
+- Owner archive `scene-0B-20261230-141022.zip`, SHA-256
+  `a5e722e1f6164dfadd3db8cee15dc1b1f4b3c2ed359f1b0c9cda11d410f67bd1`,
+  [capture commit](https://github.com/MouldyToast/Python_RS/tree/7820ddea1521769e4604139990a343cc9f0994f4)
+  `7820ddea1521769e4604139990a343cc9f0994f4`. TSPS through
+  [5657cab7](https://github.com/RSPSApp/tsps/compare/19e73a3b5553e5ab32c9f5c70ba0a3d3dceccc06...5657cab769ac3251ede84d4e3b4941892d85f55c)
+  changed no further `client/` files. Revision 243, all five cache 2796
+  reference hashes matched, Windows 11 build 26300, CPython 3.15.2
+  free-threaded, GIL off, 12 logical CPUs. Four automatic world workers,
+  two asset workers and three browser workers.
+- Edge 159.0.4402.78, ANGLE D3D11, NVIDIA driver 32.0.16.2147. High,
+  limit 240, DPR and resolution scale 1, viewport 1000×640, initial buffer
+  974×640, 4 samples, multi-draw available, smoothing off. Requested and
+  effective distance 25, LOD 23. Initial camera [256,244,981], plane 0,
+  four required squares (49–50 in both axes). One running world with
+  fresh saves and profiles. First eligible draws had different NPC counts
+  and fire phases. Actor parity and physical presentation are unverified.
+- All 201 entries passed the ZIP integrity check, including 101 readable
+  PNGs. All 33 distinct page reports were final. Across 160,119 frame
+  records there were no reported drops, lost frames, missing terminals,
+  sequence gaps, open jobs, collector errors or page exceptions. Across
+  target-square events, 100 sends reconcile to 99 replies and the single
+  injected worker failure. Of 18 discards, 16 were before-attachment
+  visits and two were interruptions. No target worker abort was logged.
+- During visits 05–06 the owner reported zero-byte HTTP handshake errors.
+  A local websockets 16 control reproduced the same exception by opening
+  and closing a second empty connection while the collector completed
+  both batches. This does not identify the Windows peer. No evidence of
+  lost collector data in either report. Terminal logging overhead is unknown.
+
+#### Paired initial draw timings
+
+Use `visit.json` → `observed.events` in each numbered directory. From the
+controlled renderer callback (`deliver`) to the first ready, unmasked
+visible-square `draw` with the target, subtract rounded page timestamps
+in milliseconds. Each side is one visit. Positive deltas mean longer
+before attachment. Percentages divide by the after time.
+
+| Fixture and pair | Before visit / ms | After visit / ms | Difference ms | Difference % |
+|---|---:|---:|---:|---:|
+| Flowerbed 1 | 07 / 3750 | 08 / 3372 | +378 | +11.21 |
+| Flowerbed 2 | 10 / 3680 | 09 / 2995 | +685 | +22.87 |
+| Flowerbed 3 | 11 / 3562 | 12 / 3025 | +537 | +17.75 |
+| Flowerbed 4 | 14 / 3640 | 13 / 2965 | +675 | +22.77 |
+| Flowerbed 5 | 15 / 3651 | 16 / 3069 | +582 | +18.96 |
+| Fire 1 | 19 / 3563 | 20 / 3100 | +463 | +14.94 |
+| Fire 2 | 22 / 3699 | 21 / 2921 | +778 | +26.63 |
+| Fire 3 | 23 / 3672 | 24 / 2892 | +780 | +26.97 |
+| Fire 4 | 26 / 3556 | 25 / 3362 | +194 | +5.77 |
+| Fire 5 | 27 / 3746 | 28 / 3022 | +724 | +23.96 |
+
+Exclude both members of flowerbed pairs 1 and 2 for whole-visit
+comparisons. Visit 07 lost focus before delivery through the settled
+window. Visit 09 lost focus twice during settling, after its initial draw.
+Keeping 09 strictly for that earlier endpoint gives four pairs and a
+median +628.5 ms. Visit 06 blurred only after both frame windows, during
+interaction. Before-order repeats 05/06 took 3448/3728 ms (+280 ms,
++8.12%) and 17/18 took 3520/3631 ms (+111 ms, +3.15%). Do not promote
+a pilot or a repeat into a missing pair.
+
+| Fully focused pairs | Before median (min–max) ms | After median (min–max) ms | Median paired delta (min–max) ms | Median paired % | IQR before / after / delta ms |
+|---|---|---|---|---:|---|
+| Flowerbed, 3 | 3640 (3562–3651) | 3025 (2965–3069) | +582 (537–675) | +18.96 | 44.5 / 52 / 69 |
+| Fire, 5 | 3672 (3556–3746) | 3022 (2892–3362) | +724 (194–780) | +23.96 | 136 / 179 / 315 |
+
+Use inclusive quartiles. Compute differences within pairs before taking
+medians. These results are directional. Five pairs cannot establish a tail.
+Only visit 03 drew serial 1 before serial 2 among the 16 duplicate installs.
+Each before case sent three initial target jobs, discarded the original,
+installed the tagged batch, then installed the retry. All four hashed
+scenery arrays matched across both publications and orders within each ID.
+That does not establish equality of the entire build or isolate GPU cost.
+
+For each focused pair, count draws in the first 3 s from the
+`checks.first.t` sample and 10 s from `checks.early.t`. Use
+`frame-window.json` and skip the first interval in each window. The start
+is sampled after the first eligible draw. Report medians of per-visit
+rates, spacing percentiles (nearest rank) and median CPU submission.
+The maximum is the worst spacing across visits. Group by order across
+the same eight pairs for pacing only.
+
+| Order / window | Draws/s | Spacing p50 / p95 / p99 / max ms | CPU ms |
+|---|---:|---|---:|
+| Before, early | 138.5 | 6.945 / 7.022 / 13.860 / 90.34 | 1.038 |
+| After, early | 138.2 | 6.945 / 7.020 / 13.855 / 104.16 | 1.070 |
+| Before, settled | 144.0 | 6.945 / 7.035 / 7.070 / 7.28 | 0.662 |
+| After, settled | 144.0 | 6.945 / 7.035 / 7.070 / 13.86 | 0.658 |
+
+No held frames in those windows. All 72 held samples in the archive
+occurred in visit 32, in three holds up to 511.99 ms. Display refresh,
+missed refresh counts, GPU execution and first presented interactive
+frame remain unknown. Keep instrumented submission rates separate from
+display FPS.
+
+#### Interaction and interruptions
+
+- Every pre-click hover offered Walk here at (3222,3218), every outbound
+  walk used that target and every server sample reached (3222,3218,0).
+  These are settled interactions. The earlier software miss did not recur.
+  For 31 the walk precedes failure. It says nothing about recovery.
+- In the 14 primary flowerbed visits a second 2732 packet produced no
+  new revision. Rotation-2 replacement 1187 and deletion drew revisions
+  2 and 3. In pilot 01 the helper found no exposed replacement point, so
+  it never right-clicked. The other 13 sampled menus offered Examine
+  Flower. No 2732 point means no direct right-click check of that
+  non-interactive model.
+- Across 15 fire visits including expiry, all five animation indices
+  occurred and all initial test rays hit 5249. Thirteen menus included
+  Examine Fire. Visits 03 and 19 showed only Walk here and Cancel in
+  both the menu data and `target.png`. Both used (586,241). Visits 17
+  and 28 succeeded there. All four had focus. The test waits 450 ms
+  after moving to a point before issuing the click. The chosen hit is
+  not necessarily the hit used for the menu.
+- In 29 a newer client edit arrived 30 ms after dispatch. In 30 it
+  interrupted preparation with five buffers pending. Both discarded the
+  old product and installed only 1187 at revision 2. These injections
+  left server location 2732 in place.
+- In 31 the injected failure on worker 2 message 154 rejected revision 2.
+  Replaying 1187 did not resend. Revision 3 failed before dispatch.
+  The server deleted the object at tick 1900. The unmasked browser still
+  showed the blue flowers in `deleted.png` with serial 1, desired revision 3
+  and no active loads or pending batches. This demonstrates stale residency
+  under controlled failure, not spontaneous failure frequency.
+- In 32, `upstairs-before.png` shows logs over the chest. In
+  `upstairs-after.png` they are absent from that position. The three
+  surface heights fell from 128/128/144 to 0/0/0 on the downstairs
+  replay at revision 3, before the replacement at 4. They stayed zero
+  through deletion at 5 and the return. The capture does not distinguish
+  item loss from a change in elevation or occlusion.
+- In 33 the real fire replayed with 199 ticks left at tick 1999.
+  The `29 9e` delete reached an eligible empty draw 535 ms after decode.
+  One ash stack was present at 2198, due at 2398 and gone at 2404,
+  consistent with `expiry.png` and `after-ash.png`.
+
+#### Separate fire ray control
+
+On the unchanged web tree in Linux Chromium 149 with SwiftShader and
+cache 2796, repeat both controlled fire visits with the same viewport,
+camera and observer at (3220,3218,0). After settling, sample
+[testLocsAt and testLocAnimation](../../tests/test_web_welcome_login.py)
+on animation callbacks for 6.2 s per order. Keep samples where the
+animation index agrees before and after the ray checks. The first-hit
+test requires 5249 at (3222,3218). Counts in index order 0–4 were
+20/22/21/22/19 before and 20/20/20/18/18 after.
+
+- At (586,241) only indices 3 and 4 hit the fire in either order
+  (77 of 200 samples). At (584,263) all 200 hit.
+- Alternate those two coordinates six times per visit. Move, wait 450 ms,
+  right-click, read the overlay after 600 ms, dismiss and wait 180 ms.
+  Examine Fire appeared 2/6 before and 3/6 after at the first coordinate,
+  6/6 in each order at the second. These two diagnostic visits replaced
+  the walk with ray sampling. Exclude them from Windows and walk totals.
+- [SceneRaycaster](../../web/game/scene/SceneRaycaster.js) resolves
+  animated mesh keys by frame. [checkInteractions](../../web/render/render/interact/check.js)
+  consumes the pending input, casts again and builds the menu from those
+  hits. One pointer-down sample with no 5249 produced a later menu with
+  Examine Fire. The event listener alone cannot identify the consumed
+  pose. Animation makes a stale test coordinate plausible. The two
+  Windows misses are unresolved until the actual consumption frame is
+  captured. Retain both points as controls.
+
 ### Evidence limits and decision
 
 The separate capture archive `Python_RS-WebGL-0B-software-traces-5086c1ea.zip`
@@ -318,23 +487,24 @@ page trace ends at its early snapshot. The walk was logged separately
 before a driver error. Conversion ran again on its own server. Across
 saved event arrays, 46 target sends reconcile to 44 replies and the two
 intentional terminations. This does not bound losses outside the probes.
-Stills, hooks, retained inputs and hashing affect timing. No overhead
-control, hardware frame timing or reliable cost estimate is available.
+Stills, hooks, retained inputs and hashing affect timing. Keep this
+software archive separate from the Windows observations.
 
-Focused `python -m tools.verify` covered the A/B and C/F test files in
+The initial software investigation used focused `python -m tools.verify` for the A/B and C/F test files in
 [verification](../plans/webgl-scene.md#verification-and-acceptance) plus
 step-away, world delivery, private areas, scenery animation, instance
 terrain, raycasting and player corners. All 83 Python and 187 Node tests
 passed without skips. No full implementation suite or stock four-login
 run is claimed. The temporary probes changed no project files.
 
-**Inconclusive for 0B.** Retain all production paths. Repeat both
-attachment orders under the [matched Windows protocol](../plans/webgl-scene.md#matched-windows-measurements),
-including A/A, five or more alternating pairs per condition, native
-RSProx and separate GC controls. Link install serials, actor readiness,
-presented frames, active picks and successful actions. Check the missed
-walk, upstairs ground items, worker loss and recovery through travel and
-relogin. Finish paving, paired doors and gates both ways, mixed batches,
+**0B remains partial.** Retain all production paths. Keep the Windows
+archive as the controlled baseline. Complete the [matched comparisons](../plans/webgl-scene.md#matched-windows-measurements)
+with focused repeats for the affected flowerbed pairs, matched actor and
+animation controls, native RuneLite GPU through RSProx, separate GC and
+instrumentation overhead checks. Link install serials, actor readiness,
+GPU work, presented frames, active picks and successful actions. Isolate
+the fire menu timing, earlier missed walk, upstairs ground-item delivery
+and worker recovery through travel and relogin. Finish paving, paired doors and gates both ways, mixed batches,
 tree and rock depletion, respawn and travel during reversal. Include
 floor, minimap, animation, collision, projectile and next-frame picks
 throughout. Preserve the independent instance, deck, far-only, export
