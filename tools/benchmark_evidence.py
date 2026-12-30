@@ -1,7 +1,7 @@
 """B1 recipe and offline evidence checks. Never load or execute code from a ZIP."""
 
 import gzip
-from hashlib import sha256
+from hashlib import sha1, sha256
 import json
 import zipfile
 
@@ -15,6 +15,10 @@ STILLS = ("target", "replacement", "deleted", "retry")
 REQUIRED = ("/game/OsrsClient.js", "/game/OsrsClientApp.js", "/scene.js",
             "/render/render/map.js", "/game/worker/RenderDataWorker.js",
             "/game/worker/RenderDataWorkerPool.js", "/render/render/interact/check.js")
+
+
+def blob_id(data):
+    return sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
 
 
 def check(condition, message):
@@ -81,7 +85,7 @@ def journey(visit, case):
 
 
 def pack(folder, manifest):
-    """Copy only diagnostic outputs. Profiles, local logs and export trees stay outside."""
+    """Copy only diagnostic outputs. Profiles, local logs and account files stay outside."""
     path = folder.with_suffix(".zip")
     members = {}
     with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as bundle:
@@ -132,12 +136,17 @@ def replay(path):
         check(len(names) == len(set(names)), "Duplicate ZIP member")
         check(sum(i.file_size for i in bundle.infolist()) <= 256 << 20, "B1 archive too large")
         manifest = json.loads(bundle.read("manifest.json"))
-        check(manifest["schema"] == 1 and manifest["recipe"] == "healthy-edit-v1"
+        shared = manifest["schema"] == 2
+        check(manifest["schema"] in (1, 2) and manifest["recipe"] == "healthy-edit-v1"
               and manifest["runtime"] == TREE_DIGEST, "Unknown measurement contract")
         check(set(names) == set(manifest["members"]) | {"manifest.json"}, "Member list differs")
         for name, digest in manifest["members"].items():
             check(sha256(bundle.read(name)).hexdigest() == digest, f"Damaged member {name}")
-        check([(v["commit"], v["case"]) for v in manifest["visits"]] == PLAN, "Unexpected schedule")
+        role = "reference" if shared else "commit"
+        check([(v[role], v["case"]) for v in manifest["visits"]] == PLAN, "Unexpected schedule")
+        if shared:
+            check(manifest["lifecycle"] == "shared-world", "Wrong lifecycle")
+        end_tick = 0
         results = []
         reference = {}
         for index, item in enumerate(manifest["visits"], 1):
@@ -147,20 +156,34 @@ def replay(path):
                 continue
             check(manifest["cache"] == CACHE_DIGEST and manifest["driver"]["files"], "Missing input pin")
             info = json.loads(bundle.read(f"{index}/capture.json"))
-            check(info["environment"]["commit"] == item["commit"]
-                  and info["environment"]["initialSlot"] == [None, None], "Runtime identity or tile")
+            env = info["environment"]
+            if shared:
+                check(env["commit"] == manifest["driver"]["head"] and env["slot"] == index
+                      and env["gameplayGC"] == manifest["startupGC"]
+                      and 0 <= manifest["preflightMs"] <= manifest["worldReadyMs"]
+                      and info["before"] == dict(players=0, collision=0, marker=None)
+                      and info["after"] == dict(players=0, collision=0, marker=dict(
+                          id=1187, shape=10, angle=2, deleted=True))
+                      and end_tick <= item["startTick"] < item["endTick"],
+                      "Wrong checkout, slot or world reset")
+                end_tick = item["endTick"]
+            check(env[role] == item[role] and env["initialSlot"] == [None, None], "Runtime identity or tile")
             check(info["imports"]["game_server"] == "game_server.py", "Wrong server import")
             case = item["case"]
             flags = list(info["results"][f"01-reconnect-{case}-2732"]["flags"])
             result["flags"] = flags
             try:
-                actors = info["environment"]["initialActors"]
+                actors = env["initialActors"]
                 check(actors["players"] == 0 and actors["npcs"] > 0, "Wrong starting actors")
                 check(reference.setdefault("actors", actors) == actors, "Starting population changed")
                 check(reference.setdefault("imports", info["imports"]) == info["imports"], "Imports changed")
-                result["frames"] = browser_record(bundle, index, info["environment"])
+                result["frames"] = browser_record(bundle, index, env)
                 sources = info["sources"]
-                check(reference.setdefault("routes", set(sources)) == set(sources), "Served routes changed")
+                changed = reference.setdefault("routes", set(sources)) ^ set(sources)
+                if changed:
+                    flags.append("Served routes changed against visit 1: " + ", ".join(sorted(changed)))
+                if shared and "/game/audio/music/realtime/MusicWorkletProcessor.js" in sources:
+                    flags.append("Unexpected title audio worklet")
                 for route in REQUIRED:
                     entry = sources[route]
                     check(entry["source"] != entry["served"], f"Missing hook {route}")
@@ -171,10 +194,18 @@ def replay(path):
                         check(reference.setdefault(identity, entry[key]) == entry[key],
                               f"Inconsistent {key} {route}")
                 visit = json.loads(bundle.read(f"{index}/visit.json"))
+                if shared:
+                    check(visit["startup"]["titleMuted"] == [True, True], "Title music setting changed")
+                    check(visit["tick"] == item["startTick"] and visit["startup"]["devToolsMs"] >= 0
+                          and item["endTick"] >= visit["actions"][-1]["tick"], "Invalid visit bounds")
                 result.update(journey(visit, case))
             except (ValueError, IndexError, KeyError, StopIteration, TypeError, EOFError, gzip.BadGzipFile) as exc:
                 flags.append(f"Evidence mismatch ({type(exc).__name__}) {exc}")
         complete = "failure" not in manifest and all(v["status"] == "recorded" and not v["flags"] for v in results)
-        return dict(complete=complete, mode=manifest["mode"], failure=manifest.get("failure"),
-                    driver=manifest.get("driver", {}).get("head"),
-                    preview=bool(manifest.get("driver", {}).get("modified")), visits=results)
+        summary = dict(complete=complete, mode=manifest["mode"], failure=manifest.get("failure"),
+                       driver=manifest.get("driver", {}).get("head"),
+                       preview=bool(manifest.get("driver", {}).get("modified")), visits=results)
+        if shared:
+            summary.update(lifecycle=manifest["lifecycle"], preflightMs=manifest.get("preflightMs"),
+                           worldReadyMs=manifest.get("worldReadyMs"))
+        return summary

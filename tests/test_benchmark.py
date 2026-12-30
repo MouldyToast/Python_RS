@@ -1,10 +1,13 @@
 """B1 regression fixtures. Live captures run separately under the shared browser lock."""
 
-from contextlib import redirect_stdout
+import asyncio
+from contextlib import asynccontextmanager, redirect_stdout
+import gc
 import gzip
 import io
 import json
 from pathlib import Path
+import socket
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -12,7 +15,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools import benchmark, benchmark_evidence as evidence, scene_hooks
+from tools import benchmark, benchmark_capture as capture, benchmark_evidence as evidence, scene_hooks
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -33,44 +36,47 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(scene.count(b"i<300&&!window.replay"), int(case == "healthy"))
             self.assertIn(b"note('draw',", scene)
 
-    def test_inventory_rejects_changed_tree_before_export(self):
+    def test_inventory_rejects_changed_tree_before_launch(self):
         with patch.object(benchmark, "git", return_value=b"changed listing"):
             with self.assertRaisesRegex(ValueError, "Runtime tree"):
                 benchmark.inventory(evidence.FIXED)
 
-    def test_export_rejects_changed_contents_and_unexpected_members(self):
-        def archive(*args):
-            with zipfile.ZipFile(args[args.index("-o") + 1], "w") as z:
-                z.writestr("config.py", b"runtime")
+    def test_checkout_rejects_changed_hidden_and_extra_runtime_inputs(self):
+        for replies, error in (([b"other"], "changed"), ([b"head", b" M game_server.py"], "clean"),
+                               ([b"head", b"", b"S api/file"], "skipped"),
+                               ([b"head", b"", b"H web/file", b"data/extra"], "data/extra")):
+            with self.subTest(error=error), patch.object(benchmark, "git", side_effect=replies):
+                with self.assertRaisesRegex(ValueError, error):
+                    benchmark.check_checkout("head")
 
-        with patch.object(benchmark, "git", archive):
-            with self.assertRaisesRegex(ValueError, "members"):
-                benchmark.export(self.temp, evidence.FIXED, {}, {})
-            with self.assertRaisesRegex(ValueError, "differs"):
-                benchmark.export(self.temp, evidence.FIXED, {"config.py": "bad"}, {})
-            benchmark.export(self.temp, evidence.FIXED, {"config.py": benchmark.blob_id(b"runtime")},
-                             {"tools/scene_probe.py": b"driver"})
-        self.assertEqual((self.temp / "tools/scene_probe.py").read_bytes(), b"driver")
-        self.assertEqual((self.temp / "config.py").read_bytes(), b"runtime")
-        self.assertFalse((self.temp / "source.zip").exists())
+    def test_raw_route_checks_pinned_blob_with_windows_line_endings(self):
+        request = SimpleNamespace(path="/scene.js")
+        probe = capture.CaptureProbe({"web/scene.js": evidence.blob_id(b"ok\n")}, evidence.FIXED, 1)
+        response = SimpleNamespace(body=b"ok\r\n", status_code=200, headers={"Content-Length": "4"})
+        probe.original = lambda *_: response
+        self.assertEqual(probe.raw(None, request).body, b"ok\n")
+        self.assertEqual(response.headers["Content-Length"], "3")
+        response.body = b"changed"
+        with self.assertRaisesRegex(ValueError, "Unexpected runtime response"):
+            probe.raw(None, request)
 
     def test_failed_preflight_and_interrupted_visit_keep_failure_ledger(self):
         for stage in ("preflight", "capture"):
             logs = self.temp / stage
-            roots = []
 
-            def interrupt(root, *args):
-                roots.append(root)
-                (root / "profile").mkdir()
-                (root / "key.pem").write_text("private")
+            async def interrupt(cache, folder, manifest, *args):
+                self.assertNotIn("DATA_DIR", benchmark.os.environ)
+                self.assertNotIn("PYTHON_RS_WORLD_WORKERS", benchmark.os.environ)
+                manifest["visits"][0]["status"] = "running"
                 raise KeyboardInterrupt
 
-            with (patch("config.LOGS_DIR", logs), patch("tools.verify.browser_slot") as lock,
-                  patch.object(benchmark, "preflight", return_value=({}, {}),
+            with (patch.dict(benchmark.os.environ, DATA_DIR="other", PYTHON_RS_WORLD_WORKERS="12"),
+                  patch("config.LOGS_DIR", logs), patch("tools.verify.browser_slot") as lock,
+                  patch.object(benchmark, "preflight", return_value={},
                                side_effect=ValueError("bad cache") if stage == "preflight" else None),
-                  patch.object(benchmark, "export"), patch.object(benchmark, "launch", interrupt),
-                  redirect_stdout(io.StringIO())):
+                  patch.object(capture, "capture", interrupt), redirect_stdout(io.StringIO())):
                 self.assertEqual(benchmark.run(self.temp), 1)
+                self.assertEqual(benchmark.os.environ["PYTHON_RS_WORLD_WORKERS"], "12")
             lock.return_value.__exit__.assert_called_once()
             path, = logs.glob("*.zip")
             summary = evidence.replay(path)
@@ -79,30 +85,94 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(summary["visits"][0]["status"], "pending" if stage == "preflight" else "interrupted")
             with zipfile.ZipFile(path) as z:
                 self.assertEqual(z.namelist(), ["manifest.json"])
-            self.assertEqual(len(roots), int(stage == "capture"))
-            self.assertFalse(any(root.exists() for root in roots))
 
-    def test_interrupt_signals_only_the_owned_visit_and_waits(self):
-        with patch.object(benchmark.subprocess, "Popen") as start:
-            child = start.return_value.__enter__.return_value
-            child.poll.return_value = None
-            child.wait.side_effect = [KeyboardInterrupt, 1]
-            with patch.dict(benchmark.os.environ, {"DATA_DIR": "unrelated", "PYTHON_RS_WORLD_WORKERS": "12"}):
-                with self.assertRaises(KeyboardInterrupt):
-                    benchmark.launch(self.temp, self.temp, self.temp, evidence.FIXED, "natural")
-            env = start.call_args.kwargs["env"]
-            self.assertNotIn("DATA_DIR", env)
-            self.assertNotIn("PYTHON_RS_WORLD_WORKERS", env)
-            self.assertEqual(env["OSRS_CACHE_2796"], env["PYTHON_RS_TEST_CACHE"])
-            self.assertTrue((self.temp / "stop").exists())
-            self.assertEqual(child.wait.call_count, 2)
+    def game(self):
+        world = SimpleNamespace(_changes={}, _visual_changes={}, _revert_queue={},
+                                collision=SimpleNamespace(get_static=lambda *tile: 0))
+        return SimpleNamespace(_players={}, loc_world=world, tick=0)
+
+    def test_fixture_rejects_stale_state_and_only_clears_expected_delete(self):
+        game = self.game()
+        key = (*capture.scene_probe.TILE, 2)
+        changes = game.loc_world._changes
+        changes[key] = dict(id=2732, shape=10, angle=0)
+        for finished in (False, True):
+            with self.assertRaises(ValueError):
+                capture.fixture(game, finished=finished)
+            self.assertIn(key, changes)
+        changes[key] = dict(id=1187, shape=10, angle=2, deleted=True)
+        for state in (game._players, game.loc_world._revert_queue, game.loc_world._visual_changes):
+            state[key] = True
+            with self.assertRaises(ValueError):
+                capture.fixture(game, finished=True)
+            state.clear()
+        changes["other"] = {}
+        capture.fixture(game, finished=True)
+        self.assertEqual(changes, {"other": {}})
+        game.loc_world.collision.get_static = lambda *tile: 1
+        with self.assertRaises(ValueError):
+            capture.fixture(game, finished=False)
+
+    def test_one_world_four_distinct_visits_and_cleanup(self):
+        game = self.game()
+        roots, visits = [], []
+
+        @asynccontextmanager
+        async def local_world(cache, root):
+            roots.append(root)
+            yield game, 1, 2
+
+        async def exercise(owner, port, modulus, cache, out, info, temp, *, probe):
+            self.assertIs(owner, game)
+            self.assertFalse(list(temp.iterdir()))
+            self.assertFalse(any(previous.exists() for previous in visits))
+            visits.append(temp)
+            owner.loc_world._changes[(*capture.scene_probe.TILE, 2)] = dict(
+                id=1187, shape=10, angle=2, deleted=True)
+            owner.tick += 10
+
+        manifest = dict(driver=dict(files={}), visits=[dict(reference=sha, case=case)
+                                                       for sha, case in evidence.PLAN])
+        before = gc.get_threshold()
+        with (patch.object(capture.scene_probe, "local_world", local_world),
+              patch.object(capture.scene_probe, "visits", exercise),
+              patch.object(capture, "imports", return_value={}), redirect_stdout(io.StringIO())):
+            asyncio.run(capture.capture(None, self.temp, manifest, {}, capture.monotonic()))
+        self.assertEqual(gc.get_threshold(), before)
+        self.assertEqual(len(roots), 1)
+        self.assertFalse(roots[0].exists())
+        self.assertEqual(len(set(visits)), 4)
+        self.assertEqual([v["startTick"] for v in manifest["visits"]], [0, 10, 20, 30])
+        self.assertTrue(all(v["status"] == "recorded" for v in manifest["visits"]))
+
+    def test_preflight_allows_just_closed_listener_but_rejects_active_one(self):
+        create = socket.create_server
+        with create(("127.0.0.1", 0)) as server:
+            address = server.getsockname()
+            # Exercise the POSIX TIME_WAIT case as well as the common listener checks.
+            if sys.platform != "win32":
+                with socket.create_connection(address, timeout=2) as client:
+                    connection, _ = server.accept()
+                    connection.close()
+                    self.assertEqual(client.recv(1), b"")
+            with (patch("tools.scene_browser.executable", return_value=Path(sys.executable)),
+                  patch("tools.benchmark.socket.create_server", side_effect=lambda _: create(address)) as listen,
+                  patch("api.cache.cache_installer.validate_cache_directory") as validate):
+                with self.assertRaises(OSError):
+                    benchmark.preflight(self.temp, {})
+                listen.assert_called_once_with(("127.0.0.1", 8080))
+                validate.assert_not_called()
+                server.close()
+                with self.assertRaisesRegex(ValueError, "Packed cache"):
+                    benchmark.preflight(self.temp, {})
+                validate.assert_called_once()
 
     def test_preflight_rejects_changed_cache_index_without_launch(self):
         (self.temp / "main_file_cache.dat2").write_bytes(b"wrong")
         (self.temp / "main_file_cache.idx255").write_bytes(b"changed")
         with (patch("api.cache.cache_installer.validate_cache_directory"),
               patch("tools.scene_browser.executable", return_value=Path(sys.executable)),
-              patch("tools.benchmark.socket.socket"),
+              patch("tools.benchmark.socket.create_server"),
               patch("tools.benchmark.inventory") as inventory,
               patch("tools.benchmark.shutil.disk_usage", return_value=SimpleNamespace(free=1 << 30)),
               patch.object(benchmark.sys, "_is_gil_enabled", return_value=False, create=True)):
@@ -173,11 +243,14 @@ class BenchmarkTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     evidence.journey(visit, "natural")
 
-    def test_complete_replay_checks_source_identity_across_revisions(self):
+    def complete_fixture(self, shared=False):
         out = self.temp / "complete"
         manifest = dict(schema=1, recipe="healthy-edit-v1", mode="software", runtime=evidence.TREE_DIGEST,
                         cache=evidence.CACHE_DIGEST, driver=dict(head="test", files={"driver": "digest"}),
                         visits=[dict(commit=sha, case=case, status="recorded") for sha, case in evidence.PLAN])
+        if shared:
+            manifest.update(schema=2, lifecycle="shared-world", preflightMs=5, worldReadyMs=6,
+                            startupGC=[100000, 10, 10])
         for i, (revision, case) in enumerate(evidence.PLAN, 1):
             name = f"01-reconnect-{case}-2732"
             visit = out / str(i) / name
@@ -189,13 +262,60 @@ class BenchmarkTests(unittest.TestCase):
             info["sources"]["/scene.js"]["served"] = case
             for tag in evidence.STILLS:
                 (visit / f"{tag}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            sample = self.journey_fixture(case)
+            if shared:
+                item = manifest["visits"][i-1]
+                item.update(reference=item.pop("commit"), startTick=10*i, endTick=10*i+8)
+                info["environment"].update(commit="test", reference=revision, slot=i,
+                                           gameplayGC=manifest["startupGC"])
+                info["before"] = dict(players=0, collision=0, marker=None)
+                info["after"] = dict(players=0, collision=0, marker=dict(id=1187, shape=10, angle=2, deleted=True))
+                sample.update(tick=item["startTick"], startup=dict(devToolsMs=200, titleMuted=[True, True]))
+                for action in sample["actions"]:
+                    action["tick"] += item["startTick"]
             (visit.parent / "capture.json").write_text(json.dumps(info))
-            (visit / "visit.json").write_text(json.dumps(self.journey_fixture(case)))
+            (visit / "visit.json").write_text(json.dumps(sample))
             (visit / "frame-window.json").write_text('{"frames": [[1]]}')
             page = dict(final=True, frames=[{}], transitions=[dict(distance=25)],
                         settings=[dict(type="settings", fpsLimit=240, dpr=1, viewport=[1000, 640])])
             report = dict(environment=info["environment"], errors=0, pages=[page])
             (visit / "browser-scene-test-full.json.gz").write_bytes(gzip.compress(json.dumps(report).encode()))
+        return out, manifest, visit, info
+
+    def test_replay_requires_continuous_world_and_reset(self):
+        out, manifest, visit, info = self.complete_fixture(shared=True)
+        path = evidence.pack(out, manifest)
+        self.assertTrue(evidence.replay(path)["complete"])
+        for field, value in (("startTick", 0), ("endTick", 10)):
+            path.unlink()
+            with patch.dict(manifest["visits"][-1], {field: value}):
+                with self.assertRaisesRegex(ValueError, "reset"):
+                    evidence.replay(evidence.pack(out, manifest))
+        path.unlink()
+        info["after"]["collision"] = 1
+        (visit.parent / "capture.json").write_text(json.dumps(info))
+        with self.assertRaisesRegex(ValueError, "reset"):
+            evidence.replay(evidence.pack(out, manifest))
+
+    def test_replay_flags_variable_routes_and_preserves_walk_evidence(self):
+        out, manifest, visit, info = self.complete_fixture(shared=True)
+        route = "/game/audio/music/realtime/MusicWorkletProcessor.js"
+        info["sources"][route] = dict(source="extra", served="extra")
+        (visit.parent / "capture.json").write_text(json.dumps(info))
+        path = evidence.pack(out, manifest)
+        result = evidence.replay(path)
+        self.assertFalse(result["complete"])
+        self.assertIn(route, result["visits"][-1]["flags"][0])
+        self.assertEqual(result["visits"][-1]["rows"], [1, 1])
+        path.unlink()
+        sample = json.loads((visit / "visit.json").read_text())
+        sample["startup"]["titleMuted"][1] = False
+        (visit / "visit.json").write_text(json.dumps(sample))
+        result = evidence.replay(evidence.pack(out, manifest))
+        self.assertIn("Title music setting", result["visits"][-1]["flags"][-1])
+
+    def test_complete_replay_checks_source_identity_across_revisions(self):
+        out, manifest, visit, info = self.complete_fixture()
         path = evidence.pack(out, manifest)
         result = evidence.replay(path)
         self.assertTrue(result["complete"], result)

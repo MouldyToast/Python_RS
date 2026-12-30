@@ -85,12 +85,13 @@ LOD 23 and a finished run with no built-in flags. Use directory
 
 ## B1 Linux control
 
-Use [healthy-edit-v1](../reference/benchmarks.md#b1-capture-and-replay)
-with cache 2796. This is a functional test under Chromium 149 with
+The original schema 1 run used four fresh exports and server processes
+with cache 2796. Use the driver in `2f762a3fd072a683ed1aa854f2e19f49fe1b32fe`
+for its source comparison. This was a functional test under Chromium 149 with
 SwiftShader, Linux, Python 3.12.16 and GIL enabled. The local driver
 preview was based on `f15b217dada4589b074439d9f577afe351ee7494`.
 Check the individual driver hashes in the manifest against the B1
-sources after normalising CRLF to LF. Keep the raw archive outside Git.
+sources at that revision after normalising CRLF to LF. Keep the raw archive outside Git.
 
 - `benchmark-B1-20261230-210439-942899.zip`
 - ZIP SHA-256 `2b619423554f039d315c34070ecea7d2fd8249e0faace99464d0f08e06941bdb`
@@ -131,3 +132,77 @@ export, and released port 8080. [Regression fixtures](../../tests/test_benchmark
 also cover changed inputs, callback suppression, unrelated private
 files, conflicting source hashes, damaged archives and false walk
 confirmations.
+
+
+## Shared world control
+
+The [current B1 recipe](../reference/benchmarks.md#b1-capture-and-replay)
+uses schema 2. The owner reported over two minutes before Edge opened
+and stopped the old Windows run after the first recorded visit. The
+old log does not isolate the cause. The rework removes four exports
+of 14,786 files each and three server preparations. It verifies the
+same Git tree digest for both pins and the running checkout.
+
+The Windows symptom motivated a Linux comparison, with the same
+Chromium 149, SwiftShader, cache 2796 and Python 3.12.16 (GIL on).
+From launching each command, poll its temporary profile for
+`DevToolsActivePort` every 25 ms. This detects the debugging endpoint,
+not a visible or playable frame. The two `scene_probe --only healthy`
+controls reached it at 27.34 and 24.69 s. The first immediate restart
+exposed a port preflight failure on Linux. A local connection in
+TIME_WAIT reproduced it. A new listener could bind while a plain
+socket could not. Check using the server's listener semantics and
+still reject an active server.
+
+After that fix the shared-world preview reached the first endpoint at
+29.04 s. The four visits completed both walks but the run was flagged.
+In `benchmark-B1-20261230-215334-181521.zip` (development capture,
+SHA-256 `014cc1c86908da8a92d7ea7d7a6b867720ba113a9a35827cd5d40dbed58160fd`),
+compare the routes under `sources` in each `capture.json`. Only visits
+1 and 4 loaded `MusicWorkletProcessor.js`. The 466 common source hashes
+matched. [Title entry](../../web/game/OsrsClient.js) schedules a 100 ms
+timer, so submission timing can change which modules load. Keep this
+preference-uncontrolled run separate. The [driver](../../tools/scene_browser.py)
+now sets the existing title mute preference for B1 only and observes
+the button at each login. Route variation still fails replay.
+
+### Controlled title setting
+
+Local driver preview based on `2f762a3fd072a683ed1aa854f2e19f49fe1b32fe`.
+The manifest's LF-normalised driver hashes matched the revised sources.
+Use the [offline reader](../../tools/benchmark_evidence.py) and compare
+against the [schema 1 control](#b1-linux-control) by delivery mode.
+
+- `benchmark-B1-20261230-215845-605127.zip`
+- ZIP SHA-256 `403ac1e565c6fb2dea6ca69f0b12abee8d98852efaaf355fc8307e04dbd28d04`
+- Replay stdout SHA-256 `e75867bc3ea172af40be4c1803a9ec7d38d7a8887c2d7a4fbeb09815ba352ed6` with LF endings
+
+| Slot | World ticks | Browser connection (ms) | Callback count | Destination ticks |
+|---|---|---:|---:|---|
+| 1 · Natural | 0–118 | 109.8 | 1,750 | 54 and 117 |
+| 2 · Natural | 118–233 | 102.1 | 1,720 | 168 and 232 |
+| 3 · Natural | 233–348 | 103.0 | 1,717 | 284 and 347 |
+| 4 · Forced | 348–462 | 102.1 | 1,725 | 397 and 461 |
+
+Preflight took 332.4 ms and the world was ready at 31,168.2 ms
+including preflight. The external port-file observation was 31.63 s
+from launch. From each previous flushed `Recorded` message the next
+endpoint appeared after 303, 305 and 285 ms respectively. No previous
+profile remained at any subsequent launch. Total time through the ZIP
+message was 308.9 s. Startup varied across runs and the first launch
+was slower than the scene controls here. These single-run diagnostics
+cannot establish a Windows speedup or a game performance result.
+
+All four visits recorded 28,623 NPCs, no starting player, zero static
+collision, the expected final deletion and the same 2,826 project imports.
+The 466 original and served JavaScript hashes matched schema 1 for each
+delivery mode. All eight title checks were muted. Each visit reproduced
+the serials and worker rebound above. In `2/visit.json`, Attack on NPC
+3108 headed the menu. The driver selected Walk here at row 3, opcode
+23. No NPC option was sent and both walks reached (3222,3218,0).
+
+All 33 members passed integrity checks and all 16 stills decoded at
+1000 × 640. Replay matched under Python 3.12.16 and isolated 3.13.5 on
+one Linux machine. The original schema 1 ZIP retained its summary digest.
+Separate empty-cache and live interruption checks produced nonzero,
+replayable partial results and released the profile, server and port.

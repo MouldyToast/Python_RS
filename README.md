@@ -84,7 +84,7 @@ Running the server does not require a deobfuscated client.
 
 Use this for the [benchmarking roadmap](docs/plans/benchmarks.md).
 It is independent of the Stage 0B reversal command above. Use a Windows
-checkout with Git history through `6b8bca7e`, a local cache 2796,
+checkout with clean runtime files, Git history through `6b8bca7e`, cache 2796,
 Microsoft Edge and the usual free-threaded WebGL Python environment.
 Free port 8080. From the repository root in VS Code PowerShell run
 
@@ -96,10 +96,14 @@ py -V:3.15t -m tools.benchmark run healthy-edit-v1
 
 For a different cache append `--cache "C:\path\to\cache"`. If Git reports
 a missing historical commit in a shallow clone, fetch the missing history
-before retrying. No manual checkout between visits is required.
+before retrying. Leave the checkout unchanged until the run finishes.
+If a runtime file differs, preserve your work. Run from a clean checkout
+of this B1 revision. The runner never switches revisions or exports files.
 
-Keep each temporary Edge window focused. Leave input to the runner.
-It runs four visits, checks the ZIP and prints its SHA-256 and path under
+The runner checks the inputs and prepares one world. It prints the
+elapsed setup time, then opens four fresh Edge profiles in sequence.
+Keep each window focused and leave input to the runner.
+It checks the ZIP and prints its SHA-256 and path under
 `rsprox-py/logs`. To interrupt, press Ctrl+C once and allow time for cleanup.
 Keep the local folder and share **only the printed ZIP**, even for an
 interrupted or flagged run. There is no performance verdict.

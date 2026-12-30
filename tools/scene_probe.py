@@ -608,7 +608,8 @@ def quality(data, visit):
                 installs=installs)
 
 
-async def run(cache, folder, info, temp, *, probe=None):
+@asynccontextmanager
+async def local_world(cache, temp):
     from api.grand_exchange import ge_price_manager
     from game_server import OsrsServer
     from net.crypto import get_modulus_hex
@@ -616,64 +617,74 @@ async def run(cache, folder, info, temp, *, probe=None):
     with patch.object(config, "SAVES_DIR", temp / "saves"), patch.object(
             ge_price_manager, "PRICE_FILE", str(temp / "ge.json")):
         server = OsrsServer(cache, host="127.0.0.1", port=0, rsa_key_path=temp / "key.pem")
-        await server.start()
         try:
-            if probe is not None:
-                # B1 follows the normal web launcher's post-start GC policy.
-                gc.set_threshold(max(gc.get_threshold()[0], 100_000), *gc.get_threshold()[1:])
-                probe.environment["gameplayGC"] = gc.get_threshold()
-            game = server.game
-            world = game.loc_world
-            port = server._server.sockets[0].getsockname()[1]
-            modulus = int(get_modulus_hex(server.rsa_key), 16)
-            retained_profile = None
-            for index, (group, case, target) in enumerate(info["plan"], 1):
-                name = f"{index:02d}-{group}-{case}-{target}"
-                print(f"[{index}/{len(info['plan'])}] {name}", flush=True)
-                out = folder / name
-                out.mkdir()
-                await until(lambda: not game._players)
-                # Reopen the loss account in a fresh browser after the server deletion.
-                if group != "return":
-                    game.character_repository.save_dir = str(temp / name)
-                old = world._changes.get((*TILE, 2))
-                if probe is not None:
-                    probe.environment["initialActors"] = dict(players=len(game._players),
-                                                              npcs=len(game.npc_world.npcs))
-                    probe.environment["initialSlot"] = world.live_loc_is(*TILE, FLOWERS)
-                    if old or probe.environment["initialSlot"] != (None, None):
-                        raise ValueError("Expected an empty benchmark tile")
-                if old and not old.get("deleted"):
-                    world.remove_loc(*TILE, old["id"], old["shape"], old["angle"])
-                    await asyncio.sleep(.8)
-                if target == FIRE:
-                    async with lit_fire(game, port, modulus, TILE):
-                        pass
-                elif target == FLOWERS:
-                    world.place_loc(*TILE, FLOWERS, 10, 0)
-                visit = dict(group=group, case=case, target=target, tick=game.tick, ttl=world.remaining_ticks(*TILE, 10),
-                             wallMs=time.time_ns() // 1_000_000, packets=[], walks=[], errors=[],
-                             actions=[], menus=[], checks={})
-                profile = None
-                if group == "reconnect" and case == "loss":
-                    retained_profile = temp / "loss-profile"
-                    retained_profile.mkdir()
-                    profile = retained_profile
-                elif group == "return":
-                    profile = retained_profile
-                if profile:
-                    visit["profile"] = profile.name
-                if probe is not None:
-                    profile = temp / "profile"
-                    profile.mkdir()
-                data = await capture(game, port, modulus, cache, out, visit, profile, probe=probe)
-                result = quality(data, visit)
-                info["results"][name] = result
-                print("  " + (", ".join(result["flags"]) or "Recorded"), flush=True)
-                if group == "pilot" and result["flags"]:
-                    raise RuntimeError("Review pilot before further visits")
+            await server.start()
+            yield server.game, server._server.sockets[0].getsockname()[1], int(get_modulus_hex(server.rsa_key), 16)
         finally:
             await server.stop()
+
+
+def prepare_gc():
+    gc.set_threshold(max(gc.get_threshold()[0], 100_000), *gc.get_threshold()[1:])
+
+
+async def run(cache, folder, info, temp):
+    async with local_world(cache, temp) as server:
+        await visits(*server, cache, folder, info, temp)
+
+
+async def visits(game, port, modulus, cache, folder, info, temp, *, probe=None):
+    world = game.loc_world
+    retained_profile = None
+    for index, (group, case, target) in enumerate(info["plan"], 1):
+        name = f"{index:02d}-{group}-{case}-{target}"
+        if probe is None:
+            print(f"[{index}/{len(info['plan'])}] {name}", flush=True)
+        out = folder / name
+        out.mkdir()
+        await until(lambda: not game._players)
+        # Reopen the loss account in a fresh browser after the server deletion.
+        if group != "return":
+            game.character_repository.save_dir = str(temp / name)
+        old = world._changes.get((*TILE, 2))
+        if probe is not None:
+            probe.environment["initialActors"] = dict(players=len(game._players),
+                                                      npcs=len(game.npc_world.npcs))
+            probe.environment["initialSlot"] = world.live_loc_is(*TILE, FLOWERS)
+            if old or probe.environment["initialSlot"] != (None, None):
+                raise ValueError("Expected an empty benchmark tile")
+        if old and not old.get("deleted"):
+            world.remove_loc(*TILE, old["id"], old["shape"], old["angle"])
+            await asyncio.sleep(.8)
+        if target == FIRE:
+            async with lit_fire(game, port, modulus, TILE):
+                pass
+        elif target == FLOWERS:
+            world.place_loc(*TILE, FLOWERS, 10, 0)
+        visit = dict(group=group, case=case, target=target, tick=game.tick, ttl=world.remaining_ticks(*TILE, 10),
+                     wallMs=time.time_ns() // 1_000_000, packets=[], walks=[], errors=[],
+                     actions=[], menus=[], checks={})
+        profile = None
+        if group == "reconnect" and case == "loss":
+            retained_profile = temp / "loss-profile"
+            retained_profile.mkdir()
+            profile = retained_profile
+        elif group == "return":
+            profile = retained_profile
+        if profile:
+            visit["profile"] = profile.name
+        if probe is not None:
+            if Path(game.character_repository.save_dir).exists():
+                raise ValueError("Expected a fresh account directory")
+            visit["startup"] = {}
+            profile = temp / "profile"
+            profile.mkdir()
+        data = await capture(game, port, modulus, cache, out, visit, profile, probe=probe)
+        result = quality(data, visit)
+        info["results"][name] = result
+        print("  " + (", ".join(result["flags"]) or "Recorded"), flush=True)
+        if group == "pilot" and result["flags"]:
+            raise RuntimeError("Review pilot before further visits")
 
 
 def archive(folder, info):
@@ -710,7 +721,7 @@ def main():
         if os.name == "nt" and info["gil"]:
             raise RuntimeError("Start with py -V:3.15t -m tools.scene_probe")
         print("Preparing local world. Keep the browser in front and let the probe control it.", flush=True)
-        gc.set_threshold(max(gc.get_threshold()[0], 100000), *gc.get_threshold()[1:])
+        prepare_gc()
         with browser_slot(), count_empty_handshakes(info), TemporaryDirectory(
                 prefix="scene0b-", ignore_cleanup_errors=True) as directory:
             asyncio.run(run(args.cache, folder, info, Path(directory)))

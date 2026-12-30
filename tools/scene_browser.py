@@ -137,6 +137,10 @@ class Page:
             for (const name of ['blur','focus','visibilitychange'])
                 addEventListener(name, () => focusLog.push([performance.now(),name,document.hidden,document.hasFocus()]));
         """)
+        if "startup" in self.record:
+            # B1 login may otherwise race the 100 ms title music timer.
+            await self.call("Page.addScriptToEvaluateOnNewDocument",
+                            source="localStorage.setItem('osrs.titleMusicDisabled', 'true')")
         await self.call("Page.navigate", url="http://localhost:8080/")
         await self.call("Page.bringToFront")
         await self.wait("document.querySelector('#play')?.getClientRects().length", 90)
@@ -148,6 +152,11 @@ class Page:
         await self.wait("window.ev?.some(e=>e[1]==='draw')", 90)
 
     async def submit_login(self):
+        if "startup" in self.record:
+            muted = await self.evaluate("document.querySelector('#title-mute')?.getAttribute('aria-pressed') === 'true'")
+            self.record["startup"].setdefault("titleMuted", []).append(muted)
+            if not muted:
+                raise ValueError("B1 title music setting did not take effect")
         await self.evaluate("""(() => {
             document.querySelector('#play').click();
             document.querySelector('#username').value = 'scene trial';
@@ -176,6 +185,7 @@ async def browser(record, profile=None):
                 "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--window-size=1160,820"]
         if os.name != "nt":
             args.extend(["--headless", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        started = time.monotonic()
         process = await asyncio.create_subprocess_exec(str(executable()), *args, "about:blank",
                                                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         try:
@@ -190,6 +200,10 @@ async def browser(record, profile=None):
                     await asyncio.sleep(.1)
             async with connect(f"ws://127.0.0.1:{int(lines[0])}{lines[1]}", proxy=None,
                                max_size=32 << 20, ping_interval=None, close_timeout=2) as socket:
+                if "startup" in record:
+                    elapsed = round((time.monotonic() - started) * 1000, 1)
+                    record["startup"]["devToolsMs"] = elapsed
+                    print(f"  Browser connected in {elapsed / 1000:.2f}s. Running edit and reconnect.", flush=True)
                 page = Page(socket, record)
                 try:
                     await page.login()

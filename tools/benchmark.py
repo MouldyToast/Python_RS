@@ -1,8 +1,9 @@
-"""Reproduce the healthy edit control in isolated Git exports or replay a B1 ZIP."""
+"""Run the healthy edit control on a verified checkout or replay a B1 ZIP."""
 
 import argparse
+import asyncio
 from datetime import datetime, timezone
-from hashlib import file_digest, sha1, sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -10,11 +11,11 @@ import shutil
 import socket
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from time import monotonic
+from unittest.mock import patch
 import zipfile
 
-from tools.benchmark_evidence import CACHE_DIGEST, FIXED, RETRY, PLAN, TREE_DIGEST, pack, replay
+from tools.benchmark_evidence import CACHE_DIGEST, FIXED, RETRY, PLAN, TREE_DIGEST, blob_id, pack, replay
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ("api", "content", "engine", "web", "net", "data", "config.py", "main.py",
@@ -26,18 +27,16 @@ DRIVER = ("browser_probe.py", "tests/__init__.py", "tests/test_web_welcome_login
           "tools/benchmark_capture.py", "tools/benchmark_evidence.py", "tools/benchmark.py")
 
 
-def blob_id(data):
-    return sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
-
-
 def git(*args):
-    return subprocess.check_output(["git", "-c", "core.autocrlf=false", *args], cwd=ROOT)
+    return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
-def inventory(revision):
+def inventory(revision, *, paths=False):
     tree = git("ls-tree", "-r", "-z", revision, "--", *RUNTIME)
     if sha256(tree).hexdigest() != TREE_DIGEST:
         raise ValueError("Runtime tree differs from the checked-in B1 recipe")
+    if not paths:
+        return
     files = {}
     for row in tree.rstrip(b"\0").split(b"\0"):
         header, path = row.split(b"\t", 1)
@@ -45,63 +44,27 @@ def inventory(revision):
     return files
 
 
-def export(root, revision, files, driver):
-    """Only the pinned source roots and the frozen driver enter the child."""
-    archive = root / "source.zip"
-    git("archive", "--format=zip", "-0", "-o", str(archive), revision, "--", *RUNTIME)
-    with zipfile.ZipFile(archive) as bundle:
-        if {p for p in bundle.namelist() if not p.endswith("/")} != files.keys():
-            raise ValueError("Unexpected runtime export members")
-        for name, blob in files.items():
-            data = bundle.read(name)
-            if blob_id(data) != blob:
-                raise ValueError(f"Export differs from Git at {name}")
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-    archive.unlink()
-    for name, data in driver.items():
-        path = root / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_bytes(data)
+def check_checkout(head):
+    # Honour normal Git line endings. Reject hidden index changes and additional game inputs.
+    if git("rev-parse", "HEAD").decode().strip() != head:
+        raise ValueError("Checkout changed during capture")
+    if git("status", "--porcelain", "-uno", "--", *RUNTIME):
+        raise ValueError("B1 requires clean runtime files. Preserve local edits before retrying.")
+    if any(not row.startswith(b"H ") for row in git("ls-files", "-v", "-z", "--", *RUNTIME).split(b"\0") if row):
+        raise ValueError("Cannot verify skipped or assume-unchanged runtime files")
+    extra = git("ls-files", "--others", "-z", "--exclude=__pycache__/", "--exclude=data/cache/",
+                "--exclude=data/ge_prices.json", "--exclude=data/osrs-dumps/.dumps_cache.pkl", "--", *RUNTIME)
+    if extra:
+        name = os.fsdecode(extra.partition(b"\0")[0])
+        raise ValueError(f"Unexpected runtime file {name}")
 
 
-def launch(root, out, cache, revision, case):
-    env = os.environ.copy()
-    for key in ("DATA_DIR", "OSRS_DUMPS_PATH", "COMBAT_DATA_PATH", "MULTIWAY_JSON_PATH",
-                "NPC_SPAWNS_PATH", "PYTHON_RS_WORLD_WORKERS", "GIT_DIR", "GIT_WORK_TREE"):
-        env.pop(key, None)
-    env.update(OSRS_CACHE_2796=str(cache), PYTHON_RS_TEST_CACHE=str(cache))
-    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
-               else {"start_new_session": True})
-    # No inherited PYTHONPATH. The parent owns Ctrl+C and waits for normal teardown.
-    args = [sys.executable, "-E", "-B", "-m", "tools.benchmark_capture", str(out), revision, case]
-    with subprocess.Popen(args, cwd=root, env=env, **options) as child:
-        try:
-            # Poll in short intervals so the Windows console can deliver Ctrl+C.
-            deadline = monotonic() + 600
-            while child.poll() is None:
-                if monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(args, 600)
-                try:
-                    child.wait(timeout=.25)
-                except subprocess.TimeoutExpired:
-                    continue
-            if child.returncode:
-                raise RuntimeError("Visit process failed")
-        except (KeyboardInterrupt, subprocess.TimeoutExpired):
-            (out / "stop").touch()
-            try:
-                child.wait(timeout=90)
-            except subprocess.TimeoutExpired:
-                # Only this visit owns the new process group and browser profile.
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)], check=True)
-                else:
-                    import signal
-                    os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
-            raise
+def driver_files():
+    return {p: (ROOT / p).read_bytes().replace(b"\r\n", b"\n") for p in DRIVER}
+
+
+def driver_hashes(driver):
+    return {p: sha256(data).hexdigest() for p, data in driver.items()}
 
 
 def preflight(cache, manifest):
@@ -114,8 +77,9 @@ def preflight(cache, manifest):
     if not os.access(browser, os.X_OK):
         raise ValueError("Browser executable is inaccessible")
     manifest["browser"] = browser.name
-    with socket.socket() as check:
-        check.bind(("127.0.0.1", 8080))
+    # Match the browser listener when a prior loopback connection is in TIME_WAIT.
+    with socket.create_server(("127.0.0.1", 8080)):
+        pass
     if shutil.disk_usage(ROOT).free < 512 << 20:
         raise ValueError("Free at least 512 MiB for B1 results")
     validate_cache_directory(cache)
@@ -129,55 +93,63 @@ def preflight(cache, manifest):
     if fingerprint != CACHE_DIGEST:
         raise ValueError("Packed cache differs from the fixed 2796 input")
     manifest["cache"] = fingerprint
-    files = inventory(FIXED)
-    inventory(RETRY)
-    driver = {p: (ROOT / p).read_bytes().replace(b"\r\n", b"\n") for p in DRIVER}
     head = git("rev-parse", "HEAD").decode().strip()
+    for pin in (FIXED, RETRY):
+        inventory(pin)
+    files = inventory(head, paths=True)
+    check_checkout(head)
+    driver = driver_files()
     tracked = git("ls-tree", "-r", head, "--", *DRIVER).decode().splitlines()
     expected = {row.split("\t")[1]: row.split()[2] for row in tracked}
     modified = [p for p, data in driver.items() if blob_id(data) != expected.get(p)]
     manifest["driver"] = dict(head=head, modified=modified,
-                              files={p: sha256(data).hexdigest() for p, data in driver.items()})
+                              files=driver_hashes(driver))
     if modified:
         print("Local driver preview. Modified inputs:", ", ".join(modified), flush=True)
-    return files, driver
+    return files
 
 
 def run(cache):
+    # Keep ignored local caches and launcher overrides out of the measured inputs.
+    with patch.dict(os.environ), patch.object(sys, "dont_write_bytecode", True):
+        for key in ("DATA_DIR", "OSRS_DUMPS_PATH", "COMBAT_DATA_PATH", "MULTIWAY_JSON_PATH",
+                    "NPC_SPAWNS_PATH", "PYTHON_RS_WORLD_WORKERS", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            os.environ.pop(key, None)
+        return run_checked(cache)
+
+
+def run_checked(cache):
     from config import LOGS_DIR, default_cache_dir
     from tools.verify import browser_slot
 
     cache = Path(cache or os.environ.get("OSRS_CACHE_2796") or default_cache_dir()).expanduser().resolve()
     folder = LOGS_DIR / ("benchmark-B1-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
     folder.mkdir(parents=True)
-    manifest = dict(schema=1, recipe="healthy-edit-v1", created=datetime.now(timezone.utc).isoformat(),
+    manifest = dict(schema=2, recipe="healthy-edit-v1", created=datetime.now(timezone.utc).isoformat(),
                     mode="Edge" if os.name == "nt" else "software", runtime=TREE_DIGEST,
-                    visits=[dict(commit=sha, case=case, status="pending") for sha, case in PLAN])
+                    lifecycle="shared-world", visits=[dict(reference=sha, case=case, status="pending")
+                                                      for sha, case in PLAN])
     phase = "preflight"
-    current = None
     try:
-        with browser_slot():
-            files, driver = preflight(cache, manifest)
-            print("B1 healthy edit. Keep the browser focused. No performance verdict.", flush=True)
-            for index, current in enumerate(manifest["visits"], 1):
-                revision, case = current["commit"], current["case"]
-                print(f"Visit {index}/{len(PLAN)} {revision[:8]} {case}", flush=True)
-                out = folder / str(index)
-                out.mkdir()
-                phase = "export"
-                with TemporaryDirectory(prefix="b1-") as work:
-                    root = Path(work)
-                    if shutil.disk_usage(root).free < 512 << 20:
-                        raise ValueError("Free at least 512 MiB for temporary exports")
-                    export(root, revision, files, driver)
-                    phase = "capture"
-                    launch(root, out, cache, revision, case)
-                    phase = "cleanup"
-                current["status"] = "recorded"
-                current = None
+        with browser_slot(), patch.object(sys, "pycache_prefix", str(folder / "unused")):
+            started = monotonic()
+            print("Checking cache 2796, both reference trees and this checkout...", flush=True)
+            files = preflight(cache, manifest)
+            manifest["preflightMs"] = round((monotonic() - started) * 1000, 1)
+            print(f"Verified in {manifest['preflightMs']/1000:.2f}s. Preparing one world for four visits.",
+                  flush=True)
+            phase = "startup"
+            from tools.benchmark_capture import capture
+            asyncio.run(capture(cache, folder, manifest, files, started))
+            phase = "checkout"
+            check_checkout(manifest["driver"]["head"])
+            if driver_hashes(driver_files()) != manifest["driver"]["files"]:
+                raise ValueError("Driver changed during capture")
     except (KeyboardInterrupt, Exception) as exc:
-        if current is not None:
-            current["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+        for item in manifest["visits"]:
+            if item["status"] == "running":
+                phase = "capture"
+                item["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
         manifest["failure"] = {"phase": phase, "type": type(exc).__name__}
         print(f"B1 {phase} stopped ({type(exc).__name__}) {exc}", flush=True)
     path = pack(folder, manifest)

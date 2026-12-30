@@ -112,54 +112,64 @@ the forced start nor a driver wait substitutes for packet receipt.
 The [runner](../../tools/benchmark.py) implements the
 [healthy edit control](#healthy-edit-control-v1). Use the
 [owner commands](../../README.md#b1-reproducible-edit-capture).
-Each visit runs once in the following order. The recipe selects commits
-by full SHA. None of the four slots is a candidate performance trial.
+The four slots run in order on **one verified checkout and one world**.
+The two historical SHAs are source references. Their production inputs
+are identical. `driver.head` and each browser's `environment.commit`
+identify the actual checkout. Keep these correlated visits separate
+from independent process trials and from earlier B1 exports.
 
-| Slot | Runtime | Initial delivery |
+| Slot | Reference | Initial delivery |
 |---|---|---|
 | 1 and 2 | F, `6b8bca7e` | Observe the actual callback with no attachment wait or replay |
-| 3 | Healthy retry, `75aa1b2d` | Same natural path under the common driver |
-| 4 | Healthy retry, `75aa1b2d` | Original healthy diagnostic intervention, deliver after attachment |
+| 3 | Healthy retry, `75aa1b2d` | Same natural path |
+| 4 | Healthy retry, `75aa1b2d` | Original intervention, deliver after attachment |
 
-Preflight verifies the installed browser, interpreter on Windows, local
-port, disk, cache reference tables, packed data and index hashes and the
-two Git runtime inventories. Cache selection prefers the explicit path,
-then `OSRS_CACHE_2796`, then normal project discovery. No cache download.
-The runtime digest covers the recursive NUL-delimited Git tree listing
-for the selected code and data paths. Each extracted blob is checked
-against its Git ID. Exports omit owner profiles, saves and diagnostic
-sources. The driver takes one LF-normalised snapshot of the listed
-tools, collector and welcome fixture from the launching checkout and
-records the HEAD, individual hashes and local differences. Modified
-drivers are identified as previews.
+Preflight verifies the browser, Windows interpreter, port, disk, cache
+reference tables and packed data and index hashes. Cache selection uses
+the explicit path, then `OSRS_CACHE_2796`, then project discovery.
+The pinned digest covers the recursive NUL-delimited Git tree listing
+for the selected code and data roots at both references and HEAD.
+Before and after capture check HEAD, staged and unstaged runtime changes,
+hidden index entries, extra runtime files and driver hashes. Fail on
+a different runtime. Never change the checkout. Mark local driver
+differences as previews. Record project imports, check each original
+JavaScript response against its pinned blob with LF line endings and
+retain raw and instrumented hashes. The served hash uses a fixed marker
+for the random collector path.
 
-The parent holds the [shared browser lock](../../tools/verify.py).
-Each [child](../../tools/benchmark_capture.py) starts from its own export
-with an isolated server, key, price file, character and browser profile.
-It removes inherited data and worker overrides and uses the normal web
-GC threshold change after server startup. The same tab and world survive
-only within a visit. Before placement, record the server player and NPC
-counts and check the empty slot at the [packed fixture](../evidence/webgl-controls.md#fixture-identities).
-The child records project-relative imports and checks
-raw JavaScript responses against the export before diagnostic hooks.
-Served hashes replace the per-process collector path with a fixed marker.
-The [scene driver](../../tools/scene_probe.py) records the visible choice,
-packet range and position for each walk. The parent waits for shutdown
-before removing the temporary tree and starting another visit.
+Under the [browser lock](../../tools/verify.py), [B1](../../tools/benchmark_capture.py)
+shares the [scene probe's](../../tools/scene_probe.py) local server,
+pre-start GC policy and visit driver. The WebGL launcher raises the
+threshold after startup. B1 measures no production startup endpoint.
+Ignore data and worker overrides and bypass the owner's parsed dumps
+cache. Scope the key and price file to this run. Give each visit its
+own empty save directory and browser profile. In these profiles alone
+set the [title preference](../../web/game/login/LoginState.js) to muted.
+Otherwise login submission can race the client's 100 ms title timer.
+Check the mute button at both logins and flag any audio worklet request.
+Preserve the profile and account across logout and reconnect.
+Then wait for the player to leave and remove
+the visit directory. Record world ticks, actor counts and the
+[fixture](../evidence/webgl-controls.md#fixture-identities) before
+placement. Require zero static collision, no revert or visual overlay
+and an empty slot. After the second walk require the exact deletion of
+1187, no players and restored collision. Remove only this deletion marker.
+Unexpected state stops the schedule. NPC movement, caches, GC history
+and world time continue. Use independent worlds for cold-start or
+independent performance trials.
 
-The [offline reader](../../tools/benchmark_evidence.py) uses only the
-standard library. It reads ZIP members directly and never runs archived
-code. The manifest records the recipe, driver, ordered slots, failure
-phase and SHA-256 of each payload. Compare the separately printed ZIP
-digest before and after transfer. Each recorded slot carries the visit
-observations, source and import record, full browser report, frame window
-and selected stills. Replay checks the schedule and identities, display
-settings, starting population, imports, served routes, screenshot headers,
-publication sequence, explicit menu actions, fresh walks,
-server positions and worker rebound. It preserves collector flags.
-Missing or inconsistent evidence cannot yield a complete result.
-Pending slots and failures stay visible. A nonzero exit indicates an
-incomplete, flagged or unreadable run.
+Schema 2 records `shared-world`, ordered references, failures and payload
+hashes. `preflightMs` and `worldReadyMs` both start after lock acquisition.
+Per-visit `startup.devToolsMs` runs from browser process launch to the
+DevTools connection. It excludes login and rendering. These durations
+diagnose setup only. The [offline reader](../../tools/benchmark_evidence.py)
+also reads the original schema 1 per-process exports. It uses only the
+standard library, reads inert members and checks identities, settings,
+frame counts, screenshot headers, publication order, walks, positions and worker
+rebound. For shared worlds also verify the reset observations, GC policy
+and ordered tick ranges. Compare the printed ZIP digest across transfers.
+Incomplete, flagged and invalid runs return nonzero. Review partial
+captures separately.
 
 B1 checks repeatability of the control. Existing hooks still perturb
 execution. The eligible draw is a proxy and lacks a verified end-of-frame
