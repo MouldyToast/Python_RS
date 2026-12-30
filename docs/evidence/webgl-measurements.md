@@ -1,8 +1,280 @@
 # WebGL scene and player measurements
 
-These controls predate the [scene plan](../plans/webgl-scene.md#matched-windows-measurements).
+The historical controls below predate the [scene plan](../plans/webgl-scene.md#matched-windows-measurements).
 Use [house comparisons](houses-and-instances.md), [server probes](server-startup.md)
 and [minimap experiments](minimap-raster.md) for the independent workloads.
+
+## Ordinary edit admission
+
+**Stage 0B · 30 December 2026 · partial software evidence**
+
+A single edit delivered immediately before manager attachment produced
+two installations of the same placement revision. Delivering it just
+after attachment produced one. Both orders reached the expected tile
+state in these visits. The first install can be replaced before the
+first eligible draw. Counting installs as presented frames would give
+the wrong answer.
+
+### Controls and source comparison
+
+- [Python_RS](https://github.com/MouldyToast/Python_RS/tree/5086c1ea5c096c1a22aaa4fac718792845589f50)
+  `5086c1ea5c096c1a22aaa4fac718792845589f50` is three commits and nine
+  documentation paths beyond [0A](webgl-controls.md#fixed-inputs).
+  The local runtime at `65fdf06e7f6d7609dd8452edb99ac9525745f6e3`
+  has the same production and test files. The web tree remains
+  `75f9cc150197320cc7c51dc8eed04fa4c38ae27e`. Rechecked the supplied
+  r243, injected JAR, GPU 1.13.10 and cache 2796 identities against 0A,
+  the bundle verifier, GPU checksums and packed controls.
+- [TSPS main](https://github.com/RSPSApp/tsps/tree/b27c2a98e54bced27630afde365859e2ee26f30b/client)
+  `b27c2a98e54bced27630afde365859e2ee26f30b` is 164 commits beyond
+  the 0A pin. The comparison caps at 300 files. Checked the relevant
+  `OsrsClient.ts` and `inboundWorld.ts` handlers directly and compared
+  the placement, loading, upload, scene, manager and worker sources in
+  [A–C](../reference/webgl-scene.md#source-traces). TSPS checks residency
+  with a manager, restarts discarded prepared work and groups by map ID.
+  Its pinned edit scheduling does not settle Python_RS pre-attachment order.
+- Checked named mappings, direct callers, null-only exclusions and
+  injected bytecode. In `Client.processServerPackets` (`client.jz(Ldo;B)Z`),
+  add 4 and delete 15 reach `Client.processZoneOperation` (`ff.dy(Ljc;B)V`)
+  at bytecode offsets 16648 and 5429 respectively. The pending spawn
+  uses plane, tile and layer 2 for shape 10. After model readiness,
+  `WorldView.addPendingSpawnToScene` (`no.ej`) selects
+  `ObjectComposition.getModel` (`oa.aq`, call at 1956) or constructs
+  `DynamicObject` (`dc`, 2003) before `Scene.addGameObject` (`eu.bf`, 2036).
+  This live path need not repeat clean scene lighting before bridge linking.
+  Browser suppression before lighting and another lighting pass on additions
+  make a whole browser rebuild only one of the two required comparisons.
+- `Scene.addGameObjectInternal` (`eu.bg`) and `Scene.removeGameObject`
+  (`eu.bu(Lfp;)V`) invalidate zones at 987 and 199. The enabled GPU plugin
+  coalesces dirty 8×8 zones and frees, maps, uploads and unmaps on rebuild
+  after the client tick. Active `DynamicObject.getModelZbuf` (`dc.ls()Lfq;`)
+  can return null at 10. Include dynamic drawing alongside static upload
+  for fire. This is a source expectation. No live RuneLite GPU capture ran.
+
+### Reproduction and observations
+
+Use isolated saves, a local cache-backed server, the welcome login harness
+and fresh Chromium contexts. Use the root world and target
+(3222,3218,0), square 12850, local (22,18), full zone origin (3216,3216).
+Set a layer-2 edit before login. Decode the real replay as usual, including
+op flags 31. For the controlled orders wait up to 300 × 10 ms at scene
+startup for the replay and defer only the first matching
+renderer add callback in `OsrsClient.onLocAddChange` until immediately
+before or after [setMapManager](../../web/render/WebGLOsrsRenderer.js)
+in [scene.js](../../web/scene.js). The target packets decoded before
+attachment in the controlled runs. Do not infer the natural frequency of either order.
+
+The scratch HTTP response probes recorded page time, slot contents,
+placement revision, reload version, group, batch, worker ordinal and message,
+reply, validity, discard, preparation, tagging, installation after
+`MapManager.addMap` and changes at the following scene draw marker.
+Require a ready, unmasked, visible target outside the hold path. A marker
+deduplicated by revision, version and fire frame cannot distinguish two
+identical publications. Check the displayed scene and pick independently.
+
+Linux, CPython 3.12.16, Node 24.24.0, headless Chromium 149.0.7827.0,
+ANGLE Vulkan SwiftShader WebGL2, 1000×640, smoothing off, multi-draw
+available. In the first run Auto gave effective distance/LOD 20/20,
+two workers and requested MSAA 0. Visit order was flowerbed before,
+flowerbed after, fire before, fire after. First login and returning visits
+differ, including actors and Welcome. These are functional observations.
+
+| Auto visit | First stream, tagged batch, stream retry on worker 1 | Install times → first eligible draw, page ms | Later messages in revision order |
+|---|---|---|---|
+| 2732 before | 16, 52, 53 | 6507, 7245 → 7752 | 238, 242, 244, 247 |
+| 2732 after | 15 only | 6154 → 7408 | 216, 230, 231, 234 |
+| 5249 before | 15, 50, 53 | 7268, 7994 → 9226 | Left before expiry |
+| 5249 after | 15 only | 5166 → 6840 | 404 at expiry |
+
+Each before visit scheduled one 25 ms flush. In
+[scheduleLocReload](../../web/render/render/locs2.js) the closure captured
+an absent manager. At flush the batch callback was attached but the
+closure still cleared the group. The first stream had captured that
+group. Its worker reply arrived, failed the group check in
+[buildMap](../../web/render/render/streaming2.js) and was discarded
+without a worker abort. Grid refresh retried. The sorted, tagged batch
+bypassed ordinary preparation and installed first. The stream retry
+then installed after six preparation visits. Both had revision/version
+1/1 and 24 selector reads. After attachment an absent, unprepared
+square instead relied on its initial stream. No flush ran for that add.
+
+**Flowerbed.** Each Auto flowerbed visit began with `61 80 ac 0a 62 28`. Repeating
+that add caused no new revision or load. Replacement 1187
+(`61 80 a3 04 62 2a`), delete (`2a 9e`), re-add 2732 and delete
+(`28 9e`) produced revisions 2–5. Each installed once through the
+resident loc path with a following eligible draw. IDs and packed type/rotation
+were 2732/10 → 1187/138 → empty → 2732/10 → empty. Collision at the
+sampled tile remained zero. The visible flowerbed had no loc hit.
+Packed 2/6 file 2732 starts with opcode 19 set to zero and supplies
+no name or actions. This agrees with the interaction filter. Replacement
+1187 returned a ray hit and the displayed menu offered Examine Flower.
+
+**Fire.** A separate local native protocol session used logs 1511 on
+tinderbox 590 through inventory interface 149, slots 0 and 1. At tick 93
+the previous flowerbed was already deleted and the occupied tile had 0x80000
+(NPC blocking only). At 102 the log was consumed, the tool remained and
+5249 had 200 ticks left. The igniter disconnected. Both observer logins
+replayed `61 80 81 14 62 29`, type/rotation 74, without a separate loc
+animation packet. All five frame indices occurred in each visit. Both
+ray hits identified 5249 and both menus showed Examine Fire. Tick 302
+delivered `29 9e`. Revision 2 installed empty at 101488 ms and drew at
+101558. One ground item 592 was due to despawn at tick 502 and absent
+when checked at 503. This exercises the server producer and browser
+observer, separately from a native graphics comparison.
+
+For each of these four initial edits, the probe moved the observer to (3220,3218),
+checked the scene, scanned `tileAt` and left-clicked (545,300). All four
+sent the intended walk and reached (3222,3218) on the server. These were
+settled interactions. They do not identify the first interactive frame.
+
+### High and interruption controls
+
+On a second server the browser requested High, distance 25 and a
+240 FPS cap. Observed settings included DPR 1,
+974×640 initial drawing buffer, MSAA 4, effective distance/LOD 25/23
+and three workers. The target used worker 2 (one-based). Every controlled
+before visit again discarded the initial stream, then installed the batch
+and the retry. The old square reached the replacement release callback.
+This time the first eligible draw preceded the second install.
+
+| Visit in order | Messages | Install frames | First eligible draw frame | NPC type counts per dispatch |
+|---|---|---|---|---|
+| Fire before | 10, 48, 51 | 265, 290 | 281 | 14, 0, 14 |
+| Fire after | 10 | 172 | 206 | 14 |
+| Flowerbed before | 10, 49, 50 | 251, 275 | 266 | 13, 0, 14 |
+| Flowerbed after | 9 | 228 | 243 | 13 |
+
+SHA-256 matched across all three installed products for each ID on the
+four `nativeScenery` arrays below. Prefixes identify the comparisons.
+These are CPU inputs to publication. The before jobs had pending-change
+flags true, true, false and 0, 0, 17 loaded texture IDs. Identical
+scenery does not imply identical complete jobs, actor readiness, fire
+phase or GPU output. The second server lit the fire at tick 12. After
+replacement by the flowerbed at 78, the server still had 2732 and no
+ashes at 213, past the original deadline of 212.
+
+| ID | Vertices | Indices | Face bias | Model texture data |
+|---|---|---|---|---|
+| 5249 | `c97c567afeacba6a` | `577cd3ba3acb9742` | `c56350eb19bd3408` | `f7e6342d58c5d553` |
+| 2732 | `945a046f733d22dd` | `d1fc92bd945f5447` | `72a2b1d26f6807dd` | `f0f3a90842eeb3ae` |
+
+The next visits varied when a **synthetic** 1187 replacement entered
+`OsrsClient.onLocAddChange`. Keep these separate from server packets.
+
+| Arrival | Observed ownership and result |
+|---|---|
+| 25 ms timer after initial 2732 send | Message 10 returned obsolete. Only 49 installed 1187 at 2/2, frame 210, eligible draw 225. |
+| Microtask during first preparation | Message 10 had five pending buffers at discard. Only 48 installed 1187 at 2/2, frame 219, eligible draw 240. The disposal call path is known. Actual GPU reclamation is unmeasured. |
+| Ungated login, then two changes in one turn | The real replay arrived **after** attachment and the revision-0 send. Discarding 8 and installing 48 at revision 1 was necessary. Resident 1187 then 2732 coalesced to message 140, revision 3 only. |
+| Same resident reversal 80 ms apart | Revision 4 sent 143. The successor aborted it and the cancelled reply was acknowledged. Message 144 installed revision 5, frame 413, eligible draw 414. |
+| Controlled failure 75 ms after requesting 1187 | Dispatched an error event to the target worker during message 146. Revision 6 failed, its identical replay made no request and the revision-7 delete failed before send. Both active and batch maps drained to zero. Installed revision 5 still contained 2732. NPC pose warnings also occurred. |
+
+[The pool](../../web/game/worker/RenderDataWorkerPool.js) terminates the
+worker and rejects outstanding requests. Its descriptor keeps the failure.
+The next pinned request rejects immediately. Clearing the current group
+and ending the batch in `queueLoadMap` cannot bring the resident index
+up to date. This fault was injected. Its occurrence rate in play is unknown.
+
+### Interaction and server replay under High
+
+Both controlled High flowerbed walks and the after-attachment fire walk succeeded.
+The before-attachment fire gave a ray hit and Examine Fire, but the
+subsequent ground click sent no walk and the observer stayed at (3220,3218).
+The hover choice at that click is unknown. In a fresh repeat both fire
+walks succeeded with Walk here verified over the requested tile. Sampling
+the actual overlay separated the Examine target from the ground tile
+behind the fire. Adding an install serial to the draw marker showed first
+and second installs at frames 362 and 389, with eligible draws at 11498
+and 12928 page ms respectively. The missed walk remains unexplained.
+
+On a fresh server after attachment, a native log-on-fire action
+from (3221,3218) used `oploct` with inventory slot 0. At tick 50, delete
+`29 9e` and add `61 80 07 c3 62 29` arrived together. Campfire 49927
+had 102 ticks left. Revisions 2 and 3 coalesced into message 166.
+Frame 478 installed 3/3 and 479 drew it. Raycast and menu identified
+Forester's Campfire with Tend-to, Check, Rest and Examine. Message 177
+then installed a server replacement of 2732 at revision 4.
+
+The probe repeated the controlled worker error on **server-sent** edits.
+After the 1187 add dispatched message 181, the probe terminated its worker through
+the error callback. Replaying the packet did not reschedule. At tick 70
+the server and desired placement agreed on 1187 but the resident index
+still held 2732 at 4/4. The screenshot showed the blue flowerbed and a
+loading message. The 1187 ray test returned no point. Following deletion,
+the server had removed 1187. At tick 75 the renderer wanted revision 6
+and the installed square still held revision 4. No active or pending reload batch remained. This
+establishes stale residency during the observation window. It does not
+establish that the stale view was interactive or how long it persisted.
+
+### Clean reconstruction
+
+Using the packed cache endpoint and `renderDataWorker.load("map", …)`,
+the loader probe used all four planes, level 0, fixed neighbours,
+smoothing off, no NPC models,
+128×128 textures and one-based texture layers as in
+[initTextures](../../web/render/render/textures/setup.js). It ran with
+empty selectors and again with the repeat fire visit's scenery variables.
+Each sequence started with a cold loc-only load. Each partial result
+was compared with a whole build after resetting worker state.
+Node had no IndexedDB. The inputs were empty, unchanged, 2732,
+duplicate, 1187, 5249, a 5249 removal override and restored empty input.
+These are isolated loader inputs, independent of server history.
+
+All 16 comparisons matched the four scenery arrays, ranges, animation
+tracks, tile loc offsets, IDs, rotations, collision data and minimap icons.
+The two fixture hashes also matched High in both orders. Fire track 475
+had five 120 ms frames and loop start 0. The deletion reported an
+unmatched removal against the empty base. Restored whole output matched
+blank across the compared fields. Loc-only returned four minimap scenery
+layers versus one for the whole build, as selected by `loadMinimapData`.
+The shared floor 0 layer matched with the live selectors.
+
+**Item support differs away from the edit.** In all eight live-selector
+comparisons, plane 1 at local (9,17), (9,18), (13,16) had whole heights
+128, 128, 144 versus loc-only 0, 0, 0. A separate browser visit verified
+that these installed values fell to zero after replacing the ground-floor
+flowerbed with 1187 and stayed zero after deletion. IDs 6910, 375 and
+5618 remained indexed. Their packed types support items, have Open and
+no sequence. [isDoorLocType](../../web/render/loc/SceneLocs.js) includes
+them. [extractSceneModels](../../web/render/loader/SdMapDataLoader.js)
+starts new height arrays and skips that group on loc-only work.
+[refreshLocSceneMetadata](../../web/render/WebGLMapSquare.js) replaces
+the height arrays even while door geometry stays resident. Ground-item
+drawing in `scene.js` adds the sampled height divided by 128. The control
+tile itself remained zero. A visible change to an item placed on the
+upstairs furniture has yet to be tested.
+
+### Evidence limits and decision
+
+The separate capture archive `Python_RS-WebGL-0B-software-traces-5086c1ea.zip`
+(SHA-256 `3cf6a6f105d16d7d17a13a20b14747b96ddb228ab60c22305e75d15572eb016c`)
+contains the event key, 15 page traces, selected packet and interaction
+observations, loader comparisons, stills and checksums. The repeat-after
+page trace ends at its early snapshot. The walk was logged separately
+before a driver error. Conversion ran again on its own server. Across
+saved event arrays, 46 target sends reconcile to 44 replies and the two
+intentional terminations. This does not bound losses outside the probes.
+Stills, hooks, retained inputs and hashing affect timing. No overhead
+control, hardware frame timing or reliable cost estimate is available.
+
+Focused `python -m tools.verify` covered the A/B and C/F test files in
+[verification](../plans/webgl-scene.md#verification-and-acceptance) plus
+step-away, world delivery, private areas, scenery animation, instance
+terrain, raycasting and player corners. All 83 Python and 187 Node tests
+passed without skips. No full implementation suite or stock four-login
+run is claimed. The temporary probes changed no project files.
+
+**Inconclusive for 0B.** Retain all production paths. Repeat both
+attachment orders under the [matched Windows protocol](../plans/webgl-scene.md#matched-windows-measurements),
+including A/A, five or more alternating pairs per condition, native
+RSProx and separate GC controls. Link install serials, actor readiness,
+presented frames, active picks and successful actions. Check the missed
+walk, upstairs ground items, worker loss and recovery through travel and
+relogin. Finish paving, paired doors and gates both ways, mixed batches,
+tree and rock depletion, respawn and travel during reversal. Include
+floor, minimap, animation, collision, projectile and next-frame picks
+throughout. Preserve the independent instance, deck, far-only, export
+and minimap-only paths. No 0C attribution or hardware acceptance.
 
 ## Historical evidence
 

@@ -1,21 +1,21 @@
 # Python_RS WebGL scene architecture and performance plan
 
-**30 December 2026 · rev243_pure_python · Stage 0 · Reference controls complete · Baselines open**
+**30 December 2026 · rev243_pure_python · Stage 0 · 0A complete · 0B partial**
 
 Build a browser-native version of the RuneLite revision 243 client and its enabled GPU renderer. Preserve their existing optimisations, processing order and ownership wherever WebGL permits. Judge success by **time to the first correct interactive frame**, sustained rendering cost, frame pacing and bounded resources across repeated edits, travel and login.
 
-**Next action — [Stage 0B](#stage-0), ordinary edit admission and publication.**
-Start with [WebGLOsrsRenderer.setMapManager](../../web/render/WebGLOsrsRenderer.js)
-and the [0A controls and coverage limits](../evidence/webgl-controls.md).
-Refresh both heads and compare with the fixed inputs. Trace A–C from the
-server packet through placement, the 25 ms flush, worker attempt, upload,
-installation and following draw. Compare the [flowerbed and real fire](#ordinary-edit-controls)
-immediately before and after attachment against native live mutation and
-clean reconstruction. Separate newer revisions from duplicate work.
-Grid draw markers alone cannot establish per-edit output or a successful
-click. Record and verify the 0B evidence before attributing costs in 0C.
-Follow the [checkpoint contract](#checkpoint-contract) before continuing.
-Stage 0 permits no production edits.
+**Next action — resume [0B](#stage-0) with matched Windows captures.**
+Refresh both heads against [0A](../evidence/webgl-controls.md). Start at
+[WebGLOsrsRenderer.setMapManager](../../web/render/WebGLOsrsRenderer.js)
+and repeat the [ordinary edit controls](#ordinary-edit-controls) in both
+attachment orders. Carry a unique install ID through A–C, presentation,
+the active menu or walk target and server acknowledgement. Compare with
+native live mutation and clean reconstruction. Recheck the missed walk,
+stale residency after worker loss and upstairs item heights against the
+[software evidence and remaining checks](../evidence/webgl-measurements.md#ordinary-edit-admission).
+Keep 0B open until the full matrix and matched comparisons are verified.
+Follow the [checkpoint contract](#checkpoint-contract) before attributing
+costs in 0C. Stage 0 permits no production edits.
 
 [Instance Stage 3](../evidence/houses-and-instances.md) remains accepted and
 closed. Keep [52d0d375](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
@@ -119,7 +119,7 @@ Investigation only. No production changes or retirement. For each measurement ke
 | ID · trace | Requires | Work and fixtures | Stop with |
 |---|---|---|---|
 | 0A · A–G · Complete | Instance Stage 3 accepted | [Reference controls](../evidence/webgl-controls.md) fix branch, archive, client, GPU, storage, worker and probe identities. Packed CRCs and resolver checks distinguish the reader and configuration gaps. | Evidence only. Existing owners and fallbacks retained. No timed baseline or retirement. |
-| 0B · A B C | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Establish whether duplicate work or stale output reproduces. |
+| 0B · A B C · Partial | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Same-revision installs and stale residency reproduced in software. Verify presentation, interaction, recovery and remaining fixtures on matched controls. |
 | 0C · B C F | 0B | Attribute complete, loc-only, door, mixed and boundary batches. Track pre-match, match, post-match, transfer, upload and next draw separately. | A reconciled time and byte breakdown including bypasses, actual lighting, retained buffers and reversals. No storage choice. |
 | 0D · A F G | 0A | Run the Windows route, collision and spread schedules, first login, clean and edited returns, two resets and evictions. Compare local, sparse and missing groups. | Paired queue, acquisition, save, restore, grid, pose and input baselines with the last known blocker per visit. |
 | 0E · B D E G | 0A | Capture matched client and browser commands, geometry, pixels, depth and interaction for the visual matrix, houses and crowds. Include fixed and moving views, [both live raft looks and validated crowd controls](#required-comparisons-by-checkpoint). | A reference set separating accepted cases, observed differences and missing live evidence. Close Stage 0 only with 0B–0D accounted for. |
