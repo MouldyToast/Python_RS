@@ -1,9 +1,10 @@
 # WebGL interface work
 
 **Next — [W1, shared IF1 decoding](#w1-shared-if1-decoding).**
-Work in order, one authorised checkpoint at a time. W1–W6 cover
-widget compatibility. W7 resumes the existing transaction backlog with
-deposit box 192. Do not start a later checkpoint automatically.
+Work in order, [one responsibility at a time](../../AGENTS.md#one-responsibility-at-a-time).
+Apply the [verification requirements](#verification-for-every-checkpoint)
+separately before advancing from each checkpoint. W1–W6 cover widget
+compatibility. W7 resumes the transaction backlog with deposit box 192.
 
 ## Completion criteria
 
@@ -195,7 +196,8 @@ Replay the Varrock bank controls after any shared change.
 **Accept** the deposit transaction when each authorised transfer reconciles
 once and cancelled, stale and disallowed requests cannot move items. Keep
 unverified controls, including 192:32 and the lock panel, explicitly open.
-Choose one remaining responsibility below and stop before starting it.
+Record one remaining responsibility below as the next action. Continue
+only if the request covers it and the project continuation rules are met.
 
 ## Other CS2 and relay work
 
