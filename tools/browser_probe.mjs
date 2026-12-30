@@ -253,11 +253,25 @@ export class PageProbe extends Metrics {
         const record = this.queued.get(job);
         this.event("queueEnd", {id: record?.id, parent: record?.parent, op: record?.op, reason});
     }
+    endUnsent() {
+        if (!this.next) return;
+        const {id, parent, op} = this.next;
+        this.next = this.dispatchOwner = undefined;
+        this.event("queueEnd", {id, parent, op, reason: "dispatch without send"});
+    }
     dispatch(job) {
+        // The pool calls send synchronously unless the worker rejects before posting.
+        // A later dispatch or a direct request must never inherit that job.
+        this.endUnsent();
         this.next = this.queued.get(job);
         this.dispatchOwner = this.requests.get(job.signal);
+        const record = this.next;
+        queueMicrotask(() => {
+            if (this.next === record) this.endUnsent();
+        });
     }
     send(worker, message, operation, payload) {
+        if (operation !== "load") this.endUnsent();
         let state = this.workers.get(worker);
         if (!state) {
             state = {worker: this.nextWorker++, jobs: new Map()};

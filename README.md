@@ -47,30 +47,33 @@ Free-threaded Python can run independent RSA operations in parallel. The same co
 
 ## Diagnostics
 
-For the [Stage 0B follow-up](docs/evidence/webgl-measurements.md#focused-windows-follow-up),
-stop other local servers on port 8080. From the repository root in the
-VS Code PowerShell terminal, with the usual WebGL setup and cache 2796, run
+For the [four additional Stage 0B checks](docs/evidence/webgl-measurements.md#reconnect-and-linked-paving),
+stop other local servers on port 8080. In the VS Code PowerShell terminal
+at the repository root, with your usual WebGL setup and cache 2796, run
 
 ```powershell
 git switch rev243_pure_python
 git pull --ff-only origin rev243_pure_python
-py -V:3.15t -m tools.scene_probe --only followup
+py -V:3.15t -m tools.scene_probe --only checks
 ```
 
-Allow about 10 minutes for 11 visits. The probe uses installed Microsoft
-Edge and the WebSocket dependency from `start.py`. Leave its temporary
-windows visible and focused. No manual login, clicks or in-game steps
-are needed. If your usual cache is elsewhere append
-`--cache "C:\path\to\cache"` to the Python command.
+Allow about five minutes. The probe uses installed Microsoft Edge and
+the WebSocket dependency from `start.py`. Keep the temporary browser
+windows visible and focused. Login, logout, travel and clicks are
+automatic. For a separate cache append `--cache "C:\path\to\cache"`
+to the Python command.
 
-Visit 9 deliberately fails a worker. A loading message, stale scenery
-or `openJobs` can be part of the evidence. Let it continue. Share **only**
-the ZIP printed at the end under `rsprox-py/logs`, even on a partial run.
-Keep the local folder. Completion records evidence and leaves acceptance open.
+Visit 2 deliberately fails a worker. Let the probe continue if it shows
+stale scenery, a loading message or `reconnect closed`. Visit 3 restarts
+the browser on that temporary profile. Visit 4 waits about a minute for
+a campfire to expire. Share **only** the ZIP printed at the end under
+`rsprox-py/logs`, including on a partial run. Keep the local folder.
 
-For a new [33-visit baseline](docs/evidence/webgl-measurements.md#automated-edit-capture)
-only, omit `--only followup`. That run takes about half an hour including
-natural fire and ash expiry and stops early on a flagged pilot.
+Use `--only reconnect` or `--only paving` for isolated retries. Preserve
+the [33-visit baseline](docs/evidence/webgl-measurements.md#windows-edit-capture)
+and [11-visit follow-up](docs/evidence/webgl-measurements.md#windows-follow-up-results).
+Their original schedules remain available with no option and
+`--only followup`, respectively. The new checks skip those series.
 
 [Server startup and gameplay probes](docs/evidence/server-startup.md) cover
 automatic world preparation, overrides, checksums and tick timing.

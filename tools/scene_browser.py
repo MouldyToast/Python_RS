@@ -2,7 +2,7 @@
 
 import asyncio
 import base64
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 import json
 import os
 from pathlib import Path
@@ -63,7 +63,12 @@ class Page:
                     if s["itemId"] == 1511 and s["level"] == 1]
             self.record.setdefault("logSnapshots", []).append([stamp, logs])
         if message.get("type") == "login_ok":
-            self.record["welcome"] = message.get("welcomeScreen")
+            welcome = message.get("welcomeScreen")
+            if self.record.get("group") == "reconnect":
+                self.record.setdefault("logins", []).append([stamp, welcome])
+            self.record["welcome"] = welcome
+        if self.record.get("group") == "reconnect" and message.get("type") == "logout_response":
+            self.record["logout"] = message["payload"].get("success")
         for packet in message.get("serverPackets", []):
             if packet.get("type", "").startswith("loc_"):
                 self.record["packets"].append([stamp, packet["type"], base64.b64decode(packet["bytes"]).hex()])
@@ -132,17 +137,23 @@ class Page:
         await self.wait("document.querySelector('#play')?.getClientRects().length", 90)
         if not await self.evaluate("Array.isArray(window.focusLog) && document.hasFocus()"):
             raise RuntimeError("Could not initialise the focused browser profile")
+        await self.submit_login()
+        if self.record.get("group") == "return":
+            await self.dismiss_welcome()
+        await self.wait("window.ev?.some(e=>e[1]==='draw')", 90)
+
+    async def submit_login(self):
         await self.evaluate("""(() => {
             document.querySelector('#play').click();
             document.querySelector('#username').value = 'scene trial';
             document.querySelector('#password').value = 'local-0b-trial';
             document.querySelector('#login-form button[type=submit]').click();
         })()""")
-        if self.record.get("group") == "return":
-            await self.wait("window.testWidgetRoot?.() === 378 && !document.querySelector('#session').hidden", 90)
-            await self.escape()
-            await self.wait("window.testWidgetRoot?.() === 161", 60)
-        await self.wait("window.ev?.some(e=>e[1]==='draw')", 90)
+
+    async def dismiss_welcome(self):
+        await self.wait("window.testWidgetRoot?.() === 378 && !document.querySelector('#session').hidden", 90)
+        await self.escape()
+        await self.wait("window.testWidgetRoot?.() === 161", 60)
 
     async def escape(self):
         for kind in ("keyDown", "keyUp"):
@@ -150,8 +161,12 @@ class Page:
 
 
 @asynccontextmanager
-async def browser(record):
-    with TemporaryDirectory(prefix="scene-browser-", ignore_cleanup_errors=True) as directory:
+async def browser(record, profile=None):
+    # Only reuse a directory owned by this run, after the prior process exited.
+    with (nullcontext(profile) if profile else TemporaryDirectory(
+            prefix="scene-browser-", ignore_cleanup_errors=True)) as directory:
+        active = Path(directory) / "DevToolsActivePort"
+        active.unlink(missing_ok=True)
         args = [f"--user-data-dir={directory}", "--remote-debugging-port=0", "--no-first-run",
                 "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--window-size=1160,820"]
         if os.name != "nt":
@@ -159,7 +174,6 @@ async def browser(record):
         process = await asyncio.create_subprocess_exec(str(executable()), *args, "about:blank",
                                                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         try:
-            active = Path(directory) / "DevToolsActivePort"
             async with asyncio.timeout(30):
                 while True:
                     if process.returncode is not None:

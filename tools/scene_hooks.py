@@ -29,6 +29,11 @@ window.note=(...args)=>{ev.push([Math.round(performance.now()),...args])};
 window.state0=(q)=>q?[q.locRevision,q.reloadVersion,Array.from(q.getLocIdsAtLocal(0,22,18)),Array.from(q.getLocTypeRotsAtLocal(0,22,18)),q.getCollisionFlag(0,22,18)]:null;
 window.key0='50,50';
 """ % (mode, target) + s
+            if group == "paving":
+                insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',
+                       "if(tile.x===3169&&tile.y===3487)note('pavingAdd',locId,shape,rotation,opFlags);")
+                insert('this.worldRenderer?.onLocDel(tile, level, shape, rotation);',
+                       "if(tile.x===3169&&tile.y===3487)note('pavingDelete',shape,rotation);")
             insert('this.worldRenderer?.onLocAddChange(locId, tile, level, shape, rotation);',"""
             if(tile.x===3222&&tile.y===3218){
               note('decoded',locId,shape,rotation,opFlags,!!this.worldRenderer?.mapManager);
@@ -72,6 +77,17 @@ window.key0='50,50';
                if(String(info)!==window.last0){window.last0=String(info);note('draw',state0(q0),a0?.frame,renderDistance,lodDistance,players.size,npcs.size,window.frameNumber,q0.auditSerial)}
             }
             """)
+            if group == "paving":
+                insert('t.key.startsWith("5249,22,18,")',
+                       '/^(5249|49927),33,31,/.test(t.key)', replace=True)
+            if group == "reconnect":
+                insert("await worker.initCache(animationIndices,", """
+                    note("reinit", worker === window.firstPool, worker.worldMapEpoch);
+                """)
+                insert("client.worldMap.setVars(sceneryVars);", 'note("rebound", worker.worldMapEpoch);')
+                insert("window.R=renderer;", "window.firstPool ??= worker;")
+                # Keep serials unique across both scenes in the same document.
+                insert("window.sums=[];", "window.sums ??= [];", replace=True)
             if group == "picking":
                 # The timer's closing marker spans two lines in the raw scene.js response.
                 s = s.replace("\r\n", "\n")
@@ -132,6 +148,16 @@ window.key0='50,50';
                             x, y, plane, surface, ground, opaque:mesh.opaqueEnd, count:mesh.count};
                     }
                 """)
+        elif group == "reconnect" and p == "/render/render/interact/check.js":
+            insert("let hits;", """
+                const atClick = host.mapManager.terrain.get(key0);
+                note("consume", frameNumber, atClick?.auditSerial, atClick?.locRevision,
+                    click.clientX, click.clientY, tile?.x, tile?.y);
+            """)
+            insert("if (entry) menuAction(entry, click, click.ctrlKey);", """
+                note("default", frameNumber, host.mapManager.terrain.get(key0)?.auditSerial,
+                    entry?.option, entry?.targetId, entry?.tile?.x, entry?.tile?.y);
+            """)
         elif group == "picking" and p == "/render/render/interact/check.js":
             insert("let hits;", """
                 const audit = window.traceClick;
@@ -165,6 +191,9 @@ window.key0='50,50';
                 if (window.selectingFire && locType.id === 5249)
                     selectingFire.pose = [seqId, seqFrame, modelType, modelRotation];
             """)
+        elif group == "reconnect" and p == "/game/OsrsClientApp.js":
+            insert('sceneFailure = `Could not prepare the world.', 'note("sceneFailure", error.message);')
+            insert('if (connection !== socket) return;', 'note("closed", sceneFailure);', before=False)
         elif p == '/render/render/locs2.js':
             insert('const manager = host.mapManager;',"""if(key===key0)note('schedule',request.group,host.locMapRevisions.get(key),request.revision,!!host.mapManager,host.mapManager?.terrain.has(key));""")
             insert('const batch = new Map(pending);',"""if(pending.has(key0))note('flush',!!manager,!!host.beginLocReloadBatch);""")

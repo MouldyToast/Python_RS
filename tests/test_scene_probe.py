@@ -31,6 +31,54 @@ class SceneProbeTests(unittest.TestCase):
                                         ("recovery", "loss", 2732), ("return", "empty", 0),
                                         ("items", "surface", 2732)])
 
+    def test_checks_do_not_repeat_the_baseline_or_focus_series(self):
+        self.assertEqual(list(scene_probe.schedule("checks")), [
+            ("reconnect", "healthy", 2732), ("reconnect", "loss", 2732),
+            ("return", "empty", 0), ("paving", "live", 0)])
+
+    def test_same_page_retry_requires_new_walk_and_rebound(self):
+        events = [[1, "setup", 3222, 3218, 3, False, True, 4, "3060 Ti"], [2, "deliver", True],
+                  [3, "draw", [], None, 25, 23], [4, "reinit", True, 1], [5, "rebound", 2]]
+        visit = dict(group="reconnect", case="healthy", walkConfirmed=True, errors=[], packets=[1],
+                     logins=[[1, False], [2, True]], logout=True, retry={"walkConfirmed": True},
+                     checks={"retry": {"tile": [5, 1, []]}},
+                     observed=dict(currentFocus=True, focusLog=[], events=events, dpr=1))
+        data = dict(errors=0, pages=[dict(final=True, counts={})])
+
+        def flags():
+            return scene_probe.quality(data, visit)["flags"]
+
+        self.assertEqual(flags(), [])
+        visit["retry"] = {"closed": True}
+        self.assertEqual(flags(), ["reconnect closed"])
+        visit["retry"] = {}
+        self.assertEqual(flags(), ["review reconnect"])
+        visit["retry"]["walkConfirmed"] = True
+        events.pop()
+        self.assertEqual(flags(), ["review reconnect"])
+        events.pop()
+        self.assertIn("review session history", flags())
+
+    def test_linked_paving_requires_bridge_empty_slot_restored_hash_and_ashes(self):
+        events = [[1, "setup", 3222, 3218, 3, False, True, 4, "3060 Ti"], [2, "draw", [], None, 25, 23]]
+        checks = {tag: dict(tile=[i, i, [loc] if loc else [], [74] if loc else []], masked=False,
+                            bridge=True, flags=[12, 14, 4, 8], serial=i, menu=[["Examine", loc, 3169, 3487]])
+                  for i, (tag, loc) in enumerate(zip(("base", "lit", "converted", "expired"),
+                                                      (None, 5249, 49927, None)), 1)}
+        visit = dict(group="paving", case="live", errors=[], packets=[1], checks=checks,
+                     actions=[{"ash": [2, 1, 301]}], observed=dict(currentFocus=True, focusLog=[], events=events, dpr=1))
+        visit["observed"]["hashes"] = ["same", "fire", "camp", "same"]
+        data = dict(errors=0, pages=[dict(final=True, counts={})])
+        self.assertEqual(scene_probe.quality(data, visit)["flags"], [])
+        checks["base"]["bridge"] = False
+        checks["expired"]["tile"][2] = [49927]
+        visit["observed"]["hashes"][-1] = "changed"
+        checks["lit"]["menu"] = []
+        visit["actions"][0]["ash"] = None
+        self.assertEqual(scene_probe.quality(data, visit)["flags"],
+                         ["review base placement", "review lit menu", "review expired placement",
+                          "review paving restoration", "missing ashes"])
+
     def test_empty_handshake_filter_is_scoped_to_empty_request_lines(self):
         logger = logging.getLogger("websockets.server")
         before = list(logger.filters)
@@ -147,7 +195,12 @@ class SceneProbeTests(unittest.TestCase):
             response = scene_hooks.hook(serve, "before", 2732)(None, request)
             self.assertGreater(len(response.body), len(serve(None, request).body))
             self.assertEqual(response.headers["Content-Length"], str(len(response.body)))
-        for path, group, marker in [("scene.js", "items", b"logDraws"), ("scene.js", "picking", b"traceClick"),
+        for path, group, marker in [("game/OsrsClientApp.js", "reconnect", b'note("closed"'),
+                                    ("scene.js", "reconnect", b'note("reinit"'),
+                                    ("render/render/interact/check.js", "reconnect", b'note("default"'),
+                                    ("scene.js", "paving", b"49927),33,31,"),
+                                    ("game/OsrsClient.js", "paving", b"pavingAdd"),
+                                    ("scene.js", "items", b"logDraws"), ("scene.js", "picking", b"traceClick"),
                                     ("game/scene/SceneRaycaster.js", "picking", b"selectingFire"),
                                     ("render/render/interact/check.js", "picking", b"audit.consume")]:
             request = SimpleNamespace(path="/" + path)
@@ -158,6 +211,32 @@ class SceneProbeTests(unittest.TestCase):
             self.assertEqual(detail.headers["Content-Length"], str(len(detail.body)))
         with self.assertRaises(ValueError):
             scene_hooks.hook(lambda *_: SimpleNamespace(body=b"", status_code=200), "after", 5249, "picking")(None, request)
+
+    def test_reconnect_consumed_tile_matches_outbound_walk(self):
+        import subprocess
+
+        path = "render/render/interact/check.js"
+        source = Path("web", path)
+        response = SimpleNamespace(status_code=200, body=source.read_bytes(), headers={"Content-Length": "0"})
+        hook = scene_hooks.hook(lambda *_: response, "loss", 2732, "reconnect")
+        script = hook(None, SimpleNamespace(path="/" + path)).body.decode()
+        script += """
+            import assert from "node:assert/strict";
+            const key0 = "50,50", frameNumber = 9, trace = [], sent = [];
+            const note = (...args) => trace.push(args);
+            const click = {clientX:545, clientY:300, client:{clientState:{}},
+                socket:{readyState:WebSocket.OPEN, send:data=>sent.push(JSON.parse(data))}};
+            await checkInteractions({
+                inputManager:{interaction:click, consumeInteraction:()=>click},
+                mapManager:{terrain:new Map([[key0,{auditSerial:2,locRevision:1}]])},
+                screenToRay:()=>({}), computeTileAt:()=>({x:3222,y:3218,plane:0}),
+                sceneRaycaster:{raycast:async()=>[]}, getPlayerRawPlane:()=>0
+            });
+            assert.equal(sent.length, 1);
+            assert.equal(sent[0].type, "walk");
+            assert.deepEqual(trace.map(e=>e.slice(-2)), Array(2).fill([sent[0].x,sent[0].z]));
+        """
+        subprocess.run(["node", "--input-type=module"], cwd=source.parent, input=script.encode(), check=True)
 
     def test_missing_edge_is_explicit(self):
         with patch.dict("os.environ", {}, clear=True):

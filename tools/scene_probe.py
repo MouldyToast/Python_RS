@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 from collections import deque
-from contextlib import contextmanager, redirect_stdout
+from contextlib import asynccontextmanager, contextmanager, redirect_stdout
 from datetime import datetime
 import gc
 import json
@@ -27,6 +27,8 @@ from tools.verify import browser_slot
 
 TILE = (3222, 3218, 0)
 FLOWERS, FIRE = 2732, 5249
+PAVING_TILE = (3169, 3487, 0)
+PAVING, CAMPFIRE = 16010, 49927
 
 
 class VisitPage(Page):
@@ -65,6 +67,15 @@ def save(path, data):
 
 def schedule(selection):
     orders = ["before", "after"]
+    if selection == "checks":
+        yield from schedule("reconnect")
+        yield from schedule("paving")
+    if selection == "paving":
+        yield "paving", "live", 0
+    if selection == "reconnect":
+        yield "reconnect", "healthy", FLOWERS
+        yield "reconnect", "loss", FLOWERS
+        yield "return", "empty", 0
     if selection == "followup":
         # Preserve the original repeat and pair order. Only the later visits get extra instrumentation.
         yield from list(schedule("series"))[:6]
@@ -96,7 +107,8 @@ async def until(check, seconds=20):
             await asyncio.sleep(.1)
 
 
-async def ignite(game, port, modulus):
+@asynccontextmanager
+async def lit_fire(game, port, modulus, tile):
     from engine.game.inv import _get_inv
     from engine.game.movement import telejump
     from net.native_client_r243 import NativeClientR243
@@ -106,14 +118,15 @@ async def ignite(game, port, modulus):
         await client.initial_position()
         await until(lambda: game._players.get(client.player_index) and game._players[client.player_index].fully_ready)
         player = game._players[client.player_index]
-        telejump(player, *TILE)
+        telejump(player, *tile)
         await asyncio.sleep(1.6)
         _get_inv(player)[:2] = [(1511, 1), (590, 1)]
         await client.if_buttont(149 << 16, 0, 1, 1511, 590)
-        await until(lambda: game.loc_world.live_loc_is(*TILE, FIRE) == (10, 1), 45)
+        await until(lambda: game.loc_world.live_loc_is(*tile, FIRE) == (10, 1), 45)
+        yield client, player
     finally:
         await client.close()
-    await until(lambda: not game._players)
+    await until(lambda: client.player_index not in game._players)
 
 
 def action(game, record, name):
@@ -257,27 +270,31 @@ async def exercise(page, game, out, record):
         await pick(expected, "target")
     if group == "picking":
         await fire_clicks(page, out, record)
-    point = await page.evaluate("""(() => {
-        const scene = testCurrentScene();
-        for (let y=300; y>=90; y-=5) for (let x=260; x<675; x+=5) {
-            const tile = scene.tileAt(x,y);
-            if (tile?.x===3222 && tile.z===3218 && document.elementFromPoint(x,y)?.tagName==='CANVAS')
-                return [x,y];
-        }
-    })()""")
-    record["walkPoint"] = point
-    if point:
-        await page.mouse(25, 55)
-        await asyncio.sleep(.65)
-        await page.mouse(*point)
-        await asyncio.sleep(.5)
-        await look("preClick")
-        await page.mouse(*point, "left")
-        await asyncio.sleep(3.6)
-    pos = action(game, record, "position")
-    await look("postClick")
-    record["walkConfirmed"] = bool(record["walks"] and record["walks"][-1][1:] == [3222, 3218]
-                                   and pos["pos"] == list(TILE))
+    async def walk(result, prefix=""):
+        start = len(record["walks"])
+        point = await page.evaluate("""(() => {
+            const scene = testCurrentScene();
+            for (let y=300; y>=90; y-=5) for (let x=260; x<675; x+=5) {
+                const tile = scene.tileAt(x,y);
+                if (tile?.x===3222 && tile.z===3218 && document.elementFromPoint(x,y)?.tagName==='CANVAS')
+                    return [x,y];
+            }
+        })()""")
+        result["walkPoint"] = point
+        if point:
+            await page.mouse(25, 55)
+            await asyncio.sleep(.65)
+            await page.mouse(*point)
+            await asyncio.sleep(.5)
+            await look(prefix + "preClick")
+            await page.mouse(*point, "left")
+            await asyncio.sleep(3.6)
+        pos = action(game, record, "position")
+        await look(prefix + "postClick")
+        result["walkConfirmed"] = bool(len(record["walks"]) > start and record["walks"][-1][1:] == [3222, 3218]
+                                       and pos["pos"] == list(TILE))
+
+    await walk(record)
     if case == "surface":
         action(game, record, "upstairs")
         await asyncio.sleep(4.5)
@@ -318,12 +335,36 @@ async def exercise(page, game, out, record):
             await look("upstairs-after", True)
             if group == "items":
                 action(game, record, "position")
-        if group == "recovery":
+        if group in ("recovery", "reconnect"):
             for destination in ("away", "view"):
                 action(game, record, destination)
                 await asyncio.sleep(8)
                 action(game, record, "position")
                 await look("travel-" + destination, True)
+    if group == "reconnect":
+        # Exercise normal logout and the same page's worker pool before restarting Edge.
+        retry = record["retry"] = {}
+        await page.evaluate("R.osrsClient.requestLogout(); void 0")
+        await page.wait("document.querySelector('#play')?.getClientRects().length", 30)
+        await until(lambda: not game._players)
+        await page.evaluate("""(() => {
+            window.retryStart = ev.length;
+            window.want = 0;
+            window.replay = undefined;
+            window.last0 = undefined;
+            note("retry");
+        })()""")
+        await page.submit_login()
+        await page.wait("""ev.slice(retryStart).some(e=>e[1]==='closed') ||
+            (window.testWidgetRoot?.() === 378 && !document.querySelector('#session').hidden)""", 90)
+        retry["closed"] = await page.evaluate("ev.slice(retryStart).some(e=>e[1]==='closed')")
+        if not retry["closed"]:
+            await page.dismiss_welcome()
+            await page.wait("ev.slice(retryStart).some(e=>e[1]==='draw')", 90)
+            await look("retry", True)
+            await walk(retry, "retry-")
+        else:
+            await page.shot(out / "retry-closed.png")
     if case == "expiry":
         print("Waiting for fire and ashes to expire (about four minutes).", flush=True)
         await page.wait("ev.some(e=>e[1]==='draw' && e[2][0]>=2 && !e[2][2].length)", 160)
@@ -334,6 +375,67 @@ async def exercise(page, game, out, record):
         await look("after-ash", True)
 
 
+async def paving(page, game, port, modulus, out, record):
+    """Observe the playable surface above raw plane-zero paving through campfire expiry."""
+    from engine.game.inv import _get_inv
+    from engine.game.movement import telejump
+
+    observer, = game._players.values()
+    world = game.loc_world
+    x, z, level = PAVING_TILE
+    record["tile"] = PAVING_TILE
+    await page.evaluate("""(() => {
+        window.key0 = '49,54';
+        window.last0 = undefined;
+        window.state0 = q => q ? [q.locRevision, q.reloadVersion,
+            Array.from(q.getLocIdsAtLocal(0,33,31)), Array.from(q.getLocTypeRotsAtLocal(0,33,31)),
+            q.getCollisionFlag(0,33,31)] : null;
+        note('paving', key0);
+        window.cut = ev.length; window.priorSerial = null;
+    })()""")
+    telejump(observer, x-2, z, level)
+    await until(lambda: (x >> 3, z >> 3, level) in observer.visible_zone_keys)
+
+    async def sample(tag, loc):
+        ash = game.ground_objs.find(592, *PAVING_TILE)
+        record["actions"].append(dict(action=tag, tick=game.tick, wallMs=time.time_ns() // 1_000_000,
+            pos=[observer.cur_x, observer.cur_z, observer.cur_level], loc=world._changes.get((*PAVING_TILE, 2)),
+            paving=world.live_loc_is(*PAVING_TILE, PAVING), ttl=world.remaining_ticks(*PAVING_TILE, 10),
+            collision=world.collision.get(*PAVING_TILE), ash=ash and [ash.uid, ash.count, ash.despawn_tick]))
+        # Wait for any new publication, even when it contains an unexpected object.
+        await page.wait("ev.slice(cut).some(e=>e[1]==='draw' && e.at(-1)!==priorSerial)", 60)
+        point = await page.evaluate(f"testCurrentScene().testLocPoint({loc},{x},{z})")
+        record["menus"].append([tag, loc, point])
+        if point:
+            await page.mouse(*point["point"], "right")
+            await asyncio.sleep(.6)
+        record["checks"][tag] = await page.evaluate("""(() => {
+            const q=M.terrain.get(key0);
+            return {t:performance.now(), frame:frameNumber, serial:q?.auditSerial, tile:state0(q),
+                desired:R.locMapRevisions.get(key0), masked:R.worldImageMasked,
+                bridge:q?.isBridgeSurface(0,33,31), flags:[0,1,2,3].map(h=>q?.getTileRenderFlag(h,33,31)),
+                menu:testWidgetsOverlay()?.menu?.entries.map(e=>[e.option,e.targetId,e.tile?.x,e.tile?.y]),
+                hover:R.osrsClient.menuActiveSimpleEntries.map(e=>[e.option,e.targetId,e.tile?.x,e.tile?.y])};
+        })()""")
+        await page.shot(out / f"{tag}.png")
+        if point:
+            await page.escape()
+        await page.evaluate("window.priorSerial=M.terrain.get(key0).auditSerial; window.cut=ev.length")
+
+    await sample("base", PAVING)
+    async with lit_fire(game, port, modulus, PAVING_TILE) as (client, player):
+        await sample("lit", FIRE)
+        telejump(player, x-1, z, level)
+        await asyncio.sleep(1.6)
+        _get_inv(player)[:2] = [(1511, 1), (590, 1)]
+        await client.oploct(149 << 16, 0, 1511, FIRE, x, z)
+        await until(lambda: world.live_loc_is(*PAVING_TILE, CAMPFIRE) == (10, 1))
+        await sample("converted", CAMPFIRE)
+    print("Waiting for natural campfire expiry (about a minute).", flush=True)
+    await until(lambda: world.live_loc_is(*PAVING_TILE, CAMPFIRE) == (None, None), 100)
+    await sample("expired", PAVING)
+
+
 def recovery_jobs(trace):
     """Retain map job IDs and their request terminals, without payloads or unrelated browser events."""
     fields = ("t", "type", "id", "parent", "key", "worker", "message", "reason")
@@ -342,7 +444,7 @@ def recovery_jobs(trace):
             (event.get("op") == "map" and event["type"] in ("queue", "send", "reply", "workerEnd", "queueEnd"))]
 
 
-async def capture(game, port, modulus, cache, out, record):
+async def capture(game, port, modulus, cache, out, record, profile=None):
     from net import browser_server
 
     probe = BrowserProbe("edits")
@@ -354,9 +456,12 @@ async def capture(game, port, modulus, cache, out, record):
     try:
         with patch("browser_probe.Page", VisitPage), patch.object(browser_server, "handle_http", hook):
             async with browser_server.serve_browser(8080, port, modulus, game=game, cache_dir=cache, probe=probe):
-                async with scene_browser.browser(record) as page:
+                async with scene_browser.browser(record, profile) as page:
                     try:
-                        await exercise(page, game, out, record)
+                        if record["group"] == "paving":
+                            await paving(page, game, port, modulus, out, record)
+                        else:
+                            await exercise(page, game, out, record)
                     finally:
                         record["observed"] = await page.evaluate("""(async()=>({
                             events:window.ev, origin:performance.timeOrigin, focusLog,
@@ -368,7 +473,7 @@ async def capture(game, port, modulus, cache, out, record):
                         for connection in list(probe.clients):
                             await connection.close()
     finally:
-        if record.get("group") == "recovery" and len(probe.pages) == 1:
+        if record.get("group") in ("recovery", "reconnect") and len(probe.pages) == 1:
             record["recoveryJobs"] = recovery_jobs(probe.pages[0].trace)
         save(out / "visit.json", record)
         with (out / "local.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
@@ -391,7 +496,7 @@ def quality(data, visit):
             flags.append(key)
     if not page["final"] or data["errors"]:
         flags.append("incomplete report")
-    if not visit.get("walkConfirmed"):
+    if visit.get("group") != "paving" and not visit.get("walkConfirmed"):
         flags.append("walk unconfirmed")
     if visit["errors"]:
         flags.append("page error")
@@ -399,7 +504,19 @@ def quality(data, visit):
         flags.append("review focus")
     if visit["case"] == "loss" and not any(e[1] == "injectedLoss" for e in events):
         flags.append("failure not delivered")
+    if visit.get("group") == "reconnect":
+        retry = visit.get("retry", {})
+        if (not visit.get("logout") or [w for _, w in visit.get("logins", [])] != [False, True]
+                or not any(e[1] == "reinit" and e[2] for e in events)):
+            flags.append("review session history")
+        if retry.get("closed"):
+            flags.append("reconnect closed")
+        elif (not retry.get("walkConfirmed") or visit["checks"]["retry"]["tile"][2]
+              or not any(e[1] == "rebound" for e in events)):
+            flags.append("review reconnect")
     if visit.get("group") == "return":
+        if visit.get("profile") and not any(s.get("usage") for s in page["settings"] if s["type"] == "storage"):
+            flags.append("review retained profile")
         tile = visit["checks"]["postClick"]["tile"]
         if not visit.get("welcome") or not tile or tile[2]:
             flags.append("review returning account")
@@ -426,7 +543,22 @@ def quality(data, visit):
             draws = (items.get("draws") or {}).values()
             if len(items["stacks"]) != 3 or sum(d["frame"] == items["frame"] for d in draws) != 3:
                 flags.append(f"review {tag} draws")
-    expected = [] if visit.get("group") == "return" else [visit["case"] != "before"]
+    if visit.get("group") == "paving":
+        for tag, loc in (("base", PAVING), ("lit", FIRE), ("converted", CAMPFIRE), ("expired", PAVING)):
+            check = visit["checks"][tag]
+            # Cache 2796 links plane 1 down here. The raw paving lies below the playable slot.
+            expected = [[], []] if loc == PAVING else [[loc], [74]]
+            if (not check["bridge"] or not (check["flags"][1] & 2) or check["masked"]
+                    or not check["tile"] or check["tile"][2:4] != expected):
+                flags.append(f"review {tag} placement")
+            if loc != PAVING and ["Examine", loc, *PAVING_TILE[:2]] not in (check.get("menu") or []):
+                flags.append(f"review {tag} menu")
+        before, after = (visit["checks"][tag]["serial"] for tag in ("base", "expired"))
+        if before == after or observed["hashes"][before-1] != observed["hashes"][after-1]:
+            flags.append("review paving restoration")
+        if not visit["actions"][-1]["ash"]:
+            flags.append("missing ashes")
+    expected = [] if visit.get("group") in ("return", "paving") else [visit["case"] != "before"]
     if [e[2] for e in events if e[1] == "deliver"] != expected:
         flags.append("wrong delivery order")
     setup = next(e for e in events if e[1] == "setup")
@@ -453,6 +585,7 @@ async def run(cache, folder, info, temp):
             world = game.loc_world
             port = server._server.sockets[0].getsockname()[1]
             modulus = int(get_modulus_hex(server.rsa_key), 16)
+            retained_profile = None
             for index, (group, case, target) in enumerate(info["plan"], 1):
                 name = f"{index:02d}-{group}-{case}-{target}"
                 print(f"[{index}/{len(info['plan'])}] {name}", flush=True)
@@ -467,13 +600,23 @@ async def run(cache, folder, info, temp):
                     world.remove_loc(*TILE, old["id"], old["shape"], old["angle"])
                     await asyncio.sleep(.8)
                 if target == FIRE:
-                    await ignite(game, port, modulus)
+                    async with lit_fire(game, port, modulus, TILE):
+                        pass
                 elif target == FLOWERS:
                     world.place_loc(*TILE, FLOWERS, 10, 0)
                 visit = dict(group=group, case=case, target=target, tick=game.tick, ttl=world.remaining_ticks(*TILE, 10),
                              wallMs=time.time_ns() // 1_000_000, packets=[], walks=[], errors=[],
                              actions=[], menus=[], checks={})
-                data = await capture(game, port, modulus, cache, out, visit)
+                profile = None
+                if group == "reconnect" and case == "loss":
+                    retained_profile = temp / "loss-profile"
+                    retained_profile.mkdir()
+                    profile = retained_profile
+                elif group == "return":
+                    profile = retained_profile
+                if profile:
+                    visit["profile"] = profile.name
+                data = await capture(game, port, modulus, cache, out, visit, profile)
                 result = quality(data, visit)
                 info["results"][name] = result
                 print("  " + (", ".join(result["flags"]) or "Recorded"), flush=True)
@@ -499,7 +642,7 @@ def archive(folder, info):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("all", "pilot", "series", "extra", "followup"), default="all")
+    parser.add_argument("--only", choices=("all", "pilot", "series", "extra", "followup", "reconnect", "paving", "checks"), default="all")
     parser.add_argument("--cache", type=Path, default=config.default_cache_dir())
     args = parser.parse_args()
     folder = config.LOGS_DIR / f"scene-0B-{datetime.now():%Y%m%d-%H%M%S}"
@@ -516,7 +659,8 @@ def main():
             raise RuntimeError("Start with py -V:3.15t -m tools.scene_probe")
         print("Preparing local world. Keep the browser in front and let the probe control it.", flush=True)
         gc.set_threshold(max(gc.get_threshold()[0], 100000), *gc.get_threshold()[1:])
-        with browser_slot(), count_empty_handshakes(info), TemporaryDirectory(prefix="scene0b-") as directory:
+        with browser_slot(), count_empty_handshakes(info), TemporaryDirectory(
+                prefix="scene0b-", ignore_cleanup_errors=True) as directory:
             asyncio.run(run(args.cache, folder, info, Path(directory)))
         info["finished"] = True
     except (Exception, KeyboardInterrupt) as error:

@@ -246,8 +246,8 @@ separate return with ground items.
 
 ### Automated edit capture
 
-Use the [single Windows command](../../README.md#diagnostics) for the
-instrumented browser portion of 0B. The [runner](../../tools/scene_probe.py)
+For the original 33 visits use the [Windows command](../../README.md#diagnostics)
+without an option. The [runner](../../tools/scene_probe.py)
 validates the local cache, shares the verification browser lock and starts
 one temporary loopback world with isolated characters, prices and key.
 Each visit starts a fresh profile. The [browser driver](../../tools/scene_browser.py)
@@ -434,7 +434,7 @@ display FPS.
   old product and installed only 1187 at revision 2. These injections
   left server location 2732 in place.
 - In 31 the injected failure on worker 2 message 154 rejected revision 2.
-  Replaying 1187 did not resend. Revision 3 failed before dispatch.
+  Replaying 1187 did not resend. Revision 3 failed before a worker send.
   The server deleted the object at tick 1900. The unmasked browser still
   showed the blue flowers in `deleted.png` with serial 1, desired revision 3
   and no active loads or pending batches. This demonstrates stale residency
@@ -474,13 +474,13 @@ test requires 5249 at (3222,3218). Counts in index order 0–4 were
   hits. One pointer-down sample with no 5249 produced a later menu with
   Examine Fire. The event listener alone cannot identify the consumed
   pose. Animation makes a stale test coordinate plausible. The two
-  Windows misses are unresolved until the actual consumption frame is
-  captured. Retain both points as controls.
+  original Windows misses lack consumption traces. The [new sample](#windows-follow-up-results)
+  covers both points independently.
 
 ### Focused Windows follow-up
 
-Use the [PowerShell commands](../../README.md#diagnostics) with
-`--only followup`. Keep the original 33 visits intact. Use a fresh
+The original [PowerShell procedure](../../README.md#diagnostics) used
+`--only followup` at `a66af522`. Keep the original 33 visits intact. Use a fresh
 profile each time, including the second login to the one recovery
 account. Check the commit, actual GPU, dimensions, focus, scene and
 actor settings, event loss and every flag before using a measurement.
@@ -592,9 +592,10 @@ recovery within the failed pool or a same-profile reconnect.
 [Worker affinity](../../web/game/worker/RenderDataWorkerPool.js) maps
 (50,50), (50,53) and (49,54) to slot 1 of three. A stopped worker
 immediately rejects later requests. In the full local trace 27 map
-requests reached terminals, 20 map jobs sent, 19 replied and one ended
-on worker loss. The seven remaining queue entries were six for (50,53)
-and one for (49,54). All seven parents ended deferred. The
+requests reached terminals. The collector labelled 20 sends, 19 replies
+and one worker loss as map work. [Later checks](#worker-loss-and-job-attribution)
+found a correlation error in this diagnostic. The seven remaining queue
+entries were six for (50,53) and one for (49,54). All seven parents ended deferred. The
 [collector](../../tools/browser_probe.mjs) records a queue before
 `request`, while [openJobs](../../tools/browser_report.py) needs a
 closing event. These seven have no send or queue end. Do not count
@@ -613,6 +614,266 @@ Exact pixel occlusion and native output remain unverified. Compare
 `actions[].logs`, `logSnapshots`, `checks.*.items.stacks` and `draws`
 by UID. Require the stored draw frame and serial to match the check.
 
+#### Windows follow-up results
+
+**All 11 visits completed.** Keep `scene-0B-20261230-165146.zip`
+(SHA-256 `673ca1de1da4b29f88d3280dc3f2214da6473222a1714f7b9f794f7312295d3f`)
+beside the [33-visit baseline](#windows-edit-capture). Its manifest and
+all 11 compact reports identify
+[a66af522deae61b652e340b8d681b4f4364d9ee6](https://github.com/MouldyToast/Python_RS/tree/a66af522deae61b652e340b8d681b4f4364d9ee6).
+The eight commits since the 0A input at `6b8bca7e` leave production
+unchanged, including the web tree.
+The injected client digest, bundle verification, GPU checksums, dat2 and
+five reference tables agree with [0A](webgl-controls.md#fixed-inputs).
+[TSPS main](https://github.com/RSPSApp/tsps/tree/2a14c28c153ee491496282c03abf97ea5702e3f2/client)
+at `2a14c28c153ee491496282c03abf97ea5702e3f2` is 304 commits beyond
+0A, 12 changed client paths. Since `5657cab7` only widget input and its
+test changed in the client. The A–C placement and loader comparison
+still applies. TSPS `RenderDataWorkerPool.runSquare` still serialises
+by square and favours prior owners. Keep the [different worker affinity
+rules](../reference/webgl-scene.md#f--workers-records-and-session-lifetime)
+separate when interpreting failures.
+
+- Verified 94 ZIP members including 60 decodable 1000×640 PNGs. Replayed
+  `schedule("followup")` and `quality` on the matching directories.
+  Same Windows build, Edge version, driver, graphics settings, camera,
+  grid, Python, GIL, core and worker counts as the original capture.
+  High, 240 cap, 974×640, DPR 1, four samples, multi-draw, distance 25,
+  LOD 23. Each profile reported zero initial storage usage.
+- 11 distinct final reports, 52,218 frame records, five empty handshake
+  closes. No lost focus, reported drops, trace or frame loss, sequence
+  gaps, open requests, open holds or page exceptions. Visit 09 alone
+  flagged seven open jobs. See [job attribution](#worker-loss-and-job-attribution).
+  The independent square hooks recorded 38 sends, 37 replies and one
+  injected failure, six discards, five replacement releases, 31 installs
+  and no target abort. All 11 settled walks sent (3222,3218) and reached
+  that tile on plane 0. Visit 09 walked **before** the fault.
+- Visits 01–08 again show two revision-1 installs in all five before
+  cases and one in all three after cases. Each before case discarded
+  the first stream, installed the tagged batch, then the retry. Only
+  serial 2 reached the first eligible draw in those five. The four CPU
+  hashes agree across orders and with the [software controls](#high-and-interruption-controls).
+  Visit 10's separate discard followed a genuine revision change.
+
+**Flowerbed timing.** Rechecked the eight instrumented JS responses
+per order against `7820ddea`. They were identical for these six controls.
+Use the [original endpoint and window rules](#paired-initial-draw-timings).
+Times below are page ms. NPC counts are the draw marker's collection
+sizes. They do not count visible poses.
+
+| Series | Before visit / ms / NPCs | Comparison visit / ms / NPCs | Difference ms | Difference % |
+|---|---|---|---:|---:|
+| A/A, second minus first | 01 / 3860 / 22 | 02 before / 3440 / 23 | −420 | −10.88 |
+| Pair 1 | 03 / 3554 / 24 | 04 after / 3035 / 24 | +519 | +17.10 |
+| Pair 2, after first | 06 / 3698 / 26 | 05 after / 2944 / 23 | +754 | +25.61 |
+
+The two new paired differences have median +636.5 ms (+21.36%),
+range +519 to +754 ms and inclusive IQR 117.5 ms. Before median 3626 ms
+(IQR 72), after 2989.5 ms (IQR 45.5). Both after times fall close
+to the initial focused range of 2965–3069 ms. The unchanged repeat
+moved farther than the original +280 ms and in the opposite direction.
+Keep the two series distinct. As a sensitivity check only, substituting
+these two pairs for the two focus-affected pairs gives the following
+five focused comparisons across sessions.
+
+| Endpoint | Median | Min–max | Inclusive IQR |
+|---|---:|---:|---:|
+| Before | 3640 ms | 3554–3698 | 89 ms |
+| After | 3025 ms | 2944–3069 | 70 ms |
+| Within-pair difference | +582 ms | +519–754 | 138 ms |
+| Within-pair percentage | +18.96% | +17.10–25.61% | 5.01 points |
+
+The median difference is unchanged from the original three focused pairs.
+This supports the direction only. The actor populations differ, the
+sample is small and the comparison forces callback order on one build.
+It cannot establish a speedup, tail or duplicate-install cost.
+
+| New pairs only | Draws/s | Spacing p50 / p95 / p99 / max ms | CPU median ms |
+|---|---:|---|---:|
+| Before, early | 139.33 | 6.945 / 7.038 / 13.405 / 83.230 | 1.023 |
+| After, early | 139.00 | 6.945 / 7.020 / 10.488 / 76.435 | 1.043 |
+| Before, settled | 144.00 | 6.945 / 7.033 / 7.068 / 7.125 | 0.688 |
+| After, settled | 143.90 | 6.945 / 7.030 / 7.065 / 13.915 | 0.675 |
+
+No holds in these windows. The original mixed-fixture settled rates were
+144.0 in both orders. Actual display cadence, missed refreshes and GPU
+time in these windows remain unknown. The six repeated adds had no new
+revision or request. All six replacements offered Examine Flower. For
+01–06 respectively, 1187 decode to revision-2 draw took
+490/514/499/528/484/495 ms and deletion to revision-3 draw took
+292/298/299/303/302/302 ms. Collision at the edit remained zero.
+No direct 2732 point was found.
+
+**Fire clicks.** Visits 07 and 08 each received `61 80 81 14 62 29`
+with 199 ticks remaining. Initial eligible poses were 1 and 3. Both
+initial menus offered Examine Fire. In each order, the additional five
+attempts at each point consumed poses 0,2,4,3,1. All 20
+[selection and submission joins](#fire-selection-and-submission) passed.
+Each used sequence 475, shape 10, rotation 1, plane 0, revision 1,
+serial 2 before or 1 after. The local player reached the draw path
+at (3220,3218,0). The fire submitted 210 opaque indices starting at
+byte 1452 × pose, consistent with 70 priority-zero faces and the
+121-face stride in model 2260. Each input was consumed one frame after
+pointer-down. All retained the pointer pose, unlike 33 of 52 software
+attempts where the pose changed.
+
+| Point | Before hits on 5249 | After hits on 5249 | Menu for 5249 |
+|---|---:|---:|---|
+| Edge (586,241) | 2/5 | 2/5 | Examine only on 3 and 4 |
+| Centre (584,263) | 5/5 | 5/5 | Examine on all poses |
+
+All hit decisions agreed with the built entries and active menu.
+Visit 08 also hit an NPC behind the edge, so count the target ID and
+tile explicitly. This reproduces the Linux pose dependence. The original
+03 and 19 did not capture the consumed pose. Their individual causes
+remain unknown. Neither the live browser click nor the native
+`Scene.drawDynamicTileObject` (`eu.cy`) and `Scene.checkRenderableClickbox`
+(`eu.gj`) bytecode checks establish RuneLite pixel or click parity.
+
+All 20 asynchronous queries returned durations without a reported
+disjoint. Median (range, IQR) in ms across ten clicks per visit was
+0.710 (0.692–1.483, 0.098) before and 0.728 (0.671–0.915, 0.046)
+after. Median consume-to-menu-open intervals were 1.595 and 1.585 ms.
+These overlapping measurements describe a partial world pass and
+a menu callback. Keep them separate from presentation and paired timing.
+All 52 Linux queries timed out.
+
+#### Worker loss and job attribution
+
+In 09, worker 2 message 175 (collector slot 1, job 582) failed after
+dispatch. Replacement, deletion, departure and return wanted revisions
+2–5. The duplicate replacement caused no retry. The last three builds
+failed before posting. Server ticks 606 and 620 confirm (3212,3428,0)
+and (3220,3218,0). Both travel stills show Lumbridge, blue flowers
+and a loading message. One hold lasted 10,000.705 ms across 1,439
+held samples. At both checks serial 1 still had revision 1 and 2732,
+with no active loads or pending batches. This extends the original 31
+and agrees with Linux. Neither check tested input on stale scenery.
+
+Visit 10 reopened the saved account with a fresh profile. After Welcome
+login the initial send 8 preceded the replayed delete `2a 9e`. It was
+discarded, then message 44 installed an empty revision 1 at frame 360.
+Eligible draw 375 followed, and the walk succeeded. There were 374
+masked frames. This was a new pool.
+
+**Correction to the earlier job interpretation.** In `09…/visit.json`
+group `recoveryJobs` by queue ID and join `parent` to the request terminal.
+All 27 requests ended. The seven open jobs were 628, 634, 641, 650,
+659, 680 and 709. Six were (50,53), one (49,54), all deferred. Eight
+more IDs (608, 636, 643, 652, 661, 682, 711, 715) show a send on slot 0
+**after** their parent terminated. These three squares pin to slot 1.
+The target hook recorded no further send there. Reject the apparent
+20 map sends and 19 replies as workload counts, including the analogous
+Linux totals. The old projection cannot identify each unrelated message.
+
+[The pool](../../web/game/worker/RenderDataWorkerPool.js) calls
+`dispatch` immediately before `request`. A stopped worker rejects
+before the send hook. The old [diagnostic](../../tools/browser_probe.mjs)
+left its next job and owner available for an unrelated direct send.
+A controlled pool test reproduced `setVars` reported as a map.
+The collector now ends an unconsumed dispatch at the next microtask
+or before another dispatch or direct send. `queueEnd` with reason
+`dispatch without send` describes the missing send only. Read the
+parent terminal to classify the outcome. Keep open-job checks enabled.
+This changes diagnostic overhead and leaves worker recovery untouched.
+
+**Log elevation.** In 11, the 15 nonempty snapshots, server actions
+upstairs, stored stacks and mesh records identify UIDs 2/3/4, count one
+each, at (3209,3217), (3209,3218) and (3213,3216) on plane 1.
+Frames 3871 and 5820 show serials 1 and 4 with 5076 opaque indices
+per item. The submitted vertical positions fell from 5/5/5.125 to 4/4/4.
+The height array changed from 128/128/144 to zeros on returning
+downstairs at revision 3 with 2732 still present. It stayed zero
+through replacement and deletion at 4 and 5. This resolves the item-loss
+question from original 32 and matches the [loader trace](#clean-reconstruction).
+The logs remained present. Exact occlusion and native elevation remain
+unmeasured. Three holds included 67 samples, longest 476.735 ms.
+
+### Reconnect and linked paving
+
+Use [the four-visit command](../../README.md#diagnostics) for Windows.
+Check the manifest and each visit's `visit.json`, compact report,
+frame window and PNGs. `manifest.results.*.installs` lists revision 1
+only. Use `observed.events` for all revisions. The loss flag is an
+observed outcome. Check the cause even if the command finishes.
+Retry only the affected group. Reconnect needs its three visits in
+order. Paving can run independently.
+
+**Software control.** `Python_RS-0B-Linux-checks-a66af522.zip`
+(SHA-256 `5af3bdbdd35cdead91561298b9b9c6eb2ffc8389e52a23b92cc25d5ba6d2fc31`)
+contains 32 members from `scene-0B-20261230-171233`. The manifest SHA
+identifies the production base. The diagnostic changes were local.
+Linux Chromium 149 SwiftShader, nine logical cores, Python 3.12.16
+with GIL, three workers, distance 25, LOD 23. Four final reports,
+no reported trace or frame loss, open requests or open jobs. Keep
+these observations separate from hardware timing.
+
+| Visit | Login and scene | Input and map jobs |
+|---|---|---|
+| 01 healthy | Normal logout succeeded. Second login requested Welcome. The same pool advanced from world map epoch 4 to 5. Empty revision 6 installed at serial 5. | Both clicks chose Walk here and sent (3222,3218). The server reached the tile each time. All 37 requests ended, 37 sends and replies. |
+| 02 loss | Worker 2 message 161 failed. Revision 1 remained after travel with 5 desired. Logout succeeded and login returned the Welcome flag. Reinitialising the same pool at page ms 55761 failed at 55809. The session closed at 55813 before play. | Initial walk succeeded. No second walk. All 27 requests ended, 12 sends, 11 replies and one worker loss. |
+| 03 restart | New process, same temporary profile and saved account as 02. Initial storage usage 140,544,768 bytes. Eight mesh records accepted. Welcome dismissed, empty target. | Walk sent and reached the server destination. Recovery required a new pool in this sequence. |
+| 04 paving | New profile and observer. Travel to the linked surface and wait for the zone subscription. | A separate native protocol client lights and converts the fire. The observer checks menus and expiry. No walk trial. |
+
+In 02, all 15 unsent map dispatches have parent terminals. Three
+(50,50) failures and six deferrals each for (50,53) and (49,54)
+account for the difference. The [app](../../web/game/OsrsClientApp.js)
+creates the pool once. `closeSession` tears down the scene.
+[loadScene](../../web/scene.js) uses that same pool on re-entry.
+[initCache](../../web/game/worker/RenderDataWorkerPool.js) requests
+policy and cache setup from every worker. A stopped descriptor still
+rejects. `showPosition` reports scene failure and closes the session.
+The successful login response alone cannot establish recovery.
+No automatic worker replacement or recovery after a real GPU reset
+was tested.
+
+An earlier software trial missed a walk **before** injection. The
+hover list included NPC 3108 actions above Walk here. The default
+choice was unrecorded, so leave the cause open. Visits 01–02 add
+`consume` and `default` markers. In this archive the consumed second
+coordinate is null. The default, outbound message and server position
+are recorded independently. The hook now reads `tile.y` from
+`computeTileAt`. A [focused test](../../tests/test_scene_probe.py)
+compares both coordinates with the actual outgoing walk. Check the
+corrected field on Windows.
+
+**What the paving fixture measures.** Scan cache 2796 using
+[GameMapLoader](../../engine/map/map_loader.py) and `decode_locs`.
+For every 16010 anchor check bit 2 of the plane-one tile in
+`decode_map`. All 392 static placements in (49,54) and (60,77)
+are on raw plane zero under linked surfaces, including all 104 at
+rotation 1. At (3169,3487,0), local (33,31), flags were 4/6/4/0.
+The server skips the underlying placement. The [browser loader](../../web/render/loader/SdMapDataLoader.js)
+reads the promoted level. In revision 243, `RuneLiteMapLoader.buildScene`
+(`rl4.hn()V`) checks the flag after lighting at bytecode offset 1685
+and calls `Scene.setLinkBelowAlias` (`eu.ov(II)V`) at 1730. The alias
+calls `Scene.setLinkBelow` (`eu.ar(II)V`) at offset 3. It retains
+the old tile below the promoted one.
+The [synthetic slot test](../../tests/test_web_loc_updates.mjs)
+supplies exposed paving explicitly. Live expiry here should restore
+an empty playable slot. It cannot verify displacement of exposed 16010.
+
+The probe positions the players and supplies logs and tinderbox.
+The igniter uses `if_buttont` on the target, then a second log via
+`oploct` from (3168,3487). The observer stays at (3167,3487).
+Match the tile and shape to exclude the unrelated Lumbridge deletion.
+
+| Tick sampled | Target payloads in order | Server state | First eligible draw in page ms / serial |
+|---:|---|---|---|
+| 270 | — | Empty | 12622 / 2 |
+| 289 | `61 80 81 14 17 29` | 5249, 200 ticks left | 19156 / 3 |
+| 297 | `29 e9`, `61 80 07 c3 17 29` | 49927, 102 ticks left | 23605 / 4 |
+| 399 | `29 e9` | Natural expiry, one 592 due to despawn at 599 | 85285 / 5 |
+
+Decode to eligible draw took 931, 568 and 1061 ms respectively.
+Both adds decoded shape 10, angle 1, flags 31. The observer saw
+Examine for each ID and Tend-to, Check and Rest for 49927. The last
+hover offered Take ashes. Server collision stayed at 0x80000000,
+browser collision at zero. The four CPU mesh hashes matched between
+serials 2 and 5. They also matched between 3 and 4 despite different
+IDs and menus. Verify the IDs separately. No native pixels, hardware
+presentation, projectile test or subsequent ash despawn in this visit.
+
 ### Evidence limits and decision
 
 The separate capture archive `Python_RS-WebGL-0B-software-traces-5086c1ea.zip`
@@ -630,22 +891,28 @@ The initial software investigation used focused `python -m tools.verify` for the
 [verification](../plans/webgl-scene.md#verification-and-acceptance) plus
 step-away, world delivery, private areas, scenery animation, instance
 terrain, raycasting and player corners. All 83 Python and 187 Node tests
-passed without skips. No full implementation suite or stock four-login
-run is claimed. The temporary probes changed no project files.
+passed without skips. That initial run used temporary probes only.
 
-**0B remains partial.** Retain all production paths. Keep the Windows
-archive as the controlled baseline. Complete the [matched comparisons](../plans/webgl-scene.md#matched-windows-measurements)
-with focused repeats for the affected flowerbed pairs, matched actor and
-animation controls, native RuneLite GPU through RSProx, separate GC and
-instrumentation overhead checks. Link install serials, actor readiness,
-GPU work, presented frames, active picks and successful actions. Check
-the [focused follow-up](#focused-windows-follow-up) on Windows, the
-earlier missed walk and same-profile worker recovery. Finish paving,
-paired doors and gates both ways, mixed batches,
-tree and rock depletion, respawn and travel during reversal. Include
-floor, minimap, animation, collision, projectile and next-frame picks
-throughout. Preserve the independent instance, deck, far-only, export
-and minimap-only paths. No 0C attribution or hardware acceptance.
+For the reconnect and paving diagnostics, `python -m tools.verify --full`
+passed all 2,595 Python and 632 Node tests plus the separate live
+first, Play, Escape and mobile login sequence, with no skips. Both LF
+and CRLF versions of the new hooks passed JavaScript parsing. These
+Linux checks do not verify Edge or live RuneLite graphics.
+
+**0B remains partial.** Preserve both Windows archives and all production
+paths. The focused flowerbed repeats, selection, UID and travel checks
+are accounted for. Review the [four additional visits](#reconnect-and-linked-paving)
+on hardware. Keep the earlier missed walk unattributed. For the remaining
+[matched controls](../plans/webgl-scene.md#matched-windows-measurements),
+align actor populations and phases, measure instrumentation overhead
+and GC separately and compare live RuneLite GPU through RSProx. Join
+each publication to actor readiness, GPU work, actual presentation,
+pick state and successful input. Finish paired doors and gates in both
+directions, mixed batches, depletion and respawn of trees and rocks,
+and travel during reversal. Include floors, minimap, animation, collision,
+projectile and next-frame picks. Preserve the independent instance,
+deck, far-only, export and minimap-only paths. No 0C attribution or
+hardware acceptance.
 
 ## Historical evidence
 

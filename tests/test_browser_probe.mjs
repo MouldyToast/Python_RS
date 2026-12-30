@@ -86,6 +86,34 @@ test("disabled and failing storage remain nonfatal, with distinct outcomes", asy
     assert.equal(counts["mesh.committed"], undefined);
 });
 
+test("failed pinned dispatch cannot borrow a later direct worker send", async t => {
+    const events = [], workers = [];
+    globalThis.sceneProbe = new PageProbe(e => events.push(e));
+    globalThis.Worker = class {
+        constructor() { workers.push(this); }
+        postMessage({id}) { queueMicrotask(() => this.onmessage({data: {id, result: 1}})); }
+        terminate() {}
+    };
+    const pool = new RenderDataWorkerPool(3, new AbortController().signal);
+    t.after(() => { pool.terminate(); delete globalThis.Worker; delete globalThis.sceneProbe; });
+    workers[1].onerror({message: "controlled worker failure"});
+    const failed = pool.queueLoad("map", {square: [50, 50]});
+    const vars = pool.setVars({});
+    await assert.rejects(failed, /controlled worker failure/);
+    await vars;
+    await Promise.all([[50, 53], [49, 54]].map(square =>
+        assert.rejects(pool.queueLoad("map", {square}), /controlled worker failure/)));
+    await pool.queueLoad("map", {square: [50, 49]});
+    const of = type => events.filter(e => e.type === type);
+    assert.deepEqual(of("send").map(e => e.op), ["setVars", "map"]);
+    assert.deepEqual(of("reply").map(e => e.id), of("send").map(e => e.id));
+    const queued = of("queue").map(e => e.id);
+    assert.deepEqual(of("queueEnd").map(e => e.id), queued.slice(0, 3));
+    assert.ok(of("queueEnd").every(e => e.reason === "dispatch without send"));
+    assert.equal(of("send")[1].id, queued[3]);
+    assert.ok(!queued.includes(of("send")[0].id));
+});
+
 test("source retry, mesh, cancellation and late reply keep one request identity", () => {
     const events = [], probe = new PageProbe(e => events.push(e)), worker = {};
     const signal = new AbortController().signal, key = "1,2";
