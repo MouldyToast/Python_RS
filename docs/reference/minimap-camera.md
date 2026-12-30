@@ -591,8 +591,10 @@ corners with its own float arithmetic and builds fresh dot lists per paint.
   untextured vertex HSL toward the definition at strength 127/128. Preserve
   textured lighting and face alpha. Restore normal height and clear the tint
   on separation. [TSPS frame rendering](https://github.com/RSPSApp/tsps/blob/078b01b5c8f7762af0519035494850771ac4c5c3/client/render/render/frame/render2.ts#L339-L379)
-  guides per-world binding. Its passenger test and extra low-opacity draw
-  differ from the direct client's bounds test and vertical scale.
+  at that historical pin used a passenger test and an extra low-opacity draw.
+  The [0A comparison](../evidence/webgl-controls.md#reconcile-branch-history)
+  traces the later overlap state, flattening and tint through picking.
+  The direct client's bounds test and vertical scale govern this comparison.
 - Hide child actors, attached effects and interaction targets while flattened.
   Invalidate pending deck hits and menus on suppression or replacement.
   `WorldEntity.isHiddenForOverlap` (`sd.isHiddenForOverlap`) and `WorldEntity.isHiddenForOverlapInternal` (`sd.ax`)

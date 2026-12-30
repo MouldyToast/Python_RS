@@ -10,7 +10,7 @@ reproducible observations and the limits of each comparison.
 | Continue skills or shared execution | [Skills roadmap](plans/Python_RS-Skills-Refactor.md) | [Gameplay comparison rules](../AGENTS.md#gameplay-review-for-every-item-affecting-gameplay) |
 | Review combat, NPCs or equipment | [Combat migration](plans/combat.md) | [Definitions](../data/definitions/README.md), [migration controls](evidence/combat-definitions.md), [boss content](../content/bosses/README.md) |
 | Investigate player or NPC rendering | [Actors](reference/webgl-actors.md) | [Raft helm](evidence/raft-helm.md), [crowds](evidence/webgl-measurements.md#crowded-player-controls), [historical replay](evidence/webgl-crowd-replay.md), [scene plan](plans/webgl-scene.md#stage-1) |
-| Improve rendering or browser performance | [Scene plan](plans/webgl-scene.md) | [Source traces](reference/webgl-scene.md), [measurements](evidence/webgl-measurements.md), [browser](../web/README.md) |
+| Improve rendering or browser performance | [Scene plan](plans/webgl-scene.md) | [Reference controls](evidence/webgl-controls.md), [source traces](reference/webgl-scene.md), [measurements](evidence/webgl-measurements.md), [browser](../web/README.md) |
 | Investigate minimap, camera or steering | [Minimap and camera](reference/minimap-camera.md) | [Raster experiments](evidence/minimap-raster.md), [scene checks](plans/webgl-scene.md#required-comparisons-by-checkpoint) |
 | Implement sailing gameplay | [Sailing plan](plans/sailing.md) | [Catalogues and gameplay](reference/sailing.md), [browser actions](plans/webgl-interfaces.md#sailing-interfaces) |
 | Fix widgets, chat, keyboard or banking | [Interface plan](plans/webgl-interfaces.md) | [Interfaces and input](reference/webgl-interfaces.md) |

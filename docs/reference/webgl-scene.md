@@ -4,7 +4,9 @@ These traces describe revision 243 with cache 2796. Letters A–G are stable
 cross-references for the [scene plan](../plans/webgl-scene.md). Comparisons
 and possible failure modes identify what to measure, without establishing
 a defect or a timing result. The [browser implementation](../../web/README.md)
-uses WebGL2. For the source hierarchy see [AGENTS.md](../../AGENTS.md#client-and-rendering-references).
+uses WebGL2. The [control manifest](../evidence/webgl-controls.md) records
+the verified inputs, effective settings and limits of the available probes.
+For the source hierarchy see [AGENTS.md](../../AGENTS.md#client-and-rendering-references).
 
 ## Source traces
 

@@ -1,18 +1,24 @@
 # Python_RS WebGL scene architecture and performance plan
 
-**30 December 2026 · rev243_pure_python · Planning only · Stage 0 has not started**
+**30 December 2026 · rev243_pure_python · Stage 0 · Reference controls complete · Baselines open**
 
 Build a browser-native version of the RuneLite revision 243 client and its enabled GPU renderer. Preserve their existing optimisations, processing order and ownership wherever WebGL permits. Judge success by **time to the first correct interactive frame**, sustained rendering cost, frame pacing and bounded resources across repeated edits, travel and login.
 
-**Next action — [Stage 0A](#stage-0), reference controls.**
-[Instance Stage 3](../evidence/houses-and-instances.md) is accepted and closed.
-No further hardware checks or separate playtested SHA are required.
+**Next action — [Stage 0B](#stage-0), ordinary edit admission and publication.**
+Start with [WebGLOsrsRenderer.setMapManager](../../web/render/WebGLOsrsRenderer.js)
+and the [0A controls and coverage limits](../evidence/webgl-controls.md).
+Refresh both heads and compare with the fixed inputs. Trace A–C from the
+server packet through placement, the 25 ms flush, worker attempt, upload,
+installation and following draw. Compare the [flowerbed and real fire](#ordinary-edit-controls)
+immediately before and after attachment against native live mutation and
+clean reconstruction. Separate newer revisions from duplicate work.
+Grid draw markers alone cannot establish per-edit output or a successful
+click. Stop with the 0B evidence before attribution or production edits.
 
-Use [52d0d375](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
-as the Instance Stage 3 implementation control. Record the current branch head
-separately and review intervening changes against the
-[original, accepted 2E and pre-house controls](../evidence/houses-and-instances.md#inputs-and-references).
-Stop after documenting the control manifest, affected retests and coverage gaps.
+[Instance Stage 3](../evidence/houses-and-instances.md) remains accepted and
+closed. Keep [52d0d375](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
+as the implementation control. No further hardware checks or separate
+playtested SHA are required for that decision.
 
 This is the single roadmap for WebGL scene architecture and performance. Numbers below belong to this plan only. Earlier WebGL stages, instance stages and player investigation numbers are historical labels. Use the feature documents for their evidence and regression details.
 
@@ -32,10 +38,17 @@ This is the single roadmap for WebGL scene architecture and performance. Numbers
 | RuneLite revision 243 client | Search `named/src/` in the current revision 243 archive first. Check `named/mapping/` and [verify the original path](../../AGENTS.md#client-and-rendering-references) in `direct/`. Trace the actual packet, world view, scene, terrain, model, animation, camera, visibility and interaction callers. Include CPU caches, skipped work and execution order. Resolve disputed branches and omitted bridges against `input/injected-client-1.13.10.jar`. |
 | [RuneLite GPU 1.13.10](https://github.com/runelite/runelite/tree/06b65dc29131b8e3eb831b4443fb9ab1bb90ee8f) | Follow the enabled callbacks into `runelite-gpu-1.13.10.zip` for uploads, persistent storage, invalidation, overlap reuse, projection, clipping, passes, sorting, depth, bias and disposal. When software drawing differs, the active GPU path wins. Distinguish flags actually enabled from optional hooks. |
 | [OpenRS2 cache 2796](../../web/game-cache.json) | Decode actual definitions, model parts, sequences, skeletons, textures, sprites, terrain and placements. Record selectors, parent and selected IDs, rotation, plane, neighbours and live overrides. Derive expected models independently of the browser's merged mesh. |
-| [TSPS review snapshot](https://github.com/RSPSApp/tsps/tree/f5332eeacfcd48290db03c80527a28994f505de9/client) | Compare browser techniques for WebGL, typed arrays, workers, IndexedDB, compatibility and cleanup. A TSPS approximation cannot override a verified client or GPU decision. Java provides no browser scheduling or persistent-store policy. |
+| [TSPS 0A snapshot](https://github.com/RSPSApp/tsps/tree/bfae92146d73a2ba92b31cd4fc500665437cb2aa/client) | Compare browser techniques for WebGL, typed arrays, workers, IndexedDB, compatibility and cleanup. A TSPS approximation cannot override a verified client or GPU decision. Java provides no browser scheduling or persistent-store policy. |
 | Python_RS | Matched captures establish fidelity, cost and acceptance. Preserve demonstrably beneficial equivalent paths. For any departure document the WebGL constraint or measured benefit, alternatives, regression fixture and fallback. Investigate RuneLite's existing solution before proposing a new algorithm. |
 
-**Review pins, separate from future controls.** [Python_RS e97b342e9728aa77dd2a93e5d019381580108a7c](https://github.com/MouldyToast/Python_RS/tree/e97b342e9728aa77dd2a93e5d019381580108a7c) and TSPS `f5332eeacfcd48290db03c80527a28994f505de9`. Refresh both branches for every checkpoint. Keep each comparison pair on fixed references. The TSPS client delta from `a4700d47ac1898eebe9e85305ffcafea58601a3e` concerns ground-item spell targeting in `render/render/interact/check.ts` and `menu.ts` plus its test. Check the item's own tile against the mouse tile when testing interaction.
+The [control manifest](../evidence/webgl-controls.md#fixed-inputs) fixes
+Python_RS `6b8bca7e28efd729df045d7c4552d8cee1153404` and TSPS
+`bfae92146d73a2ba92b31cd4fc500665437cb2aa` for the 0A inspection.
+[Branch comparisons](../evidence/webgl-controls.md#reconcile-branch-history)
+separate the earlier review pins and the original, accepted 2E and
+pre-house controls. Refresh both branches for every checkpoint. Keep each
+comparison pair on fixed references. Include ground-item spell targeting
+on the item's own tile, flattened views, suppression, actor lift and picking.
 
 [GameRenderers](../../web/game/GameRenderers.js) selects WebGL2. The TSPS WebGPU preference and NPC label shader are browser design choices. Neither is a migration requirement. Preserve the single-draw fallback and verify the actual enabled backend.
 
@@ -44,12 +57,6 @@ Keep supplied references outside Git. The injected JAR SHA-256 is `61a4e006b3f83
 [Source traces A–G](../reference/webgl-scene.md#source-traces) give the starting
 files, callers and comparison points for every row. The [measurements](../evidence/webgl-measurements.md)
 include original review pins, edits, restores, login and [crowd controls](../evidence/webgl-measurements.md#crowded-player-controls).
-At the documentation audit, [TSPS main](https://github.com/RSPSApp/tsps/tree/2330a4a789d26d3327d142a141d1a5fc4830eb65/client)
-had the same client tree as the review snapshot. A later [TSPS comparison](https://github.com/RSPSApp/tsps/tree/2d1f03994014d58de86859c83b9e9fa00a8862d8/client)
-shows changes since the review in `WorldEntityAnimator.ts`, `WorldEntityOverlap.ts`,
-`PlayerRenderer.ts`, `ActorHeight.ts` and `SceneRaycaster.ts`. Compare flattened
-views, suppression, actor lift and picking across their callers. Refresh again
-for actual work. These historical comparisons do not establish Stage 0 controls.
 
 ### What changed since the investigation
 
@@ -63,7 +70,7 @@ The [review base](https://github.com/MouldyToast/Python_RS/tree/17286dda2e527757
 | `5378d0b3`, `4ce64228` | Active model-view arithmetic, heading and priority buckets now apply to local and observed players on land and decks. The helm-only description is obsolete. Preserve mode 2, raw alpha and unsigned player bias. The old player batch, label pose and pose texture modules and registrations were removed. Profilers and actor tests moved with them. |
 | `e97b342e` | Landmark lists now merge across squares in scene order. Keep the widget tests. [Sailing, camera and minimap corrections](../reference/minimap-camera.md#sailing-and-nested-world-views) are implemented. Live matched comparisons remain separate. |
 
-Retain [player evidence](../reference/webgl-actors.md#steering-and-player-regressions) and [minimap evidence](../reference/minimap-camera.md). Keep the [low-pitch raft comparison](../reference/webgl-actors.md#low-pitch-raft-report) separate from crowd costs. Existing shoulder, Bandos and ordinary-player controls remain valid. No general NPC mode migration is established by those changes.
+Retain [player evidence](../reference/webgl-actors.md#steering-and-player-regressions) and [minimap evidence](../reference/minimap-camera.md). Keep the [low-pitch raft comparison](../reference/webgl-actors.md#low-pitch-raft-report) separate from crowd costs. Retain shoulder, Bandos and ordinary-player fixtures for matched retests. No general NPC mode migration is established by those changes.
 
 ## Checkpoint contract
 
@@ -81,7 +88,7 @@ Investigation only. No production changes or retirement. For each measurement ke
 
 | ID · trace | Requires | Work and fixtures | Stop with |
 |---|---|---|---|
-| 0A · A–G | Instance Stage 3 accepted (satisfied) | Refresh both branches, diff against the pins, verify client flags, manifest, record formats, settings, storage lineage, worker counts and available probe markers. Inspect `browser_probe.py` and the house evidence. | A reproducible control manifest, affected retests and coverage gaps only. No timed run or 0B. |
+| 0A · A–G · Complete | Instance Stage 3 accepted | [Reference controls](../evidence/webgl-controls.md) fix branch, archive, client, GPU, storage, worker and probe identities. Packed CRCs and resolver checks distinguish the reader and configuration gaps. | Evidence only. Existing owners and fallbacks retained. No timed baseline or retirement. |
 | 0B · A B C | 0A | Run the flowerbed and real fire sequences below in both attachment orders. Vary arrivals across flush, build, prepared upload, residency and worker loss. | Per-edit requests, revisions, cancellations, installs, correct draws and clicks. Establish whether duplicate work or stale output reproduces. |
 | 0C · B C F | 0B | Attribute complete, loc-only, door, mixed and boundary batches. Track pre-match, match, post-match, transfer, upload and next draw separately. | A reconciled time and byte breakdown including bypasses, actual lighting, retained buffers and reversals. No storage choice. |
 | 0D · A F G | 0A | Run the Windows route, collision and spread schedules, first login, clean and edited returns, two resets and evictions. Compare local, sparse and missing groups. | Paired queue, acquisition, save, restore, grid, pose and input baselines with the last known blocker per visit. |
@@ -170,7 +177,7 @@ These are audits of the selected paths in A–G. Each starts from the preceding 
 ## Matched Windows measurements
 
 1. Set `OSRS_CACHE_2796` and `PYTHON_RS_TEST_CACHE` to the extracted cache directory. Run `py -V:3.15t browser_probe.py` from the repository root. Use copies of identical saves, the same origin and matched Edge profiles. Keep normal history intact. Separate fresh unsynced cold pairs, cold models, format repopulation, resident, restored, legacy, fragment-only, modified and observed post-eviction visits. Reload after settling for a distinct restore. Never infer cache state from travel alone.
-2. Record actual Windows and Edge versions, RTX 3060 Ti and driver, CPython 3.15.2 free-threaded with GIL off, 12 logical CPUs, four automatic world workers, two asset workers and three browser workers where available. Match High, 240 FPS cap, DPR 1, effective distance 25, LOD, viewport and render dimensions, refresh, focus, camera, interface scale, world, actors, gear, animation phase and map grid. Record plugin settings, AA and extension use. Investigate selected versus effective distance. Separate historical distance 90 runs.
+2. Record actual Windows and Edge versions, RTX 3060 Ti and driver, CPython 3.15.2 free-threaded with GIL off, 12 logical CPUs, four automatic world workers, two asset workers and three browser workers where available. Match High, 240 FPS cap, DPR 1, effective distance 25, LOD, viewport and render dimensions, refresh, focus, camera, interface scale, world, actors, gear, animation phase and map grid. Record plugin settings, AA and extension use. Record raw settings, effective grid distance and LOD separately. Verify [detected cores and actual pool size](../evidence/webgl-controls.md#selected-versus-effective-settings). Separate historical distance 90 runs.
 3. Repeat unchanged A/A controls, then at least five alternating matched pairs per primary condition. Use visits as independent samples. Report counts, raw pairs, absolute and percentage deltas, medians, range, interquartile spread and worst case. Expand noisy samples. Five visits cannot establish latency tails. Keep native, software and hardware results separate.
 4. Carry logical action, attempt, session, world, square, placement, selector and revision identity from server mutation and packet through admission, queue, worker, transfer, upload, installation, eligible draw, actual presentation and successful click or menu. Record first correct frame with required actors and correct interaction state. Verify input separately. Exclude deliberate user delays. Count stale, failed, aborted, discarded, superseded and released products separately. Never add overlapping or nested spans.
 5. Capture three early and ten settled seconds per view plus longer movement, rotation and repeated transitions. Report FPS, p50/p95/p99/max frame spacing, gaps beyond one and two refreshes, held frames, CPU submission, GPU time, draw calls, indices and presentation. Use valid asynchronous GPU queries or Edge GPU traces. Exclude disjoint samples. Check event loss, incomplete jobs and instrumentation overhead. Mark unsupported results unknown.
@@ -189,7 +196,7 @@ These are audits of the selected paths in A–G. Each starts from the preceding 
 
 ### Ordinary edit controls
 
-Use square (50,50), tile (3222,3218,0), all four planes, identical neighbours, smoothing off and no NPC models for loader comparisons. The packed square has no placement anchored there. Historical static collision was zero with no water or plane-one bridge flag. Recheck live eligibility. Start at `WebGLOsrsRenderer.setMapManager` with the same update immediately before and after attachment. Run a clean whole build, cold loc-only, unchanged replay, synthetic add, duplicate, newer replacement, delete and restoration. Repeat with actual actors and a real fire through animation, interaction and natural expiry. Vary attachment and lifecycle as in 0B.
+Use square (50,50), tile (3222,3218,0), all four planes, identical neighbours, smoothing off and no NPC models for loader comparisons. The packed square has no placement anchored there. The [packed control](../evidence/webgl-controls.md#fixture-identities) has zero static collision, no water and no plane-one bridge flag. Recheck live eligibility. Start at `WebGLOsrsRenderer.setMapManager` with the same update immediately before and after attachment. Run a clean whole build, cold loc-only, unchanged replay, synthetic add, duplicate, newer replacement, delete and restoration. Repeat with actual actors and a real fire through animation, interaction and natural expiry. Vary attachment and lifecycle as in 0B.
 
 | Fixture | Cache and purpose | Historical wire control at this tile |
 |---|---|---|
@@ -207,7 +214,7 @@ frame and installed pick index after each edit. Preserve these controls for 1A�
 - Check pier rail 814 and decoration 799 at (3231,3261) from plane 1 on the
   plane-0 bridge tile, loc ID 0, packed rotation and map plane overrides.
   At Draynor use varbit 1766, parent 11355 → 11354, sequence 3174 frames 0 and 5.
-  Send Knife on Flower 1187 at (3208,3219) and Fireplace 24970 at (3205,3221)
+  Send Knife on [test-placed Flower 1187](../evidence/webgl-controls.md#static-regression-cross-checks) at (3208,3219) and Fireplace 24970 at (3205,3221)
   before and after rotation into an instance. Reject a superseded asynchronous pick.
 - Follow zone packets 42/112, additions 4/43, deletion 15 and `LOC_ANIM` 26
   through [world updates](../../web/network/serverConnection/handlers/inboundWorld.js).
@@ -230,7 +237,7 @@ Use the same walkable tile, north then east, mid and grazing angles, fixed poses
 | Accepted scenery depth and floors | Sweep script zoom 128–896 across detail changes. Protect house basement (6484,76,1), Prifddinas (3311,6068,2) and (3312,6064,2), Stronghold (1860,5242,0) and (1859,5243,0), water (1699,9983,0), gems (1700,9982,0) and trim (1759,3789–3791,0). Check seams, height, bleed and picks. Gem 28870 shape 9 rotation 1 model 31584 has 99 zero and ten +2 bias faces, priorities 3/4. Keep negative bias synthetic until a real case is identified. |
 | Ordinary scenery | Wall 12696 with 12691 at (3116,3198,1), shape 9 rotation 1, above and below. Terrain only at (3267,3229) in both neighbour orders. Tapestries 5555/5556 at (3205,3220)/(3210,3211), fireplace 24970 (3205,3221) also rotated, furnace 24009 (3226,3256), swamp 684 (3188,3191), pools 5604–5606 (3246,3223)/(3243,3231)/(3245,3227). Check offsets, water, animation and thin faces. |
 | Collision and visibility | Manhole 10321 with 14108 (3018,3232), diagonal 44603 (3221,3279) with separate projectile flags, table end 24279 (3042,3378) from four headings. Test Hide unrelated maps both ways on mainland, cellar, H.A.M. hideout and mixed strip with ground items, actions and relog. Zul-Andra near/far banks (2210,3056), (2205,3070), (2194,3077). Preserve authored surfaces and picking in (34,48), where 730 duplicate triangles were removed across 460 tiles with 8,412 others retained. |
-| Animated scenery | Check millstones 1778 (3166,3306,1), model 5572, sequence 1731, for frame and UV transitions. Four pyramid entrances near (3288,2789,0), parent 26624 → 20987. Open, override, remove and restore. Check weighted cactus 1396 (3211,2953,0) and Bloodwood (2596,7779,0)/(2700,7824,0). Compare forced selectors separately from live pose, contour, bounds and picking in ordinary and rotated scenes. |
+| Animated scenery | Check millstones 1778 (3166,3306,1), model 5572, sequence 1731, for frame and UV transitions. Four pyramid entrances, parents 26622–26625. At (3288,2789,0) check 26624 → 20987. Open, override, remove and restore. Check weighted cactus 6424 → 1396 (3211,2953,0) and Bloodwood (2596,7779,0)/(2700,7824,0). Compare forced selectors separately from live pose, contour, bounds and picking in ordinary and rotated scenes. |
 | Camera and roofs | [C1–C3 controls](../reference/minimap-camera.md#camera-regression-controls) include default pitch 128–383, expanded 0–520, hill (3022,3416), flat (3013,3449), yaw 512 zoom 512 at (3222,3218) where 309/310 switches roof limit 0/3, and (3208,3218) where both remain 0. Keep wheel, resize, script, compass, hull versus rider focus and landing restoration. |
 | Players and combat | Idle 808, walk 819, run, turn, hand substitutions, equipping during skilling, both genders, kits, recolours, NPC transformations, temporary gear, Bandos, ghostly 6106–6111 and raw alpha 1–3. Check local, second live observer, targets, adjacent NPCs, retaliation, block, hitsplats, prayers, overlays, projectiles, equal depth and transparent gear. Verify first equipped frame separately from eventual idle. Keep animation responsive during contention. |
 | Raft sleeve and helms | Open report at maximum zoom facing the player's front, lowest pitch, unequipped then Torva platebody. Record actual zoom, pitch mode, yaw, heading and frame. Isolate player-only self-occlusion from oar, helm and scene depth. Protect Bandos grab 13340 frames 12–13 and hold 13341 frames 6–7, faces 867–868, steering model 58197 sequences 13335/13336. Include all authored frames 13340–44, 13351–55 and 13362–66, independent clocks and non-cardinal headings. No inferred cause. |
@@ -325,7 +332,7 @@ Use [project verification](../../AGENTS.md#verification-and-delivery). The follo
 | D E | `test_web_player_actions.mjs`, `test_web_worn_player.mjs`, `test_web_actor_lighting.mjs`, `test_web_npc_priority_pass.mjs`, `test_web_player_layers.py`, `scene-buffer.test.mjs`, `test_web_camera_viewport.mjs`, `test_web_camera_follow.mjs`, `test_web_camera_follow.py`, `test_web_cache_mesh_location.mjs` |
 | D G | `test_web_terrain_gaps.mjs`, `test_web_world_entities.mjs`, `test_web_minimap_icons.py`, `minimap-dot-alignment.test.mjs`, `minimap-scenery.test.mjs`, `minimap-walls.test.mjs`, `ground-markers.test.mjs`, `test_web_scene_raycaster.mjs` |
 
-For actors run `python -m tools.profile_player_poses` locally and with `--observer`, plus `python -m tools.profile_npc_poses` for shared changes. Supply cache and Chromium paths. Recheck profiler hooks. Historical player checks matched 1,920 ordinary and 24,192 sailing orders, 640 translucent views and 132 raft hold/oar views. These comparisons do not establish live hardware equality.
+For actors run `python -m tools.profile_player_poses` locally and with `--observer`, plus `python -m tools.profile_npc_poses` for shared changes. Supply cache and Chromium paths. Recheck [profiler hooks and the separate NPC square-entry gap](../evidence/webgl-controls.md#static-profiler-checks). Historical player checks matched 1,920 ordinary and 24,192 sailing orders, 640 translucent views and 132 raft hold/oar views. These comparisons do not establish live hardware equality.
 
 - **Pass** a correctness checkpoint with verified equivalent or corrected output and no reproducible adjacent regression. For an optimisation also require a repeatable user-visible improvement beyond control noise, stable warm and cold paths and bounded resources. Preserve detail, visibility, timers and readiness. Hardware acceptance belongs to the owner.
 - **Inconclusive** when an important trace, fixture or matched comparison is missing or noisy. Repeat the affected condition. Document an already-correct case and skip speculative changes.
