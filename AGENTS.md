@@ -6,7 +6,12 @@ Read those documents in full before editing. Unrelated plans can stay closed.
 Respect the requested scope. Review and documentation work never start a
 checkpoint, change application files or imply implementation acceptance.
 
-## One responsibility per session
+## One responsibility at a time
+
+Keep one checkpoint active. A session can complete several related
+responsibilities in sequence. Repeat the full process for each one.
+An explicit scope, review-only request or stopping point always takes
+precedence.
 
 1. **Resume.** Check the branch and recent changes. Continue the active
    responsibility or take the first unchecked item in roadmap order.
@@ -29,9 +34,23 @@ checkpoint, change application files or imply implementation acceptance.
    redundant wrappers and stale comments. Keep explanations of intent and
    constraints. Limit content changes to caller migration. Leave unrelated
    features for later. Raid features remain paused.
-5. **Verify and hand over.** Use the checks below. Update the roadmap with
-   one next action using the maintenance rules below. Push verified changes,
-   verify the remote files and stop before starting another item.
+5. **Verify and hand over.** Apply the project and roadmap checks to this
+   responsibility. Record its evidence, decision and one next action.
+   Commit and push its verified changes separately and verify the remote
+   commit and files before moving on.
+
+Continue automatically to the next related item in roadmap order when
+the request covers it, its dependencies are satisfied and there is enough
+time to investigate, implement, verify and hand it over in full. For an
+open-ended roadmap request, stay within the active stage unless the user
+authorises a wider scope.
+
+Stop when the requested work is complete or a condition above fails.
+If required evidence, manual acceptance or an owner decision is missing,
+or a regression remains unresolved, keep the affected work open and
+record the exact next check. Stop there unless the roadmap explicitly
+allows independent work while that check is pending. Never skip checks
+or combine acceptance decisions to fit more work into a session.
 
 Use OpenRune selectively. Prefer lightweight Python and require a live caller
 and a demonstrated gap for new APIs. Avoid parallel queues, synthetic actors,

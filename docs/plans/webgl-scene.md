@@ -13,7 +13,9 @@ installation and following draw. Compare the [flowerbed and real fire](#ordinary
 immediately before and after attachment against native live mutation and
 clean reconstruction. Separate newer revisions from duplicate work.
 Grid draw markers alone cannot establish per-edit output or a successful
-click. Stop with the 0B evidence before attribution or production edits.
+click. Record and verify the 0B evidence before attributing costs in 0C.
+Follow the [checkpoint contract](#checkpoint-contract) before continuing.
+Stage 0 permits no production edits.
 
 [Instance Stage 3](../evidence/houses-and-instances.md) remains accepted and
 closed. Keep [52d0d375](https://github.com/MouldyToast/Python_RS/commit/52d0d37505c7375ee4c28b74e5419c98b70beec6)
@@ -74,11 +76,39 @@ Retain [player evidence](../reference/webgl-actors.md#steering-and-player-regres
 
 ## Checkpoint contract
 
-Each row defines one checkpoint. Work on only the authorised row. If its scope requires multiple sessions, record what remains and resume the same row. Its trace letters incorporate the current behaviour, exact source anchors, RuneLite optimisations and TSPS comparison in the [source traces](../reference/webgl-scene.md#source-traces). Read the starting file in full. Follow [project instructions](../../AGENTS.md) and record the working map and decision before edits. Trace every equivalent producer, dispatch, consumer, failure, abort, retry, stale reply, rollback, allocation, replacement and release. Include exports, minimap-only, far-only, templates, decks and non-cache inputs where applicable. Keep protocol, JSON saves, gameplay clocks, server decisions, both clients and automatic startup intact.
+Each of the 38 rows defines a separate checkpoint. Work on one authorised row at a time. If its scope requires multiple sessions, record what remains and resume the same row. Its trace letters incorporate the current behaviour, exact source anchors, RuneLite optimisations and TSPS comparison in the [source traces](../reference/webgl-scene.md#source-traces). Read the starting file in full. Follow [project instructions](../../AGENTS.md) and record the working map and decision before edits. Trace every equivalent producer, dispatch, consumer, failure, abort, retry, stale reply, rollback, allocation, replacement and release. Include exports, minimap-only, far-only, templates, decks and non-cache inputs where applicable. Keep protocol, JSON saves, gameplay clocks, server decisions, both clients and automatic startup intact.
 
 **Dependencies** name the minimum evidence needed. Finish the whole Stage 0 control set before production changes. Select subsequent work by measured cost or confirmed defect. Independent work such as 3A need not wait for unrelated graphics questions. Freeze admission policy during scheduler comparisons. Do not narrow invalidation with unresolved placement, lighting or animation dependencies, or change storage before its pass and visibility rules are known.
 
-**Stop at the last column of each row.** Apply the [measurement rules](#matched-windows-measurements), affected [fixtures](#regression-matrix) and [decision rules](#verification-and-acceptance) to every row. Remove the stated obsolete logic only after proving the replacement, in the **same checkpoint**, with all callers migrated and a fresh search for bypasses. Keep required fallbacks. Where no change is justified, retire nothing and record why. Update only the relevant status and one next action. Verify the remote after an authorised push. Never continue automatically into the next row.
+**The last column defines where each checkpoint ends.** Apply the [measurement rules](#matched-windows-measurements), affected [fixtures](#regression-matrix) and [decision rules](#verification-and-acceptance) to every row. Remove the stated obsolete logic only after proving the replacement, in the **same checkpoint**, with all callers migrated and a fresh search for bypasses. Keep required fallbacks. Where no change is justified, retire nothing and record why. Update only the relevant status and one next action. Verify the remote after an authorised push.
+
+Follow [one responsibility at a time](../../AGENTS.md#one-responsibility-at-a-time)
+after each row. A verified decision to keep existing behaviour qualifies
+as a completed checkpoint. Before starting another row, verify the previous
+row's commit on the remote, recheck dependencies and refresh references.
+Keep traces, measurements, test results, acceptance decisions and commits
+separate for every row. Compare each candidate with its accepted predecessor
+and fixed Stage 0 controls. A combined result cannot establish either
+checkpoint's contribution.
+
+Stop if required evidence is missing or inconclusive, a regression or
+required decision remains open, or full verification would be at risk.
+Leave unfinished work open with the exact next check.
+
+### Optional checkpoint pairs
+
+These six pairs are suggestions. A session may cover other related rows
+and continue beyond two checkpoints under the same contract. The checks
+below apply even when the rows run in separate sessions.
+
+| First | Second | Before starting the second checkpoint |
+|---|---|---|
+| 0B | 0C | Verify that both attachment orders can be traced per edit through presentation and interaction. Distinguish duplicates from newer revisions before attributing time and bytes. |
+| 1D | 1E | Settle depth, bias and picking first. Hold that result fixed while comparing transparency and pass order. |
+| 2G | 2H | Verify face order and index lifetime through deferred draws. Confirm 1F–1H are complete. Hold 2G fixed for entity ordering. Consider separate sessions for substantial corrections. |
+| 3C | 3D | Verify restore and first edits after both worker losses. Hold the selected format and restore behaviour fixed while measuring save scheduling. |
+| 4D | 4E | Require completed 4C and verified first, clean and edited login results from 4D. Separate post-install waits from restore and publication costs. |
+| 5D | 5E | Finish the retirement audit and obtain the owner's decisions for the outcomes being closed. Never infer hardware acceptance. |
 
 ## Stage 0
 

@@ -15,7 +15,8 @@ then changes the patch. Preserve the infinite can and bottomless bucket
 exceptions. OpenRune selects slots in the produce transaction and replaces
 degraded pouches separately. These paths have different guarantees.
 
-A3 is paused. Work down S in order, one responsibility per session. Then
+A3 is paused. Work down S in order, [one responsibility at a time](../../AGENTS.md#one-responsibility-at-a-time).
+Apply the completion rule below to each item before continuing. After S,
 resume A3 at leather shields, followed by A4 and the whole-skill reviews.
 A shared change includes every equivalent caller and removal of the old
 path. Do not postpone those migrations to the individual skill reviews.
