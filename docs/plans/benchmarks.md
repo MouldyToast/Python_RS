@@ -1,6 +1,6 @@
 # Python_RS benchmarking roadmap
 
-**rev243_pure_python · B0–B1 complete · B2 open · B2A next**
+**rev243_pure_python · B0–B1 complete · B2 open · B2A Windows review**
 
 This plan owns delivery of the benchmarking tools. The
 [WebGL scene plan](webgl-scene.md) owns all scene investigations, changes
@@ -11,21 +11,18 @@ The first timed original baseline belongs to B2.
 
 ## Current checkpoint
 
-**B2A · benchmark modes and focus recovery.** Start at
-[run_checked](../../tools/benchmark.py). Trace request and schedule through
-[capture](../../tools/benchmark_capture.py), [exercise](../../tools/scene_probe.py),
-[replay](../../tools/benchmark_evidence.py) and
-[analyse](../../tools/benchmark_analysis.py), including cleanup and comparison.
-Use the existing [B2 controls](../evidence/benchmarks.md#b2-controls) and
-[Windows result](../evidence/benchmarks.md#windows-b2-calibration) before
-requesting more hardware time.
+**B2A · Windows review.** Run the [Quick check](../../README.md#b2a-windows-quick-check)
+once. Inspect its single ZIP with [replay](../../tools/benchmark_evidence.py).
+Start at [analyse_modes](../../tools/benchmark_modes.py). Check two minimal
+edit visits, the exact deletion and reset, focus history, timings, exclusions
+and any failed checks against the [B2A controls](../evidence/benchmarks.md#b2a-controls).
+Return the partial ZIP if interrupted. No new 24-visit calibration is requested.
 
-The [schema 3 screen](../reference/benchmarks.md#b2-control-screen) already
-covers clock alignment, loss, comparison, calibration and historical replay.
-The [original Windows command](../../README.md#b2-windows-calibration) runs
-24 visits on identical production inputs. Keep its schedule, exclusions and
-no-retry rule reproducible. Five blocks remain useful for diagnosis. No
-fixed capture, performance conclusion or B2 acceptance has been granted.
+Keep the original [Windows result](../evidence/benchmarks.md#windows-b2-calibration)
+and its five diagnostic blocks under [schema 3](../reference/benchmarks.md#b2-control-screen).
+The references still share one verified production tree. No performance
+verdict, timed F, hardware acceptance or B2 closure follows from Quick.
+Timing targets and endpoint validation remain with B2C. B2B is pending.
 
 ## Joint checkpoint order
 
@@ -58,7 +55,7 @@ does not require finishing this entire roadmap.
 |---|---|---|
 | B0 · Complete | Define identities, workloads, endpoints, comparison units, exclusions and acceptance. | [Contract](../reference/benchmarks.md) and [classified controls](../evidence/benchmarks.md) distinguish forced order, explicit walks, losses, effective settings and missing endpoints. No changes to diagnostics or promotion of historical results. |
 | B1 · Complete | Verified checkout, shared lock and world, isolated accounts and profiles, automatic Edge visits, manifest, ZIP and cleanup. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b1-control) all four controls and Linux replay. The runner removed per-visit exports and world starts for identical inputs. [Failure and reset checks](../evidence/benchmarks.md#controlled-title-setting) retained. |
-| B2A · Open | Select modes and workloads, show progress and recover from external focus loss. | Replay normal, paused, retried, exhausted and interrupted runs. Preserve genuine failures, valid groups, old readers and one verified ZIP per request. |
+| B2A · Implemented, Windows review open | Select modes and workloads, show progress and recover from external focus loss. | [Schema 4](../reference/benchmarks.md#b2a-modes) shares one runner and one attempt sequence between capture and replay. [Controls](../evidence/benchmarks.md#b2a-controls) cover recovery, limits, failures and cleanup. Original schedules and readers retained. Check Quick on Edge. |
 | B2B · Pending | Replace unnecessary waits with readiness checks and investigate benchmark setup time. | Compare against fixed waits. Verify delayed, missing and stale signals, reset and cleanup. Report setup and visit times separately. |
 | B2C · Pending | Validate shortened runs against original controls and review Windows calibration. | Demonstrate comparable results for each claimed endpoint. Establish the first eligible dated F per supported condition and record the owner's decision before closing B2. |
 | B3 | Reuse [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
@@ -83,10 +80,10 @@ does not require finishing this entire roadmap.
    work and focus status. Allow a pause between groups. Keep preparation,
    active work, pauses and retries separately visible in the report.
 
-| Proposed mode | Intended use | Target after setup |
+| Mode | Intended use | Target after setup |
 |---|---|---|
 | Quick | One minimally observed baseline/candidate pair for the selected workload. Flag issues for investigation. No performance verdict or baseline selection. | 1–2 min |
-| Compare | Screen the affected workload with at least five matched pairs per primary condition in seeded, balanced alternating order. Include relevant adjacent checks. | 5–7 min |
+| Compare | Screen the affected workload with six matched pairs per primary condition in seeded, balanced alternating order. Include relevant adjacent checks. | 5–7 min |
 | Full | Exercise complete journeys at milestones, including both walks, travel, recovery, memory and pacing. Compare against A and F when distinct. | 8–12 min |
 | Calibration | Measure unchanged variation and observer cost in both orders when establishing or changing the measurement setup. Preserve the original control. | 15–25 min |
 

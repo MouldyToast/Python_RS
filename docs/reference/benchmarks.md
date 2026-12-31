@@ -302,6 +302,74 @@ The decision checks below apply to a separately frozen confirmation,
 including a cumulative F guard. A supported regression takes precedence.
 No number of reruns retroactively makes this screen a confirmation.
 
+## B2A modes
+
+The [runner](../../tools/benchmark.py) accepts the [Windows commands](../../README.md#b2a-windows-quick-check).
+Schema 4 freezes the [request and plan](../../tools/benchmark_modes.py)
+before preflight. The same production tree must match both pins and the
+checkout. A still equals F. B is the unchanged retry reference. A different
+tree or distinct A requires another verified recipe. The runner rejects
+unsupported combinations. No B2A run selects F, promotes a build or
+confirms a performance change.
+
+| Mode | Default workload | Schedule in one world |
+|---|---|---|
+| Quick | edit | One minimal F B pair for investigation only |
+| Compare | edit | Six minimal pairs, alternating F B and B F |
+| Full | journey only | Six alternating minimal pairs with travel and reconnect |
+| Calibration | journey | Six alternating X F B D and D B F X blocks |
+
+Seed 2796 selects the first direction. Quick, Compare and Calibration can
+select either workload. Both use [the original screen](#b2-control-screen)
+through the unmasked deletion draw, including the explicit walk, replacement
+menu, scene digests, clocks, heap sample, callback and loss checks for the
+selected observer. Edit ends there with a final observation and browser
+departure. It omits travel, same-tab reconnect, the second walk and pool
+rebound. Journey retains these checks. Both require no players and the
+exact deletion marker before resetting the tile. Only D collects detailed
+jobs and peak samples. X lacks scheduler timing. Keep unmeasured endpoints
+unknown. No fixed dwell or sampling window is shortened.
+
+For timed journeys, `reconnect` reports the window from the return-view
+check to the post-login check separately from early and settled pacing.
+`journey` retains all draw gaps, including gaps across window boundaries.
+The summary reports preparation through world readiness and post-setup
+elapsed time through group checks. First attempts and retries include
+visit cleanup and exclude measured focus waits. Scheduled breaks and
+focus waits are separate. The remainder includes between-visit analysis.
+The progress estimate uses 40 s per edit or 65 s per journey until the
+first valid visit, then the median observed visit time plus planned breaks.
+It excludes future interruptions and retries.
+
+### Recovery and replay
+
+The [page driver](../../tools/scene_browser.py) records blur, visibility
+and focus events, checks the current state before automated input, at
+scene checkpoints and after observation, and keeps the affected browser
+open. A brief loss still counts. Resume only after one continuous second
+visible and focused within 60 seconds. The original 180-second visit
+timeout still applies during recovery. Finish checking the affected visit
+to expose coincident errors. A timeout, missing observation, wrong output,
+failed job, stale draw or other failed check cannot earn a retry.
+
+The [capture loop](../../tools/benchmark_capture.py) checks each visit with
+the offline reader. A focus-only interruption excludes every collected
+arm of that attempt. Skip any unstarted arms and restart the whole group
+in its original order with fresh accounts, profiles and fixture checks.
+Retain earlier valid groups. Allow one repeat per group and two per run
+(one for Quick). The post-setup budget is 180 seconds per planned and
+permitted extra visit plus scheduled breaks of 0–300 seconds between
+groups. Exceeding a limit or interrupting gives a nonzero partial result.
+
+The ZIP stores the original plan separately from the actual visit sequence.
+Replay reconstructs group order, attempt numbers, exclusions, coverage
+and matched rows from the raw members. Review excluded observations and
+all flags. The 2% cadence check includes excluded visits. Compatible
+complete clean Compare, Full and Calibration runs can enter offline
+`compare` within their own series. Each world contributes once. Quick,
+incomplete and mixed recipes cannot be pooled. The historical B1 and
+B2 readers and original no-retry schedule remain available.
+
 ## Endpoint and evidence rules
 
 1. Identify the session, world generation, observer, action, tick, packet,

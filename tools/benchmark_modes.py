@@ -1,0 +1,164 @@
+"""Schema 4. Drive and reconstruct the same bounded sequence from raw visits."""
+
+from statistics import median
+
+from tools.benchmark_analysis import contrasts, digest, read_visit, request, schedule
+from tools.benchmark_evidence import MODE_DRIVER, MODES, check
+
+RECIPE = "healthy-edit-b2a"
+
+
+def recipe(mode, workload=None, pause=0):
+    check(mode in MODES and type(pause) is int and 0 <= pause <= 300, "Invalid mode or pause (0–300 s)")
+    if workload is None:
+        workload = "journey" if mode in ("full", "calibration") else "edit"
+    check(workload in ("edit", "journey"), "Unknown workload")
+    check(mode != "full" or workload == "journey", "Full requires the journey workload")
+    check(mode != "quick" or not pause, "Quick has only one pair")
+    spec = request()
+    arms = "XFBD" if mode == "calibration" else "FB"
+    blocks = 1 if mode == "quick" else 6
+    retries = min(2, blocks)
+    spec.update(version=2, analyser=2, mode=mode, workload=workload, arms=arms, blocks=blocks,
+                hypothesis="Unchanged production control" if arms == "FB" else spec["hypothesis"],
+                retries=retries, retriesPerBlock=1, pauseSeconds=pause, focusSeconds=60, stableMs=1000,
+                retryRule="Only verified external focus loss. Restart the entire group in order.",
+                invalidation="Exclude whole attempt. Stop on any other failure.",
+                budgetSeconds=(blocks + retries) * len(arms) * spec["timeoutSeconds"] + (blocks - 1) * pause,
+                omitted=["travel", "same-tab reconnect", "second walk", "worker rebound"]
+                if workload == "edit" else [])
+    if workload == "edit":
+        spec["guards"][1] = "walk and deletion"
+    return spec
+
+
+def configure(manifest, spec):
+    manifest.update(schema=4, recipe=RECIPE, request=spec, plan=schedule(spec), visits=[], pauses=[])
+
+
+def verify_focus(v, item, spec):
+    focus = v["focus"]
+    check(focus == item["focus"] and focus["timeoutSeconds"] == spec["focusSeconds"]
+          and focus["stableMs"] == spec["stableMs"], "Focus policy drift")
+    end, hidden, active, events = focus["final"]
+    check(active and not hidden and focus["seen"] == len(events)
+          and all(a[0] <= b[0] for a, b in zip(events, events[1:])), "Incomplete focus history")
+    observed = v["observed"]
+    log = observed["focusLog"]
+    check(events[:len(log)] == log, "Changed focus history")
+    lost = (not observed["currentFocus"] or not all(c["focus"] for c in v["checks"].values())
+            or any(h or not f or name == "blur" for _, name, h, f in events))
+    seen = 0
+    last = 0
+    for p in focus["pauses"]:
+        history = p["history"]
+        check(p["recovered"] and last <= p["at"] <= p["stableFrom"] < p["until"] <= end
+              and p["until"] - p["stableFrom"] >= spec["stableMs"]
+              and spec["stableMs"] - 1 <= p["elapsedMs"] <= spec["focusSeconds"] * 1000
+              and history[:len(p["events"])] == p["events"] and history == events[:len(history)]
+              and (not history or history[-1][0] <= p["stableFrom"])
+              and (p["hidden"] or not p["focused"] or any(h or not f or name == "blur"
+                                                          for _, name, h, f in p["events"][seen:])),
+              "Unverified recovery")
+        seen, last = len(history), p["until"]
+    check((not lost or focus["pauses"]) and not any(h or not f or name == "blur"
+                                                        for _, name, h, f in events[seen:]), "Missing focus recovery")
+    return bool(focus["pauses"])
+
+
+class Sequence:
+    """Only an independently checked focus exclusion can rewind the current group."""
+
+    def __init__(self, manifest):
+        self.manifest = manifest
+        self.spec = spec = manifest["request"]
+        check(manifest["recipe"] == RECIPE and manifest["lifecycle"] == "shared-world"
+              and spec == recipe(spec["mode"], spec["workload"], spec["pauseSeconds"])
+              and manifest["plan"] == schedule(spec), "Unknown B2A contract or schedule")
+        self.plan = manifest["plan"]
+        self.width = len(spec["arms"])
+        self.cursor = self.retries = 0
+        self.attempt = 1
+        self.results = []
+        self.exclusions = []
+        self.reference = {}
+        self.stop = None
+
+    def next_visit(self):
+        check(not self.stop and self.cursor < len(self.plan), "Unexpected extra visit")
+        return dict(self.plan[self.cursor], attempt=self.attempt)
+
+    def record(self, bundle, item):
+        expected = self.next_visit()
+        check(all(item[k] == value for k, value in expected.items() if k != "status")
+              and item["status"] in ("recorded", "interrupted", "failed"), "B2A schedule drift")
+        result = read_visit(bundle, self.manifest, item, len(self.results) + 1, self.reference, MODE_DRIVER)
+        self.results.append(result)
+        if item["status"] != "recorded":
+            self.stop = item["status"]
+        elif result["flags"]:
+            self.stop = "failed checks"
+        elif result["focusLost"]:
+            self.exclusions.append(dict(block=item["block"], attempt=self.attempt,
+                                        slot=len(self.results), reason="external focus loss"))
+            if self.attempt > self.spec["retriesPerBlock"] or self.retries >= self.spec["retries"]:
+                self.stop = "retry budget exhausted"
+            else:
+                self.retries += 1
+                self.attempt += 1
+                self.cursor -= self.cursor % self.width
+        else:
+            self.cursor += 1
+            if self.cursor % self.width == 0:
+                self.attempt = 1
+        return result
+
+
+def analyse_modes(bundle, manifest):
+    run = Sequence(manifest)
+    for item in manifest["visits"]:
+        run.record(bundle, item)
+    spec = run.spec
+    results = run.results
+    periods = [r["callbackPeriodMs"] for r in results if "callbackPeriodMs" in r]
+    if periods:
+        centre = median(periods)
+        for r in results:
+            if abs(r.get("callbackPeriodMs", centre) / centre - 1) > spec["maxPeriodVariation"]:
+                r["flags"].append("Changed callback cadence")
+    excluded = {(e["block"], e["attempt"]) for e in run.exclusions}
+    kept = [r for r in results if (r["block"], r["attempt"]) not in excluded]
+    comparisons, invalid = contrasts(kept, spec["arms"])
+    valid = sorted({r["block"] for r in kept} - set(invalid))
+    driver = manifest.get("driver", {})
+    pauses = manifest["pauses"]
+    finished = run.cursor == len(run.plan)
+    if finished:
+        check([p["beforeBlock"] for p in pauses] == (list(range(2, spec["blocks"] + 1))
+              if spec["pauseSeconds"] else []) and all(p["elapsedMs"] >= spec["pauseSeconds"] * 1000 for p in pauses),
+              "Missing scheduled pause")
+    elapsed = manifest.get("elapsedMs")
+    complete = (finished and not run.stop and not invalid and not any(r["flags"] for r in results)
+                and "failure" not in manifest and elapsed is not None and 0 < elapsed <= 1000 * spec["budgetSeconds"])
+    timing = dict(preparationMs=manifest.get("worldReadyMs"), elapsedAfterSetupMs=elapsed,
+                  betweenGroupsMs=sum(p["elapsedMs"] for p in pauses), focusPauseMs=0, activeMs=0, retryMs=0)
+    for r in results:
+        wait = sum(p["elapsedMs"] for p in r.get("focus", {}).get("pauses", []))
+        timing["focusPauseMs"] += wait
+        timing["retryMs" if r["attempt"] > 1 else "activeMs"] += r.get("elapsedMs", 0) - wait
+    ref = run.reference
+    ref["cadenceHz"] = round(1000 / median(periods)) if periods else None
+    series = digest([manifest["mode"], spec, driver.get("files"),
+                     {k: v for k, v in ref.items() if k not in ("endTick", "lastOrigin")}])
+    summary = dict(complete=complete, mode=spec["mode"], workload=spec["workload"], omitted=spec["omitted"],
+                   backend=manifest["mode"], preview=bool(driver.get("modified")), planned=len(run.plan),
+                   recorded=sum(v["status"] == "recorded" for v in results), validBlocks=valid,
+                   excludedBlocks=sorted(set(range(1, spec["blocks"] + 1)) - set(valid)),
+                   excludedAttempts=run.exclusions, stop=run.stop, failure=manifest.get("failure"),
+                   timing=timing, flags={str(v["slot"]): v["flags"] for v in results if v["flags"]},
+                   comparable=complete and spec["mode"] != "quick" and driver.get("modified") == [],
+                   fixedCandidate=False, fixedSlots=[], primaryMs=None, conclusion="inconclusive",
+                   reason="Unchanged runtime. Diagnostic only. No baseline selection or performance verdict.")
+    return dict(complete=complete, summary=summary, series=series, session=manifest["created"],
+                sample=digest([r.get("origin") for r in results]), driver=driver.get("head"),
+                environment=ref.get("condition"), visits=results, comparisons=comparisons)

@@ -372,3 +372,50 @@ for fixed selection. Preserve the original exclusions on replay.
   draw timestamp gap in `timing.rows`. All 15 fell between `travel-view`
   and `retry`. Keep these reconnect gaps in journey totals and report
   settled spacing separately.
+
+## B2A controls
+
+The [mode tests](../../tests/test_benchmark_modes.py) drive the live group
+loop and offline reader with constructed visit outcomes. Check plan drift,
+both orders, incompatible worlds, scheduled breaks, brief and repeated
+focus loss, interruption during a break or retry, coincident wrong output
+and exhaustion. The [edit fixture](../../tests/test_benchmark.py) requires
+the first explicit walk, edit packets and deletion publication without a
+second login. Keep the original [B2 controls](#b2-controls) for the full
+journey and observer checks.
+
+Development checks used Linux, Chromium 149 SwiftShader, Python 3.12.16
+and cache 2796 on the unchanged production tree. These local driver
+previews exercise the harness. They establish no Windows timing or fixed
+baseline. Preserve the original Windows exclusions above.
+
+- An edit Quick pair took 75.28 s after 26.49 s of setup. Both visits
+  recorded one row-zero walk, serials 1, 1, 2, 3 and the expected reset.
+  These are first-attempt costs including the fixed waits.
+- The [controlled B1](#controlled-title-setting) and [interrupted B2](#replayable-linux-interruption)
+  ZIPs retained their recorded LF replay digests. Schema 1 is covered by
+  the per-process fixtures. Keep the 24-visit schema 3 command separate.
+- A separate journey preview injected a blur and focus event after the
+  settled check in the first F visit. This tests event handling on a
+  headless browser, not a physical Windows focus change. The driver
+  paused for 1.051 s, excluded that attempt and repeated F then B. All
+  three visits completed two walks. In slot 3 the replacement point was
+  null and the menu absent, as also seen in the [earlier preview](#linux-development-controls).
+  Replay retained the failure, gave no matched pair and returned status 1.
+  No further retry. The cause is unknown. ZIP SHA-256
+  `c5131cf666432ffa3226626502c4a9f087b71f197e0bf33c14f128e5ba3191d3`.
+  Isolated Python 3.12.16 and 3.13.5 agreed on this report and both
+  historical replays.
+- Mutating copies of that first, focus-affected visit to add a page error,
+  masked deletion, missing walk, missing callback, changed mesh, scene
+  failure, wrong distance, wrong replacement or absent menu stopped the
+  group in each case. The reader refused subsequent attempts after any
+  such failure.
+- In a separate edit Calibration preview, interrupting the scheduled
+  break before block 2 returned status 1, freed port 8080 and removed
+  the temporary directory. Replay retained the complete X F B D block
+  with no flags. The detailed trace reconciled 499 sends and replies
+  and 12 request terminals, including one abort. The remaining five
+  blocks were excluded. ZIP SHA-256
+  `85d06d0750305f10e9e1327bdc4f6c1960950ce885829b791afa752e2f2b65df`.
+  Both isolated interpreters reproduced the partial report.

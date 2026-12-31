@@ -12,6 +12,9 @@ DRIVER = ("browser_probe.py", "tests/__init__.py", "tests/test_web_welcome_login
           "tools/benchmark_capture.py", "tools/benchmark_evidence.py", "tools/benchmark.py",
           "tools/benchmark_observer.py", "tools/benchmark_analysis.py", "tools/benchmark_stats.py")
 
+MODES = ("quick", "compare", "full", "calibration")
+MODE_DRIVER = (*DRIVER, "tools/benchmark_modes.py")
+
 CACHE_DIGEST = "51380c194d671aea6f3bb26cc436f286d516d669d610db3d811ea95c5a76bd6c"
 FIXED = "6b8bca7e28efd729df045d7c4552d8cee1153404"
 RETRY = "75aa1b2d177d6094c2900ac70033f5705bd0633f"
@@ -33,21 +36,29 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def journey(visit, case):
-    """Reconstruct both interactions from source observations, not confirmation booleans."""
+def journey(visit, case, *, edit=False):
+    """Reconstruct each required interaction from the menu, packet and server state."""
     check(visit["case"] == case and visit["group"] == "reconnect" and visit["target"] == 2732,
           "Wrong visit")
     check(not visit["errors"], "Page error")
-    check(visit["logout"] and [x[1] for x in visit["logins"]] == [False, True]
-          and not visit["retry"]["closed"], "Incomplete same-tab return")
-    check(not visit.get("npcOptions") and len(visit["walks"]) == 2, "Unexpected interaction")
-    a, b = (x[0] for x in visit["logins"])
-    check(a < visit["walks"][0][0] < b < visit["walks"][1][0], "Walk outside its session")
+    logins = visit["logins"]
+    check([x[1] for x in logins] == ([False] if edit else [False, True]), "Incomplete same-tab return")
+    walks = [("", visit)]
+    positions = [[3222, 3218, 0]]
+    if edit:
+        check("retry" not in visit and "logout" not in visit, "Unexpected reconnect")
+    else:
+        check(visit["logout"] and not visit["retry"]["closed"], "Incomplete same-tab return")
+        walks.append(("retry-", visit["retry"]))
+        positions.extend([[3212, 3428, 0], [3220, 3218, 0], [3222, 3218, 0]])
+    check(not visit.get("npcOptions") and len(visit["walks"]) == len(walks), "Unexpected interaction")
     samples = [x for x in visit["actions"] if x["action"] == "position"]
-    check([x["pos"] for x in samples] == [[3222, 3218, 0], [3212, 3428, 0],
-                                         [3220, 3218, 0], [3222, 3218, 0]], "Server destinations")
+    check([x["pos"] for x in samples] == positions, "Server destinations")
     rows = []
-    for i, (prefix, part) in enumerate((("", visit), ("retry-", visit["retry"]))):
+    for i, (prefix, part) in enumerate(walks):
+        stamp = visit["walks"][i][0]
+        check(logins[i][0] < stamp and (i + 1 == len(logins) or stamp < logins[i + 1][0]),
+              "Walk outside its session")
         choice = part["walkChoice"]
         menu = visit["checks"][prefix + "walkMenu"]["menu"]
         row = choice["row"]
@@ -68,14 +79,18 @@ def journey(visit, case):
     adds = [e[2:5] for e in events if e[1] == "decoded"]
     check(adds[:3] == [[2732, 10, 0], [2732, 10, 0], [1187, 10, 2]]
           and any(e[1:] == ["decodedDel", 10, 2] for e in events), "Edit sequence")
-    retry = next(i for i, e in enumerate(events) if e[1] == "retry")
-    after = events[retry:]
-    epoch = next(e[3] for e in after if e[1] == "reinit" and e[2])
-    check(any(e[1:] == ["rebound", epoch + 1] for e in after), "Missing pool rebound")
+    states = [("target", [2732], [10]), ("duplicate", [2732], [10]),
+              ("replacement", [1187], [138]), ("deleted", [], [])]
+    retry, epochs = len(events), None
+    if not edit:
+        retry = next(i for i, e in enumerate(events) if e[1] == "retry")
+        after = events[retry:]
+        epoch = next(e[3] for e in after if e[1] == "reinit" and e[2])
+        check(any(e[1:] == ["rebound", epoch + 1] for e in after), "Missing pool rebound")
+        epochs = [epoch, epoch + 1]
+        states.extend([("travel-view", [], []), ("retry", [], [])])
     serials = []
-    for tag, ids, rotations in (("target", [2732], [10]), ("duplicate", [2732], [10]),
-                                ("replacement", [1187], [138]), ("deleted", [], []),
-                                ("travel-view", [], []), ("retry", [], [])):
+    for tag, ids, rotations in states:
         sample = visit["checks"][tag]
         tile, serial = sample["tile"], sample["serial"]
         check(not sample["masked"] and tile[2:4] == [ids, rotations]
@@ -87,8 +102,24 @@ def journey(visit, case):
         serials.append(serial)
     check(serials[0] == serials[1] and all(x < y for x, y in zip(serials[1:], serials[2:])),
           "Unexpected publication order")
-    return dict(rows=rows, positionTicks=[samples[0]["tick"], samples[-1]["tick"]],
-                serials=serials, epoch=[epoch, epoch + 1])
+    return dict(rows=rows, positionTicks=[s["tick"] for s in (samples if edit else (samples[0], samples[-1]))],
+                serials=serials, epoch=epochs)
+
+
+def add_visit(bundle, folder, index, item, members):
+    case = item["case"]
+    out = folder / str(index)
+    visit = out / f"01-reconnect-{case}-2732"
+    paths = [out / "capture.json", visit / "visit.json", visit / "frame-window.json"]
+    paths.extend(visit.glob("browser-scene-*-full.json.gz"))
+    paths.extend(visit / f"{tag}.png" for tag in STILLS)
+    for file in paths:
+        if not file.is_file():
+            continue
+        name = f"{index}/{file.name}"
+        data = file.read_bytes()
+        members[name] = sha256(data).hexdigest()
+        bundle.writestr(name, data)
 
 
 def pack(folder, manifest):
@@ -97,21 +128,9 @@ def pack(folder, manifest):
     members = {}
     with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as bundle:
         for index, item in enumerate(manifest["visits"], 1):
-            case = item["case"]
-            out = folder / str(index)
-            visit = out / f"01-reconnect-{case}-2732"
-            paths = [out / "capture.json", visit / "visit.json", visit / "frame-window.json"]
-            paths.extend(visit.glob("browser-scene-*-full.json.gz"))
-            paths.extend(visit / f"{tag}.png" for tag in STILLS)
-            for file in paths:
-                if not file.is_file():
-                    continue
-                name = f"{index}/{file.name}"
-                data = file.read_bytes()
-                members[name] = sha256(data).hexdigest()
-                bundle.writestr(name, data)
+            add_visit(bundle, folder, index, item, members)
         manifest["members"] = members
-        if manifest["schema"] == 3:
+        if manifest["schema"] in (3, 4):
             from tools.benchmark_analysis import analyse
             report = json.dumps(analyse(bundle, manifest), indent=2, allow_nan=False).encode()
             members["report.json"] = sha256(report).hexdigest()
@@ -164,7 +183,7 @@ def replay(path):
         check(set(names) == set(manifest["members"]) | {"manifest.json"}, "Member list differs")
         for name, digest in manifest["members"].items():
             check(sha256(bundle.read(name)).hexdigest() == digest, f"Damaged member {name}")
-        if manifest["schema"] == 3:
+        if manifest["schema"] in (3, 4):
             from tools.benchmark_analysis import analyse
             result = analyse(bundle, manifest)
             check(result == json.loads(bundle.read("report.json")), "Replayed report differs")

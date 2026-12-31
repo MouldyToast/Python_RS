@@ -246,6 +246,8 @@ async def exercise(page, game, out, record):
     group = record.get("group")
 
     async def look(tag, photo=False):
+        if "workload" in record:
+            await page.check_focus()
         record["checks"][tag] = await page.evaluate("""(() => {
             const q = M.terrain.get(key0);
             return {
@@ -361,6 +363,8 @@ async def exercise(page, game, out, record):
             await page.wait("ev.slice(cut).some(e=>e[1]==='draw' && e[2][0]>=3 && !e[2][2].length)")
         await asyncio.sleep(2)
         await look("deleted", True)
+        if record.get("workload") == "edit":
+            return
         if case == "surface":
             action(game, record, "return-upstairs")
             await asyncio.sleep(4.5)
@@ -511,6 +515,8 @@ async def capture(game, port, modulus, cache, out, record, profile=None, *, prob
                         if "observer" in record:
                             from tools import benchmark_observer
                             await benchmark_observer.finish(page)
+                        if "workload" in record and sys.exception() is None:
+                            await page.check_focus(final=True)
                         for connection in list(probe.clients):
                             await connection.close()
     finally:
@@ -547,7 +553,7 @@ def quality(data, visit):
         flags.append("review focus")
     if visit["case"] == "loss" and not any(e[1] == "injectedLoss" for e in events):
         flags.append("failure not delivered")
-    if visit.get("group") == "reconnect":
+    if visit.get("group") == "reconnect" and visit.get("workload") != "edit":
         retry = visit.get("retry", {})
         if (not visit.get("logout") or [w for _, w in visit.get("logins", [])] != [False, True]
                 or not any(e[1] == "reinit" and e[2] for e in events)):
@@ -690,6 +696,8 @@ async def visits(game, port, modulus, cache, folder, info, temp, *, probe=None):
                 raise ValueError("Expected a fresh account directory")
             if getattr(probe, "observer", None):
                 visit["observer"] = probe.observer
+                if "workload" in info:
+                    visit.update(workload=info["workload"], focus=info["focus"])
             visit["startup"] = {}
             profile = temp / "profile"
             profile.mkdir()

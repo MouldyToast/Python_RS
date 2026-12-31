@@ -243,6 +243,27 @@ class BenchmarkTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     evidence.journey(visit, "natural")
 
+    def test_edit_only_ends_at_verified_deletion_with_one_fresh_walk(self):
+        visit = self.journey_fixture()
+        del visit["logout"], visit["retry"]
+        visit["logins"] = visit["logins"][:1]
+        visit["walks"] = visit["walks"][:1]
+        visit["actions"] = visit["actions"][:1]
+        visit["observed"]["events"] = [e for e in visit["observed"]["events"] if e[0] < 19]
+        for tag in ("travel-view", "retry", "retry-walkMenu"):
+            del visit["checks"][tag]
+        result = evidence.journey(visit, "natural", edit=True)
+        self.assertEqual(result, dict(rows=[1], serials=[1, 1, 2, 3], epoch=None, positionTicks=[0]))
+        with self.assertRaises(ValueError):
+            evidence.journey(visit, "natural")
+        for change in (dict(errors=["page error"]), dict(walkRange=[1, 2]), dict(retry={}),
+                       dict(packets=visit["packets"][:-1]), dict(npcOptions=[[1, 2, 3]])):
+            with patch.dict(visit, change), self.assertRaises(ValueError):
+                evidence.journey(visit, "natural", edit=True)
+        visit["observed"]["events"].pop()
+        with self.assertRaisesRegex(ValueError, "Missing publication at deleted"):
+            evidence.journey(visit, "natural", edit=True)
+
     def complete_fixture(self, shared=False):
         out = self.temp / "complete"
         manifest = dict(schema=1, recipe="healthy-edit-v1", mode="software", runtime=evidence.TREE_DIGEST,

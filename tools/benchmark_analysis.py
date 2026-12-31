@@ -32,10 +32,10 @@ def request():
                 analyser=1, confirmation=None, overheadAllowance=None, usefulEffect=None, power=None)
 
 
-def schedule():
-    spec = request()
+def schedule(spec=None):
+    spec = spec or request()
     # Reverse all contrasts together. The two calibration arms flank the unchanged pair.
-    order = "XFBD"
+    order = spec.get("arms", "XFBD")
     if sha256(str(spec["seed"]).encode()).digest()[0] & 1:
         order = order[::-1]
     return [dict(block=i + 1, arm=arm, observer=OBSERVERS[arm], case="natural", status="pending",
@@ -123,7 +123,7 @@ def jobs(trace):
     return dict(totals)
 
 
-def detailed(page, timing, raw):
+def detailed(page, timing, raw, *, edit=False, lost_focus=False):
     final = timing["final"]
     counts = page["counts"]
     frames, trace = page["frames"], page["trace"]
@@ -131,8 +131,11 @@ def detailed(page, timing, raw):
           and final["dropped"] == 0, "Incomplete final drain")
     for name in ("dropped", "lostFrames", "lostTrace", "lostTransitions", "openHold", "openJobs", "openRequests"):
         check(not page[name], name)
-    for name in ("sequenceGaps", "correlationOverflow", "frame.background", "backgroundSamples",
-                 "interruptedHolds", "workerEnd", "attemptOverflow", "duplicateRequest", "unpaired"):
+    if not lost_focus:
+        for name in ("frame.background", "backgroundSamples"):
+            check(not counts.get(name), name)
+    for name in ("sequenceGaps", "correlationOverflow", "interruptedHolds", "workerEnd",
+                 "attemptOverflow", "duplicateRequest", "unpaired"):
         check(not counts.get(name), name)
     check(len(trace) == counts["traced"] and len(frames) == counts["frame"]
           and len(page["transitions"]) == counts["transitions"], "Collector count mismatch")
@@ -146,17 +149,18 @@ def detailed(page, timing, raw):
     check(all(g["distance"] == 25 for g in page["transitions"]) and
           page["transitions"][0]["camera"] == [256, 244, 981], "Effective distance or camera")
     settings = page["settings"]
+    scenes = 1 if edit else 2
     check(any(s["type"] == "policy" and s["preset"] == "high" for s in settings)
           and any(s["type"] == "storage" and s["usage"] == 0 for s in settings)
-          and [s["size"] for s in settings if s["type"] == "pool"] == [3, 3], "Profile or worker policy")
-    check([s["distance"] for s in settings if s["type"] == "settings"] == [25, 25], "Requested distance")
+          and [s["size"] for s in settings if s["type"] == "pool"] == [3] * scenes, "Profile or worker policy")
+    check([s["distance"] for s in settings if s["type"] == "settings"] == [25] * scenes, "Requested distance")
     # The JS collector freezes before the last clock exchange. Match its complete prefix.
     rows = timing["rows"]
     check(0 < len(frames) == final["frames"] <= len(rows), "Callback count divergence")
     for i, e in enumerate(frames):
         # The callback observer emits immediately after the render return on this same thread.
         stop = rows[i + 1][2] if i + 1 < len(rows) else timing["endMs"]
-        check(e["active"] and e["state"] == rows[i][4] and rows[i][3] <= e["t"] <= stop,
+        check((e["active"] or lost_focus) and e["state"] == rows[i][4] and rows[i][3] <= e["t"] <= stop,
               f"Frame stream divergence at {i + 1}")
     ledger = jobs(trace)
     check({e["worker"] for e in trace if e["type"] == "reply"} == {0, 1, 2}, "Missing worker replies")
@@ -174,24 +178,27 @@ def check_scenery(event, hashes):
           f"Scenery mismatch at serial {event[-1]}")
 
 
-def output(v):
-    result = journey(v, "natural")
+def output(v, *, edit=False, lost_focus=False):
+    result = journey(v, "natural", edit=edit)
     observed = v["observed"]
-    check(observed["currentFocus"] and not any(h or not f for _, _, h, f in observed["focusLog"])
-          and all(r["focus"] for r in v["checks"].values()), "Focus lost")
-    check(v["startup"]["titleMuted"] == [True, True], "Title audio")
+    if not lost_focus:
+        check(observed["currentFocus"] and not any(h or not f for _, _, h, f in observed["focusLog"])
+              and all(r["focus"] for r in v["checks"].values()), "Focus lost")
+    scenes = 1 if edit else 2
+    check(v["startup"]["titleMuted"] == [True] * scenes, "Title audio")
     events = observed["events"]
     check(all(a[0] <= b[0] for a, b in zip(events, events[1:])), "Event order")
     check(not any(e[1] in ("default", "injectedLoss", "error", "inject", "sceneFailure") for e in events),
           "Unexpected interaction or failure")
-    check([e[2:] for e in events if e[1] == "attach"] == [[False], [False]], "Attachment drift")
+    check([e[2:] for e in events if e[1] == "attach"] == [[False]] * scenes, "Attachment drift")
     check([a["action"] for a in v["actions"]] ==
-          ["view", "position", "duplicate", "replace", "delete", "away", "position", "view", "position", "position"],
+          ["view", "position", "duplicate", "replace", "delete"] +
+          ([] if edit else ["away", "position", "view", "position", "position"]),
           "Server action order")
     check(v["actions"][3]["loc"] == dict(id=1187, shape=10, angle=2)
           and v["actions"][4]["loc"] == dict(id=1187, shape=10, angle=2, deleted=True), "Server edit")
     check([p[1:] for p in v["packets"]] == [["loc_add_change_v3", "6180ac0a6228"]] * 2 +
-          [["loc_add_change_v3", "6180a304622a"]] + [["loc_del", "2a9e"]] * 3, "Packet order")
+          [["loc_add_change_v3", "6180a304622a"]] + [["loc_del", "2a9e"]] * (1 if edit else 3), "Packet order")
     installs = [e for e in events if e[1] == "install"]
     check([e[-1] for e in installs] == list(range(1, len(installs) + 1)) and
           len(observed["hashes"]) == len(installs), "Missing install serial")
@@ -200,8 +207,9 @@ def output(v):
     draws = [e for e in events if e[1] == "draw"]
     check(all(1 <= e[-1] <= len(installs) and e[4:6] == [25, 23] and e[2] == installs[e[-1] - 1][2] for e in draws),
           "Draw setting or serial divergence")
-    check([e[2][0] for e in installs] in ([1, 2, 3, 4, 6], [1, 1, 2, 3, 4, 6]), "Replacement order")
-    check([e[2][0] for e in draws if e[2][0] != 1] == [2, 3, 4, 6], "Stale or missing draw")
+    revisions = [2, 3] if edit else [2, 3, 4, 6]
+    check([e[2][0] for e in installs] in ([1] + revisions, [1, 1] + revisions), "Replacement order")
+    check([e[2][0] for e in draws if e[2][0] != 1] == revisions, "Stale or missing draw")
     marker, = [e for e in draws if e[2][0] == 2]
     decode, = [e for e in events if e[1] == "decoded" and e[2] == 1187]
     check(decode[2:] == [1187, 10, 2, 31, True] and decode[0] <= installs[marker[-1] - 1][0] <= marker[0],
@@ -264,6 +272,12 @@ def frames(v, result):
         check(checks[tag]["t"] >= b and rows[0][1] <= a < b <= last, f"Short {tag} window")
         result[tag] = window(callbacks, a, b, period)
     result["journey"] = window(callbacks, rows[0][1], t["endMs"], period)
+    if "workload" in v:
+        result["reconnect"] = None
+        if v["workload"] == "journey":
+            start, stop = checks["travel-view"]["t"], checks["retry"]["t"]
+            check(checks["deleted"]["t"] <= start < stop <= t["endMs"], "Reconnect window order")
+            result["reconnect"] = window(callbacks, start, stop, period)
 
 
 def cadence(v):
@@ -272,12 +286,13 @@ def cadence(v):
     return median([b - a for a, b in zip(stamps, stamps[1:])])
 
 
-def conditions(info, v, mode):
+def conditions(info, v, mode, *, edit=False):
     env = info["environment"]
     display = v["display"]
     setup = [e[2:] for e in v["observed"]["events"] if e[1] == "setup"]
     cfg, = [e[2:] for e in v["observed"]["events"] if e[1] == "cfg"]
-    check([e[:2] for e in setup] == [[3222, 3218], [3220, 3218]] and setup[0][2:] == setup[1][2:]
+    check([e[:2] for e in setup] == ([[3222, 3218]] if edit else [[3222, 3218], [3220, 3218]])
+          and setup[0][2:] == setup[-1][2:]
           and setup[0][2:4] == [3, False] and cfg[:3] == [1, 974, 640] and cfg[4] == 3, "Scene setup")
     check(display["isolated"] and display["origin"] == "http://localhost:8080"
           and display["cap"] == 240 and display["scale"] == 1 and display["preset"] == "high"
@@ -327,9 +342,17 @@ def visit_result(bundle, manifest, item, index, reference, result):
                                "/game/worker/RenderDataWorker.js")
         changed = sources[path]["normalised"] != sources[path]["served"]
         check(changed == (observer != "external" or not timing_only), f"Unexpected hook state {path}")
-    condition = conditions(info, v, manifest["mode"])
+    edit = lost_focus = False
+    if manifest.get("schema") == 4:
+        from tools.benchmark_modes import verify_focus
+        check(v["workload"] == manifest["request"]["workload"], "Wrong workload")
+        edit = v["workload"] == "edit"
+        lost_focus = verify_focus(v, item, manifest["request"])
+        result["focusLost"] = lost_focus
+        check(v["walkConfirmed"] and (edit or v["retry"]["walkConfirmed"]), "Unconfirmed walk")
+    condition = conditions(info, v, manifest["mode"], edit=edit)
     check(reference.setdefault("condition", condition) == condition, "Machine or display changed")
-    result.update(output(v))
+    result.update(output(v, edit=edit, lost_focus=lost_focus))
     check(v["observed"]["origin"] > reference.get("lastOrigin", 0) and item["elapsedMs"] > 0,
           "Visit origin or duration")
     reference["lastOrigin"] = result["origin"] = v["observed"]["origin"]
@@ -337,7 +360,7 @@ def visit_result(bundle, manifest, item, index, reference, result):
     result["clock"] = clocks(v)
     if not result["replacementMenu"]:
         result["flags"].append("Missing replacement Examine entry")
-    check(all(c["focus"] and not c["masked"] for c in v["checks"].values()), "Masked checkpoint")
+    check(all((c["focus"] or lost_focus) and not c["masked"] for c in v["checks"].values()), "Masked checkpoint")
     check(all(a["monotonicMs"] <= b["monotonicMs"] and a["tick"] <= b["tick"]
               for a, b in zip(v["actions"], v["actions"][1:])) and
           all(a[0] <= b[0] for a, b in zip(v["packets"], v["packets"][1:])), "Timestamp order")
@@ -361,21 +384,25 @@ def visit_result(bundle, manifest, item, index, reference, result):
     if observer == "detailed":
         page, = pages
         check(reference.setdefault("collector", env["collector"]) == env["collector"], "Changed collector")
-        result["coverage"] = detailed(page, v["timing"], json.loads(bundle.read(f"{index}/frame-window.json")))
+        result["coverage"] = detailed(page, v["timing"], json.loads(bundle.read(f"{index}/frame-window.json")),
+                                      edit=edit, lost_focus=lost_focus)
     else:
         check(not pages, "Unexpected detailed collection")
-    result["flags"].extend(info["results"]["01-reconnect-natural-2732"]["flags"])
+    flags = info["results"]["01-reconnect-natural-2732"]["flags"]
+    result["flags"].extend(f for f in flags if not (lost_focus and f == "review focus"))
 
 
-def contrasts(visits):
+def contrasts(visits, arms="XFBD"):
     """One row per block. Keep shared calibration controls and application failures visible."""
     blocks = {}
     for v in visits:
         blocks.setdefault(v["block"], {})[v["arm"]] = v
-    matched = {i: b for i, b in blocks.items() if set(b) == set(OBSERVERS)
+    matched = {i: b for i, b in blocks.items() if set(b) == set(arms)
                and all(not v["flags"] and v["status"] == "recorded" for v in b.values())}
     comparisons = {}
     for label, left, right in (("unchanged", "F", "B"), ("minimalCost", "X", "F"), ("detailCost", "B", "D")):
+        if left not in arms or right not in arms:
+            continue
         metrics = ["handlerToEligibleMs", "taskMsPerSecond", "heapBytes", "editTaskMs"]
         if left != "X":
             metrics += ["proxyMs", "settledP99Ms", "journeyMaxMs"]
@@ -396,7 +423,28 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def read_visit(bundle, manifest, item, index, reference, driver_paths=DRIVER):
+    driver = manifest.get("driver", {})
+    result = dict(item, flags=[], slot=index)
+    if item["status"] != "recorded":
+        return result
+    try:
+        check(manifest["cache"] == CACHE_DIGEST and set(driver["files"]) == set(driver_paths)
+              and all(len(h) == 64 for h in driver["files"].values())
+              and 0 <= manifest["preflightMs"] <= manifest["worldReadyMs"], "Missing input identity")
+        visit_result(bundle, manifest, item, index, reference, result)
+        if item["observer"] != "external":
+            result["settledP99Ms"] = result["settled"]["spacing"]["p99"]
+            result["journeyMaxMs"] = result["journey"]["spacing"]["maximum"]
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, EOFError, StopIteration) as exc:
+        result["flags"].append(f"{type(exc).__name__}: {exc}")
+    return result
+
+
 def analyse(bundle, manifest):
+    if manifest.get("schema") == 4:
+        from tools.benchmark_modes import analyse_modes
+        return analyse_modes(bundle, manifest)
     check(manifest["recipe"] == "healthy-edit-b2" and manifest["request"] == request()
           and manifest["lifecycle"] == "shared-world", "Unknown B2 contract")
     plan = schedule()
@@ -406,20 +454,7 @@ def analyse(bundle, manifest):
     driver = manifest.get("driver", {})
     for index, (item, expected) in enumerate(zip(manifest["visits"], plan), 1):
         check(all(item[k] == expected[k] for k in expected if k != "status"), "Schedule drift")
-        result = dict(item, flags=[], slot=index)
-        results.append(result)
-        if item["status"] != "recorded":
-            continue
-        try:
-            check(manifest["cache"] == CACHE_DIGEST and set(driver["files"]) == set(DRIVER)
-                  and all(len(h) == 64 for h in driver["files"].values())
-                  and 0 <= manifest["preflightMs"] <= manifest["worldReadyMs"], "Missing input identity")
-            visit_result(bundle, manifest, item, index, reference, result)
-            if item["observer"] != "external":
-                result["settledP99Ms"] = result["settled"]["spacing"]["p99"]
-                result["journeyMaxMs"] = result["journey"]["spacing"]["maximum"]
-        except (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, EOFError, StopIteration) as exc:
-            result["flags"].append(f"{type(exc).__name__}: {exc}")
+        results.append(read_visit(bundle, manifest, item, index, reference))
     periods = [r["callbackPeriodMs"] for r in results if "callbackPeriodMs" in r]
     if periods:
         centre = median(periods)
@@ -455,7 +490,8 @@ def compare(reports):
     check(len({r["series"] for r in reports}) == 1, "Incompatible recipe, observer or machine")
     check(len({r["session"] for r in reports}) == len(reports) == len({r["sample"] for r in reports}),
           "Repeated world")
-    check(all(r["summary"]["fixedCandidate"] for r in reports), "Partial, flagged or preview evidence")
+    check(all(r["summary"].get("comparable", r["summary"]["fixedCandidate"]) for r in reports),
+          "Quick, partial, flagged or preview evidence")
     endpoints = [(label, metric) for label, metrics in reports[0]["comparisons"].items() for metric in metrics]
     rows = {}
     for label, metric in endpoints:

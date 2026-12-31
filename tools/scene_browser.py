@@ -102,11 +102,51 @@ class Page:
     async def wait(self, condition, seconds=30):
         deadline = time.monotonic() + seconds
         while not await self.evaluate(f"Boolean({condition})"):
+            if "focus" in self.record and "cadence" in self.record:
+                await self.check_focus()
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Waiting for {condition}")
             await asyncio.sleep(.1)
 
+    async def check_focus(self, *, final=False):
+        """Use this page's serial CDP connection. Never bring a lost window forward."""
+        focus = self.record.get("focus")
+        if focus is None:
+            return
+        sample = """[performance.now(), document.hidden, document.hasFocus(), focusLog]"""
+        now, hidden, active, events = await self.evaluate(sample)
+        if final:
+            focus["final"] = [now, hidden, active, events]
+        if not hidden and active and not any(h or not f or name == "blur"
+                                             for _, name, h, f in events[focus["seen"]:]):
+            focus["seen"] = len(events)
+            return
+        start = time.monotonic()
+        pause = dict(at=now, hidden=hidden, focused=active, events=events, recovered=False)
+        focus["pauses"].append(pause)
+        print("  Focus lost. Paused. Return to this browser window. This group is excluded.", flush=True)
+        stable = None
+        try:
+            async with asyncio.timeout(focus["timeoutSeconds"]):
+                while True:
+                    now, hidden, active, events = await self.evaluate(sample)
+                    if hidden or not active:
+                        stable = None
+                    elif stable is None or len(events) != stable[1]:
+                        stable = (now, len(events))
+                    elif now - stable[0] >= focus["stableMs"]:
+                        pause.update(recovered=True, stableFrom=stable[0], until=now, history=events)
+                        focus["seen"] = len(events)
+                        if final:
+                            focus["final"] = [now, hidden, active, events]
+                        print("  Focus stable. Finishing checks before any retry.", flush=True)
+                        return
+                    await asyncio.sleep(.2)
+        finally:
+            pause["elapsedMs"] = round((time.monotonic() - start) * 1000, 1)
+
     async def mouse(self, x, y, button=None):
+        await self.check_focus()
         await self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
         if button:
             for kind in ("mousePressed", "mouseReleased"):
@@ -144,7 +184,10 @@ class Page:
         await self.call("Page.navigate", url="http://localhost:8080/")
         await self.call("Page.bringToFront")
         await self.wait("document.querySelector('#play')?.getClientRects().length", 90)
-        if not await self.evaluate("Array.isArray(window.focusLog) && document.hasFocus()"):
+        if "focus" in self.record:
+            await self.check_focus()
+            print("  Focus stable. Measuring title cadence.", flush=True)
+        elif not await self.evaluate("Array.isArray(window.focusLog) && document.hasFocus()"):
             raise RuntimeError("Could not initialise the focused browser profile")
         if "observer" in self.record:
             # Measure unladen callback cadence before world rendering starts.
@@ -159,6 +202,7 @@ class Page:
         await self.wait("window.ev?.some(e=>e[1]==='draw')", 90)
 
     async def submit_login(self):
+        await self.check_focus()
         if "startup" in self.record:
             muted = await self.evaluate("document.querySelector('#title-mute')?.getAttribute('aria-pressed') === 'true'")
             self.record["startup"].setdefault("titleMuted", []).append(muted)
@@ -177,6 +221,7 @@ class Page:
         await self.wait("window.testWidgetRoot?.() === 161", 60)
 
     async def escape(self):
+        await self.check_focus()
         for kind in ("keyDown", "keyUp"):
             await self.call("Input.dispatchKeyEvent", type=kind, key="Escape", code="Escape", windowsVirtualKeyCode=27)
 
@@ -210,7 +255,8 @@ async def browser(record, profile=None):
                 if "startup" in record:
                     elapsed = round((time.monotonic() - started) * 1000, 1)
                     record["startup"]["devToolsMs"] = elapsed
-                    print(f"  Browser connected in {elapsed / 1000:.2f}s. Running edit and reconnect.", flush=True)
+                    route = "edit only" if record.get("workload") == "edit" else "edit and reconnect"
+                    print(f"  Browser connected in {elapsed / 1000:.2f}s. Running {route}.", flush=True)
                 page = Page(socket, record)
                 try:
                     await page.login()

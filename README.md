@@ -115,9 +115,45 @@ offline with Python 3.12+ and the same driver version, use the saved ZIP path
 py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B1-result.zip"
 ```
 
+### B2A Windows Quick check
+
+Use a clean runtime checkout with the [B1 prerequisites](#b1-reproducible-edit-capture),
+the same RTX 3060 Ti, mains power and monitor settings. Free port 8080 and
+close other heavy work. In VS Code PowerShell at the repository root run
+
+```powershell
+git switch rev243_pure_python
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t -m tools.benchmark run quick
+```
+
+This is the shortest [B2A check](docs/reference/benchmarks.md#b2a-modes).
+Expect one world setup and two fresh Edge windows in sequence. The
+1–2 minute target excludes setup and still needs Windows validation.
+Both visits use the same verified production code. They check one explicit
+walk, duplicate, replacement and deletion. Quick gives no performance verdict.
+
+Leave input to the runner. If you switch away, return to the current Edge
+window using Alt+Tab. Wait for the runner to finish checking that visit.
+Only a focus interruption with otherwise valid evidence permits a repeat
+of the whole pair or block. Press Ctrl+C once to stop and allow cleanup.
+Keep the folder and digest. Share **only the printed B2A ZIP** under
+`rsprox-py/logs`, including on failure. Replay is automatic.
+
+For other checks change only the arguments after `run`. Use
+`quick --workload journey` for both walks and reconnect, `compare` for
+six edit pairs, `full` for six journey pairs or `calibration` for six
+four-visit journey blocks. Compare and Calibration accept either
+`--workload edit` or `--workload journey`. For a scheduled break between
+groups append e.g. `--pause-seconds 30`. All modes accept `--cache PATH`.
+Use the [offline commands below](#b2-windows-calibration) with the B2A ZIP
+path. Only compatible complete non-preview screens can be pooled.
+Quick is replay-only.
+
 ### B2 Windows calibration
 
-For [B2](docs/plans/benchmarks.md#current-checkpoint) use the same clean
+This original schema 3 command preserves the no-retry control. It is
+unnecessary for [B2A review](#b2a-windows-quick-check). Use the same clean
 checkout, history, cache, port and Edge prerequisites as B1. Use the
 RTX 3060 Ti, normal mains power and the same monitor and refresh setting
 throughout. Close other heavy work. From the repository root in VS Code
