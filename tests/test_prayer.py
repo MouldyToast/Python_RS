@@ -9,6 +9,7 @@ from api.player_output.interfaces import IfEvent, InterfaceState
 from api.player_output.ui_api import if_open_overlay
 from api.stats.stats import STAT_DEFENCE, STAT_PRAYER, init_stats, xp_for_level
 from content.interfaces import welcome_screen
+from net.session_codecs import LoginDisplay
 from content.interfaces.gameframe import move_gameframe
 from content.interfaces.prayer_plugin import PrayerTabScript
 from content.skills.prayer.ectofuntus_defs import LOC_GRINDER_LOADER
@@ -156,8 +157,8 @@ class PrayerPacketTests(BankPacketTestCase):
         self.assertEqual(self.output.count(grant), 1)
         self.assertEqual(len(player.ui.events[541]), 5)
         self.output.clear()
-        player.ui.set_top_level(welcome_screen.ROOT)
-        player.browser_welcome_root = 161
+        player.login_display = LoginDisplay.WEB
+        welcome_screen.show_welcome_screen(player)
         self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
         self.assertEqual(self.output.count(grant), 1)
         mirror = BrowserWidgetActions()

@@ -43,6 +43,7 @@ from api.player_output.interfaces import IfEvent, InterfaceState
 from engine.events.event_bus import EventBus
 from net import client_encoders, interface_codecs, interface_output, player_codecs
 from content.interfaces import welcome_screen
+from net.session_codecs import LoginDisplay
 from api.sailing.cargo import INV_CARGO_HOLD, SailingCargoWhitelist
 from content.skills.sailing.sailing_cargo_hold import register_cargo_hold
 from engine.game.inv import INV_INVENTORY, Inv
@@ -635,6 +636,7 @@ class LogoutPackets(BankPacketTestCase):
 
     def test_welcome_replay_native_moves_and_replaced_tab(self):
         player = self.player
+        player.login_display = LoginDisplay.WEB
         welcome_screen.show_welcome_screen(player)
         self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
         for frame in (548, 164, 161):
@@ -835,8 +837,8 @@ class MusicPackets(BankPacketTestCase):
         self.login(player)
         grant = (ServerProt.IF_SETEVENTS_V2, interface_codecs.set_events(239, 11, 0, 867, 31 << 32))
         self.assertEqual(self.output.count(grant), 1)
-        player.ui.set_top_level(welcome_screen.ROOT)
-        player.browser_welcome_root = 161
+        player.login_display = LoginDisplay.WEB
+        welcome_screen.show_welcome_screen(player)
         self.output.clear()
         self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
         self.assertEqual(self.output.count(grant), 1)
@@ -1057,8 +1059,8 @@ class SettingsSidePackets(BankPacketTestCase):
         player.combat = CombatState()
         send_login_packets(player, self.bus)
         self.assertTrue(player.ui.has_event(116, 95, -1, IfEvent.IfScriptTrigger))
-        player.ui.set_top_level(welcome_screen.ROOT)
-        player.browser_welcome_root = 161
+        player.login_display = LoginDisplay.WEB
+        welcome_screen.show_welcome_screen(player)
         self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
         for slot, frame in ((1, 548), (3, 164), (2, 161)):
             self.button((116, 40), 1, slot)
@@ -1246,8 +1248,8 @@ class OrbPackets(BankPacketTestCase):
                 CharacterApplier().apply_varps(player, {"varps": {1055: saved}})
                 self.bus.publish_unbound("session_engine_login", session=player, players={})
                 self.assertEqual(player.varps.get_varp(1055), saved)
-                player.ui.set_top_level(welcome_screen.ROOT)
-                player.browser_welcome_root = 161
+                player.login_display = LoginDisplay.WEB
+                welcome_screen.show_welcome_screen(player)
                 self.output.clear()
                 self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
                 self.assertEqual(self.output.count((ServerProt.IF_OPENSUB,
@@ -1328,8 +1330,8 @@ class JournalPackets(BankPacketTestCase):
     def test_welcome_replays_current_page_and_logout_invalidates_it(self):
         player = self.player
         self.button((629, 18), 1)
-        player.ui.set_top_level(welcome_screen.ROOT)
-        player.browser_welcome_root = 161
+        player.login_display = LoginDisplay.WEB
+        welcome_screen.show_welcome_screen(player)
         self.output.clear()
         self.assertTrue(welcome_screen.play(player, welcome_screen.PLAY, 1, -1))
         opens = [payload for prot, payload in self.output if prot == ServerProt.IF_OPENSUB]
@@ -1875,8 +1877,8 @@ assert.deepEqual(decoded, [
         self.assertEqual(session.ui.overlays, {0x23450189: 0x12ab})
         session.ui.open_modal(0x1234, 0x2345, 0x190)
         session.ui.set_events(0x2345, 0x189, 0x183, 0x183, MASK)
-        session.ui.set_top_level(welcome_screen.ROOT)
-        session.browser_welcome_root = 0x2345
+        session.login_display = LoginDisplay.WEB
+        welcome_screen.show_welcome_screen(session)
         self.packets.clear()
         self.assertTrue(welcome_screen.play(session, welcome_screen.PLAY, 1, -1))
         self.assertEqual(session.ui.top_level, 0x2345)

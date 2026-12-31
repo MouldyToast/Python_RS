@@ -98,7 +98,7 @@ class FightCaves(TestCase):
         p = self.player()
         p.login_is_new = False
         self.saves.load_all(p, data)
-        self.assertFalse(should_show(p, dict(x=p.cur_x, z=p.cur_z, level=0), False))
+        self.assertFalse(should_show(p))
         self.bus.publish_unbound("session_engine_login", session=p)
         return p
 

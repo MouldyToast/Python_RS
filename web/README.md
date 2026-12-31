@@ -34,7 +34,10 @@ py -V:3.15t -m web
 
 Pass `--asset-workers 1` for serial delivery and `--profile-assets` to log Python queue and worker times in milliseconds.
 
-Open [http://localhost:8080](http://localhost:8080) and sign in with a test account. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Close or reload the page to end the browser session.
+Open [http://localhost:8080](http://localhost:8080) and sign in with a test account.
+Returning desktop players can click Play or the banner, or press Escape on
+[Welcome](../docs/reference/webgl-interfaces.md#login-and-restoration). Mobile and first
+logins go straight to the game. Click the ground to move. Ctrl-click sends the native movement modifier, which temporarily inverts the server’s run mode. The browser sends a tile and the avatar only moves when Python_RS reports a new position. Close or reload the page to end the browser session.
 
 **Hide unrelated maps** is on by default, including when the GPU plugin is disabled. To see neighbouring dungeons, open Configuration, enable **GPU**, open its settings and untick **Hide unrelated maps**. Turning GPU off restores the client default. The filter affects terrain, scenery and ground items, including clicks. Actors, the minimap, instance templates and boat decks keep their existing behaviour.
 

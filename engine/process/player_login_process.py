@@ -1,4 +1,5 @@
 from api.account.character.character_repository import account_key
+from content.interfaces import welcome_screen
 from net.session_output import send as send_packet
 from net import interface_output
 from net import script_codecs as script_packets
@@ -373,6 +374,9 @@ class PlayerLoginProcess:
 
         session.player_info_state.set_move_speed(2 if session.running else 1)
         await self._send_initial_tick(session)
+
+        if welcome_screen.should_show(session):
+            welcome_screen.show_welcome_screen(session)
 
     async def _restore_settings(self, session, loaded_save):
         session.running = bool(loaded_save.get("running", False))

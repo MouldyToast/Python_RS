@@ -72,25 +72,53 @@ call `decodeWidget((group << 16) | file, bytes)` independently and also try
 
 ## Login and restoration
 
-1. [Native login](../../engine/process/player_login_process.py) supplies gameframe mounts, permissions,
-   stats, inventory, energy, varps and scripts. [Browser login](../../net/browser_server.py) checks
-   [`should_show`](../../content/interfaces/welcome_screen.py). New accounts, mobile, listed Wilderness
-   coordinates on the matching plane and a resumed Fight Cave bypass Welcome. Native logins keep their own bootstrap.
-2. On the first native tick `show_welcome_screen` saves the previous root, opens 378, grants Play
-   and banner op 1, sets text at 378:6 and sends `1207(781, 1104, "Play", 0, 0)`.
-   The [app](../../web/game/OsrsClientApp.js) waits for the world to be ready, masks its image and
-   presents the widget overlay. Preparing maps continues. No minimap click target should leak through.
+1. [PlayerLoginProcess._prepare](../../engine/process/player_login_process.py) restores the
+   character, initialises the gameframe, sends account settings and writes the initial actor tick.
+   It then evaluates [Welcome](../../content/interfaces/welcome_screen.py) once. New accounts,
+   mobile browsers, unbound scene previews, listed Wilderness rectangles on their specified planes
+   and saved Fight Cave runs enter directly. The check precedes engine admission, where the cave resumes.
+2. Both interactive clients use the native listener. The local [bridge](../../net/native_client_r243.py)
+   uses zero-based offset 14 of the login payload, just before the block length. RuneLite writes 0. Only loopback
+   127.0.0.1 uses [LoginDisplay](../../net/session_codecs.py) hints 1 (WebGL), 2 (mobile)
+   or 3 (preview). The hint controls presentation only. [Browser binding](../../net/browser_server.py)
+   still checks the player index and username, waits for preparation and reports the resulting
+   `welcomeScreen` in `login_ok`. The tick relay forwards Welcome packets without opening a second interface.
+   The saved return root belongs to the session and is consumed on dismissal or cleared at logout.
+   Both paths send Play and banner op 1, text at 378:6 and `1207(781, 1104, "Play", 0, 0)`.
 3. Cache 2796 has 85 IF3 files in 378. Root 0 runs 312, including 4729, 1188 and key setup 2350.
    Play 72 uses hover 2810 and op 489, label 77. Check last-login and inbox varps 261/1781,
    timer 4220, sound 2266 and banner 76 replacing the spinner. Script 1207 takes four integer
    arguments and one object. Check an intentionally delayed root followed by text, masks and scripts.
-4. While pending, `relay_input` only accepts op 1 on Play 72, Escape 3 or banner 76.
-   [Player input](../../engine/process/player_input_process.py) calls `play`, which requires
-   root 378 and slot −1, consumes the saved root once and restores overlays, modals, gameframe
-   flags and recorded event ranges. All three paths publish Play. Duplicate clicks cannot replay it.
-5. `updateWidgetsOverlay` waits for root 161 and both chat mounts (162 at 161:96 and 163 at 161:93)
-   before revealing the same scene. Retain prepared groups, rerun open listeners and initial transmits,
-   and publish the completed frame without flashing Welcome or the title. On logout discard pending work.
+4. [Player input](../../engine/process/player_input_process.py) gates gameplay before movement,
+   interactions and plugin dispatch. Map completion, window status and keepalives still reach their
+   handlers. Both clients accept Play 72, Escape 3 and banner 76 on the live Welcome interface,
+   op 1, slot −1 and no item. Each restores the gameframe once and publishes Play.
+5. **RuneLite.** Use [if_move_gameframe](../../api/player_output/ui_api.py) to open display
+   root 165 and move the mounted panes using the [frame targets](../../api/config/refs.py)
+   from enum 1132. Mount 378 as a modal at `toplevel_display:displaymodal` (165:40).
+   A native `CLOSE_MODAL` also counts as Escape while this exact modal is active.
+   Close 165:40 before opening the saved root and moving the current panes back. This keeps
+   the native viewport behind Welcome, including when a new overlay arrives during login.
+6. **Browser.** Root 378 replaces the gameframe while the [app](../../web/game/OsrsClientApp.js)
+   masks the scene and waits for world readiness. On Play, replay current overlays, modals,
+   gameframe grants and recorded event ranges. `updateWidgetsOverlay` waits for 161 and
+   both chat mounts (162 at 161:96 and 163 at 161:93) before revealing the same scene.
+   Check that no minimap target is active behind Welcome, prepared groups rerun open listeners
+   and initial transmits, and the title never flashes on dismissal.
+
+The [TSPS Welcome script](https://github.com/RSPSApp/tsps/blob/3bfa0cde6a13672e2377696bc833dc860297c8a6/server/plugins/interface/WelcomeScreen.plugin.js)
+and [RuneLite gateway](https://github.com/RSPSApp/tsps/blob/3bfa0cde6a13672e2377696bc833dc860297c8a6/runelite-gateway/src/main/kotlin/gateway/down/Interfaces.kt)
+use separate hosts for browser and native rendering. Python_RS keeps the existing Play banner and bypasses.
+OpenRune's pinned `LoginScript` sends a chat greeting. Its `PlayerInputProcess` and
+`If3ButtonHandler` provide the input phase and active-interface comparison.
+Revision 243 uses `WidgetInteractionHandler.openTopLevelInterface` (`pb.ao(IIILwx;Lqe;I)V`)
+and `openSubInterface` (`pb.at`). The injected client reads full packed destinations in
+`ServerPacket.moveSubInterface` (`jo.cf`) and `closeSubInterface` (`jo.dj`).
+
+[Native login](../../tests/test_game_login.py) checks the first tick and concurrent client types.
+[Welcome packets](../../tests/test_welcome_screen.py) cover transfer, dismissal and bypasses.
+Run the [four browser logins](../../tests/test_web_welcome_login.py) with the command below.
+The [RuneLite visual check](../plans/webgl-interfaces.md#shared-welcome-checkpoint) remains separate.
 
 ## Widget lifetime
 

@@ -4,6 +4,7 @@ import logging
 from collections import deque
 
 from net import input_codecs, protocol
+from content.interfaces import welcome_screen
 from net.messages import MoveGameClick, MoveMinimapClick
 from net.social_codecs import game_message
 from net.session_output import send as send_packet
@@ -105,6 +106,20 @@ class PlayerInputProcess:
 
     def _handle_client_packet(self, session, opcode, payload):
         """Handle a single decoded client packet."""
+        if welcome_screen.awaiting_play(session):
+            # Gate before movement, world interaction and plugin dispatch.
+            binding = protocol.interface_binding(opcode)
+            if binding is not None:
+                name, decode = binding
+                if name in ("IF_BUTTON", "IF_BUTTONX"):
+                    info = decode(payload)
+                    if info["interface_id"] == welcome_screen.ROOT and info.get("obj", -1) == -1:
+                        self._handle_interface_input(session, name, info)
+                elif name == "CLOSE_MODAL" and welcome_screen.native_modal_open(session):
+                    self._handle_if_button(session, welcome_screen.ROOT, welcome_screen.ESCAPE, 1)
+                return
+            if protocol.core_input_name(opcode) not in ("MAP_BUILD_COMPLETE", "WINDOW_STATUS", "NO_TIMEOUT"):
+                return
         if self.interactions.handles(opcode):
             self.interactions.handle(session, opcode, payload)
             return
@@ -240,8 +255,6 @@ class PlayerInputProcess:
 
     def _handle_if_button(self, session, interface_id, component_id, op, sub=-1, obj=None):
         """Route interface button clicks via the event bus."""
-        from content.interfaces import welcome_screen
-
         if interface_id == welcome_screen.ROOT:
             if not welcome_screen.play(session, component_id, op, sub):
                 return

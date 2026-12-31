@@ -8,6 +8,7 @@ from net.crypto import IsaacRandom, rsa_decrypt_raw, xtea_decrypt
 from net.player_info import PlayerInfoState
 from net.player_session import PlayerSession
 from net.protocol import game_streams
+from net.session_codecs import LoginDisplay
 
 
 async def _reject(writer, code):
@@ -60,8 +61,13 @@ async def handle_game_login(reader, writer, rsa_key, revision, login, repository
     if client_revision != revision:
         return await _reject(writer, 6)
 
-    header = struct.Struct(">I11xH")
-    _, rsa_size = header.unpack_from(payload)
+    # Only the local bridge uses the last byte before the block length.
+    # This selects presentation only. It never authorises browser actions.
+    header = struct.Struct(">I10xBH")
+    _, hint, rsa_size = header.unpack_from(payload)
+    display = LoginDisplay.NATIVE
+    if hint and hint in LoginDisplay and writer.get_extra_info("peername")[0] == "127.0.0.1":
+        display = LoginDisplay(hint)
     end = header.size + rsa_size
     credentials = rsa_decrypt_raw(payload[header.size:end], rsa_key)
     if credentials[0] != 1:
@@ -103,8 +109,13 @@ async def handle_game_login(reader, writer, rsa_key, revision, login, repository
         username, index, encode, decode, reader, writer,
         packet_reader=packet_reader, packet_writer=packet_writer,
         player_info_state=PlayerInfoState(index, username=username, registry=login.player_registry),
-        password_hash=password_hash,
+        password_hash=password_hash, login_display=display,
+        login_ready=asyncio.Event() if display in (LoginDisplay.WEB, LoginDisplay.MOBILE) else None,
     )
     # Reserve the name and slot before yielding. The rebuild drains both writes.
     writer.write(_login_ok(username, index))
-    await login.add_player(session)
+    try:
+        await login.add_player(session)
+    finally:
+        if session.login_ready is not None:
+            session.login_ready.set()

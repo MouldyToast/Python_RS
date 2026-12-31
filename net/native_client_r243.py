@@ -12,6 +12,7 @@ from net.messages import MoveGameClick, MoveMinimapClick
 from net.protocol import encode_game_click, encode_minimap_click
 from net.protocol_defs_r243 import ClientProt, ServerProt
 from net.rebuild import decode_login
+from net.session_codecs import LoginDisplay
 from net.worldentity_codecs import encode_world_entity_option
 
 
@@ -49,7 +50,8 @@ class NativeClientR243:
         self.staff_mod_level = staff_mod_level
 
     @classmethod
-    async def connect(cls, host, port, modulus, username, password, *, timeout=10):
+    async def connect(cls, host, port, modulus, username, password, *, timeout=10,
+                      display=LoginDisplay.NATIVE):
         name = username.encode("latin-1")
         secret = password.encode("latin-1")
         if not name or not secret or b"\0" in name or b"\0" in secret:
@@ -77,7 +79,7 @@ class NativeClientR243:
             rsa_block = ciphertext.to_bytes(modulus_size, "big")
             username_block = name + bytes(8 - len(name) % 8)
             payload = (
-                struct.pack(">III3BH", CURRENT_REVISION, 1, 0, 0, 0, 0, len(rsa_block))
+                struct.pack(">III3BH", CURRENT_REVISION, 1, 0, 0, 0, display, len(rsa_block))
                 + rsa_block
                 + _xtea_encrypt(username_block, seeds)
             )

@@ -50,6 +50,7 @@ class PlayerLogoutProcess:
             return
         session._logout_reason = reason
         session.logged_in = False
+        session.welcome_return_root = None
         # Cancellation can call back into logout or raise. Reserve removal first.
         self._queue.append(session)
         for cleanup in (

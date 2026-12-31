@@ -1,10 +1,19 @@
 """Revision 243 session boundaries and active world selection."""
+from enum import IntEnum
 from struct import Struct
 
 from net.protocol_defs_r243 import ServerProt
 
 _ACTIVE_WORLD = Struct(">HB")
 _ROOT_WORLD = 0
+
+
+class LoginDisplay(IntEnum):
+    """Presentation hint in the local bridge header. RuneLite writes zero."""
+    NATIVE = 0
+    WEB = 1
+    MOBILE = 2
+    PREVIEW = 3  # Standalone scene viewers have no game input relay.
 
 
 def logout():

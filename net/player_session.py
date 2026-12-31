@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 from api.player.player import Player
 from net.crypto import IsaacRandom
+from net.session_codecs import LoginDisplay
 
 
 @dataclass(eq=False, repr=False)
@@ -23,6 +24,9 @@ class PlayerSession(Player):
     ui: object = None
     npc_info_state: object = None
     password_hash: str | None = None
+    login_display: LoginDisplay = LoginDisplay.NATIVE
+    login_ready: asyncio.Event | None = None
+    welcome_return_root: int | None = None
 
     def __hash__(self):
         return id(self)

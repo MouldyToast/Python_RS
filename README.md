@@ -27,6 +27,11 @@ For a native connection run `python main.py` instead and select the
 `rsprox-py` target in RSProx. The native server binds to `0.0.0.0:43594`.
 Keep the two launchers separate as they use the same game port.
 
+Returning desktop players see [Welcome](docs/reference/webgl-interfaces.md#login-and-restoration)
+in RuneLite and WebGL. Click Play or the banner, or press Escape to enter the game.
+New accounts, mobile browsers, Wilderness logins in the listed areas and resumed Fight Cave
+runs enter directly.
+
 ## Game cache
 
 On first launch, Python_RS downloads the configured OpenRS2 disk archive, extracts it into temporary storage and validates it before installing it in `cache/`. Subsequent launches validate the local files without contacting OpenRS2. Git ignores the packed files.

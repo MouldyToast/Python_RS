@@ -1,16 +1,21 @@
-"""Browser welcome root, ported from TSPS WelcomeScreen.plugin.js."""
-from net import interface_output
+"""Post-login Welcome for native and WebGL players, adapted from TSPS WelcomeScreen.plugin.js."""
 from itertools import groupby
 
+from net import interface_output
 from net.protocol import encode_if_open_sub
+from net.session_codecs import LoginDisplay
 from api.config import refs
 from api.player_output.interfaces import IF_MODAL, IF_OVERLAY, IfEvent, gameframe_flag_packets, unpack_combined
-from api.player_output.ui_api import _send_now, _set_text, if_set_events, run_client_script
+from api.player_output.ui_api import (
+    _open_sub, _send_now, if_close_sub, if_move_gameframe, if_set_events, if_set_text, run_client_script,
+)
 
 ROOT = refs.interfaces.welcome_screen
+DISPLAY = refs.components.toplevel_display_displaymodal
 ESCAPE = refs.components.welcome_screen_esckey.child
 PLAY = refs.components.welcome_screen_play.child
 BANNER = refs.components.welcome_screen_banner.child
+BUTTONS = (PLAY, ESCAPE, BANNER)
 
 # Geographic PvP boundaries from the pinned TSPS world definition.
 WILDERNESS = (
@@ -26,13 +31,13 @@ WILDERNESS = (
 )
 
 
-def should_show(session, position, mobile):
-    if session is None or mobile or getattr(session, "login_is_new", True):
+def should_show(session):
+    if session.login_is_new or session.login_display in (LoginDisplay.MOBILE, LoginDisplay.PREVIEW):
         return False
     # A resumed fight starts automatically. Never block its inputs behind Play.
     if getattr(session, "fight_cave", None) is not None:
         return False
-    x, z, level = (position[key] for key in ("x", "z", "level"))
+    x, z, level = session.cur_x, session.cur_z, session.cur_level
     return not any(x0 <= x <= x1 and z0 <= z <= z1 and level == plane
                    for x0, x1, z0, z1, plane in WILDERNESS)
 
@@ -43,29 +48,48 @@ def _open_root(session, root):
 
 
 def show_welcome_screen(session):
-    session.browser_welcome_pending = False
-    session.browser_welcome_root = session.current_toplevel
-    _open_root(session, ROOT)
+    if awaiting_play(session):
+        return
+    session.welcome_return_root = session.current_toplevel
+    if session.login_display == LoginDisplay.WEB:
+        _open_root(session, ROOT)
+    else:
+        # RuneLite needs a viewport behind the modal. Keep the live mounts.
+        if_move_gameframe(session, DISPLAY.iface)
+        session.ui.open_modal(ROOT, *DISPLAY)
+        _open_sub(session, ROOT, *DISPLAY, IF_MODAL, "Welcome")
     if_set_events(session, (ROOT, PLAY), -1, -1, IfEvent.Op1)
-    _set_text(session, (ROOT, 6), "Welcome to Python_RS!")
+    if_set_text(session, (ROOT, 6), "Welcome to Python_RS!")
     if_set_events(session, (ROOT, BANNER), -1, -1, IfEvent.Op1)
-    # Cache 2777's default banner runs the same script as TSPS's custom banner.
     run_client_script(session, 1207, 781, 1104, "Play", 0, 0)
 
 
 def awaiting_play(session):
-    return (getattr(session, "browser_welcome_pending", False) or
-            getattr(session, "browser_welcome_root", None) is not None)
+    return (getattr(session, "welcome_return_root", None) is not None
+            and (session.ui.top_level == ROOT or native_modal_open(session)))
+
+
+def native_modal_open(session):
+    return (session.ui.top_level == DISPLAY.iface
+            and session.ui.get_modal_target(ROOT) == (DISPLAY.iface << 16 | DISPLAY.child))
 
 
 def play(session, component, op, sub):
     """Consume a valid welcome action once and restore its existing gameframe."""
-    root = getattr(session, "browser_welcome_root", None)
-    if (root is None or session.ui.top_level != ROOT or
-            component not in (PLAY, ESCAPE, BANNER) or op != 1 or sub != -1):
+    if not awaiting_play(session) or component not in BUTTONS or op != 1 or sub != -1:
         return False
 
-    session.browser_welcome_root = None
+    root = session.welcome_return_root
+    session.welcome_return_root = None
+    if session.ui.top_level == ROOT:
+        _restore_browser(session, root)
+    else:
+        if_close_sub(session, DISPLAY)
+        if_move_gameframe(session, root)
+    return True
+
+
+def _restore_browser(session, root):
     _open_root(session, root)
     # The native bootstrap already initialized game state and account varps.
     # Re-send only the mounts and their interface flags after the root changes.
@@ -95,4 +119,3 @@ def play(session, component, op, sub):
                 end = slot
             if start is not None:
                 if_set_events(session, (group, child), start, end, mask)
-    return True

@@ -11,6 +11,7 @@ from engine.process.player_logout_process import PlayerLogoutProcess
 from game_server import OsrsServer
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.player_registry import PlayerRegistry
+from net.session_codecs import LoginDisplay
 
 
 class NativeLoginTests(unittest.IsolatedAsyncioTestCase):
@@ -38,6 +39,64 @@ class NativeLoginTests(unittest.IsolatedAsyncioTestCase):
         client = await NativeClientR243.connect("127.0.0.1", self.port, self.modulus, name, "pass")
         self.addAsyncCleanup(client.close)
         return client
+
+    async def test_concurrent_bridge_and_native_displays_are_bound_before_preparation(self):
+        release = asyncio.Event()
+        prepared = {}
+
+        async def prepare(player):
+            prepared[player.username] = player.login_display
+            await release.wait()
+
+        self.login._prepare.side_effect = prepare
+        clients = await asyncio.gather(*(
+            NativeClientR243.connect("127.0.0.1", self.port, self.modulus, mode.name, "pass", display=mode)
+            for mode in LoginDisplay
+        ))
+        for client in clients:
+            self.addAsyncCleanup(client.close)
+        self.assertEqual(prepared, {mode.name: mode for mode in LoginDisplay})
+        waiting = [p.login_ready for p in self.players.values() if p.login_ready is not None]
+        self.assertEqual(len(waiting), 2)
+        self.assertFalse(any(event.is_set() for event in waiting))
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in waiting)), 2)
+
+    async def test_returning_native_login_opens_welcome_after_initial_tick(self):
+        from api.config.gameframe_loader import GameframeLoader
+        from engine.game.varbits import VarbitStore
+        from engine.process.player_build_area_processor import PlayerBuildAreaProcessor
+        from net import interface_output, session_codecs
+        from net.protocol import encode_if_open_sub
+        from net.protocol_defs_r243 import ServerProt
+
+        # Keep preparation and the TCP stream live without loading a world.
+        del self.login._prepare
+        self.login.gameframe = GameframeLoader()
+        self.login.varbit_store = VarbitStore()
+        self.login.varbit_store.defs[12393] = (3077, 16, 16)  # busy on logout
+        self.login.build_area = PlayerBuildAreaProcessor(Mock())
+        self.login.combat_system = Mock()
+        self.login.account_loader = Mock()
+        self.login.account_loader.load.return_value = {"cur_x": 3222, "cur_z": 3218}
+        self.login._restore_settings = AsyncMock()
+        with patch("engine.process.player_login_process.send_login_packets"):
+            client = await self.connect()
+            async with asyncio.timeout(5):
+                self.assertEqual(await client.initial_position(), (3222, 3218, 0))
+                packets = []
+                while not packets or packets[-1][0] != ServerProt.IF_OPENSUB[0]:
+                    packets.append(await client.receive())
+
+        def wire(packet):
+            return packet[0][0], packet[1]
+
+        self.assertEqual(packets[0], wire(interface_output.open_top(161)))
+        self.assertEqual(packets[-3:], [
+            wire(session_codecs.server_tick_end()), wire(interface_output.open_top(165)),
+            wire(encode_if_open_sub(378, 165, 40, 0)),
+        ])
+        self.login._restore_settings.assert_awaited_once()
 
     async def test_login_uses_the_save_key_for_duplicates(self):
         await self.connect("First Test")

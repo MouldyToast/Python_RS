@@ -17,6 +17,7 @@ from config import CURRENT_REVISION, RSPROX_HOME
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.packet_framing import JagBuf
 from net.protocol_defs_r243 import ServerProt
+from net.session_codecs import LoginDisplay
 
 logger = logging.getLogger(__name__)
 
@@ -117,7 +118,8 @@ async def handle_browser(ws, upstream_port, modulus):
             if opcode == LOGIN and native is None:
                 try:
                     name, password = decode_login(frame)
-                    native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, name, password)
+                    native = await NativeClientR243.connect(
+                        "127.0.0.1", upstream_port, modulus, name, password, display=LoginDisplay.PREVIEW)
                     position = await asyncio.wait_for(native.initial_position(), 10)
                 except LoginRejected as exc:
                     await ws.send(login_response(False, exc.code))

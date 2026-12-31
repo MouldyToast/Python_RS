@@ -57,7 +57,7 @@ class interfaces:
     pm_chat                 = 163
     worldmap                = 595
     # toplevel_display — a complete 4th gameframe (all 33 slots that 161
-    # has). Hosts the fullscreen world map: [proc,worldmap_window_set]
+    # has). Hosts native Welcome and the fullscreen world map: [proc,worldmap_window_set]
     # branches on `~toplevel_getcomponents = enum_1132`, which resolves to
     # `if_gettop = toplevel_display`, and forces the map window to fill the
     # frame instead of floating. Not a display-mode option — it is never a
@@ -784,6 +784,7 @@ class components:
     shopmain_note_button = Comp(interfaces.shopmain, 17, "shopmain:note_button")
 
     # welcome_screen
+    toplevel_display_displaymodal = Comp(interfaces.toplevel_display, 40, "toplevel_display:displaymodal")
     welcome_screen_esckey = Comp(interfaces.welcome_screen, 3, "welcome_screen:esckey")
     welcome_screen_play = Comp(interfaces.welcome_screen, 72, "welcome_screen:play")
     welcome_screen_banner = Comp(interfaces.welcome_screen, 76, "welcome_screen:banner")

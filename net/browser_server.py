@@ -38,7 +38,7 @@ from net.player_info import PlayerInfoState
 from net.native_client_r243 import LoginRejected, NativeClientR243
 from net.rebuild import npc_build_base
 from net.protocol_defs_r243 import ServerProt
-from net.session_codecs import decode_active_world
+from net.session_codecs import LoginDisplay, decode_active_world
 
 logger = logging.getLogger(__name__)
 asset_logger = logger.getChild("assets")
@@ -890,9 +890,6 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             })
         if opcode == ServerProt.SERVER_TICK_END[0]:
             tick += 1
-            if tick == 1 and getattr(session, "browser_welcome_pending", False):
-                # The initial native root, mounts and account vars precede this tick.
-                welcome_screen.show_welcome_screen(session)
             data = {"tick": tick}
             if base is not None:
                 data["buildBase"] = None if getattr(session, "worldentity_ride", None) is not None else base
@@ -964,7 +961,7 @@ async def relay_ticks(ws, native, session=None, game=None, selectors=None, previ
             return opcode == ServerProt.LOGOUT[0]
 
 
-async def authenticate(ws, upstream_port, modulus):
+async def authenticate(ws, upstream_port, modulus, *, interactive):
     """Read and validate the only message permitted before authentication."""
     raw = await asyncio.wait_for(ws.recv(), 30)
     try:
@@ -982,8 +979,12 @@ async def authenticate(ws, upstream_port, modulus):
         raise ValueError("Use 1–20 letters, numbers, spaces, underscores or hyphens for the username.")
     if not password or not password.isprintable():
         raise ValueError("Enter a valid password.")
-    native = await NativeClientR243.connect("127.0.0.1", upstream_port, modulus, username, password)
-    return native, username, message.get("hasNpcArchive") is True, message.get("mobile") is True
+    display = LoginDisplay.PREVIEW
+    if interactive:
+        display = LoginDisplay.MOBILE if message.get("mobile") is True else LoginDisplay.WEB
+    native = await NativeClientR243.connect(
+        "127.0.0.1", upstream_port, modulus, username, password, display=display)
+    return native, username, message.get("hasNpcArchive") is True
 
 
 def visible_browser_npc(session, game, index):
@@ -1030,8 +1031,9 @@ async def relay_input(ws, native, session, game, widget_actions=None):
             if message.get("type") == "widget_action":
                 uid, op = message.get("uid"), message.get("op")
                 if (type(uid) is int and type(op) is int and op == 1
-                        and uid in ((welcome_screen.ROOT << 16) | child for child in
-                                    (welcome_screen.PLAY, welcome_screen.ESCAPE, welcome_screen.BANNER))):
+                        and message.get("slot", -1) == -1 and message.get("itemId", -1) == -1
+                        and "subOpId" not in message and uid >> 16 == welcome_screen.ROOT
+                        and (uid & 0xffff) in welcome_screen.BUTTONS):
                     await native.if_buttonx(uid, op)
             continue
         if message.get("type") == "if_script_trigger":
@@ -1308,7 +1310,8 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
     try:
         await send(ws, "welcome", protocol=1, revision=CURRENT_REVISION)
         try:
-            native, username, has_npc_archive, mobile = await authenticate(ws, upstream_port, modulus)
+            native, username, has_npc_archive = await authenticate(
+                ws, upstream_port, modulus, interactive=game is not None)
             x, z, level = await asyncio.wait_for(native.initial_position(), 10)
         except LoginRejected as exc:
             await send(ws, "login_error", message=LOGIN_ERRORS.get(exc.code, f"Game login failed ({exc.code})."))
@@ -1327,18 +1330,28 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
             await send(ws, "login_error", message="Could not bind the browser to the game session.")
             return
         if session is not None:
+            # The rebuild can arrive before the server has restored the save.
+            if session.login_ready is None:
+                await send(ws, "login_error", message="Missing browser login state.")
+                return
+            try:
+                await asyncio.wait_for(session.login_ready.wait(), 10)
+            except TimeoutError:
+                await send(ws, "login_error", message="Game login timed out.")
+                return
+            if not session.logged_in:
+                await send(ws, "login_error", message="The game session closed during login.")
+                return
             session.browser_client = True
             session.player_info_state.browser_chat_updates = {}
             session.npc_info_state.browser_replacements = {}
         initial_vars = scenery_vars(session.varps, selectors) if session is not None and selectors is not None else None
         position = (browser_player_position(session, monotonic(), game) if session is not None
                     else {"x": x, "z": z, "level": level})
-        show_welcome = welcome_screen.should_show(session, position, mobile)
-        if show_welcome:
-            session.browser_welcome_pending = True
         await send(ws, "login_ok", username=username, position=position,
                    buildBase=getattr(native, "npc_build_base", None),
-                   walking=session is not None, sceneryVars=initial_vars, welcomeScreen=show_welcome)
+                   walking=session is not None, sceneryVars=initial_vars,
+                   welcomeScreen=welcome_screen.awaiting_play(session))
         from net.browser_widget_actions import BrowserWidgetActions
         widget_actions = BrowserWidgetActions()
         tick_relay = asyncio.create_task(relay_ticks(
@@ -1356,7 +1369,7 @@ async def handle_browser(ws, upstream_port, modulus, game=None, selectors=None):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        if session is not None:
+        if session is not None and getattr(session, "browser_client", False):
             session.browser_client = False
             session.player_info_state.browser_chat_updates = None
             session.npc_info_state.browser_replacements = None
