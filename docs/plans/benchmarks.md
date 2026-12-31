@@ -42,7 +42,7 @@ evidence, commit and acceptance separate.
 | 4 | B4 with 0C | Use the verified 0B edit traces to account for time and bytes. |
 | 5 | B5 with 0D | Measure travel, cache reuse, recovery and login. |
 | 6 | B6 with 0E | Compare rendering, GPU work, actors and gameplay against the visual and live controls. |
-| 7 | B7 | Check reproducibility and maintenance after repeated use across sessions. |
+| 7 | B7 | Verify reproducibility across sessions and [remove the three standalone probes](#probe-consolidation-and-removal) after Stage 0 and coverage checks. |
 
 [Stage 0](webgl-scene.md#stage-0) can close without waiting for B7.
 
@@ -60,11 +60,11 @@ does not require finishing this entire roadmap.
 | B2A · Complete | Select modes and workloads, show progress and recover from external focus loss. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b2a-quick) the shared [schema 4 runner](../reference/benchmarks.md#b2a-modes). Quick completed both visits in 79.39 s after setup. [Recovery controls](../evidence/benchmarks.md#b2a-controls) remain separate. Historical recipes and readers retained. |
 | B2B · Next | Replace unnecessary waits with readiness checks and investigate benchmark setup time. | Compare against fixed waits. Verify delayed, missing and stale signals, reset and cleanup. Report setup and visit times separately. |
 | B2C · Pending | Validate shortened runs against original controls and review Windows calibration. | Demonstrate comparable results for each claimed endpoint. Establish the first eligible dated F per supported condition and record the owner's decision before closing B2. |
-| B3 | Reuse [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
-| B4 | Support edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |
-| B5 | Support 0D travel, worker collisions, storage, loss, instances, login and long runs. | Prove initial state and actual reuse, two independent resets, durable writes, eviction, last reveal blocker and recovery. Detect stale resources and cross-session leaks. |
-| B6 | Support 0E visual and live controls, GPU timing, presentation, actors, crowds, gameplay and moving decks. | Verify timing coverage, order, pixels, input and actor readiness. Separate software, hardware and live reference evidence. Identify unsupported measurements and remaining live checks explicitly. |
-| B7 | Verify reproducibility across sessions, maintenance and retirement readiness. | Replay an old result and a current comparison including an environment change. Audit callers, fallbacks and readers. Preserve specialist diagnostics. Transfer durable guidance and retire this plan when complete. |
+| B3 | Consolidate `gc_probe.py` under `tools.benchmark`. Preserve [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
+| B4 | Share browser capture and scene automation for edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |
+| B5 | Migrate browser and scene journeys for 0D travel, worker collisions, storage, loss, instances, login and long runs. | Prove initial state and actual reuse, two independent resets, durable writes, eviction, last reveal blocker and recovery. Detect stale resources and cross-session leaks. |
+| B6 | Finish migrating interactive browser and scene controls for 0E visual and live checks, GPU timing, presentation, actors, crowds, gameplay and moving decks. | Verify timing coverage, order, pixels, input and actor readiness. Separate software, hardware and live reference evidence. Identify unsupported measurements and remaining live checks explicitly. |
+| B7 | Verify maintenance and reproducibility across sessions. Remove all three standalone probes under the [removal criteria](#probe-consolidation-and-removal). | Replay an old result and a current comparison including an environment change. Verify specialist diagnostics, fallbacks and readers after deletion. Transfer durable guidance and retire this plan when complete. |
 
 ## B2A scope
 
@@ -134,12 +134,53 @@ to B3.
   Record the owner's decision and outstanding checks. Keep B2 open while
   required evidence or acceptance is missing.
 
+## Probe consolidation and removal
+
+The owner has authorised consolidation of `gc_probe.py`, `browser_probe.py`
+and `tools/scene_probe.py` into [tools.benchmark](../../tools/benchmark.py).
+Use one command interface with shared modules under `tools`. Move each
+capability once and migrate its callers in the same checkpoint. Keep the
+old commands working through Stage 0 by delegating to the shared code.
+Preserve independent, interactive and specialist runs alongside automated
+comparisons. Do not require a full comparison to run one diagnostic.
+
+| Checkpoint | Migration and equivalence checks |
+|---|---|
+| B3 | Move `gc_probe.py` native (`main`), WebGL (`web`) and offline `world` paths. Preserve launcher options, tick and GC overlap, rebuild and instance timing, memory, collision and routing workloads. Migrate the fresh-interpreter worker trials and test imports. Check sequential, automatic and explicit workers, repeat order, coverage and all three digests before ranking. |
+| B4 | Move the `browser_probe.py` collector and `tools/scene_probe.py` world, visit and edit drivers behind shared operations. Migrate [benchmark capture](../../tools/benchmark_capture.py), including `BrowserProbe`, page hooks and fixture cleanup. Match natural and forced delivery separately, individual and grouped edit schedules, reversals, picking, paving, expiry and known failure flags. |
+| B5 | Migrate browser startup, travel and instance scenarios, loss injection, recovery and return schedules. Check fresh and retained profiles, same-tab reconnect versus restart, worker loss, storage history, isolation and cleanup after failed or interrupted visits. |
+| B6 | Migrate remaining interactive and actor scenarios. Keep manual play, scenario selection, the browser collector, asset timings, final drain, loss accounting, compact and full reports and exact repeat matching. Verify the [Windows browser route](webgl-scene.md#windows-browser-route) and account for every remaining scene selection. |
+
+For each migration, record the old command or helper, replacement, callers,
+matched inputs, results and remaining gaps in the relevant evidence. Compare
+against the pinned pre-migration implementation before redirecting callers.
+Check output, metric boundaries, units, observation cost, exclusions, exit
+status and cleanup on success, failure and interruption. A wrapper calling
+the same implementation cannot independently establish equivalence.
+
+**B7 removal criteria.** After Stage 0 closes, verify each file separately.
+
+1. Require evidence for every supported mode, option and specialist check.
+   If equivalent coverage is unproven or a required check is missing, keep that command
+   available, record the gap and leave B7 open.
+2. Migrate all live imports, patch targets, child-process invocations, tests,
+   automation and launch instructions. Version [driver inventories and
+   readers](../../tools/benchmark_evidence.py) so old hashes and archives
+   remain verifiable without the deleted files. Keep historical references
+   tied to their original commits.
+3. Delete each verified Python entry point and its obsolete wrappers and
+   duplicate code. Search again for live dependencies. Run the full suites
+   and affected integrations, exercise replacement commands and replay
+   historical and current evidence from a clean checkout. Close B7 only
+   when all three files are gone and those checks pass.
+
 ## Integration and verification
 
 - Keep [scene dependencies and stops](webgl-scene.md#checkpoint-contract)
   intact. Finish Stage 0 controls before production changes. No production
-  changes or retirement during Stage 0. Require separate authorisation and
-  verified equivalent coverage before retiring a diagnostic.
+  changes or retirement during Stage 0. Apply the [B7 criteria](#probe-consolidation-and-removal)
+  to the three authorised probes. Other diagnostic retirements require
+  separate authorisation and verified equivalent coverage.
 - Reuse the existing probes and standard library. Keep adapters separate
   from production execution. For owner testing provide ordered VS Code
   PowerShell commands in the root README, automatic execution and one
