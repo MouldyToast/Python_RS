@@ -342,3 +342,33 @@ external task cost shifted −3.177 ms/s. The unchanged B − F proxy
 itself moved +147.610 ms. One software block cannot bound overhead,
 demonstrate a regression or support an improvement. Keep the
 [Windows review](../plans/benchmarks.md#current-checkpoint) separate.
+
+### Windows B2 calibration
+
+The 31 December 2026 Edge capture used driver
+`a9aaec37e6ecb4bade0e231452fafa46757fecb5` and the unchanged
+[schema 3 control](../reference/benchmarks.md#b2-control-screen).
+Keep `benchmark-B2-20261231-102628-845685.zip` outside Git, SHA-256
+`7f127f3dac4aa9d5c56cacd25ce5c268282891ada0b07a6dcefed4385823511d`.
+All 19 driver hashes matched. All 80 ZIP members passed integrity checks.
+Linux replay with Python 3.12.16 reproduced the report, including its
+incomplete status. All 24 visits recorded both walks as confirmed.
+
+In visits 14 and 15, `observed.focusLog` records 1.964 s and 0.928 s
+without focus between the return and reconnect checks. The owner reported
+clicking elsewhere. Retain all four visits in excluded block 4. The five
+remaining blocks in this single world give a median unchanged B − F
+`proxyMs` of −3.71 ms, range −23.30 to +33.36 ms. This is descriptive
+variation. The primary endpoint remains unknown and the run is ineligible
+for fixed selection. Preserve the original exclusions on replay.
+
+- The manifest records 102.36 s to world readiness including preflight.
+  Summing visit `elapsedMs` gives 25 min 10 s more. Across all visits,
+  `checks.deleted.t` to `checks.travel-view.t` accounts for 6 min 24 s.
+  The median from `travel-away` to the revision 4 draw was 982 ms.
+  This interval includes the return request and lacks proof of interaction
+  readiness. It cannot set a safe timeout.
+- For F, B and D in each retained block, take the largest consecutive
+  draw timestamp gap in `timing.rows`. All 15 fell between `travel-view`
+  and `retry`. Keep these reconnect gaps in journey totals and report
+  settled spacing separately.
