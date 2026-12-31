@@ -341,7 +341,7 @@ The additional detailed observer coincided with +79.525 ms proxy,
 external task cost shifted −3.177 ms/s. The unchanged B − F proxy
 itself moved +147.610 ms. One software block cannot bound overhead,
 demonstrate a regression or support an improvement. Keep the
-[Windows review](../plans/benchmarks.md#current-checkpoint) separate.
+[Windows calibration](#windows-b2-calibration) separate.
 
 ### Windows B2 calibration
 
@@ -419,3 +419,60 @@ baseline. Preserve the original Windows exclusions above.
   blocks were excluded. ZIP SHA-256
   `85d06d0750305f10e9e1327bdc4f6c1960950ce885829b791afa752e2f2b65df`.
   Both isolated interpreters reproduced the partial report.
+
+## Accepted Windows B2A Quick
+
+The owner accepted B2A on 31 December 2026 after the
+[Windows Quick check](../../README.md#b2a-windows-quick-check).
+The [schema 4](../reference/benchmarks.md#b2a-modes) edit run used driver
+`24cacc003ab640d34df322d530bde60c912e2e0e` with no local changes.
+Keep the original ZIP outside Git.
+
+- `benchmark-B2A-20261231-162202-275422.zip`
+- ZIP SHA-256 `6d9b4b38ec2e9d74921e79b5c4edf31ad43cc4bf2eb84baa101a32ea12e95aa9`
+- Replay stdout SHA-256 with LF endings `bc084e133599a5c49386cf53f43180d946b3b92df9033ec71821384270dc969a`
+
+All eight ZIP members passed integrity checks. The seven listed payload
+hashes and all 20 driver hashes matched. Both references and the checkout
+shared the same 14,786 production files. Linux replay with Python 3.12.16
+and 3.13.5 using `-E -S -B -m tools.benchmark replay` reproduced the
+archived report exactly and returned zero.
+
+Windows 11 build 26300, Edge 159.0.4402.78, RTX 3060 Ti D3D11 driver
+32.0.16.2147, Python 3.15.2 free-threaded with GIL off, cache 2796 and
+four automatic world workers. One shared world, two fresh profiles,
+minimal observation, natural delivery, one valid pair on the first attempt.
+No flags, focus loss, pauses, retries or exclusions.
+
+| Arm | Visit (s) | World ticks | Destination tick | Callbacks | Settled p99 gap (ms) | Replacement proxy (ms) |
+|---|---:|---|---:|---:|---:|---:|
+| F = A | 42.5020 | 0–71 | 57 | 4,449 | 7.075 | 486.575 |
+| B | 36.7907 | 71–132 | 120 | 4,387 | 7.060 | 506.390 |
+
+Both visits selected Walk here at row 0, opcode 23. Each sent one fresh
+walk, reached (3222,3218,0) and sent no NPC option. The target, duplicate,
+replacement and deletion used serials 1, 1, 2, 3. Both replacement menus
+included Examine 1187. Both deletion draws showed an empty tile. Each
+visit ended with no players, zero static collision and the exact 1187
+deletion marker. The second visit started with the slot empty.
+
+The 3 s early and 10 s settled windows were intact. Each settled window
+contained 1,440 draws and 1,439 gaps. Recompute p99 from consecutive draw
+timestamps in `timing.rows` inside the window starting at `checks.early.t`.
+Subtract `timing.decodes[2][0]` from column 3 of the first row whose
+column 5 matches the replacement serial (zero-based) for the proxy.
+
+World readiness took 101.2612 s including 2.2629 s of preflight. Quick
+took 79.3871 s after setup, including 79.2927 s of visits. This met the
+1–2 minute target once. The capture cannot attribute setup cost. Quick
+omitted travel, reconnect, the second walk and worker rebound. Physical
+Windows focus recovery was untested. Keep the separate [recovery checks](#b2a-controls)
+and Linux menu failure on record. This unchanged pair is ineligible
+for pooling or fixed selection. The primary endpoint remains unknown
+and the performance conclusion is inconclusive. B2 stays open.
+
+The two terminal messages about `__firstlineno__` reproduced with Python
+3.13.5 and the same dump symbols. Python 3.12.16 reported neither.
+[refs.verify](../../api/config/refs.py) treats integer class metadata as
+an interface and client script name. These messages did not identify a
+missing game symbol or invalidate the pair.

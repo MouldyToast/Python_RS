@@ -129,7 +129,9 @@ py -V:3.15t -m tools.benchmark run quick
 
 This is the shortest [B2A check](docs/reference/benchmarks.md#b2a-modes).
 Expect one world setup and two fresh Edge windows in sequence. The
-1–2 minute target excludes setup and still needs Windows validation.
+[accepted Windows run](docs/evidence/benchmarks.md#accepted-windows-b2a-quick)
+took 79.39 seconds after 101.26 seconds of setup. The 1–2 minute target
+excludes setup.
 Both visits use the same verified production code. They check one explicit
 walk, duplicate, replacement and deletion. Quick gives no performance verdict.
 
@@ -153,7 +155,7 @@ Quick is replay-only.
 ### B2 Windows calibration
 
 This original schema 3 command preserves the no-retry control. It is
-unnecessary for [B2A review](#b2a-windows-quick-check). Use the same clean
+unnecessary for [routine Quick checks](#b2a-windows-quick-check). Use the same clean
 checkout, history, cache, port and Edge prerequisites as B1. Use the
 RTX 3060 Ti, normal mains power and the same monitor and refresh setting
 throughout. Close other heavy work. From the repository root in VS Code
