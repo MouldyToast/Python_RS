@@ -1,4 +1,4 @@
-"""Exercise the B2A schedule, focus gates, interruption and archive boundaries."""
+"""Exercise the benchmark schedule, focus gates, interruption and archive boundaries."""
 
 import asyncio
 from contextlib import asynccontextmanager, redirect_stdout
@@ -146,6 +146,25 @@ class ModeTests(unittest.TestCase):
         m["pauses"].pop()
         with patch.object(modes, "read_visit", read_sample), self.assertRaisesRegex(ValueError, "pause"):
             modes.analyse_modes(None, m)
+
+    def test_ready_keeps_focus_and_failure_rules_and_separate_series(self):
+        original = asyncio.run(self.simulate(control()))
+
+        def ready():
+            m = control()
+            modes.configure(m, modes.recipe("quick", ready=True))
+            m.update(preflightMs=5, setupMs=dict(preflight=5, staticWorld=60, parseDumps=10,
+                                                pluginImportsAndBinding=20, other=5))
+            return m
+
+        result = asyncio.run(self.simulate(ready(), losses=[2]))
+        self.assertTrue(result["complete"])
+        self.assertEqual([item["attempt"] for item in result["visits"]], [1, 1, 2, 2])
+        self.assertNotEqual(result["series"], original["series"])
+        failed = asyncio.run(self.simulate(ready(), losses=[1], errors=[1]))
+        self.assertEqual(failed["summary"]["stop"], "failed checks")
+        self.assertEqual(len(failed["visits"]), 1)
+        self.assertFalse(failed["complete"])
 
     def test_recovery_timeout_closes_world_and_replays_partial_once(self):
         roots = []

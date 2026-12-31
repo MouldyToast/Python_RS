@@ -476,3 +476,132 @@ The two terminal messages about `__firstlineno__` reproduced with Python
 [refs.verify](../../api/config/refs.py) treats integer class metadata as
 an interface and client script name. These messages did not identify a
 missing game symbol or invalidate the pair.
+
+## B2B readiness controls
+
+Linux, Chromium 149.0.7827.0 with SwiftShader, 9 logical CPUs, Python
+3.12.16 with GIL enabled, automatic sequential world preparation, two
+asset workers, three browser workers and cache 2796. Both Quick journey
+runs started at checkout `48f003301cf1f74b8690a249797e5dc61d77e198`.
+The first used the unmodified B2A driver. The second used the schema 5
+development driver identified by the manifest hashes. Same production
+tree, separate clean worlds, fresh profiles, F then B in each. Run
+`python -m tools.benchmark run quick --workload journey` for the fixed
+control and append `--ready` for [B2B](../reference/benchmarks.md#b2b-readiness).
+
+| Wall seconds | Fixed | Readiness | Difference |
+|---|---:|---:|---:|
+| Setup including preflight | 23.0080 | 23.5531 | +0.5451 |
+| F visit | 63.7449 | 62.2633 | −1.4816 |
+| B visit | 63.6533 | 60.2611 | −3.3922 |
+| Pair after setup | 127.4289 | 122.5472 | −4.8817 |
+| Deletion through return, both visits combined | 32.0240 | 26.0778 | −5.9462 |
+
+Travel is a subset of visit time. Sum `checks.travel-view.t − checks.deleted.t`
+from both raw visits. The 18.6% reduction there coincided with 3.8% less
+post-setup time. These are individual observations of driver cost in one
+order. No Windows projection, performance verdict, primary endpoint or
+fixed selection. Other parts of the visits varied.
+
+- B2B away waits were 8.144 and 8.357 s. Return waits were 4.780 and
+  4.782 s. Each includes at least three continuous seconds on the verified
+  view. First walks took 3.660 and 3.791 s, second walks 3.497 and
+  3.065 s. A correct wait can exceed the old 3.6 or 8 s. All six menu
+  waits were 351–413 ms including dispatch. Keep the separate pointer
+  dwell, duplicate observation, late edit checks and 3/10 s windows.
+- All four visits had serials 1, 1, 2, 3, 4, 5, two explicit row-zero
+  walks, no NPC action, Examine 1187, pool epochs 4 → 5 and a clean
+  fixture reset. No exposed 2732 point. No flags, retries or exclusions.
+  World destination ticks for the two walks were 49/106 and 156/211
+  fixed, then 51/103 and 153/203 with readiness.
+- The [regression tests](../../tests/test_benchmark_ready.py) exercise
+  a held callback, delayed wire and server, absent, wrong and stale
+  signals, interrupted setup and changing menu, grid, camera, interaction,
+  mask and mesh state. On copies of each B2B visit, replay checks rejected
+  13 mutations separately. Remove or reorder a wait, reuse a frame,
+  shorten travel, substitute an old revision, grid, serial, click, login,
+  frame boundary or tick range, or change the click point or server plane.
+  [Group tests](../../tests/test_benchmark_modes.py) retain focus-only
+  retries and stop on coincident failure.
+- The initial Linux launch with an unusable system Chromium stopped
+  before recording a visit. It left a partial B2A ZIP. Both timed controls
+  above used the project's Chromium fallback. Keep the partial separate.
+
+Both timed ZIPs contain eight members and pass integrity and replay
+checks. Under Python 3.12.16 and 3.13.5 with `-E -S -B`, LF stdout agreed.
+The [controlled B1](#controlled-title-setting), [interrupted B2](#replayable-linux-interruption)
+and [accepted Windows B2A](#accepted-windows-b2a-quick) archives retained
+their recorded stdout digests and exit statuses 0, 1 and 0. Keep the
+[Windows B2 exclusion](#windows-b2-calibration) intact. No rerun of that
+calibration.
+
+| Linux ZIP outside Git | SHA-256 |
+|---|---|
+| `benchmark-B2A-20261231-163824-955201.zip` | `91d1840eb1d4f8ff31a8e29e1a70c0b93fc8f040be3d947c4c34015e4770aa1b` |
+| `benchmark-B2B-20261231-164546-703285.zip` | `e188ed561cd92f05c035d5c21f5910995c698a0fe4046ac6997d0bdad83415b6` |
+
+### B2B failure and interruption controls
+
+- A separate Linux edit run exercised the four observers in order.
+  X, F and B passed. Detailed D had no exposed replacement 1187 point
+  and no Examine entry. The runner stopped after four visits with exit
+  status 1, zero valid blocks and no retry. The cause of the missing
+  point is unresolved. No alternative target or second pick was used.
+  The pre-release reader reported an incomplete wait sequence first.
+  Rechecking the original hashed members with the revised reader keeps
+  the two specific failures and detailed coverage (560 sends and replies,
+  12 terminals including one abort). The original partial report remains
+  paired with its development reader. The revised reader rejects a report
+  mismatch. Both timed Quick journeys still replay.
+- Interrupting a separate Quick edit during title cadence produced
+  a partial ZIP with zero recorded visits, no valid block, exit status 1
+  and identical replay output under both Python versions. Verified
+  profile and temporary world removal, then reacquired the lock and
+  port 8080. Neither partial is a timing control.
+
+| Linux ZIP outside Git | SHA-256 |
+|---|---|
+| `benchmark-B2B-20261231-165002-242727.zip` | `39ed4f01cf00935f06723cff3a47cb382d09e8d1268804d707d558c29e6a31e0` |
+| `benchmark-B2B-20261231-165939-448413.zip` | `5968d3204d0257f26fb3a06802e4fceaf459f1f4f81616038af6cdae1f864d89` |
+
+### Parsed data investigation
+
+In the B2B journey manifest, `setupMs` includes 0.303 s preflight,
+0.050 s server import, 0.095 s temporary key, 15.134 s static preparation,
+1.200 s dump parsing, 1.365 s entity definitions, 1.798 s NPC and object
+decoding plus spawns, 2.052 s plugin scan, binding and startup, and
+1.556 s other setup. Rounded values. Static preparation dominated this
+Linux run. Windows used four workers and a different interpreter and
+filesystem. Its 101.26 s total alone cannot identify a cause.
+
+[The loader](../../api/parsers/dumps_loader.py) ordinarily uses a newest
+mtime fingerprint and reads a pickle before checking freshness. This
+cannot establish benchmark input identity. For a development experiment
+only, bypass both owner cache methods under the browser lock with the
+benchmark GC threshold. Compare a full parse with restoring all
+`_CACHE_FIELDS` from an isolated temporary protocol-5 snapshot. Keep the
+trusted digest in the creating process and check the exact bytes before
+deserialisation. Never load an owner or archive pickle.
+
+- Clean parses took 0.933, 1.077 and 0.736 s. Rehashing a prelisted
+  11,343 source paths and contents plus verified restore took 0.661,
+  0.603 and 0.817 s. The snapshot occupied 27,559,860 bytes.
+- Repeat with a fresh file enumeration on each access. Bind the runtime
+  and packed cache pins, interpreter version, field list and ordered
+  relative names and SHA-256 contents of `script/*.cs2`, `interface/*.if3`,
+  `symbols/*.sym` and `config/dump.*`. Verify before and after building.
+  Build took 2.128 s. Hits took 0.666, 0.606 and 0.707 s. A missing
+  source identity entry, truncated payload and absent snapshot each
+  fell back to a fresh parse (1.559, 1.480 and 1.306 s respectively).
+  Compare every field with the clean loader, verify component aliases,
+  mutate a restored index and check the original and next load remain
+  isolated. The temporary directory was removed.
+- Median savings of about 0.27 s on hits are small against the extra
+  initial work. A cross-process cache would also need a trustworthy
+  independent digest. Keep clean parsing in every recipe. No persistent
+  reuse, production changes or dependency additions.
+
+The [Windows Quick journey](../../README.md#b2b-windows-readiness-check)
+and owner review remain outstanding. Check the setup breakdown, each
+readiness range, the full interaction and reset evidence and any
+exclusions. Physical Windows focus recovery remains unverified.

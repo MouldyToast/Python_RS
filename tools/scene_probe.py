@@ -245,6 +245,10 @@ async def exercise(page, game, out, record):
     case, target = record["case"], record["target"]
     group = record.get("group")
 
+    ready = "waits" in record
+    if ready:
+        from tools import benchmark_ready as gates
+
     async def look(tag, photo=False):
         if "workload" in record:
             await page.check_focus()
@@ -269,16 +273,24 @@ async def exercise(page, game, out, record):
         if photo and "observer" not in record:
             await page.shot(out / f"{tag}.png")
 
+    async def open_menu(point, tag):
+        if ready:
+            await gates.wait(page, game, tag, click=point)
+        else:
+            await page.mouse(*point, "right")
+            await asyncio.sleep(.6)
+
     async def pick(loc_id, tag):
         point = await page.evaluate(f"testCurrentScene().testLocPoint({loc_id},3222,3218)")
         record["menus"].append([tag, loc_id, point])
         if point:
             await page.mouse(*point["point"])
             await asyncio.sleep(.45)
-            await page.mouse(*point["point"], "right")
-            await asyncio.sleep(.6)
+            await open_menu(point["point"], tag)
         await look(tag, True)
         await page.escape()
+        if ready:
+            await page.wait("!testWidgetsOverlay()?.menu", 5)
 
     expected = 1187 if case in ("running", "prepare") else target
     if expected:
@@ -289,7 +301,10 @@ async def exercise(page, game, out, record):
     await asyncio.sleep(10)
     await look("settled", True)
     action(game, record, "view")
-    await asyncio.sleep(2.4)
+    if ready:
+        await gates.wait(page, game, "view")
+    else:
+        await asyncio.sleep(2.4)
     if expected:
         await pick(expected, "target")
     if group == "picking":
@@ -312,13 +327,15 @@ async def exercise(page, game, out, record):
             await page.mouse(*point)
             await asyncio.sleep(.5)
             await look(prefix + "preClick")
-            await page.mouse(*point, "right")
-            await asyncio.sleep(.6)
+            await open_menu(point, prefix + "walkMenu")
             await look(prefix + "walkMenu")
             choice = result["walkChoice"] = await page.evaluate(WALK_ROW)
             if choice:
                 await page.mouse(*choice["point"], "left")
-                await asyncio.sleep(3.6)
+                if ready:
+                    await gates.wait(page, game, prefix + "walk")
+                else:
+                    await asyncio.sleep(3.6)
             else:
                 await page.escape()
         pos = action(game, record, "position")
@@ -374,7 +391,10 @@ async def exercise(page, game, out, record):
         if group in ("recovery", "reconnect"):
             for destination in ("away", "view"):
                 action(game, record, destination)
-                await asyncio.sleep(8)
+                if ready:
+                    await gates.wait(page, game, "travel-" + destination)
+                else:
+                    await asyncio.sleep(8)
                 action(game, record, "position")
                 await look("travel-" + destination, True)
     if group == "reconnect":
@@ -698,6 +718,8 @@ async def visits(game, port, modulus, cache, folder, info, temp, *, probe=None):
                 visit["observer"] = probe.observer
                 if "workload" in info:
                     visit.update(workload=info["workload"], focus=info["focus"])
+                    if "readiness" in info:
+                        visit.update(waits={}, positionTicks=[])
             visit["startup"] = {}
             profile = temp / "profile"
             profile.mkdir()

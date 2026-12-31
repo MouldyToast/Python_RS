@@ -115,6 +115,31 @@ offline with Python 3.12+ and the same driver version, use the saved ZIP path
 py -V:3.15t -m tools.benchmark replay "C:\path\to\benchmark-B1-result.zip"
 ```
 
+### B2B Windows readiness check
+
+Use the [B1 prerequisites](#b1-reproducible-edit-capture) and the same
+RTX 3060 Ti, mains power and display settings as B2A. Free port 8080 and
+close heavy work. In VS Code PowerShell at the repository root run
+
+```powershell
+git switch rev243_pure_python
+git pull --ff-only origin rev243_pure_python
+py -V:3.15t -m tools.benchmark run quick --workload journey --ready
+```
+
+This [schema 5 check](docs/reference/benchmarks.md#b2b-readiness)
+times one clean setup and runs two fresh Edge visits. Journey covers the
+edit, both travel legs, same-tab reconnect, worker rebound and both walks.
+Allow several minutes. Keep Edge focused and leave input to the driver.
+For an accidental focus loss return with Alt+Tab. The same bounded
+[group recovery](docs/reference/benchmarks.md#recovery-and-replay) applies.
+Press Ctrl+C once to interrupt and allow cleanup. Keep the folder and
+SHA-256. Share **only the printed B2B ZIP** from `rsprox-py/logs`, even
+on failure. Replay is automatic. No calibration is needed for this check.
+
+Append `--ready` to any [B2A mode](#b2a-windows-quick-check) for the new
+recipe. Omitting it keeps the fixed waits. Keep the two series separate.
+
 ### B2A Windows Quick check
 
 Use a clean runtime checkout with the [B1 prerequisites](#b1-reproducible-edit-capture),

@@ -14,6 +14,7 @@ DRIVER = ("browser_probe.py", "tests/__init__.py", "tests/test_web_welcome_login
 
 MODES = ("quick", "compare", "full", "calibration")
 MODE_DRIVER = (*DRIVER, "tools/benchmark_modes.py")
+READY_DRIVER = (*MODE_DRIVER, "tools/benchmark_ready.py")
 
 CACHE_DIGEST = "51380c194d671aea6f3bb26cc436f286d516d669d610db3d811ea95c5a76bd6c"
 FIXED = "6b8bca7e28efd729df045d7c4552d8cee1153404"
@@ -130,7 +131,7 @@ def pack(folder, manifest):
         for index, item in enumerate(manifest["visits"], 1):
             add_visit(bundle, folder, index, item, members)
         manifest["members"] = members
-        if manifest["schema"] in (3, 4):
+        if manifest["schema"] in (3, 4, 5):
             from tools.benchmark_analysis import analyse
             report = json.dumps(analyse(bundle, manifest), indent=2, allow_nan=False).encode()
             members["report.json"] = sha256(report).hexdigest()
@@ -183,7 +184,7 @@ def replay(path):
         check(set(names) == set(manifest["members"]) | {"manifest.json"}, "Member list differs")
         for name, digest in manifest["members"].items():
             check(sha256(bundle.read(name)).hexdigest() == digest, f"Damaged member {name}")
-        if manifest["schema"] in (3, 4):
+        if manifest["schema"] in (3, 4, 5):
             from tools.benchmark_analysis import analyse
             result = analyse(bundle, manifest)
             check(result == json.loads(bundle.read("report.json")), "Replayed report differs")

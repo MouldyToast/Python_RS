@@ -343,7 +343,7 @@ def visit_result(bundle, manifest, item, index, reference, result):
         changed = sources[path]["normalised"] != sources[path]["served"]
         check(changed == (observer != "external" or not timing_only), f"Unexpected hook state {path}")
     edit = lost_focus = False
-    if manifest.get("schema") == 4:
+    if manifest.get("schema") in (4, 5):
         from tools.benchmark_modes import verify_focus
         check(v["workload"] == manifest["request"]["workload"], "Wrong workload")
         edit = v["workload"] == "edit"
@@ -390,6 +390,11 @@ def visit_result(bundle, manifest, item, index, reference, result):
         check(not pages, "Unexpected detailed collection")
     flags = info["results"]["01-reconnect-natural-2732"]["flags"]
     result["flags"].extend(f for f in flags if not (lost_focus and f == "review focus"))
+    if manifest.get("schema") == 5:
+        # A missing pick has no menu wait. Preserve the original failure and
+        # the completed observer checks before validating the wait ledger.
+        from tools.benchmark_ready import verify
+        result["waitsMs"] = verify(v)
 
 
 def contrasts(visits, arms="XFBD"):
@@ -442,7 +447,7 @@ def read_visit(bundle, manifest, item, index, reference, driver_paths=DRIVER):
 
 
 def analyse(bundle, manifest):
-    if manifest.get("schema") == 4:
+    if manifest.get("schema") in (4, 5):
         from tools.benchmark_modes import analyse_modes
         return analyse_modes(bundle, manifest)
     check(manifest["recipe"] == "healthy-edit-b2" and manifest["request"] == request()

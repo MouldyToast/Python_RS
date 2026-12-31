@@ -370,6 +370,67 @@ complete clean Compare, Full and Calibration runs can enter offline
 incomplete and mixed recipes cannot be pooled. The historical B1 and
 B2 readers and original no-retry schedule remain available.
 
+## B2B readiness
+
+The [Windows Quick journey](../../README.md#b2b-windows-readiness-check)
+opts into `healthy-edit-b2b` (schema 5, request and analyser 3). It inherits
+the [B2A schedules](#b2a-modes), checks, exclusions, recovery and budgets.
+The frozen policy and additional driver file distinguish it from schema 4.
+The original commands still use schemas 2–4. Only compare within a compatible
+series. A Quick pair cannot select a baseline or establish a performance win.
+
+[Capture](../../tools/benchmark_capture.py) measures preflight and wraps
+disjoint setup calls until the local world starts. In `setupMs`, server
+import, temporary key, static world preparation, dump parsing, definitions,
+NPC and object decoding, spawns and plugin discovery, binding and startup
+are wall times. `other` reconciles the remainder to `worldReadyMs`, including
+driver imports, other constructors and listener startup. Inspect individual
+timings before attributing a delay. The benchmark always bypasses the
+owner's dump pickle for both read and write. [Reuse measurements](../evidence/benchmarks.md#parsed-data-investigation)
+were isolated. These are benchmark costs only.
+
+[The scene driver](../../tools/scene_probe.py) arms the
+[readiness hook](../../tools/benchmark_ready.py) in the instrumented response
+only for these waits. All observers use the same hook. The 100 ms polling
+interval bounds sampling frequency. Each wait allows 20 s plus verified
+focus recovery under the unchanged 180 s visit limit. CDP operations retain
+their own limits. The raw `waits` entries include the starting frame, tick
+range, server position, first and last eligible frame and page times, grid,
+revision and serial. Wait elapsed times include polling and any overlapping
+focus pause. Never sum them with visit totals.
+
+| Original wait | B2B observation |
+|---|---|
+| 2.4 s after moving to the viewing tile | Server and drawn position (3220,3218,0), revision 1 and settled camera |
+| 600 ms after a right-click | Closed menu before input, new click consumed at the requested point and serial, same open menu over stable frames. Keep the visible Walk here row and replacement Examine checks. |
+| 3.6 s after each selected walk | One fresh matching outbound walk, server and drawn destination (3222,3218,0), menu closed, revision 1 or 6. Any NPC option fails. |
+| 8 s per travel leg | New grid at (3212,3428,0) with the home square absent, then another at (3220,3218,0) with the newly published empty revision 4. Require three continuous visible seconds at each stop. |
+
+Movement and travel require two consecutive matching position ticks after
+the action on the current game socket and login. [The browser driver](../../tools/scene_browser.py)
+keeps their per-login sequence separately from world ticks. The draw hook
+checks the current grid, visible full-detail destination mesh, desired and
+installed revisions, latest home serial where applicable, camera rounded to
+the target fine coordinate, unmasked draw and current interaction view.
+The sequence restarts on a held or ineligible frame, grid, mesh or menu
+change. Require distinct frames spanning at least 150 ms outside travel.
+Replay checks these brackets against the checkpoints, packet ranges and
+consumed clicks. The existing exact packet, mesh, draw order, login, worker
+and cleanup checks still apply. A missing 1187 point remains a failure.
+As before, 2732 can lack an exposed point. No repeated picks or alternate
+targets. This measures driver readiness, with no claim about earliest
+input, GPU completion or physical display.
+
+Keep the 32 title callbacks, 3 s early and 10 s settled windows, 450 ms
+pick hover and 650/500 ms pointer move and hover sequence. They define the
+sampled input history. Keep 1.6 s to observe duplicate suppression, 800 ms
+after replacement draw before sampling and 2 s after deletion to observe
+late changes. An instantaneous match cannot cover those intervals. Leave
+scheduled breaks, focus stability, lock and connection polling, login,
+logout, player departure, collector drain and process shutdown bounds
+intact. Fire, loss, expiry, paving and reversal waits belong to separate
+scene diagnostics.
+
 ## Endpoint and evidence rules
 
 1. Identify the session, world generation, observer, action, tick, packet,

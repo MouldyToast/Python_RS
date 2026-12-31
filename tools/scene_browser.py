@@ -67,6 +67,10 @@ class Page:
             logs = [[s["uid"], s["x"], s["z"], s["count"]] for s in message["groundItems"]
                     if s["itemId"] == 1511 and s["level"] == 1]
             self.record.setdefault("logSnapshots", []).append([stamp, logs])
+        if "positionTicks" in self.record and message.get("type") == "tick" and "position" in message:
+            pos = message["position"]
+            self.record["positionTicks"].append([len(self.record["logins"]), message["tick"],
+                                                 pos["x"], pos["z"], pos["level"]])
         if message.get("type") == "login_ok":
             welcome = message.get("welcomeScreen")
             if self.record.get("group") == "reconnect":

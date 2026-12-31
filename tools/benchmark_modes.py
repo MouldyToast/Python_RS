@@ -1,14 +1,15 @@
-"""Schema 4. Drive and reconstruct the same bounded sequence from raw visits."""
+"""Schemas 4 and 5. Drive and reconstruct the same bounded sequence from raw visits."""
 
 from statistics import median
 
 from tools.benchmark_analysis import contrasts, digest, read_visit, request, schedule
-from tools.benchmark_evidence import MODE_DRIVER, MODES, check
+from tools.benchmark_evidence import MODE_DRIVER, MODES, READY_DRIVER, check
 
 RECIPE = "healthy-edit-b2a"
+READY = "healthy-edit-b2b"
 
 
-def recipe(mode, workload=None, pause=0):
+def recipe(mode, workload=None, pause=0, *, ready=False):
     check(mode in MODES and type(pause) is int and 0 <= pause <= 300, "Invalid mode or pause (0–300 s)")
     if workload is None:
         workload = "journey" if mode in ("full", "calibration") else "edit"
@@ -29,11 +30,16 @@ def recipe(mode, workload=None, pause=0):
                 if workload == "edit" else [])
     if workload == "edit":
         spec["guards"][1] = "walk and deletion"
+    if ready:
+        from tools.benchmark_ready import POLICY
+        spec.update(version=3, analyser=3, readiness=dict(POLICY), setup="clean")
     return spec
 
 
 def configure(manifest, spec):
-    manifest.update(schema=4, recipe=RECIPE, request=spec, plan=schedule(spec), visits=[], pauses=[])
+    ready = spec["version"] == 3
+    manifest.update(schema=5 if ready else 4, recipe=READY if ready else RECIPE,
+                    request=spec, plan=schedule(spec), visits=[], pauses=[])
 
 
 def verify_focus(v, item, spec):
@@ -72,9 +78,11 @@ class Sequence:
     def __init__(self, manifest):
         self.manifest = manifest
         self.spec = spec = manifest["request"]
-        check(manifest["recipe"] == RECIPE and manifest["lifecycle"] == "shared-world"
-              and spec == recipe(spec["mode"], spec["workload"], spec["pauseSeconds"])
-              and manifest["plan"] == schedule(spec), "Unknown B2A contract or schedule")
+        ready = manifest["schema"] == 5
+        self.paths = READY_DRIVER if ready else MODE_DRIVER
+        check(manifest["recipe"] == (READY if ready else RECIPE) and manifest["lifecycle"] == "shared-world"
+              and spec == recipe(spec["mode"], spec["workload"], spec["pauseSeconds"], ready=ready)
+              and manifest["plan"] == schedule(spec), "Unknown benchmark contract or schedule")
         self.plan = manifest["plan"]
         self.width = len(spec["arms"])
         self.cursor = self.retries = 0
@@ -92,7 +100,7 @@ class Sequence:
         expected = self.next_visit()
         check(all(item[k] == value for k, value in expected.items() if k != "status")
               and item["status"] in ("recorded", "interrupted", "failed"), "B2A schedule drift")
-        result = read_visit(bundle, self.manifest, item, len(self.results) + 1, self.reference, MODE_DRIVER)
+        result = read_visit(bundle, self.manifest, item, len(self.results) + 1, self.reference, self.paths)
         self.results.append(result)
         if item["status"] != "recorded":
             self.stop = item["status"]
@@ -146,6 +154,13 @@ def analyse_modes(bundle, manifest):
         wait = sum(p["elapsedMs"] for p in r.get("focus", {}).get("pauses", []))
         timing["focusPauseMs"] += wait
         timing["retryMs" if r["attempt"] > 1 else "activeMs"] += r.get("elapsedMs", 0) - wait
+    if manifest["schema"] == 5:
+        setup = timing["setupMs"] = manifest.get("setupMs")
+        if finished:
+            check(setup and setup["preflight"] == manifest["preflightMs"]
+                  and all(setup[k] >= 0 for k in ("staticWorld", "parseDumps", "pluginImportsAndBinding", "other"))
+                  and abs(sum(setup.values()) - manifest["worldReadyMs"]) < .1, "Invalid setup timings")
+        timing["waitsMs"] = [r.get("waitsMs") for r in results]
     ref = run.reference
     ref["cadenceHz"] = round(1000 / median(periods)) if periods else None
     series = digest([manifest["mode"], spec, driver.get("files"),

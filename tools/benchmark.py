@@ -15,7 +15,8 @@ from time import monotonic
 from unittest.mock import patch
 import zipfile
 
-from tools.benchmark_evidence import (CACHE_DIGEST, DRIVER, FIXED, MODE_DRIVER, MODES, PLAN, RETRY,
+from tools.benchmark_evidence import (CACHE_DIGEST, DRIVER, FIXED, MODE_DRIVER, MODES, PLAN,
+                                      READY_DRIVER, RETRY,
                                       TREE_DIGEST, blob_id, pack, replay)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,7 +95,7 @@ def preflight(cache, manifest):
         inventory(pin)
     files = inventory(head, paths=True)
     check_checkout(head)
-    driver = driver_files(MODE_DRIVER if manifest.get("schema") == 4 else DRIVER)
+    driver = driver_files({4: MODE_DRIVER, 5: READY_DRIVER}.get(manifest.get("schema"), DRIVER))
     tracked = git("ls-tree", "-r", head, "--", *driver).decode().splitlines()
     expected = {row.split("\t")[1]: row.split()[2] for row in tracked}
     modified = [p for p, data in driver.items() if blob_id(data) != expected.get(p)]
@@ -124,7 +125,7 @@ def run_checked(cache, recipe, spec=None):
         spec = spec or mode_recipe(recipe)
         if spec["mode"] != recipe:
             raise ValueError("Mode differs from request")
-        stage = "B2A"
+        stage = "B2B" if spec.get("version") == 3 else "B2A"
     elif recipe in ("healthy-edit-v1", "healthy-edit-b2") and spec is None:
         stage = "B1" if recipe == "healthy-edit-v1" else "B2"
     else:
@@ -191,6 +192,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     capture = sub.add_parser("run")
     capture.add_argument("recipe", type=str.lower, choices=("healthy-edit-v1", "healthy-edit-b2", *MODES))
+    capture.add_argument("--ready", action="store_true", help="B2B bounded readiness and setup timings")
     capture.add_argument("--workload", choices=("edit", "journey"))
     capture.add_argument("--pause-seconds", type=int, help="scheduled break between groups (0–300)")
     capture.add_argument("--cache", type=Path)
@@ -202,10 +204,10 @@ def main():
         if args.recipe in MODES:
             from tools.benchmark_modes import recipe
             try:
-                spec = recipe(args.recipe, args.workload, args.pause_seconds or 0)
+                spec = recipe(args.recipe, args.workload, args.pause_seconds or 0, ready=args.ready)
             except ValueError as exc:
                 parser.error(str(exc))
-        elif args.workload or args.pause_seconds is not None:
+        elif args.ready or args.workload or args.pause_seconds is not None:
             parser.error("Historical recipes have a fixed workload and schedule")
         return run(args.cache, args.recipe, spec)
     try:

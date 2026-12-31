@@ -1,6 +1,7 @@
 """Run one benchmark schedule in the scene probe world with per-visit browser isolation."""
 
 import asyncio
+from contextlib import AsyncExitStack, ExitStack, contextmanager
 import gc
 from hashlib import sha256
 from io import BytesIO
@@ -30,6 +31,7 @@ class CaptureProbe(BrowserProbe):
     def __init__(self, files, reference, index, observer=None):
         super().__init__("healthy-edit-b2" if observer else "healthy-edit-v1")
         self.observer = observer
+        self.ready = False
         if observer == "detailed":
             from tools.benchmark_observer import collector
             self.script = collector(self.script)
@@ -58,9 +60,16 @@ class CaptureProbe(BrowserProbe):
         return response
 
     def instrument(self, path, response):
-        if self.observer in ("minimal", "detailed") and path in self.sources and response.status_code == 200:
+        ready = self.ready and path == "/scene.js"
+        if (ready or self.observer in ("minimal", "detailed")) and path in self.sources and response.status_code == 200:
             from tools.benchmark_observer import instrument
-            body = instrument(path, response.body.decode()).encode()
+            body = response.body.decode()
+            if ready:
+                from tools.benchmark_ready import instrument_draw
+                body = instrument_draw(body)
+            if self.observer != "external":
+                body = instrument(path, body)
+            body = body.encode()
             if body != response.body:
                 response.body = body
                 del response.headers["Content-Length"]
@@ -102,6 +111,48 @@ def fixture(game, *, finished):
     return dict(players=len(game._players), collision=collision, marker=marker)
 
 
+@contextmanager
+def setup_timings(manifest):
+    """Time disjoint boot calls only. Remove all probes before the first visit."""
+    if manifest.get("schema") != 5:
+        yield
+        return
+    before_import = monotonic()
+    import game_server
+    from api.parsers.dumps_loader import DumpsLoader
+
+    times = manifest["setupMs"] = dict(preflight=manifest["preflightMs"],
+                                       serverImport=round((monotonic() - before_import) * 1000, 1))
+
+    def measure(owner, name, label):
+        original = getattr(owner, name)
+
+        def measured(*args, **kwargs):
+            start = monotonic()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                times[label] = round((monotonic() - start) * 1000, 1)
+                print(f"  {label} {times[label]/1000:.2f}s", flush=True)
+        return patch.object(owner, name, measured)
+
+    with ExitStack() as stack:
+        for owner, name, label in (
+            (game_server, "load_or_generate_rsa_key", "temporaryKey"),
+            (game_server.GameMapLoader, "prepare_world", "staticWorld"),
+            (DumpsLoader, "load", "parseDumps"),
+            (game_server.EntityDefs, "load", "entityDefs"),
+            (game_server, "decode_all_npcs", "npcTypes"),
+            (game_server, "decode_all_objs", "objectTypes"),
+            (game_server, "load_npc_spawns", "spawns"),
+            (game_server.PluginScan, "__init__", "pluginScan"),
+            (game_server.PluginScan, "bind", "pluginImportsAndBinding"),
+            (game_server.PluginScan, "start", "pluginStart"),
+        ):
+            stack.enter_context(measure(owner, name, label))
+        yield
+
+
 async def capture(cache, folder, manifest, files, started):
     from api.parsers.dumps_loader import DumpsLoader
 
@@ -114,11 +165,15 @@ async def capture(cache, folder, manifest, files, started):
               patch.object(DumpsLoader, "_try_load_cache", return_value=False),
               patch.object(DumpsLoader, "_save_cache", return_value=None)):
             root = Path(work)
-            async with scene_probe.local_world(cache, root) as server:
+            async with AsyncExitStack() as world:
+                with setup_timings(manifest):
+                    server = await world.enter_async_context(scene_probe.local_world(cache, root))
                 manifest["worldReadyMs"] = round((monotonic() - started) * 1000, 1)
+                if times := manifest.get("setupMs"):
+                    times["other"] = round(manifest["worldReadyMs"] - sum(times.values()), 1)
                 print(f"World ready after {manifest['worldReadyMs']/1000:.2f}s. Keep the browser focused.",
                       flush=True)
-                if manifest.get("schema") == 4:
+                if manifest.get("schema") in (4, 5):
                     begin = monotonic()
                     try:
                         async with asyncio.timeout(manifest["request"]["budgetSeconds"]):
@@ -149,11 +204,14 @@ async def visit(server, cache, folder, root, manifest, files, index, item):
     else:
         case_label = case
     info = dict(plan=[("reconnect", case, scene_probe.FLOWERS)], results={})
-    if manifest.get("schema") == 4:
+    if manifest.get("schema") in (4, 5):
         spec = manifest["request"]
         probe.environment["scenario"] = manifest["recipe"]
         item["focus"] = dict(timeoutSeconds=spec["focusSeconds"], stableMs=spec["stableMs"], seen=0, pauses=[])
         info.update(workload=spec["workload"], focus=item["focus"])
+        if "readiness" in spec:
+            probe.ready = True
+            info["readiness"] = spec["readiness"]
     else:
         print(f"Visit {index}/{len(manifest['visits'])} {case_label}. Opening browser...", flush=True)
     try:

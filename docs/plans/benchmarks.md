@@ -1,6 +1,6 @@
 # Python_RS benchmarking roadmap
 
-**rev243_pure_python · B0–B1 complete · B2 open · B2A accepted · B2B next**
+**rev243_pure_python · B0–B1 complete · B2 open · B2A accepted · B2B awaiting Windows review**
 
 This plan owns delivery of the benchmarking tools. The
 [WebGL scene plan](webgl-scene.md) owns all scene investigations, changes
@@ -11,20 +11,16 @@ The first timed original baseline belongs to B2.
 
 ## Current checkpoint
 
-**B2B · Readiness checks and benchmark setup.** Start at
-[exercise](../../tools/scene_probe.py) and trace the fixed waits in
-`pick`, `walk` and both travel legs through the [browser driver](../../tools/scene_browser.py)
-and [capture](../../tools/benchmark_capture.py). Compare against the
-[accepted Windows Quick edit](../evidence/benchmarks.md#accepted-windows-b2a-quick)
-and the [original journey](../evidence/benchmarks.md#windows-b2-calibration).
-Quick omitted travel. Keep the original block 4 exclusion and no-retry rule.
-
-Trace setup separately from [run_checked](../../tools/benchmark.py)
-through `capture` and [DumpsLoader.load](../../api/parsers/dumps_loader.py).
-The 101.26 s to world readiness includes preflight. The cause is unproven.
-Follow the [B2B checks](#b2b-scope) before changing a wait or enabling
-development reuse. Preserve the existing controls and version any changed
-recipe separately. B2C owns cross-recipe validation and fixed selection.
+**B2B · Windows review pending.** Run the [Quick journey](../../README.md#b2b-windows-readiness-check)
+once and review its ZIP with [replay](../../tools/benchmark_evidence.py).
+Check both visits against [the readiness contract](../reference/benchmarks.md#b2b-readiness)
+and [Linux controls](../evidence/benchmarks.md#b2b-readiness-controls).
+Inspect setup phases separately from the visit and wait totals. The
+[101.26 s Windows setup](../evidence/benchmarks.md#accepted-windows-b2a-quick)
+has no phase breakdown. Quick edit omitted travel. Compare travel coverage
+with the [original journey](../evidence/benchmarks.md#windows-b2-calibration)
+and preserve block 4's exclusion and no-retry rule. Keep B2B open for the
+owner's review. No new calibration or baseline selection at this checkpoint.
 
 ## Joint checkpoint order
 
@@ -58,7 +54,7 @@ does not require finishing this entire roadmap.
 | B0 · Complete | Define identities, workloads, endpoints, comparison units, exclusions and acceptance. | [Contract](../reference/benchmarks.md) and [classified controls](../evidence/benchmarks.md) distinguish forced order, explicit walks, losses, effective settings and missing endpoints. No changes to diagnostics or promotion of historical results. |
 | B1 · Complete | Verified checkout, shared lock and world, isolated accounts and profiles, automatic Edge visits, manifest, ZIP and cleanup. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b1-control) all four controls and Linux replay. The runner removed per-visit exports and world starts for identical inputs. [Failure and reset checks](../evidence/benchmarks.md#controlled-title-setting) retained. |
 | B2A · Complete | Select modes and workloads, show progress and recover from external focus loss. | [Owner accepted](../evidence/benchmarks.md#accepted-windows-b2a-quick) the shared [schema 4 runner](../reference/benchmarks.md#b2a-modes). Quick completed both visits in 79.39 s after setup. [Recovery controls](../evidence/benchmarks.md#b2a-controls) remain separate. Historical recipes and readers retained. |
-| B2B · Next | Replace unnecessary waits with readiness checks and investigate benchmark setup time. | Compare against fixed waits. Verify delayed, missing and stale signals, reset and cleanup. Report setup and visit times separately. |
+| B2B · Windows review | Bound movement, menu and travel waits and measure benchmark setup separately. | [Schema 5](../reference/benchmarks.md#b2b-readiness) reuses the group and scene drivers. [Linux controls](../evidence/benchmarks.md#b2b-readiness-controls) cover fixed and readiness journeys, stale signals and failure. Clean parsing retained. Windows Quick journey and owner review outstanding. |
 | B2C · Pending | Validate shortened runs against original controls and review Windows calibration. | Demonstrate comparable results for each claimed endpoint. Establish the first eligible dated F per supported condition and record the owner's decision before closing B2. |
 | B3 | Consolidate `gc_probe.py` under `tools.benchmark`. Preserve [server controls](../evidence/server-startup.md) for world preparation, gameplay, GC, asset service and packet delivery. | Investigate the [100.29 s Windows wait](../evidence/benchmarks.md#accepted-windows-b1-control) separately. Match coverage, digests, automatic workers, deadlines and zero static reads during play. Attribute delayed and coalesced requests once. Separate startup, login, tick and instance costs. |
 | B4 | Share browser capture and scene automation for edit lifecycles, geometry, lighting, animation and minimap measurements across initial, fallback and restored paths. | Reconcile publication, picks and known failures against clean rebuilds and reference behaviour. Distinguish duplicate installs from new revisions. Account for bytes, waits and residuals. Respect [0B before 0C](webgl-scene.md#stage-0). |
@@ -104,17 +100,14 @@ archives.
 
 ## B2B scope
 
-Check the fixed travel, movement and menu waits against actual server
-position, fresh packets, matching scene revision, unmasked draw and
-interaction state as applicable. Require stability and bounded timeouts.
-Keep intentional dwell and sampling periods. Compare slow and failed paths
-as well as the normal path. A first draw alone cannot establish readiness.
-
-Measure setup separately. Investigate verified reuse of parsed data for
-development runs with input identity, invalidation and clean fallback.
-Keep clean-start measurements separate and preserve the original cache
-policy for existing controls. Leave production startup and server attribution
-to B3.
+Keep the fixed controls and [versioned readiness checks](../reference/benchmarks.md#b2b-readiness)
+separate. Review fresh position packets, server destinations, both menu
+choices, stable current draws, travel dwell, reconnect, focus, failures
+and reset. Keep intentional windows. No first-draw shortcut. Preserve
+the clean cache policy. [The isolated reuse trial](../evidence/benchmarks.md#parsed-data-investigation)
+does not justify a persistent cache. Any future reuse needs verified
+identity, invalidation, isolation and clean fallback. Production startup
+and server attribution remain with B3.
 
 ## B2C scope
 
