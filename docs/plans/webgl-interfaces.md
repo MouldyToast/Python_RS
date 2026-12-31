@@ -2,14 +2,11 @@
 
 ## Shared Welcome checkpoint
 
-- [ ] **Verify the [shared Welcome flow](../reference/webgl-interfaces.md#login-and-restoration)
-  visually in RuneLite.** [PlayerLoginProcess._prepare](../../engine/process/player_login_process.py)
-  now opens Welcome after the first tick for both clients. The browser keeps root 378.
-  Native packet checks cover the 165:40 modal, restoration and disconnect.
-  With a returning character outside the Wilderness and Fight Cave, check that
-  the banner, message and Play button appear once without a stuck login background.
-  Try Play, Escape and the banner on separate logins. Check chat, tabs, minimap,
-  walking and logout after each dismissal. Confirm the result before closing this item.
+- [x] **[Shared Welcome](../reference/webgl-interfaces.md#login-and-restoration) verified.**
+  The owner confirmed Welcome works in RuneLite. Automated native packet
+  and live browser checks passed. [PlayerLoginProcess._prepare](../../engine/process/player_login_process.py)
+  now decides once for both clients after the first tick, replacing the separate
+  browser trigger. RuneLite hosts interface 378 at 165:40 and the browser uses it as the root.
 
 **Next widget backlog item — [W1, shared IF1 decoding](#w1-shared-if1-decoding).**
 Work in order, [one responsibility at a time](../../AGENTS.md#one-responsibility-at-a-time).
